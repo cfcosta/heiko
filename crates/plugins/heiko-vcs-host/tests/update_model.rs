@@ -420,6 +420,7 @@ impl Machine {
             changed: false,
             from: None,
             snapshot: false,
+            repo: None,
         };
         let now = self.checkout.current([link]).unwrap().remove(0);
         assert!(!now.commit_id.is_empty(), "change {change_id} is gone");
@@ -698,6 +699,7 @@ impl Machine {
                     changed: false,
                     from: None,
                     snapshot: false,
+                    repo: None,
                 };
                 *id = self.checkout.current([link]).unwrap().remove(0).commit_id;
             }

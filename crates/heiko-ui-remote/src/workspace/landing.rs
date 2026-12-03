@@ -67,8 +67,21 @@ impl Workspace {
         let landing = match landing {
             Ok(landing) => landing,
             Err(error) => {
-                self.landings
-                    .insert(run.clone(), LandingState::Preview(Err(error)));
+                // One that works in several repositories keeps what it
+                // has in the others: its card says which one failed.
+                let home = self
+                    .run(run)
+                    .filter(|view| view.repos.len() > 1)
+                    .and_then(|view| view.repos.first().cloned());
+                match home {
+                    Some(home) => self.landing_failed(run, &home, error),
+                    None => {
+                        self.landings.insert(
+                            run.clone(),
+                            LandingState::Preview(Err(error)),
+                        );
+                    }
+                }
                 cx.notify();
                 return;
             }
@@ -85,12 +98,14 @@ impl Workspace {
             Origin::SubAgent { parent } => parent.clone(),
             Origin::Root => return,
         };
+        let home = child.repos.first().cloned();
         let card = LandedCard::from_record(LandingRecord {
             from: run.0.to_string(),
             title: child.title.clone(),
             landing,
             recovered: false,
             kept: false,
+            repo: None,
         });
         let changes = card.changes.len();
         if let Some(view) = self.runs.iter_mut().find(|view| view.id == parent)
@@ -99,6 +114,17 @@ impl Workspace {
                 |item| !matches!(item, Item::ForkReady { fork } if fork == run),
             );
             view.items.push(Item::Landed(card));
+        }
+        // One that works in several repositories ends once it landed
+        // in each: until then its card says where it stands.
+        if let Some(home) = home.filter(|_| {
+            self.run(run).is_some_and(|view| view.repos.len() > 1)
+        }) {
+            self.repo_landings.remove(&(run.clone(), home.clone()));
+            if !self.landed_there(run, &home, changes) {
+                cx.notify();
+                return;
+            }
         }
         if let Some(view) = self.runs.iter_mut().find(|view| &view.id == run) {
             view.ending = Some(Ending::Landed {
@@ -121,6 +147,229 @@ impl Workspace {
         }
     }
 
+    /// Marks `run` landed in `repo` with `changes`: whether it landed
+    /// in every repository it works in by now.
+    fn landed_there(
+        &mut self,
+        run: &RunId,
+        repo: &heiko_ui_plugin::RepoId,
+        changes: usize,
+    ) -> bool {
+        let Some(view) = self.runs.iter_mut().find(|view| &view.id == run)
+        else {
+            return false;
+        };
+        view.settle_landings();
+        let landing = view.landing_in(repo);
+        landing.landed = Some(changes);
+        landing.failed = None;
+        landing.forecast = None;
+        view.landed_everywhere()
+    }
+
+    /// `run`'s landing in `repo` did not happen, for `error`.
+    fn landing_failed(
+        &mut self,
+        run: &RunId,
+        repo: &heiko_ui_plugin::RepoId,
+        error: String,
+    ) {
+        self.repo_landings.remove(&(run.clone(), repo.clone()));
+        if let Some(view) = self.runs.iter_mut().find(|view| &view.id == run) {
+            view.settle_landings();
+            view.landing_in(repo).failed = Some(error);
+        }
+    }
+
+    /// Lands `run` in `repo`, one of the repositories it works in (ADR
+    /// 0075), through that repository's queue, with the conflicts its
+    /// card showed there confirmed.
+    pub fn land_in(
+        &mut self,
+        run: &RunId,
+        repo: &heiko_ui_plugin::RepoId,
+        cx: &mut Context<Self>,
+    ) {
+        let confirmed = self
+            .run(run)
+            .and_then(|view| {
+                view.landings.iter().find(|landing| &landing.repo == repo)
+            })
+            .and_then(|landing| landing.forecast.as_ref())
+            .map(|forecast| forecast.conflicts.clone())
+            .unwrap_or_default();
+        if let Some(view) = self.runs.iter_mut().find(|view| &view.id == run) {
+            view.landing_in(repo).failed = None;
+        }
+        self.repo_landings.insert((run.clone(), repo.clone()));
+        cx.emit(WorkspaceEvent::LandIn {
+            run: run.clone(),
+            repo: repo.clone(),
+            confirmed,
+        });
+        cx.notify();
+    }
+
+    /// Lands `run` in every repository it works in and has not landed
+    /// in, each through its own queue: one that cannot land leaves the
+    /// others as they landed.
+    pub fn land_everywhere(&mut self, run: &RunId, cx: &mut Context<Self>) {
+        let Some(view) = self.run(run) else {
+            return;
+        };
+        let waiting: Vec<heiko_ui_plugin::RepoId> = view
+            .repos
+            .iter()
+            .filter(|repo| {
+                !view.landings.iter().any(|landing| {
+                    &landing.repo == *repo && landing.landed.is_some()
+                })
+            })
+            .cloned()
+            .collect();
+        for repo in waiting {
+            self.land_in(run, &repo, cx);
+        }
+    }
+
+    /// Whether `run` is landing in `repo` now: asked for here, and not
+    /// answered yet.
+    pub fn is_landing_in(
+        &self,
+        run: &RunId,
+        repo: &heiko_ui_plugin::RepoId,
+    ) -> bool {
+        self.repo_landings.contains(&(run.clone(), repo.clone()))
+    }
+
+    /// What landing `run` in `repo`, a repository it was allowed into
+    /// after its home, came to. Landed, that repository's main chat gets
+    /// a card for it; the run closes once it landed in each.
+    pub fn landed_in(
+        &mut self,
+        run: &RunId,
+        repo: &heiko_ui_plugin::RepoId,
+        landing: Result<Landing, String>,
+        cx: &mut Context<Self>,
+    ) {
+        let landing = match landing {
+            Ok(landing) => landing,
+            Err(error) => {
+                self.landing_failed(run, repo, error);
+                cx.notify();
+                return;
+            }
+        };
+        self.repo_landings.remove(&(run.clone(), repo.clone()));
+        let Some(child) = self.run(run) else {
+            return;
+        };
+        let title = child.title.clone();
+        let parent = child.origin.parent().cloned();
+        let main = self
+            .catalog
+            .repo_by_id(repo)
+            .and_then(|listed| listed.main.clone());
+        let card = LandedCard::from_record(LandingRecord {
+            from: run.0.to_string(),
+            title,
+            landing,
+            recovered: false,
+            kept: false,
+            repo: Some(repo.0.to_string()),
+        });
+        let changes = card.changes.len();
+        if let Some(view) = main
+            .and_then(|main| self.runs.iter_mut().find(|view| view.id == main))
+        {
+            view.items.push(Item::Landed(card));
+        }
+        if self.landed_there(run, repo, changes)
+            && let Some(parent) = parent
+        {
+            self.ended_landed(run, parent, cx);
+        }
+        cx.notify();
+    }
+
+    /// `run` landed in the last repository it works in: it ended,
+    /// landed on `parent` with what it brought to its home, and closes.
+    fn ended_landed(
+        &mut self,
+        run: &RunId,
+        parent: RunId,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(view) = self.runs.iter_mut().find(|view| &view.id == run) {
+            let changes = view
+                .landings
+                .first()
+                .and_then(|home| home.landed)
+                .unwrap_or_default();
+            view.ending = Some(Ending::Landed {
+                on: parent,
+                changes,
+            });
+        }
+        if self.draws_remote_views() {
+            if self.crdt.is_closed(run) != Some(false) {
+                self.closed.insert(run.clone());
+            }
+        } else {
+            self.closed.insert(run.clone());
+            self.emit_close_run(run.clone(), cx);
+        }
+    }
+
+    /// The asks of runs to work in another repository that wait for
+    /// the person, each with its run: what an inbox lists (ADR 0075).
+    /// `project` keeps those of one project.
+    pub fn repository_asks(
+        &self,
+        project: Option<&heiko_ui_plugin::ProjectId>,
+    ) -> Vec<(&RunView, &crate::view::RepoAsk)> {
+        self.runs
+            .iter()
+            .filter(|view| project.is_none_or(|id| &view.project == id))
+            .filter_map(|view| Some((view, view.repo_ask.as_ref()?)))
+            .collect()
+    }
+
+    /// Answers what `run` asked: it may work in the repository it asked
+    /// for, or not. Its card goes once the host heard.
+    pub fn answer_repository_ask(
+        &mut self,
+        run: &RunId,
+        allow: bool,
+        cx: &mut Context<Self>,
+    ) {
+        if self.run(run).is_none_or(|view| view.repo_ask.is_none()) {
+            return;
+        }
+        self.follow = true;
+        cx.emit(WorkspaceEvent::AnswerRepositoryAsk {
+            run: run.clone(),
+            allow,
+        });
+        cx.notify();
+    }
+
+    /// Where `run` waits to land in `repo`, if it does: its place in
+    /// that repository's main chat's queue, from 1.
+    pub fn queued_in(
+        &self,
+        run: &RunId,
+        repo: &heiko_ui_plugin::RepoId,
+    ) -> Option<(usize, &Waiting)> {
+        let main = self.catalog.repo_by_id(repo)?.main.as_ref()?;
+        self.run(main)?
+            .landing_queue
+            .iter()
+            .enumerate()
+            .find(|(_, waiting)| *waiting.run == *run.0)
+            .map(|(at, waiting)| (at + 1, waiting))
+    }
+
     /// A landing heiko finished as it started, after closing in its
     /// middle: the parent's chat gets its card, unless history brought
     /// it already, and the child is closed, landed. Nothing opens.
@@ -130,6 +379,25 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         let run = RunId(record.from.as_str().into());
+        // In a repository it was allowed into: that one's main chat
+        // gets the card.
+        if let Some(repo) = &record.repo {
+            let repo = heiko_ui_plugin::RepoId(repo.as_str().into());
+            let shown = self
+                .catalog
+                .repo_by_id(&repo)
+                .and_then(|listed| listed.main.as_ref())
+                .and_then(|main| self.run(main))
+                .is_some_and(|view| {
+                    view.items.iter().any(|item| {
+                        matches!(item, Item::Landed(card) if card.from == run)
+                    })
+                });
+            if !shown {
+                self.landed_in(&run, &repo, Ok(record.landing), cx);
+            }
+            return;
+        }
         let Some(parent) = self
             .run(&run)
             .and_then(|child| child.origin.parent().cloned())
@@ -149,6 +417,18 @@ impl Workspace {
                 view.items
                     .push(Item::Landed(LandedCard::from_record(record)));
             }
+        }
+        // One that works in several repositories ends once it landed in
+        // each.
+        let home = self
+            .run(&run)
+            .filter(|view| view.repos.len() > 1)
+            .and_then(|view| view.repos.first().cloned());
+        if let Some(home) = home
+            && !self.landed_there(&run, &home, changes)
+        {
+            cx.notify();
+            return;
         }
         if let Some(view) = self.runs.iter_mut().find(|view| view.id == run) {
             view.ending = Some(Ending::Landed {

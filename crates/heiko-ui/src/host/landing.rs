@@ -25,6 +25,11 @@ pub(super) struct Intent {
     /// head stay.
     #[serde(default)]
     pub(super) keep: bool,
+    /// The repository it lands in, by id, when that is not the child's
+    /// home but one it was allowed into (ADR 0075): the parent is that
+    /// repository's main chat.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) repo: Option<String>,
 }
 
 /// A step of [`Host::land`] after which heiko may close, for tests that
@@ -81,6 +86,8 @@ pub(super) struct LandingPlan {
     pub(super) child_workspace: String,
     /// The child's newest commit, from its head.
     pub(super) child_head: String,
+    /// The repository, by id, when it is not the child's home.
+    pub(super) repo: Option<String>,
 }
 
 impl LandingPlan {
@@ -96,6 +103,19 @@ impl LandingPlan {
     }
 }
 
+/// One repository a run lands in ([`Host::landing_targets`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LandingTarget {
+    pub repo: RepoId,
+    /// The name the repository is listed under.
+    pub name: String,
+    /// The run it lands on there: its parent, or the repository's main
+    /// chat.
+    pub on: RunId,
+    /// The repository is the run's home.
+    pub home: bool,
+}
+
 /// The latest link in `entries`, up to `seq` when given.
 pub(super) fn last_link(
     entries: &[(i64, String)],
@@ -104,8 +124,15 @@ pub(super) fn last_link(
     entries
         .iter()
         .filter(|(at, _)| seq.is_none_or(|seq| *at <= seq))
-        .filter_map(|(_, body)| Link::parse(body))
+        .filter_map(|(_, body)| home_link(body))
         .next_back()
+}
+
+/// The link `body` holds, when it is of the run's home: one of a
+/// repository the run entered since says where that repository's
+/// commits are, not where the run's conversation forks.
+pub(super) fn home_link(body: &str) -> Option<Link> {
+    Link::parse(body).filter(|link| link.repo.is_none())
 }
 
 impl Host {
@@ -121,17 +148,29 @@ impl Host {
         &self,
         child: &RunId,
     ) -> anyhow::Result<Landing> {
+        let parent = self.parent_of(child).await?;
+        self.preview_landing_on(child, &parent).await
+    }
+
+    /// [`Host::preview_landing`] of `child` on `on`: its parent, or the
+    /// main chat of another repository it works in (ADR 0075).
+    pub async fn preview_landing_on(
+        &self,
+        child: &RunId,
+        on: &RunId,
+    ) -> anyhow::Result<Landing> {
         const MAX_PREVIEWS: usize = 128;
-        let landing = self.land_dry(child, Reading::Preview).await?;
+        let landing = self.land_dry_on(child, on, Reading::Preview).await?;
+        let key = (child.clone(), on.clone());
         let mut previews = self.previews.lock().expect("not poisoned");
         if previews.len() >= MAX_PREVIEWS
-            && !previews.contains_key(child)
+            && !previews.contains_key(&key)
             && let Some(evict) = previews.keys().next().cloned()
         {
             previews.remove(&evict);
         }
         previews.insert(
-            child.clone(),
+            key,
             Preview {
                 changes: landing.changes.len(),
                 conflicts: landing.conflicts.clone(),
@@ -147,7 +186,18 @@ impl Host {
         child: &RunId,
         reading: Reading,
     ) -> anyhow::Result<Landing> {
-        let plan = self.landing(child, reading).await?;
+        let parent = self.parent_of(child).await?;
+        self.land_dry_on(child, &parent, reading).await
+    }
+
+    /// [`Host::land_dry`] of `child` on `on`.
+    pub(super) async fn land_dry_on(
+        &self,
+        child: &RunId,
+        on: &RunId,
+        reading: Reading,
+    ) -> anyhow::Result<Landing> {
+        let plan = self.landing(child, on, reading).await?;
         let onto = self.onto_of(&plan.parent);
         plan.repository.land(plan.land(onto, false)).await
     }
@@ -162,7 +212,22 @@ impl Host {
     /// first, the restack is one jj operation that records what it did,
     /// and the steps after it find nothing to do when done before.
     pub async fn land(&self, child: &RunId) -> anyhow::Result<Landing> {
-        self.land_as(child, false, false).await
+        let parent = self.parent_of(child).await?;
+        self.land_as(child, &parent, false, false).await
+    }
+
+    /// Lands `child` on `on`, the main chat of a repository it works in
+    /// (ADR 0075), as [`Host::land`] lands it on its parent: its work in
+    /// that repository goes onto that repository's trunk, and its
+    /// workspace and head there go. It ends for good once it landed in
+    /// every repository it works in; what it has in the others stays as
+    /// it is, whatever this landing comes to.
+    pub async fn land_on(
+        &self,
+        child: &RunId,
+        on: &RunId,
+    ) -> anyhow::Result<Landing> {
+        self.land_as(child, on, false, false).await
     }
 
     /// Lands `child` on its parent as [`Host::land`] does, but the child
@@ -174,7 +239,8 @@ impl Host {
         &self,
         child: &RunId,
     ) -> anyhow::Result<Landing> {
-        self.land_as(child, false, true).await
+        let parent = self.parent_of(child).await?;
+        self.land_as(child, &parent, false, true).await
     }
 
     /// Lands `child`, a chat whose turn just ended, when a plugin lets
@@ -224,14 +290,15 @@ impl Host {
     async fn land_as(
         &self,
         child: &RunId,
+        on: &RunId,
         recovered: bool,
         keep: bool,
     ) -> anyhow::Result<Landing> {
         // No run starts while it lands: a main chat's turn would start
         // on the stack the landing rewrites.
-        let state = self.repo_state_of(child).await?;
+        let state = self.repo_state_of(on).await?;
         let _starting = state.starting.lock().await;
-        let plan = self.landing(child, Reading::Land).await?;
+        let plan = self.landing(child, on, Reading::Land).await?;
         let onto = self.onto_of(&plan.parent);
         let intent = Intent {
             from: child.0.to_string(),
@@ -240,6 +307,7 @@ impl Host {
             parent_workspace: plan.parent_workspace.clone(),
             cancelled: false,
             keep,
+            repo: plan.repo.clone(),
         };
         self.store_intent(&plan.parent, &intent).await?;
         self.cut(LandingStep::Intent)?;
@@ -288,6 +356,7 @@ impl Host {
             landing: landing.clone(),
             recovered,
             kept: intent.keep,
+            repo: intent.repo.clone(),
         };
         if self
             .landing_record(parent, &child, landing)
@@ -312,8 +381,13 @@ impl Host {
                         commit_id: change.commit_id.clone(),
                         change_id: change.change_id.clone(),
                         changed: true,
-                        from: (!intent.keep).then(|| intent.from.clone()),
+                        // A sub-agent ends by the links it left; a chat
+                        // that landed here from another repository
+                        // ends by its landings' records.
+                        from: (!intent.keep && intent.repo.is_none())
+                            .then(|| intent.from.clone()),
                         snapshot: false,
+                        repo: None,
                     };
                     Ok(Entry::Plugin {
                         plugin: WORKSPACE_PLUGIN.to_owned(),
@@ -356,8 +430,80 @@ impl Host {
         repository.forget_workspaces(vec![workspace]).await?;
         self.cut(LandingStep::Workspace)?;
         repository.forget_run(&child).await?;
-        self.session(&child, |run| run.workspace.take());
+        // Its workspace has the same name in each repository: the name
+        // goes with the last.
+        if self.ending_of(&child).await?.is_some() {
+            self.session(&child, |run| run.workspace.take());
+        }
         Ok(record)
+    }
+
+    /// Whether `child` landed on `on` for good already: `on` keeps the
+    /// record of a landing it did not go on from.
+    pub(super) async fn landed_on(
+        &self,
+        child: &RunId,
+        on: &RunId,
+    ) -> anyhow::Result<bool> {
+        Ok(self
+            .store
+            .plugin_entries(&on.0, LANDING_RECORD)
+            .await?
+            .iter()
+            .filter_map(|(_, body)| {
+                serde_json::from_str::<LandingRecord>(body).ok()
+            })
+            .any(|record| *record.from == *child.0 && !record.kept))
+    }
+
+    /// Where `child` lands: its parent first, in its home, then the
+    /// main chat of each other repository it works in.
+    pub async fn landing_targets(
+        &self,
+        child: &RunId,
+    ) -> anyhow::Result<Vec<LandingTarget>> {
+        let home = self.slot_of_run(child).await?;
+        let mut targets = vec![LandingTarget {
+            repo: home.id.clone(),
+            name: home.name.clone(),
+            on: self.parent_of(child).await?,
+            home: true,
+        }];
+        for other in self.others_of(child, &home).await {
+            let on = self.main_of(&other.name).await?;
+            targets.push(LandingTarget {
+                repo: other.id,
+                name: other.name,
+                on,
+                home: false,
+            });
+        }
+        Ok(targets)
+    }
+
+    /// The repository `child` lands in when it lands on `on`, when that
+    /// is not its home: `on` is then the main chat of a repository the
+    /// child was allowed into.
+    pub(super) async fn elsewhere(
+        &self,
+        child: &RunId,
+        on: &RunId,
+    ) -> anyhow::Result<Option<RepoSlot>> {
+        if &self.parent_of(child).await? == on {
+            return Ok(None);
+        }
+        let home = self.slot_of_run(child).await?;
+        let other = self.slot_of_run(on).await?;
+        if !self.is_main(on)
+            || !self
+                .others_of(child, &home)
+                .await
+                .iter()
+                .any(|known| known.id == other.id)
+        {
+            anyhow::bail!("{} does not land on {}", child.0, on.0);
+        }
+        Ok(Some(other))
     }
 
     /// The record `parent` keeps of `child`'s `landing`, once stored. A
@@ -437,7 +583,9 @@ impl Host {
             let Ok(intent) = serde_json::from_str::<Intent>(&body) else {
                 continue;
             };
-            latest.retain(|(_, known)| known.from != intent.from);
+            latest.retain(|(_, known)| {
+                known.from != intent.from || known.repo != intent.repo
+            });
             latest.push((RunId(parent.into()), intent));
         }
         let mut finished = Vec::new();
@@ -446,9 +594,20 @@ impl Host {
             if intent.cancelled || self.ending_of(&child).await?.is_some() {
                 continue;
             }
+            // One of several repositories' landings, finished before:
+            // only its workspace and head may be left, which the sweep
+            // takes once the chat landed in all.
+            if !intent.keep && self.landed_on(&child, &parent).await? {
+                continue;
+            }
             let finish = async {
-                let repository =
-                    self.slot_of_run(&child).await?.repository().await?;
+                // In the parent's repository: the child's home, or one
+                // it was allowed into, whose main chat the parent is.
+                let slot = match &intent.repo {
+                    Some(_) => self.slot_of_run(&parent).await?,
+                    None => self.slot_of_run(&child).await?,
+                };
+                let repository = slot.repository().await?;
                 match repository.landed(&intent.child_head).await? {
                     // A child that goes on and whose landing was recorded
                     // is done: nothing to finish, or to show again.
@@ -472,8 +631,9 @@ impl Host {
                         .await
                         .map(Some),
                     None => {
-                        let landing =
-                            self.land_as(&child, true, intent.keep).await?;
+                        let landing = self
+                            .land_as(&child, &parent, true, intent.keep)
+                            .await?;
                         self.landing_record(&parent, &child, &landing)
                             .await?
                             .map(Some)
@@ -550,7 +710,24 @@ impl Host {
                 );
             }
         }
-        let repository = self.slot_of_run(child).await?.repository().await?;
+        let home = self.slot_of_run(child).await?;
+        let repository = home.repository().await?;
+        // What it has in the other repositories it works in goes too,
+        // but where it landed already.
+        let mut elsewhere = Vec::new();
+        for other in self.others_of(child, &home).await {
+            let main = self.main_of(&other.name).await?;
+            if self.is_running(&main) {
+                anyhow::bail!(
+                    "{} is still running; drop it once it stops",
+                    main.0
+                );
+            }
+            if !self.landed_on(child, &main).await? {
+                elsewhere.push(other);
+            }
+        }
+        let landed_home = self.landed_on(child, &parent).await?;
         // The record first: once it is stored the chat takes no more
         // messages, and should heiko close before the rest is done, its
         // start finishes it (`Host::sweep`).
@@ -564,10 +741,6 @@ impl Host {
         // A main chat catches up with trunk first, as for a landing, and
         // keeps what its working copy stands on: its commits that an
         // update moved trunk past are its own, not the child's.
-        if self.is_main(&parent) {
-            repository.catch_up(repository.main_workspace()).await?;
-        }
-        let onto = self.onto_of(&parent);
         let workspace = match self.session(child, |run| run.workspace.take()) {
             Some(name) => Some(name),
             None => self
@@ -575,6 +748,29 @@ impl Host {
                 .await?
                 .map(|(_, link)| link.workspace),
         };
+        for other in elsewhere {
+            let theirs = other.repository().await?;
+            theirs.catch_up(theirs.main_workspace()).await?;
+            if let Some(name) = &workspace {
+                self.workspace_closed(child, &theirs.workspace_dir(name))
+                    .await;
+            }
+            theirs
+                .discard(Discard {
+                    run: child.clone(),
+                    onto: Onto::Trunk,
+                    workspace: workspace.clone(),
+                })
+                .await?;
+        }
+        // What landed at home is its parent's now: nothing of it goes.
+        if landed_home {
+            return Ok(());
+        }
+        if self.is_main(&parent) {
+            repository.catch_up(repository.main_workspace()).await?;
+        }
+        let onto = self.onto_of(&parent);
         if let Some(name) = &workspace {
             self.workspace_closed(child, &repository.workspace_dir(name))
                 .await;
@@ -608,7 +804,10 @@ impl Host {
 
     /// The workspace `run` works in: as this session knows it, or as its
     /// latest link says.
-    async fn workspace_of(&self, run: &RunId) -> anyhow::Result<String> {
+    pub(super) async fn workspace_of(
+        &self,
+        run: &RunId,
+    ) -> anyhow::Result<String> {
         match self.session_of(run).workspace {
             Some(name) => Ok(name),
             None => self
@@ -624,12 +823,17 @@ impl Host {
     /// Everything landing `child` needs, once both runs are idle; to
     /// read it without landing (a preview or a forecast), the parent may
     /// be running.
+    ///
+    /// `on` is the run it lands on: its parent, in its home, or the
+    /// main chat of another repository it works in (ADR 0075).
     pub(super) async fn landing(
         &self,
         child: &RunId,
+        on: &RunId,
         reading: Reading,
     ) -> anyhow::Result<LandingPlan> {
-        let parent = self.parent_of(child).await?;
+        let parent = on.clone();
+        let elsewhere = self.elsewhere(child, on).await?;
         match self.ending_of(child).await? {
             None => {}
             Some(Ending::Landed { .. }) => {
@@ -638,6 +842,16 @@ impl Host {
             Some(Ending::Dropped) => {
                 anyhow::bail!("{} was dropped; it cannot land", child.0)
             }
+        }
+        // A chat that works in several repositories lands once in each.
+        if reading != Reading::Forecast
+            && self.landed_on(child, &parent).await?
+        {
+            anyhow::bail!(
+                "{} landed in {} already",
+                child.0,
+                self.slot_of_run(&parent).await?.name
+            );
         }
         for run in [child, &parent] {
             self.settle(run).await;
@@ -652,7 +866,10 @@ impl Host {
                 anyhow::bail!("{} is still running; land once it stops", run.0);
             }
         }
-        let repository = self.slot_of_run(child).await?.repository().await?;
+        let repository = match &elsewhere {
+            Some(other) => other.repository().await?,
+            None => self.slot_of_run(child).await?.repository().await?,
+        };
         let child_workspace = self.workspace_of(child).await?;
         let parent_workspace = match self.workspace_of(&parent).await {
             // A main chat works in its repository's main workspace.
@@ -703,6 +920,7 @@ impl Host {
             parent_workspace,
             child_workspace,
             child_head,
+            repo: elsewhere.map(|other| other.id.0),
         })
     }
 
@@ -743,7 +961,7 @@ impl Host {
                 .plugin_entries(&other, WORKSPACE_PLUGIN)
                 .await?
                 .iter()
-                .filter_map(|(_, body)| Link::parse(body))
+                .filter_map(|(_, body)| home_link(body))
                 .map(|link| link.workspace)
                 .collect();
             repository.forget_workspaces(names).await?;

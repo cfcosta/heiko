@@ -305,9 +305,25 @@ pub enum WorkspaceEvent {
     PreviewLanding {
         run: RunId,
     },
-    /// Land this child run on its parent, then close it (ADR 0009).
+    /// Land this child run on its parent, then close it (ADR 0009):
+    /// one that works in several repositories lands in each, through
+    /// that repository's own queue (ADR 0075).
     Land {
         run: RunId,
+    },
+    /// Land this run in `repo`, one of the repositories it works in,
+    /// with the conflicting files the person saw there confirmed.
+    LandIn {
+        run: RunId,
+        repo: heiko_ui_plugin::RepoId,
+        #[serde(default)]
+        confirmed: Vec<String>,
+    },
+    /// The person's answer to a run that asked to work in another
+    /// repository of its project (ADR 0075).
+    AnswerRepositoryAsk {
+        run: RunId,
+        allow: bool,
     },
     /// Drop this child run: abandon its own changes and close it.
     DropChild {
@@ -558,6 +574,9 @@ pub struct Workspace {
     pub(crate) kept_branch: Option<RunId>,
     /// Child runs on their way to landing, by run.
     landings: HashMap<RunId, LandingState>,
+    /// The repositories each run is landing in now, when it works in
+    /// several: asked for here, and not answered yet.
+    repo_landings: HashSet<(RunId, heiko_ui_plugin::RepoId)>,
     /// Where each repository's push stands, by repository.
     pushes: HashMap<String, PushState>,
     /// Runs that proposed their landing with `vcs_land` in the turns
@@ -884,6 +903,7 @@ impl Workspace {
             stretch_folds: HashMap::new(),
             kept_branch: None,
             landings: HashMap::new(),
+            repo_landings: HashSet::new(),
             pushes: HashMap::new(),
             proposed: HashSet::new(),
             setup: Setup::default(),

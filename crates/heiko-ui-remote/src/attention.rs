@@ -375,23 +375,29 @@ impl Workspace {
 
     /// What [`Attention::of`] reads of `run`.
     pub fn facts(&self, run: &RunView) -> Facts {
+        // Its own ask to work in another repository first (ADR 0075),
+        // then what a plugin holds it for.
         let asks = run
             .status
             .is_live()
             .then(|| {
-                self.contributions(
-                    points::ASKS,
-                    &points::AtRun { run: run.info() },
+                run.repo_ask.as_ref().map(|ask| ask.reason.clone()).or_else(
+                    || {
+                        self.contributions(
+                            points::ASKS,
+                            &points::AtRun { run: run.info() },
+                        )
+                        .into_iter()
+                        .next()
+                    },
                 )
-                .into_iter()
-                .next()
             })
             .flatten();
         Facts {
             status: Status::of(&run.status),
             turn: run.turn,
             asks,
-            forecast: run.forecast.clone(),
+            forecast: run.landing_forecast(),
             ending: run.ending.clone(),
             queued: self.queued(&run.id).map(|(position, waiting)| Queued {
                 position,

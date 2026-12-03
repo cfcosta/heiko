@@ -379,8 +379,9 @@ fn end(
         None => super::interrupted::card(run, hang, t, cx)
             .or_else(|| super::landing::card(ws, run, hang, t, cx)),
     };
-    let cards: Vec<Div> = super::queue::cards(ws, run, hang, t, cx)
+    let cards: Vec<Div> = super::landing::repository_ask(ws, run, hang, compact, t, cx)
         .into_iter()
+        .chain(super::queue::cards(ws, run, hang, t, cx))
         .chain(card)
         .chain(super::push::card(ws, run, hang, t, cx))
         .collect();

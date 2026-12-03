@@ -131,6 +131,19 @@ first its home. Every repository belongs to exactly one project.
   its home first (`HostRecord { project, repos }`). The interface takes a
   run's project from where its home repository is now, so a repository
   that moves to another project takes its runs along.
+- A run starts in one repository and asks before it works in another
+  of its project: its `enter_repository` tool waits for the person
+  (`host/entering.rs`, `Host::repository_asks`,
+  `Host::answer_repository_ask`). Allowed, it gets a workspace of the
+  same name in that repository (`Host::enter_repository`), the store
+  keeps an `EnteredRecord`, and its tools reach the files as
+  `@<repository>/<path>` (`docs/reference/tools.md`). A main chat and a
+  sub-agent keep to their repository.
+- Such a run lands once in each repository, on that repository's main
+  chat and through its queue (`Host::queue_landing_in`,
+  `Host::queue_landing_all`). One that cannot land leaves the others as
+  they are. The run ends once it landed in each; until then it takes no
+  more messages.
 - The catalog (`heiko-ui-remote/src/catalog.rs`) carries the projects
   and the repositories to every interface, the phone's too. A removed
   project or repository stays in it, marked hidden: its runs leave the

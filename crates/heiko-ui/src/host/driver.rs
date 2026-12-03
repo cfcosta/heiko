@@ -370,6 +370,7 @@ pub(super) fn show_drain(host: &Arc<Host>, report: DrainReport, out: &OutTx) {
     let DrainReport {
         main,
         repo,
+        elsewhere,
         landed,
         failed,
         resolve,
@@ -378,23 +379,20 @@ pub(super) fn show_drain(host: &Arc<Host>, report: DrainReport, out: &OutTx) {
         conflicts,
     } = report;
     let has_landed = !landed.is_empty();
+    // A chat allowed into this repository from another landed here
+    // only: its own card says so, and it ends once it landed in each.
+    let came = host.slot(&repo).map(|slot| slot.id);
+    let shown = |run: RunId, landing: Result<Landing, String>| {
+        match came.clone().filter(|_| elsewhere.contains(&run)) {
+            Some(repo) => HostUpdate::LandedIn { run, repo, landing },
+            None => HostUpdate::Landed { run, landing },
+        }
+    };
     for (run, landing) in landed {
-        send_update(
-            out,
-            HostUpdate::Landed {
-                run,
-                landing: Ok(landing),
-            },
-        );
+        send_update(out, shown(run, Ok(landing)));
     }
     for (run, error) in failed {
-        send_update(
-            out,
-            HostUpdate::Landed {
-                run,
-                landing: Err(error),
-            },
-        );
+        send_update(out, shown(run, Err(error)));
     }
     send_update(
         out,
@@ -534,6 +532,14 @@ pub(super) fn heiko_turn<F>(
 /// Answers what a plugin's host half asked of the conversations (ADR 0037).
 fn answer(host: &Arc<Host>, ask: conversations::Ask, out: &OutTx) {
     match ask {
+        conversations::Ask::Enter { ask } => send_update(
+            out,
+            HostUpdate::RepositoryAsked {
+                run: ask.run,
+                repo: ask.repo,
+                reason: ask.reason,
+            },
+        ),
         conversations::Ask::MakeRepo { kind, name, done } => {
             let done = Answer::new(done);
             let failed = done.clone();
@@ -1391,26 +1397,127 @@ fn handle_workspace_event(
             spawn_host_job(
                 handler,
                 out,
-                async move |host| host.queue_landing(&job_run).await,
+                async move |host| host.queue_landing_all(&job_run).await,
+                move |reports, out| {
+                    for (target, report) in reports {
+                        let error = match report {
+                            Ok(report) => {
+                                show_drain(&shower, report, out);
+                                continue;
+                            }
+                            Err(error) => Err(format!("{error:#}")),
+                        };
+                        // What it has in the other repositories stays
+                        // as it landed.
+                        let run = failed_run.clone();
+                        send_update(
+                            out,
+                            if target.home {
+                                HostUpdate::Landed {
+                                    run,
+                                    landing: error,
+                                }
+                            } else {
+                                HostUpdate::LandedIn {
+                                    run,
+                                    repo: target.repo,
+                                    landing: error,
+                                }
+                            },
+                        );
+                    }
+                },
+                {
+                    let failed_run = run.clone();
+                    move |error, out| {
+                        send_update(
+                            out,
+                            HostUpdate::Landed {
+                                run: failed_run,
+                                landing: Err(error),
+                            },
+                        );
+                    }
+                },
+            );
+        }
+        WorkspaceEvent::LandIn {
+            run,
+            repo,
+            confirmed,
+        } => {
+            let (job_run, failed_run) = (run.clone(), run.clone());
+            let (job_repo, failed_repo) = (repo.clone(), repo.clone());
+            let confirmed = confirmed.clone();
+            let shower = handler.clone();
+            spawn_host_job(
+                handler,
+                out,
+                async move |host| {
+                    let name = host.name_of(&job_repo).ok_or_else(|| {
+                        anyhow::anyhow!("No repository {}", job_repo.0)
+                    })?;
+                    host.queue_landing_in(&job_run, &name, Some(confirmed))
+                        .await
+                },
                 move |report, out| show_drain(&shower, report, out),
                 move |error, out| {
                     send_update(
                         out,
-                        HostUpdate::Landed {
+                        HostUpdate::LandedIn {
                             run: failed_run,
+                            repo: failed_repo,
                             landing: Err(error),
                         },
                     );
                 },
             );
         }
-        WorkspaceEvent::Unqueue { run } => {
-            let run = run.clone();
-            drain_on_host(
+        WorkspaceEvent::AnswerRepositoryAsk { run, allow } => {
+            let (job_run, run, failed_run) =
+                (run.clone(), run.clone(), run.clone());
+            let allow = *allow;
+            spawn_host_job(
                 handler,
                 out,
-                async move |host| host.unqueue(&run).await,
-                "Could not take the chat out of the queue",
+                async move |host| {
+                    host.answer_repository_ask(&job_run, allow).await
+                },
+                move |entered, out| {
+                    send_update(
+                        out,
+                        HostUpdate::RepositoryAnswered { run, entered },
+                    );
+                },
+                move |error, out| {
+                    send_update(
+                        out,
+                        HostUpdate::RepositoryAnswered {
+                            run: failed_run,
+                            entered: None,
+                        },
+                    );
+                    send_alert(
+                        out,
+                        "Could not let the run into the repository",
+                        error,
+                    );
+                },
+            );
+        }
+        WorkspaceEvent::Unqueue { run } => {
+            let run = run.clone();
+            let shower = handler.clone();
+            spawn_host_job(
+                handler,
+                out,
+                async move |host| host.unqueue_all(&run).await,
+                move |reports, out| {
+                    for report in reports {
+                        show_drain(&shower, report, out);
+                    }
+                },
+                alert_handler("Could not take the chat out of the queue"),
             );
         }
         WorkspaceEvent::DismissConflicts { main } => {
@@ -1441,10 +1548,18 @@ fn handle_workspace_event(
                 handler,
                 out,
                 async move |host| {
+                    // Where it waited to land, read before it goes.
+                    let targets = host.landing_targets(&job_run).await?;
                     host.drop_child(&job_run).await?;
-                    host.unqueue(&job_run).await
+                    let mut reports = Vec::new();
+                    for target in targets {
+                        reports.push(
+                            host.unqueue_from(&job_run, &target.on).await?,
+                        );
+                    }
+                    Ok(reports)
                 },
-                move |report, out| {
+                move |reports, out| {
                     send_update(
                         out,
                         HostUpdate::Dropped {
@@ -1452,7 +1567,9 @@ fn handle_workspace_event(
                             result: Ok(()),
                         },
                     );
-                    show_drain(&shower, report, out);
+                    for report in reports {
+                        show_drain(&shower, report, out);
+                    }
                 },
                 move |error, out| {
                     send_update(

@@ -326,6 +326,7 @@ impl Machine {
             changed: true,
             from: None,
             snapshot: false,
+            repo: None,
         }
     }
 
@@ -653,6 +654,7 @@ impl Machine {
                 changed: turn.changed,
                 from: None,
                 snapshot: false,
+                repo: None,
             },
             at,
             snapshot: None,
@@ -716,6 +718,7 @@ impl Machine {
                 changed: !snapshot.paths.is_empty(),
                 from: None,
                 snapshot: true,
+                repo: None,
             },
             at: head,
             snapshot: Some((head_tree, tree)),
@@ -970,6 +973,7 @@ impl Machine {
                     changed: true,
                     from: Some(from.clone()),
                     snapshot: false,
+                    repo: None,
                 },
                 at,
                 snapshot: None,

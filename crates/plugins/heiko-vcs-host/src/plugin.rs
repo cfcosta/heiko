@@ -3,7 +3,9 @@
 //!
 //! The plugin adds the tools, and marks what `@` changes in each `ls`
 //! listing (`docs/reference/vcs.md`, "ls"). It keeps no state per run.
-//! Every run of the agent works in the one workspace the [`Vcs`] opened.
+//! Every run of the agent works in the one workspace the [`Vcs`] opened,
+//! and in those of the repositories it was allowed into since
+//! ([`VcsPlugin::reaching`]), when a call names one.
 
 use std::{path::Path, sync::Arc};
 
@@ -23,6 +25,7 @@ use heiko_ui_plugin::vcs::{ChangeKind, FileChange};
 use serde_json::Value;
 
 use crate::{
+    run_workspace::EnteredRepos,
     tools::{
         Commit,
         Describe,
@@ -35,6 +38,7 @@ use crate::{
         Show,
         Status,
         Undo,
+        Workspaces,
         tool,
     },
     vcs::Vcs,
@@ -50,6 +54,9 @@ const LS: &str = "ls";
 #[derive(Debug, Clone)]
 pub struct VcsPlugin {
     vcs: Vcs,
+    /// The other repositories the run works in, which the tools reach
+    /// by name.
+    entered: EnteredRepos,
     write: bool,
     landing: LandTool,
 }
@@ -67,9 +74,18 @@ impl VcsPlugin {
     pub fn new(vcs: Vcs) -> Self {
         Self {
             vcs,
+            entered: EnteredRepos::default(),
             write: true,
             landing: LandTool::Undeclared,
         }
+    }
+
+    /// Lets the tools act in the repositories of `entered` too, when a
+    /// call names one (`repository`): those a run was allowed into
+    /// beside the one it started in (ADR 0075).
+    pub fn reaching(mut self, entered: EnteredRepos) -> Self {
+        self.entered = entered;
+        self
     }
 
     /// Adds `vcs_land`, for a run that lands on a parent or merges into
@@ -106,20 +122,21 @@ impl Plugin for VcsPlugin {
 
     fn tools(&self) -> Vec<Arc<dyn AgentTool>> {
         let vcs = &self.vcs;
+        let all = Workspaces::new(vcs.clone(), self.entered.clone());
         let mut tools = vec![
-            tool(Status(vcs.clone())),
-            tool(Diff(vcs.clone())),
-            tool(Log(vcs.clone())),
-            tool(Show(vcs.clone())),
+            tool(Status(all.clone())),
+            tool(Diff(all.clone())),
+            tool(Log(all.clone())),
+            tool(Show(all.clone())),
         ];
         if self.write {
             tools.extend([
-                tool(Describe(vcs.clone())),
-                tool(Commit(vcs.clone())),
-                tool(New(vcs.clone())),
-                tool(Restore(vcs.clone())),
-                tool(Resolve(vcs.clone())),
-                tool(Undo(vcs.clone())),
+                tool(Describe(all.clone())),
+                tool(Commit(all.clone())),
+                tool(New(all.clone())),
+                tool(Restore(all.clone())),
+                tool(Resolve(all.clone())),
+                tool(Undo(all.clone())),
             ]);
             let refusal = match &self.landing {
                 LandTool::Undeclared => None,

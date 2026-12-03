@@ -7,6 +7,7 @@ use heiko_ui_remote::queue::{MainConflicts, Waiting, conflicts_remain};
 
 pub use super::queue::QUEUE_PLUGIN;
 use super::{
+    landing::LandingTarget,
     queue::{Drained, Lane, Main, Preview, Record, Unlandable, drain},
     *,
 };
@@ -17,6 +18,10 @@ pub struct DrainReport {
     pub main: RunId,
     /// Its repository.
     pub repo: String,
+    /// The chats among those below whose home is another repository:
+    /// they were allowed into this one, and landed or failed here only
+    /// (ADR 0075).
+    pub elsewhere: Vec<RunId>,
     /// The chats that landed, in order, with what each landing did.
     pub landed: Vec<(RunId, Landing)>,
     /// The chats that could not land, and why: they left the queue.
@@ -59,7 +64,7 @@ impl Main for OnRepo<'_> {
         let child = RunId(run.into());
         self.unlandable(&child).await?;
         self.host
-            .preview_landing(&child)
+            .preview_landing_on(&child, &self.main)
             .await
             .map(|landing| Preview {
                 changes: landing.changes.len(),
@@ -77,7 +82,7 @@ impl Main for OnRepo<'_> {
         }
         let landing = self
             .host
-            .land(&child)
+            .land_on(&child, &self.main)
             .await
             .map_err(|error| self.why(error))?;
         let conflicts = landing.conflicts.clone();
@@ -107,6 +112,12 @@ impl OnRepo<'_> {
         match self.host.ending_of(child).await {
             Ok(Some(_)) => return Err(Unlandable::Gone),
             Ok(None) => {}
+            Err(error) => return Err(Unlandable::Failed(format!("{error:#}"))),
+        }
+        // One that works in several repositories lands here once.
+        match self.host.landed_on(child, &self.main).await {
+            Ok(true) => return Err(Unlandable::Gone),
+            Ok(false) => {}
             Err(error) => return Err(Unlandable::Failed(format!("{error:#}"))),
         }
         if self.host.is_running(&self.main) {
@@ -247,6 +258,62 @@ impl Host {
         child: &RunId,
     ) -> anyhow::Result<DrainReport> {
         let main = self.parent_of(child).await?;
+        self.queue_landing_on(child, &main, None).await
+    }
+
+    /// The person asked to land `child` in `repo`, one of the
+    /// repositories it works in (ADR 0075): it joins that repository's
+    /// main chat's queue, as [`Host::queue_landing`] has it join its
+    /// home's. `confirmed` are the conflicting files the person saw
+    /// there and lands with; none takes its last preview's.
+    pub async fn queue_landing_in(
+        &self,
+        child: &RunId,
+        repo: &str,
+        confirmed: Option<Vec<String>>,
+    ) -> anyhow::Result<DrainReport> {
+        let target = self
+            .landing_targets(child)
+            .await?
+            .into_iter()
+            .find(|target| target.name == repo)
+            .ok_or_else(|| {
+                anyhow::anyhow!("{} does not work in {repo}", child.0)
+            })?;
+        self.queue_landing_on(child, &target.on, confirmed).await
+    }
+
+    /// The person asked to land `child` everywhere: in each repository
+    /// it works in and has not landed in, through that repository's own
+    /// queue, its home first. One that cannot land leaves the others as
+    /// they landed: each repository's report, or why it has none.
+    pub async fn queue_landing_all(
+        &self,
+        child: &RunId,
+    ) -> anyhow::Result<Vec<(LandingTarget, anyhow::Result<DrainReport>)>>
+    {
+        let mut reports = Vec::new();
+        for target in self.landing_targets(child).await? {
+            if self.landed_on(child, &target.on).await? {
+                continue;
+            }
+            let report = self.queue_landing_on(child, &target.on, None).await;
+            reports.push((target, report));
+        }
+        Ok(reports)
+    }
+
+    /// [`Host::queue_landing`] of `child` on `main`: its parent, or the
+    /// main chat of another repository it works in.
+    async fn queue_landing_on(
+        &self,
+        child: &RunId,
+        main: &RunId,
+        confirmed: Option<Vec<String>>,
+    ) -> anyhow::Result<DrainReport> {
+        let main = main.clone();
+        // It lands on its parent, or where it was allowed to work.
+        self.elsewhere(child, &main).await?;
         let state = self.repo_state_of(&main).await?;
         let _draining = state.draining.lock().await;
         if !self.is_main(&main) {
@@ -270,13 +337,16 @@ impl Host {
                 child.0
             );
         }
-        let seen = self
+        let mut seen = self
             .previews
             .lock()
             .expect("not poisoned")
-            .get(child)
+            .get(&(child.clone(), main.clone()))
             .cloned()
             .unwrap_or_default();
+        if let Some(confirmed) = confirmed {
+            seen.conflicts = confirmed;
+        }
         // A chat never previewed lands only cleanly: nobody confirmed
         // conflicts for it.
         let title = self.title_of(child).await?;
@@ -310,6 +380,30 @@ impl Host {
     /// lands.
     pub async fn unqueue(&self, child: &RunId) -> anyhow::Result<DrainReport> {
         let main = self.parent_of(child).await?;
+        self.unqueue_from(child, &main).await
+    }
+
+    /// [`Host::unqueue`] of `child` in every repository it works in:
+    /// each repository's report.
+    pub async fn unqueue_all(
+        &self,
+        child: &RunId,
+    ) -> anyhow::Result<Vec<DrainReport>> {
+        let mut reports = Vec::new();
+        for target in self.landing_targets(child).await? {
+            reports.push(self.unqueue_from(child, &target.on).await?);
+        }
+        Ok(reports)
+    }
+
+    /// Takes `child` out of `main`'s queue; what may land there now
+    /// lands.
+    pub async fn unqueue_from(
+        &self,
+        child: &RunId,
+        main: &RunId,
+    ) -> anyhow::Result<DrainReport> {
+        let main = main.clone();
         let state = self.repo_state_of(&main).await?;
         let _draining = state.draining.lock().await;
         let actions =
@@ -455,6 +549,18 @@ impl Host {
         let resolve = self
             .report_prompt(&drained.reported, &landings, drained.resolve)
             .await;
+        let failed = drained.failed;
+        // Those that came from another repository's main chat.
+        let mut elsewhere = Vec::new();
+        let runs = landings
+            .iter()
+            .map(|(run, _)| run.clone())
+            .chain(failed.iter().map(|(run, _)| RunId(run.as_str().into())));
+        for run in runs {
+            if self.parent_of(&run).await.is_ok_and(|parent| &parent != main) {
+                elsewhere.push(run);
+            }
+        }
         Ok(DrainReport {
             main: main.clone(),
             repo: self
@@ -462,9 +568,9 @@ impl Host {
                 .await
                 .map(|slot| slot.name)
                 .unwrap_or_default(),
+            elsewhere,
             landed: landings,
-            failed: drained
-                .failed
+            failed: failed
                 .into_iter()
                 .map(|(run, why)| (RunId(run.as_str().into()), why))
                 .collect(),

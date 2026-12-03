@@ -82,6 +82,10 @@ pub struct LandingRecord {
     /// close.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub kept: bool,
+    /// The repository it landed in, by id, when that is not the home
+    /// of the chat that landed but one it was allowed into (ADR 0075).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub repo: Option<String>,
 }
 
 /// How a path changed between two trees.
@@ -247,6 +251,10 @@ pub struct Link {
     /// Otherwise it is a change, found by its change id.
     #[serde(default)]
     pub snapshot: bool,
+    /// The repository the commit is in, by id, when it is not the run's
+    /// home: one the run was allowed into (ADR 0075).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub repo: Option<String>,
 }
 
 impl Link {
@@ -413,6 +421,23 @@ pub trait RunWorkspace: Send + Sync {
     /// the plugin that makes the workspace as the run starts, snapshots
     /// it each turn and commits what is left at the end.
     fn agent_plugins(&self) -> Vec<Box<dyn Plugin>>;
+
+    /// Takes `other`, the run's workspace in the repository `repo` (its
+    /// id) of the same VCS, which the run may work in beside this one,
+    /// its home (ADR 0075): `other` is made now when the run is going,
+    /// else as it starts. From then on the run's turns snapshot it and
+    /// link to it too, its end commits what is left there, and the
+    /// VCS's tools reach it by `name`, as the repository is listed.
+    fn enter<'a>(
+        &'a self,
+        repo: &'a str,
+        name: &'a str,
+        other: Arc<dyn RunWorkspace>,
+    ) -> HostFuture<'a, anyhow::Result<()>>;
+
+    /// This workspace, for the VCS that made it to know its own
+    /// ([`RunWorkspace::enter`]).
+    fn as_any(&self) -> &dyn std::any::Any;
 
     /// The paths the workspace's working copy holds in conflict.
     fn conflicts(&self) -> HostFuture<'_, anyhow::Result<Vec<String>>>;

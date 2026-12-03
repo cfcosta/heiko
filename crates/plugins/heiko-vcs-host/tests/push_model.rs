@@ -140,6 +140,7 @@ impl Origin {
             changed: false,
             from: None,
             snapshot: false,
+            repo: None,
         };
         checkout.current([link]).unwrap().remove(0).commit_id
     }

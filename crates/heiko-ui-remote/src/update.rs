@@ -75,6 +75,36 @@ pub enum HostUpdate {
         run: RunId,
         landing: Result<Landing, String>,
     },
+    /// What landing a run did in `repo`, a repository it was allowed
+    /// into after its home (ADR 0075): on that repository's main chat.
+    LandedIn {
+        run: RunId,
+        repo: heiko_ui_plugin::RepoId,
+        landing: Result<Landing, String>,
+    },
+    /// What landing a run that works in several repositories would do
+    /// in `repo`, one of them, and the lines its work there adds and
+    /// removes, worked out in the background.
+    RepoForecast {
+        run: RunId,
+        repo: heiko_ui_plugin::RepoId,
+        added: usize,
+        removed: usize,
+        forecast: Option<crate::attention::Forecast>,
+    },
+    /// A run asks to work in `repo`, another repository of its project,
+    /// by name, and waits for the person (ADR 0075).
+    RepositoryAsked {
+        run: RunId,
+        repo: String,
+        reason: String,
+    },
+    /// The person answered what `run` asked: it works in `entered` too
+    /// now, or, with none, it was refused or could not be let in.
+    RepositoryAnswered {
+        run: RunId,
+        entered: Option<heiko_ui_plugin::RepoId>,
+    },
     Dropped {
         run: RunId,
         result: Result<(), String>,
@@ -259,6 +289,10 @@ impl HostUpdate {
             Self::LandingPreview { .. } => "landing preview",
             Self::Forecast { .. } => "forecast",
             Self::Landed { .. } => "landed",
+            Self::LandedIn { .. } => "landed in",
+            Self::RepoForecast { .. } => "repo forecast",
+            Self::RepositoryAsked { .. } => "repository asked",
+            Self::RepositoryAnswered { .. } => "repository answered",
             Self::Dropped { .. } => "dropped",
             Self::LandingQueue { .. } => "landing queue",
             Self::LandingFinished(..) => "landing finished",

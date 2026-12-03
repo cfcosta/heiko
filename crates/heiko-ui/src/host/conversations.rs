@@ -40,6 +40,12 @@ pub(super) enum Ask {
         text: String,
         done: oneshot::Sender<anyhow::Result<()>>,
     },
+    /// A run asks to work in another repository of its project (ADR
+    /// 0075): the interface shows it until the person answers
+    /// ([`Host::answer_repository_ask`]).
+    Enter {
+        ask: super::entering::RepositoryAsk,
+    },
 }
 
 /// [`Conversations`] on this host.

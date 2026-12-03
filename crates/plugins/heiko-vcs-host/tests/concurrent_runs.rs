@@ -103,6 +103,7 @@ fn change_link(change_id: &str, commit_id: &str) -> Link {
         changed: true,
         from: None,
         snapshot: false,
+        repo: None,
     }
 }
 

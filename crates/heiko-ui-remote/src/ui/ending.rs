@@ -8,7 +8,7 @@ use crate::{
     attention::count,
     route::Route,
     theme::Theme,
-    ui::{BtnKind, BtnSize, Hang, btn, end_card},
+    ui::{BtnKind, BtnSize, Hang, btn, end_card, end_card_multi},
     view::{Ending, RunView},
     workspace::Workspace,
 };
@@ -40,6 +40,22 @@ pub fn landed_card(
         .on_click(cx.listener(move |ws, _, _, cx| {
             ws.navigate(Route::Run(on.clone()), cx)
         }));
+    // One that worked in several repositories: a row for each, with
+    // what waits to be pushed there.
+    if !run.landings.is_empty() {
+        let rows = run
+            .landings
+            .iter()
+            .map(|landing| super::landing::landed_row(ws, run, landing, t, cx))
+            .collect();
+        return Some(end_card_multi(
+            format!("Landed on {target}"),
+            vec![open.into_any_element()],
+            rows,
+            hang,
+            t,
+        ));
+    }
     Some(end_card(
         format!("Landed on {target}"),
         vec![open.into_any_element()],

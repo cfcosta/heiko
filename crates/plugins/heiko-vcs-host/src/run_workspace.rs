@@ -13,6 +13,12 @@
 //! a turn changed, such as memory marking notes about those files stale,
 //! hears of each turn through [`RunWorkspace::on_turn`].
 //!
+//! A run may be allowed into other repositories of its project (ADR
+//! 0075). Its workspace in the one it started in, its home, keeps those
+//! it entered ([`RunWorkspace::enter`]): each turn snapshots and links
+//! them too, the run's end commits what is left there, and the tools
+//! reach them by name.
+//!
 //! [`JjRunWorkspace`] is a run's workspace as the kernel asks it
 //! ([`kernel::RunWorkspace`]): the plugin, the tools beside it, and what
 //! becomes of a sub-agent's work as it ends.
@@ -65,11 +71,85 @@ pub type TurnObserver = Arc<dyn Fn(&TurnSnapshot) + Send + Sync>;
 pub const COMMIT_FIRST: &str = "You have uncommitted changes. Commit your work with `vcs_commit`, \
      with a message a reviewer can read, before you finish.";
 
+/// What follows [`COMMIT_FIRST`] when the uncommitted work is in a
+/// repository the run entered.
+pub const COMMIT_THERE: &str = "Paths that start with `@<name>/` are in \
+     another repository: commit them with `vcs_commit` and `repository` \
+     set to that name.";
+
 /// What the run's model is asked, to describe work it left uncommitted.
 const DESCRIBE: &str = "Write the commit message for this change, in Conventional Commits \
 style: a subject line `type(scope): summary` of at most 72 characters, a \
 blank line, then a short body that says what changed and why. Answer \
 with the message only.";
+
+/// A repository a run was allowed into beside its home (ADR 0075), and
+/// the run's workspace there.
+#[derive(Clone)]
+pub(crate) struct Entered {
+    /// The repository's id, which its links carry.
+    pub(crate) repo: String,
+    /// The name the repository is listed under: what the model says.
+    pub(crate) name: String,
+    workspace: RunWorkspace,
+    /// The last turn's snapshot there, or `@` as the workspace was made,
+    /// to tell what a turn changed.
+    since: Arc<Mutex<Option<String>>>,
+}
+
+impl Entered {
+    pub(crate) fn vcs(&self) -> &Vcs {
+        &self.workspace.vcs
+    }
+
+    /// Makes `run`'s workspace there on trunk, unless it is there: after
+    /// a restart it holds the run's files.
+    async fn ready(&self, run: &RunId) -> Result<(), VcsError> {
+        let name = self.workspace.name.clone();
+        let at = self
+            .workspace
+            .checkout
+            .run(move |checkout| {
+                let trunk = checkout.trunk()?;
+                checkout.add_workspace(&name, &trunk)?;
+                checkout.workspace_head(&name)
+            })
+            .await?;
+        *self.since.lock().expect("not poisoned") = at;
+        *self.workspace.run.lock().expect("not poisoned") = Some(run.clone());
+        self.workspace
+            .finalization_error
+            .lock()
+            .expect("not poisoned")
+            .take();
+        Ok(())
+    }
+}
+
+/// The repositories a run entered, in the order it did. Clones share
+/// them.
+#[derive(Clone, Default)]
+pub struct EnteredRepos(Arc<Mutex<Vec<Entered>>>);
+
+impl fmt::Debug for EnteredRepos {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_list()
+            .entries(self.all().iter().map(|entered| &entered.name))
+            .finish()
+    }
+}
+
+impl EnteredRepos {
+    pub(crate) fn all(&self) -> Vec<Entered> {
+        self.0.lock().expect("not poisoned").clone()
+    }
+
+    /// The repository listed as `name`, if the run entered it.
+    pub(crate) fn named(&self, name: &str) -> Option<Entered> {
+        let entered = self.0.lock().expect("not poisoned");
+        entered.iter().find(|entered| entered.name == name).cloned()
+    }
+}
 
 /// A run's workspace, as a plugin. Build one per run, with a workspace
 /// name of its own, and point the run's other tools at [`Self::dir`].
@@ -89,6 +169,8 @@ pub struct RunWorkspace {
     commits_to: Option<Head>,
     /// A failed end-of-run commit, shared with the caller that spawned it.
     finalization_error: Arc<Mutex<Option<String>>>,
+    /// The other repositories the run works in, when this is its home.
+    entered: EnteredRepos,
 }
 
 impl fmt::Debug for RunWorkspace {
@@ -119,6 +201,7 @@ impl RunWorkspace {
             run: Arc::default(),
             commits_to: None,
             finalization_error: Arc::default(),
+            entered: EnteredRepos::default(),
         })
     }
 
@@ -184,6 +267,65 @@ impl RunWorkspace {
     pub fn vcs(&self) -> &Vcs {
         &self.vcs
     }
+
+    /// The other repositories the run works in, for
+    /// [`crate::VcsPlugin::reaching`].
+    pub fn entered(&self) -> &EnteredRepos {
+        &self.entered
+    }
+
+    /// Takes `other`, the run's workspace in the repository `repo`,
+    /// listed as `name` ([`kernel::RunWorkspace::enter`]): this one is
+    /// the run's home. Entering a repository again changes nothing. The
+    /// workspace there is made on its checkout's trunk, unless it is
+    /// there: now when the run has started, else as it starts.
+    pub async fn enter(
+        &self,
+        repo: &str,
+        name: &str,
+        other: RunWorkspace,
+    ) -> anyhow::Result<()> {
+        if other.name != self.name {
+            anyhow::bail!(
+                "the run's workspace in {name} is named {}, not {}",
+                other.name,
+                self.name
+            );
+        }
+        if other.dir() == self.dir() {
+            anyhow::bail!("{name} is the repository the run started in");
+        }
+        let entered = Entered {
+            repo: repo.to_owned(),
+            name: name.to_owned(),
+            workspace: other,
+            since: Arc::default(),
+        };
+        {
+            let mut all = self.entered.0.lock().expect("not poisoned");
+            if all.iter().any(|known| known.repo == repo) {
+                return Ok(());
+            }
+            if all.iter().any(|known| known.name == name) {
+                anyhow::bail!(
+                    "the run works in another repository named {name}"
+                );
+            }
+            all.push(entered.clone());
+        }
+        // A run that has not started makes it as it starts, which reads
+        // the entered repositories after it sets the run.
+        let Some(run) = self.run() else {
+            return Ok(());
+        };
+        if let Err(error) = entered.ready(&run).await {
+            let mut all = self.entered.0.lock().expect("not poisoned");
+            all.retain(|known| known.repo != repo);
+            return Err(anyhow::Error::new(error)
+                .context(format!("the run's workspace in {name}")));
+        }
+        Ok(())
+    }
 }
 
 #[async_trait]
@@ -199,9 +341,12 @@ impl Plugin for RunWorkspace {
     ) -> Result<Box<dyn PluginRun>, PluginError> {
         *self.run.lock().expect("not poisoned") = Some(ctx.run.clone());
         self.finalization_error.lock().expect("not poisoned").take();
-        // A fork continues from the last turn it inherits.
+        // A fork continues from the last turn it inherits: its link in
+        // this repository, not one in a repository the run entered.
         let inherited = plan.records().iter().rev().find_map(|record| {
-            serde_json::from_value::<Link>(record.clone()).ok()
+            serde_json::from_value::<Link>(record.clone())
+                .ok()
+                .filter(|link| link.repo.is_none())
         });
         let inherited_snapshot = inherited
             .as_ref()
@@ -236,6 +381,14 @@ impl Plugin for RunWorkspace {
             })
             .await?;
         let since = start.or(inherited_snapshot);
+        for entered in self.entered.all() {
+            entered.ready(&ctx.run).await.map_err(|error| {
+                PluginError::Message(format!(
+                    "the run's workspace in {}: {error}",
+                    entered.name
+                ))
+            })?;
+        }
         Ok(Box::new(Turns {
             vcs: self.vcs.clone(),
             name: self.name.clone(),
@@ -246,6 +399,7 @@ impl Plugin for RunWorkspace {
             held: false,
             head: self.head_of(&ctx.run),
             finalization_error: self.finalization_error.clone(),
+            entered: self.entered.clone(),
         }))
     }
 }
@@ -267,11 +421,19 @@ struct Turns {
     /// The head the run's commits move.
     head: Head,
     finalization_error: Arc<Mutex<Option<String>>>,
+    /// The other repositories the run works in.
+    entered: EnteredRepos,
 }
 
 impl Turns {
-    async fn commit_pending(&self, ctx: &PluginCtx) -> Result<(), PluginError> {
-        let working_copy = self.vcs.working_copy().await?;
+    /// Commits what `vcs`'s workspace holds uncommitted, moving `head`.
+    async fn commit_pending(
+        &self,
+        vcs: &Vcs,
+        head: Head,
+        ctx: &PluginCtx,
+    ) -> Result<(), PluginError> {
+        let working_copy = vcs.working_copy().await?;
         if working_copy.is_committed() {
             return Ok(());
         }
@@ -286,7 +448,7 @@ impl Turns {
             )
             .into());
         }
-        let diff = self.vcs.working_copy_diff().await?;
+        let diff = vcs.working_copy_diff().await?;
         let settings = Settings {
             model: self.model.clone(),
             instructions: Some(DESCRIBE.to_owned()),
@@ -307,9 +469,7 @@ impl Turns {
         if message.trim().is_empty() {
             return Err(VcsError::EmptyDescription.into());
         }
-        self.vcs
-            .commit_all(message.trim(), self.head.clone())
-            .await?;
+        vcs.commit_all(message.trim(), head).await?;
         Ok(())
     }
 }
@@ -322,6 +482,37 @@ impl PluginRun for Turns {
         };
         if run != &ctx.run {
             return;
+        }
+        // The home's link is the turn's last record.
+        for entered in self.entered.all() {
+            let since = entered.since.lock().expect("not poisoned").clone();
+            let record = match entered
+                .vcs()
+                .end_turn(Head::Run(ctx.run.clone()), since)
+                .await
+            {
+                Ok(snapshot) => {
+                    *entered.since.lock().expect("not poisoned") =
+                        Some(snapshot.commit_id.clone());
+                    serde_json::to_value(Link {
+                        turn: *turn,
+                        workspace: self.name.clone(),
+                        commit_id: snapshot.commit_id,
+                        change_id: snapshot.change_id,
+                        changed: !snapshot.paths.is_empty(),
+                        from: None,
+                        snapshot: true,
+                        repo: Some(entered.repo.clone()),
+                    })
+                    .unwrap_or_default()
+                }
+                Err(error) => serde_json::json!({
+                    "turn": turn,
+                    "repo": entered.repo,
+                    "error": error.to_string(),
+                }),
+            };
+            let _ = ctx.record(&record).await;
         }
         let record = match self
             .vcs
@@ -341,6 +532,7 @@ impl PluginRun for Turns {
                     changed: !snapshot.paths.is_empty(),
                     from: None,
                     snapshot: true,
+                    repo: None,
                 })
                 .unwrap_or_default()
             }
@@ -354,7 +546,8 @@ impl PluginRun for Turns {
         let _ = ctx.record(&record).await;
     }
 
-    /// Asks once for uncommitted work to be committed.
+    /// Asks once for uncommitted work to be committed, in the home and
+    /// in each repository the run entered.
     async fn before_stop(
         &mut self,
         _message: &AssistantMessage,
@@ -363,14 +556,29 @@ impl PluginRun for Turns {
         if self.held {
             return Ok(StopDecision::Stop);
         }
-        let working_copy = self.vcs.working_copy().await?;
-        if working_copy.paths.is_empty() {
+        let mut paths = self.vcs.working_copy().await?.paths;
+        let mut elsewhere = false;
+        for entered in self.entered.all() {
+            let there = entered.vcs().working_copy().await?.paths;
+            elsewhere |= !there.is_empty();
+            paths.extend(
+                there
+                    .into_iter()
+                    .map(|path| format!("@{}/{path}", entered.name)),
+            );
+        }
+        if paths.is_empty() {
             return Ok(StopDecision::Stop);
         }
         self.held = true;
+        let there = if elsewhere {
+            format!(" {COMMIT_THERE}")
+        } else {
+            String::new()
+        };
         Ok(StopDecision::Continue(format!(
-            "{COMMIT_FIRST} Uncommitted: {}.",
-            working_copy.paths.join(", ")
+            "{COMMIT_FIRST} Uncommitted: {}.{there}",
+            paths.join(", ")
         )))
     }
 
@@ -385,13 +593,39 @@ impl PluginRun for Turns {
         // The finish hook cannot change the run's terminal status. Keep
         // the failure durable and visible to the caller instead of treating
         // a failed commit as a successful handoff.
-        if let Err(error) = self.commit_pending(ctx).await {
+        if let Err(error) =
+            self.commit_pending(&self.vcs, self.head.clone(), ctx).await
+        {
             let error = error.to_string();
             *self.finalization_error.lock().expect("not poisoned") =
                 Some(error.clone());
             let _ = ctx
                 .record(&serde_json::json!({
                     "workspace": self.name,
+                    "finalization_error": error,
+                }))
+                .await;
+        }
+        // Each repository the run entered on its own: one that fails
+        // keeps its error, and the others still commit.
+        for entered in self.entered.all() {
+            let head = Head::Run(ctx.run.clone());
+            let Err(error) =
+                self.commit_pending(entered.vcs(), head, ctx).await
+            else {
+                continue;
+            };
+            let error = error.to_string();
+            *entered
+                .workspace
+                .finalization_error
+                .lock()
+                .expect("not poisoned") = Some(error.clone());
+            let _ = ctx
+                .record(&serde_json::json!({
+                    "workspace": self.name,
+                    "repo": entered.repo,
+                    "repository": entered.name,
                     "finalization_error": error,
                 }))
                 .await;
@@ -493,13 +727,37 @@ impl kernel::RunWorkspace for JjRunWorkspace {
     /// sub-agent declare it all the same, refusing, so every run's tools
     /// match and read each other's prompt cache (ADR 0022).
     fn agent_plugins(&self) -> Vec<Box<dyn Plugin>> {
-        let tools = VcsPlugin::new(self.workspace.vcs().clone());
+        let tools = VcsPlugin::new(self.workspace.vcs().clone())
+            .reaching(self.workspace.entered().clone());
         let tools = match self.kind {
             RunKind::Chat => tools.landing(),
             RunKind::Main => tools.refusing_landing(MAIN_DOES_NOT_LAND),
             RunKind::SubAgent => tools.refusing_landing(SUB_AGENTS_DO_NOT_LAND),
         };
         vec![Box::new(tools), Box::new(self.workspace.clone())]
+    }
+
+    /// `other` must be jj's own: a workspace of another VCS is refused.
+    fn enter<'a>(
+        &'a self,
+        repo: &'a str,
+        name: &'a str,
+        other: Arc<dyn kernel::RunWorkspace>,
+    ) -> HostFuture<'a, anyhow::Result<()>> {
+        Box::pin(async move {
+            let Some(other) = other.as_any().downcast_ref::<Self>() else {
+                anyhow::bail!(
+                    "the run's workspace in {name} is not a jj workspace"
+                );
+            };
+            self.workspace
+                .enter(repo, name, other.workspace.clone())
+                .await
+        })
+    }
+
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
     }
 
     fn conflicts(&self) -> HostFuture<'_, anyhow::Result<Vec<String>>> {

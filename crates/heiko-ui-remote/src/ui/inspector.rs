@@ -133,10 +133,10 @@ fn standing(ws: &Workspace, run: &RunView, t: &Theme) -> AnyElement {
     prop_group(None, rows, t).into_any_element()
 }
 
-/// The repositories the run works in: today its one, which opens its
-/// screen. A main chat's also says its branch and what the forge lacks.
-/// Step 5 of the redesign lists every repository of the run here, each
-/// with what the run changed in it.
+/// The repositories the run works in, its home first, each with what
+/// the run changed in it once that is worked out, and opening the
+/// project's Repositories screen. A main chat's also says its branch
+/// and what the forge lacks.
 fn repositories(
     ws: &Workspace,
     run: &RunView,
@@ -155,13 +155,22 @@ fn repositories(
         names.push(ws.repo_of(run).to_owned());
     }
     let name = names[0].clone();
+    // What a run that works in several changed in each.
+    let changed = |name: &str| {
+        let id = &ws.catalog.repo(name)?.id;
+        run.landings
+            .iter()
+            .find(|landing| &landing.repo == id)
+            .filter(|landing| landing.added + landing.removed > 0)
+            .map(|landing| (landing.added, landing.removed))
+    };
     let mut rows: Vec<AnyElement> = names
         .iter()
         .map(|name| {
             let open = name.clone();
             div()
                 .id(gpui::SharedString::from(format!("panel-repo-{name}")))
-                .child(repo_row(name.clone(), None, t))
+                .child(repo_row(name.clone(), changed(name), t))
                 .on_click(cx.listener(move |ws, _, _, cx| {
                     let project = ws.catalog.project_of_repo(&open);
                     if let Some(id) = project.map(|project| project.id.clone())

@@ -134,6 +134,7 @@ impl Workspace {
             // A landing's card, as this device asked, waits and puts it
             // away; what the host did to the chat is in its run.
             landings: _,
+            repo_landings: _,
             plan_alert: _,
             next_model: _,
             next_model_picked: _,

@@ -39,7 +39,8 @@ let agent = Agent::new(llm).plugin(VcsPlugin::new(vcs));
 - `VcsPlugin::new(vcs)` adds all ten tools. `read_only()` keeps only
   `vcs_status`, `vcs_diff`, `vcs_log` and `vcs_show`.
 - The plugin keeps no state per run. Every run of the agent works in
-  the one workspace that `vcs` opened.
+  the one workspace that `vcs` opened, and, when a call names one with
+  `repository`, in those of `reaching(entered)`.
 - To use the coding tools on the same files, root `CodingTools` at the
   workspace directory.
 
@@ -344,9 +345,26 @@ a change is a `ChangeInfo`:
 A changed path is a `FileChange`:
 `{ "path": "src/lib.rs", "kind": "added" | "modified" | "removed" }`.
 
+## The repository a tool acts in
+
+Every tool but `vcs_land` takes an optional `repository`: "Another
+repository of the project this run works in, by name (default: the
+repository the run started in)". Without it the tool acts on the run's
+workspace in its home, as it always did. With it the tool acts on the
+run's workspace in that repository, which the run must have entered
+(see "Entered repositories"): ids, paths and `vcs_undo`'s operations
+are that workspace's. A name the run has not entered fails, and changes
+nothing (`tools::not_entered`):
+
+```
+This run does not work in the repository `<name>`. Ask to work in it with `enter_repository` first, or leave `repository` out for the repository the run started in.
+```
+
+The `ls` marks are the home's only.
+
 ## Read tools
 
-### vcs_status: `{}`
+### vcs_status: `{ repository? }`
 
 - Text: the working-copy line, one `Parent (@-):` line for each parent,
   then either `The working copy has no changes.` or
@@ -368,7 +386,7 @@ A changed path is a `FileChange`:
   (after a snapshot): `@` sits on the run's newest commit, so they are
   what the run's stack leaves in conflict.
 
-### vcs_diff: `{ change?, paths? }`
+### vcs_diff: `{ change?, paths?, repository? }`
 
 - `change` defaults to the working copy. The diff is against the
   change's parent, or against the merge of its parents.
@@ -385,7 +403,7 @@ A changed path is a `FileChange`:
 - Details: `change`, `files`, `diff` (the diff as in the text, without
   the note), `truncated`.
 
-### vcs_log: `{ limit? }`
+### vcs_log: `{ limit?, repository? }`
 
 - Lists the working copy and its ancestors, newest first, without the
   root commit. There is one change line for each row.
@@ -394,7 +412,7 @@ A changed path is a `FileChange`:
   `[Showing the newest N changes. Use limit=M for more]`.
 - Details: `changes`, `more`.
 
-### vcs_show: `{ change }`
+### vcs_show: `{ change, repository? }`
 
 - Text: `Change ID`, `Commit ID`, `Author`, one `Parent:` line for each
   parent, then `Flags:` when any flag is set, then the full description
@@ -404,14 +422,14 @@ A changed path is a `FileChange`:
 
 ## Write tools
 
-### vcs_describe: `{ message }`
+### vcs_describe: `{ message, repository? }`
 
 - Replaces the working-copy change's description. The change id stays
   the same.
 - Trailing whitespace is trimmed and one newline is added, as jj
   stores descriptions. An empty message clears the description.
 
-### vcs_commit: `{ message, paths? }`
+### vcs_commit: `{ message, paths?, repository? }`
 
 - Does what `jj commit -m` does: describes the working-copy change, and
   then starts a new empty change on top of it as the new `@`. Files do
@@ -461,13 +479,13 @@ A changed path is a `FileChange`:
   `details.calls` once it ended, the only record a stored run has.
   However many times the run proposed, the card opens once.
 
-### vcs_new: `{ message? }`
+### vcs_new: `{ message?, repository? }`
 
 - Starts a new empty change on top of the working copy, with an
   optional description. The old change keeps its description. Files do
   not change.
 
-### vcs_restore: `{ paths, from? }`
+### vcs_restore: `{ paths, from?, repository? }`
 
 - Makes `paths` in the working copy match `from`. By default `from` is
   the working copy's parent. Files that `from` does not have are
@@ -476,7 +494,7 @@ A changed path is a `FileChange`:
 - The files on disk are updated. Details: `restored` (the paths that
   changed) and `working_copy`.
 
-### vcs_resolve: `{ paths }`
+### vcs_resolve: `{ paths, repository? }`
 
 - Explicitly accepts the current native materialization of selected
   markerless file conflicts, including empty and binary files. File
@@ -489,7 +507,7 @@ A changed path is a `FileChange`:
 - Details: `resolved` (accepted paths) and `working_copy`. The resolution
   remains in `@` until `vcs_commit`; `vcs_undo` can undo the resolution.
 
-### vcs_undo: `{}`
+### vcs_undo: `{ repository? }`
 
 - Undoes the newest operation that these tools made in this workspace,
   in the way that `jj undo` does. It merges the parent's view over the
@@ -528,6 +546,7 @@ model gave it, and the real message puts it in backquotes.
 | --------------- | ---------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | all             | cancelled before starting          | `Operation aborted`                                                                                                                                    |
 | all             | jj-lib panicked                    | `jj-lib panicked: <message>`                                                                                                                           |
+| all but land    | `repository` the run has not entered | ``This run does not work in the repository `<name>`. Ask to work in it with `enter_repository` first, or leave `repository` out ...``                |
 | all             | stale working copy                 | `The working copy is stale: another process changed this workspace's commit. ...`                                                                      |
 | ids             | not an id                          | `<rev> is not a change id or a commit id. ... revsets are not accepted.`                                                                               |
 | ids             | unknown change or commit           | `No change matches <rev>`, `No commit matches <rev>`                                                                                                   |
@@ -954,6 +973,9 @@ run's coding tools at `RunWorkspace::dir()`, and give `VcsPlugin` its
   }
   ```
 
+  A link in a repository the run entered also has `"repo": "<id>"`
+  (see "Entered repositories"); the home's has none.
+
   `commit_id` is the snapshot: `@` as the turn left it. Later snapshots
   rewrite `@` under the same change id, so a snapshot link is found by
   its commit id, and `Checkout::current` leaves it as it is. `changed`
@@ -1005,6 +1027,54 @@ run's coding tools at `RunWorkspace::dir()`, and give `VcsPlugin` its
 - `Checkout::stack(head)` lists a run's commits, oldest first: what
   `head` has that trunk lacks. A pull request replays those onto
   GitHub's trunk (see "Pull requests").
+
+### Entered repositories
+
+A run belongs to a project with several repositories (ADR 0075), each a
+checkout of its own. It starts in one, its home, and the person may let
+it into others while it runs. The host makes the run's workspace in the
+other checkout, under the same name (`Repository::run_workspace`), and
+gives it to the home's: `home.enter(id, name, other)`
+(`kernel::RunWorkspace::enter`), where `id` is the repository's id and
+`name` what it is listed under. The home's workspace, its plugin, its
+turns and its tools share the repositories entered (`EnteredRepos`).
+
+- `other` is never added to the agent: its `agent_plugins()` would
+  declare the tools twice and make a second `heiko.vcs` plugin. The
+  home's parts do its work.
+- **Entering** a repository again, by its id, changes nothing. A second
+  repository under a name already entered is refused, and so is a
+  workspace of another VCS, one under another name than the run's, and
+  the home's own checkout.
+- **The workspace** there is made on that checkout's trunk, unless a
+  workspace of that name is there already: it is never reset, since
+  after a restart it holds the run's files. It is made at once when the
+  run has started, else as the run starts, after the home's: the host
+  enters every recorded repository before it resumes a run. A workspace
+  that cannot be made fails the `enter`, or the run's start.
+- **After each turn** each entered workspace is snapshotted as the
+  home's is, with the run's own head in that checkout, `Head::Run`, and
+  its own turn before. Each stores a `Link` with `repo` set to the
+  repository's id, in the order they were entered; the home's link, with
+  no `repo`, is the turn's last record. A failed snapshot there stores
+  `{ "turn": n, "repo": "<id>", "error": "…" }`. Observers hear the
+  home's snapshot only.
+- **Before it stops**, changes in an entered repository hold the run
+  too: its paths are listed as `@<name>/<path>`, followed by
+  `COMMIT_THERE`.
+- **When it finishes**, what is left in each entered workspace is
+  committed as the home's is, with a message written from that
+  workspace's diff, onto the run's head there. A failure is that
+  workspace's own (`other.unlandable()` reports it) and stores
+  `{ "workspace", "repo", "repository", "finalization_error" }`; the
+  other repositories still commit.
+- **A fork** reads only links with no `repo` to find where it starts at
+  home. `Checkout::current` resolves ids in its own checkout: give it
+  only that repository's links.
+- Conflicts, landing, keeping and dropping work stay per repository:
+  the host asks each one's own `RunWorkspace` and `Repository`
+  (`Repository::newest(run, workspace)` is the run's newest commit
+  there).
 
 ## Run heads
 

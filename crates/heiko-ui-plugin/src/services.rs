@@ -15,6 +15,9 @@ use std::{
 pub mod names {
     /// A run's workspace ([`crate::WorkspaceDir`]).
     pub const WORKSPACE_DIR: &str = "heiko.workspace-dir";
+    /// The repositories of a run's project, and those it works in
+    /// ([`crate::RunRepos`]).
+    pub const RUN_REPOS: &str = "heiko.run-repos";
     /// Where the person's skills are ([`crate::SkillsDir`]).
     pub const SKILLS_DIR: &str = "heiko.skills-dir";
     /// What a run's turns leave in its workspace ([`crate::TurnHooks`]).
@@ -57,8 +60,9 @@ pub mod names {
     pub const AGENTS: &str = "heiko.agents";
 
     /// Every service the host offers by name.
-    pub const ALL: [&str; 18] = [
+    pub const ALL: [&str; 19] = [
         WORKSPACE_DIR,
+        RUN_REPOS,
         SKILLS_DIR,
         TURN_HOOKS,
         RUN_COMMANDS,

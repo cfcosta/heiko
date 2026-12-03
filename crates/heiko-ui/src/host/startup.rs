@@ -23,12 +23,18 @@ struct Runs {
 }
 
 async fn runs(store: &Store) -> anyhow::Result<Runs> {
-    let mut tags = HashMap::new();
+    // How each started, with every repository it works in by now.
+    let mut bodies: HashMap<String, Vec<String>> = HashMap::new();
     for (run, body) in store.plugin_entries_everywhere(HOST_RECORD).await? {
-        if let Ok(tag) = serde_json::from_str::<HostRecord>(&body) {
-            tags.entry(run).or_insert(tag);
-        }
+        bodies.entry(run).or_default().push(body);
     }
+    let tags: HashMap<String, HostRecord> = bodies
+        .into_iter()
+        .filter_map(|(run, bodies)| {
+            let tag = HostRecord::of(bodies.iter().map(String::as_str))?;
+            Some((run, tag))
+        })
+        .collect();
     let mut linked: HashMap<String, BTreeSet<String>> = HashMap::new();
     for (run, body) in store.plugin_entries_everywhere(WORKSPACE_PLUGIN).await?
     {
@@ -300,8 +306,10 @@ impl Host {
             let Some(tag) = runs.tags.get(&record.id) else {
                 continue;
             };
-            if tag.repos.first() != Some(repo) || main_ids.contains(&record.id)
-            {
+            // A run owns a workspace and a head in each repository it
+            // works in.
+            let home = tag.repos.first() == Some(repo);
+            if !tag.repos.contains(repo) || main_ids.contains(&record.id) {
                 continue;
             }
             let parent = match &record.kind {
@@ -312,8 +320,10 @@ impl Host {
             // A sub-agent of a run going on is that run's.
             let live = live.contains(&record.id)
                 || parent.as_ref().is_some_and(|parent| live.contains(parent));
+            // In a repository it entered it stands beside that
+            // repository's main chat.
             let keep = match &parent {
-                Some(parent) if !main_ids.contains(parent) => {
+                Some(parent) if home && !main_ids.contains(parent) => {
                     Keep::Run(RunId(parent.as_str().into()))
                 }
                 _ => Keep::Workspace(main.to_owned()),

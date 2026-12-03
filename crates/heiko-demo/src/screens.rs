@@ -32,6 +32,16 @@ pub static SCREENS: &[(&str, Screen)] = &[
         ws.open_repositories(&"heiko-agent".into(), cx);
         ws.toggle_repo_row_menu("heiko-plugins", cx);
     }),
+    // A run asks to work in the project's second repository (ADR
+    // 0075): its ask waits at the end of its chat.
+    ("repository-ask", |ws, _, cx| {
+        ws.navigate(Route::Run(RunId("plugin-docs".into())), cx)
+    }),
+    // A run ready to land in two repositories: one action lands both,
+    // and each has its own.
+    ("land-repositories", |ws, _, cx| {
+        ws.navigate(Route::Run(RunId("rotation-jitter".into())), cx)
+    }),
     ("history", |ws, _, cx| ws.navigate(Route::History, cx)),
     ("plugins", |ws, _, cx| ws.navigate(Route::Plugins, cx)),
     // heiko-memory's settings, one of heiko's Luau plugins (ADR 0050): the
@@ -402,6 +412,7 @@ pub static SCREENS: &[(&str, Screen)] = &[
             landing: landing_preview(false),
             recovered: true,
             kept: false,
+            repo: None,
         };
         ws.apply(HostUpdate::LandingFinished(record), cx);
         ws.navigate(Route::Run(run_id()), cx);

@@ -396,6 +396,45 @@ impl Workspace {
             HostUpdate::Landed { run, landing } => {
                 self.landed(&run, landing, cx)
             }
+            HostUpdate::LandedIn { run, repo, landing } => {
+                self.landed_in(&run, &repo, landing, cx)
+            }
+            HostUpdate::RepoForecast {
+                run,
+                repo,
+                added,
+                removed,
+                forecast,
+            } => {
+                if let Some(view) =
+                    self.runs.iter_mut().find(|view| view.id == run)
+                {
+                    let landing = view.landing_in(&repo);
+                    landing.added = added;
+                    landing.removed = removed;
+                    landing.forecast = forecast;
+                }
+                cx.notify();
+            }
+            HostUpdate::RepositoryAsked { run, repo, reason } => {
+                if let Some(view) =
+                    self.runs.iter_mut().find(|view| view.id == run)
+                {
+                    view.repo_ask = Some(crate::view::RepoAsk { repo, reason });
+                }
+                cx.notify();
+            }
+            HostUpdate::RepositoryAnswered { run, entered } => {
+                if let Some(view) =
+                    self.runs.iter_mut().find(|view| view.id == run)
+                {
+                    view.repo_ask = None;
+                    if let Some(repo) = entered {
+                        view.enter(repo);
+                    }
+                }
+                cx.notify();
+            }
             HostUpdate::Dropped { run, result } => {
                 self.dropped(&run, result, cx)
             }

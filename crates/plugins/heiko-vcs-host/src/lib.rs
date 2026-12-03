@@ -89,6 +89,8 @@ pub use checkout::{
 };
 pub use repository::{JjRepository, JjVcs};
 pub use run_workspace::{
+    COMMIT_THERE,
+    EnteredRepos,
     JjRunWorkspace,
     MAIN_DOES_NOT_LAND,
     RunWorkspace,

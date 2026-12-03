@@ -48,6 +48,7 @@ fn a_chat_that_landed_itself_shows_it_and_stays_open(cx: &mut TestAppContext) {
         },
         recovered: false,
         kept: true,
+        repo: None,
     };
     workspace.update(&mut cx, |ws, cx| {
         ws.apply(HostUpdate::LandedItself(record), cx);

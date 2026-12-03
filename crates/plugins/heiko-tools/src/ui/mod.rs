@@ -555,6 +555,7 @@ impl UiPlugin for ToolsUi {
             .seams(&[heiko_ui_plugin::Seam::Tools])
             .services(&[
                 heiko_ui_plugin::services::names::WORKSPACE_DIR,
+                heiko_ui_plugin::services::names::RUN_REPOS,
                 heiko_ui_plugin::services::names::RUN_WAKE,
                 heiko_ui_plugin::services::names::RUN_COMMANDS,
                 heiko_ui_plugin::services::names::AGENT_REPO,

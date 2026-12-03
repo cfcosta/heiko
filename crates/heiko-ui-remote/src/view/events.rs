@@ -239,6 +239,8 @@ impl RunView {
                 tone: Tone::Danger,
             }),
             RunEvent::RunEnd { stop, cost, .. } => {
+                // What it asked the person went with its turn.
+                self.repo_ask = None;
                 self.usage.cost = self.cost_before + cost;
                 self.status = RunStatus::Finished(stop.clone());
                 self.items.push(Item::Stop {

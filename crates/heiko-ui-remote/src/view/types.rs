@@ -22,6 +22,40 @@ pub enum Ending {
     Dropped,
 }
 
+/// What a run asks the person before it works in another repository of
+/// its project (ADR 0075): what [`RunView::repo_ask`] holds until they
+/// answer.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RepoAsk {
+    /// The repository it asks for, by the name it is listed under.
+    pub repo: String,
+    /// Why, in the run's words.
+    pub reason: String,
+}
+
+/// Where a run that works in several repositories stands in one of
+/// them, as far as landing goes (ADR 0075): what
+/// [`RunView::landings`] holds, one for each.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RepoLanding {
+    pub repo: heiko_ui_plugin::RepoId,
+    /// The lines its work there adds and removes, as last worked out.
+    #[serde(default)]
+    pub added: usize,
+    #[serde(default)]
+    pub removed: usize,
+    /// What landing it there would do, as last worked out; none when it
+    /// has nothing to land there, or nobody looked yet.
+    #[serde(default)]
+    pub forecast: Option<crate::attention::Forecast>,
+    /// It landed there: how many changes.
+    #[serde(default)]
+    pub landed: Option<usize>,
+    /// Why its last landing there did not happen.
+    #[serde(default)]
+    pub failed: Option<String>,
+}
+
 /// One run event, as the Events tab lists it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LogLine {

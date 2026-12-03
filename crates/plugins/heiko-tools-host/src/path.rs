@@ -8,6 +8,14 @@
 //! - A `file://` URL becomes its path.
 //! - A relative path resolves against the tool's root.
 //!
+//! A run of a project with several repositories has them in its root
+//! ([`Root::with_repos`]). Its home's files stay at plain paths. A path
+//! that starts with `@<repository>/`, or is `@<repository>`, where
+//! `<repository>` names another repository of the project, is that
+//! repository's, relative to the run's workspace there. Any other
+//! leading `@` is a mention, as above. A path into a repository the run
+//! was not allowed into is refused, however it is written.
+//!
 //! For reading, a path that does not exist is retried as macOS writes
 //! screenshot names: a narrow no-break space before `AM`/`PM` (either
 //! case), NFD normalization, curly apostrophes, and NFD with curly
@@ -15,17 +23,35 @@
 
 use std::path::{Component, Path, PathBuf};
 
+use heiko_ui_plugin::{ENTER_REPOSITORY, Place, RunRepos};
 use unicode_normalization::UnicodeNormalization;
 
 /// Where a tool's paths resolve: its root directory, and the home
 /// directory `~` stands for. When `confined`, paths may never escape
-/// `dir` (including via `~`, `..`, absolute paths, or symlinks).
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// `dir` (including via `~`, `..`, absolute paths, or symlinks). With
+/// `repos`, `@<repository>/` names another repository of the run's
+/// project, and one the run was not allowed into is refused.
+#[derive(Debug, Clone)]
 pub struct Root {
     dir: PathBuf,
     home: Option<PathBuf>,
     confined: bool,
+    repos: Option<RunRepos>,
 }
+
+/// Two roots are equal when their repositories are too, as they are
+/// now: which the run works in may change later.
+impl PartialEq for Root {
+    fn eq(&self, other: &Self) -> bool {
+        let repos = |root: &Self| root.repos.as_ref().map(RunRepos::all);
+        self.dir == other.dir
+            && self.home == other.home
+            && self.confined == other.confined
+            && repos(self) == repos(other)
+    }
+}
+
+impl Eq for Root {}
 
 const NARROW_NO_BREAK_SPACE: char = '\u{202F}';
 
@@ -47,6 +73,7 @@ impl Root {
             dir: dir.into(),
             home: std::env::var_os("HOME").map(PathBuf::from),
             confined: false,
+            repos: None,
         }
     }
 
@@ -57,6 +84,7 @@ impl Root {
             dir: dir.into(),
             home: None,
             confined: true,
+            repos: None,
         }
     }
 
@@ -66,6 +94,42 @@ impl Root {
             self.home = Some(home.into());
         }
         self
+    }
+
+    /// The repositories of the run's project, which `@<repository>/`
+    /// paths name and which bound where its paths may lie. Ignored when
+    /// confined: an agent's sandbox has one repository.
+    pub fn with_repos(mut self, repos: RunRepos) -> Self {
+        if !self.confined {
+            self.repos = Some(repos);
+        }
+        self
+    }
+
+    /// The repository the run was not allowed into that holds `path`,
+    /// if one does. `None` with no repositories given.
+    pub fn refused_at(&self, path: &Path) -> Option<String> {
+        self.repos.as_ref()?.refused_at(path)
+    }
+
+    /// [`Self::resolve`] among the run's repositories: another
+    /// repository's files by `@<repository>/`, and no path, however it
+    /// is written, into one the run was not allowed into.
+    fn resolve_among(
+        &self,
+        repos: &RunRepos,
+        input: &str,
+    ) -> Result<PathBuf, String> {
+        let resolved = match repos.place(&clean_spaces(input)) {
+            Place::Refused(name) => return Err(refused(&name, input)),
+            // `..` may lead out of it again: checked below.
+            Place::In(_, path) => normalize(&path),
+            Place::Home => self.resolve(input),
+        };
+        match repos.refused_at(&resolved) {
+            Some(name) => Err(refused(&name, input)),
+            None => Ok(resolved),
+        }
     }
 
     pub fn is_confined(&self) -> bool {
@@ -180,7 +244,10 @@ impl Root {
     /// any escape outside `self.dir` when confined.
     pub fn resolve_checked(&self, input: &str) -> Result<PathBuf, String> {
         if !self.confined {
-            return Ok(self.resolve(input));
+            return match &self.repos {
+                Some(repos) => self.resolve_among(repos, input),
+                None => Ok(self.resolve(input)),
+            };
         }
         let cleaned = clean_input(input);
         if cleaned == "~" || cleaned.starts_with("~/") {
@@ -198,7 +265,8 @@ impl Root {
         input: &str,
     ) -> Result<PathBuf, String> {
         if !self.confined {
-            return Ok(self.resolve(input));
+            // No file is touched: nothing to offload.
+            return self.resolve_checked(input);
         }
         let root = self.clone();
         let input = input.to_owned();
@@ -208,10 +276,25 @@ impl Root {
     }
 
     /// [`Self::resolve_read`], rejecting any escape outside `self.dir`
-    /// when confined.
+    /// when confined, and any path into a repository the run was not
+    /// allowed into.
     pub fn resolve_read_checked(&self, input: &str) -> Result<PathBuf, String> {
         if !self.confined {
-            return Ok(self.resolve_read(input));
+            let Some(repos) = &self.repos else {
+                return Ok(self.resolve_read(input));
+            };
+            let resolved = self.resolve_among(repos, input)?;
+            if resolved.exists() {
+                return Ok(resolved);
+            }
+            // A variant is another path: it may lie where the typed one
+            // does not.
+            return Ok(screenshot_variants(&resolved)
+                .into_iter()
+                .find(|candidate| {
+                    repos.refused_at(candidate).is_none() && candidate.exists()
+                })
+                .unwrap_or(resolved));
         }
         let resolved = self.resolve_checked(input)?;
         if resolved.exists() {
@@ -272,12 +355,26 @@ fn screenshot_variants(resolved: &Path) -> Vec<PathBuf> {
     .collect()
 }
 
-/// Normalizes unicode space variants and strips a leading `@` mention.
-fn clean_input(input: &str) -> String {
-    let mut path: String = input
+/// What a path into the repository `name`, which the run was not
+/// allowed into, fails with; `input` is the path as the model gave it.
+fn refused(name: &str, input: &str) -> String {
+    format!(
+        "path is in the repository {name}, which this run has not \
+         entered: ask with the {ENTER_REPOSITORY} tool first: {input}"
+    )
+}
+
+/// Unicode space variants as plain spaces.
+fn clean_spaces(input: &str) -> String {
+    input
         .chars()
         .map(|c| if is_unicode_space(c) { ' ' } else { c })
-        .collect();
+        .collect()
+}
+
+/// Normalizes unicode space variants and strips a leading `@` mention.
+fn clean_input(input: &str) -> String {
+    let mut path = clean_spaces(input);
     if let Some(rest) = path.strip_prefix('@') {
         path = rest.to_owned();
     }

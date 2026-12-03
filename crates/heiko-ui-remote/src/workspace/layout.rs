@@ -387,8 +387,17 @@ impl Workspace {
                 .is_some_and(|state| {
                     !matches!(state, PushState::Pushing { .. })
                 });
+            // A run asking to work in another repository, and one
+            // that finished in several, show their card unasked (ADR
+            // 0075).
+            let several = run.repos.len() > 1
+                && !run.status.is_live()
+                && run.ending.is_none()
+                && ui::landing::target(self, run).is_some();
             let card = usize::from(
                 self.landings.contains_key(&run.id)
+                    || run.repo_ask.is_some()
+                    || several
                     || matches!(run.ending, Some(Ending::Landed { .. }))
                     || run.status == RunStatus::Interrupted
                     || self.queued(&run.id).is_some()
@@ -489,10 +498,13 @@ impl Workspace {
         // Land on the parent, for a finished chat (ADR 0014): it opens
         // the landing card at the end of the chat. A queued chat's card
         // says where it waits instead.
+        // One that works in several repositories has its card there
+        // already, with a Land for each.
         let lands = ui::landing::target(self, run).filter(|_| {
             !run.status.is_live()
                 && !self.closed.contains(&run.id)
                 && self.queued(&run.id).is_none()
+                && run.repos.len() < 2
         });
         if let Some(target) = lands {
             let id = run.id.clone();

@@ -24,6 +24,18 @@ impl Host {
     }
 }
 
+/// What landing a run would do in one of the repositories it works in
+/// ([`Host::forecast_landings`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RepoForecast {
+    pub repo: RepoId,
+    /// The lines its work there adds and removes.
+    pub added: usize,
+    pub removed: usize,
+    /// None when it has nothing to land there.
+    pub forecast: Option<Forecast>,
+}
+
 /// What a repository's runs look like, as far as forecasts go: each
 /// run, whether it is going or closed, and its turn. A change in it may
 /// have moved a parent's head or finished a fork.
@@ -45,6 +57,67 @@ impl Host {
         }
         let landing = self.land_dry(child, Reading::Forecast).await?;
         Ok(Some(Forecast::from(&landing)))
+    }
+
+    /// What landing `child`, which works in several repositories (ADR
+    /// 0075), would do in each it has not landed in, with the lines its
+    /// work there adds and removes: read as
+    /// [`Host::forecast_landing`] reads, writing nothing. Empty for a
+    /// run of one repository. A repository whose main chat is going, or
+    /// that cannot be read now, is left out.
+    pub async fn forecast_landings(
+        &self,
+        child: &RunId,
+    ) -> anyhow::Result<Vec<RepoForecast>> {
+        let targets = self.landing_targets(child).await?;
+        if targets.len() < 2 {
+            return Ok(Vec::new());
+        }
+        let mut found = Vec::new();
+        for target in targets {
+            if self.landed_on(child, &target.on).await? {
+                continue;
+            }
+            self.settle(&target.on).await;
+            if self.is_running(&target.on) {
+                continue;
+            }
+            let Some(slot) = self.slot(&target.name) else {
+                continue;
+            };
+            let repository = slot.repository().await?;
+            let landing = match self
+                .land_dry_on(child, &target.on, Reading::Forecast)
+                .await
+            {
+                Ok(landing) => landing,
+                Err(error) => {
+                    eprintln!(
+                        "heiko-ui: cannot forecast landing {} in {}: {error:#}",
+                        child.0, target.name
+                    );
+                    continue;
+                }
+            };
+            // What its changes add and remove, against the trunk they
+            // would land on.
+            let (mut added, mut removed) = (0, 0);
+            if !landing.changes.is_empty()
+                && let Ok(trunk) = repository.trunk().await
+                && let Ok(files) = repository.diff(&trunk, &landing.head).await
+            {
+                added = files.iter().map(|file| file.added).sum();
+                removed = files.iter().map(|file| file.removed).sum();
+            }
+            found.push(RepoForecast {
+                repo: target.repo,
+                added,
+                removed,
+                forecast: (!landing.changes.is_empty())
+                    .then(|| Forecast::from(&landing)),
+            });
+        }
+        Ok(found)
     }
 
     /// Whether `generation` is still the latest forecast asked for in
@@ -133,9 +206,10 @@ fn forecast_in_background(
             let host = worker;
             tokio::time::sleep(host.forecast_wait).await;
             let mut found = Vec::new();
+            let mut elsewhere = Vec::new();
             for fork in forks {
                 if !host.forecast_current(&repo, generation) {
-                    return Vec::new();
+                    return (Vec::new(), Vec::new());
                 }
                 let Ok(parent) = host.parent_of(&fork).await else {
                     continue;
@@ -145,6 +219,16 @@ fn forecast_in_background(
                 if host.is_running(&fork) || host.is_running(&parent) {
                     continue;
                 }
+                // One that works in several repositories: each one's.
+                match host.forecast_landings(&fork).await {
+                    Ok(repos) => elsewhere.extend(
+                        repos.into_iter().map(|repo| (fork.clone(), repo)),
+                    ),
+                    Err(error) => eprintln!(
+                        "heiko-ui: cannot forecast landing {}: {error:#}",
+                        fork.0
+                    ),
+                }
                 match host.forecast_landing(&fork).await {
                     Ok(forecast) => found.push((fork, forecast)),
                     Err(error) => eprintln!(
@@ -153,14 +237,14 @@ fn forecast_in_background(
                     ),
                 }
             }
-            found
+            (found, elsewhere)
         })
     };
     let host = host.clone();
     let workspace = workspace.downgrade();
     cx.spawn(async move |cx| {
         let _counted = counted;
-        let Ok(found) = job.await else {
+        let Ok((found, elsewhere)) = job.await else {
             return;
         };
         if !host.forecast_current(&repo, generation) {
@@ -169,6 +253,18 @@ fn forecast_in_background(
         let _ = workspace.update(cx, |ws, cx| {
             for (run, forecast) in found {
                 ws.apply(HostUpdate::Forecast { run, forecast }, cx);
+            }
+            for (run, repo) in elsewhere {
+                ws.apply(
+                    HostUpdate::RepoForecast {
+                        run,
+                        repo: repo.repo,
+                        added: repo.added,
+                        removed: repo.removed,
+                        forecast: repo.forecast,
+                    },
+                    cx,
+                );
             }
         });
     })

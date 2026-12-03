@@ -31,11 +31,13 @@ use heiko_ui_plugin::{
     RunCommands,
     RunCtx,
     RunKind,
+    RunRepos,
     RunWake,
     WorkspaceDir,
 };
 use serde_json::Value;
 
+use crate::artifact_prune::NoHome;
 #[cfg(unix)]
 use crate::{
     exec::{Ended, Processes},
@@ -134,10 +136,16 @@ impl HostHalf for ToolsHost {
             .entry(dir.clone())
             .or_default()
             .clone();
+        // Its project's other repositories are reached from the same
+        // root (`path`), once the person allowed it in; an agent's
+        // sandbox has none.
         let root = if run.services.get::<AgentRepo>().is_some() {
             Root::confined(dir.clone())
         } else {
-            Root::new(dir.clone())
+            match run.services.get::<RunRepos>() {
+                Some(repos) => Root::new(dir.clone()).with_repos(repos.clone()),
+                None => Root::new(dir.clone()),
+            }
         };
         let tools = CodingTools::new(root)
             .with_artifacts(artifacts)
@@ -246,17 +254,20 @@ impl HostHalf for ToolsHost {
                 .store
                 .plugin_entries(&run.0, heiko_ui_plugin::HOST_RECORD)
                 .await?;
-            let (_, start) = starts.first().context("run has no repository")?;
-            if starts.len() != 1 {
-                anyhow::bail!("ambiguous repository");
-            }
-            let start: heiko_ui_plugin::HostRecord =
-                serde_json::from_str(start)?;
-            // Its artifacts are kept in its home.
-            let repo = start
+            // Its artifacts are kept in its home, whichever other
+            // repositories it entered since.
+            let home = match crate::artifact_prune::home_of(
+                starts.iter().map(|(_, body)| body.as_str()),
+            ) {
+                Ok(home) => home,
+                Err(NoHome::Missing) => anyhow::bail!("run has no repository"),
+                Err(NoHome::Malformed(error)) => return Err(error.into()),
+                Err(NoHome::Ambiguous) => anyhow::bail!("ambiguous repository"),
+            };
+            let repo = cx
                 .repos
-                .first()
-                .and_then(|home| cx.repos.iter().find(|repo| repo.id == *home))
+                .iter()
+                .find(|repo| repo.id == home)
                 .context("repository unavailable")?;
             let records: Vec<Value> = cx
                 .store

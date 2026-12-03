@@ -163,6 +163,7 @@ pub fn service(name: &str) -> Option<Luau> {
         names::AGENT_REPO => Luau::Hook("env.run.repo_kind"),
         names::TURN_HOOKS => Luau::Hook("turn_end"),
         names::RUN_COMMANDS
+        | names::RUN_REPOS
         | names::RUN_WAKE
         | names::REPO_LAUNCHER
         | names::OUTSIDE_TOOLS

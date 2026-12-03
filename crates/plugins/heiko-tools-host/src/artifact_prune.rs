@@ -9,10 +9,51 @@ use std::{
 use anyhow::{Context as _, bail};
 use heiko_artifacts::{Artifact, Bytes, PruneReport, Quotas};
 use heiko_store::{RunKind, RunRecord, Store};
-use heiko_ui_plugin::{HOST_RECORD, HostRecord, RepoId};
+use heiko_ui_plugin::{EnteredRecord, HOST_RECORD, HostRecord, RepoId};
 use serde_json::Value;
 
 use crate::artifact_grant::{ArtifactRecord, fold_grants};
+
+/// Why a run's [`HOST_RECORD`] bodies name no one home ([`home_of`]).
+#[derive(Debug)]
+pub(crate) enum NoHome {
+    /// The run has no record.
+    Missing,
+    /// Its first record is not a [`HostRecord`].
+    Malformed(serde_json::Error),
+    /// Its records name no home, or more than one.
+    Ambiguous,
+}
+
+/// The repository a run's artifacts are kept in: its home, the first
+/// repository of its first [`HOST_RECORD`] body. `bodies` are all of
+/// them, oldest first. A later one says where else the run works, an
+/// [`EnteredRecord`] or a later start in the same home; any other makes
+/// the home ambiguous.
+pub(crate) fn home_of<'a>(
+    bodies: impl IntoIterator<Item = &'a str>,
+) -> Result<RepoId, NoHome> {
+    let mut bodies = bodies.into_iter();
+    let start: HostRecord =
+        serde_json::from_str(bodies.next().ok_or(NoHome::Missing)?)
+            .map_err(NoHome::Malformed)?;
+    let home = start
+        .repos
+        .into_iter()
+        .next()
+        .filter(|home| !home.0.is_empty())
+        .ok_or(NoHome::Ambiguous)?;
+    for body in bodies {
+        if serde_json::from_str::<EnteredRecord>(body).is_ok() {
+            continue;
+        }
+        match serde_json::from_str::<HostRecord>(body) {
+            Ok(later) if later.repos.first() == Some(&home) => {}
+            _ => return Err(NoHome::Ambiguous),
+        }
+    }
+    Ok(home)
+}
 
 /// Largest reachable message sequence per run. A selected fork contributes
 /// its own complete history and each ancestor only through its fork prefix.
@@ -104,20 +145,24 @@ async fn retained_roots(
     let mut owners = HashMap::new();
     for run in &runs {
         let records = store.plugin_entries(&run.id, HOST_RECORD).await?;
-        let Some((_, body)) = records.first() else {
-            bail!("run {} has no repository record", run.id);
+        // A run's artifacts are kept in its home: its first repository,
+        // whichever others it entered since.
+        let home = match home_of(records.iter().map(|(_, body)| body.as_str()))
+        {
+            Ok(home) => home,
+            Err(NoHome::Missing) => {
+                bail!("run {} has no repository record", run.id)
+            }
+            Err(NoHome::Malformed(error)) => {
+                return Err(anyhow::Error::from(error).context(format!(
+                    "malformed repository record for {}",
+                    run.id
+                )));
+            }
+            Err(NoHome::Ambiguous) => {
+                bail!("ambiguous repository for {}", run.id)
+            }
         };
-        let start: HostRecord =
-            serde_json::from_str(body).with_context(|| {
-                format!("malformed repository record for {}", run.id)
-            })?;
-        // A run's artifacts are kept in its home: its first repository.
-        let Some(home) = start.repos.into_iter().next() else {
-            bail!("ambiguous repository for {}", run.id);
-        };
-        if home.0.is_empty() || records.len() != 1 {
-            bail!("ambiguous repository for {}", run.id);
-        }
         owners.insert(run.id.as_str(), home);
     }
     let mut roots = Vec::new();
@@ -356,6 +401,96 @@ mod tests {
             )
             .await
             .unwrap();
+    }
+
+    /// A run's home is its first record's first repository, whichever
+    /// repositories it entered since: the host records each under the
+    /// same name, and a later start names them all.
+    #[test]
+    fn the_home_is_the_first_records_whatever_the_run_entered_since() {
+        let start = |repos: &[&str]| {
+            json!(HostRecord {
+                project: heiko_ui_plugin::ProjectId("project".into()),
+                repos: repos.iter().map(|id| RepoId((*id).into())).collect(),
+                ..HostRecord::default()
+            })
+            .to_string()
+        };
+        let entered = json!(heiko_ui_plugin::EnteredRecord {
+            entered: RepoId("docs".into()),
+        })
+        .to_string();
+        let home = |bodies: &[&String]| {
+            home_of(bodies.iter().map(|body| body.as_str()))
+        };
+        let agent = RepoId("agent".into());
+        assert_eq!(home(&[&start(&["agent"])]).unwrap(), agent);
+        assert_eq!(home(&[&start(&["agent"]), &entered]).unwrap(), agent);
+        assert_eq!(
+            home(&[&start(&["agent"]), &entered, &start(&["agent", "docs"])])
+                .unwrap(),
+            agent
+        );
+        assert!(matches!(home(&[]), Err(NoHome::Missing)));
+        assert!(matches!(home(&[&entered]), Err(NoHome::Malformed(_))));
+        assert!(matches!(home(&[&start(&[])]), Err(NoHome::Ambiguous)));
+        assert!(matches!(home(&[&start(&[""])]), Err(NoHome::Ambiguous)));
+        // A second start in another home, or a record of neither kind.
+        assert!(matches!(
+            home(&[&start(&["agent"]), &start(&["docs", "agent"])]),
+            Err(NoHome::Ambiguous)
+        ));
+        assert!(matches!(
+            home(&[&start(&["agent"]), &"{}".to_owned()]),
+            Err(NoHome::Ambiguous)
+        ));
+    }
+
+    /// A run that entered another repository of its project still keeps
+    /// its artifacts in its home: its grants are roots there, and none
+    /// in the repository it entered.
+    #[tokio::test]
+    async fn a_run_that_entered_another_repository_keeps_its_artifacts_at_home()
+     {
+        let directory = tempfile::tempdir().unwrap();
+        let store = heiko_store_sqlite::open(directory.path().join("runs.db"))
+            .await
+            .unwrap();
+        create_run_in(&store, "run", RunKind::Root, "agent").await;
+        let bytes =
+            Bytes::new(directory.path().join("artifacts"), Quotas::default())
+                .unwrap();
+        let artifact = bytes
+            .publish_reader(Cursor::new(b"kept"), &CancellationToken::new())
+            .unwrap();
+        let entered = Entry::Plugin {
+            plugin: HOST_RECORD.into(),
+            body: json!(heiko_ui_plugin::EnteredRecord {
+                entered: RepoId("docs".into()),
+            })
+            .to_string(),
+        };
+        let grant = Entry::Plugin {
+            plugin: heiko_tools::ui::NAME.into(),
+            body: json!({
+                "kind": "artifact_grant", "artifact": artifact.clone(),
+                "owner_run_id": "run", "source": "bash output",
+                "source_complete": true
+            })
+            .to_string(),
+        };
+        store
+            .append_turn("run", &[entered, grant], TurnUsage::default())
+            .await
+            .unwrap();
+        let at_home = retained_roots(&store, &RepoId("agent".into()))
+            .await
+            .unwrap();
+        assert!(at_home.contains(&artifact));
+        let entered = retained_roots(&store, &RepoId("docs".into()))
+            .await
+            .unwrap();
+        assert!(entered.is_empty());
     }
 
     #[tokio::test]

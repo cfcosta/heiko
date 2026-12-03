@@ -81,6 +81,8 @@ impl WorkspaceEvent {
             | Self::KeepBranch { .. }
             | Self::PreviewLanding { .. }
             | Self::Land { .. }
+            | Self::LandIn { .. }
+            | Self::AnswerRepositoryAsk { .. }
             | Self::DropChild { .. }
             | Self::Unqueue { .. }
             | Self::ResolveAgain { .. }
@@ -149,6 +151,8 @@ mod tests {
             E::RenameProject { .. } => 37,
             E::RemoveRepo { .. } => 38,
             E::MoveRepo { .. } => 39,
+            E::LandIn { .. } => 40,
+            E::AnswerRepositoryAsk { .. } => 41,
         }
     }
 
@@ -322,6 +326,21 @@ mod tests {
             (E::KeepBranch { run: run() }, true),
             (E::PreviewLanding { run: run() }, true),
             (E::Land { run: run() }, true),
+            (
+                E::LandIn {
+                    run: run(),
+                    repo: heiko_ui_plugin::RepoId("r-2".into()),
+                    confirmed: Vec::new(),
+                },
+                true,
+            ),
+            (
+                E::AnswerRepositoryAsk {
+                    run: run(),
+                    allow: true,
+                },
+                true,
+            ),
             (E::DropChild { run: run() }, true),
             (E::Unqueue { run: run() }, true),
             (E::ResolveAgain { main: run() }, true),
@@ -381,7 +400,7 @@ mod tests {
         let mut seen: Vec<usize> =
             table.iter().map(|(event, _)| variant(event)).collect();
         seen.sort_unstable();
-        let every: Vec<usize> = (0..=39).collect();
+        let every: Vec<usize> = (0..=41).collect();
         assert_eq!(seen, every, "the table has each variant once");
         for (event, asked) in &table {
             assert_eq!(event.from_phone(), *asked, "{event:?}");

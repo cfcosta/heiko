@@ -1669,7 +1669,7 @@ fn slash_plugin_starts_a_chat_in_the_plugins_repository(
 #[gpui::test]
 fn a_luau_command_reaches_its_plugin_with_its_drafts(cx: &mut TestAppContext) {
     let (workspace, mut cx, events) = open_demo(cx);
-    let done = heiko_agent::tool::RunId("plugin-docs".into());
+    let done = heiko_agent::tool::RunId("grep-all-cores".into());
     let draft = heiko_ui_plugin::tree::draft_key(&format!(
         "{}/goal-continuations",
         heiko_luau_plugins::names::GOAL
@@ -1718,7 +1718,7 @@ fn a_luau_command_reaches_its_plugin_with_its_drafts(cx: &mut TestAppContext) {
         [
             (
                 "/goal".to_owned(),
-                "plugin-docs".to_owned(),
+                "grep-all-cores".to_owned(),
                 serde_json::json!({
                     "text": "it ships",
                     "drafts": { "goal-continuations": "4" },

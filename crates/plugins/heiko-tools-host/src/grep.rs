@@ -501,6 +501,9 @@ fn run(
     if root.is_confined() {
         files.retain(|file| root.contains(file));
     }
+    // A search from above a repository the run was not allowed into
+    // leaves its files out.
+    files.retain(|file| root.refused_at(file).is_none());
 
     let mut output_lines: Vec<PresentedLine> = Vec::new();
     let mut match_count = 0usize;

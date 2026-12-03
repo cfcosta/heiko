@@ -44,15 +44,14 @@ impl PluginRun for TagOnce {
     }
 }
 
-/// How a stored run started, if it recorded it.
+/// How a stored run started, if it recorded it, with every repository
+/// it works in by now.
 pub(super) async fn stored_start(
     store: &Store,
     run: &str,
 ) -> Option<HostRecord> {
     let entries = store.plugin_entries(run, HOST_RECORD).await.ok()?;
-    entries
-        .iter()
-        .find_map(|(_, body)| serde_json::from_str::<HostRecord>(body).ok())
+    HostRecord::of(entries.iter().map(|(_, body)| body.as_str()))
 }
 
 /// The repository a stored run recorded as its home, if it did.

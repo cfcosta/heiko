@@ -64,6 +64,8 @@ impl RunView {
             landing_queue: Vec::new(),
             main_conflicts: None,
             forecast: None,
+            repo_ask: None,
+            landings: Vec::new(),
         }
     }
 

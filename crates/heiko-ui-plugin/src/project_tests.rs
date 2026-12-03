@@ -2,12 +2,18 @@
 //! points at a project, their context and its key on the wire, and what
 //! a run and the host record of one.
 
+use std::path::PathBuf;
+
+use hegel::{TestCase, generators as gs};
+
 use crate::{
     HostRecord,
+    Place,
     ProjectCtx,
     ProjectId,
     RepoId,
     RunKind,
+    RunRepos,
     manifest::PointCx as _,
     points::{self, AtProject},
     testing::{project_ctx, repo_ctx, run_ctx},
@@ -82,4 +88,151 @@ fn the_hosts_record_names_the_project_and_the_repositories() {
         serde_json::to_value(&record).unwrap(),
         serde_json::json!({ "project": "p-1", "repos": ["r-1"] })
     );
+}
+
+/// The names a generated project's repositories and requests take: more
+/// than a project has, so some name none of it.
+const NAMES: [&str; 5] = ["agent", "plugins", "docs", "site", "tools"];
+
+fn draw_name(tc: &TestCase) -> &'static str {
+    tc.draw(gs::sampled_from(NAMES.to_vec()))
+}
+
+/// A run's repositories from a home and up to five others, whose names
+/// may repeat each other's and the home's, with the workspace of the
+/// home at `/ws/home`.
+fn draw_repos(tc: &TestCase) -> (RunRepos, &'static str, Vec<&'static str>) {
+    let home = draw_name(tc);
+    let others: Vec<&str> =
+        tc.draw(gs::vecs(gs::sampled_from(NAMES.to_vec())).max_size(5));
+    let repos = RunRepos::new(
+        repo_ctx("project", home),
+        PathBuf::from("/ws/home"),
+        others.iter().map(|name| repo_ctx("project", name)),
+    );
+    (repos, home, others)
+}
+
+/// Whatever the project's repositories are named and whatever is
+/// allowed, in any order: their names are distinct and stay the ones
+/// given, the home is first and the run works in it, in the workspace
+/// it started in; allowing one of the project's says so and shows,
+/// allowing one it does not have says no and changes nothing; and the
+/// ones the run works in are those allowed, in the project's order.
+#[hegel::test(test_cases = 300)]
+fn a_runs_repositories_keep_their_laws_whatever_is_allowed(tc: TestCase) {
+    let (repos, home, others) = draw_repos(&tc);
+    let mut names = vec![home];
+    for name in others {
+        if !names.contains(&name) {
+            names.push(name);
+        }
+    }
+    let named = |repos: &RunRepos| -> Vec<String> {
+        repos.all().into_iter().map(|repo| repo.repo.name).collect()
+    };
+    assert_eq!(named(&repos), names);
+
+    // The model: where the run works in each other repository.
+    let mut works: Vec<Option<PathBuf>> = vec![None; names.len()];
+    works[0] = Some(PathBuf::from("/ws/home"));
+    let count = tc.draw(gs::integers::<usize>().max_value(8));
+    for step in 0..count {
+        let name = draw_name(&tc);
+        let dir = PathBuf::from(format!("/ws/{name}/{step}"));
+        let before = repos.all();
+        let allowed = repos.allow(name, dir.clone());
+        match names.iter().position(|known| *known == name) {
+            // The home stays where it is.
+            Some(0) => {
+                assert!(allowed);
+                assert_eq!(repos.all(), before);
+            }
+            Some(at) => {
+                assert!(allowed);
+                works[at] = Some(dir);
+            }
+            None => {
+                tc.event("unknown");
+                assert!(!allowed);
+                assert_eq!(repos.all(), before);
+            }
+        }
+        let all = repos.all();
+        assert_eq!(named(&repos), names);
+        assert_eq!(
+            all.iter().map(|repo| repo.dir.clone()).collect::<Vec<_>>(),
+            works
+        );
+        let allowed = repos.allowed();
+        assert_eq!(allowed[0], all[0]);
+        assert_eq!(
+            allowed,
+            all.into_iter()
+                .filter(|repo| repo.dir.is_some())
+                .collect::<Vec<_>>()
+        );
+    }
+}
+
+/// `place` agrees with `get`: `@<name>/<path>` is the path in the
+/// run's workspace there when `<name>` is another repository of the
+/// project the run works in, refused when it is one it does not, and
+/// the home's when `<name>` is the home or no repository of the
+/// project. A path with no `@` is the home's.
+#[hegel::test(test_cases = 300)]
+fn place_agrees_with_get(tc: TestCase) {
+    let (repos, home, _) = draw_repos(&tc);
+    for name in tc.draw(gs::vecs(gs::sampled_from(NAMES.to_vec())).max_size(3))
+    {
+        repos.allow(name, PathBuf::from(format!("/ws/{name}")));
+    }
+    let name = draw_name(&tc);
+    let path = tc.draw(gs::sampled_from(vec![
+        "",
+        "file.txt",
+        "src/lib.rs",
+        "../x",
+        "a b/c",
+    ]));
+    let whole = tc.draw(gs::booleans());
+    let input = if whole && path.is_empty() {
+        format!("@{name}")
+    } else {
+        format!("@{name}/{path}")
+    };
+    let expected = match repos.get(name) {
+        Some(repo) if name != home => match repo.dir {
+            Some(dir) => Place::In(name.to_owned(), dir.join(path)),
+            None => Place::Refused(name.to_owned()),
+        },
+        _ => Place::Home,
+    };
+    assert_eq!(repos.place(&input), expected, "{input}");
+    assert_eq!(repos.place(&input[1..]), Place::Home);
+    // Only a whole name counts: `@docs.md` is a file of the home.
+    assert_eq!(repos.place(&format!("@{name}.md")), Place::Home);
+}
+
+/// Pinned: a path is refused in a repository the run does not work in,
+/// by its checkout, its workspaces and its folder, and nowhere else;
+/// one the run works in refuses nothing.
+#[test]
+fn a_path_is_refused_only_in_a_repository_the_run_was_not_allowed_into() {
+    let mut docs = repo_ctx("project", "docs");
+    docs.folder = Some("/home/me/docs".into());
+    let repos = RunRepos::new(
+        repo_ctx("project", "agent"),
+        "/tmp/heiko/agent/run".into(),
+        [docs],
+    );
+    let refused = |path: &str| repos.refused_at(std::path::Path::new(path));
+    for path in ["/tmp/docs/a", "/tmp/heiko/docs/run/a", "/home/me/docs"] {
+        assert_eq!(refused(path), Some("docs".to_owned()), "{path}");
+    }
+    for path in ["/tmp/agent/a", "/tmp/heiko/agent/run/a", "/tmp/docs.md", "/"] {
+        assert_eq!(refused(path), None, "{path}");
+    }
+    assert!(repos.allow("docs", "/tmp/heiko/docs/run".into()));
+    assert_eq!(refused("/tmp/heiko/docs/run/a"), None);
 }

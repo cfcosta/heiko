@@ -208,6 +208,13 @@ pub struct Host {
     list: Arc<Mutex<ProjectList>>,
     /// What the host knows of each run of this session.
     sessions: Arc<Mutex<HashMap<RunId, SessionRun>>>,
+    /// Each run built in this session: its home's workspace, and the
+    /// repositories its tools reach, which entering another adds to
+    /// ([`Host::enter_repository`]).
+    working: Mutex<HashMap<RunId, entering::Working>>,
+    /// Each run's ask to work in another repository of its project,
+    /// until the person answers or its turn ends (ADR 0075).
+    entering: Arc<Mutex<HashMap<RunId, entering::Pending>>>,
     /// Repositories taking in new commits now.
     updating: Arc<Mutex<Vec<String>>>,
     /// What the latest update found.
@@ -307,7 +314,7 @@ pub struct Host {
     /// Held while a landing queue changes or drains: one at a time.
     /// What each chat's last landing preview found: what the person
     /// confirms when they land it.
-    previews: Mutex<HashMap<RunId, queue::Preview>>,
+    previews: Mutex<HashMap<(RunId, RunId), queue::Preview>>,
     /// Hears of conflicts still on a main chat after its turn.
     conflicts_hook: Option<lanes::ConflictsHook>,
     /// What each chat's last turn left, to compact it while it is idle.
@@ -338,10 +345,14 @@ pub struct Host {
 }
 
 /// What the host knows of one run of this session: the repository it
-/// works in, its workspace, and the model it runs on.
+/// started in, those it entered since, its workspace, which has the
+/// same name in each, and the model it runs on.
 #[derive(Debug, Clone, Default)]
 struct SessionRun {
     repo: Option<String>,
+    /// The other repositories it works in, by name, in the order it
+    /// entered them.
+    others: Vec<String>,
     workspace: Option<String>,
     choice: Option<ModelChoice>,
 }
@@ -352,6 +363,7 @@ mod config;
 mod conversations;
 mod crdt;
 mod driver;
+mod entering;
 mod forecast;
 mod going;
 mod history;
@@ -373,8 +385,10 @@ mod uploads;
 pub use self::{
     config::HostConfig,
     driver::{HostChannels, HostEventsTx, HostOut},
+    entering::RepositoryAsk,
+    forecast::RepoForecast,
     history::history,
-    landing::{LANDING_INTENT, LandingStep},
+    landing::{LANDING_INTENT, LandingStep, LandingTarget},
     lanes::{ConflictsHook, DrainReport, QUEUE_PLUGIN},
     repos::NotAdded,
     startup::CUT_OFF,
@@ -650,6 +664,8 @@ impl Host {
             repos,
             list,
             sessions: Arc::default(),
+            working: Mutex::default(),
+            entering: Arc::default(),
             updating: Arc::default(),
             last_update: Arc::default(),
             forecasts: Arc::default(),
@@ -908,8 +924,12 @@ impl Host {
         if closed {
             self.idle.lock().expect("not poisoned").remove(run);
             self.drafts.lock().expect("not poisoned").remove(run);
-            self.previews.lock().expect("not poisoned").remove(run);
+            self.previews
+                .lock()
+                .expect("not poisoned")
+                .retain(|(child, _), _| child != run);
             self.sessions.lock().expect("not poisoned").remove(run);
+            self.working.lock().expect("not poisoned").remove(run);
             self.prs.lock().expect("not poisoned").remove(run);
             self.unread.lock().expect("not poisoned").remove(run);
             self.take_unshown(run);
@@ -1140,6 +1160,10 @@ impl Host {
     /// `main`: the run is its repository's main chat, which commits on
     /// trunk and alone gets `spawn` and `wait`, as runs nest one level (ADR
     /// 0016).
+    ///
+    /// `others` are the repositories of its project the run was allowed
+    /// into before (ADR 0075): it gets a workspace of the same name in
+    /// each.
     async fn agent_for_run(
         &self,
         choice: &ModelChoice,
@@ -1147,7 +1171,8 @@ impl Host {
         name: String,
         main: bool,
         resolving: bool,
-    ) -> anyhow::Result<(Agent, String)> {
+        others: &[RepoSlot],
+    ) -> anyhow::Result<entering::Built> {
         if !self.given_llm && !self.signed_in() {
             anyhow::bail!(
                 "heiko has no model plan to run on. Sign in to a provider on \
@@ -1169,7 +1194,8 @@ impl Host {
                 .clone()
                 .instructions(registered.instructions(kind));
             let models = self.models();
-            let record = self.record_for(&repo.name);
+            let mut record = self.record_for(&repo.name);
+            record.repos.extend(others.iter().map(|other| other.id.clone()));
             move |choice: &ModelChoice, workspace: &dyn RunWorkspace| {
                 let window = models
                     .find(&choice.model)
@@ -1201,15 +1227,26 @@ impl Host {
         };
         // What a run's workspace offers its plugins: the turn hooks, its
         // directory, how its commands start, and what wakes it.
+        let home_ctx = self.repo_ctx(repo);
         let services_of =
             move |workspace: &dyn RunWorkspace,
-                  wake: Option<heiko_ui_plugin::RunWake>| {
+                  wake: Option<heiko_ui_plugin::RunWake>,
+                  repos: Option<heiko_ui_plugin::RunRepos>| {
+                // A sub-agent keeps to its caller's home.
+                let repos = repos.unwrap_or_else(|| {
+                    heiko_ui_plugin::RunRepos::new(
+                        home_ctx.clone(),
+                        workspace.dir(),
+                        Vec::new(),
+                    )
+                });
                 let mut services = Services::default()
                     .offer(names::TURN_HOOKS, workspace.turns())
                     .offer(
                         names::WORKSPACE_DIR,
                         heiko_ui_plugin::WorkspaceDir(workspace.dir()),
                     )
+                    .offer(names::RUN_REPOS, repos)
                     .offer(names::RUN_COMMANDS, commands.clone());
                 if agent_repo {
                     services = services
@@ -1234,6 +1271,29 @@ impl Host {
                 kind,
             })
             .await?;
+        // The run's workspace in each repository it entered before, of
+        // the same name, and what its tools reach: its project's
+        // repositories, those it works in open.
+        let project = registered.project().clone();
+        let repos = heiko_ui_plugin::RunRepos::new(
+            self.repo_ctx(repo),
+            workspace.dir(),
+            if main { Vec::new() } else { project.repos.clone() },
+        );
+        for other in others {
+            let entered = other
+                .repository()
+                .await?
+                .run_workspace(RunSpec {
+                    name: name.clone(),
+                    kind,
+                })
+                .await?;
+            workspace
+                .enter(&other.id.0, &other.name, entered.clone())
+                .await?;
+            repos.allow(&other.name, entered.dir());
+        }
         let agent = for_model(choice, workspace.as_ref());
         let offered = self.models();
         let models: Vec<String> = offered
@@ -1266,33 +1326,48 @@ impl Host {
                             return Box::pin(std::future::ready(Err(error)));
                         }
                     };
-                    let agent = for_model(&choice, child.as_ref()).tool(
-                        RefusingSpawn::with_policy(
+                    let agent = for_model(&choice, child.as_ref())
+                        .tool(RefusingSpawn::with_policy(
                             &child_notes,
                             &refused,
                             &child_policy,
-                        ),
-                    );
+                        ))
+                        .tool(entering::EnterRepository::refusing(
+                            entering::SUB_AGENTS_KEEP_HOME,
+                        ));
                     // A sub-agent is not woken: it ends and lands.
-                    let services = child_services(child.as_ref(), None);
+                    let services = child_services(child.as_ref(), None, None);
                     let registered = registered.clone();
                     Box::pin(async move {
                         let kind = heiko_ui_plugin::RunKind::SubAgent;
                         let built = async {
-                            let run = registered.run(kind, &choice, services);
+                            let run =
+                                registered.run(kind, &choice, services, &[]);
                             let agent = registered
                                 .on_workspace(agent, child.as_ref(), &run)
                                 .await?;
-                            let agent = registered.with_context(agent, kind);
+                            let agent =
+                                registered.with_context(agent, kind, None);
                             registered.agent_plugins(agent, &run).await
                         };
                         built.await.map_err(|error| format!("{error:#}").into())
                     })
                 },
             );
-            agent.tool(spawn)
+            agent.tool(spawn).tool(entering::EnterRepository::refusing(
+                entering::MAIN_KEEPS_HOME,
+            ))
         } else {
-            agent.tool(RefusingSpawn::with_policy(&notes, &models, &sub_policy))
+            // A chat asks before it works in another repository of its
+            // project; every run declares the tool, so all read the
+            // same prompt cache (ADR 0022).
+            agent
+                .tool(RefusingSpawn::with_policy(&notes, &models, &sub_policy))
+                .tool(entering::EnterRepository::asking(
+                    repos.clone(),
+                    self.asks.clone(),
+                    self.entering.clone(),
+                ))
         };
         // heiko's turn resolving a landing's conflicts on main stops only
         // once they are resolved, or after one more try (ADR 0024).
@@ -1307,8 +1382,11 @@ impl Host {
                 let _ = wakes.send((workspace.clone(), text));
             }))
         };
-        let services = services_of(workspace.as_ref(), Some(wake));
-        let run = registered.run(kind, choice, services);
+        let services =
+            services_of(workspace.as_ref(), Some(wake), Some(repos.clone()));
+        let entered: Vec<heiko_ui_plugin::RepoCtx> =
+            others.iter().map(|other| self.repo_ctx(other)).collect();
+        let run = registered.run(kind, choice, services, &entered);
         let agent = registered
             .on_workspace(agent, workspace.as_ref(), &run)
             .await?;
@@ -1316,9 +1394,21 @@ impl Host {
             Some(hold) => agent.plugin(hold),
             None => agent,
         };
-        let agent = registered.with_context(agent, kind);
+        let agent = registered.with_context(
+            agent,
+            kind,
+            (!main).then(|| entering::project_note(&repos)).flatten(),
+        );
         let agent = registered.agent_plugins(agent, &run).await?;
-        Ok((agent, name))
+        Ok(entering::Built {
+            agent,
+            workspace: name,
+            working: entering::Working {
+                home: workspace,
+                repos,
+            },
+            others: others.iter().map(|other| other.name.clone()).collect(),
+        })
     }
 
     /// Starts a chat in `repo`, which must be listed: a fork of the
@@ -1403,9 +1493,11 @@ impl Host {
         // for.
         let name = workspace_name(&branch_slug(&prompt.text));
         // A fork is a chat under the main chat: it spawns none.
-        let (agent, workspace) =
-            self.agent_for_run(choice, repo, name, false, false).await?;
-        let forked = agent
+        let built = self
+            .agent_for_run(choice, repo, name, false, false, &[])
+            .await?;
+        let forked = built
+            .agent
             .fork(&Checkpoint::at(source.clone(), seq))
             .after_turn(turn)
             .start(
@@ -1421,7 +1513,7 @@ impl Host {
                 .store(unshown.len(), std::sync::atomic::Ordering::Release);
         }
         let (id, mut started) =
-            self.track(forked, workspace, choice, &repo.name);
+            self.track(forked, built.tracked(), choice, &repo.name);
         // It started: a landing may go on while its first turn stores
         // what it was asked.
         drop(starting);
@@ -1437,6 +1529,7 @@ impl Host {
                 heiko_ui_plugin::RunKind::Chat,
                 repo,
                 choice,
+                &[],
             ))
             .await;
         let mut inherited: Vec<(String, Vec<serde_json::Value>)> = Vec::new();
@@ -1602,14 +1695,18 @@ impl Host {
         // message.
         let workspace = workspace
             .unwrap_or_else(|| workspace_name(&branch_slug(&prompt.text)));
-        let (agent, workspace) = self
-            .agent_for_run(choice, &repo, workspace, main, resolving)
+        // The repositories it was allowed into before, which it still
+        // works in.
+        let others = self.others_of(run, &repo).await;
+        let built = self
+            .agent_for_run(choice, &repo, workspace, main, resolving, &others)
             .await?;
-        let resumed = agent
+        let resumed = built
+            .agent
             .resume(run)
             .start(Input::new(prompt.text).images(prompt.images), &self.store);
         let (_, mut started) =
-            self.track(resumed, workspace, choice, &repo.name);
+            self.track(resumed, built.tracked(), choice, &repo.name);
         drop(starting);
         started.stored().await?;
         // Nothing lands on a main chat while it works.
@@ -1642,7 +1739,7 @@ impl Host {
         let entries =
             self.store.plugin_entries(&run.0, WORKSPACE_PLUGIN).await?;
         let mut links = entries.iter().filter_map(|(seq, body)| {
-            Link::parse(body).map(|link| (*seq, link))
+            landing::home_link(body).map(|link| (*seq, link))
         });
         Ok(match turn {
             Some(turn) => links.find(|(_, link)| link.turn == turn),
@@ -1786,7 +1883,7 @@ impl Host {
     fn track(
         &self,
         mut run: heiko_agent::agent::Run,
-        workspace: String,
+        built: entering::Tracked,
         choice: &ModelChoice,
         repo: &str,
     ) -> (RunId, Started) {
@@ -1795,10 +1892,15 @@ impl Host {
             id.clone(),
             SessionRun {
                 repo: Some(repo.to_owned()),
-                workspace: Some(workspace),
+                others: built.others,
+                workspace: Some(built.workspace),
                 choice: Some(choice.clone()),
             },
         );
+        self.working
+            .lock()
+            .expect("not poisoned")
+            .insert(id.clone(), built.working);
         self.runs
             .lock()
             .expect("not poisoned")
@@ -1808,6 +1910,7 @@ impl Host {
         let runs = self.runs.clone();
         let settled = self.settled.clone();
         let idle = self.idle.clone();
+        let entering = self.entering.clone();
         let (stored, on_stored) = tokio::sync::oneshot::channel();
         let mut stored = Some(stored);
         self.runtime.spawn(async move {
@@ -1879,6 +1982,8 @@ impl Host {
                     }
                 }
             }
+            // What it asked the person went with its turn.
+            entering.lock().expect("not poisoned").remove(&id);
             runs.lock().expect("not poisoned").remove(&id);
             settled.notify_waiters();
         });
@@ -1904,10 +2009,19 @@ impl Host {
         let record = self.record_for(&repo.name);
         view.project = record.project;
         view.repos = record.repos;
+        // A run that goes on shows where it works by now.
+        for other in self.session_of(&view.id).others {
+            if let Some(slot) = self.slot(&other)
+                && !view.repos.contains(&slot.id)
+            {
+                view.repos.push(slot.id);
+            }
+        }
         view.push_user(prompt.text.clone());
         view.push_pictures(prompt.images.iter().map(Picture::of).collect());
         // What plugins say as it starts.
-        let run = self.run_ctx(heiko_ui_plugin::RunKind::Chat, repo, &choice);
+        let run =
+            self.run_ctx(heiko_ui_plugin::RunKind::Chat, repo, &choice, &[]);
         for (plugin, body) in self.starting(&run).await {
             view.fold(&plugin, &body);
         }
@@ -2111,7 +2225,25 @@ impl Host {
     /// that nothing lands.
     async fn refuse_ended(&self, run: &RunId) -> anyhow::Result<()> {
         match self.ending_of(run).await? {
-            None => Ok(()),
+            // One that works in several repositories and landed in
+            // some has no workspace left there to go on in.
+            None => {
+                let several = stored_start(&self.store, &run.0)
+                    .await
+                    .is_some_and(|start| start.repos.len() > 1);
+                if several
+                    && !history::stored_landings(&self.store, &run.0)
+                        .await?
+                        .is_empty()
+                {
+                    anyhow::bail!(
+                        "This chat landed in some of its repositories, so \
+                         it no longer takes messages. Land it in the \
+                         others, or drop what is left."
+                    );
+                }
+                Ok(())
+            }
             Some(Ending::Landed { on, .. }) => {
                 let on = self.title_of(&on).await?;
                 anyhow::bail!(

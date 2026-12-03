@@ -64,6 +64,26 @@ pub(super) async fn stored_view(
     if let Some(start) = &start {
         view.project = start.project.clone();
         view.repos = start.repos.clone();
+        // Where one that works in several repositories landed so far.
+        if start.repos.len() > 1 {
+            let landed = stored_landings(store, &record.id).await?;
+            view.landings = start
+                .repos
+                .iter()
+                .enumerate()
+                .map(|(at, repo)| crate::view::RepoLanding {
+                    repo: repo.clone(),
+                    landed: landed
+                        .iter()
+                        .find(|(known, _)| match known {
+                            Some(known) => *known == *repo.0,
+                            None => at == 0,
+                        })
+                        .map(|(_, changes)| *changes),
+                    ..Default::default()
+                })
+                .collect();
+        }
     }
     let plugin_cost = store
         .plugin_costs(&record.id)
@@ -101,7 +121,7 @@ pub(super) async fn stored_view(
             .await?
             .iter()
             .filter(|(seq, _)| seq <= fork_seq)
-            .filter_map(|(_, body)| Link::parse(body))
+            .filter_map(|(_, body)| super::landing::home_link(body))
             .map(|link| link.turn)
             .next_back()
             .unwrap_or(0);
@@ -136,11 +156,52 @@ pub(super) async fn stored_ending(
             .map(|(_, body)| (parent.clone(), body))
             .collect()
     };
-    let landings =
-        of_parent(store.plugin_entries(&parent, LANDING_RECORD).await?);
+    let entered = entered_of(store, run).await?;
+    // One that works in several repositories landed when it did in
+    // each: on its parent, and on each other repository's main chat.
+    let landings = if entered.is_empty() {
+        of_parent(store.plugin_entries(&parent, LANDING_RECORD).await?)
+    } else {
+        store.plugin_entries_everywhere(LANDING_RECORD).await?
+    };
     let links =
         of_parent(store.plugin_entries(&parent, WORKSPACE_PLUGIN).await?);
-    Ok(landed(&landings, &links).remove(run))
+    let entered = HashMap::from([(run.to_owned(), entered)]);
+    Ok(landed(&landings, &links, &entered).remove(run))
+}
+
+/// The repositories `run` was allowed into after its home, by id.
+async fn entered_of(store: &Store, run: &str) -> anyhow::Result<Vec<String>> {
+    Ok(store
+        .plugin_entries(run, HOST_RECORD)
+        .await?
+        .iter()
+        .filter_map(|(_, body)| entered(body))
+        .collect())
+}
+
+/// The repository a [`HOST_RECORD`] body says its run entered, by id.
+fn entered(body: &str) -> Option<String> {
+    serde_json::from_str::<heiko_ui_plugin::EnteredRecord>(body)
+        .ok()
+        .map(|record| record.entered.0.to_string())
+}
+
+/// Where `run` landed for good so far: for each landing, the
+/// repository by id (none for its home) and how many changes it
+/// brought.
+pub(super) async fn stored_landings(
+    store: &Store,
+    run: &str,
+) -> anyhow::Result<Vec<(Option<String>, usize)>> {
+    Ok(store
+        .plugin_entries_everywhere(LANDING_RECORD)
+        .await?
+        .iter()
+        .filter_map(|(_, body)| serde_json::from_str::<LandingRecord>(body).ok())
+        .filter(|record| record.from == run && !record.kept)
+        .map(|record| (record.repo, record.landing.changes.len()))
+        .collect())
 }
 
 /// How each run that ended for good ended: the chats that landed or
@@ -152,7 +213,13 @@ pub(super) async fn endings(
 ) -> anyhow::Result<HashMap<String, Ending>> {
     let landings = store.plugin_entries_everywhere(LANDING_RECORD).await?;
     let links = store.plugin_entries_everywhere(WORKSPACE_PLUGIN).await?;
-    let mut endings = landed(&landings, &links);
+    let mut entered_by: HashMap<String, Vec<String>> = HashMap::new();
+    for (run, body) in store.plugin_entries_everywhere(HOST_RECORD).await? {
+        if let Some(repo) = entered(&body) {
+            entered_by.entry(run).or_default().push(repo);
+        }
+    }
+    let mut endings = landed(&landings, &links, &entered_by);
     for (run, _) in store.plugin_entries_everywhere(DROPPED_RECORD).await? {
         endings.insert(run, Ending::Dropped);
     }
@@ -160,10 +227,13 @@ pub(super) async fn endings(
 }
 
 /// The chats that landed, from their parents' `(parent, body)` landing
-/// records and links.
+/// records and links. A chat that was allowed into other repositories
+/// (`entered`, their ids by chat) landed once it did in each of them
+/// too (ADR 0075): until then it is open, with more to land.
 fn landed(
     landings: &[(String, String)],
     links: &[(String, String)],
+    entered: &HashMap<String, Vec<String>>,
 ) -> HashMap<String, Ending> {
     let mut landed: HashMap<String, Ending> = HashMap::new();
     for (parent, body) in links {
@@ -181,19 +251,36 @@ fn landed(
     }
     // A landing's record counts its changes itself, and covers one that
     // brought none. One the chat went on from did not end it (ADR 0034).
+    let mut elsewhere: HashMap<String, HashSet<String>> = HashMap::new();
     for (parent, body) in landings {
-        if let Ok(record) = serde_json::from_str::<LandingRecord>(body)
-            && !record.kept
-        {
-            landed.insert(
-                record.from,
-                Ending::Landed {
-                    on: RunId(parent.as_str().into()),
-                    changes: record.landing.changes.len(),
-                },
-            );
+        let Ok(record) = serde_json::from_str::<LandingRecord>(body) else {
+            continue;
+        };
+        if record.kept {
+            continue;
+        }
+        match record.repo {
+            Some(repo) => {
+                elsewhere.entry(record.from).or_default().insert(repo);
+            }
+            None => {
+                landed.insert(
+                    record.from,
+                    Ending::Landed {
+                        on: RunId(parent.as_str().into()),
+                        changes: record.landing.changes.len(),
+                    },
+                );
+            }
         }
     }
+    landed.retain(|run, _| {
+        entered.get(run).is_none_or(|repos| {
+            repos.iter().all(|repo| {
+                elsewhere.get(run).is_some_and(|done| done.contains(repo))
+            })
+        })
+    });
     landed
 }
 

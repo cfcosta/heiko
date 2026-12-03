@@ -266,7 +266,7 @@ impl Host {
                 self.record_for(&repo.name),
             )
         };
-        let ctx = registered.run(kind, &choice, Services::default());
+        let ctx = registered.run(kind, &choice, Services::default(), &[]);
         let agent = registered.agent_plugins(agent, &ctx).await?;
         // Its events go where a run's do; a stopped compaction's failures
         // are only that it stopped.

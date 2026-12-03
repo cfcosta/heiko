@@ -389,6 +389,7 @@ impl HeadlessState {
                                     landing: landing.clone(),
                                     recovered: false,
                                     kept: false,
+                                    repo: None,
                                 },
                             );
                         let changes = card.changes.len();
@@ -410,19 +411,165 @@ impl HeadlessState {
                                 heiko_ui_remote::view::Item::Landed(card),
                             );
                         }
+                        // One that works in several repositories ends
+                        // once it landed in each (ADR 0075).
+                        let mut ended = true;
                         if let Some(view) = self
                             .synced
                             .runs
                             .iter_mut()
                             .find(|view| view.id == *run)
                         {
-                            view.ending =
-                                Some(heiko_ui_remote::view::Ending::Landed {
-                                    on: parent,
-                                    changes,
-                                });
+                            if let Some(home) = view
+                                .repos
+                                .first()
+                                .cloned()
+                                .filter(|_| view.repos.len() > 1)
+                            {
+                                view.settle_landings();
+                                let landing = view.landing_in(&home);
+                                landing.landed = Some(changes);
+                                landing.failed = None;
+                                landing.forecast = None;
+                                ended = view.landed_everywhere();
+                            }
+                            if ended {
+                                view.ending = Some(
+                                    heiko_ui_remote::view::Ending::Landed {
+                                        on: parent,
+                                        changes,
+                                    },
+                                );
+                            }
                         }
-                        self.synced.closed.insert(run.clone());
+                        if ended {
+                            self.synced.closed.insert(run.clone());
+                        }
+                    }
+                }
+            }
+            HostUpdate::LandedIn { run, repo, landing } => {
+                let Some(child) =
+                    self.synced.runs.iter().find(|r| r.id == *run)
+                else {
+                    return;
+                };
+                let landing = match landing {
+                    Ok(landing) => landing,
+                    Err(error) => {
+                        if let Some(view) = self
+                            .synced
+                            .runs
+                            .iter_mut()
+                            .find(|view| view.id == *run)
+                        {
+                            view.settle_landings();
+                            view.landing_in(repo).failed = Some(error.clone());
+                        }
+                        return;
+                    }
+                };
+                let parent = child.origin.parent().cloned();
+                let card = heiko_ui_remote::view::LandedCard::from_record(
+                    heiko_ui_remote::view::LandingRecord {
+                        from: run.0.to_string(),
+                        title: child.title.clone(),
+                        landing: landing.clone(),
+                        recovered: false,
+                        kept: false,
+                        repo: Some(repo.0.clone()),
+                    },
+                );
+                let changes = card.changes.len();
+                let main = self
+                    .synced
+                    .catalog
+                    .repo_by_id(repo)
+                    .and_then(|listed| listed.main.clone());
+                if let Some(view) = main.and_then(|main| {
+                    self.synced.runs.iter_mut().find(|view| view.id == main)
+                }) {
+                    view.items.push(heiko_ui_remote::view::Item::Landed(card));
+                }
+                let mut ended = false;
+                if let Some(view) =
+                    self.synced.runs.iter_mut().find(|view| view.id == *run)
+                {
+                    view.settle_landings();
+                    let there = view.landing_in(repo);
+                    there.landed = Some(changes);
+                    there.failed = None;
+                    there.forecast = None;
+                    if view.landed_everywhere()
+                        && let Some(parent) = parent
+                    {
+                        let changes = view
+                            .landings
+                            .first()
+                            .and_then(|home| home.landed)
+                            .unwrap_or_default();
+                        view.ending =
+                            Some(heiko_ui_remote::view::Ending::Landed {
+                                on: parent,
+                                changes,
+                            });
+                        ended = true;
+                    }
+                }
+                if ended {
+                    self.synced.queued.remove(run);
+                    self.synced.resuming.remove(run);
+                    self.synced.closed.insert(run.clone());
+                }
+            }
+            HostUpdate::Landed {
+                run,
+                landing: Err(error),
+            } => {
+                // One that works in several repositories keeps the
+                // failure on its home's row.
+                if let Some(view) =
+                    self.synced.runs.iter_mut().find(|view| view.id == *run)
+                    && view.repos.len() > 1
+                    && let Some(home) = view.repos.first().cloned()
+                {
+                    view.settle_landings();
+                    view.landing_in(&home).failed = Some(error.clone());
+                }
+            }
+            HostUpdate::RepoForecast {
+                run,
+                repo,
+                added,
+                removed,
+                forecast,
+            } => {
+                if let Some(view) =
+                    self.synced.runs.iter_mut().find(|view| view.id == *run)
+                {
+                    let landing = view.landing_in(repo);
+                    landing.added = *added;
+                    landing.removed = *removed;
+                    landing.forecast = forecast.clone();
+                }
+            }
+            HostUpdate::RepositoryAsked { run, repo, reason } => {
+                if let Some(view) =
+                    self.synced.runs.iter_mut().find(|view| view.id == *run)
+                {
+                    view.repo_ask = Some(heiko_ui_remote::view::RepoAsk {
+                        repo: repo.clone(),
+                        reason: reason.clone(),
+                    });
+                }
+            }
+            HostUpdate::RepositoryAnswered { run, entered } => {
+                if let Some(view) =
+                    self.synced.runs.iter_mut().find(|view| view.id == *run)
+                {
+                    view.repo_ask = None;
+                    if let Some(repo) = entered {
+                        view.enter(repo.clone());
                     }
                 }
             }
@@ -437,9 +584,6 @@ impl HeadlessState {
             | HostUpdate::Forecast { .. }
             | HostUpdate::Setup(_)
             | HostUpdate::LandingPreview { .. }
-            | HostUpdate::Landed {
-                landing: Err(_), ..
-            }
             | HostUpdate::Dropped { result: Err(_), .. }
             | HostUpdate::LandingQueue { .. }
             | HostUpdate::LandingFinished(_)

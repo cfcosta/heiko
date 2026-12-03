@@ -8,6 +8,7 @@ mod bookmarks;
 mod clone_trunk_config;
 mod concurrent_runs;
 mod conflict_snapshots;
+mod entered_repos;
 mod fork_model;
 mod git_lock;
 mod ids;

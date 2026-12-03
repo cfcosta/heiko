@@ -291,6 +291,26 @@ pub fn history() -> Vec<RunView> {
                 ),
                 _ => {}
             }
+            // It asks to work in the project's second repository (ADR
+            // 0075), and its call waits for the person.
+            if id == "plugin-docs" {
+                view.status = RunStatus::Running;
+                view.apply(&RunEvent::ToolStart {
+                    run: view.id.clone(),
+                    call_id: "enter".into(),
+                    tool: Arc::from(heiko_ui_plugin::ENTER_REPOSITORY),
+                    args: json!({
+                        "repository": "heiko-plugins",
+                        "reason": REPOSITORY_ASK,
+                    }),
+                    parent: None,
+                });
+                view.repo_ask = Some(heiko_ui_remote::view::RepoAsk {
+                    repo: "heiko-plugins".into(),
+                    reason: REPOSITORY_ASK.into(),
+                });
+                return view;
+            }
             let Some(stop) = stop else {
                 view.status = RunStatus::Running;
                 return view;
@@ -415,8 +435,35 @@ fn rotation_jitter() -> RunView {
     );
     view.limits = retry_after().limits;
     view.context = retry_after().context;
+    // It was allowed into the project's second repository too (ADR
+    // 0075), and is ready to land in both.
+    view.enter(heiko_ui_plugin::RepoId("heiko-plugins".into()));
+    let ready = |added, removed| heiko_ui_remote::view::RepoLanding {
+        added,
+        removed,
+        forecast: Some(heiko_ui_remote::attention::Forecast {
+            changes: 1,
+            conflicts: Vec::new(),
+        }),
+        ..Default::default()
+    };
+    for (landing, counts) in view
+        .landings
+        .iter_mut()
+        .zip([ready(3, 1), ready(12, 0)])
+    {
+        *landing = heiko_ui_remote::view::RepoLanding {
+            repo: landing.repo.clone(),
+            ..counts
+        };
+    }
     view
 }
+
+/// What the demo's run asks before it works in the project's second
+/// repository, in its own words.
+pub const REPOSITORY_ASK: &str = "The hooks live in heiko-plugins. Work \
+    there as well as in heiko-agent?";
 
 /// What landing the `backoff` fork would do:
 /// two changes, and with `conflict`, one of them in conflict.

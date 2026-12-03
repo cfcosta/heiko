@@ -455,6 +455,7 @@ fn links_follow_their_change() {
         changed: true,
         from: None,
         snapshot: false,
+        repo: None,
     };
     assert_eq!(checkout.current([link.clone()]).unwrap()[0], link);
 

@@ -19,5 +19,6 @@ mod lock;
 mod ls;
 mod path;
 mod read;
+mod repos;
 mod truncate;
 mod write;

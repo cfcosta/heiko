@@ -40,15 +40,15 @@ pub(crate) fn task(run: &RunView) -> String {
 
 impl Workspace {
     /// The runs working in the repository `repo`: those at home in it
-    /// that still work or wait on the person (asking, stopped, ready to
-    /// land), in the sidebar's order. A run that
-    /// finished with nothing left to do, or was closed, is not among
-    /// them.
+    /// or allowed into it that still work or wait on the person
+    /// (asking, stopped, ready to land), in the sidebar's order. A run
+    /// that finished with nothing left to do, or was closed, is not
+    /// among them.
     pub fn runs_working_in<'a>(&'a self, repo: &'a Repo) -> Vec<&'a RunView> {
         self.runs
             .iter()
             .filter(|run| {
-                run.repos.first() == Some(&repo.id)
+                run.repos.contains(&repo.id)
                     && !self.has_ended(run)
                     && !matches!(
                         self.run_state(run),

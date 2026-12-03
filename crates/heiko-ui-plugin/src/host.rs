@@ -178,6 +178,140 @@ pub struct LeftOut(pub &'static [&'static str]);
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WorkspaceDir(pub PathBuf);
 
+/// The tool a run asks the person with before it works in another
+/// repository of its project (ADR 0075).
+pub const ENTER_REPOSITORY: &str = "enter_repository";
+
+/// One repository of a run's project, as the run's tools reach it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RunRepo {
+    pub repo: RepoCtx,
+    /// The run's workspace in it, once the run works there: its home's
+    /// from the start, another's once the person allowed the run in.
+    pub dir: Option<PathBuf>,
+}
+
+/// The repositories of a run's project, its home first, and which of
+/// them the run works in (ADR 0075). The host puts it in
+/// [`RunCtx::services`]; clones share it, so a repository the person
+/// allows the run into later shows at its tools' next call.
+///
+/// A tool reaches the home's files by plain paths, and another
+/// repository's by `@<repository>/<path>` ([`RunRepos::place`]).
+#[derive(Debug, Clone, Default)]
+pub struct RunRepos(std::sync::Arc<std::sync::Mutex<Vec<RunRepo>>>);
+
+/// Where a tool's path lies among a run's repositories
+/// ([`RunRepos::place`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Place {
+    /// In no other repository of the project: the path is the home's,
+    /// or outside every repository.
+    Home,
+    /// In the repository named, which the run works in: the path there.
+    In(String, PathBuf),
+    /// In the repository named, which the run was not allowed into.
+    Refused(String),
+}
+
+impl RunRepos {
+    /// The repositories of a run whose home is `home`, with its
+    /// workspace at `dir`; `others` are the rest of its project's, none
+    /// of which it works in yet. One named as an earlier one is left
+    /// out.
+    pub fn new(
+        home: RepoCtx,
+        dir: PathBuf,
+        others: impl IntoIterator<Item = RepoCtx>,
+    ) -> Self {
+        let mut repos = vec![RunRepo {
+            repo: home,
+            dir: Some(dir),
+        }];
+        for repo in others {
+            if repos.iter().all(|known| known.repo.name != repo.name) {
+                repos.push(RunRepo { repo, dir: None });
+            }
+        }
+        Self(std::sync::Arc::new(std::sync::Mutex::new(repos)))
+    }
+
+    /// Every repository of the project, the home first.
+    pub fn all(&self) -> Vec<RunRepo> {
+        self.0.lock().expect("not poisoned").clone()
+    }
+
+    /// The repositories the run works in, the home first.
+    pub fn allowed(&self) -> Vec<RunRepo> {
+        let mut repos = self.all();
+        repos.retain(|repo| repo.dir.is_some());
+        repos
+    }
+
+    /// The project's repository `name`.
+    pub fn get(&self, name: &str) -> Option<RunRepo> {
+        self.all().into_iter().find(|repo| repo.repo.name == name)
+    }
+
+    /// Lets the run into the project's repository `name`, with its
+    /// workspace there at `dir`. The home stays where it is; `false`
+    /// when the project has no such repository.
+    pub fn allow(&self, name: &str, dir: PathBuf) -> bool {
+        let mut repos = self.0.lock().expect("not poisoned");
+        match repos.iter_mut().enumerate().find(|(_, repo)| repo.repo.name == name)
+        {
+            Some((0, _)) => true,
+            Some((_, repo)) => {
+                repo.dir = Some(dir);
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// Where `input`, a path as a model gave it, lies: a path that
+    /// starts with `@<repository>/`, or is `@<repository>`, for another
+    /// repository of the project names that repository's files. Any
+    /// other is the home's, `@` mentions of its files included.
+    pub fn place(&self, input: &str) -> Place {
+        let Some(rest) = input.strip_prefix('@') else {
+            return Place::Home;
+        };
+        let (name, path) = rest.split_once('/').unwrap_or((rest, ""));
+        let repos = self.0.lock().expect("not poisoned");
+        match repos.iter().skip(1).find(|repo| repo.repo.name == name) {
+            Some(RunRepo { dir: Some(dir), .. }) => {
+                Place::In(name.to_owned(), dir.join(path))
+            }
+            Some(_) => Place::Refused(name.to_owned()),
+            None => Place::Home,
+        }
+    }
+
+    /// The repository the run was not allowed into that holds the
+    /// absolute path `path`, if one does: its checkout, its folder or
+    /// its workspaces.
+    pub fn refused_at(&self, path: &Path) -> Option<String> {
+        let repos = self.0.lock().expect("not poisoned");
+        let allowed: Vec<&PathBuf> =
+            repos.iter().filter_map(|repo| repo.dir.as_ref()).collect();
+        if allowed.iter().any(|dir| path.starts_with(dir)) {
+            return None;
+        }
+        repos
+            .iter()
+            .filter(|repo| repo.dir.is_none())
+            .find(|repo| {
+                let repo = &repo.repo;
+                [Some(&repo.checkout), Some(&repo.workspaces), repo.folder.as_ref()]
+                    .into_iter()
+                    .flatten()
+                    .any(|root| path.starts_with(root))
+            })
+            .map(|repo| repo.repo.name.clone())
+    }
+}
+
 /// Where the person's skills are: `~/.agents/skills`, the folder other
 /// agents read them from too, or a test's own. A host service, by
 /// [`crate::services::names::SKILLS_DIR`]; what a Luau plugin's
@@ -273,8 +407,9 @@ pub struct RunCtx {
     pub kind: RunKind,
     /// The project the run belongs to, with all its repositories.
     pub project: ProjectCtx,
-    /// The repositories the run works in, its home first. Exactly one
-    /// until a run may enter another of its project's.
+    /// The repositories the run works in as it is built, its home
+    /// first. One it is allowed into later shows in its
+    /// [`RunRepos`].
     pub repos: Vec<RepoCtx>,
     /// The model the run (or sub-agent) runs on.
     pub model: String,
@@ -480,7 +615,8 @@ pub const HOST_RECORD: &str = "heiko-host";
 )]
 pub struct HostRecord {
     pub project: ProjectId,
-    /// Exactly one for now: the home.
+    /// The home first, then each repository the run was allowed into
+    /// by then.
     pub repos: Vec<RepoId>,
     /// The reasoning effort picked, as the plan says it: `auto`, `high`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -491,6 +627,44 @@ pub struct HostRecord {
     /// The directory of the workspace it worked in.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub workspace: Option<String>,
+}
+
+/// What the host records under [`HOST_RECORD`] when the person allows
+/// a run into another repository of its project.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct EnteredRecord {
+    pub entered: RepoId,
+}
+
+impl HostRecord {
+    /// How the run whose [`HOST_RECORD`] bodies are `bodies`, oldest
+    /// first, started, with every repository it works in now: those of
+    /// its first record, then each it entered since, once.
+    pub fn of<'a>(bodies: impl IntoIterator<Item = &'a str>) -> Option<Self> {
+        let mut start: Option<Self> = None;
+        for body in bodies {
+            match &mut start {
+                None => start = serde_json::from_str(body).ok(),
+                Some(start) => {
+                    let repos = match serde_json::from_str::<EnteredRecord>(body)
+                    {
+                        Ok(record) => vec![record.entered],
+                        // A later start records where the run works by
+                        // then.
+                        Err(_) => serde_json::from_str::<Self>(body)
+                            .map(|record| record.repos)
+                            .unwrap_or_default(),
+                    };
+                    for repo in repos {
+                        if !start.repos.contains(&repo) {
+                            start.repos.push(repo);
+                        }
+                    }
+                }
+            }
+        }
+        start
+    }
 }
 
 /// Who a turn's message is from.

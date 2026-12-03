@@ -56,6 +56,8 @@ pub use types::{
     Origin,
     Picture,
     PluginNote,
+    RepoAsk,
+    RepoLanding,
     RunStatus,
     RunUpdate,
     Stored,
@@ -136,9 +138,101 @@ pub struct RunView {
     /// on.
     #[serde(default)]
     pub forecast: Option<crate::attention::Forecast>,
+    /// What the run asks the person before it works in another
+    /// repository of its project (ADR 0075), until they answer or its
+    /// turn ends.
+    #[serde(default)]
+    pub repo_ask: Option<RepoAsk>,
+    /// A run that works in several repositories: where it stands in
+    /// each as far as landing goes, in the order of [`Self::repos`].
+    /// Empty for a run of one repository.
+    #[serde(default)]
+    pub landings: Vec<RepoLanding>,
 }
 
 impl RunView {
+    /// Lets the run into `repo` too: it works there beside its home.
+    /// One it works in already stays once.
+    pub fn enter(&mut self, repo: heiko_ui_plugin::RepoId) {
+        if !self.repos.contains(&repo) {
+            self.repos.push(repo);
+        }
+        self.settle_landings();
+    }
+
+    /// Makes [`Self::landings`] one for each repository of a run that
+    /// works in several, in their order, keeping what is known.
+    pub fn settle_landings(&mut self) {
+        if self.repos.len() < 2 {
+            self.landings.clear();
+            return;
+        }
+        let mut known = std::mem::take(&mut self.landings);
+        self.landings = self
+            .repos
+            .iter()
+            .map(|repo| {
+                match known.iter().position(|landing| &landing.repo == repo) {
+                    Some(at) => known.swap_remove(at),
+                    None => RepoLanding {
+                        repo: repo.clone(),
+                        ..RepoLanding::default()
+                    },
+                }
+            })
+            .collect();
+    }
+
+    /// Where the run stands in `repo` as far as landing goes, to change
+    /// it; `repo` is one it works in.
+    pub fn landing_in(
+        &mut self,
+        repo: &heiko_ui_plugin::RepoId,
+    ) -> &mut RepoLanding {
+        if !self.landings.iter().any(|landing| &landing.repo == repo) {
+            self.landings.push(RepoLanding {
+                repo: repo.clone(),
+                ..RepoLanding::default()
+            });
+        }
+        self.landings
+            .iter_mut()
+            .find(|landing| &landing.repo == repo)
+            .expect("just made")
+    }
+
+    /// What landing the run would do, everywhere it has more to land:
+    /// its home's forecast for a run of one repository, else every
+    /// repository's together.
+    pub fn landing_forecast(&self) -> Option<crate::attention::Forecast> {
+        if self.landings.is_empty() {
+            return self.forecast.clone();
+        }
+        let waiting: Vec<&crate::attention::Forecast> = self
+            .landings
+            .iter()
+            .filter(|landing| landing.landed.is_none())
+            .filter_map(|landing| landing.forecast.as_ref())
+            .collect();
+        (!waiting.is_empty()).then(|| crate::attention::Forecast {
+            changes: waiting.iter().map(|forecast| forecast.changes).sum(),
+            conflicts: waiting
+                .iter()
+                .flat_map(|forecast| forecast.conflicts.iter().cloned())
+                .collect(),
+        })
+    }
+
+    /// Whether a run that works in several repositories landed in each.
+    pub fn landed_everywhere(&self) -> bool {
+        self.repos.len() > 1
+            && self.repos.iter().all(|repo| {
+                self.landings.iter().any(|landing| {
+                    &landing.repo == repo && landing.landed.is_some()
+                })
+            })
+    }
+
     /// Removes pending context-rewrite keys for plugins matching `drop`.
     pub(crate) fn strip_pending_rewrites(
         &mut self,

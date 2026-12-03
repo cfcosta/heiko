@@ -31,6 +31,7 @@ mod push;
 mod queue;
 mod queue_model;
 mod reasoning;
+mod repos_model;
 mod restart;
 mod sync_model;
 mod todo_model;

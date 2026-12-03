@@ -1,5 +1,6 @@
 //! The version-control tools (`docs/reference/vcs.md`, "Tools"). Each
-//! is a [`TypedTool`] on one [`Vcs`], run one call at a time.
+//! is a [`TypedTool`] on a run's [`Workspaces`], run one call at a time:
+//! all but `vcs_land` take the `repository` they act in.
 
 use std::sync::Arc;
 
@@ -16,6 +17,7 @@ use heiko_agent::{
         typed,
     },
 };
+use heiko_ui_plugin::ENTER_REPOSITORY;
 use schemars::JsonSchema;
 use serde::Deserialize;
 use serde_json::Value;
@@ -24,30 +26,90 @@ use crate::{
     ABORTED,
     error::VcsError,
     ops::{self, DEFAULT_LOG_LIMIT, Report},
+    run_workspace::EnteredRepos,
     vcs::{Vcs, Worker},
 };
 
-/// Runs `op` on `vcs`'s thread and turns its report into the output.
+/// The workspaces a run's tools act on: the one in the repository it
+/// started in, and those in the repositories it entered since (ADR
+/// 0075), by the names they are listed under.
+#[derive(Debug, Clone)]
+pub struct Workspaces {
+    home: Vcs,
+    entered: EnteredRepos,
+}
+
+impl From<Vcs> for Workspaces {
+    fn from(home: Vcs) -> Self {
+        Self {
+            home,
+            entered: EnteredRepos::default(),
+        }
+    }
+}
+
+impl Workspaces {
+    /// `home`, and the workspaces of the repositories in `entered`.
+    pub fn new(home: Vcs, entered: EnteredRepos) -> Self {
+        Self { home, entered }
+    }
+
+    /// The workspace in the repository the run started in.
+    pub fn home(&self) -> &Vcs {
+        &self.home
+    }
+
+    /// The workspace a call acts on: the home's, or the one in the
+    /// repository the call names, which the run must have entered.
+    fn of(&self, repository: Option<&str>) -> Result<Vcs, ToolError> {
+        let Some(name) = repository else {
+            return Ok(self.home.clone());
+        };
+        match self.entered.named(name) {
+            Some(entered) => Ok(entered.vcs().clone()),
+            None => Err(not_entered(name).into()),
+        }
+    }
+}
+
+/// What a tool answers when its `repository` names one the run does not
+/// work in.
+pub fn not_entered(name: &str) -> String {
+    format!(
+        "This run does not work in the repository `{name}`. Ask to work \
+         in it with `{ENTER_REPOSITORY}` first, or leave `repository` out \
+         for the repository the run started in."
+    )
+}
+
+/// Runs `op` on the thread of the workspace `repository` names and turns
+/// its report into the output.
 async fn run(
-    vcs: &Vcs,
+    workspaces: &Workspaces,
+    repository: Option<String>,
     ctx: &ToolCtx,
     op: impl FnOnce(&mut Worker) -> Result<Report, VcsError> + Send + 'static,
 ) -> Result<ToolOutput, ToolError> {
     if ctx.cancel.is_cancelled() {
         return Err(ABORTED.into());
     }
+    let vcs = workspaces.of(repository.as_deref())?;
     let report = vcs.call(op).await?;
     let mut output = ToolOutput::text(report.text);
     output.details = Some(report.details);
     Ok(output)
 }
 
-/// `vcs_status`'s arguments: none.
+/// `vcs_status`'s arguments.
 #[derive(Debug, Deserialize, JsonSchema)]
-pub struct StatusArgs {}
+pub struct StatusArgs {
+    /// Another repository of the project this run works in, by name
+    /// (default: the repository the run started in)
+    pub repository: Option<String>,
+}
 
 /// Shows the working copy's changes against its parent, and conflicts.
-pub struct Status(pub Vcs);
+pub struct Status(pub Workspaces);
 
 #[async_trait]
 impl TypedTool for Status {
@@ -57,10 +119,10 @@ impl TypedTool for Status {
 
     async fn call(
         &self,
-        _args: StatusArgs,
+        args: StatusArgs,
         ctx: ToolCtx,
     ) -> Result<ToolOutput, ToolError> {
-        run(&self.0, &ctx, ops::status).await
+        run(&self.0, args.repository, &ctx, ops::status).await
     }
 }
 
@@ -73,10 +135,13 @@ pub struct DiffArgs {
     /// Only these files or directories, relative to the repository root
     /// (default: all)
     pub paths: Option<Vec<String>>,
+    /// Another repository of the project this run works in, by name
+    /// (default: the repository the run started in)
+    pub repository: Option<String>,
 }
 
 /// Shows a change's diff against its parent, as unified diff text.
-pub struct Diff(pub Vcs);
+pub struct Diff(pub Workspaces);
 
 #[async_trait]
 impl TypedTool for Diff {
@@ -89,7 +154,7 @@ impl TypedTool for Diff {
         args: DiffArgs,
         ctx: ToolCtx,
     ) -> Result<ToolOutput, ToolError> {
-        run(&self.0, &ctx, move |worker| {
+        run(&self.0, args.repository, &ctx, move |worker| {
             ops::diff(worker, args.change, args.paths.unwrap_or_default())
         })
         .await
@@ -101,10 +166,13 @@ impl TypedTool for Diff {
 pub struct LogArgs {
     /// Maximum number of changes to show (default: 10, at most 100)
     pub limit: Option<u32>,
+    /// Another repository of the project this run works in, by name
+    /// (default: the repository the run started in)
+    pub repository: Option<String>,
 }
 
 /// Lists the working copy and its ancestors, newest first.
-pub struct Log(pub Vcs);
+pub struct Log(pub Workspaces);
 
 #[async_trait]
 impl TypedTool for Log {
@@ -118,7 +186,10 @@ impl TypedTool for Log {
         ctx: ToolCtx,
     ) -> Result<ToolOutput, ToolError> {
         let limit = args.limit.unwrap_or(DEFAULT_LOG_LIMIT);
-        run(&self.0, &ctx, move |worker| ops::log(worker, limit)).await
+        run(&self.0, args.repository, &ctx, move |worker| {
+            ops::log(worker, limit)
+        })
+        .await
     }
 }
 
@@ -127,10 +198,13 @@ impl TypedTool for Log {
 pub struct ShowArgs {
     /// Change id or commit id (or a unique prefix) to show
     pub change: String,
+    /// Another repository of the project this run works in, by name
+    /// (default: the repository the run started in)
+    pub repository: Option<String>,
 }
 
 /// Shows one change: its ids, author, parents, description and diff.
-pub struct Show(pub Vcs);
+pub struct Show(pub Workspaces);
 
 #[async_trait]
 impl TypedTool for Show {
@@ -143,7 +217,10 @@ impl TypedTool for Show {
         args: ShowArgs,
         ctx: ToolCtx,
     ) -> Result<ToolOutput, ToolError> {
-        run(&self.0, &ctx, move |worker| ops::show(worker, args.change)).await
+        run(&self.0, args.repository, &ctx, move |worker| {
+            ops::show(worker, args.change)
+        })
+        .await
     }
 }
 
@@ -152,10 +229,13 @@ impl TypedTool for Show {
 pub struct DescribeArgs {
     /// The new description; replaces the old one
     pub message: String,
+    /// Another repository of the project this run works in, by name
+    /// (default: the repository the run started in)
+    pub repository: Option<String>,
 }
 
 /// Sets the working-copy change's description.
-pub struct Describe(pub Vcs);
+pub struct Describe(pub Workspaces);
 
 #[async_trait]
 impl TypedTool for Describe {
@@ -168,7 +248,7 @@ impl TypedTool for Describe {
         args: DescribeArgs,
         ctx: ToolCtx,
     ) -> Result<ToolOutput, ToolError> {
-        run(&self.0, &ctx, move |worker| {
+        run(&self.0, args.repository, &ctx, move |worker| {
             ops::describe(worker, args.message)
         })
         .await
@@ -185,10 +265,13 @@ pub struct CommitArgs {
     /// in the new working-copy change.
     #[serde(default)]
     pub paths: Option<Vec<String>>,
+    /// Another repository of the project this run works in, by name
+    /// (default: the repository the run started in)
+    pub repository: Option<String>,
 }
 
 /// Describes the working-copy change and starts a new one on top.
-pub struct Commit(pub Vcs);
+pub struct Commit(pub Workspaces);
 
 #[async_trait]
 impl TypedTool for Commit {
@@ -201,7 +284,7 @@ impl TypedTool for Commit {
         args: CommitArgs,
         ctx: ToolCtx,
     ) -> Result<ToolOutput, ToolError> {
-        run(&self.0, &ctx, move |worker| {
+        run(&self.0, args.repository, &ctx, move |worker| {
             ops::commit(worker, args.message, args.paths)
         })
         .await
@@ -264,10 +347,13 @@ impl TypedTool for Land {
 pub struct NewArgs {
     /// Description for the new change (default: none)
     pub message: Option<String>,
+    /// Another repository of the project this run works in, by name
+    /// (default: the repository the run started in)
+    pub repository: Option<String>,
 }
 
 /// Starts a new empty change on top of the working copy.
-pub struct New(pub Vcs);
+pub struct New(pub Workspaces);
 
 #[async_trait]
 impl TypedTool for New {
@@ -280,7 +366,10 @@ impl TypedTool for New {
         args: NewArgs,
         ctx: ToolCtx,
     ) -> Result<ToolOutput, ToolError> {
-        run(&self.0, &ctx, move |worker| ops::new(worker, args.message)).await
+        run(&self.0, args.repository, &ctx, move |worker| {
+            ops::new(worker, args.message)
+        })
+        .await
     }
 }
 
@@ -293,10 +382,13 @@ pub struct RestoreArgs {
     /// Change id or commit id (or a unique prefix) to take the files from
     /// (default: the working copy's parent)
     pub from: Option<String>,
+    /// Another repository of the project this run works in, by name
+    /// (default: the repository the run started in)
+    pub repository: Option<String>,
 }
 
 /// Restores paths in the working copy from another change.
-pub struct Restore(pub Vcs);
+pub struct Restore(pub Workspaces);
 
 #[async_trait]
 impl TypedTool for Restore {
@@ -309,7 +401,7 @@ impl TypedTool for Restore {
         args: RestoreArgs,
         ctx: ToolCtx,
     ) -> Result<ToolOutput, ToolError> {
-        run(&self.0, &ctx, move |worker| {
+        run(&self.0, args.repository, &ctx, move |worker| {
             ops::restore(worker, args.paths, args.from)
         })
         .await
@@ -320,10 +412,13 @@ impl TypedTool for Restore {
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct ResolveArgs {
     pub paths: Vec<String>,
+    /// Another repository of the project this run works in, by name
+    /// (default: the repository the run started in)
+    pub repository: Option<String>,
 }
 
 /// Accepts the current clean materialization of markerless file conflicts.
-pub struct Resolve(pub Vcs);
+pub struct Resolve(pub Workspaces);
 
 #[async_trait]
 impl TypedTool for Resolve {
@@ -336,19 +431,23 @@ impl TypedTool for Resolve {
         args: ResolveArgs,
         ctx: ToolCtx,
     ) -> Result<ToolOutput, ToolError> {
-        run(&self.0, &ctx, move |worker| {
+        run(&self.0, args.repository, &ctx, move |worker| {
             ops::resolve_conflicts(worker, args.paths)
         })
         .await
     }
 }
 
-/// `vcs_undo`'s arguments: none.
+/// `vcs_undo`'s arguments.
 #[derive(Debug, Deserialize, JsonSchema)]
-pub struct UndoArgs {}
+pub struct UndoArgs {
+    /// Another repository of the project this run works in, by name
+    /// (default: the repository the run started in)
+    pub repository: Option<String>,
+}
 
 /// Undoes the last operation these tools made in this workspace.
-pub struct Undo(pub Vcs);
+pub struct Undo(pub Workspaces);
 
 #[async_trait]
 impl TypedTool for Undo {
@@ -358,10 +457,10 @@ impl TypedTool for Undo {
 
     async fn call(
         &self,
-        _args: UndoArgs,
+        args: UndoArgs,
         ctx: ToolCtx,
     ) -> Result<ToolOutput, ToolError> {
-        run(&self.0, &ctx, ops::undo).await
+        run(&self.0, args.repository, &ctx, ops::undo).await
     }
 }
 

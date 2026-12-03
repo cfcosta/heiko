@@ -38,6 +38,49 @@ as a plugin (`Agent::plugin`); `only` and `without` pick a subset, which
 keeps pi's order. `heiko_tools_host::coding_tools(&root)` returns the same
 eight, for `Agent::tools`. `exec_command`, and so both, is unix-only.
 
+## Paths in a project's repositories
+
+A run belongs to a project, which may have several repositories. The
+run starts in one, its home, and the person may let it into others
+(ADR 0075). The host gives the run's tools the project's repositories
+(`heiko_ui_plugin::RunRepos`, the service `heiko.run-repos`), and the
+root takes them (`Root::with_repos`). Every tool that takes a path
+follows the same rules: `read`, `edit`, `write`, `grep`, `find`, `ls`,
+and the `workdir` of `exec_command`.
+
+- A plain relative path is the home's, relative to the run's workspace
+  there. Nothing changes for a project of one repository.
+- A path that starts with `@<repository>/`, or is exactly
+  `@<repository>`, names the files of another repository of the
+  project. `<repository>` is that repository's name. The rest is
+  relative to the run's workspace in that repository:
+  `@docs/guide/intro.md` is `guide/intro.md` there, and `@docs` is its
+  top directory.
+- `@<name>/…` where `<name>` is not another repository of the project
+  keeps its meaning: the leading `@` is stripped as a file mention, and
+  the path is the home's. The home's own name is not a prefix.
+- Unicode spaces are cleaned before the name is read.
+- A path into a repository the run was not allowed into is refused.
+  This holds for `@<repository>/…`, and for any path that lands inside
+  that repository's checkout, its folder or its workspaces after `..`
+  is resolved: an absolute path, a `..` path, a `~` path, a `file://`
+  URL, or `@<allowed>/../…` out of a repository the run works in. The
+  check is on the normalized path; symlinks are not followed. The
+  refusal says to ask with the `enter_repository` tool ("Error
+  strings").
+- `read` does not retry a missing file as a macOS filename variant that
+  lies in a refused repository.
+- `grep` and `find` from a directory above a refused repository leave
+  that repository's files out.
+- When the person lets the run in, the host says so
+  (`RunRepos::allow`), and the same tools reach the repository at their
+  next call.
+- A command runs in the home unless `workdir` says otherwise. Commands
+  a run leaves running are kept by the home's workspace, whatever their
+  `workdir`.
+- An agent's sandbox (a confined root) has one repository and takes no
+  others: `@<name>/…` is a mention there.
+
 ## read: `{ path, offset?, limit? }`
 
 - `offset` counts lines from 1.
@@ -337,6 +380,7 @@ gave it. `N`, `M` and `K` are numbers.
 | Tool                          | Condition                        | Message                                                                                                                                                             |
 | ----------------------------- | -------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | all                           | cancelled                        | `Operation aborted`                                                                                                                                                 |
+| any tool that takes a path    | path in a repository not entered | `path is in the repository <name>, which this run has not entered: ask with the enter_repository tool first: <path>`                                                |
 | `read`                        | offset past the end              | `Offset N is beyond end of file (M lines total)`                                                                                                                    |
 | `edit`                        | file missing or not accessible   | `Could not edit file: <path>. Error code: <CODE>.` (for example `ENOENT`, `EACCES`)                                                                                 |
 | `edit`                        | no edits                         | `Edit tool input is invalid. edits must contain at least one replacement.`                                                                                          |
