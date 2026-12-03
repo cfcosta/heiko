@@ -68,6 +68,26 @@ impl Host {
             .find_map(|agents| agents.title(run))
     }
 
+    /// The initial title for a newly started sub-agent: its explicit
+    /// `spawn` title (`explicit = true`), or the placeholder derived
+    /// from its `spawn` task (`explicit = false`). Sent on `RunStart`
+    /// so a sub-agent whose parent `codemode` call already ended never
+    /// stays `Untitled`.
+    pub(super) fn sub_agent_initial_title(
+        &self,
+        run: &RunId,
+    ) -> Option<(String, bool)> {
+        if let Some(title) = self.sub_agent_title(run) {
+            return Some((title, true));
+        }
+        let task = self
+            .all_sub_agents()
+            .iter()
+            .find_map(|agents| agents.task(run))?;
+        let title = crate::titles::placeholder(&task);
+        (title != "Untitled").then_some((title, false))
+    }
+
     /// Whether `run` is a sub-agent still running.
     pub(super) fn sub_agent_running(&self, run: &RunId) -> bool {
         self.all_sub_agents()

@@ -1958,9 +1958,38 @@ impl Host {
                         } if !is_main && !is_sub_agent => Some(run.clone()),
                         _ => None,
                     };
+                    let sub_agent_started = match &event {
+                        RunEvent::RunStart {
+                            run,
+                            parent: Some(_),
+                            ..
+                        } => host_ref
+                            .sub_agent_initial_title(run)
+                            .map(|(title, explicit)| {
+                                (run.clone(), title, explicit)
+                            }),
+                        _ => None,
+                    };
                     let held = host_ref.hold_unshown(&event);
                     if !held && out.send(HostOut::Streamed(event)).is_err() {
                         break;
+                    }
+                    if let Some((run, title, explicit)) = sub_agent_started {
+                        if !held {
+                            send_update(
+                                &out,
+                                HostUpdate::Titled {
+                                    run: run.clone(),
+                                    title: title.clone(),
+                                },
+                            );
+                        }
+                        if explicit {
+                            host_ref.spawn(async move |writer| {
+                                let _ =
+                                    writer.store.set_title(&run.0, &title).await;
+                            });
+                        }
                     }
                     if let Some(pictures) = steered {
                         send_update(&out, pictures);
