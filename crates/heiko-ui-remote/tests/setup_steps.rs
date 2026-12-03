@@ -725,6 +725,16 @@ fn skipping_first_provider_offers_second_when_signed_out(
         ws.start_setup(MODEL_STEP, cx);
         ws.skip_plugin_setup_step(heiko_chatgpt::NAME, cx);
     });
+    // Built-in `heiko-google` comes right after `heiko-chatgpt`.
+    assert_eq!(
+        route(&workspace, &mut cx),
+        Route::Setup(SetupStep::Plugin {
+            plugin: "heiko-google",
+            step: "sign-in",
+        })
+    );
+    // Skipping `heiko-google` offers the third provider (`SecondProvider`).
+    click("setup-skip", &mut cx);
     assert_eq!(
         route(&workspace, &mut cx),
         Route::Setup(SECOND_PROVIDER_STEP)

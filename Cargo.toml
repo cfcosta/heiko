@@ -166,6 +166,7 @@ heiko-direnv = { path = "crates/plugins/heiko-direnv", version = "0.1.0" }
 heiko-phones = { path = "crates/plugins/heiko-phones", version = "0.1.0" }
 heiko-sqlite = { path = "crates/plugins/heiko-sqlite", version = "0.1.0" }
 heiko-chatgpt = { path = "crates/plugins/heiko-chatgpt", version = "0.1.0" }
+heiko-google = { path = "crates/plugins/heiko-google", version = "0.1.0" }
 heiko-codemode = { path = "crates/plugins/heiko-codemode", version = "0.1.0" }
 heiko-codemode-host = { path = "crates/plugins/heiko-codemode-host", version = "0.1.0" }
 heiko-agents = { path = "crates/plugins/heiko-agents", version = "0.1.0" }

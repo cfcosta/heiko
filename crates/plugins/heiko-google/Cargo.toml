@@ -1,0 +1,30 @@
+[package]
+name = "heiko-google"
+description = "Runs heiko's agents on the person's Google AI Ultra plan, as a plugin filling the heiko.provider slot."
+version.workspace = true
+edition.workspace = true
+repository.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[features]
+default = ["host"]
+# The host half: the plan's client, from the saved sign-ins.
+host = ["dep:tokio"]
+
+[dependencies]
+anyhow.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+heiko-agent.workspace = true
+heiko-ai.workspace = true
+heiko-ui-plugin.workspace = true
+tokio = { workspace = true, optional = true, features = [
+  "fs",
+  "sync",
+  "macros",
+  "rt",
+] }
+
+[dev-dependencies]
+tempfile.workspace = true

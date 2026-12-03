@@ -4282,6 +4282,7 @@ dependencies = [
  "heiko-decide",
  "heiko-demo",
  "heiko-direnv",
+ "heiko-google",
  "heiko-luau-plugins-host",
  "heiko-mcp-host",
  "heiko-perf",
@@ -4629,6 +4630,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "heiko-google"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "heiko-agent",
+ "heiko-ai",
+ "heiko-ui-plugin",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+]
+
+[[package]]
 name = "heiko-luau"
 version = "0.1.0"
 dependencies = [
@@ -4900,6 +4915,7 @@ dependencies = [
  "heiko-codemode",
  "heiko-decide",
  "heiko-direnv",
+ "heiko-google",
  "heiko-luau-plugins",
  "heiko-mcp",
  "heiko-phones",

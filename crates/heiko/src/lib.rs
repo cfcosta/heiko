@@ -17,6 +17,7 @@ pub fn plugins() -> Registry {
         .host(heiko_decide::DecideHost)
         .host(heiko_sqlite::SqliteHost)
         .host(heiko_chatgpt::ChatGptHost)
+        .host(heiko_google::GoogleHost)
         .host(heiko_luau_plugins_host::LuauPluginsHost)
         .host(heiko_codemode_host::CodemodeHost)
         .host(heiko_agents_host::AgentsHost)
