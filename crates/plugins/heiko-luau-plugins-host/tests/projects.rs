@@ -64,7 +64,7 @@ return heiko.plugin({
     drop = function(args) heiko.give(cmd.store.delete(args.key)) end,
     list = function() return heiko.await(cmd.store.list("")) end,
     start = function(args)
-      return heiko.await(cmd.chats.start({ project = args.project, repo = args.repo, text = "go" }))
+      return heiko.await(cmd.chats.start({ project = args.project, repo = args.repo, text = "go", issue = args.issue }))
     end,
     names = function()
       return {
@@ -462,10 +462,12 @@ fn recover_runs_in_each_project_by_id() {
     assert_eq!(kept["recovered"]["run"]["project"], "p-kept", "{kept:?}");
 }
 
-/// The chats a plugin started: each start's repository and text.
+/// The chats a plugin started: each start's repository and text, and
+/// the issue each was started on.
 #[derive(Default)]
 struct Chats {
     started: Mutex<Vec<(String, String)>>,
+    issues: Mutex<Vec<Option<String>>>,
 }
 
 impl Conversations for Chats {
@@ -493,8 +495,10 @@ impl Conversations for Chats {
         &self,
         repo: &str,
         text: String,
+        issue: Option<String>,
     ) -> HostFuture<'_, anyhow::Result<String>> {
         self.started.lock().unwrap().push((repo.to_owned(), text));
+        self.issues.lock().unwrap().push(issue);
         Box::pin(async { Ok("r-new".to_owned()) })
     }
 
@@ -565,6 +569,160 @@ fn a_chat_starts_in_a_project_and_one_of_its_repositories() {
     let repos: Vec<&str> =
         started.iter().map(|(repo, _)| repo.as_str()).collect();
     assert_eq!(repos, ["shop", "docs", "web", "web"]);
+}
+
+/// ADR 0075, `heiko.chats.start`'s `issue`: the chat starts on the issue
+/// with that id; with none, or an empty one, on a new issue.
+#[test]
+fn a_chat_starts_on_the_issue_it_names() {
+    let home = tempfile::tempdir().unwrap();
+    let registry = registry_of(home.path(), PROBE);
+    registry.lists_projects(&[project(home.path(), "p-1", "One", &["shop"])]);
+    let chats = Arc::new(Chats::default());
+    for args in [
+        json!({ "issue": "is-7a20" }),
+        json!({}),
+        json!({ "issue": "" }),
+    ] {
+        block_on_io(registry.project_action(
+            "probe",
+            "p-1",
+            "start",
+            args,
+            Some(chats.clone()),
+            None,
+        ))
+        .unwrap();
+    }
+    assert_eq!(
+        *chats.issues.lock().unwrap(),
+        [Some("is-7a20".to_owned()), None, None]
+    );
+}
+
+/// A plugin that keeps issues: `run_started` adds the run to the issue it
+/// was started on, or makes one, and answers its id; `run_landed` keeps
+/// what landed.
+const TRACKER: &str = r#"
+local heiko = require("heiko")
+local cmd = heiko.cmd
+return heiko.plugin({
+  uses = { store = true },
+  project_data = function()
+    return { started = heiko.await(cmd.store.get("started")) or json.null }
+  end,
+  run_started = function(input, model, env)
+    local id = input.issue or ("is-" .. input.run)
+    heiko.give(cmd.store.put("started", { input = input, project = env.project.id, run = env.run }))
+    if input.text == "nothing" then return nil end
+    return id
+  end,
+  run_landed = function(input, model, env)
+    heiko.give(cmd.store.put("landed", { input = input, project = env.project.id }))
+  end,
+})
+"#;
+
+/// A registry of the built-in plugins `plugins`, each a name and its
+/// source, in that order.
+fn registry_of_all(home: &Path, plugins: &[(&str, &str)]) -> Registry {
+    let loaded = plugins
+        .iter()
+        .map(|(name, source)| {
+            let files = Files {
+                manifest: Manifest::parse(&Manifest::text(name, "A plugin."))
+                    .unwrap(),
+                source: (*source).to_owned(),
+                ..Files::named(name)
+            };
+            block_on_io(load(name, files)).unwrap()
+        })
+        .collect();
+    let registry =
+        Registry::at(home.join("plugins"), home.join("allowed.json"), || {})
+            .with_built_in(loaded);
+    block_on_io(registry.load_built_in());
+    registry
+}
+
+/// ADR 0075, `run_started` and `run_landed`: as a run of a project
+/// starts, the first plugin with a `run_started` that answers an id
+/// names the run's issue, in the project's context and on its store
+/// there; a plugin without the hook is skipped, and so is one that
+/// answers nothing. `run_landed` hears what landed the same way. What
+/// the plugin keeps of the project is read again after each.
+#[test]
+fn run_started_names_the_runs_issue_and_run_landed_hears_the_landing() {
+    let home = tempfile::tempdir().unwrap();
+    let projects = [project(home.path(), "p-1", "One", &["shop", "docs"])];
+    // `probe` has neither hook; `quiet` answers nothing.
+    let quiet = TRACKER.replace("return id", "return nil");
+    let registry = registry_of_all(
+        home.path(),
+        &[("probe", PROBE), ("quiet", &quiet), ("tracker", TRACKER)],
+    );
+    registry.lists_projects(&projects);
+    let kept = |plugin: &str| {
+        let kv = block_on_io(registry.stores().of(plugin, "p-1")).unwrap();
+        block_on_io(kv.everything()).unwrap()
+    };
+    let data = || {
+        block_on_io(registry.project_data("p-1")).0["tracker"]["started"]
+            ["input"]["run"]
+            .clone()
+    };
+    assert_eq!(data(), Value::Null);
+
+    // A new issue: the plugin makes one, and answers its id.
+    let new = json!({
+        "run": "r-1", "issue": null, "parent": null,
+        "text": "Log once", "repo": "shop",
+    });
+    assert_eq!(
+        block_on_io(registry.run_started("p-1", new)),
+        Some("is-r-1".to_owned())
+    );
+    let started = kept("tracker")["started"].clone();
+    assert_eq!(
+        started["input"],
+        json!({ "run": "r-1", "text": "Log once", "repo": "shop" }),
+        "a nil issue and parent are left out"
+    );
+    assert_eq!(started["project"], "p-1");
+    assert_eq!(
+        started["run"],
+        json!({ "project": "p-1", "repos": repos_json(&projects[0].repos) })
+    );
+    // The one before it heard it too, and answered nothing.
+    assert_eq!(kept("quiet")["started"]["input"]["run"], "r-1");
+    assert!(kept("probe").is_empty());
+    // Its `project_data` is read again, not kept from before.
+    assert_eq!(data(), "r-1");
+
+    // A fork, on its parent's issue.
+    let fork = json!({
+        "run": "r-2", "issue": "is-7a20", "parent": "r-1",
+        "text": "Again", "repo": "docs",
+    });
+    assert_eq!(
+        block_on_io(registry.run_started("p-1", fork.clone())),
+        Some("is-7a20".to_owned())
+    );
+    assert_eq!(kept("tracker")["started"]["input"], fork);
+    assert_eq!(data(), "r-2");
+
+    // None answers: the run has no issue from the plugins.
+    let nothing = json!({ "run": "r-3", "text": "nothing", "repo": "shop" });
+    assert_eq!(block_on_io(registry.run_started("p-1", nothing)), None);
+
+    // A landing reaches every plugin with the hook.
+    let landed = json!({ "run": "r-2", "repos": ["shop", "docs"] });
+    block_on_io(registry.run_landed("p-1", landed.clone()));
+    for plugin in ["quiet", "tracker"] {
+        let kept = kept(plugin);
+        assert_eq!(kept["landed"]["input"], landed, "{plugin}");
+        assert_eq!(kept["landed"]["project"], "p-1");
+    }
 }
 
 /// The same rule where no registry lists projects, as in a run's own
@@ -864,6 +1022,15 @@ return heiko.plugin({
   pages = { seen = function(params, model, env) return { params = params, run = env.run, project = env.project } end },
   project_data = function(_, model, env) return { run = env.run, project = env.project } end,
   recover = function(input, model, env) return { run = env.run, project = env.project } end,
+  run_started = function(input, model, env)
+    if input.text == "nothing" then return nil end
+    local id = input.issue or ("is-" .. input.run)
+    heiko.give(cmd.store.put("issue/" .. id, { input = input, project = env.project.id }))
+    return id
+  end,
+  run_landed = function(input, model, env)
+    heiko.give(cmd.store.put("landed/" .. input.run, input.repos))
+  end,
   app = function(_, model, env) return { run = env.run, project = env.project or "none" } end,
   actions = {
     seen = function(args, model, env) return { run = env.run, project = env.project } end,
@@ -957,9 +1124,26 @@ t.case("a fake run takes its project and repositories", function()
     { run = "chat_2", project = "p-2", repo = "web" })
   t.errors(function() run:action("start", { text = "go", project = "p-2" }) end, "name its `repo`")
   t.equal(run.chats[1], { kind = "start", project = "p-1", repo = "docs", text = "go" })
+  -- A chat started on an issue says which.
+  run:action("start", { text = "go", issue = "is-7a20" })
+  t.equal(run.chats[3], { kind = "start", project = "p-1", repo = "docs", text = "go", issue = "is-7a20" })
   -- Each repository listed says its project: the run's unless given.
   local listed = run:action("listed")
   t.equal({ listed[1].project, listed[2].project }, { "p-1", "p-2" })
+end)
+t.case("a fake run tells the plugin of runs that start and land", function()
+  local run = t.run({ project = "p-1", run_repos = { { name = "docs" } } })
+  -- `run:started` answers the issue's id; `repo` is the run's home.
+  t.equal(run:started({ run = "r2", text = "Log once" }), "is-r2")
+  t.equal(run.store["issue/is-r2"], {
+    input = { run = "r2", text = "Log once", repo = "docs" }, project = "p-1",
+  })
+  t.equal(run:started({ run = "r3", issue = "is-7a20", parent = "r2", text = "Again", repo = "shop" }), "is-7a20")
+  t.equal(run.store["issue/is-7a20"].input.parent, "r2")
+  t.equal(run.store["issue/is-7a20"].input.repo, "shop")
+  t.equal(run:started({ run = "r4", text = "nothing" }), nil)
+  run:landed({ run = "r2", repos = { "docs", "shop" } })
+  t.equal(run.store["landed/r2"], { "docs", "shop" })
 end)
 t.case("the old names are gone", function()
   t.equal(heiko.cmd.repos, nil)
@@ -977,7 +1161,7 @@ end)
     };
     let loaded = block_on_io(load("faked", files)).unwrap();
     let results = block_on_io(loaded.test(Default::default()));
-    assert_eq!(results.len(), 3, "{results:?}");
+    assert_eq!(results.len(), 4, "{results:?}");
     for result in &results {
         assert!(result.passed, "{}: {:?}", result.name, result.error);
     }

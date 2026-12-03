@@ -33,49 +33,10 @@
             "type": "string"
           }
         },
-        "required": ["id", "criterion"],
-        "type": "object"
-      },
-      "step": true,
-      "subject": "id",
-      "kind": "change"
-    },
-    {
-      "name": "issue_claim",
-      "description": "Claims an issue for this run: it goes in progress, yours until it is closed or your run ends. Refused when another run holds it.",
-      "parameters": {
-        "additionalProperties": false,
-        "properties": {
-          "id": {
-            "description": "The issue's id, such as is-4e1b.",
-            "type": "string"
-          }
-        },
-        "required": ["id"],
-        "type": "object"
-      },
-      "step": true,
-      "subject": "id",
-      "kind": "change"
-    },
-    {
-      "name": "issue_close",
-      "description": "Closes an issue with the reason; with reopen, opens a closed one again. Closing with criteria unmet is allowed, but the reason says why. An epic closes once its children have.",
-      "parameters": {
-        "additionalProperties": false,
-        "properties": {
-          "id": {
-            "description": "The issue's id, such as is-4e1b.",
-            "type": "string"
-          },
-          "reason": {
-            "type": "string"
-          },
-          "reopen": {
-            "type": "boolean"
-          }
-        },
-        "required": ["id"],
+        "required": [
+          "id",
+          "criterion"
+        ],
         "type": "object"
       },
       "step": true,
@@ -96,7 +57,10 @@
             "type": "string"
           }
         },
-        "required": ["id", "text"],
+        "required": [
+          "id",
+          "text"
+        ],
         "type": "object"
       },
       "step": true,
@@ -105,10 +69,17 @@
     },
     {
       "name": "issue_create",
-      "description": "Files a new persistent project issue. What you find outside your issue goes here rather than into your work: it is found while the issue you hold.",
+      "description": "Files a new persistent project issue, for later: it has no run. What you find outside your issue goes here rather than into your work: it is found while the issue you work on. With blocked_by, it is born waiting on those issues.",
       "parameters": {
         "additionalProperties": false,
         "properties": {
+          "blocked_by": {
+            "description": "The ids of the issues it waits on.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
           "criteria": {
             "description": "What done means, a line each.",
             "items": {
@@ -133,18 +104,32 @@
           },
           "priority": {
             "description": "P0 drop everything, to P4 some day; P2 by default.",
-            "enum": ["P0", "P1", "P2", "P3", "P4"],
+            "enum": [
+              "P0",
+              "P1",
+              "P2",
+              "P3",
+              "P4"
+            ],
             "type": "string"
           },
           "title": {
             "type": "string"
           },
           "type": {
-            "enum": ["bug", "feature", "task", "epic", "chore"],
+            "enum": [
+              "bug",
+              "feature",
+              "task",
+              "epic",
+              "chore"
+            ],
             "type": "string"
           }
         },
-        "required": ["title"],
+        "required": [
+          "title"
+        ],
         "type": "object"
       },
       "step": true,
@@ -152,42 +137,19 @@
       "kind": "change"
     },
     {
-      "name": "issue_defer",
-      "description": "Defers an issue, until a date (2026-11-10) when given: it is not ready until then.",
-      "parameters": {
-        "additionalProperties": false,
-        "properties": {
-          "id": {
-            "description": "The issue's id, such as is-4e1b.",
-            "type": "string"
-          },
-          "until": {
-            "type": "string"
-          }
-        },
-        "required": ["id"],
-        "type": "object"
-      },
-      "step": true,
-      "subject": "id",
-      "kind": "change"
-    },
-    {
       "name": "issue_dispatch",
-      "description": "Asks the person to start a chat on an issue, with it claimed, or to send it to a chat that exists (to, its run id). It is the one thing you cannot do alone: the person allows it, or says why not.",
+      "description": "Asks the person to start a run of its own on a ready issue. It is the one thing you cannot do alone: the person allows it, or says why not.",
       "parameters": {
         "additionalProperties": false,
         "properties": {
           "id": {
             "description": "The issue's id, such as is-4e1b.",
             "type": "string"
-          },
-          "to": {
-            "description": "The chat's run id; none starts a new chat.",
-            "type": "string"
           }
         },
-        "required": ["id"],
+        "required": [
+          "id"
+        ],
         "type": "object"
       },
       "step": false,
@@ -196,7 +158,7 @@
     },
     {
       "name": "issue_link",
-      "description": "Links two issues (reads left-to-right as `id <kind> on`): blocks (id blocks on, so on waits for id), blocked_by (id is blocked by on, so id waits for on), parent (on is the epic over id), found_while (id was found while on was worked), related. A blocking link that closes a cycle is refused. remove takes a link away.",
+      "description": "Links two issues (reads left-to-right as `id <kind> on`): blocks (id blocks on, so on waits for id), blocked_by (id is blocked by on, so id waits for on), parent (on is the epic over id), found_while (id was found while on was worked), related. A blocking link that closes a cycle is refused. remove takes a link away. A blocking link that would move an issue to Blocked, or out of it, is not made: it is proposed to the person, and made when they confirm.",
       "parameters": {
         "additionalProperties": false,
         "properties": {
@@ -205,7 +167,13 @@
             "type": "string"
           },
           "kind": {
-            "enum": ["blocks", "blocked_by", "parent", "found_while", "related"],
+            "enum": [
+              "blocks",
+              "blocked_by",
+              "parent",
+              "found_while",
+              "related"
+            ],
             "type": "string"
           },
           "on": {
@@ -216,7 +184,11 @@
             "type": "boolean"
           }
         },
-        "required": ["id", "kind", "on"],
+        "required": [
+          "id",
+          "kind",
+          "on"
+        ],
         "type": "object"
       },
       "step": true,
@@ -225,12 +197,18 @@
     },
     {
       "name": "issue_list",
-      "description": "Project issues by status, label, type, priority or claim; with tree, each epic's children under it.",
+      "description": "Project issues by column, label, type, priority or run; with tree, each epic's children under it.",
       "parameters": {
         "additionalProperties": false,
         "properties": {
-          "claim": {
-            "description": "The run that holds them.",
+          "column": {
+            "enum": [
+              "ready",
+              "in_progress",
+              "to_land",
+              "blocked",
+              "done"
+            ],
             "type": "string"
           },
           "label": {
@@ -238,18 +216,30 @@
           },
           "priority": {
             "description": "P0 drop everything, to P4 some day; P2 by default.",
-            "enum": ["P0", "P1", "P2", "P3", "P4"],
+            "enum": [
+              "P0",
+              "P1",
+              "P2",
+              "P3",
+              "P4"
+            ],
             "type": "string"
           },
-          "status": {
-            "enum": ["open", "in_progress", "blocked", "deferred", "closed"],
+          "run": {
+            "description": "A run that works on them, by its id.",
             "type": "string"
           },
           "tree": {
             "type": "boolean"
           },
           "type": {
-            "enum": ["bug", "feature", "task", "epic", "chore"],
+            "enum": [
+              "bug",
+              "feature",
+              "task",
+              "epic",
+              "chore"
+            ],
             "type": "string"
           }
         },
@@ -260,8 +250,40 @@
       "kind": "look"
     },
     {
+      "name": "issue_propose",
+      "description": "Proposes a move of an issue to another column; nothing moves until the person confirms it. to_land: the work is ready to land. done: with the reason, which is kept with it (an epic once its children are done). blocked: the reason is what it waits on, an issue's id or what outside heiko. With no id, the issue this run works on. One move waits an issue: a new one takes its place.",
+      "parameters": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "description": "The issue's id, such as is-4e1b.",
+            "type": "string"
+          },
+          "reason": {
+            "description": "Why it is done; what a blocked one waits on; for to_land, what is ready.",
+            "type": "string"
+          },
+          "to": {
+            "enum": [
+              "to_land",
+              "done",
+              "blocked"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "to"
+        ],
+        "type": "object"
+      },
+      "step": true,
+      "subject": "id",
+      "kind": "change"
+    },
+    {
       "name": "issue_ready",
-      "description": "The ready project issues: open, not deferred, blocked by nothing open, sorted by priority then age. Ask before choosing work. With blocked, what waits on what instead.",
+      "description": "The ready project issues: in Ready and waiting on nothing, sorted by priority then age. Ask before choosing work. With blocked, what waits on what instead.",
       "parameters": {
         "additionalProperties": false,
         "properties": {
@@ -274,11 +296,23 @@
           },
           "priority": {
             "description": "P0 drop everything, to P4 some day; P2 by default.",
-            "enum": ["P0", "P1", "P2", "P3", "P4"],
+            "enum": [
+              "P0",
+              "P1",
+              "P2",
+              "P3",
+              "P4"
+            ],
             "type": "string"
           },
           "type": {
-            "enum": ["bug", "feature", "task", "epic", "chore"],
+            "enum": [
+              "bug",
+              "feature",
+              "task",
+              "epic",
+              "chore"
+            ],
             "type": "string"
           }
         },
@@ -298,7 +332,9 @@
             "type": "string"
           }
         },
-        "required": ["text"],
+        "required": [
+          "text"
+        ],
         "type": "object"
       },
       "step": true,
@@ -307,7 +343,7 @@
     },
     {
       "name": "issue_show",
-      "description": "One project issue whole: its description, criteria, links, what blocks it and its comments.",
+      "description": "One project issue whole: its description, criteria, links, what blocks it, its runs, its comments and the move that waits for the person. With no id, the issue this run works on.",
       "parameters": {
         "additionalProperties": false,
         "properties": {
@@ -316,7 +352,7 @@
             "type": "string"
           }
         },
-        "required": ["id"],
+        "required": [],
         "type": "object"
       },
       "step": true,
@@ -325,14 +361,10 @@
     },
     {
       "name": "issue_update",
-      "description": "Changes an issue's title, description, type, priority, labels, criteria (replaced, unchecked) or status. A blocked status says what outside heiko it waits on; to wait on an issue, link it.",
+      "description": "Changes an issue's title, description, type, priority, labels or criteria (replaced, unchecked). Its column is not a field: propose a move with issue_propose.",
       "parameters": {
         "additionalProperties": false,
         "properties": {
-          "blocked": {
-            "description": "With status blocked: what it waits on.",
-            "type": "string"
-          },
           "criteria": {
             "description": "What done means, a line each.",
             "items": {
@@ -356,22 +388,32 @@
           },
           "priority": {
             "description": "P0 drop everything, to P4 some day; P2 by default.",
-            "enum": ["P0", "P1", "P2", "P3", "P4"],
-            "type": "string"
-          },
-          "status": {
-            "enum": ["open", "in_progress", "blocked", "deferred"],
+            "enum": [
+              "P0",
+              "P1",
+              "P2",
+              "P3",
+              "P4"
+            ],
             "type": "string"
           },
           "title": {
             "type": "string"
           },
           "type": {
-            "enum": ["bug", "feature", "task", "epic", "chore"],
+            "enum": [
+              "bug",
+              "feature",
+              "task",
+              "epic",
+              "chore"
+            ],
             "type": "string"
           }
         },
-        "required": ["id"],
+        "required": [
+          "id"
+        ],
         "type": "object"
       },
       "step": true,
@@ -393,6 +435,8 @@
     "notify": false,
     "project_data": true,
     "recover": true,
+    "run_started": true,
+    "run_landed": true,
     "run_end": true,
     "view": true,
     "settings_view": false,
@@ -402,17 +446,12 @@
     "models": false
   },
   "actions": [
-    "ask",
-    "block",
-    "cancel",
     "check",
-    "close",
     "comment",
-    "defer",
+    "confirm",
     "import",
-    "let_go",
-    "move",
-    "reopen",
+    "refuse",
+    "save",
     "start",
     "undo"
   ],
@@ -423,7 +462,9 @@
   "nav": null,
   "commands": [],
   "jobs": [],
-  "pages": ["board"],
+  "pages": [
+    "board"
+  ],
   "project_nav": {
     "label": "Issues",
     "page": "board",

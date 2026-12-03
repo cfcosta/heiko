@@ -177,6 +177,8 @@ async fn a_plugin_declares_what_it_is() {
             agent_policy: false,
             project_data: false,
             recover: false,
+            run_started: false,
+            run_landed: false,
             run_end: false,
             view: true,
             settings_view: false,

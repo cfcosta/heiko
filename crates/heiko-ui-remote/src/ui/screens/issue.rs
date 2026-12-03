@@ -1,0 +1,399 @@
+//! An issue's page (ADR 0075): its id, title and description, then its
+//! runs as tabs over the open one's chat, and its properties beside
+//! them. An issue with no run shows the new run's composer under its
+//! head. A move of the issue that waits for the person is a card with
+//! its two answers.
+
+use gpui::{AnyElement, Context, Div, SharedString, div, prelude::*};
+use heiko_ui_plugin::points::{
+    IssueBook,
+    IssueHead,
+    IssueMaker,
+    ProposedMove,
+};
+
+use crate::{
+    route::Route,
+    theme::{Theme, size, sp, weight},
+    ui::{self, BtnKind, BtnSize, Hang},
+    view::RunView,
+    workspace::{Workspace, issues::created_label},
+};
+
+/// An issue's id, title and description (`.name`, `.title`, `.desc`).
+/// A phone shows the title alone.
+fn title(head: &IssueHead, compact: bool, t: &Theme) -> Div {
+    let selector = format!("issue-head:{}", head.id);
+    ui::title_block(
+        (!compact).then(|| head.id.clone().into()),
+        head.title.clone(),
+        (!compact && !head.description.is_empty())
+            .then(|| head.description.clone().into()),
+        compact,
+        t,
+    )
+    .debug_selector(move || selector.clone())
+}
+
+/// The runs of an issue as tabs, the open one lit: each its status icon
+/// and its name, opening it.
+fn tabs(
+    ws: &Workspace,
+    head: &IssueHead,
+    open: &RunView,
+    compact: bool,
+    t: &Theme,
+    cx: &mut Context<Workspace>,
+) -> Div {
+    let project = ws.project_of(open).clone();
+    let tabs = ws
+        .issue_runs(&project, &head.id, &head.runs)
+        .into_iter()
+        .map(|run| {
+            let selector = format!("issue-tab:{}", run.id);
+            let route = Route::Run(run.id.clone());
+            div()
+                .id(SharedString::from(format!("issue-tab-{}", run.id)))
+                .debug_selector(move || selector.clone())
+                .min_w(size::NONE)
+                .child(ui::tab_with(
+                    Some(
+                        ui::status_icon(ws.run_state(run), t)
+                            .into_any_element(),
+                    ),
+                    run.title.clone(),
+                    None,
+                    run.id == open.id,
+                    compact,
+                    t,
+                ))
+                .on_click(cx.listener(move |ws, _, _, cx| {
+                    ws.navigate(route.clone(), cx)
+                }))
+                .into_any_element()
+        })
+        .collect();
+    ui::run_tabs(tabs, t)
+}
+
+/// The head of a run's page: its issue's, with the issue's runs as
+/// tabs, when a plugin keeps the issue; else none, and the run draws
+/// its own.
+pub fn run_head(
+    ws: &Workspace,
+    run: &RunView,
+    compact: bool,
+    t: &Theme,
+    cx: &mut Context<Workspace>,
+) -> Option<Div> {
+    let (_, book) = ws.book_of_run(run)?;
+    let head = book.issue(run.issue.as_deref()?)?;
+    Some(
+        div()
+            .w_full()
+            .flex()
+            .flex_col()
+            .gap(sp(if compact { 4. } else { 5. }))
+            .child(title(head, compact, t))
+            .child(tabs(ws, head, run, compact, t, cx)),
+    )
+}
+
+fn row(
+    name: impl Into<SharedString>,
+    value: impl IntoElement,
+    t: &Theme,
+) -> AnyElement {
+    ui::prop_row(name, value, t).into_any_element()
+}
+
+/// What the panel says of an issue first: its column, its priority,
+/// who made it, and the run it was made in when an agent made it, else
+/// when.
+pub fn standing(
+    ws: &Workspace,
+    book: &IssueBook,
+    head: &IssueHead,
+    t: &Theme,
+    cx: &mut Context<Workspace>,
+) -> AnyElement {
+    let column = book
+        .columns
+        .iter()
+        .find(|column| column.id == head.column)
+        .map_or_else(|| head.column.clone(), |column| column.title.clone());
+    let mut rows = Vec::new();
+    if !column.is_empty() {
+        rows.push(row("Column", ui::pill(column, t), t));
+    }
+    if !head.priority.is_empty() {
+        rows.push(row("Priority", ui::mono_pill(head.priority.clone(), t), t));
+    }
+    let by = div().flex().items_center().min_w(size::NONE).gap(sp(1.75));
+    rows.push(row(
+        "Created by",
+        match head.maker {
+            IssueMaker::Person => by.child(ui::avatar(ui::YOU, t)).child("You"),
+            IssueMaker::Agent => by
+                .child(ui::maker_mark(ui::Maker::Agent, t))
+                .child("The agent"),
+        },
+        t,
+    ));
+    let made_in = head
+        .made_in
+        .as_ref()
+        .filter(|_| head.maker == IssueMaker::Agent)
+        .and_then(|id| ws.run(id));
+    match (made_in, head.created) {
+        (Some(run), _) => {
+            let selector = format!("issue-made-in:{}", run.id);
+            let route = Route::Run(run.id.clone());
+            rows.push(row(
+                "Created in",
+                div()
+                    .id("issue-made-in")
+                    .debug_selector(move || selector.clone())
+                    .flex()
+                    .items_center()
+                    .min_w(size::NONE)
+                    .gap(sp(2.))
+                    .cursor_pointer()
+                    .child(ui::status_icon(ws.run_state(run), t))
+                    .child(
+                        div()
+                            .min_w(size::NONE)
+                            .truncate()
+                            .child(run.title.clone()),
+                    )
+                    .on_click(cx.listener(move |ws, _, _, cx| {
+                        ws.navigate(route.clone(), cx)
+                    })),
+                t,
+            ));
+        }
+        (None, Some(created)) => rows.push(row(
+            "Created",
+            created_label(created, ws.now_secs()),
+            t,
+        )),
+        (None, None) => {}
+    }
+    ui::prop_group(None, rows, t).into_any_element()
+}
+
+/// The issues `head` blocks, each a link to its page: its id in a tag
+/// and its title. None when it blocks nothing.
+fn blocks(
+    head: &IssueHead,
+    t: &Theme,
+    cx: &mut Context<Workspace>,
+) -> Option<AnyElement> {
+    if head.blocks.is_empty() {
+        return None;
+    }
+    let rows = head
+        .blocks
+        .iter()
+        .map(|blocked| {
+            let selector = format!("issue-blocks:{}", blocked.id);
+            let id = blocked.id.clone();
+            div()
+                .id(SharedString::from(format!("issue-blocks-{}", blocked.id)))
+                .debug_selector(move || selector.clone())
+                .flex()
+                .items_center()
+                .gap(sp(2.))
+                .min_h(size::REPO_ROW)
+                .font_weight(weight::EMPHASIS)
+                .text_color(t.text)
+                .cursor_pointer()
+                .child(ui::name_tag(blocked.id.clone(), t))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w(size::NONE)
+                        .child(blocked.title.clone()),
+                )
+                .on_click(
+                    cx.listener(move |ws, _, _, cx| ws.open_issue(&id, cx)),
+                )
+                .into_any_element()
+        })
+        .collect();
+    Some(ui::prop_group(Some("Blocks".into()), rows, t).into_any_element())
+}
+
+/// A move of an issue that waits for the person (`.endc`): what the
+/// run says happened, the answer that moves the issue and the one that
+/// leaves it where it is.
+pub fn move_card(
+    plugin: &'static str,
+    proposed: &ProposedMove,
+    hang: Hang,
+    t: &Theme,
+    cx: &mut Context<Workspace>,
+) -> Div {
+    let answer = |which: &'static str,
+                  answer: &heiko_ui_plugin::points::MoveAnswer,
+                  kind: BtnKind,
+                  cx: &mut Context<Workspace>| {
+        let selector = format!("move-{which}:{}", proposed.id);
+        let carried = answer.clone();
+        div()
+            .id(SharedString::from(format!("move-{which}-{}", proposed.id)))
+            .debug_selector(move || selector.clone())
+            .child(ui::btn(answer.label.clone(), kind, BtnSize::Medium, t))
+            .on_click(cx.listener(move |ws, _, _, cx| {
+                ws.answer_move(plugin, &carried, cx)
+            }))
+            .into_any_element()
+    };
+    let line = if proposed.title.is_empty() {
+        proposed.line.clone()
+    } else {
+        proposed.title.clone()
+    };
+    let selector = format!("move:{}", proposed.id);
+    ui::end_card(
+        line,
+        vec![
+            answer("confirm", &proposed.confirm, BtnKind::Primary, cx),
+            answer("refuse", &proposed.refuse, BtnKind::Plain, cx),
+        ],
+        Vec::new(),
+        false,
+        hang,
+        t,
+    )
+    .debug_selector(move || selector.clone())
+}
+
+/// The moves of `run`'s issue that wait for the person, at the end of
+/// its chat.
+pub fn move_cards(
+    ws: &Workspace,
+    run: &RunView,
+    hang: Hang,
+    t: &Theme,
+    cx: &mut Context<Workspace>,
+) -> Vec<Div> {
+    ws.moves_at(run)
+        .into_iter()
+        .map(|(plugin, proposed)| move_card(plugin, &proposed, hang, t, cx))
+        .collect()
+}
+
+/// What a proposed move is about, as the inbox shows it beside its
+/// item: the issue's card, over the move's card with its two answers.
+/// None for a move the book does not hold, or to where the issue is.
+pub fn move_detail(
+    ws: &Workspace,
+    id: &str,
+    t: &Theme,
+    cx: &mut Context<Workspace>,
+) -> Option<Div> {
+    let (plugin, book) = ws.issue_book()?;
+    let proposed = book.moves.iter().find(|proposed| proposed.id == id)?;
+    let head = book
+        .issue(&proposed.issue)
+        .filter(|head| head.column != proposed.to)?;
+    Some(
+        div()
+            .flex()
+            .flex_col()
+            .gap(sp(5.))
+            .child(
+                div()
+                    .w_full()
+                    .max_w(size::MOVE_CARD)
+                    .child(super::issues::card(ws, &book, head, t, cx)),
+            )
+            .child(move_card(plugin, proposed, Hang::Flush, t, cx)),
+    )
+}
+
+/// The page of an issue with no run: its head, then the new run's
+/// composer with the issue named in its sentence, and its properties
+/// beside them, or under them where there is no room beside.
+pub fn empty_page(
+    ws: &Workspace,
+    issue: &str,
+    compact: bool,
+    t: &Theme,
+    cx: &mut Context<Workspace>,
+) -> AnyElement {
+    let book = ws.issue_book();
+    let Some((plugin, book, head)) = book.as_ref().and_then(|(plugin, book)| {
+        Some((*plugin, book, book.issue(issue)?))
+    }) else {
+        return ui::screen(
+            "issue",
+            compact,
+            ui::empty("This issue is not here.", t),
+        )
+        .into_any_element();
+    };
+    // Moves of an issue no run works on wait here.
+    let moves: Vec<Div> = book
+        .moves_of(&head.id)
+        .filter(|proposed| proposed.to != head.column)
+        .map(|proposed| move_card(plugin, proposed, Hang::Flush, t, cx))
+        .collect();
+    let column = div()
+        .w_full()
+        .flex()
+        .flex_col()
+        .gap(sp(5.))
+        .pb(sp(if compact { 4. } else { 7. }))
+        .child(title(head, compact, t))
+        .child(ws.new_run_composer(Some(head), t, cx))
+        .children(moves);
+    let mut groups = vec![standing(ws, book, head, t, cx)];
+    groups.extend(blocks(head, t, cx));
+    let beside = !compact && ws.wide();
+    let panel = ui::prop_panel(groups, t)
+        .when(beside, |panel| panel.flex_none().w(size::PROPS))
+        .when(!beside, |panel| {
+            panel
+                .flex_none()
+                .max_w_full()
+                .border_l_0()
+                .border_t_1()
+                .border_color(t.border)
+        });
+    let thread = ui::thread_row(column, compact)
+        .pt(sp(if compact { 4. } else { 7. }));
+    if beside {
+        return div()
+            .flex_1()
+            .min_h(size::NONE)
+            .flex()
+            .child(
+                div()
+                    .id("issue")
+                    .flex_1()
+                    .min_w(size::NONE)
+                    .overflow_y_scroll()
+                    .child(thread),
+            )
+            .child(
+                div()
+                    .id("issue-panel")
+                    .flex_shrink_0()
+                    .overflow_y_scroll()
+                    .border_l_1()
+                    .border_color(t.border)
+                    .child(panel.border_l_0()),
+            )
+            .into_any_element();
+    }
+    div()
+        .id("issue")
+        .flex_1()
+        .min_h(size::NONE)
+        .overflow_y_scroll()
+        .child(thread)
+        .child(panel)
+        .into_any_element()
+}

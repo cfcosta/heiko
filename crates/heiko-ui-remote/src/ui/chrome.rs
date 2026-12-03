@@ -127,7 +127,7 @@ pub fn sidebar(ws: &Workspace, t: &Theme, cx: &mut Context<Workspace>) -> Div {
                 Some(glyph(Icon::Plus, t)),
                 "New run",
                 Some(kbd("ctrl n", t).into_any_element()),
-                false,
+                ws.route == Route::NewRun,
                 t,
             ),
         )
@@ -696,7 +696,14 @@ fn nav_trailing(entry: &NavEntry, t: &Theme) -> Option<AnyElement> {
     Some(if digits.is_empty() {
         row_meta(detail.clone(), t).into_any_element()
     } else {
-        badge(digits, false, t).into_any_element()
+        // The count tells the test probe what it says.
+        heiko_ui_kit::probe::attach(
+            badge(digits.clone(), false, t),
+            digits.clone(),
+            "count",
+            digits,
+        )
+        .into_any_element()
     })
 }
 
@@ -736,18 +743,67 @@ fn project_pages(
     let at = AtProject {
         project: project.clone(),
     };
-    ws.contributions(points::SIDEBAR_PROJECT, &at)
-        .into_iter()
+    let entries = ws.contributions_by(points::SIDEBAR_PROJECT, &at);
+    let issues = issues_entry(ws, project, &entries);
+    entries
+        .iter()
         .enumerate()
-        .filter_map(|(n, entry)| {
+        .filter_map(|(n, (_, entry))| {
+            // The row of the plugin that keeps the project's issues
+            // opens the board, and is lit on it and on an issue with
+            // no run; an issue's run is lit among the runs.
+            if issues == Some(n) {
+                let on = matches!(
+                    ws.route,
+                    Route::Issues { .. } | Route::Issue { .. }
+                );
+                return Some(to(
+                    nav_row(format!("nav-{n}"), entry, on, t)
+                        .debug_selector(|| "nav-issues".to_owned()),
+                    Route::board(),
+                    cx,
+                ));
+            }
             let route = project_link(ws, &entry.to, project)?;
             Some(to(
-                nav_row(format!("nav-{n}"), &entry, ws.route == route, t),
+                nav_row(format!("nav-{n}"), entry, ws.route == route, t),
                 route,
                 cx,
             ))
         })
         .collect()
+}
+
+/// Which of `entries`, the rows plugins list under `project`, is the
+/// row of its issues: one of the plugin that keeps the project's book
+/// ([`points::ISSUES`]), its only row, or the one whose page the book's
+/// own views are views of. None with no book.
+fn issues_entry(
+    ws: &Workspace,
+    project: &ProjectId,
+    entries: &[(&'static str, NavEntry)],
+) -> Option<usize> {
+    let (keeper, book) = ws.issue_book_of(project)?;
+    let own: Vec<usize> = entries
+        .iter()
+        .enumerate()
+        .filter(|(_, (plugin, _))| *plugin == keeper)
+        .map(|(n, _)| n)
+        .collect();
+    if let [only] = own[..] {
+        return Some(only);
+    }
+    // A view is the row's page with more said: every parameter of the
+    // row's link is the view's too.
+    own.into_iter().find(|n| {
+        let link = &entries[*n].1.to;
+        book.views.iter().any(|view| {
+            view.link.page == link.page
+                && link.params.iter().all(|(name, value)| {
+                    view.link.params.get(name) == Some(value)
+                })
+        })
+    })
 }
 
 /// The Project section: Repositories, with how many the project has,
@@ -1197,12 +1253,17 @@ pub fn phone_run_bar(
     cx: &mut Context<Workspace>,
 ) -> Div {
     let id = run.id.clone();
+    // A run of an issue a plugin keeps is the issue's open tab: the
+    // bar names the issue, and the tab shows the run's state.
+    let of_issue = ws.book_of_run(run).is_some();
     let title = div()
         .flex()
         .items_center()
         .min_w(size::NONE)
         .gap(sp(2.))
-        .child(status_icon(ws.run_state(run), t))
+        .when(!of_issue, |title| {
+            title.child(status_icon(ws.run_state(run), t))
+        })
         .child(name_tag(super::run_name(run), t).min_w(size::NONE));
     let mut actions: Vec<AnyElement> = super::push::header(ws, run, t, cx)
         .into_iter()
@@ -1231,7 +1292,41 @@ pub fn phone_run_bar(
                 .into_any_element(),
         );
     }
-    phone_top_bar(back(ws, t, cx), Some(title.into_any_element()), actions, t)
+    let back = if of_issue {
+        to_board(t, cx)
+    } else {
+        back(ws, t, cx)
+    };
+    phone_top_bar(back, Some(title.into_any_element()), actions, t)
+}
+
+/// The way back from an issue on a phone: to the board.
+fn to_board(t: &Theme, cx: &mut Context<Workspace>) -> Stateful<Div> {
+    div()
+        .id("phone-back")
+        .flex_shrink_0()
+        .child(phone_back("Issues", t))
+        .on_click(cx.listener(|ws, _, _, cx| ws.open_board(cx)))
+}
+
+/// The phone's top bar above an issue with no run: back to the board,
+/// and the issue's id in its tag.
+pub fn phone_issue_bar(
+    issue: &str,
+    actions: Vec<AnyElement>,
+    t: &Theme,
+    cx: &mut Context<Workspace>,
+) -> Div {
+    phone_top_bar(
+        to_board(t, cx),
+        Some(
+            name_tag(issue.to_owned(), t)
+                .min_w(size::NONE)
+                .into_any_element(),
+        ),
+        actions,
+        t,
+    )
 }
 
 /// The phone's top bar on every other screen: the open repository on a
@@ -1513,7 +1608,8 @@ fn phone_child_row(
 /// The icon of one of the phone's places.
 fn tab_icon(tab: Tab) -> Icon {
     match tab {
-        Tab::Runs => Icon::Runs,
+        Tab::Runs => Icon::Goal,
+        Tab::Issues => Icon::Runs,
         Tab::History => Icon::History,
         Tab::Plugins => Icon::Plug,
         Tab::Models => Icon::Settings,
@@ -1529,9 +1625,12 @@ pub fn phone_tab_bar(
 ) -> Div {
     let current = ws.route.tab();
     let waits = ws.need_you_everywhere();
+    // Issues is a place while a plugin keeps the open project's.
+    let issues = ws.issue_book().is_some();
     phone_nav(
         Tab::ALL
             .into_iter()
+            .filter(|tab| issues || *tab != Tab::Issues)
             .map(|tab| {
                 let waits = (tab == Tab::Runs && waits > 0).then(|| {
                     badge(waits.to_string(), true, t).into_any_element()

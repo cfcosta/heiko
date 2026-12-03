@@ -94,6 +94,8 @@ return heiko.plugin {
   drafts = { "search" },           -- inputs its pages read as typed: params.drafts
   project_data = function(_, model, env) end,   -- what its entry under a project shows
   recover = function(input, model, env) end,  -- as heiko starts: the runs cut off
+  run_started = function(input, model, env) end,  -- a run of the project started: return its issue's id
+  run_landed = function(input, model, env) end,   -- a run of the project landed
   commands = { name = { description, args, icon, popover, run = function(text, model, env) end } },
   jobs = { name = { every = 3600, label = "...", run = function(_, model, env) end } },
   fills = { "heiko.title" },  -- the slots it fills
@@ -942,6 +944,26 @@ params })`) open them of that project.
 project, with `input.runs`, the runs heiko found cut off when it last
 closed: what the plugin keeps for them it lets go of there.
 
+A plugin that keeps a project's issues has two more hooks of a project,
+each on its store there. `run_started(input, model, env)` is called as
+each run of the project starts, with `input = { run, issue?, parent?,
+text, repo }`: `issue` is the id the run was started on (nil for a new
+issue), `parent` the run it is a fork of, `repo` its home by name. It
+adds the run to that issue, or makes one, and returns the issue's id as
+a string; nil leaves the run to the next plugin. A fork works on its
+parent's issue whatever the hook returns. `run_landed(input, model,
+env)` is called as a run lands, with `input = { run, repos }`, the names
+of the repositories it landed in. The plugin's `project_data.issues` is
+the project's issues as heiko shows them: `{ columns = { { id, title }
+}, issues = { { id, title, description, column, priority, maker
+("person" or "agent"), made_in?, created?, runs, waits_on, blocks, tags,
+shown_by? } }, moves = { { id, issue, run?, to, title, line, confirm = {
+label, action, args }, refuse = { label, action, args } } }, filters = {
+{ id, label } }, views = { { label, page, params? } }, save? }`. `save`
+and a move's `action`s name the plugin's own `actions`, carried out in
+the project (`save` with `{ text }`); a view opens one of its pages
+there.
+
 With `uses = { chats = true }`, hooks and actions start or steer chats
 directly via Elm commands: `local started = heiko.await(heiko.cmd.chats.start{
 project?, repo?, text })` starts a chat and returns `{ run, project, repo }`.
@@ -950,7 +972,8 @@ one of that project's repositories, by name. With no `repo`, a chat in the
 hook's own project starts in the hook's repository (a run's home, else the
 project's first), and one in another project in that project's first. A
 `repo` that is not the project's, and a project heiko does not list, are
-refused. `heiko.await(heiko.cmd.chats.steer{ run, text })`
+refused. With `issue`, an issue's id, the chat works on that issue; with
+none, on a new one. `heiko.await(heiko.cmd.chats.steer{ run, text })`
 says `text` to the chat `run`, cutting into a turn going on, and returns
 `{ run }`.
 
@@ -1243,8 +1266,11 @@ end)
 - `run:page(name, params)` draws a page of the run's project
   (`params.project` is its id unless given), `run:project_data()` what
   the plugin keeps of it and `run:recover(input)` its `recover`: each
-  with the run's `env.run` and `env.project`. `run.chats` is each chat
-  asked for, `{ kind = "start", project, repo, text }` or
+  with the run's `env.run` and `env.project`. `run:started{ run, issue?,
+  parent?, text, repo? }` calls `run_started` and returns the id it
+  answers (`repo` is the run's home unless given), and `run:landed{ run,
+  repos }` calls `run_landed`. `run.chats` is each chat
+  asked for, `{ kind = "start", project, repo, text, issue? }` or
   `{ kind = "steer", run, text }`; a start that names no place is in the
   run's project and its first repository (`run_repos`), and one in
   another project names its `repo`. `run.stores` is every project's

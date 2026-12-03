@@ -19,9 +19,19 @@ impl Workspace {
         }
     }
 
+    /// The rem every size is in, as the zoom sets it.
+    pub fn rem(&self) -> gpui::Pixels {
+        px(16. * self.zoom)
+    }
+
+    /// Whether the window has room for a panel beside the screen.
+    pub fn wide(&self) -> bool {
+        self.width / self.zoom >= NARROW_MAX
+    }
+
     /// Where the open screen is, as the top bar's crumbs say it: the
-    /// project's name, then the screen or the thing. Step 6 of the
-    /// redesign puts the issue before its run.
+    /// project's name, then the screen or the thing. A run is under its
+    /// issue, by the issue's id, when a plugin keeps the issue.
     pub fn crumbs(&self) -> Vec<gpui::SharedString> {
         let project = |id: Option<heiko_ui_plugin::ProjectId>| {
             let id = id.or_else(|| self.open_project())?;
@@ -34,10 +44,19 @@ impl Workspace {
                 project(run.map(|run| self.project_of(run).clone()))
                     .into_iter()
                     .collect();
-            path.push(
-                run.map_or_else(|| "Run".to_owned(), |run| run.title.clone())
+            let issue = run
+                .filter(|run| self.book_of_run(run).is_some())
+                .and_then(|run| run.issue.clone());
+            match issue {
+                Some(issue) => path.extend(["Issues".into(), issue.into()]),
+                None => path.push(
+                    run.map_or_else(
+                        || "Run".to_owned(),
+                        |run| run.title.clone(),
+                    )
                     .into(),
-            );
+                ),
+            }
             path
         };
         let under = |id: &RunId, what: &'static str| {
@@ -61,6 +80,14 @@ impl Workspace {
                 .into_iter()
                 .chain(std::iter::once("Repositories".into()))
                 .collect(),
+            Route::Issues { .. } => project(None)
+                .into_iter()
+                .chain(std::iter::once("Issues".into()))
+                .collect(),
+            Route::Issue { issue } => project(None)
+                .into_iter()
+                .chain(["Issues".into(), issue.clone().into()])
+                .collect(),
             Route::Plugin { params, .. } => params
                 .get(crate::route::PROJECT_PARAM)
                 .filter(|id| !id.is_empty())
@@ -83,6 +110,7 @@ impl Render for Workspace {
     ) -> impl IntoElement {
         let _span = heiko_perf::span("render", "workspace");
         heiko_ui_kit::probe::clear(cx);
+        self.settle_issue_route();
         self.sync_transcript();
         self.release_focus(window, cx);
         self.plugin_focus(window, cx);
@@ -312,7 +340,11 @@ impl Workspace {
                     return div().into_any_element();
                 };
                 match index.checked_sub(1) {
-                    None => transcript::head(run, &theme, compact),
+                    // A phone keeps an issue's head over the chat.
+                    None if compact && ws.book_of_run(run).is_some() => {
+                        div().into_any_element()
+                    }
+                    None => transcript::head(ws, run, &theme, compact, cx),
                     Some(index) => {
                         transcript::item(ws, run, index, &theme, compact, cx)
                     }
@@ -397,6 +429,7 @@ impl Workspace {
             let card = usize::from(
                 self.landings.contains_key(&run.id)
                     || run.repo_ask.is_some()
+                    || !self.moves_at(run).is_empty()
                     || several
                     || matches!(run.ending, Some(Ending::Landed { .. }))
                     || run.status == RunStatus::Interrupted
@@ -433,10 +466,10 @@ impl Workspace {
     }
 
     /// What can be done with the open run, at the top bar's right:
-    /// today's actions (compare, pull request, land, a plugin's pane),
-    /// then Fork, Details, Cancel while it runs, and Push for a main
-    /// chat ahead of the forge. A chat that ended is read-only, and
-    /// says so.
+    /// compare, pull request, land, a plugin's pane, Details, and Push
+    /// for a main chat ahead of the forge; then Fork, "Cancel the run"
+    /// while it runs, and a new run on its issue when a plugin keeps
+    /// the issue. A chat that ended is read-only, and says so.
     fn run_actions(
         &self,
         t: &Theme,
@@ -531,17 +564,6 @@ impl Workspace {
                     .into_any_element(),
             );
         }
-        if self.can_fork(run) {
-            actions.push(
-                div()
-                    .id("fork")
-                    .child(ghost("Fork".into()))
-                    .on_click(cx.listener(|ws, _, window, cx| {
-                        ws.start_fork(window, cx)
-                    }))
-                    .into_any_element(),
-            );
-        }
         // The run's panel beside the chat: where it stands, its
         // context, limits and plugins.
         if self.width / self.zoom >= NARROW_MAX {
@@ -553,19 +575,57 @@ impl Workspace {
                     .into_any_element(),
             );
         }
-        if run.status.is_live() {
-            actions.push(
-                div()
-                    .id("cancel")
-                    .child(ghost("Cancel".into()))
-                    .on_click(cx.listener(|ws, _, _, cx| ws.cancel(cx)))
-                    .into_any_element(),
-            );
-        }
         actions.extend(
             ui::push::header(self, run, t, cx)
                 .map(IntoElement::into_any_element),
         );
+        if self.can_fork(run) {
+            actions.push(
+                div()
+                    .id("fork")
+                    .child(ghost("Fork".into()))
+                    .on_click(cx.listener(|ws, _, window, cx| {
+                        ws.start_fork(window, cx)
+                    }))
+                    .into_any_element(),
+            );
+        }
+        if run.status.is_live() {
+            actions.push(
+                div()
+                    .id("cancel")
+                    .child(ghost("Cancel the run".into()))
+                    .on_click(cx.listener(|ws, _, _, cx| ws.cancel(cx)))
+                    .into_any_element(),
+            );
+        }
+        // Another run on the same issue: the new run's composer, with
+        // the issue named in its sentence.
+        if let Some(issue) = run
+            .issue
+            .clone()
+            .filter(|_| self.book_of_run(run).is_some())
+        {
+            actions.push(
+                div()
+                    .id("new-run-on-issue")
+                    .child(ui::btn_with(
+                        Some(
+                            ui::icon(Icon::Plus, IconSize::BASE, t.text)
+                                .into_any_element(),
+                        ),
+                        "New run on this issue",
+                        None,
+                        ui::BtnKind::Plain,
+                        ui::BtnSize::Base,
+                        t,
+                    ))
+                    .on_click(cx.listener(move |ws, _, window, cx| {
+                        ws.new_run_on(&issue, window, cx)
+                    }))
+                    .into_any_element(),
+            );
+        }
         actions
     }
 
@@ -676,12 +736,20 @@ impl Workspace {
                 .into_any_element(),
             (None, None) => self.composer(compact, t, cx).into_any_element(),
         };
+        // On a phone an issue's title and its runs stay over the chat,
+        // which opens at its end.
+        let pinned = self
+            .shown_run()
+            .filter(|_| compact)
+            .and_then(|run| screens::issue::run_head(self, run, true, t, cx))
+            .map(|head| ui::thread_row(head, true).pt(sp(4.)));
         div()
             .flex_1()
             .min_w(size::NONE)
             .min_h(size::NONE)
             .flex()
             .flex_col()
+            .children(pinned)
             .children(banners)
             .child(self.transcript(compact, t, cx))
             .children(crew)
@@ -689,10 +757,20 @@ impl Workspace {
             .child(composer)
     }
 
-    /// Home, on a desktop, until the inbox takes its place (step 7 of
-    /// the redesign): a new run's composer, what plugins list of its
-    /// repository, and what happened since the person last looked.
+    /// A new run, on a desktop: its composer, and the open project's
+    /// issues that are ready to pick up; with no plugin keeping issues,
+    /// what plugins list of the project. Home, until the inbox takes
+    /// its place (step 7 of the redesign), is the same screen over what
+    /// happened since the person last looked.
     pub(super) fn home(&self, t: &Theme, cx: &mut Context<Self>) -> AnyElement {
+        let lists = match self.issue_book() {
+            Some((_, book)) => {
+                self.ready_list(&book, t, cx).into_iter().collect()
+            }
+            None => self.home_lists(t, cx),
+        };
+        let since = (self.route == Route::Home)
+            .then(|| self.since_list(t, cx));
         div()
             .id("home")
             .flex_1()
@@ -708,23 +786,64 @@ impl Workspace {
                             false,
                             t,
                         ))
-                        .child(self.new_run(t, cx))
-                        .children(self.home_lists(t, cx))
-                        .child(self.since_list(t, cx)),
+                        .child(self.new_run_composer(None, t, cx))
+                        .children(lists)
+                        .children(since),
                 ),
             )
             .into_any_element()
     }
 
-    /// The sentence under a new run's composer: where it starts and on
-    /// what, the words that can change opening what changes them.
-    /// Step 6 of the redesign starts it with the issue the run is for.
+    /// The sentence under a new run's composer: the issue it is for,
+    /// where it starts and on what, the words that can change opening
+    /// what changes them. `fixed` is the issue whose page the composer
+    /// is on: its word does not change. With no plugin keeping issues
+    /// the sentence names none.
     fn new_run_sentence(
         &self,
+        fixed: Option<&heiko_ui_plugin::points::IssueHead>,
         t: &Theme,
         cx: &mut Context<Self>,
     ) -> Vec<ui::Phrase> {
         let mut parts = Vec::new();
+        let book = self.issue_book().filter(|_| fixed.is_none());
+        if let Some(head) = fixed {
+            parts.push(ui::Phrase::Said("for".into()));
+            parts.push(ui::Phrase::Word(
+                div()
+                    .debug_selector(|| "new-run-issue".to_owned())
+                    .flex_shrink_0()
+                    .child(ui::word(head.id.clone(), t))
+                    .into_any_element(),
+            ));
+        } else if let Some((_, book)) = &book {
+            let picked = self.new_run_issue();
+            parts.push(ui::Phrase::Said("for".into()));
+            parts.push(ui::Phrase::Word(
+                div()
+                    .id("home-issue")
+                    .debug_selector(|| "new-run-issue".to_owned())
+                    .flex_shrink_0()
+                    .cursor_pointer()
+                    .child(ui::word(
+                        picked.clone().unwrap_or_else(|| NEW_ISSUE.to_owned()),
+                        t,
+                    ))
+                    .on_click(cx.listener(|ws, _, _, cx| {
+                        ws.issue_word_open = !ws.issue_word_open;
+                        cx.notify();
+                    }))
+                    .when(self.issue_word_open, |word| {
+                        word.child(self.issue_word_menu(
+                            book,
+                            picked.as_deref(),
+                            t,
+                            cx,
+                        ))
+                    })
+                    .into_any_element(),
+            ));
+        }
         if let Some(repo) = self.selected_repo().map(str::to_owned) {
             // A run starts from its repository's trunk.
             let branch = self
@@ -750,10 +869,126 @@ impl Workspace {
                     })
                     .into_any_element(),
             ));
-            parts.push(ui::Phrase::Said(format!("from {branch}").into()));
+            parts.push(ui::Phrase::Said("from".into()));
+            parts.push(ui::Phrase::Word(
+                div()
+                    .debug_selector(|| "new-run-branch".to_owned())
+                    .flex_shrink_0()
+                    .child(ui::word(branch, t))
+                    .into_any_element(),
+            ));
         }
         parts.extend(self.sentence(PickerTarget::Next, t, cx));
         parts
+    }
+
+    /// The issues a new run can pick up, under the sentence's word for
+    /// its issue: a new one, then the ones that are ready, and the one
+    /// named now when it is none of them. Choosing one names it there.
+    fn issue_word_menu(
+        &self,
+        book: &heiko_ui_plugin::points::IssueBook,
+        chosen: Option<&str>,
+        t: &Theme,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let ready = ready_issues(book);
+        let named = chosen
+            .filter(|id| !ready.iter().any(|issue| issue.id == *id))
+            .and_then(|id| book.issue(id));
+        let new = div()
+            .id("new-run-for-new")
+            .debug_selector(|| "new-run-for-new".to_owned())
+            .cursor_pointer()
+            .child(ui::menu_row(None, NEW_ISSUE, None, chosen.is_none(), t))
+            .on_click(cx.listener(|ws, _, _, cx| {
+                cx.stop_propagation();
+                ws.pick_new_run_issue(None, cx)
+            }))
+            .into_any_element();
+        let rows = std::iter::once(new)
+            .chain(named.into_iter().chain(ready).map(|issue| {
+                let id = issue.id.clone();
+                let selector = format!("new-run-for:{id}");
+                div()
+                    .id(gpui::SharedString::from(format!("new-run-for-{id}")))
+                    .debug_selector(move || selector.clone())
+                    .cursor_pointer()
+                    .child(ui::menu_row(
+                        Some(ui::num(id.clone(), t).into_any_element()),
+                        issue.title.clone(),
+                        None,
+                        chosen == Some(id.as_str()),
+                        t,
+                    ))
+                    .on_click(cx.listener(move |ws, _, _, cx| {
+                        cx.stop_propagation();
+                        ws.pick_new_run_issue(Some(id.clone()), cx)
+                    }))
+                    .into_any_element()
+            }))
+            .collect();
+        let menu = div()
+            .id("new-run-issues")
+            .child(ui::switcher_menu(rows, t))
+            .occlude()
+            .on_mouse_down_out(cx.listener(|ws, _, _, cx| {
+                ws.issue_word_open = false;
+                cx.notify();
+            }));
+        gpui::deferred(
+            gpui::anchored()
+                .anchor(gpui::Anchor::TopLeft)
+                .snap_to_window_with_margin(sp(2.).to_pixels(self.rem()))
+                .child(menu),
+        )
+        .with_priority(1)
+    }
+
+    /// The open project's issues that are ready to pick up, under the
+    /// new run's composer: a quiet heading over a card of rows, a row
+    /// its id, its title and its priority, opening the issue. None
+    /// while none is ready.
+    fn ready_list(
+        &self,
+        book: &heiko_ui_plugin::points::IssueBook,
+        t: &Theme,
+        cx: &mut Context<Self>,
+    ) -> Option<gpui::Div> {
+        let ready = ready_issues(book);
+        if ready.is_empty() {
+            return None;
+        }
+        let rows = ready.into_iter().enumerate().map(|(n, issue)| {
+            let id = issue.id.clone();
+            let selector = format!("ready-row:{id}");
+            let priority = (!issue.priority.is_empty())
+                .then(|| ui::pill(issue.priority.clone(), t).into_any_element());
+            div()
+                .id(("ready-row", n))
+                .debug_selector(move || selector.clone())
+                .child(ui::change_row(
+                    issue.id.clone(),
+                    issue.title.clone(),
+                    priority,
+                    n == 0,
+                    false,
+                    t,
+                ))
+                .on_click(cx.listener(move |ws, _, _, cx| ws.open_issue(&id, cx)))
+        });
+        Some(
+            div()
+                .flex()
+                .flex_col()
+                .gap(sp(2.5))
+                .child(
+                    div()
+                        .debug_selector(|| "ready-list".to_owned())
+                        .child(ui::sub_heading("Ready to pick up", t)),
+                )
+                .child(ui::feed_card(false, ui::Hang::Flush, t).children(rows)),
+        )
     }
 
     /// The open project's repositories, under the sentence's word for
@@ -814,9 +1049,17 @@ impl Workspace {
         .with_priority(1)
     }
 
-    /// A new run's composer, on Home (`.composer.new`): what to do,
-    /// large; then its sentence, "@" and "/", and Start.
-    fn new_run(&self, t: &Theme, cx: &mut Context<Self>) -> gpui::Div {
+    /// A new run's composer (`.composer.new`): what to do, large; then
+    /// its sentence, "@" and "/", "Save for later" where a plugin makes
+    /// an issue of what is written, and Start. `fixed` is the issue
+    /// whose page it is on: Start then needs no words.
+    pub(crate) fn new_run_composer(
+        &self,
+        fixed: Option<&heiko_ui_plugin::points::IssueHead>,
+        t: &Theme,
+        cx: &mut Context<Self>,
+    ) -> gpui::Div {
+        let on_issue = fixed.is_some();
         let start = div()
             .id("send")
             .child(ui::btn_with(
@@ -827,16 +1070,35 @@ impl Workspace {
                 ui::BtnSize::Base,
                 t,
             ))
-            .on_click(cx.listener(|ws, _, _, cx| ws.submit_from_button(cx)));
+            .on_click(cx.listener(move |ws, _, _, cx| {
+                if on_issue {
+                    ws.start_on_issue(cx)
+                } else {
+                    ws.submit_from_button(cx)
+                }
+            }));
+        let saves = !on_issue
+            && self.issue_book().is_some_and(|(_, book)| book.save.is_some());
+        let save = saves.then(|| {
+            div()
+                .id("save-for-later")
+                .child(ui::btn(
+                    "Save for later",
+                    ui::BtnKind::Plain,
+                    ui::BtnSize::Medium,
+                    t,
+                ))
+                .on_click(cx.listener(|ws, _, _, cx| ws.save_for_later(cx)))
+                .into_any_element()
+        });
         let shell = ui::composer_shell(
             div().min_h(size::COMPOSER_NEW).child(self.composer.clone()),
-            ui::with_sentence(self.new_run_sentence(t, cx), t),
+            ui::with_sentence(self.new_run_sentence(fixed, t, cx), t),
             self.composer_hints(t, cx),
-            vec![start.into_any_element()],
+            save.into_iter().chain([start.into_any_element()]).collect(),
             ui::ComposerLook::New,
             t,
-        )
-        .mb(sp(0.));
+        );
         div()
             .flex()
             .flex_col()
@@ -1030,6 +1292,12 @@ impl Workspace {
             Route::Repositories => {
                 screens::repositories::render(self, compact, t, cx)
             }
+            Route::Issues { .. } => {
+                screens::issues::render(self, compact, t, cx)
+            }
+            Route::Issue { issue } => {
+                screens::issue::empty_page(self, issue, compact, t, cx)
+            }
             Route::Plugin {
                 plugin,
                 page,
@@ -1147,12 +1415,16 @@ impl Workspace {
             && matches!(self.route, Route::Run(_));
         let bar = ui::top_bar(t)
             .child(ui::crumbs(None, &self.crumbs(), t))
-            .child(ui::bar_actions(match (&self.route, self.open_project()) {
-                (Route::Repositories, Some(project)) => {
-                    self.repositories_actions(&project, t, cx)
+            .children(self.issues_tabs(t, cx))
+            .child(match (&self.route, self.open_project()) {
+                (Route::Repositories, Some(project)) => ui::bar_actions(
+                    self.repositories_actions(&project, t, cx),
+                ),
+                (Route::Issues { .. }, _) => {
+                    ui::bar_actions(self.issues_actions(t, cx)).gap(sp(1.5))
                 }
-                _ => self.run_actions(t, cx),
-            }));
+                _ => ui::bar_actions(self.run_actions(t, cx)),
+            });
         let body = div()
             .flex()
             .flex_1()
@@ -1238,6 +1510,18 @@ impl Workspace {
                             .occlude(),
                     )
                 })
+                .into_any_element(),
+            // An issue with no run, under the way back to the board.
+            (Route::Issue { issue }, _) => screen
+                .child(chrome::phone_issue_bar(issue, Vec::new(), t, cx))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_h(size::NONE)
+                        .flex()
+                        .flex_col()
+                        .child(self.screen(true, t, cx)),
+                )
                 .into_any_element(),
             (Route::Home, _) => screen
                 .child(chrome::phone_header(self, t, cx))
@@ -1388,6 +1672,24 @@ impl Workspace {
                     }),
             )
     }
+}
+
+/// What the new run's sentence calls an issue the run makes.
+const NEW_ISSUE: &str = "a new issue";
+
+/// The issues of `book` that are ready to pick up: those of its first
+/// column that show with no filter on.
+fn ready_issues(
+    book: &heiko_ui_plugin::points::IssueBook,
+) -> Vec<&heiko_ui_plugin::points::IssueHead> {
+    book.columns
+        .first()
+        .map(|first| {
+            book.in_column(&first.id)
+                .filter(|issue| super::issues::shows(issue, None))
+                .collect()
+        })
+        .unwrap_or_default()
 }
 
 /// The part of the day a time of day (`19:02`) is in, as a title says

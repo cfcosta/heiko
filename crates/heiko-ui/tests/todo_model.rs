@@ -1,18 +1,19 @@
-//! heiko-issues (and heiko-todo) in the real host (ADR 0048, "3. Claims
-//! and runs" and "4. Dispatch"): the computer's window over the host,
-//! with every plugin's host half, a phone, and a model that answers only
-//! when the test says, so runs stay live as long as it wants. Runs claim,
-//! hold several claims, set steps, end, are stopped, ask to hand an issue
-//! on; heiko closes and starts again.
+//! heiko-issues (and heiko-todo) in the real host (ADR 0048, ADR 0075):
+//! the computer's window over the host, with every plugin's host half,
+//! a phone, and a model that answers only when the test says, so runs
+//! stay live as long as it wants. Runs start, with an issue of their
+//! own; propose moves, alone and at once; set steps; end, are stopped,
+//! ask for a run on a ready issue; heiko closes and starts again.
 //!
-//! - Every claim is held by a run going on, and an issue by one at most.
-//! - When a claim ends, its issue is open again, with a comment naming
-//!   the run.
-//! - Claims are linearizable: of runs claiming one issue at once, one
-//!   wins, whichever order the store took them in.
-//! - After a restart, the claims of the runs it cut off are ended.
-//! - An allowed dispatch starts exactly one chat, with the issue held,
-//!   however many devices allowed it; a denied one starts nothing.
+//! - Every run that started is one issue's, and stays so: when it ends,
+//!   when it is stopped, and when heiko starts again.
+//! - A run moves no issue: an issue's column changes only as a run
+//!   starts on it, ready.
+//! - One move waits for an issue at most: of runs proposing for one
+//!   issue at once, each is answered, and one move is left.
+//! - A run that ended by itself proposes To land for its issue.
+//! - An allowed dispatch starts exactly one run, on the issue, however
+//!   many devices allowed it; a denied one starts nothing.
 
 #![allow(
     clippy::disallowed_methods,
@@ -87,15 +88,17 @@ struct Chat {
 
 struct Todo {
     net: Net,
-    /// The issues' project: chats in either of its repositories claim
-    /// from the one store it has.
+    /// The issues' project: chats in either of its repositories work
+    /// on issues of the one store it has.
     project: ProjectId,
     store: Arc<Kv>,
     issues: Vec<String>,
     /// The chats going on: each waits for the model.
     chats: Vec<Chat>,
-    /// Who holds each issue, as the model has it.
-    claims: BTreeMap<String, RunId>,
+    /// Each issue's runs, oldest first, as the model has it.
+    runs: BTreeMap<String, Vec<RunId>>,
+    /// The column each issue is kept in, as the model has it.
+    columns: BTreeMap<String, &'static str>,
     next: usize,
     /// The issues handed on once: a chat started on one is told apart
     /// by its first message.
@@ -105,7 +108,8 @@ struct Todo {
 fn issue(id: &str) -> Value {
     json!({
         "id": id, "title": format!("work on {id}"), "description": "",
-        "criteria": [], "type": "task", "priority": 2, "status": "open",
+        "criteria": [], "type": "task", "priority": 2, "column": "ready",
+        "maker": "person", "runs": [],
         "labels": [], "comments": [], "links": [],
         "created": 1_793_700_000, "updated": 1_793_700_000,
     })
@@ -132,24 +136,43 @@ impl Todo {
             net,
             project,
             store,
+            runs: issues.iter().map(|id| (id.clone(), Vec::new())).collect(),
+            columns: issues.iter().map(|id| (id.clone(), "ready")).collect(),
             issues,
             chats: Vec::new(),
-            claims: BTreeMap::new(),
             next: 0,
             dispatched: Vec::new(),
         }
     }
 
-    /// Each issue's claim, as the store keeps it.
-    fn held(&self) -> BTreeMap<String, Value> {
+    /// What the store keeps under `prefix`, by the rest of the key.
+    fn under(&self, prefix: &str) -> BTreeMap<String, Value> {
         block_on_io(self.store.everything())
             .unwrap()
             .into_iter()
             .filter_map(|(key, value)| {
-                let id = key.strip_prefix("issue/")?.to_owned();
-                Some((id, value))
+                Some((key.strip_prefix(prefix)?.to_owned(), value))
             })
             .collect()
+    }
+
+    /// Each issue, as the store keeps it.
+    fn kept(&self) -> BTreeMap<String, Value> {
+        self.under("issue/")
+    }
+
+    /// The moves that wait for the person, by issue.
+    fn moves(&self) -> BTreeMap<String, Value> {
+        self.under("move/")
+    }
+
+    /// The issue `run` works on, as the model has it.
+    fn issue_of(&self, run: &RunId) -> String {
+        self.runs
+            .iter()
+            .find(|(_, runs)| runs.contains(run))
+            .map(|(id, _)| id.clone())
+            .unwrap_or_else(|| panic!("{run:?} has no issue"))
     }
 
     /// The run whose conversation starts with `mark`.
@@ -256,49 +279,64 @@ impl Todo {
         );
     }
 
-    /// What ending `run`'s claims leaves: each issue open, not held, with
-    /// a comment naming the run.
-    fn ended(&mut self, run: &RunId) {
-        let held: Vec<String> = self
-            .claims
-            .iter()
-            .filter(|(_, by)| *by == run)
-            .map(|(id, _)| id.clone())
+    /// A run the test started and the model does not know yet: the
+    /// issue heiko-issues made for it as it started, In progress.
+    fn started(&mut self, run: &RunId, mark: &str) {
+        let made: Vec<(String, Value)> = self
+            .kept()
+            .into_iter()
+            .filter(|(id, _)| !self.runs.contains_key(id))
             .collect();
-        let kept = self.held();
-        for id in held {
-            self.claims.remove(&id);
-            let issue = &kept[&id];
-            assert_eq!(issue["status"], json!("open"), "{id} after {run:?}");
-            let last = issue["comments"]
-                .as_array()
-                .and_then(|comments| comments.last())
-                .and_then(|comment| comment["text"].as_str())
-                .unwrap_or_default()
-                .to_owned();
-            assert!(last.contains(run.0.as_ref()), "{id}: {last}");
-        }
+        assert_eq!(made.len(), 1, "one issue for {mark}: {made:#?}");
+        let (id, issue) = &made[0];
+        assert_eq!(issue["runs"], json!([run.0.as_ref()]));
+        assert_eq!(issue["maker"], json!("person"));
+        assert!(
+            issue["title"].as_str().unwrap().contains(mark),
+            "{id} is titled {}",
+            issue["title"]
+        );
+        self.runs.insert(id.clone(), vec![run.clone()]);
+        self.columns.insert(id.clone(), "in_progress");
+        self.issues.push(id.clone());
     }
 
     fn check(&mut self) {
         assert_other_keeps_none(&self.net);
-        let kept = self.held();
-        let live: Vec<RunId> =
-            self.chats.iter().map(|chat| chat.run.clone()).collect();
+        let kept = self.kept();
+        assert_eq!(
+            kept.keys().collect::<Vec<_>>(),
+            self.runs.keys().collect::<Vec<_>>(),
+            "the issues there are"
+        );
         for (id, issue) in &kept {
-            let claim = issue["claim"].as_str();
-            if let Some(claim) = claim {
-                assert!(
-                    live.iter().any(|run| run.0.as_ref() == claim),
-                    "{id} is held by {claim}, which is not going on"
-                );
-            }
+            // Its runs are the ones that started on it, in order: no
+            // run's end, stop or cut-off takes it away.
+            let runs: Vec<&str> = issue["runs"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str)
+                .collect();
+            let model: Vec<&str> =
+                self.runs[id].iter().map(|run| run.0.as_ref()).collect();
+            assert_eq!(runs, model, "the runs of {id}");
+            // No run moved it.
             assert_eq!(
-                claim,
-                self.claims.get(id).map(|run| run.0.as_ref()),
-                "who holds {id}"
+                issue["column"].as_str(),
+                Some(self.columns[id]),
+                "the column of {id}"
             );
+            assert!(issue["claim"].is_null() && issue["status"].is_null());
         }
+        // One move an issue at most, each of an issue there is, none to
+        // the column its issue is in.
+        for (id, mv) in self.moves() {
+            assert_eq!(mv["issue"], json!(id));
+            assert_ne!(mv["to"].as_str(), Some(self.columns[&id]), "{mv}");
+        }
+        // No start is left under way.
+        assert!(self.under("starting/").is_empty());
     }
 }
 
@@ -327,56 +365,46 @@ impl Todo {
                 project,
                 repo: repo.into(),
                 images: Vec::new(),
+                issue: None,
             })
         });
         self.net.host_settles();
         let run = self.run_of(&mark).expect("the chat started");
+        self.started(&run, &mark);
         self.chats.push(Chat { mark, run });
         self.check();
     }
 
-    /// A chat claims an issue: it wins when no run holds it.
+    /// A chat proposes a move of an issue: it is answered, a move
+    /// waits, and nothing moved.
     #[rule(weight = 4)]
-    fn claim(&mut self, tc: TestCase) {
+    fn propose(&mut self, tc: TestCase) {
         let Some(chat) = self.pick_chat(&tc) else {
             return;
         };
         let id = self.pick_issue(&tc);
+        let to = tc.draw(gs::sampled_from(vec!["to_land", "done", "blocked"]));
         self.answer(
             &chat,
             Reply::Tool {
-                name: "issue_claim".into(),
-                args: json!({ "id": id }),
+                name: "issue_propose".into(),
+                args: json!({ "id": id, "to": to, "reason": "the reason" }),
             },
         );
         self.net.host_settles();
-        let free = !self.claims.contains_key(&id);
-        let (_, failed) = self.last_call(&chat.run, "issue_claim").unwrap();
-        match self.claims.get(&id) {
-            None => {
-                assert_eq!(
-                    failed, None,
-                    "{} could not claim {id}, free",
-                    chat.mark
-                );
-                self.claims.insert(id, chat.run.clone());
-            }
-            Some(holder) if *holder == chat.run => assert_eq!(failed, None),
-            Some(_) => {
-                assert!(
-                    failed.is_some() && !free,
-                    "{} claimed {id}, held",
-                    chat.mark
-                )
-            }
-        }
+        let (_, failed) = self.last_call(&chat.run, "issue_propose").unwrap();
+        assert_eq!(failed, None, "{} could not propose for {id}", chat.mark);
+        let mv = &self.moves()[&id];
+        assert_eq!(mv["to"], json!(to));
+        assert_eq!(mv["run"], json!(chat.run.0.as_ref()));
         self.check();
     }
 
-    /// Two or three chats claim one issue at once: one wins, the store
-    /// taking them one at a time, and the others are told who holds it.
+    /// Two or three chats propose for one issue at once: the store takes
+    /// them one at a time, each is answered, and one move is left, the
+    /// last one's.
     #[rule(weight = 2)]
-    fn claim_at_once(&mut self, tc: TestCase) {
+    fn propose_at_once(&mut self, tc: TestCase) {
         if self.chats.len() < 2 {
             return;
         }
@@ -387,46 +415,28 @@ impl Todo {
                 .max_value(self.chats.len().min(3)),
         );
         let contenders: Vec<Chat> = self.chats[..n].to_vec();
-        for chat in &contenders {
+        let targets = ["to_land", "done", "blocked"];
+        for (at, chat) in contenders.iter().enumerate() {
             self.answer(
                 chat,
                 Reply::Tool {
-                    name: "issue_claim".into(),
-                    args: json!({ "id": id }),
+                    name: "issue_propose".into(),
+                    args: json!({ "id": id, "to": targets[at], "reason": "the reason" }),
                 },
             );
         }
         self.net.host_settles();
-        let before = self.claims.get(&id).cloned();
-        let kept = self.held();
-        let holder = kept[&id]["claim"].as_str().map(|run| RunId(run.into()));
-        let mut won = Vec::new();
         for chat in &contenders {
-            let (_, failed) = self.last_call(&chat.run, "issue_claim").unwrap();
-            if failed.is_none() {
-                won.push(chat.run.clone());
-            }
+            let (_, failed) =
+                self.last_call(&chat.run, "issue_propose").unwrap();
+            assert_eq!(failed, None, "{} could not propose", chat.mark);
         }
-        match before {
-            // One of them held it already: it keeps it, and only its call
-            // goes through.
-            Some(held) if contenders.iter().any(|chat| chat.run == held) => {
-                assert_eq!(won, std::slice::from_ref(&held));
-                assert_eq!(holder, Some(held));
-            }
-            Some(held) => {
-                assert!(
-                    won.is_empty(),
-                    "{won:?} claimed {id}, held by {held:?}"
-                );
-                assert_eq!(holder, Some(held));
-            }
-            None => {
-                assert_eq!(won.len(), 1, "exactly one wins {id}: {won:?}");
-                assert_eq!(holder.as_ref(), Some(&won[0]));
-                self.claims.insert(id, won[0].clone());
-            }
-        }
+        let mv = &self.moves()[&id];
+        let by = contenders
+            .iter()
+            .position(|chat| mv["run"] == json!(chat.run.0.as_ref()))
+            .unwrap_or_else(|| panic!("{mv} is none of theirs"));
+        assert_eq!(mv["to"], json!(targets[by]), "a move is one run's, whole");
         self.check();
     }
 
@@ -457,7 +467,8 @@ impl Todo {
         self.check();
     }
 
-    /// A chat's turn ends: what it held is open again, its steps said.
+    /// A chat's turn ends: its issue, In progress, is proposed for To
+    /// land, and stays where it is, the run still its own.
     #[rule(weight = 2)]
     fn finish(&mut self, tc: TestCase) {
         let Some(chat) = self.pick_chat(&tc) else {
@@ -466,16 +477,21 @@ impl Todo {
         self.answer(&chat, Reply::Text);
         self.net.host_settles();
         self.chats.retain(|other| other.run != chat.run);
-        self.ended(&chat.run);
+        let id = self.issue_of(&chat.run);
+        let mv = &self.moves()[&id];
+        assert_eq!(mv["to"], json!("to_land"), "{id} after {}", chat.mark);
+        assert_eq!(mv["run"], json!(chat.run.0.as_ref()));
         self.check();
     }
 
-    /// The person stops a chat: its claims end as at a normal end.
+    /// The person stops a chat: it proposes nothing, and stays its
+    /// issue's.
     #[rule(weight = 1)]
     fn cancel(&mut self, tc: TestCase) {
         let Some(chat) = self.pick_chat(&tc) else {
             return;
         };
+        let before = self.moves();
         let device = &mut self.net.computer;
         let run = chat.run.clone();
         device.workspace.update(&mut device.cx, |_, cx| {
@@ -483,39 +499,24 @@ impl Todo {
         });
         self.net.host_settles();
         self.chats.retain(|other| other.run != chat.run);
-        self.ended(&chat.run);
+        assert_eq!(self.moves(), before, "a stopped run proposes nothing");
         self.check();
     }
 
-    /// heiko closes and starts again: the runs it cut off are over, and so
-    /// are their claims.
+    /// heiko closes and starts again: the runs it cut off are over, and
+    /// each is still its issue's. Nothing moved.
     #[rule(weight = 1)]
     fn restart(&mut self, _tc: TestCase) {
+        let before = self.moves();
         self.net.restart();
-        let cut: Vec<Chat> = std::mem::take(&mut self.chats);
-        for chat in &cut {
-            let held: Vec<String> = self
-                .claims
-                .iter()
-                .filter(|(_, by)| **by == chat.run)
-                .map(|(id, _)| id.clone())
-                .collect();
-            let kept = self.held();
-            for id in held {
-                self.claims.remove(&id);
-                assert_eq!(
-                    kept[&id]["status"],
-                    json!("open"),
-                    "{id} after heiko started"
-                );
-            }
-        }
+        self.chats.clear();
+        assert_eq!(self.moves(), before, "a restart proposes nothing");
         self.check();
     }
 
-    /// A chat asks to hand an issue to a new chat; the person allows it
-    /// from the computer and the phone at once, or denies it: one chat
-    /// at most starts, holding the issue.
+    /// A chat asks for a run on a ready issue; the person allows it from
+    /// the computer and the phone at once, or denies it: one run at most
+    /// starts, on the issue, which goes In progress.
     #[rule(weight = 2)]
     fn dispatch(&mut self, tc: TestCase) {
         let Some(chat) = self.pick_chat(&tc) else {
@@ -525,7 +526,7 @@ impl Todo {
             .issues
             .iter()
             .filter(|id| {
-                !self.claims.contains_key(*id) && !self.dispatched.contains(id)
+                self.columns[*id] == "ready" && !self.dispatched.contains(id)
             })
             .cloned()
             .collect();
@@ -566,11 +567,8 @@ impl Todo {
         if allowed {
             assert_eq!(started, 1, "one chat starts on {id}");
             let run = self.run_of(&mark).expect("the chat on the issue");
-            assert_eq!(
-                self.held()[&id]["claim"].as_str(),
-                Some(run.0.as_ref())
-            );
-            self.claims.insert(id.clone(), run.clone());
+            self.runs.get_mut(&id).unwrap().push(run.clone());
+            self.columns.insert(id.clone(), "in_progress");
             self.chats.push(Chat { mark, run });
         } else {
             assert_eq!(started, 0, "a denied dispatch starts nothing");
@@ -581,7 +579,7 @@ impl Todo {
 }
 
 #[hegel::test(test_cases = 6, suppress_health_check = [HealthCheck::TooSlow])]
-fn claims_end_with_their_runs(tc: TestCase) {
+fn runs_stay_with_their_issues(tc: TestCase) {
     hegel::stateful::machine(Todo::new()).steps(14).run(tc);
 }
 
@@ -590,6 +588,6 @@ fn claims_end_with_their_runs(tc: TestCase) {
     suppress_health_check = [HealthCheck::TooSlow]
 )]
 #[ignore = "nightly"]
-fn claims_end_with_their_runs_nightly(tc: TestCase) {
+fn runs_stay_with_their_issues_nightly(tc: TestCase) {
     hegel::stateful::machine(Todo::new()).steps(40).run(tc);
 }

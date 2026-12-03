@@ -9,7 +9,13 @@ use std::{
 use anyhow::{Context as _, bail};
 use heiko_artifacts::{Artifact, Bytes, PruneReport, Quotas};
 use heiko_store::{RunKind, RunRecord, Store};
-use heiko_ui_plugin::{EnteredRecord, HOST_RECORD, HostRecord, RepoId};
+use heiko_ui_plugin::{
+    EnteredRecord,
+    HOST_RECORD,
+    HostRecord,
+    IssueRecord,
+    RepoId,
+};
 use serde_json::Value;
 
 use crate::artifact_grant::{ArtifactRecord, fold_grants};
@@ -29,11 +35,14 @@ pub(crate) enum NoHome {
 /// repository of its first [`HOST_RECORD`] body. `bodies` are all of
 /// them, oldest first. A later one says where else the run works, an
 /// [`EnteredRecord`] or a later start in the same home; any other makes
-/// the home ambiguous.
+/// the home ambiguous. The run's issue ([`IssueRecord`]) says nothing of
+/// where it works, wherever it is among them.
 pub(crate) fn home_of<'a>(
     bodies: impl IntoIterator<Item = &'a str>,
 ) -> Result<RepoId, NoHome> {
-    let mut bodies = bodies.into_iter();
+    let mut bodies = bodies
+        .into_iter()
+        .filter(|body| IssueRecord::of(body).is_none());
     let start: HostRecord =
         serde_json::from_str(bodies.next().ok_or(NoHome::Missing)?)
             .map_err(NoHome::Malformed)?;
@@ -431,6 +440,18 @@ mod tests {
                 .unwrap(),
             agent
         );
+        // The run's issue, stored before its start or after, names no
+        // repository.
+        let issue = json!(heiko_ui_plugin::IssueRecord {
+            issue: "is-1".into(),
+        })
+        .to_string();
+        assert_eq!(home(&[&issue, &start(&["agent"])]).unwrap(), agent);
+        assert_eq!(
+            home(&[&start(&["agent"]), &issue, &entered]).unwrap(),
+            agent
+        );
+        assert!(matches!(home(&[&issue]), Err(NoHome::Missing)));
         assert!(matches!(home(&[]), Err(NoHome::Missing)));
         assert!(matches!(home(&[&entered]), Err(NoHome::Malformed(_))));
         assert!(matches!(home(&[&start(&[])]), Err(NoHome::Ambiguous)));

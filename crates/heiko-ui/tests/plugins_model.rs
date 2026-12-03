@@ -548,10 +548,12 @@ fn runs_from(
             turn: 0,
         })
     });
-    (added.iter().rev().cloned())
-        .chain(std::iter::once(run))
+    // A repository's main chat is listed after the runs there when it
+    // was added, as the host's update lists it.
+    std::iter::once(run)
         .chain(chats)
         .chain(others.iter().cloned())
+        .chain(added.iter().cloned())
         .collect()
 }
 
@@ -1103,6 +1105,83 @@ impl Heiko {
         }
     }
 
+    /// Presses `probe`'s button over the run on `who`, when it is drawn
+    /// there: the probe that drew it, and only it, is handed the action.
+    fn bump(&mut self, probe: &'static str, who: Who) -> bool {
+        let device = self.device(who);
+        let Some(bounds) = device.bounds(&format!("button:{probe} bump"))
+        else {
+            return false;
+        };
+        let before = acted().len();
+        device.click(bounds);
+        *self.bumped.entry(probe).or_default() += 1;
+        match who {
+            Who::Computer => {
+                let acted = acted();
+                assert_eq!(
+                    acted[before..]
+                        .iter()
+                        .map(|(plugin, action, _)| (
+                            plugin.as_str(),
+                            action.as_str()
+                        ))
+                        .collect::<Vec<_>>(),
+                    [(probe, "bump")],
+                    "the click reached another plugin"
+                );
+            }
+            Who::Phone(phone) => {
+                let called = self.calls[phone].borrow().last().cloned();
+                assert_eq!(called.as_deref(), Some(probe), "the phone's call");
+            }
+        }
+        self.host_settles();
+        true
+    }
+
+    /// The run counts every click of each probe, on whichever device it
+    /// was pressed.
+    fn assert_bumps_counted(&mut self) {
+        let at = self.computer.at_run();
+        let statuses = self.computer.read(|ws| {
+            ws.contributions_named(points::STATUS, |_| Some(&at))
+                .into_iter()
+                .map(|(plugin, status)| (plugin.to_owned(), status.state))
+                .collect::<BTreeMap<_, _>>()
+        });
+        for probe in PROBES {
+            let bumped = self.bumped.get(probe).copied().unwrap_or(0);
+            assert_eq!(
+                statuses.get(probe).map(String::as_str),
+                Some(format!("{bumped} bumps").as_str()),
+                "{probe} counts its clicks"
+            );
+        }
+    }
+
+    /// The host adds the repository `name` to the project `to` and says
+    /// so as `Host::add_repo` does: the project, the repository and its
+    /// main chat in one update, which opens the chat only for a device
+    /// that waits on a new run. A device at a run stays there.
+    fn host_adds_repo(&mut self, to: &ProjectId, name: &str) {
+        let (repo, main) =
+            projects::host::add_repo(&mut self.host.catalog, to, name);
+        self.host.added.push(main.clone());
+        let project = self.host.catalog.project(to).expect("listed").clone();
+        let computer = &mut self.computer;
+        computer.workspace.update(&mut computer.cx, |ws, cx| {
+            ws.apply(
+                HostUpdate::Repo {
+                    project,
+                    repo,
+                    main: Some(Box::new(main)),
+                },
+                cx,
+            )
+        });
+    }
+
     /// The host changes its list with `change` and sends the catalog it
     /// has then, as `Host::catalog_changed` does.
     fn host_lists(&mut self, change: impl FnOnce(&mut Catalog)) {
@@ -1522,38 +1601,10 @@ impl Heiko {
     fn press_bump(&mut self, tc: TestCase) {
         let n = tc.draw(gs::integers::<usize>().max_value(PROBES.len() - 1));
         let who = self.who(&tc);
-        let probe = PROBES[n];
-        let device = self.device(who);
-        let Some(bounds) = device.bounds(&format!("button:{probe} bump"))
-        else {
+        if !self.bump(PROBES[n], who) {
             // A phone draws a banner once the computer sent it.
             tc.event("the button was not drawn yet");
-            return;
-        };
-        let before = acted().len();
-        device.click(bounds);
-        *self.bumped.entry(probe).or_default() += 1;
-        match who {
-            Who::Computer => {
-                let acted = acted();
-                assert_eq!(
-                    acted[before..]
-                        .iter()
-                        .map(|(plugin, action, _)| (
-                            plugin.as_str(),
-                            action.as_str()
-                        ))
-                        .collect::<Vec<_>>(),
-                    [(probe, "bump")],
-                    "the click reached another plugin"
-                );
-            }
-            Who::Phone(phone) => {
-                let called = self.calls[phone].borrow().last().cloned();
-                assert_eq!(called.as_deref(), Some(probe), "the phone's call");
-            }
         }
-        self.host_settles();
     }
 
     /// Any button drawn over the run, one plugin's alone, is pressed:
@@ -1843,21 +1894,7 @@ impl Heiko {
             }
             2 => {
                 tc.event("the host adds a repository");
-                let name = format!("added-{news}");
-                let mut main = None;
-                self.host_lists(|catalog| {
-                    let (_, view) =
-                        projects::host::add_repo(catalog, &to, &name);
-                    main = Some(view);
-                });
-                let main = main.expect("added");
-                self.host.added.push(main.clone());
-                let computer = &mut self.computer;
-                computer.workspace.update(&mut computer.cx, |ws, cx| {
-                    ws.apply(HostUpdate::Run(Box::new(main)), cx)
-                });
-                // The person stays at the run the model draws.
-                self.computer.open(Route::Run(main_run()));
+                self.host_adds_repo(&to, &format!("added-{news}"));
             }
             _ => {
                 // The run's own repository stays where the run is drawn.
@@ -2118,21 +2155,7 @@ impl Heiko {
                 );
             }
         }
-        let at = self.computer.at_run();
-        let statuses = self.computer.read(|ws| {
-            ws.contributions_named(points::STATUS, |_| Some(&at))
-                .into_iter()
-                .map(|(plugin, status)| (plugin.to_owned(), status.state))
-                .collect::<BTreeMap<_, _>>()
-        });
-        for probe in PROBES {
-            let bumped = self.bumped.get(probe).copied().unwrap_or(0);
-            assert_eq!(
-                statuses.get(probe).map(String::as_str),
-                Some(format!("{bumped} bumps").as_str()),
-                "{probe} counts its clicks"
-            );
-        }
+        self.assert_bumps_counted();
     }
 
     /// The computer shows the UI state the host saved, and what the host
@@ -2439,4 +2462,23 @@ fn a_slot_two_plugins_can_fill_does_not_follow_the_order() {
             Some(want)
         );
     }
+}
+
+/// The case the model found: the host adds a repository to the project
+/// a phone's run is in, and the phone stays at its run, so the button
+/// it presses there is that run's and the run counts it.
+#[test]
+fn a_repository_added_to_the_run_s_project_leaves_a_phone_at_its_run() {
+    let world = World {
+        catalog: Catalog::default(),
+        runs: Vec::new(),
+    };
+    let mut heiko = Heiko::new(1, &world);
+    heiko.host_adds_repo(&ProjectId::from(REPO), "added-1");
+    heiko.settle();
+    let at = heiko.phones[0].read(|ws| ws.route().clone());
+    assert_eq!(at, Route::Run(main_run()), "the phone left its run");
+    assert!(heiko.bump(PROBES[0], Who::Phone(0)), "the button is drawn");
+    heiko.settle();
+    heiko.assert_bumps_counted();
 }

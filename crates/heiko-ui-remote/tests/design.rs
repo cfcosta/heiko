@@ -8,7 +8,7 @@ use std::path::Path;
 
 /// The files of the shell: the sidebar and the phone's bars, the
 /// layout, the chat, the composer, the run's panel and the end cards.
-const STRICT: [&str; 13] = [
+const STRICT: [&str; 15] = [
     "ui/chrome.rs",
     "ui/crew.rs",
     "ui/ending.rs",
@@ -18,6 +18,8 @@ const STRICT: [&str; 13] = [
     "ui/mod.rs",
     "ui/push.rs",
     "ui/queue.rs",
+    "ui/screens/issue.rs",
+    "ui/screens/issues.rs",
     "ui/stretch.rs",
     "ui/transcript.rs",
     "workspace/composer.rs",

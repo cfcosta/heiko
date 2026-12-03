@@ -79,13 +79,13 @@ fn the_store_keeps_what_the_model_says_nightly(tc: TestCase) {
     run_model(tc, 60);
 }
 
-/// Found by the model: a run files an issue while another deletes the
-/// one it holds. The new issue is found while the held one, read before
-/// the delete and looked up after it: the call answered "there is no
-/// issue", of one it never named, where it files the issue with no such
-/// link, as after the delete.
+/// Found by the model, when a run held an issue by a claim: a run
+/// filed an issue while another deleted the one it held, and the call
+/// answered "there is no issue" of one it never named. An issue a run
+/// works on is no longer deleted, so the filing finds it whatever the
+/// order: the delete is refused, and the new issue is found while it.
 #[test]
-fn an_issue_is_filed_as_the_one_its_run_holds_is_deleted() {
+fn an_issue_is_filed_as_the_one_its_run_works_on_is_deleted() {
     let plugin = Plugin::new();
     let store = Arc::new(block_on_io(Kv::memory(Fuse::never())).unwrap());
     let now: i64 = 1_793_700_000;
@@ -100,6 +100,7 @@ fn an_issue_is_filed_as_the_one_its_run_holds_is_deleted() {
         priority: 0,
         criteria: 0,
         parent,
+        blocked_by: Vec::new(),
     };
     let mut model = Store::default();
     let mut filed = Vec::new();
@@ -112,21 +113,159 @@ fn an_issue_is_filed_as_the_one_its_run_holds_is_deleted() {
             .unwrap();
         filed.push(id.to_owned());
     }
-    let (epic, held) = (filed[0].clone(), filed[1].clone());
-    let claim = at("r2", Op::Claim { id: held.clone() });
-    model = at_once(&plugin, &store, &model, &[claim]).0;
-    assert_eq!(model.held_by("r2"), std::slice::from_ref(&held));
+    let (epic, own) = (filed[0].clone(), filed[1].clone());
+    let started = at(
+        "r1",
+        Op::Started {
+            run: "r2".into(),
+            issue: Some(own.clone()),
+            parent: None,
+            text: "Work on it.".into(),
+        },
+    );
+    model = at_once(&plugin, &store, &model, &[started]).0;
+    assert_eq!(model.of_run("r2"), Some(own.clone()));
+    assert_eq!(model.shown(&own), "in_progress");
 
     let batch = [
-        at("r1", Op::Delete { id: held.clone() }),
+        at("r1", Op::Delete { id: own.clone() }),
         at("r1", Op::RunEnd),
         at("r2", create("task", Some(epic.clone()))),
     ];
     let (model, answers) = at_once(&plugin, &store, &model, &batch);
-    assert!(answers.iter().all(Result::is_ok), "{answers:#?}");
-    assert!(!model.issues.contains_key(&held));
+    assert!(answers[0].is_err(), "{answers:#?}");
+    assert!(answers[1..].iter().all(Result::is_ok), "{answers:#?}");
+    assert!(model.issues.contains_key(&own));
     assert_eq!(
         model.issues[&format!("{epic}.1")]["links"],
-        serde_json::json!([{ "id": epic, "kind": "parent" }])
+        serde_json::json!([
+            { "id": epic, "kind": "parent" },
+            { "id": own, "kind": "found_while" },
+        ])
     );
+}
+
+/// A run moves no issue: its end proposes, the person confirms, and a
+/// landing asks again where the person refused. Each call one step on
+/// the real store, held to the model.
+#[test]
+fn a_run_proposes_and_the_person_confirms() {
+    let plugin = Plugin::new();
+    let store = Arc::new(block_on_io(Kv::memory(Fuse::never())).unwrap());
+    let mut now: i64 = 1_793_700_000;
+    let mut model = Store::default();
+    let mut step = |model: &mut Store, run: &str, op: Op| {
+        now += 10;
+        let step = Step {
+            run: run.into(),
+            now,
+            op,
+        };
+        let (next, answers) = at_once(&plugin, &store, model, &[step]);
+        *model = next;
+        answers.into_iter().next().unwrap()
+    };
+    let started = step(
+        &mut model,
+        "r1",
+        Op::Started {
+            run: "r1".into(),
+            issue: None,
+            parent: None,
+            text: "Honor the header".into(),
+        },
+    );
+    let id = started.unwrap().as_str().unwrap().to_owned();
+    assert_eq!(model.shown(&id), "in_progress");
+    step(&mut model, "r1", Op::RunEnd).unwrap();
+    assert_eq!(model.shown(&id), "in_progress", "its end moves nothing");
+    assert_eq!(model.moves[&id]["to"], "to_land");
+    step(&mut model, "r1", Op::Refuse { mv: "mv-1".into() }).unwrap();
+    step(&mut model, "r1", Op::RunEnd).unwrap();
+    assert!(model.moves.is_empty(), "refused, it is not asked again");
+    step(
+        &mut model,
+        "r1",
+        Op::Landed {
+            run: "r1".into(),
+            repos: vec!["a".into(), "b".into()],
+        },
+    )
+    .unwrap();
+    assert_eq!(model.moves[&id]["title"], "Landed in a and b");
+    step(&mut model, "r1", Op::Confirm { mv: "mv-2".into() }).unwrap();
+    assert_eq!(model.shown(&id), "done");
+    assert_eq!(model.issues[&id]["close_reason"], "Landed in a and b");
+    assert!(model.moves.is_empty());
+}
+
+/// Found by the model: heiko tells of one run twice at once, once with
+/// no issue and once on an issue there is, as a fork of itself. Whichever
+/// the store takes first decides the run's issue, and the other answers
+/// the same one: the run is one issue's, and no second issue is made
+/// for it. (The model took the first answer for a new issue's id in
+/// every order, and so called an id taken that was the run's own.)
+#[test]
+fn a_run_told_of_twice_at_once_is_one_issues() {
+    let plugin = Plugin::new();
+    let store = Arc::new(block_on_io(Kv::memory(Fuse::never())).unwrap());
+    let now: i64 = 1_793_700_000;
+    let at = |run: &str, op: Op| Step {
+        run: run.into(),
+        now,
+        op,
+    };
+    let create = at(
+        "r1",
+        Op::Create {
+            title: "issue 0".into(),
+            kind: "task".into(),
+            priority: 2,
+            criteria: 0,
+            parent: None,
+            blocked_by: Vec::new(),
+        },
+    );
+    let (mut model, answers) =
+        at_once(&plugin, &store, &Store::default(), &[create]);
+    let there = answers[0].as_ref().unwrap()["issue"]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    for _ in 0..20 {
+        let run = format!("f{}", model.issues.len());
+        let batch = [
+            at(
+                "r2",
+                Op::Started {
+                    run: run.clone(),
+                    issue: None,
+                    parent: None,
+                    text: "asked".into(),
+                },
+            ),
+            at(
+                "r1",
+                Op::Started {
+                    run: run.clone(),
+                    issue: Some(there.clone()),
+                    parent: Some(run.clone()),
+                    text: "asked again".into(),
+                },
+            ),
+        ];
+        let (next, answers) = at_once(&plugin, &store, &model, &batch);
+        assert_eq!(answers[0], answers[1], "one run, one issue");
+        let holders = next
+            .issues
+            .values()
+            .filter(|issue| {
+                issue["runs"]
+                    .as_array()
+                    .is_some_and(|runs| runs.contains(&serde_json::json!(run)))
+            })
+            .count();
+        assert_eq!(holders, 1, "{run} is one issue's");
+        model = next;
+    }
 }

@@ -211,6 +211,8 @@ cmd.chats = {
 			project = chat.project and tostring(chat.project) or nil,
 			repo = chat.repo and tostring(chat.repo) or nil,
 			text = tostring(chat.text),
+			-- The issue the chat works on (ADR 0075): a new one without.
+			issue = chat.issue and tostring(chat.issue) or nil,
 		})
 	end,
 	steer = function(chat)

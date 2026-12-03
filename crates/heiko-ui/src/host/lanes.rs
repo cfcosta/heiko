@@ -292,15 +292,20 @@ impl Host {
         child: &RunId,
     ) -> anyhow::Result<Vec<(LandingTarget, anyhow::Result<DrainReport>)>>
     {
-        let mut reports = Vec::new();
-        for target in self.landing_targets(child).await? {
-            if self.landed_on(child, &target.on).await? {
-                continue;
+        // The plugins hear of them all at once.
+        self.holding_landed(async {
+            let mut reports = Vec::new();
+            for target in self.landing_targets(child).await? {
+                if self.landed_on(child, &target.on).await? {
+                    continue;
+                }
+                let report =
+                    self.queue_landing_on(child, &target.on, None).await;
+                reports.push((target, report));
             }
-            let report = self.queue_landing_on(child, &target.on, None).await;
-            reports.push((target, report));
-        }
-        Ok(reports)
+            Ok(reports)
+        })
+        .await
     }
 
     /// [`Host::queue_landing`] of `child` on `main`: its parent, or the

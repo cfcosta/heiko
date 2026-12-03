@@ -1,0 +1,210 @@
+{
+  "columns": [
+    {
+      "id": "ready",
+      "title": "Ready"
+    },
+    {
+      "id": "in_progress",
+      "title": "In progress"
+    },
+    {
+      "id": "to_land",
+      "title": "To land"
+    },
+    {
+      "id": "blocked",
+      "title": "Blocked"
+    },
+    {
+      "id": "done",
+      "title": "Done"
+    }
+  ],
+  "filters": [
+    {
+      "id": "p0",
+      "label": "P0"
+    },
+    {
+      "id": "bugs",
+      "label": "Bugs"
+    },
+    {
+      "id": "done",
+      "label": "All done"
+    }
+  ],
+  "issues": [
+    {
+      "blocks": [],
+      "column": "ready",
+      "created": 1793808000,
+      "description": "Count retries per request, not per connection.",
+      "id": "is-4744",
+      "maker": "person",
+      "priority": "P2",
+      "runs": [],
+      "tags": [
+        "done"
+      ],
+      "title": "Retry budget per request",
+      "waits_on": []
+    },
+    {
+      "blocks": [
+        {
+          "id": "is-0669",
+          "title": "Document the header's log line"
+        }
+      ],
+      "column": "ready",
+      "created": 1793869800,
+      "description": "",
+      "id": "is-365c",
+      "made_in": "main",
+      "maker": "agent",
+      "priority": "P3",
+      "runs": [],
+      "tags": [
+        "bugs",
+        "done"
+      ],
+      "title": "Log malformed headers once per run",
+      "waits_on": []
+    },
+    {
+      "blocks": [],
+      "column": "in_progress",
+      "created": 1793869200,
+      "description": "The hint should win over our own backoff.",
+      "id": "is-9dc9",
+      "maker": "person",
+      "priority": "P2",
+      "runs": [
+        "main",
+        "fork"
+      ],
+      "tags": [
+        "done"
+      ],
+      "title": "Honor Retry-After on 429 and 503",
+      "waits_on": []
+    },
+    {
+      "blocks": [],
+      "column": "to_land",
+      "created": 1793870400,
+      "description": "",
+      "id": "is-c91f",
+      "maker": "person",
+      "priority": "P2",
+      "runs": [
+        "jitter"
+      ],
+      "tags": [
+        "done"
+      ],
+      "title": "Spread out connection rotations with jitter",
+      "waits_on": []
+    },
+    {
+      "blocks": [],
+      "column": "blocked",
+      "created": 1793869800,
+      "description": "",
+      "id": "is-0669",
+      "made_in": "main",
+      "maker": "agent",
+      "priority": "P1",
+      "runs": [],
+      "tags": [
+        "done"
+      ],
+      "title": "Document the header's log line",
+      "waits_on": [
+        {
+          "id": "is-365c",
+          "title": "Log malformed headers once per run"
+        }
+      ]
+    },
+    {
+      "blocked": "the vendor's answer",
+      "blocks": [],
+      "column": "blocked",
+      "created": 1793870400,
+      "description": "",
+      "id": "is-9134",
+      "maker": "person",
+      "priority": "P2",
+      "runs": [
+        "vendor"
+      ],
+      "tags": [
+        "done"
+      ],
+      "title": "Ask the vendor for a higher rate limit",
+      "waits_on": []
+    },
+    {
+      "blocks": [],
+      "column": "done",
+      "created": 1793808000,
+      "description": "",
+      "id": "is-4396",
+      "maker": "person",
+      "priority": "P2",
+      "runs": [
+        "old"
+      ],
+      "shown_by": "done",
+      "tags": [
+        "done"
+      ],
+      "title": "Bump the pinned toolchain",
+      "waits_on": []
+    }
+  ],
+  "moves": [
+    {
+      "confirm": {
+        "action": "confirm",
+        "args": {
+          "move": "mv-4"
+        },
+        "label": "Move to Done"
+      },
+      "id": "mv-4",
+      "issue": "is-c91f",
+      "line": "Landed. Move is-c91f to Done?",
+      "refuse": {
+        "action": "refuse",
+        "args": {
+          "move": "mv-4"
+        },
+        "label": "Leave in To land"
+      },
+      "run": "jitter",
+      "title": "Landed in heiko-agent and heiko-plugins",
+      "to": "done"
+    }
+  ],
+  "save": "save",
+  "views": [
+    {
+      "label": "Graph",
+      "page": "board",
+      "params": {
+        "view": "graph"
+      }
+    },
+    {
+      "label": "Beads",
+      "page": "board",
+      "params": {
+        "view": "beads"
+      }
+    }
+  ]
+}

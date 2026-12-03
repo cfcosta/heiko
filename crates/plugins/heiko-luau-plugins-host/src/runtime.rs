@@ -626,6 +626,11 @@ pub enum Hook {
     Page(String),
     /// heiko started, with the runs it found cut off as `{ runs }`.
     Recover,
+    /// A run of the project started (ADR 0075), with `{ run, issue?,
+    /// parent?, text, repo }`: it answers the id of the run's issue.
+    RunStarted,
+    /// A run of the project landed, with `{ run, repos }`.
+    RunLanded,
     RunEnd,
     View,
     /// Its settings page, with the settings shown as input (ADR 0029).
@@ -673,6 +678,8 @@ impl Hook {
             Self::AppSetup => &["setup"],
             Self::AppModels => &["models"],
             Self::Recover => &["recover"],
+            Self::RunStarted => &["run_started"],
+            Self::RunLanded => &["run_landed"],
             Self::RunEnd => &["run_end"],
             Self::View => &["view"],
             Self::SettingsView => &["settings", "view"],
@@ -716,6 +723,8 @@ impl Hook {
             | Self::RunEnd
             | Self::RewriteContext
             | Self::Recover
+            | Self::RunStarted
+            | Self::RunLanded
             | Self::Notify => 10_000,
         })
     }
@@ -783,6 +792,8 @@ impl Hook {
             Self::AppModels => declaration.hooks.models,
             Self::ListCommands => declaration.listed_commands,
             Self::Recover => declaration.hooks.recover,
+            Self::RunStarted => declaration.hooks.run_started,
+            Self::RunLanded => declaration.hooks.run_landed,
             Self::Page(name) => declaration.pages.contains(name),
             Self::Forge(name) => declaration
                 .forge

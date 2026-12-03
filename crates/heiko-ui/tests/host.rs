@@ -1035,9 +1035,9 @@ fn a_sub_agent_stops_and_its_main_chat_goes_on() {
 /// `main`: a sub-agent nobody waits for runs beside main, so one script
 /// cannot say whose request comes next.
 #[derive(Clone)]
-struct Routed {
-    main: ScriptedModel,
-    child: ScriptedModel,
+pub(crate) struct Routed {
+    pub(crate) main: ScriptedModel,
+    pub(crate) child: ScriptedModel,
 }
 
 impl heiko_ai::llm::Llm for Routed {

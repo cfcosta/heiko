@@ -1,22 +1,30 @@
 {
   "state": {
-    "held": {
+    "band": {
       "criteria": [],
-      "found": [],
+      "found": [
+        "is-4974"
+      ],
       "id": "is-0cad",
-      "next": [],
+      "next": [
+        "is-4974"
+      ],
       "title": "Honor retry-after on 429 and 503"
     },
-    "issue": "is-0cad",
     "notes": [
       {
-        "calls": ["call_todo_1", "call_todo_2"],
-        "claimed": true,
-        "id": "is-0cad",
-        "said": ["filed", "claimed by this run"],
-        "title": "Honor retry-after on 429 and 503",
+        "calls": [
+          "call_todo_1",
+          "call_todo_2"
+        ],
+        "id": "is-4974",
+        "said": [
+          "filed",
+          "asked to move to Blocked"
+        ],
+        "title": "Log malformed headers once per run",
         "undo": {
-          "forget": "is-0cad"
+          "forget": "is-4974"
         }
       }
     ]
@@ -24,6 +32,17 @@
   "view": {
     "band": {
       "children": [
+        {
+          "piece": "mono",
+          "text": "found: is-4974"
+        },
+        {
+          "piece": "mono",
+          "text": "next ready: is-4974"
+        }
+      ],
+      "id": "issues-band",
+      "lead": [
         {
           "mono": true,
           "piece": "toned",
@@ -35,7 +54,10 @@
           "text": "Honor retry-after on 429 and 503"
         }
       ],
-      "piece": "row"
+      "open": true,
+      "piece": "section",
+      "small": true,
+      "title": ""
     },
     "calls": {
       "call_todo_1": {
@@ -43,7 +65,7 @@
         "receipt": [
           {
             "part": "measure",
-            "text": "is-0cad"
+            "text": "is-4974"
           }
         ]
       },
@@ -51,7 +73,7 @@
         "action": {
           "action": "undo",
           "args": {
-            "forget": "is-0cad"
+            "forget": "is-4974"
           },
           "kind": "secondary",
           "label": "undo",
@@ -60,7 +82,7 @@
         "receipt": [
           {
             "part": "measure",
-            "text": "is-0cad"
+            "text": "is-4974"
           }
         ]
       }

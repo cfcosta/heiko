@@ -79,6 +79,7 @@ pub use host::{
     HostCx,
     HostRecord,
     Interrupted,
+    IssueRecord,
     LeftOut,
     ModelPick,
     OutsideResources,
@@ -96,8 +97,10 @@ pub use host::{
     RunCommands,
     RunCtx,
     RunKind,
+    RunLanded,
     RunRepo,
     RunRepos,
+    RunStarted,
     RunWake,
     SHIPPED_SKILLS,
     SavedSettings,
@@ -631,6 +634,33 @@ pub trait HostHalf: Send + Sync + 'static {
         _cx: &HostCx,
     ) -> impl Future<Output = <Self::Plugin as UiPlugin>::ProjectData> + Send {
         std::future::ready(Default::default())
+    }
+
+    /// A run of `project` started, its first message stored: the plugin
+    /// that keeps the project's issues makes one for it, or adds the run
+    /// to the one it was started on, and answers the issue's id (ADR
+    /// 0075). The first plugin that answers names the run's issue; the
+    /// host records it. None by default: the plugin keeps no issues.
+    fn run_started(
+        &self,
+        _host: &Self::Host,
+        _project: &ProjectCtx,
+        _started: &RunStarted,
+        _cx: &HostCx,
+    ) -> impl Future<Output = Option<String>> + Send {
+        std::future::ready(None)
+    }
+
+    /// A run of `project` landed its work in `landed.repos`: every
+    /// plugin hears it, as the one that proposes its issue's next move.
+    fn run_landed(
+        &self,
+        _host: &Self::Host,
+        _project: &ProjectCtx,
+        _landed: &RunLanded,
+        _cx: &HostCx,
+    ) -> impl Future<Output = ()> + Send {
+        std::future::ready(())
     }
 
     /// Called once as the host starts, after it made every plugin's host

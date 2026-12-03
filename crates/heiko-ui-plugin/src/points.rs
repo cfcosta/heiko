@@ -1,6 +1,7 @@
 //! The extension points `heiko-ui` declares, and the context each gives
 //! its contributions. A plugin contributes to them in its manifest.
 
+use heiko_agent::tool::RunId;
 use serde::{Deserialize, Serialize};
 
 use crate::{
@@ -382,6 +383,186 @@ pub enum HomeAction {
     },
 }
 
+/// The project's issues ([`ISSUES`], ADR 0075), as the plugin that keeps
+/// them gives them: core knows an issue as an id on a run, and reads the
+/// rest here.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct IssueBook {
+    /// The board's columns, in order.
+    #[serde(default)]
+    pub columns: Vec<IssueColumn>,
+    /// Every issue, in the order its column lists them.
+    #[serde(default)]
+    pub issues: Vec<IssueHead>,
+    /// The moves that wait for the person.
+    #[serde(default)]
+    pub moves: Vec<ProposedMove>,
+    /// What the person can narrow the issues by.
+    #[serde(default)]
+    pub filters: Vec<IssueFilter>,
+    /// The plugin's other views of them: `Graph`.
+    #[serde(default)]
+    pub views: Vec<IssueView>,
+    /// The plugin's action that makes an issue with no run ("Save for
+    /// later"), called with `{ text }`.
+    #[serde(default)]
+    pub save: Option<String>,
+}
+
+impl IssueBook {
+    /// The issue with the id `id`.
+    pub fn issue(&self, id: &str) -> Option<&IssueHead> {
+        self.issues.iter().find(|issue| issue.id == id)
+    }
+
+    /// The issues in the column with the id `column`, in its order.
+    pub fn in_column<'a>(
+        &'a self,
+        column: &'a str,
+    ) -> impl Iterator<Item = &'a IssueHead> + 'a {
+        self.issues.iter().filter(move |issue| issue.column == column)
+    }
+
+    /// The moves of the issue with the id `issue` that wait for the
+    /// person.
+    pub fn moves_of<'a>(
+        &'a self,
+        issue: &'a str,
+    ) -> impl Iterator<Item = &'a ProposedMove> + 'a {
+        self.moves.iter().filter(move |proposed| proposed.issue == issue)
+    }
+}
+
+/// A column of the board ([`IssueBook::columns`]).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct IssueColumn {
+    pub id: String,
+    /// `In progress`.
+    #[serde(default)]
+    pub title: String,
+}
+
+/// An issue as its card, its row and its page's head show it.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct IssueHead {
+    /// What the plugin calls it, and what a run records: `is-7a20`.
+    pub id: String,
+    #[serde(default)]
+    pub title: String,
+    #[serde(default)]
+    pub description: String,
+    /// The id of the column it is in.
+    #[serde(default)]
+    pub column: String,
+    /// `P2`.
+    #[serde(default)]
+    pub priority: String,
+    /// Who made it.
+    #[serde(default)]
+    pub maker: IssueMaker,
+    /// The run it was made in, when an agent made it.
+    #[serde(default)]
+    pub made_in: Option<RunId>,
+    /// When it was made, in seconds since the epoch.
+    #[serde(default)]
+    pub created: Option<i64>,
+    /// The runs that work on it, oldest first.
+    #[serde(default)]
+    pub runs: Vec<RunId>,
+    /// The issues it waits on.
+    #[serde(default)]
+    pub waits_on: Vec<IssueRef>,
+    /// The issues that wait on it.
+    #[serde(default)]
+    pub blocks: Vec<IssueRef>,
+    /// The ids of the filters it passes.
+    #[serde(default)]
+    pub tags: Vec<String>,
+    /// The id of the filter that shows it: it is hidden unless that
+    /// filter is on.
+    #[serde(default)]
+    pub shown_by: Option<String>,
+}
+
+/// Who made an issue.
+#[derive(
+    Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum IssueMaker {
+    #[default]
+    Person,
+    Agent,
+}
+
+/// Another issue, as one names it.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct IssueRef {
+    pub id: String,
+    #[serde(default)]
+    pub title: String,
+}
+
+/// What the person can narrow the issues by ([`IssueBook::filters`]).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct IssueFilter {
+    pub id: String,
+    #[serde(default)]
+    pub label: String,
+}
+
+/// Another view the plugin has of the issues ([`IssueBook::views`]).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct IssueView {
+    /// `Graph`.
+    pub label: String,
+    /// The page that draws it.
+    #[serde(default)]
+    pub link: crate::Link,
+}
+
+/// A move of an issue to another column that a run proposed, and that
+/// waits for the person: a run never moves a card by itself (ADR 0075).
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct ProposedMove {
+    pub id: String,
+    /// The id of the issue that moves.
+    pub issue: String,
+    /// The run that proposed it.
+    #[serde(default)]
+    pub run: Option<RunId>,
+    /// The id of the column it moves to.
+    #[serde(default)]
+    pub to: String,
+    /// `Landed in heiko-agent`.
+    #[serde(default)]
+    pub title: String,
+    /// `Landed. Move is-7a20 to Done?`
+    #[serde(default)]
+    pub line: String,
+    /// What moves it.
+    #[serde(default)]
+    pub confirm: MoveAnswer,
+    /// What leaves it where it is.
+    #[serde(default)]
+    pub refuse: MoveAnswer,
+}
+
+/// One of the person's two answers to a [`ProposedMove`]: a button that
+/// carries out one of the plugin's actions.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct MoveAnswer {
+    /// `Move to Done`.
+    #[serde(default)]
+    pub label: String,
+    /// The plugin's action, as a button of its page of the project
+    /// carries it out.
+    #[serde(default)]
+    pub action: String,
+    #[serde(default)]
+    pub args: serde_json::Value,
+}
+
 /// An item in a run's transcript, at a plugin's anchor.
 pub const TRANSCRIPT: Point<AtAnchor> = Point::new("heiko.run.transcript");
 /// One of the plugin's context rewrites, drawn whole.
@@ -479,6 +660,10 @@ pub const COMPOSER_BAND: Point<AtRun> = Point::new("heiko.run.composer.band");
 /// keeps its own.
 pub const COMPOSER_HINT: Point<AtProject, ComposerHint> =
     Point::new("heiko.project.composer.hint");
+/// The project's issues (ADR 0075), from the plugin that keeps them: the
+/// first contribution is the project's.
+pub const ISSUES: Point<AtProject, IssueBook> =
+    Point::new("heiko.project.issues");
 /// Entries in a repository's menu in the sidebar, after heiko's own: a
 /// setting the plugin keeps per repository.
 pub const PROJECT_MENU: Point<AtProject> = Point::new("heiko.sidebar.project.menu");
@@ -507,7 +692,7 @@ pub const SETUP: Point<AtSetup, SetupView> = Point::new("heiko.setup.step");
 pub const PANE: Point<AtRun, PaneView> = Point::new("heiko.run.pane");
 
 /// Every point `heiko-ui` declares.
-pub const ALL: [&str; 37] = [
+pub const ALL: [&str; 38] = [
     CARD.name,
     CARD_STAT.name,
     CHANGES.name,
@@ -540,6 +725,7 @@ pub const ALL: [&str; 37] = [
     COMPOSER.name,
     COMPOSER_BAND.name,
     COMPOSER_HINT.name,
+    ISSUES.name,
     PROJECT_MENU.name,
     PROJECT_ACTIONS.name,
     ACTIVITY.name,

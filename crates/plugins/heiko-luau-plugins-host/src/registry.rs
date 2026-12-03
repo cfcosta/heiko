@@ -1366,6 +1366,117 @@ impl Registry {
             .clear();
     }
 
+    /// A run of the project with the id `project` started (ADR 0075):
+    /// each active plugin's `run_started` hears `started` (`{ run,
+    /// issue?, parent?, text, repo }`) on its store there, in order,
+    /// until one answers the id of the run's issue. None when none does.
+    pub async fn run_started(
+        &self,
+        project: &str,
+        mut started: serde_json::Value,
+    ) -> Option<String> {
+        // A field with no value is left out: the hook reads it as nil.
+        if let Some(fields) = started.as_object_mut() {
+            fields.retain(|_, value| !value.is_null());
+        }
+        let hook = crate::runtime::Hook::RunStarted;
+        let mut issue = None;
+        for active in self.with_project_hook(&hook) {
+            let answer = self
+                .project_hook(&active, project, &hook, started.clone())
+                .await;
+            issue = answer
+                .as_ref()
+                .and_then(serde_json::Value::as_str)
+                .filter(|id| !id.is_empty())
+                .map(str::to_owned);
+            if issue.is_some() {
+                break;
+            }
+        }
+        self.project_changed(project);
+        issue
+    }
+
+    /// A run of the project with the id `project` landed: each active
+    /// plugin's `run_landed` hears `landed` (`{ run, repos }`) on its
+    /// store there.
+    pub async fn run_landed(&self, project: &str, landed: serde_json::Value) {
+        let hook = crate::runtime::Hook::RunLanded;
+        for active in self.with_project_hook(&hook) {
+            self.project_hook(&active, project, &hook, landed.clone())
+                .await;
+        }
+        self.project_changed(project);
+    }
+
+    /// The active plugins that declare `hook`, with the person's
+    /// settings, in order.
+    fn with_project_hook(&self, hook: &crate::runtime::Hook) -> Vec<Active> {
+        let settings = (self.0.settings)();
+        let plugins: Vec<Active> = {
+            let state = self.0.state.read().expect("not poisoned");
+            state
+                .active
+                .iter()
+                .filter(|active| hook.declared_in(&active.loaded.declaration))
+                .cloned()
+                .collect()
+        };
+        plugins
+            .into_iter()
+            .map(|active| self.with_effective_settings(active, &settings))
+            .collect()
+    }
+
+    /// What `active`'s `hook` answers `input` in the project with the id
+    /// `project`, outside any run. One that fails answers nothing, and
+    /// says why.
+    async fn project_hook(
+        &self,
+        active: &Active,
+        project: &str,
+        hook: &crate::runtime::Hook,
+        input: serde_json::Value,
+    ) -> Option<serde_json::Value> {
+        let context = self.project_context(active, project).await;
+        let outcome = active
+            .loaded
+            .call(
+                hook,
+                input,
+                &context,
+                self.reach(active, Some(project), None, None),
+                CancellationToken::new(),
+            )
+            .await;
+        match outcome.error {
+            None => Some(outcome.value),
+            Some(error) => {
+                let name = &active.loaded.declaration.name;
+                eprintln!(
+                    "{name}'s {} in {project}: {error}",
+                    hook.path().join(".")
+                );
+                None
+            }
+        }
+    }
+
+    /// What the plugins keep of the project with the id `project`
+    /// changed: its `project_data` is read again.
+    fn project_changed(&self, project: &str) {
+        self.0
+            .project_data_gen
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        self.0
+            .state
+            .write()
+            .expect("not poisoned")
+            .project_data
+            .remove(project);
+    }
+
     /// Draws `plugin`'s page `page` of `params` as a fetched tree: of the
     /// project whose id `project` is among them, its actions carried out
     /// there, or

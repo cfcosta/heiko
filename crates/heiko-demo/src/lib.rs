@@ -93,6 +93,7 @@ pub const MODEL: &str = "gpt-6.2-sol";
 pub fn retry_after() -> RunView {
     let mut view = RunView::new(run_id(), "retry-after", "coder", MODEL)
         .in_repo("heiko-agent")
+        .on_issue("is-3f2a")
         .started("today 04:31");
     view.limits = Limits {
         max_turns: Some(20),
@@ -242,6 +243,15 @@ pub fn history() -> Vec<RunView> {
                     .in_project(repo.trim_end_matches(".nix"), repo)
                     .started(started)
                     .with_origin(origin);
+            // The issue each works on, as heiko-issues' demo book has
+            // them; the book lists none for the others.
+            view.issue = match id {
+                "plugin-docs" => Some("is-8c41"),
+                "mutants-triage" => Some("is-b3e9"),
+                "lane-audit" => Some("is-5d07"),
+                _ => None,
+            }
+            .map(str::to_owned);
             view.turn = turns;
             view.usage.tokens = tokens;
             view.usage.cost = cost;
@@ -426,6 +436,7 @@ fn rotation_jitter() -> RunView {
     let mut view = play(
         RunView::new(id, "rotation-jitter", "coder", MODEL)
             .in_repo("heiko-agent")
+            .on_issue("is-7a20")
             .started("today 02:10")
             .with_origin(Origin::Fork {
                 from: run_id(),
@@ -581,6 +592,7 @@ fn backoff_fork() -> RunView {
     play(
         RunView::new(id, "fork · backoff", "coder", MODEL)
             .in_repo("heiko-agent")
+            .on_issue("is-3f2a")
             .started("today 02:36")
             .with_origin(Origin::Fork {
                 from: run_id(),
@@ -648,6 +660,8 @@ pub fn fork_run(
         from: from.id.clone(),
         turn,
     });
+    // A fork works on the issue of the run it came from (ADR 0075).
+    view.issue.clone_from(&from.issue);
     view.plan = vec![PlanField {
         name: "reasoning".into(),
         value: model.effort.label().into(),

@@ -171,6 +171,8 @@ impl Workspace {
             reviewers: _,
             project: _,
             new_run_repo: _,
+            new_run_issue: _,
+            issue_word_open: _,
             open_projects: _,
             switcher_open: _,
             repo_word_open: _,

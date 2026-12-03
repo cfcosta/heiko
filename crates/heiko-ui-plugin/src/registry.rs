@@ -160,6 +160,22 @@ pub trait ErasedPlugin: Send + Sync {
         project: &'a crate::ProjectCtx,
         cx: &'a HostCx,
     ) -> HostFuture<'a, PluginValue>;
+    /// The id of the issue it gives a run of `project` that started.
+    fn run_started<'a>(
+        &'a self,
+        host: &'a HostState,
+        project: &'a crate::ProjectCtx,
+        started: &'a crate::RunStarted,
+        cx: &'a HostCx,
+    ) -> HostFuture<'a, Option<String>>;
+    /// A run of `project` landed.
+    fn run_landed<'a>(
+        &'a self,
+        host: &'a HostState,
+        project: &'a crate::ProjectCtx,
+        landed: &'a crate::RunLanded,
+        cx: &'a HostCx,
+    ) -> HostFuture<'a, ()>;
     fn lands_itself<'a>(
         &'a self,
         host: &'a HostState,
@@ -553,6 +569,36 @@ impl<P: UiPlugin, H: HostHalf<Plugin = P>> ErasedPlugin for Typed<P, H> {
                     .project_data(self.host_of(host), project, &cx)
                     .await,
             )
+        })
+    }
+
+    fn run_started<'a>(
+        &'a self,
+        host: &'a HostState,
+        project: &'a crate::ProjectCtx,
+        started: &'a crate::RunStarted,
+        cx: &'a HostCx,
+    ) -> HostFuture<'a, Option<String>> {
+        Box::pin(async move {
+            let cx = self.scope_host(cx);
+            self.half
+                .run_started(self.host_of(host), project, started, &cx)
+                .await
+        })
+    }
+
+    fn run_landed<'a>(
+        &'a self,
+        host: &'a HostState,
+        project: &'a crate::ProjectCtx,
+        landed: &'a crate::RunLanded,
+        cx: &'a HostCx,
+    ) -> HostFuture<'a, ()> {
+        Box::pin(async move {
+            let cx = self.scope_host(cx);
+            self.half
+                .run_landed(self.host_of(host), project, landed, &cx)
+                .await
         })
     }
 

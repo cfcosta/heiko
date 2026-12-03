@@ -16,6 +16,7 @@ mod forecast;
 mod goal;
 mod host;
 mod host_phone_parity_model;
+mod issues_model;
 mod kernel;
 mod landing;
 mod local;

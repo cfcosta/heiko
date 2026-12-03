@@ -66,6 +66,7 @@ use actions::{
 use chrome::setup_step;
 use chrome::{
     composer_hint,
+    issue_book,
     home_lists,
     models_section,
     nav_entries,
@@ -611,6 +612,12 @@ impl UiPlugin for LuauPluginsUi {
             // project (ADR 0063).
             .contribute(points::COMPOSER_HINT, |at: &AtProject, view| {
                 composer_hint(view.data, view.project(at.project.as_str()))
+            })
+            // The project's issues, from the plugin that keeps them (ADR
+            // 0075).
+            .contribute(points::ISSUES, |at: &AtProject, view| {
+                let project = at.project.as_str();
+                issue_book(view.data, view.project(project), project)
             })
             .contribute(points::KIND_ROW_END, |at: &AtProject, view| {
                 chrome::app_kind_row(view.data, at.project.as_str(), "end")

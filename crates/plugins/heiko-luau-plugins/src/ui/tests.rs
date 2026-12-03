@@ -3,7 +3,22 @@ use heiko_ui_plugin::{
     Fold,
     NavEntry,
     RunInfo,
-    points::{ComposerHint, HomeAction, HomeList, HomeRow, SetupRepo},
+    points::{
+        ComposerHint,
+        HomeAction,
+        HomeList,
+        HomeRow,
+        IssueBook,
+        IssueColumn,
+        IssueFilter,
+        IssueHead,
+        IssueMaker,
+        IssueRef,
+        IssueView,
+        MoveAnswer,
+        ProposedMove,
+        SetupRepo,
+    },
 };
 use serde_json::json;
 
@@ -38,6 +53,7 @@ fn an_ask_draws_its_buttons_while_it_waits() {
             id: RunId("r1".into()),
             project: "home".into(),
             repos: vec![heiko_ui_plugin::RepoId("home".into())],
+            issue: None,
             live,
             title: String::new(),
             answer: None,
@@ -498,6 +514,153 @@ fn what_a_plugin_keeps_as_home_is_its_list_there() {
         }]
     );
     assert_eq!(home_lists(&overview, None).count(), 0);
+}
+
+/// The project's issues are the first active plugin's `issues` table of
+/// the project: its actions are the plugin's own, carried out in the
+/// project, its views its pages there, and an empty Luau table is an
+/// empty list. A plugin that is not active, keeps no `issues` table, or
+/// keeps one that is no book, gives none (ADR 0075).
+#[test]
+fn the_issue_book_is_the_first_active_plugins_issues() {
+    let entry = |name: &str, standing: Standing| Entry {
+        name: name.into(),
+        description: String::new(),
+        version: String::new(),
+        standing,
+        declaration: Some(Declaration::named(name)),
+        tests: Vec::new(),
+        keeps_earlier: false,
+        built_in: false,
+        overrides_built_in: false,
+        app: None,
+    };
+    let overview = Overview {
+        plugins: vec![
+            entry("new", Standing::Failing),
+            entry("notes", Standing::Active),
+            entry("broken", Standing::Active),
+            entry("tracker", Standing::Active),
+            entry("later", Standing::Active),
+        ],
+        ..Overview::default()
+    };
+    let issues = json!({
+        "columns": [
+            { "id": "ready", "title": "Ready" },
+            { "id": "done", "title": "Done" },
+        ],
+        "issues": [
+            { "id": "is-1", "title": "Log once", "description": "Twice now.",
+              "column": "ready", "priority": "P2", "maker": "agent",
+              "made_in": "r1", "created": 1_700_000_000, "runs": ["r2"],
+              "waits_on": [{ "id": "is-2", "title": "Jitter" }],
+              "blocks": {}, "tags": ["mine"], "shown_by": "closed" },
+            { "id": "is-2" },
+        ],
+        "moves": [
+            { "id": "m1", "issue": "is-1", "run": "r2", "to": "done",
+              "title": "Landed in agent", "line": "Landed. Move is-1 to Done?",
+              "confirm": { "label": "Move to Done", "action": "confirm_move",
+                           "args": { "move": "m1" } },
+              "refuse": { "label": "Keep", "action": "refuse_move",
+                          "args": { "move": "m1" } } },
+        ],
+        "filters": {},
+        "views": [
+            { "label": "Graph", "page": "graph", "params": { "depth": "2" } },
+            { "label": "Beads", "page": "beads" },
+            { "label": "No page" },
+        ],
+        "save": "save_issue",
+    });
+    let kept = crate::ProjectValues(
+        [
+            ("new".to_owned(), json!({ "issues": issues })),
+            ("notes".to_owned(), json!({ "home": { "rows": [] } })),
+            ("broken".to_owned(), json!({ "issues": { "issues": 3 } })),
+            ("tracker".to_owned(), json!({ "issues": issues })),
+            ("later".to_owned(), json!({ "issues": { "save": "other" } })),
+        ]
+        .into(),
+    );
+    let book = issue_book(&overview, Some(&kept), "work").unwrap();
+    let answer = |label: &str, action: &str| MoveAnswer {
+        label: label.into(),
+        action: format!("luau-project/tracker/{action}"),
+        args: json!({ "move": "m1" }),
+    };
+    assert_eq!(
+        book,
+        IssueBook {
+            columns: vec![
+                IssueColumn {
+                    id: "ready".into(),
+                    title: "Ready".into(),
+                },
+                IssueColumn {
+                    id: "done".into(),
+                    title: "Done".into(),
+                },
+            ],
+            issues: vec![
+                IssueHead {
+                    id: "is-1".into(),
+                    title: "Log once".into(),
+                    description: "Twice now.".into(),
+                    column: "ready".into(),
+                    priority: "P2".into(),
+                    maker: IssueMaker::Agent,
+                    made_in: Some(heiko_agent::tool::RunId("r1".into())),
+                    created: Some(1_700_000_000),
+                    runs: vec![heiko_agent::tool::RunId("r2".into())],
+                    waits_on: vec![IssueRef {
+                        id: "is-2".into(),
+                        title: "Jitter".into(),
+                    }],
+                    blocks: Vec::new(),
+                    tags: vec!["mine".into()],
+                    shown_by: Some("closed".into()),
+                },
+                IssueHead {
+                    id: "is-2".into(),
+                    ..IssueHead::default()
+                },
+            ],
+            moves: vec![ProposedMove {
+                id: "m1".into(),
+                issue: "is-1".into(),
+                run: Some(heiko_agent::tool::RunId("r2".into())),
+                to: "done".into(),
+                title: "Landed in agent".into(),
+                line: "Landed. Move is-1 to Done?".into(),
+                confirm: answer("Move to Done", "confirm_move"),
+                refuse: answer("Keep", "refuse_move"),
+            }],
+            filters: Vec::<IssueFilter>::new(),
+            views: vec![
+                IssueView {
+                    label: "Graph".into(),
+                    link: project_page_link("tracker", "graph", "work")
+                        .param("depth", "2"),
+                },
+                IssueView {
+                    label: "Beads".into(),
+                    link: project_page_link("tracker", "beads", "work"),
+                },
+            ],
+            save: Some("luau-project/tracker/save_issue".into()),
+        }
+    );
+    assert_eq!(book.in_column("ready").count(), 1);
+    assert_eq!(book.moves_of("is-1").count(), 1);
+    assert!(book.issue("is-2").is_some());
+    // Nothing kept, or a plugin with no `issues` table alone.
+    assert_eq!(issue_book(&overview, None, "work"), None);
+    let none = crate::ProjectValues(
+        [("notes".to_owned(), json!({ "home": { "rows": [] } }))].into(),
+    );
+    assert_eq!(issue_book(&overview, Some(&none), "work"), None);
 }
 
 /// The composer's suggestion is the first active plugin's `composer`
@@ -1566,6 +1729,7 @@ fn an_image_and_the_acts_name_the_project() {
             heiko_ui_plugin::RepoId("home".into()),
             heiko_ui_plugin::RepoId("docs".into()),
         ],
+        issue: None,
         live: false,
         title: String::new(),
         answer: None,
@@ -1681,6 +1845,7 @@ fn the_host_names_the_projects_and_the_plugins_repositorys_own() {
         id: RunId(id.into()),
         project: project.into(),
         repos: Vec::new(),
+        issue: None,
         live: false,
         title: format!("chat {id}"),
         answer: None,

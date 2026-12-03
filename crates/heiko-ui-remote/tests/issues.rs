@@ -1,0 +1,1392 @@
+//! Issues own runs (ADR 0075). Core knows an issue as an id on a run,
+//! and reads the rest from the book of the plugin that keeps the
+//! project's (`points::ISSUES`): here a test plugin with any book, and
+//! any runs. The laws: a run draws its issue's head and one tab per run
+//! of the issue; an issue opens on its newest run, or on the new run's
+//! composer; the board and the list draw the same issues, each once, in
+//! its column and in the book's order; a filter hides exactly what it
+//! should; a proposed move's answers are the plugin's actions; the
+//! sidebar counts what is ready; a phone draws what the computer built;
+//! and with no book every screen still draws.
+
+use std::{
+    cell::RefCell,
+    rc::Rc,
+    sync::{Mutex, Once},
+};
+
+use gpui::{
+    Bounds,
+    Entity,
+    Modifiers,
+    Pixels,
+    TestAppContext,
+    VisualTestContext,
+    px,
+    size,
+};
+use hegel::{TestCase, generators as gs};
+use heiko_agent::tool::RunId;
+use heiko_ui_kit::{
+    assets::Icon,
+    probe::{self, ProbedElement},
+};
+use heiko_ui_plugin::{
+    Link,
+    Manifest,
+    NavEntry,
+    UiPlugin,
+    ViewCx,
+    points::{
+        self,
+        IssueBook,
+        IssueColumn,
+        IssueFilter,
+        IssueHead,
+        IssueMaker,
+        IssueRef,
+        MoveAnswer,
+        ProposedMove,
+    },
+};
+use heiko_ui_remote::{
+    Workspace,
+    catalog::{Catalog, Repo},
+    plugins,
+    route::{IssuesView, Route},
+    update::HostUpdate,
+    view::{Origin, RunView},
+    workspace::WorkspaceEvent,
+};
+use serde_json::json;
+
+const PROJECT: &str = "heiko-agent";
+const TRACKER: &str = "tracker";
+const COLUMNS: [(&str, &str); 5] = [
+    ("ready", "Ready"),
+    ("in_progress", "In progress"),
+    ("to_land", "To land"),
+    ("blocked", "Blocked"),
+    ("done", "Done"),
+];
+const FILTERS: [&str; 3] = ["bugs", "p0", "old"];
+
+/// The book [`Tracker`] keeps of [`PROJECT`]; none keeps no issues.
+static BOOK: Mutex<Option<IssueBook>> = Mutex::new(None);
+
+fn book() -> Option<IssueBook> {
+    BOOK.lock().unwrap().clone()
+}
+
+/// A plugin that keeps [`PROJECT`]'s issues, lists them in the sidebar
+/// with how many are ready, and tells the host of every action asked
+/// of it.
+struct Tracker;
+
+impl UiPlugin for Tracker {
+    type State = ();
+    type Data = ();
+    type ProjectData = ();
+    type Settings = ();
+
+    fn name(&self) -> &'static str {
+        TRACKER
+    }
+
+    fn declaration(&self) -> heiko_ui_plugin::Declaration {
+        heiko_ui_plugin::Declaration::new()
+    }
+
+    fn manifest(&self) -> Manifest<Self> {
+        Manifest::new()
+            .contribute(points::ISSUES, |at: &points::AtProject, _| {
+                book().filter(|_| at.project == PROJECT)
+            })
+            .contribute(points::SIDEBAR_PROJECT, |at: &points::AtProject, _| {
+                let book = book().filter(|_| at.project == PROJECT)?;
+                let ready = book
+                    .columns
+                    .first()
+                    .map_or(0, |first| book.in_column(&first.id).count());
+                Some(
+                    NavEntry::new("Issues", Icon::Runs, Link::page("board"))
+                        .detail(format!("{ready} ready")),
+                )
+            })
+    }
+
+    fn on_action(
+        &self,
+        action: &str,
+        args: &serde_json::Value,
+        view: &mut ViewCx<'_, Self>,
+    ) {
+        view.handle.act(json!({
+            "action": action,
+            "args": args,
+            "project": view.params.get("project"),
+        }));
+    }
+}
+
+fn install(cx: &mut TestAppContext) {
+    static ONCE: Once = Once::new();
+    ONCE.call_once(|| {
+        plugins::install(heiko_plugins::plugins().with(Tracker))
+    });
+    cx.update(|cx| {
+        heiko_ui_remote::init(cx);
+        probe::install(cx);
+    });
+}
+
+fn id(name: &str) -> RunId {
+    RunId(name.into())
+}
+
+/// A book and the runs core knows.
+#[derive(Debug, Clone)]
+struct World {
+    book: IssueBook,
+    /// Newest first, as the workspace keeps them.
+    runs: Vec<RunView>,
+}
+
+impl World {
+    /// Whether `run` works on `issue` as the issue's page lists it: its
+    /// own record names the issue, and it is no sub-agent.
+    fn names(run: &RunView, issue: &str) -> bool {
+        run.issue.as_deref() == Some(issue)
+            && !matches!(run.origin, Origin::SubAgent { .. })
+    }
+
+    /// The runs of `issue`, oldest first: in the book's order, then the
+    /// ones it does not list.
+    fn runs_of(&self, issue: &IssueHead) -> Vec<RunId> {
+        let named: Vec<&RunView> = self
+            .runs
+            .iter()
+            .filter(|run| Self::names(run, &issue.id))
+            .collect();
+        let mut listed: Vec<RunId> = issue
+            .runs
+            .iter()
+            .filter(|id| named.iter().any(|run| run.id == **id))
+            .cloned()
+            .collect();
+        let mut dedup = Vec::new();
+        listed.retain(|id| {
+            let new = !dedup.contains(id);
+            dedup.push(id.clone());
+            new
+        });
+        for run in named.iter().rev() {
+            if !listed.contains(&run.id) {
+                listed.push(run.id.clone());
+            }
+        }
+        listed
+    }
+
+    /// Whether the board shows `issue` while `filter` is pressed.
+    fn shows(issue: &IssueHead, filter: Option<&str>) -> bool {
+        match (&issue.shown_by, filter) {
+            (Some(by), Some(filter)) => by == filter,
+            (Some(_), None) => false,
+            (None, Some(filter)) => issue.tags.iter().any(|tag| tag == filter),
+            (None, None) => true,
+        }
+    }
+
+    /// The issues of `column` the board shows, in the book's order.
+    fn shown_in(&self, column: &str, filter: Option<&str>) -> Vec<&IssueHead> {
+        self.book
+            .issues
+            .iter()
+            .filter(|issue| issue.column == column)
+            .filter(|issue| Self::shows(issue, filter))
+            .collect()
+    }
+}
+
+fn columns() -> Vec<IssueColumn> {
+    COLUMNS
+        .iter()
+        .map(|(id, title)| IssueColumn {
+            id: (*id).into(),
+            title: (*title).into(),
+        })
+        .collect()
+}
+
+/// Any book and any runs: issues in any column, hidden or tagged, runs
+/// on issues the book has, on ones it lacks and on none, sub-agents
+/// among them, a book that lists runs in any order (and runs that name
+/// another issue), and moves to any column.
+fn world(tc: &TestCase) -> World {
+    let issues = tc.draw(gs::integers::<usize>().max_value(7));
+    let runs = tc.draw(gs::integers::<usize>().max_value(6));
+    let issue_id = |n: usize| format!("is-{n}");
+    let run_views: Vec<RunView> = (0..runs)
+        .map(|n| {
+            let on = tc.draw(gs::integers::<usize>().max_value(issues + 1));
+            let mut run = RunView::new(
+                id(&format!("run-{n}")),
+                format!("run {n}"),
+                "coder",
+                "gpt-5.5",
+            )
+            .in_repo(PROJECT);
+            // One past the book's issues is an issue it lacks; two past,
+            // no issue at all.
+            if on <= issues {
+                run = run.on_issue(issue_id(on));
+            }
+            if n > 0 && tc.draw(gs::integers::<u8>().max_value(4)) == 0 {
+                run = run.with_origin(Origin::SubAgent {
+                    parent: id("run-0"),
+                });
+            }
+            run
+        })
+        .collect();
+    let heads: Vec<IssueHead> = (0..issues)
+        .map(|n| {
+            let column = tc.draw(gs::integers::<usize>().max_value(4));
+            let mut listed: Vec<RunId> = run_views
+                .iter()
+                .filter(|_| tc.draw(gs::booleans()))
+                .map(|run| run.id.clone())
+                .collect();
+            if tc.draw(gs::booleans()) {
+                listed.reverse();
+            }
+            let tags = FILTERS[..2]
+                .iter()
+                .filter(|_| tc.draw(gs::booleans()))
+                .map(|tag| (*tag).to_owned())
+                .collect();
+            let waits = tc.draw(gs::booleans()) && n > 0;
+            IssueHead {
+                id: issue_id(n),
+                title: format!("Issue {n} {}", "word ".repeat(n)),
+                description: if n % 2 == 0 {
+                    "What it is about.".into()
+                } else {
+                    String::new()
+                },
+                column: COLUMNS[column].0.into(),
+                priority: format!("P{}", n % 4),
+                maker: if tc.draw(gs::booleans()) {
+                    IssueMaker::Agent
+                } else {
+                    IssueMaker::Person
+                },
+                made_in: run_views.first().map(|run| run.id.clone()),
+                created: Some(1_793_853_060 + n as i64 * 60),
+                runs: listed,
+                waits_on: waits
+                    .then(|| IssueRef {
+                        id: issue_id(n - 1),
+                        title: "The one before".into(),
+                    })
+                    .into_iter()
+                    .collect(),
+                blocks: Vec::new(),
+                tags,
+                shown_by: (tc.draw(gs::integers::<u8>().max_value(4)) == 0)
+                    .then(|| "old".to_owned()),
+            }
+        })
+        .collect();
+    let moves = if issues == 0 {
+        0
+    } else {
+        tc.draw(gs::integers::<usize>().max_value(3))
+    };
+    let moves = (0..moves)
+        .map(|n| {
+            let issue = tc.draw(gs::integers::<usize>().max_value(issues - 1));
+            let to = tc.draw(gs::integers::<usize>().max_value(4));
+            let by = tc.draw(gs::integers::<usize>().max_value(runs));
+            ProposedMove {
+                id: format!("mv-{n}"),
+                issue: issue_id(issue),
+                run: run_views.get(by).map(|run| run.id.clone()),
+                to: COLUMNS[to].0.into(),
+                title: format!("Move {n} happened"),
+                line: format!("Move it to {}?", COLUMNS[to].1),
+                confirm: MoveAnswer {
+                    label: format!("Move to {}", COLUMNS[to].1),
+                    action: "confirm".into(),
+                    args: json!({ "move": format!("mv-{n}") }),
+                },
+                refuse: MoveAnswer {
+                    label: "Leave it".into(),
+                    action: "refuse".into(),
+                    args: json!({ "move": format!("mv-{n}") }),
+                },
+            }
+        })
+        .collect();
+    World {
+        book: IssueBook {
+            columns: columns(),
+            issues: heads,
+            moves,
+            filters: FILTERS
+                .iter()
+                .map(|filter| IssueFilter {
+                    id: (*filter).into(),
+                    label: filter.to_uppercase(),
+                })
+                .collect(),
+            views: Vec::new(),
+            save: Some("save".into()),
+        },
+        runs: run_views,
+    }
+}
+
+fn catalog() -> Catalog {
+    Catalog {
+        repos: vec![Repo::new(PROJECT, "")],
+        open_projects: vec![PROJECT.into()],
+        ..Default::default()
+    }
+}
+
+type Events = Rc<RefCell<Vec<WorkspaceEvent>>>;
+
+/// A computer's window on `runs`, `width` wide, with what it asks of
+/// the host.
+fn open_with(
+    runs: Vec<RunView>,
+    width: f32,
+    cx: &mut TestAppContext,
+) -> (Entity<Workspace>, VisualTestContext, Events) {
+    install(cx);
+    let window = cx.add_window(|window, cx| {
+        Workspace::new("heiko", runs, catalog(), window, cx)
+    });
+    let workspace = window.root(cx).unwrap();
+    let events = Events::default();
+    let seen = events.clone();
+    cx.update(|cx| {
+        cx.subscribe(&workspace, move |_, event: &WorkspaceEvent, _| {
+            seen.borrow_mut().push(event.clone())
+        })
+        .detach()
+    });
+    let cx = VisualTestContext::from_window(window.into(), cx);
+    cx.simulate_resize(size(px(width), px(2400.)));
+    cx.run_until_parked();
+    (workspace, cx, events)
+}
+
+/// The window of `world`: its book is the tracker's from here on.
+fn open(
+    world: &World,
+    width: f32,
+    cx: &mut TestAppContext,
+) -> (Entity<Workspace>, VisualTestContext, Events) {
+    *BOOK.lock().unwrap() = Some(world.book.clone());
+    open_with(world.runs.clone(), width, cx)
+}
+
+fn go(ws: &Entity<Workspace>, route: Route, cx: &mut VisualTestContext) {
+    ws.update(cx, |ws, cx| ws.navigate(route, cx));
+    settle(cx);
+}
+
+fn settle(cx: &mut VisualTestContext) {
+    cx.run_until_parked();
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+    cx.run_until_parked();
+}
+
+/// Where the element `selector` names was drawn, if it was.
+fn at(
+    cx: &mut VisualTestContext,
+    selector: String,
+) -> Option<Bounds<Pixels>> {
+    cx.debug_bounds(selector.leak())
+}
+
+fn top(bounds: Bounds<Pixels>) -> f32 {
+    bounds.origin.y.into()
+}
+
+fn left(bounds: Bounds<Pixels>) -> f32 {
+    bounds.origin.x.into()
+}
+
+/// What was drawn last.
+fn drawn(cx: &mut VisualTestContext) -> Vec<ProbedElement> {
+    settle(cx);
+    cx.update(|_, cx| probe::snapshot(cx))
+}
+
+/// What breaks the layout laws in what was drawn last: a piece of zero
+/// size, or one outside the window.
+fn problems(cx: &mut VisualTestContext, width: f32) -> Vec<String> {
+    drawn(cx)
+        .into_iter()
+        .filter_map(|el| {
+            let x: f32 = el.bounds.origin.x.into();
+            let w: f32 = el.bounds.size.width.into();
+            let h: f32 = el.bounds.size.height.into();
+            let what = if w <= 0. || h <= 0. {
+                format!("zero size ({w:.1}x{h:.1})")
+            } else if x < -1. || x + w > width + 1. {
+                format!("outside 0..{width}: {x:.1}..{:.1}", x + w)
+            } else {
+                return None;
+            };
+            Some(format!("{} {:?}: {what}", el.kind, el.text))
+        })
+        .collect()
+}
+
+fn actions(events: &Events) -> Vec<serde_json::Value> {
+    events
+        .borrow()
+        .iter()
+        .filter_map(|event| match event {
+            WorkspaceEvent::PluginAct { plugin, action, .. }
+                if plugin == TRACKER =>
+            {
+                Some(action.clone())
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+/// The law of a run's page: with its issue in the book, the issue's
+/// head, the crumbs `project / Issues / id`, and a tab for exactly the
+/// runs that name the issue; else its own title and no tab at all.
+fn check_run_page(
+    world: &World,
+    ws: &Entity<Workspace>,
+    run: &RunView,
+    cx: &mut VisualTestContext,
+) {
+    go(ws, Route::Run(run.id.clone()), cx);
+    let head = run
+        .issue
+        .as_deref()
+        .and_then(|issue| world.book.issue(issue));
+    let crumbs = ws.read_with(cx, |ws, _| ws.crumbs());
+    match head {
+        Some(head) => {
+            assert!(
+                at(cx, format!("issue-head:{}", head.id)).is_some(),
+                "{} draws the head of {}",
+                run.id,
+                head.id
+            );
+            assert_eq!(
+                crumbs,
+                vec![PROJECT.into(), "Issues".into(), head.id.clone().into()]
+                    as Vec<gpui::SharedString>
+            );
+        }
+        None => assert_eq!(
+            crumbs.last().map(ToString::to_string),
+            Some(run.title.clone()),
+            "{} draws its own title",
+            run.id
+        ),
+    }
+    for issue in &world.book.issues {
+        assert_eq!(
+            at(cx, format!("issue-head:{}", issue.id)).is_some(),
+            head.is_some_and(|head| head.id == issue.id),
+            "the head of {} on {}",
+            issue.id,
+            run.id
+        );
+    }
+    let tabs: Vec<RunId> =
+        head.map(|head| world.runs_of(head)).unwrap_or_default();
+    let mut last: Option<f32> = None;
+    for other in &world.runs {
+        let tab = at(cx, format!("issue-tab:{}", other.id));
+        assert_eq!(
+            tab.is_some(),
+            tabs.contains(&other.id),
+            "the tab of {} on {} ({:?})",
+            other.id,
+            run.id,
+            run.issue
+        );
+    }
+    // In the issue's order, oldest first.
+    for tab in &tabs {
+        let bounds = at(cx, format!("issue-tab:{tab}")).unwrap();
+        let place = top(bounds) * 10_000. + left(bounds);
+        assert!(last.is_none_or(|last| last < place), "{tab} in order");
+        last = Some(place);
+    }
+}
+
+#[hegel::test(test_cases = 30)]
+fn a_run_draws_its_issues_head_and_a_tab_per_run_of_the_issue(tc: TestCase) {
+    let world = world(&tc);
+    let mut app = TestAppContext::single();
+    let (ws, mut cx, _) = open(&world, 1440., &mut app);
+    for run in &world.runs {
+        check_run_page(&world, &ws, run, &mut cx);
+    }
+}
+
+/// Pinned: a run whose book lists the issue's runs newest first, beside
+/// a sub-agent on the same issue and a run on another. The tabs are the
+/// two runs that name the issue, in the book's order.
+#[gpui::test]
+fn the_tabs_are_the_runs_that_name_the_issue_in_the_books_order(
+    cx: &mut TestAppContext,
+) {
+    let run = |n: usize, issue: &str| {
+        RunView::new(id(&format!("run-{n}")), format!("run {n}"), "coder", "m")
+            .in_repo(PROJECT)
+            .on_issue(issue)
+    };
+    let world = World {
+        book: IssueBook {
+            columns: columns(),
+            issues: vec![
+                IssueHead {
+                    id: "is-0".into(),
+                    title: "Honor Retry-After".into(),
+                    column: "in_progress".into(),
+                    // It lists a run that names another issue, too.
+                    runs: vec![id("run-1"), id("run-3"), id("run-0")],
+                    ..IssueHead::default()
+                },
+                IssueHead {
+                    id: "is-1".into(),
+                    column: "ready".into(),
+                    ..IssueHead::default()
+                },
+            ],
+            ..IssueBook::default()
+        },
+        runs: vec![
+            run(0, "is-0"),
+            run(1, "is-0"),
+            run(2, "is-0").with_origin(Origin::SubAgent {
+                parent: id("run-0"),
+            }),
+            run(3, "is-1"),
+        ],
+    };
+    let (ws, mut cx, _) = open(&world, 1440., cx);
+    assert_eq!(
+        world.runs_of(&world.book.issues[0]),
+        vec![id("run-1"), id("run-0")]
+    );
+    for run in &world.runs {
+        check_run_page(&world, &ws, run, &mut cx);
+    }
+}
+
+/// The law of an issue's page: with runs, the screen of its newest
+/// one; with none, its head over the new run's composer, whose sentence
+/// names it.
+fn check_issue_page(
+    world: &World,
+    ws: &Entity<Workspace>,
+    issue: &IssueHead,
+    cx: &mut VisualTestContext,
+) {
+    go(ws, Route::issue(issue.id.clone()), cx);
+    let route = ws.read_with(cx, |ws, _| ws.route().clone());
+    match world.runs_of(issue).last() {
+        Some(newest) => {
+            assert_eq!(route, Route::Run(newest.clone()), "{}", issue.id);
+        }
+        None => {
+            assert_eq!(route, Route::issue(issue.id.clone()));
+            assert!(at(cx, format!("issue-head:{}", issue.id)).is_some());
+            let word = at(cx, "new-run-issue".into())
+                .expect("the sentence names the issue");
+            let words: Vec<ProbedElement> = drawn(cx)
+                .into_iter()
+                .filter(|el| el.kind == "word")
+                .collect();
+            let first = words
+                .iter()
+                .min_by(|a, b| {
+                    let place = |el: &ProbedElement| {
+                        top(el.bounds) * 10_000. + left(el.bounds)
+                    };
+                    place(a).total_cmp(&place(b))
+                })
+                .expect("the sentence has words");
+            assert_eq!(first.text, issue.id);
+            assert!((left(first.bounds) - left(word)).abs() < 2.);
+            assert_eq!(
+                ws.read_with(cx, |ws, cx| ws
+                    .composer_placeholder(cx)
+                    .to_owned()),
+                "Add anything the run should know"
+            );
+        }
+    }
+}
+
+#[hegel::test(test_cases = 30)]
+fn an_issue_opens_on_its_newest_run_or_on_its_composer(tc: TestCase) {
+    let world = world(&tc);
+    let mut app = TestAppContext::single();
+    let (ws, mut cx, _) = open(&world, 1440., &mut app);
+    for issue in &world.book.issues {
+        check_issue_page(&world, &ws, issue, &mut cx);
+    }
+}
+
+/// Start on the page of an issue with no run starts a run on that
+/// issue, told to work on it when nothing is written.
+#[gpui::test]
+fn start_on_an_issue_with_no_run_starts_a_run_on_it(cx: &mut TestAppContext) {
+    let world = World {
+        book: IssueBook {
+            columns: columns(),
+            issues: vec![IssueHead {
+                id: "is-ced7".into(),
+                title: "Log malformed headers once per run".into(),
+                column: "ready".into(),
+                ..IssueHead::default()
+            }],
+            ..IssueBook::default()
+        },
+        runs: Vec::new(),
+    };
+    let (ws, mut cx, events) = open(&world, 1440., cx);
+    check_issue_page(&world, &ws, &world.book.issues[0], &mut cx);
+    let start = drawn(&mut cx)
+        .into_iter()
+        .find(|el| el.kind == "button" && el.text == "Start")
+        .expect("Start");
+    cx.simulate_click(start.bounds.center(), Modifiers::none());
+    cx.run_until_parked();
+    let started: Vec<(String, Option<String>)> = events
+        .borrow()
+        .iter()
+        .filter_map(|event| match event {
+            WorkspaceEvent::NewRun { prompt, issue, .. } => {
+                Some((prompt.clone(), issue.clone()))
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        started,
+        vec![(
+            "Work on is-ced7: Log malformed headers once per run.".to_owned(),
+            Some("is-ced7".to_owned())
+        )]
+    );
+}
+
+/// The law of the board and the list under `filter`: every issue the
+/// filter shows is drawn once, in its column, in the book's order, with
+/// exactly the runs that name it; the list draws the same issues under
+/// the row of their column, and no row for a column with none.
+fn check_board_and_list(
+    world: &World,
+    ws: &Entity<Workspace>,
+    filter: Option<&str>,
+    cx: &mut VisualTestContext,
+) {
+    let route = |view| Route::Issues {
+        view,
+        column: None,
+        filter: filter.map(str::to_owned),
+    };
+    go(ws, route(IssuesView::Board), cx);
+    for (column, _) in COLUMNS {
+        let shown = world.shown_in(column, filter);
+        let lane = at(cx, format!("issue-column:{column}"))
+            .unwrap_or_else(|| panic!("the column {column}"));
+        let mut above = top(lane);
+        for issue in &shown {
+            let card = at(cx, format!("issue-card:{}", issue.id))
+                .unwrap_or_else(|| panic!("the card of {}", issue.id));
+            assert!(
+                lane.contains(&card.center()),
+                "{} is in {column}",
+                issue.id
+            );
+            assert!(above < top(card), "{} in the book's order", issue.id);
+            above = top(card);
+            let runs = world.runs_of(issue);
+            for run in &world.runs {
+                assert_eq!(
+                    at(cx, format!("issue-run:{}:{}", issue.id, run.id))
+                        .is_some(),
+                    runs.contains(&run.id),
+                    "{} on the card of {}",
+                    run.id,
+                    issue.id
+                );
+            }
+            // With no run, a ready issue offers to start one.
+            assert_eq!(
+                at(cx, format!("issue-start:{}", issue.id)).is_some(),
+                runs.is_empty() && column == COLUMNS[0].0,
+                "Start a run on {}",
+                issue.id
+            );
+        }
+    }
+    let hidden = world.book.issues.iter().filter(|issue| {
+        !World::shows(issue, filter)
+    });
+    for issue in hidden {
+        assert!(
+            at(cx, format!("issue-card:{}", issue.id)).is_none(),
+            "{} is hidden under {filter:?}",
+            issue.id
+        );
+    }
+    go(ws, route(IssuesView::List), cx);
+    let mut above = f32::MIN;
+    for (column, _) in COLUMNS {
+        let shown = world.shown_in(column, filter);
+        let group = at(cx, format!("issue-group:{column}"));
+        assert_eq!(group.is_some(), !shown.is_empty(), "the group {column}");
+        let Some(group) = group else {
+            continue;
+        };
+        assert!(above < top(group), "{column} after the column before");
+        above = top(group);
+        for issue in shown {
+            let row = at(cx, format!("issue-row:{}", issue.id))
+                .unwrap_or_else(|| panic!("the row of {}", issue.id));
+            assert!(above < top(row), "{} in the book's order", issue.id);
+            above = top(row);
+        }
+    }
+    for issue in &world.book.issues {
+        assert_eq!(
+            at(cx, format!("issue-row:{}", issue.id)).is_some(),
+            World::shows(issue, filter),
+            "the row of {} under {filter:?}",
+            issue.id
+        );
+    }
+}
+
+#[hegel::test(test_cases = 30)]
+fn the_board_and_the_list_draw_every_shown_issue_once(tc: TestCase) {
+    let world = world(&tc);
+    let mut app = TestAppContext::single();
+    let (ws, mut cx, _) = open(&world, 1440., &mut app);
+    check_board_and_list(&world, &ws, None, &mut cx);
+}
+
+#[hegel::test(test_cases = 30)]
+fn a_filter_hides_what_lacks_its_tag_and_shows_what_it_alone_shows(
+    tc: TestCase,
+) {
+    let world = world(&tc);
+    let filter = tc.draw(gs::sampled_from(FILTERS.to_vec()));
+    let mut app = TestAppContext::single();
+    let (ws, mut cx, _) = open(&world, 1440., &mut app);
+    check_board_and_list(&world, &ws, Some(filter), &mut cx);
+}
+
+/// Pinned: pressing a filter narrows the board, and pressing it again
+/// shows everything; an issue a filter shows is hidden until then.
+#[gpui::test]
+fn pressing_a_filter_narrows_the_board_and_pressing_it_again_widens_it(
+    cx: &mut TestAppContext,
+) {
+    let issue = |n: usize, tags: &[&str], shown_by: Option<&str>| IssueHead {
+        id: format!("is-{n}"),
+        title: format!("Issue {n}"),
+        column: "ready".into(),
+        tags: tags.iter().map(|tag| (*tag).to_owned()).collect(),
+        shown_by: shown_by.map(str::to_owned),
+        ..IssueHead::default()
+    };
+    let world = World {
+        book: IssueBook {
+            columns: columns(),
+            issues: vec![
+                issue(0, &["bugs"], None),
+                issue(1, &[], None),
+                issue(2, &["bugs"], Some("old")),
+            ],
+            filters: vec![
+                IssueFilter {
+                    id: "bugs".into(),
+                    label: "Bugs".into(),
+                },
+                IssueFilter {
+                    id: "old".into(),
+                    label: "All done".into(),
+                },
+            ],
+            ..IssueBook::default()
+        },
+        runs: Vec::new(),
+    };
+    let (ws, mut cx, _) = open(&world, 1440., cx);
+    go(&ws, Route::board(), &mut cx);
+    let cards = |cx: &mut VisualTestContext| -> Vec<bool> {
+        (0..3)
+            .map(|n| at(cx, format!("issue-card:is-{n}")).is_some())
+            .collect()
+    };
+    assert_eq!(cards(&mut cx), [true, true, false]);
+    let press = |filter: &str, cx: &mut VisualTestContext| {
+        let pill = at(cx, format!("issue-filter:{filter}")).expect("the filter");
+        cx.simulate_click(pill.center(), Modifiers::none());
+        settle(cx);
+    };
+    press("bugs", &mut cx);
+    assert_eq!(cards(&mut cx), [true, false, false]);
+    press("old", &mut cx);
+    assert_eq!(cards(&mut cx), [false, false, true]);
+    press("old", &mut cx);
+    assert_eq!(cards(&mut cx), [true, true, false]);
+    assert_eq!(ws.read_with(&cx, |ws, _| ws.route().clone()), Route::board());
+}
+
+/// The moves the end of `run`'s chat shows: those of its issue that go
+/// to another column, proposed by it, by no run, or by one not here.
+fn moves_at<'a>(world: &'a World, run: &RunView) -> Vec<&'a ProposedMove> {
+    let Some(head) = run
+        .issue
+        .as_deref()
+        .and_then(|issue| world.book.issue(issue))
+    else {
+        return Vec::new();
+    };
+    world
+        .book
+        .moves
+        .iter()
+        .filter(|proposed| proposed.issue == head.id)
+        .filter(|proposed| proposed.to != head.column)
+        .filter(|proposed| match &proposed.run {
+            Some(by) => {
+                *by == run.id || !world.runs.iter().any(|run| run.id == *by)
+            }
+            None => true,
+        })
+        .collect()
+}
+
+#[hegel::test(test_cases = 30)]
+fn a_proposed_move_is_answered_with_the_plugins_action_once(tc: TestCase) {
+    let world = world(&tc);
+    let mut app = TestAppContext::single();
+    let (ws, mut cx, events) = open(&world, 1440., &mut app);
+    for run in &world.runs {
+        go(&ws, Route::Run(run.id.clone()), &mut cx);
+        let shown = moves_at(&world, run);
+        for proposed in &world.book.moves {
+            assert_eq!(
+                at(&mut cx, format!("move:{}", proposed.id)).is_some(),
+                shown.iter().any(|shown| shown.id == proposed.id),
+                "the move {} at the end of {}",
+                proposed.id,
+                run.id
+            );
+        }
+        for proposed in shown {
+            for (which, answer) in [
+                ("confirm", &proposed.confirm),
+                ("refuse", &proposed.refuse),
+            ] {
+                events.borrow_mut().clear();
+                let button =
+                    at(&mut cx, format!("move-{which}:{}", proposed.id))
+                        .expect("the answer");
+                cx.simulate_click(button.center(), Modifiers::none());
+                settle(&mut cx);
+                assert_eq!(
+                    actions(&events),
+                    vec![json!({
+                        "action": answer.action,
+                        "args": answer.args,
+                        "project": PROJECT,
+                    })],
+                    "{which} of {}",
+                    proposed.id
+                );
+            }
+        }
+    }
+}
+
+/// Pinned: a move to the column the issue is in already is not drawn,
+/// and one to another column is, with its two answers.
+#[gpui::test]
+fn a_move_to_where_the_issue_is_draws_nothing(cx: &mut TestAppContext) {
+    let proposed = |n: usize, to: &str| ProposedMove {
+        id: format!("mv-{n}"),
+        issue: "is-0".into(),
+        run: Some(id("run-0")),
+        to: to.into(),
+        title: "Landed in heiko-agent".into(),
+        confirm: MoveAnswer {
+            label: "Move to Done".into(),
+            action: "confirm".into(),
+            args: json!({ "move": n }),
+        },
+        refuse: MoveAnswer {
+            label: "Leave in To land".into(),
+            action: "refuse".into(),
+            args: json!({ "move": n }),
+        },
+        ..ProposedMove::default()
+    };
+    let world = World {
+        book: IssueBook {
+            columns: columns(),
+            issues: vec![IssueHead {
+                id: "is-0".into(),
+                column: "to_land".into(),
+                ..IssueHead::default()
+            }],
+            moves: vec![proposed(0, "to_land"), proposed(1, "done")],
+            ..IssueBook::default()
+        },
+        runs: vec![
+            RunView::new(id("run-0"), "run 0", "coder", "m")
+                .in_repo(PROJECT)
+                .on_issue("is-0"),
+        ],
+    };
+    let (ws, mut cx, events) = open(&world, 1440., cx);
+    go(&ws, Route::Run(id("run-0")), &mut cx);
+    assert!(at(&mut cx, "move:mv-0".into()).is_none());
+    assert!(at(&mut cx, "move:mv-1".into()).is_some());
+    let confirm = at(&mut cx, "move-confirm:mv-1".into()).unwrap();
+    cx.simulate_click(confirm.center(), Modifiers::none());
+    settle(&mut cx);
+    assert_eq!(
+        actions(&events),
+        vec![json!({
+            "action": "confirm",
+            "args": { "move": 1 },
+            "project": PROJECT,
+        })]
+    );
+}
+
+/// The number beside Issues in the sidebar counts the issues that are
+/// ready to pick up: those of the book's first column. The row opens
+/// the board.
+#[hegel::test(test_cases = 30)]
+fn the_sidebar_counts_the_issues_that_are_ready(tc: TestCase) {
+    let world = world(&tc);
+    let mut app = TestAppContext::single();
+    let (ws, mut cx, _) = open(&world, 1440., &mut app);
+    let ready = world
+        .book
+        .issues
+        .iter()
+        .filter(|issue| issue.column == COLUMNS[0].0)
+        .count();
+    let row = at(&mut cx, "nav-issues".into()).expect("the Issues row");
+    let counts: Vec<String> = drawn(&mut cx)
+        .into_iter()
+        .filter(|el| el.kind == "count" && row.contains(&el.bounds.center()))
+        .map(|el| el.text)
+        .collect();
+    if ready == 0 {
+        assert!(counts.is_empty(), "none ready is no count: {counts:?}");
+    } else {
+        assert_eq!(counts, vec![ready.to_string()]);
+    }
+    cx.simulate_click(row.center(), Modifiers::none());
+    settle(&mut cx);
+    assert_eq!(ws.read_with(&cx, |ws, _| ws.route().clone()), Route::board());
+}
+
+/// With no plugin keeping issues, every screen still draws: a run shows
+/// its own title and no tab, the new run's sentence names no issue, and
+/// the issues' screens say there are none.
+#[hegel::test(test_cases = 20)]
+fn with_no_book_every_screen_still_draws(tc: TestCase) {
+    let mut world = world(&tc);
+    world.book = IssueBook::default();
+    let width = tc.draw(gs::integers::<u16>().min_value(320).max_value(1440));
+    let mut app = TestAppContext::single();
+    *BOOK.lock().unwrap() = None;
+    let (ws, mut cx, _) =
+        open_with(world.runs.clone(), f32::from(width), &mut app);
+    for run in &world.runs {
+        check_run_page(&world, &ws, run, &mut cx);
+        assert_eq!(problems(&mut cx, f32::from(width)), Vec::<String>::new());
+    }
+    for route in [
+        Route::board(),
+        Route::issue("is-0"),
+        Route::NewRun,
+        Route::Home,
+    ] {
+        // An issue some run names opens on that run, book or no book.
+        go(&ws, route.clone(), &mut cx);
+        assert!(at(&mut cx, "new-run-issue".into()).is_none());
+        assert!(at(&mut cx, "nav-issues".into()).is_none());
+        assert_eq!(
+            problems(&mut cx, f32::from(width)),
+            Vec::<String>::new(),
+            "{route:?} at {width}"
+        );
+    }
+}
+
+/// A phone's window, drawing what the computer builds.
+fn phone(
+    computer: &Entity<Workspace>,
+    cx: &mut TestAppContext,
+) -> (Entity<Workspace>, VisualTestContext, Events) {
+    let window = cx.add_window(|window, cx| {
+        let mut ws =
+            Workspace::new("phone", Vec::new(), Catalog::default(), window, cx);
+        ws.draw_remote_views();
+        ws
+    });
+    let workspace = window.root(cx).unwrap();
+    let events = Events::default();
+    let seen = events.clone();
+    cx.update(|cx| {
+        cx.subscribe(&workspace, move |_, event: &WorkspaceEvent, _| {
+            seen.borrow_mut().push(event.clone())
+        })
+        .detach()
+    });
+    let synced = computer.read_with(cx, |ws, _| ws.synced());
+    let mut cx = VisualTestContext::from_window(window.into(), cx);
+    cx.simulate_resize(size(px(390.), px(2400.)));
+    workspace.update(&mut cx, |ws, cx| {
+        ws.apply(HostUpdate::Snapshot(Box::new(synced)), cx)
+    });
+    cx.run_until_parked();
+    (workspace, cx, events)
+}
+
+/// Draws the phone until the computer has answered every view it asks
+/// for.
+fn answer(
+    computer: &Entity<Workspace>,
+    computer_cx: &mut VisualTestContext,
+    phone: &Entity<Workspace>,
+    cx: &mut VisualTestContext,
+    events: &Events,
+) {
+    for _ in 0..8 {
+        settle(cx);
+        let asked: Vec<_> = events
+            .borrow_mut()
+            .drain(..)
+            .filter_map(|event| match event {
+                WorkspaceEvent::AskViews(keys) => Some(keys),
+                _ => None,
+            })
+            .flatten()
+            .collect();
+        if asked.is_empty() {
+            break;
+        }
+        let views =
+            computer.update(computer_cx, |ws, _| ws.ask_views("phone", asked));
+        phone.update(cx, |ws, cx| ws.apply(views, cx));
+    }
+    settle(cx);
+}
+
+/// A phone draws the board the computer built: a column at a time, the
+/// same issues in each, and the same head and tabs on a run.
+#[hegel::test(test_cases = 20)]
+fn a_phone_draws_the_board_and_the_head_the_computer_built(tc: TestCase) {
+    let world = world(&tc);
+    let mut app = TestAppContext::single();
+    let (computer, mut computer_cx, _) = open(&world, 1440., &mut app);
+    let (phone, mut cx, events) = phone(&computer, &mut app);
+    for (column, _) in COLUMNS {
+        phone.update(&mut cx, |ws, cx| {
+            ws.show_issues(IssuesView::Board, Some(column.into()), None, cx)
+        });
+        answer(&computer, &mut computer_cx, &phone, &mut cx, &events);
+        let shown: Vec<&str> = world
+            .shown_in(column, None)
+            .into_iter()
+            .map(|issue| issue.id.as_str())
+            .collect();
+        let mut above = f32::MIN;
+        for issue in &world.book.issues {
+            let card = at(&mut cx, format!("issue-card:{}", issue.id));
+            assert_eq!(
+                card.is_some(),
+                shown.contains(&issue.id.as_str()),
+                "{} in {column} on the phone",
+                issue.id
+            );
+            if let Some(card) = card {
+                assert!(above < top(card), "{} in order", issue.id);
+                above = top(card);
+            }
+        }
+        // Every column is a tab, with its count.
+        for (other, _) in COLUMNS {
+            assert!(at(&mut cx, format!("issue-column:{other}")).is_some());
+        }
+        assert_eq!(problems(&mut cx, 390.), Vec::<String>::new());
+    }
+    for run in &world.runs {
+        phone.update(&mut cx, |ws, cx| {
+            ws.navigate(Route::Run(run.id.clone()), cx)
+        });
+        answer(&computer, &mut computer_cx, &phone, &mut cx, &events);
+        check_run_page(&world, &phone, run, &mut cx);
+        assert_eq!(problems(&mut cx, 390.), Vec::<String>::new());
+    }
+}
+
+/// A new run is for the issue its sentence names: Start asks the host
+/// for a run on it, or on a new issue; "Save for later" asks the plugin
+/// to keep what is written, and starts no run.
+#[hegel::test(test_cases = 30)]
+fn start_names_the_picked_issue_and_save_for_later_starts_no_run(
+    tc: TestCase,
+) {
+    let world = world(&tc);
+    let ready: Vec<String> = world
+        .shown_in(COLUMNS[0].0, None)
+        .into_iter()
+        .map(|issue| issue.id.clone())
+        .collect();
+    let picked = if ready.is_empty() {
+        None
+    } else {
+        tc.draw(gs::optional(gs::sampled_from(ready.clone())))
+    };
+    let save = tc.draw(gs::booleans());
+    let mut app = TestAppContext::single();
+    let (ws, mut cx, events) = open(&world, 1440., &mut app);
+    go(&ws, Route::NewRun, &mut cx);
+    // The word opens the issues to pick up; one of them names it.
+    let word = at(&mut cx, "new-run-issue".into()).expect("the issue's word");
+    cx.simulate_click(word.center(), Modifiers::none());
+    settle(&mut cx);
+    for issue in &ready {
+        assert!(at(&mut cx, format!("new-run-for:{issue}")).is_some());
+    }
+    let row = match &picked {
+        Some(issue) => format!("new-run-for:{issue}"),
+        None => "new-run-for-new".to_owned(),
+    };
+    let row = at(&mut cx, row).expect("the row to pick");
+    cx.simulate_click(row.center(), Modifiers::none());
+    settle(&mut cx);
+    assert_eq!(ws.read_with(&cx, |ws, _| ws.new_run_issue()), picked);
+    // The list under the composer is the ready issues, in order.
+    let mut above = f32::MIN;
+    for issue in &ready {
+        let row = at(&mut cx, format!("ready-row:{issue}")).expect("its row");
+        assert!(above < top(row));
+        above = top(row);
+    }
+    ws.update(&mut cx, |ws, cx| ws.set_composer("Add jitter", cx));
+    settle(&mut cx);
+    events.borrow_mut().clear();
+    let label = if save { "Save for later" } else { "Start" };
+    let button = drawn(&mut cx)
+        .into_iter()
+        .find(|el| el.kind == "button" && el.text == label)
+        .expect("the button");
+    cx.simulate_click(button.bounds.center(), Modifiers::none());
+    settle(&mut cx);
+    let started: Vec<(String, Option<String>)> = events
+        .borrow()
+        .iter()
+        .filter_map(|event| match event {
+            WorkspaceEvent::NewRun { prompt, issue, .. } => {
+                Some((prompt.clone(), issue.clone()))
+            }
+            _ => None,
+        })
+        .collect();
+    if save {
+        assert_eq!(started, Vec::new());
+        assert_eq!(
+            actions(&events),
+            vec![json!({
+                "action": "save",
+                "args": { "text": "Add jitter" },
+                "project": PROJECT,
+            })]
+        );
+        assert_eq!(ws.read_with(&cx, |ws, cx| ws.composer_text(cx).len()), 0);
+    } else {
+        assert_eq!(started, vec![("Add jitter".to_owned(), picked)]);
+        assert_eq!(actions(&events), Vec::<serde_json::Value>::new());
+    }
+}
+
+/// The board, the list, an issue on a run, an issue with no run and the
+/// new run's screen draw at any width, from a small phone's to a wide
+/// desktop's, with no piece of zero size and none outside the window.
+#[hegel::test(test_cases = 40)]
+fn the_screens_of_issues_draw_at_any_width(tc: TestCase) {
+    let world = world(&tc);
+    let width =
+        f32::from(tc.draw(gs::integers::<u16>().min_value(320).max_value(1440)));
+    let mut app = TestAppContext::single();
+    let (ws, mut cx, _) = open(&world, width, &mut app);
+    check_widths(&world, &ws, width, &mut cx);
+}
+
+fn check_widths(
+    world: &World,
+    ws: &Entity<Workspace>,
+    width: f32,
+    cx: &mut VisualTestContext,
+) {
+    let mut routes = vec![
+        Route::board(),
+        Route::Issues {
+            view: IssuesView::List,
+            column: None,
+            filter: None,
+        },
+        Route::NewRun,
+    ];
+    routes.extend(COLUMNS.iter().map(|(column, _)| Route::Issues {
+        view: IssuesView::Board,
+        column: Some((*column).into()),
+        filter: None,
+    }));
+    routes.extend(
+        world
+            .book
+            .issues
+            .iter()
+            .map(|issue| Route::issue(issue.id.clone())),
+    );
+    routes.extend(world.runs.iter().map(|run| Route::Run(run.id.clone())));
+    for route in routes {
+        go(ws, route.clone(), cx);
+        assert_eq!(
+            problems(cx, width),
+            Vec::<String>::new(),
+            "{route:?} at {width}"
+        );
+    }
+}
+
+/// Pinned: the widths where the layout changes, with a title, an id and
+/// a run's name too long for any of them, in every column.
+#[gpui::test]
+fn the_screens_of_issues_draw_where_the_layout_changes(
+    cx: &mut TestAppContext,
+) {
+    let long = "A title that goes on and on, far past what a card holds ";
+    let issues = COLUMNS
+        .iter()
+        .enumerate()
+        .flat_map(|(n, (column, _))| {
+            [
+                IssueHead {
+                    id: format!("is-{n}"),
+                    title: long.repeat(3),
+                    description: long.repeat(6),
+                    column: (*column).into(),
+                    priority: "P1".into(),
+                    runs: vec![id(&format!("run-{n}"))],
+                    waits_on: vec![IssueRef {
+                        id: "is-0".into(),
+                        title: long.into(),
+                    }],
+                    blocks: vec![IssueRef {
+                        id: "is-1".into(),
+                        title: long.into(),
+                    }],
+                    ..IssueHead::default()
+                },
+                IssueHead {
+                    id: format!("is-a-very-long-identifier-{n}"),
+                    title: "Short".into(),
+                    column: (*column).into(),
+                    maker: IssueMaker::Agent,
+                    made_in: Some(id("run-0")),
+                    waits_on: vec![IssueRef {
+                        id: "is-0".into(),
+                        title: long.into(),
+                    }],
+                    ..IssueHead::default()
+                },
+            ]
+        })
+        .collect();
+    let world = World {
+        book: IssueBook {
+            columns: columns(),
+            issues,
+            moves: vec![ProposedMove {
+                id: "mv-0".into(),
+                issue: "is-1".into(),
+                run: None,
+                to: "done".into(),
+                title: long.repeat(2),
+                confirm: MoveAnswer {
+                    label: "Move to Done".into(),
+                    action: "confirm".into(),
+                    args: json!({}),
+                },
+                refuse: MoveAnswer {
+                    label: "Leave in In progress".into(),
+                    action: "refuse".into(),
+                    args: json!({}),
+                },
+                ..ProposedMove::default()
+            }],
+            filters: FILTERS
+                .iter()
+                .map(|filter| IssueFilter {
+                    id: (*filter).into(),
+                    label: format!("A long filter {filter}"),
+                })
+                .collect(),
+            views: Vec::new(),
+            save: Some("save".into()),
+        },
+        runs: (0..5)
+            .flat_map(|n| {
+                [
+                    RunView::new(
+                        id(&format!("run-{n}")),
+                        format!("a-run-with-a-long-name-{n}"),
+                        "coder",
+                        "gpt-5.5",
+                    )
+                    .in_repo(PROJECT)
+                    .on_issue(format!("is-{n}")),
+                    RunView::new(
+                        id(&format!("fork-{n}")),
+                        format!("fork of a run with a long name {n}"),
+                        "coder",
+                        "gpt-5.5",
+                    )
+                    .in_repo(PROJECT)
+                    .on_issue(format!("is-{n}")),
+                ]
+            })
+            .collect(),
+    };
+    install(cx);
+    for width in [320., 390., 719., 720., 900., 1099., 1100., 1440.] {
+        let (ws, mut cx, _) = open(&world, width, cx);
+        check_widths(&world, &ws, width, &mut cx);
+    }
+}

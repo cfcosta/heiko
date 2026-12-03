@@ -126,9 +126,10 @@ phone=()
 case $board in phone-*) phone=(--phone) ;; esac
 shoot "$board" "$out/$board.app.png" "$height" \
   "$heiko" --demo --open "$screen" --frame "1440x$height" "${phone[@]}" "$@"
-# The phone layout draws a 390×844 phone in the middle of the screen.
+# The phone layout draws a 390×844 phone in the middle of the screen,
+# which is as tall as the phone.
 case $board in
-  phone-*) "$magick" "$out/$board.app.png" -crop 390x844+525+28 +repage "$out/$board.app.png" ;;
+  phone-*) "$magick" "$out/$board.app.png" -crop 390x844+525+0 +repage "$out/$board.app.png" ;;
 esac
 "$magick" "$out/$board.board.png" "$out/$board.app.png" +append "$out/$board.png"
 echo "$out/$board.png"

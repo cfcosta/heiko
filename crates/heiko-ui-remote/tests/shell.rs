@@ -281,7 +281,8 @@ fn words(cx: &mut VisualTestContext) -> Vec<String> {
 }
 
 /// The composer reads as a sentence whose words can change: under a
-/// run, the model and its effort; for a new run, the repository first.
+/// run, the model and its effort; for a new run, the repository first,
+/// then its branch.
 #[gpui::test]
 fn the_composer_is_a_sentence_of_words(cx: &mut TestAppContext) {
     install(cx);
@@ -295,13 +296,16 @@ fn the_composer_is_a_sentence_of_words(cx: &mut TestAppContext) {
     let new_run = words(&mut cx);
     // With no model chosen yet for the next run, the word says so: a
     // word is never empty, so there is always something to press.
-    assert_eq!(new_run[..2], [REPO, "a model"], "{new_run:?}");
-    assert_eq!(new_run.len(), 3, "{new_run:?}");
+    // The branch is a word too, as the boards draw it. No plugin keeps
+    // this project's issues, so the sentence names none.
+    assert_eq!(new_run[..3], [REPO, "main", "a model"], "{new_run:?}");
+    assert_eq!(new_run.len(), 4, "{new_run:?}");
     assert!(new_run.iter().all(|word| !word.is_empty()));
-    // Each word opens what changes it: the model's opens the picker.
+    // A word that can change opens what changes it: the model's opens
+    // the picker. The branch is the repository's trunk, and does not.
     let model = drawn(&mut cx)
         .into_iter()
-        .find(|el| el.kind == "word" && el.text == new_run[1])
+        .find(|el| el.kind == "word" && el.text == new_run[2])
         .unwrap();
     cx.simulate_click(model.bounds.center(), gpui::Modifiers::none());
     cx.run_until_parked();

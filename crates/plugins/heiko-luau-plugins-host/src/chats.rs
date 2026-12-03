@@ -60,8 +60,9 @@ pub fn start_at(
 }
 
 /// Starts a new chat on `chats` from `heiko.cmd.chats.start` args
-/// (`{ project?, repo?, text }`, [`start_at`]), answering
-/// `{ run, project, repo }`.
+/// (`{ project?, repo?, text, issue? }`, [`start_at`]), answering
+/// `{ run, project, repo }`. The chat works on the issue with the id
+/// `issue` (ADR 0075), or on a new one with none.
 pub async fn start(
     chats: Option<&dyn Conversations>,
     place: &crate::place::Place,
@@ -74,8 +75,12 @@ pub async fn start(
         .ok_or("`heiko.cmd.chats.start` takes a `text` string")?
         .to_owned();
     let (project, repo) = start_at(place, listed, args)?;
+    let issue = args["issue"]
+        .as_str()
+        .filter(|issue| !issue.is_empty())
+        .map(str::to_owned);
     let run = chats
-        .start(&repo, text)
+        .start(&repo, text, issue)
         .await
         .map_err(|error| format!("{error:#}"))?;
     Ok(json!({ "run": run, "project": project, "repo": repo }))

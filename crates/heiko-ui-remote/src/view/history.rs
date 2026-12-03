@@ -45,6 +45,7 @@ impl RunView {
             model: model.into(),
             project: Default::default(),
             repos: Vec::new(),
+            issue: None,
             status: RunStatus::Planning,
             turn: 0,
             items: Vec::new(),
@@ -420,6 +421,12 @@ impl RunView {
     ) -> Self {
         self.project = heiko_ui_plugin::ProjectId(project.into());
         self.repos = vec![heiko_ui_plugin::RepoId(repo.into())];
+        self
+    }
+
+    /// The run, working on the issue with the id `issue`.
+    pub fn on_issue(mut self, issue: impl Into<String>) -> Self {
+        self.issue = Some(issue.into());
         self
     }
 

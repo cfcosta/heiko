@@ -142,15 +142,19 @@ fn for_model(
     choice: &ModelChoice,
     window: Option<u64>,
     start: HostRecord,
+    named: Option<issues::Named>,
 ) -> Agent {
     let mut agent = base.model(&choice.model).context_window(window);
     if let Some(effort) = choice.effort.reasoning() {
         agent = agent.reasoning(effort);
     }
-    agent.plugin(RunTag(HostRecord {
-        effort: Some(choice.effort.label().to_owned()),
-        ..start
-    }))
+    agent.plugin(RunTag(
+        HostRecord {
+            effort: Some(choice.effort.label().to_owned()),
+            ..start
+        },
+        named,
+    ))
 }
 
 /// The model and effort a sub-agent runs on: what its call asked for,
@@ -297,6 +301,12 @@ pub struct Host {
     crdt_saving: Saving,
     /// Each repository's own locks, by name (ADR 0028).
     repo_states: Mutex<HashMap<String, Arc<RepoState>>>,
+    /// The runs that landed and the plugins have not heard of yet, each
+    /// with the repositories it landed in ([`Host::tell_landed`]).
+    landed: Mutex<Vec<(RunId, Vec<String>)>>,
+    /// How many landings in several repositories are going: the plugins
+    /// hear of each once it is over.
+    landed_held: std::sync::atomic::AtomicUsize,
     /// Asks the catalog's builder for a new one ([`Host::catalog_changed`]).
     catalog_wanted: Arc<tokio::sync::Notify>,
     /// Monotonic sequence bumped on every [`Host::catalog_changed`] and
@@ -355,6 +365,11 @@ struct SessionRun {
     others: Vec<String>,
     workspace: Option<String>,
     choice: Option<ModelChoice>,
+    /// The id of the issue it works on (ADR 0075), once known.
+    issue: Option<String>,
+    /// Whether the plugins were asked for its issue this session: they
+    /// are asked once.
+    issue_asked: bool,
 }
 
 mod attach;
@@ -370,6 +385,7 @@ mod history;
 mod hosted;
 pub mod idle;
 mod instructions;
+mod issues;
 mod landing;
 mod lanes;
 mod onboarding;
@@ -695,6 +711,8 @@ impl Host {
             replica_id,
             crdt_saving: Saving::default(),
             repo_states: Mutex::default(),
+            landed: Mutex::default(),
+            landed_held: std::sync::atomic::AtomicUsize::new(0),
             catalog_wanted: Arc::default(),
             catalog_seq: std::sync::atomic::AtomicU64::new(0),
             catalog_done: std::sync::atomic::AtomicU64::new(0),
@@ -1164,6 +1182,12 @@ impl Host {
     /// `others` are the repositories of its project the run was allowed
     /// into before (ADR 0075): it gets a workspace of the same name in
     /// each.
+    ///
+    /// `issued` says where its issue comes from (ADR 0075).
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "one run's whole making, in one place"
+    )]
     async fn agent_for_run(
         &self,
         choice: &ModelChoice,
@@ -1172,7 +1196,9 @@ impl Host {
         main: bool,
         resolving: bool,
         others: &[RepoSlot],
+        issued: issues::Issued<'_>,
     ) -> anyhow::Result<entering::Built> {
+        let issues::Issued { of_run, named } = issued;
         if !self.given_llm && !self.signed_in() {
             anyhow::bail!(
                 "heiko has no model plan to run on. Sign in to a provider on \
@@ -1196,7 +1222,10 @@ impl Host {
             let models = self.models();
             let mut record = self.record_for(&repo.name);
             record.repos.extend(others.iter().map(|other| other.id.clone()));
-            move |choice: &ModelChoice, workspace: &dyn RunWorkspace| {
+            move |choice: &ModelChoice,
+                  workspace: &dyn RunWorkspace,
+                  issue: Option<String>,
+                  named: Option<issues::Named>| {
                 let window = models
                     .find(&choice.model)
                     .map(|option| option.context)
@@ -1206,9 +1235,10 @@ impl Host {
                         models.provider_label_for(&choice.model).to_owned(),
                     ),
                     workspace: Some(workspace.dir().display().to_string()),
+                    issue,
                     ..record.clone()
                 };
-                for_model(base.clone(), choice, window, start)
+                for_model(base.clone(), choice, window, start, named)
             }
         };
         let repository = repo.repository().await?;
@@ -1294,7 +1324,9 @@ impl Host {
                 .await?;
             repos.allow(&other.name, entered.dir());
         }
-        let agent = for_model(choice, workspace.as_ref());
+        // Its own issue is recorded once the run has one
+        // ([`Host::name_issue`]).
+        let agent = for_model(choice, workspace.as_ref(), None, named);
         let offered = self.models();
         let models: Vec<String> = offered
             .options
@@ -1313,6 +1345,7 @@ impl Host {
             let refused = models.clone();
             let child_notes = notes.clone();
             let child_policy = sub_policy.clone();
+            let (sessions, of_run) = (self.sessions.clone(), of_run.cloned());
             let spawn = Spawn::with_policy(
                 workspace.clone(),
                 agents,
@@ -1326,7 +1359,13 @@ impl Host {
                             return Box::pin(std::future::ready(Err(error)));
                         }
                     };
-                    let agent = for_model(&choice, child.as_ref())
+                    // A sub-agent works on its caller's issue, as it
+                    // is now (ADR 0075).
+                    let issue = of_run.as_ref().and_then(|main| {
+                        let sessions = sessions.lock().expect("not poisoned");
+                        sessions.get(main)?.issue.clone()
+                    });
+                    let agent = for_model(&choice, child.as_ref(), issue, None)
                         .tool(RefusingSpawn::with_policy(
                             &child_notes,
                             &refused,
@@ -1415,11 +1454,25 @@ impl Host {
     /// repository's main chat at its latest turn, on that turn's code,
     /// or at its start when it has none. Returns the chat's view, ready
     /// to be pushed into the workspace before its first event arrives.
+    /// The chat works on a new issue (ADR 0075).
     pub async fn start(
         &self,
         prompt: impl Into<Prompt>,
         choice: &ModelChoice,
         repo: &str,
+    ) -> anyhow::Result<RunView> {
+        self.start_on(prompt, choice, repo, None).await
+    }
+
+    /// [`Host::start`], on the issue with the id `issue` (ADR 0075);
+    /// with none, on the one the plugin that keeps the project's issues
+    /// makes for it.
+    pub async fn start_on(
+        &self,
+        prompt: impl Into<Prompt>,
+        choice: &ModelChoice,
+        repo: &str,
+        issue: Option<String>,
     ) -> anyhow::Result<RunView> {
         let prompt = prompt.into();
         let repo = self
@@ -1432,13 +1485,15 @@ impl Host {
             Some((source, seq, link)) => (source, seq, link.turn),
             None => (main, -1, 0),
         };
-        self.fork_at(&repo, source, seq, turn, &prompt, choice)
+        let on = issues::On::Issue(issue);
+        self.fork_at(&repo, source, seq, turn, &prompt, choice, on)
             .await
     }
 
     /// Forks `run` after `turn` (its latest turn when `None`): a new run
     /// on `prompt` that has the run's conversation up to that turn and
-    /// works on that turn's code, in a workspace of its own.
+    /// works on that turn's code, in a workspace of its own, on the
+    /// issue `run` works on (ADR 0075).
     pub async fn fork(
         &self,
         run: &RunId,
@@ -1468,12 +1523,18 @@ impl Host {
                     "The run has no finished turn to fork from yet"
                 ),
             })?;
-        self.fork_at(&repo, source, seq, link.turn, &prompt, choice)
+        let on = issues::On::ForkOf(run.clone());
+        self.fork_at(&repo, source, seq, link.turn, &prompt, choice, on)
             .await
     }
 
     /// Starts a run on `prompt` that continues `source` from its entry
-    /// `seq`, after its turn `turn`, in a workspace of its own in `repo`.
+    /// `seq`, after its turn `turn`, in a workspace of its own in `repo`,
+    /// on the issue `on` says.
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "where a fork starts, and on what"
+    )]
     async fn fork_at(
         &self,
         repo: &RepoSlot,
@@ -1482,6 +1543,7 @@ impl Host {
         turn: u32,
         prompt: &Prompt,
         choice: &ModelChoice,
+        on: issues::On,
     ) -> anyhow::Result<RunView> {
         self.keep_uploads(&prompt.images).await;
         let state = self.repo_state(&repo.name);
@@ -1493,8 +1555,13 @@ impl Host {
         // for.
         let name = workspace_name(&branch_slug(&prompt.text));
         // A fork is a chat under the main chat: it spawns none.
+        let (naming, named) = issues::Naming::new();
+        let issued = issues::Issued {
+            of_run: None,
+            named: Some(named),
+        };
         let built = self
-            .agent_for_run(choice, repo, name, false, false, &[])
+            .agent_for_run(choice, repo, name, false, false, &[], issued)
             .await?;
         let forked = built
             .agent
@@ -1521,6 +1588,9 @@ impl Host {
             self.take_unshown(&id);
             return Err(error);
         }
+        // Its issue, now that it is stored: the one it was started on,
+        // its parent's, or a new one (ADR 0075).
+        naming.say(self.name_issue(&id, repo, on, &prompt.text).await);
         // What each plugin's state is as the fork inherits it: a goal set
         // in the main chat, which heiko-goal goes on checking; then what it
         // says as the fork starts.
@@ -1698,17 +1768,48 @@ impl Host {
         // The repositories it was allowed into before, which it still
         // works in.
         let others = self.others_of(run, &repo).await;
+        // A main chat has its issue from the person's first message
+        // (ADR 0075).
+        let (naming, named) = match main
+            && resumer == Resumer::Person
+            && self.main_wants_issue(run).await
+        {
+            true => {
+                let (naming, named) = issues::Naming::new();
+                (Some(naming), Some(named))
+            }
+            false => (None, None),
+        };
         let built = self
-            .agent_for_run(choice, &repo, workspace, main, resolving, &others)
+            .agent_for_run(
+                choice,
+                &repo,
+                workspace,
+                main,
+                resolving,
+                &others,
+                issues::Issued {
+                    of_run: Some(run),
+                    named,
+                },
+            )
             .await?;
+        let text = prompt.text.clone();
         let resumed = built
             .agent
             .resume(run)
             .start(Input::new(prompt.text).images(prompt.images), &self.store);
+        // The issue it has, which its sub-agents work on too.
+        let issue = self.issue_of(run).await;
         let (_, mut started) =
             self.track(resumed, built.tracked(), choice, &repo.name);
+        self.session(run, |session| session.issue = issue);
         drop(starting);
         started.stored().await?;
+        if let Some(naming) = naming {
+            let on = issues::On::Issue(None);
+            naming.say(self.name_issue(run, &repo, on, &text).await);
+        }
         // Nothing lands on a main chat while it works.
         if main {
             self.main_started(run).await;
@@ -1888,15 +1989,22 @@ impl Host {
         repo: &str,
     ) -> (RunId, Started) {
         let id = run.id();
-        self.sessions.lock().expect("not poisoned").insert(
-            id.clone(),
-            SessionRun {
-                repo: Some(repo.to_owned()),
-                others: built.others,
-                workspace: Some(built.workspace),
-                choice: Some(choice.clone()),
-            },
-        );
+        {
+            let mut sessions = self.sessions.lock().expect("not poisoned");
+            // A run that goes on keeps the issue it has.
+            let before = sessions.remove(&id).unwrap_or_default();
+            sessions.insert(
+                id.clone(),
+                SessionRun {
+                    repo: Some(repo.to_owned()),
+                    others: built.others,
+                    workspace: Some(built.workspace),
+                    choice: Some(choice.clone()),
+                    issue: before.issue,
+                    issue_asked: before.issue_asked,
+                },
+            );
+        }
         self.working
             .lock()
             .expect("not poisoned")
@@ -2009,6 +2117,7 @@ impl Host {
         let record = self.record_for(&repo.name);
         view.project = record.project;
         view.repos = record.repos;
+        view.issue = self.session_of(&view.id).issue;
         // A run that goes on shows where it works by now.
         for other in self.session_of(&view.id).others {
             if let Some(slot) = self.slot(&other)

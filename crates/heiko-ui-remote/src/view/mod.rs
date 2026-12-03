@@ -91,6 +91,11 @@ pub struct RunView {
     /// host did not say.
     #[serde(default)]
     pub repos: Vec<heiko_ui_plugin::RepoId>,
+    /// The id of the issue the run works on (ADR 0075), once the host
+    /// said: the plugin that keeps the project's issues knows the rest
+    /// ([`heiko_ui_plugin::points::ISSUES`]).
+    #[serde(default)]
+    pub issue: Option<String>,
     pub status: RunStatus,
     pub turn: u32,
     pub items: Vec<Item>,
@@ -252,6 +257,7 @@ impl RunView {
             id: self.id.clone(),
             project: self.project.clone(),
             repos: self.repos.clone(),
+            issue: self.issue.clone(),
             live: self.status.is_live(),
             title: self.title.clone(),
             answer: (!self.status.is_live())

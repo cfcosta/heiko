@@ -28,10 +28,12 @@ pub(super) enum Ask {
         text: String,
         done: oneshot::Sender<anyhow::Result<Waking>>,
     },
-    /// A chat started in `repo` on the person's `text`; its id answers.
+    /// A chat started in `repo` on the person's `text`, on the issue
+    /// `issue` or a new one; its id answers.
     Start {
         repo: String,
         text: String,
+        issue: Option<String>,
         done: oneshot::Sender<anyhow::Result<RunId>>,
     },
     /// The person's `text` said to `run`.
@@ -139,9 +141,15 @@ impl Conversations for HostConversations {
         &self,
         repo: &str,
         text: String,
+        issue: Option<String>,
     ) -> HostFuture<'_, anyhow::Result<String>> {
         let repo = repo.to_owned();
-        let started = self.ask(move |done| Ask::Start { repo, text, done });
+        let started = self.ask(move |done| Ask::Start {
+            repo,
+            text,
+            issue,
+            done,
+        });
         Box::pin(async move { Ok(started.await?.0.to_string()) })
     }
 

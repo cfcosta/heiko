@@ -358,6 +358,8 @@ pub(super) fn hook_name(hook: &Hook) -> String {
         Hook::AppModels => "models".into(),
         Hook::ListCommands => "commands.list".into(),
         Hook::Recover => "recover".into(),
+        Hook::RunStarted => "run_started".into(),
+        Hook::RunLanded => "run_landed".into(),
         Hook::Page(name) => format!("pages.{name}"),
         Hook::RunEnd => "run_end".into(),
         Hook::View => "view".into(),

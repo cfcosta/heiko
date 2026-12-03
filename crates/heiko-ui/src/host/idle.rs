@@ -264,6 +264,7 @@ impl Host {
                 &choice,
                 window,
                 self.record_for(&repo.name),
+                None,
             )
         };
         let ctx = registered.run(kind, &choice, Services::default(), &[]);

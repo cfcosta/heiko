@@ -345,6 +345,13 @@ pub struct Hooks {
     /// started.
     #[serde(default)]
     pub recover: bool,
+    /// `run_started`: the issue it gives a run of a project that started
+    /// (ADR 0075), on its store there.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub run_started: bool,
+    /// `run_landed`: what it does as a run of a project lands.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub run_landed: bool,
     #[serde(default)]
     pub run_end: bool,
     #[serde(default)]
@@ -400,6 +407,8 @@ impl Hooks {
             (self.app, before.app, "`app`"),
             (self.models, before.models, "`models`"),
             (self.recover, before.recover, "`recover`"),
+            (self.run_started, before.run_started, "`run_started`"),
+            (self.run_landed, before.run_landed, "`run_landed`"),
         ] {
             if now && !was {
                 grown.push(name.into());
@@ -1398,6 +1407,8 @@ mod tests {
             agent_policy: true,
             project_data: true,
             recover: true,
+            run_started: true,
+            run_landed: true,
             run_end: true,
             view: true,
             settings_view: true,
@@ -1468,6 +1479,8 @@ mod tests {
             d.hooks.app = tc.draw(gs::booleans());
             d.hooks.models = tc.draw(gs::booleans());
             d.hooks.recover = tc.draw(gs::booleans());
+            d.hooks.run_started = tc.draw(gs::booleans());
+            d.hooks.run_landed = tc.draw(gs::booleans());
             d.listed_commands = tc.draw(gs::booleans());
             if tc.draw(gs::booleans()) {
                 d.commands.push(CommandSpec {
@@ -1505,7 +1518,9 @@ mod tests {
             || (after.hooks.run_end && !before.hooks.run_end)
             || (after.hooks.app && !before.hooks.app)
             || (after.hooks.models && !before.hooks.models)
-            || (after.hooks.recover && !before.hooks.recover);
+            || (after.hooks.recover && !before.hooks.recover)
+            || (after.hooks.run_started && !before.hooks.run_started)
+            || (after.hooks.run_landed && !before.hooks.run_landed);
         let has_new_surface = has_new_hook
             || (after.listed_commands && !before.listed_commands)
             || (!after.commands.is_empty() && before.commands.is_empty())

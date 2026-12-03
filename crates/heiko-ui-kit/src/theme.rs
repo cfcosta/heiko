@@ -930,6 +930,8 @@ pub mod size {
     pub const METER: Rems = of(220.);
     /// An end card's line before its actions wrap under it.
     pub const END_LINE: Rems = of(220.);
+    /// The widest an issue's card is beside an inbox item.
+    pub const MOVE_CARD: Rems = of(420.);
     /// The first row of an end card for several repositories. The
     /// boards draw it as tall as its line over its buttons (22 + 10 + 30
     /// and 16 of padding), with both in its middle.

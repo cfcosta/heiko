@@ -66,8 +66,15 @@ impl Workspace {
     /// and a new run's screen show none, and what is written there
     /// starts a run.
     pub(crate) fn shown_run(&self) -> Option<&RunView> {
-        self.current()
-            .filter(|_| !matches!(self.route, Route::Home | Route::NewRun))
+        self.current().filter(|_| {
+            !matches!(
+                self.route,
+                Route::Home
+                    | Route::NewRun
+                    | Route::Issues { .. }
+                    | Route::Issue { .. }
+            )
+        })
     }
 
     /// Whether the screen is Home, as a desktop draws it: a new run's
@@ -165,6 +172,7 @@ impl Workspace {
         match &self.route {
             Route::Run(run) => Some(format!("draft.run.{run}")),
             Route::Home | Route::NewRun => Some("draft.new".to_owned()),
+            Route::Issue { issue } => Some(format!("draft.issue.{issue}")),
             _ => None,
         }
     }
@@ -540,6 +548,14 @@ impl Workspace {
                 self.plugin_reply(&plugin, reply, asker, cx);
             }
             HostUpdate::Titled { run, title } => self.retitle(&run, title, cx),
+            HostUpdate::RunIssue { run, issue } => {
+                if let Some(view) =
+                    self.runs.iter_mut().find(|view| view.id == run)
+                {
+                    view.issue = Some(issue);
+                    cx.notify();
+                }
+            }
             HostUpdate::Repo {
                 project,
                 repo,
@@ -750,6 +766,8 @@ impl Workspace {
             .with_origin(Origin::SubAgent {
                 parent: parent.clone(),
             });
+            // A sub-agent works on its caller's issue (ADR 0075).
+            child.issue = view.issue.clone();
             child.update(RunUpdate::User(task));
             // Newest first, as the sidebar lists a run's children.
             self.runs.insert(0, child);

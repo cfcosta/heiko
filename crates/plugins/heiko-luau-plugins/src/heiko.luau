@@ -1477,6 +1477,8 @@ function heiko._describe(plugin)
 			agent_policy = type(plugin.agent_policy) == "table",
 			project_data = plugin.project_data ~= nil,
 			recover = plugin.recover ~= nil,
+			run_started = plugin.run_started ~= nil,
+			run_landed = plugin.run_landed ~= nil,
 			run_end = plugin.run_end ~= nil,
 			view = plugin.view ~= nil,
 			settings_view = plugin.settings ~= nil and plugin.settings.view ~= nil,

@@ -10,6 +10,7 @@ mod design;
 mod feed_laws;
 mod fresh_main;
 mod home_list;
+mod issues;
 mod landed_itself;
 mod live_reload_laws;
 mod markdown;

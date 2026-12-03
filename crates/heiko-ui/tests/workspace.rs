@@ -521,6 +521,7 @@ fn the_next_run_starts_on_the_picked_model(cx: &mut TestAppContext) {
             project: "heiko-agent".into(),
             repo: "heiko-agent".into(),
             images: Vec::new(),
+            issue: None,
         })
     );
 }

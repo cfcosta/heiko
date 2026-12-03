@@ -102,6 +102,7 @@ mod cards;
 mod composer;
 pub(crate) mod events;
 mod fork;
+pub mod issues;
 mod keys;
 mod landing;
 mod layout;
@@ -166,6 +167,10 @@ pub enum WorkspaceEvent {
         /// Images that go with the prompt.
         #[serde(default)]
         images: Vec<heiko_ai::message::ImageContent>,
+        /// The id of the issue the run works on (ADR 0075); none for a
+        /// new issue.
+        #[serde(default)]
+        issue: Option<String>,
     },
     /// The projects the sidebar shows open, to open them the same way
     /// next time.
@@ -609,6 +614,12 @@ pub struct Workspace {
     /// The repository the new run's sentence names, one of the open
     /// project's; none is the project's first.
     pub(crate) new_run_repo: Option<String>,
+    /// The issue the new run's sentence names, one of the open
+    /// project's; none is a new issue.
+    pub(crate) new_run_issue: Option<String>,
+    /// Whether the new run's sentence shows the issues to pick up under
+    /// its word for one.
+    pub(crate) issue_word_open: bool,
     /// The projects a phone's list shows open.
     pub(crate) open_projects: HashSet<heiko_ui_plugin::ProjectId>,
     /// Projects that list all their runs, not only the newest.
@@ -921,6 +932,8 @@ impl Workspace {
             reviewers,
             project: None,
             new_run_repo: None,
+            new_run_issue: None,
+            issue_word_open: false,
             open_projects: HashSet::new(),
             switcher_open: false,
             repo_word_open: false,

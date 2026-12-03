@@ -1225,6 +1225,7 @@ fn info(project: &str) -> RunInfo {
         id: RunId("run".into()),
         project: heiko_ui_plugin::ProjectId(project.into()),
         repos: vec![heiko_ui_plugin::RepoId(project.into())],
+        issue: None,
         live: true,
         title: "run".into(),
         answer: None,

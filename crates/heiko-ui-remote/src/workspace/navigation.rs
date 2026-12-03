@@ -44,7 +44,8 @@ impl Workspace {
         self.entered(cx);
     }
 
-    pub(super) fn entered(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn entered(&mut self, cx: &mut Context<Self>) {
+        self.settle_issue_route();
         if let Some(run) = self.route.run().cloned() {
             if matches!(self.route, Route::Run(_))
                 && self.current.as_ref() != Some(&run)
@@ -72,12 +73,14 @@ impl Workspace {
             }
             if self.project.as_ref() != Some(&project) {
                 self.new_run_repo = None;
+                self.new_run_issue = None;
             }
             self.project = Some(project);
         }
         if self.route != Route::Repositories {
             self.repo_row_menu = None;
         }
+        self.issue_word_open = false;
         if !matches!(self.route, Route::Setup(_)) {
             self.setup_goal = None;
         }

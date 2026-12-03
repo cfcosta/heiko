@@ -170,6 +170,7 @@ pub enum WireOut {
     PaneView(Box<crate::points::PaneView>),
     ComposerHint(crate::points::ComposerHint),
     HomeList(crate::points::HomeList),
+    IssueBook(Box<crate::points::IssueBook>),
     Weight(f32),
     Text(String),
 }
@@ -226,6 +227,7 @@ wired_boxed!(
     Node => crate::tree::Node,
     Step => crate::step::Step,
     PaneView => crate::points::PaneView,
+    IssueBook => crate::points::IssueBook,
 );
 
 wired!(
@@ -509,7 +511,16 @@ mod tests {
                 HomeAction,
                 HomeList,
                 HomeRow,
+                IssueBook,
+                IssueColumn,
+                IssueFilter,
+                IssueHead,
+                IssueMaker,
+                IssueRef,
+                IssueView,
+                MoveAnswer,
                 PaneView,
+                ProposedMove,
                 SetupView,
             },
             step::{Body, Receipt, Step},
@@ -656,6 +667,90 @@ mod tests {
                 .collect(),
         };
         wired_back(&home);
+
+        let reference = |tc: &TestCase| IssueRef {
+            id: word(tc),
+            title: word(tc),
+        };
+        let answer = |tc: &TestCase| MoveAnswer {
+            label: word(tc),
+            action: word(tc),
+            args: serde_json::json!({ "id": word(tc) }),
+        };
+        let some = |tc: &TestCase| tc.draw(gs::integers::<usize>().max_value(2));
+        let book = IssueBook {
+            columns: (0..some(&tc))
+                .map(|_| IssueColumn {
+                    id: word(&tc),
+                    title: word(&tc),
+                })
+                .collect(),
+            issues: (0..some(&tc))
+                .map(|_| IssueHead {
+                    id: word(&tc),
+                    title: word(&tc),
+                    description: word(&tc),
+                    column: word(&tc),
+                    priority: word(&tc),
+                    maker: if tc.draw(gs::booleans()) {
+                        IssueMaker::Person
+                    } else {
+                        IssueMaker::Agent
+                    },
+                    made_in: tc.draw(gs::booleans()).then(|| run(&tc)),
+                    created: tc
+                        .draw(gs::booleans())
+                        .then(|| tc.draw(gs::integers::<i64>())),
+                    runs: (0..some(&tc)).map(|_| run(&tc)).collect(),
+                    waits_on: (0..some(&tc)).map(|_| reference(&tc)).collect(),
+                    blocks: (0..some(&tc)).map(|_| reference(&tc)).collect(),
+                    tags: (0..some(&tc)).map(|_| word(&tc)).collect(),
+                    shown_by: maybe(&tc),
+                })
+                .collect(),
+            moves: (0..some(&tc))
+                .map(|_| ProposedMove {
+                    id: word(&tc),
+                    issue: word(&tc),
+                    run: tc.draw(gs::booleans()).then(|| run(&tc)),
+                    to: word(&tc),
+                    title: word(&tc),
+                    line: word(&tc),
+                    confirm: answer(&tc),
+                    refuse: answer(&tc),
+                })
+                .collect(),
+            filters: (0..some(&tc))
+                .map(|_| IssueFilter {
+                    id: word(&tc),
+                    label: word(&tc),
+                })
+                .collect(),
+            views: (0..some(&tc))
+                .map(|_| IssueView {
+                    label: word(&tc),
+                    link: Link::page(word(&tc)).param("project", word(&tc)),
+                })
+                .collect(),
+            save: maybe(&tc),
+        };
+        wired_back(&book);
+        assert_eq!(back(&book), book);
+        // The board reads the book: an issue by its id, a column's in
+        // order, an issue's waiting moves.
+        for issue in &book.issues {
+            assert_eq!(
+                book.issue(&issue.id).map(|found| &found.id),
+                Some(&issue.id)
+            );
+            assert!(book.in_column(&issue.column).any(|found| found == issue));
+        }
+        for column in &book.columns {
+            assert!(book.in_column(&column.id).all(|i| i.column == column.id));
+        }
+        for proposed in &book.moves {
+            assert!(book.moves_of(&proposed.issue).any(|m| m == proposed));
+        }
 
         wired_back(&node(&tc));
         wired_back(&word(&tc));

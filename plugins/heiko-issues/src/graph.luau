@@ -1,44 +1,36 @@
--- The issue graph (ADR 0048): issues, the links between them, what is
--- ready, cycles, epics, ids and the status a change may go to. Plain
--- functions over a table of issues by id: no store, no clock, so the
--- graph laws can call each with what they draw.
+-- The issue graph (ADR 0048, ADR 0075): issues, the links between
+-- them, the column each shows in, what is ready, cycles, epics and ids.
+-- Plain functions over a table of issues by id: no store, no clock, so
+-- the graph laws can call each with what they draw.
 --
 -- An issue is `{ id, title, description, criteria = { { text, done } },
--- type, priority, status, blocked, defer_until, close_reason, labels,
--- comments = { { at, by, text } }, created, updated, closed, claim,
--- links = { { id, kind } } }`. Times are seconds since 1970. A link is
--- kept on the issue it points from: `{ id = "is-1", kind = "blocks" }`
+-- type, priority, column, blocked, close_reason, labels, comments =
+-- { { at, by, text } }, created, updated, closed, maker, made_in, runs,
+-- links = { { id, kind } } }`. Times are seconds since 1970. `column`
+-- is the one it is kept in; the one it shows in is `graph.shown`: a
+-- Ready issue that waits on an issue not Done shows in Blocked. A link
+-- is kept on the issue it points from: `{ id = "is-1", kind = "blocks" }`
 -- on is-2 says is-1 blocks is-2; `parent` names the epic, `found_while`
 -- the issue being worked when this one was filed, `related` anything.
 
 local graph = {}
 
 graph.TYPES = { bug = true, feature = true, task = true, epic = true, chore = true }
-graph.STATUSES = { open = true, in_progress = true, blocked = true, deferred = true, closed = true }
 graph.KINDS = { blocks = true, parent = true, found_while = true, related = true }
 
--- The status an issue may go to from each: every one but itself, and a
--- closed issue only back to open.
-graph.MOVES = {
-	open = { in_progress = true, blocked = true, deferred = true, closed = true },
-	in_progress = { open = true, blocked = true, deferred = true, closed = true },
-	blocked = { open = true, in_progress = true, deferred = true, closed = true },
-	deferred = { open = true, in_progress = true, blocked = true, closed = true },
-	closed = { open = true },
+-- The board's columns, in its order.
+graph.COLUMNS = {
+	{ id = "ready", title = "Ready" },
+	{ id = "in_progress", title = "In progress" },
+	{ id = "to_land", title = "To land" },
+	{ id = "blocked", title = "Blocked" },
+	{ id = "done", title = "Done" },
 }
 
--- Whether `issue` may go to `status`: true, or false and why not.
-function graph.may_move(issue, status)
-	if not graph.STATUSES[status] then
-		return false, "there is no status `" .. tostring(status) .. "`"
-	end
-	if graph.MOVES[issue.status][status] then
-		return true
-	end
-	if issue.status == status then
-		return false, issue.id .. " is " .. status .. " already"
-	end
-	return false, issue.id .. " is " .. issue.status .. ": it cannot go to " .. status
+-- A column's title, by its id.
+graph.TITLES = {}
+for _, column in ipairs(graph.COLUMNS) do
+	graph.TITLES[column.id] = column.title
 end
 
 -- The ids of `issues`, in order.
@@ -62,12 +54,12 @@ function graph.links(issue, kind)
 	return out
 end
 
--- The issues that block `id` and are not closed, in id order.
+-- The issues that block `id` and are not Done, in id order.
 function graph.blockers(issues, id)
 	local out = {}
 	for _, by in ipairs(graph.links(issues[id], "blocks")) do
 		local blocker = issues[by]
-		if blocker and blocker.status ~= "closed" then
+		if blocker and blocker.column ~= "done" then
 			table.insert(out, by)
 		end
 	end
@@ -75,34 +67,24 @@ function graph.blockers(issues, id)
 	return out
 end
 
--- Whether `issue` waits for its date at `now`.
-local function deferred(issue, now)
-	return issue.status == "deferred" and not (issue.defer_until and issue.defer_until <= now)
+-- The column `id` shows in: the one it is kept in, but Blocked for a
+-- Ready issue that waits on an issue not Done.
+function graph.shown(issues, id)
+	local issue = issues[id]
+	if issue.column == "ready" and #graph.blockers(issues, id) > 0 then
+		return "blocked"
+	end
+	return issue.column
 end
 
--- Whether `id` is ready at `now`: open, or deferred past its date, and
--- blocked by nothing open.
-function graph.is_ready(issues, id, now)
-	local issue = issues[id]
-	if issue.status ~= "open" and issue.status ~= "deferred" then
-		return false
-	end
-	if deferred(issue, now) then
-		return false
-	end
-	return #graph.blockers(issues, id) == 0
+-- Whether `id` is ready: kept in Ready, and waiting on nothing.
+function graph.is_ready(issues, id)
+	return graph.shown(issues, id) == "ready"
 end
 
--- Whether `id` shows as blocked: stored so, or open with an open blocker.
-function graph.is_blocked(issues, id, now)
-	local issue = issues[id]
-	if issue.status == "blocked" then
-		return true
-	end
-	if issue.status == "closed" or issue.status == "in_progress" or deferred(issue, now) then
-		return false
-	end
-	return #graph.blockers(issues, id) > 0
+-- Whether `id` shows as blocked: kept so, or Ready and waiting.
+function graph.is_blocked(issues, id)
+	return graph.shown(issues, id) == "blocked"
 end
 
 -- Sorts ids as ready issues are: by priority, then age, then id.
@@ -146,26 +128,25 @@ local function matches(issue, filter)
 end
 graph.matches = matches
 
--- The ready issues' ids at `now`, sorted, those `filter` keeps.
-function graph.ready(issues, now, filter)
+-- The ids of the issues shown in `column`, sorted, those `filter` keeps.
+function graph.in_column(issues, column, filter)
 	local out = {}
 	for id, issue in pairs(issues) do
-		if graph.is_ready(issues, id, now) and matches(issue, filter) then
+		if graph.shown(issues, id) == column and matches(issue, filter) then
 			table.insert(out, id)
 		end
 	end
 	return graph.by_priority(issues, out)
 end
 
--- The issues shown blocked at `now`, sorted as ready ones are.
-function graph.blocked(issues, now, filter)
-	local out = {}
-	for id, issue in pairs(issues) do
-		if graph.is_blocked(issues, id, now) and matches(issue, filter) then
-			table.insert(out, id)
-		end
-	end
-	return graph.by_priority(issues, out)
+-- The ready issues' ids, sorted, those `filter` keeps.
+function graph.ready(issues, filter)
+	return graph.in_column(issues, "ready", filter)
+end
+
+-- The issues shown blocked, sorted as ready ones are.
+function graph.blocked(issues, filter)
+	return graph.in_column(issues, "blocked", filter)
 end
 
 -- What `id` blocks: the issues with a `blocks` link from it, in order.
@@ -238,19 +219,19 @@ function graph.children(issues, epic)
 	return out
 end
 
--- An epic's children closed, out of all.
+-- An epic's children Done, out of all.
 function graph.progress(issues, epic)
 	local children = graph.children(issues, epic)
 	local done = 0
 	for _, id in ipairs(children) do
-		if issues[id].status == "closed" then
+		if issues[id].column == "done" then
 			done += 1
 		end
 	end
 	return done, #children
 end
 
--- Whether `id` may close: an epic once its children all have.
+-- Whether `id` may go to Done: an epic once its children all have.
 function graph.may_close(issues, id)
 	local issue = issues[id]
 	if issue.type ~= "epic" then
@@ -258,7 +239,7 @@ function graph.may_close(issues, id)
 	end
 	local done, all = graph.progress(issues, id)
 	if done < all then
-		return false, id .. " has " .. (all - done) .. " of its " .. all .. " children open"
+		return false, id .. " has " .. (all - done) .. " of its " .. all .. " children not done"
 	end
 	return true
 end

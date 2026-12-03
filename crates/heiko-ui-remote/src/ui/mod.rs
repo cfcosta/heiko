@@ -43,9 +43,15 @@ pub fn thread_row(content: impl gpui::IntoElement, compact: bool) -> gpui::Div {
     }
 }
 
-/// A run's short name, for its tag: its id, or the start of a long
-/// one. Step 6 of the redesign shows the run's issue id there.
+/// The person's letter, on their messages and on what they made.
+pub const YOU: &str = "Y";
+
+/// A run's short name, for its tag: its issue's id when it works on
+/// one (ADR 0075), else its own id, or the start of a long one.
 pub fn run_name(run: &RunView) -> String {
+    if let Some(issue) = run.issue.as_deref().filter(|id| !id.is_empty()) {
+        return issue.to_owned();
+    }
     /// The longest id a tag shows whole.
     const WHOLE: usize = 24;
     /// How much of a longer one it shows.

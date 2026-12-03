@@ -1,0 +1,227 @@
+//! Every run works on an issue (ADR 0075).
+//!
+//! The host knows an issue as an id on the run. As a run starts, it asks
+//! the plugins for the rest ([`heiko_ui_plugin::HostHalf::run_started`]):
+//! the one that keeps the project's issues makes one for the run, or adds
+//! the run to the one it was started on, and answers its id. The run
+//! records the id itself ([`heiko_ui_plugin::IssueRecord`], by
+//! [`repos::TagOnce`]), so it names the same issue after a restart, and
+//! what it knows of its own entries stays whole. A fork works on its
+//! parent's issue, whatever a plugin answers, and a sub-agent on its
+//! caller's.
+
+use heiko_ui_plugin::{RunLanded, RunStarted};
+
+use super::*;
+
+/// What a run that starts works on.
+pub(super) enum On {
+    /// The issue with this id, or a new one with none.
+    Issue(Option<String>),
+    /// The issue the run it is a fork of works on.
+    ForkOf(RunId),
+}
+
+/// How long a run that ended waits for the host to say its issue.
+const NAMING: std::time::Duration = std::time::Duration::from_secs(15);
+
+/// Says a run's issue to the run, once the host knows it: the run
+/// records it ([`Named`]).
+pub(super) struct Naming(tokio::sync::watch::Sender<Option<Option<String>>>);
+
+/// A run's end of a [`Naming`]: its issue, once the host said it.
+#[derive(Clone)]
+pub(super) struct Named(
+    tokio::sync::watch::Receiver<Option<Option<String>>>,
+);
+
+impl Naming {
+    pub(super) fn new() -> (Self, Named) {
+        let (naming, named) = tokio::sync::watch::channel(None);
+        (Self(naming), Named(named))
+    }
+
+    /// The run works on `issue`, or on none.
+    pub(super) fn say(self, issue: Option<String>) {
+        self.0.send_replace(Some(issue));
+    }
+}
+
+impl Named {
+    /// What the host said so far: the issue, or that there is none.
+    pub(super) fn now(&self) -> Option<Option<String>> {
+        self.0.borrow().clone()
+    }
+
+    /// [`Self::now`], once the host said it; no issue when it never
+    /// does.
+    pub(super) async fn wait(&mut self) -> Option<Option<String>> {
+        let said = self.0.wait_for(|said| said.is_some());
+        match tokio::time::timeout(NAMING, said).await {
+            Ok(Ok(said)) => said.clone(),
+            _ => Some(None),
+        }
+    }
+}
+
+/// What [`Host::agent_for_run`] is told of a run's issue.
+#[derive(Default)]
+pub(super) struct Issued<'a> {
+    /// The run's id when it goes on, known before it starts: a main
+    /// chat's sub-agents work on its issue.
+    pub(super) of_run: Option<&'a RunId>,
+    /// Where the run's issue comes from once the host knows it, for a
+    /// run that has none yet.
+    pub(super) named: Option<Named>,
+}
+
+/// The id of the issue the stored run `run` recorded, if it did. A
+/// sub-agent that recorded none works on its caller's: it started before
+/// its caller's first message named one.
+pub(super) async fn stored_issue(store: &Store, run: &str) -> Option<String> {
+    let own = stored_start(store, run).await.and_then(|start| start.issue);
+    if own.is_some() {
+        return own;
+    }
+    match store.run(run).await.ok()??.kind {
+        RunKind::Subagent { parent, .. } => {
+            stored_start(store, &parent).await?.issue
+        }
+        RunKind::Root | RunKind::Fork { .. } => None,
+    }
+}
+
+impl Host {
+    /// The id of the issue `run` works on, if it has one: as this
+    /// session knows it, else as the run recorded it.
+    pub async fn issue_of(&self, run: &RunId) -> Option<String> {
+        if let Some(issue) = self.session_of(run).issue {
+            return Some(issue);
+        }
+        let issue = stored_issue(&self.store, &run.0).await?;
+        let mut sessions = self.sessions.lock().expect("not poisoned");
+        if let Some(session) = sessions.get_mut(run) {
+            session.issue = Some(issue.clone());
+        }
+        Some(issue)
+    }
+
+    /// Tells the plugins that `run` started in `repo` on `text`, and
+    /// answers the issue it works on: its parent's when it is a fork of
+    /// a run that has one, else the one the first plugin answers, else
+    /// the one it was started on. None when no plugin keeps issues and
+    /// it was started on none. The run records it ([`Naming::say`]).
+    pub(super) async fn name_issue(
+        &self,
+        run: &RunId,
+        repo: &RepoSlot,
+        on: On,
+        text: &str,
+    ) -> Option<String> {
+        self.session(run, |session| session.issue_asked = true);
+        let (given, parent) = match on {
+            On::Issue(issue) => (issue, None),
+            On::ForkOf(parent) => (self.issue_of(&parent).await, Some(parent)),
+        };
+        let forked = parent.is_some() && given.is_some();
+        let started = RunStarted {
+            run: run.clone(),
+            issue: given.clone(),
+            parent,
+            text: text.to_owned(),
+            repo: repo.name.clone(),
+        };
+        let project = self.project_ctx_of(repo);
+        let answered = crate::hosted::run_started(
+            &self.hosted,
+            &project,
+            &started,
+            &self.host_cx(),
+        )
+        .await;
+        // A fork works on its parent's issue, whatever a plugin says.
+        let issue = match (forked, answered) {
+            (false, Some(answered)) => Some(answered),
+            _ => given,
+        }?;
+        self.session(run, |session| session.issue = Some(issue.clone()));
+        // What the plugin keeps of the project changed.
+        self.catalog_changed();
+        Some(issue)
+    }
+
+    /// Whether `run`, a main chat the person writes to, is to get its
+    /// issue now: it has none, and the plugins were not asked this
+    /// session.
+    pub(super) async fn main_wants_issue(&self, run: &RunId) -> bool {
+        !self.session_of(run).issue_asked && self.issue_of(run).await.is_none()
+    }
+
+    /// Keeps that `run` landed in the repository named `repo`, for
+    /// [`Host::tell_landed`]. A sub-agent's landing is its caller's
+    /// work: the plugins do not hear it.
+    pub(super) async fn note_landed(&self, run: &RunId, repo: &str) {
+        let sub_agent = matches!(
+            self.store.run(&run.0).await,
+            Ok(Some(record)) if matches!(record.kind, RunKind::Subagent { .. })
+        );
+        if sub_agent {
+            return;
+        }
+        let mut landed = self.landed.lock().expect("not poisoned");
+        match landed.iter_mut().find(|(known, _)| known == run) {
+            Some((_, repos)) => {
+                if !repos.iter().any(|known| known == repo) {
+                    repos.push(repo.to_owned());
+                }
+            }
+            None => landed.push((run.clone(), vec![repo.to_owned()])),
+        }
+    }
+
+    /// Tells the plugins of each run that landed since it last did
+    /// ([`heiko_ui_plugin::HostHalf::run_landed`]), once per run with
+    /// every repository it landed in, unless a landing in several
+    /// repositories is still going ([`Host::holding_landed`]).
+    pub(super) async fn tell_landed(&self) {
+        if self.landed_held.load(std::sync::atomic::Ordering::SeqCst) > 0 {
+            return;
+        }
+        let landed = std::mem::take(
+            &mut *self.landed.lock().expect("not poisoned"),
+        );
+        if landed.is_empty() {
+            return;
+        }
+        for (run, repos) in landed {
+            let Ok(home) = self.slot_of_run(&run).await else {
+                continue;
+            };
+            let project = self.project_ctx_of(&home);
+            let landed = RunLanded { run, repos };
+            crate::hosted::run_landed(
+                &self.hosted,
+                &project,
+                &landed,
+                &self.host_cx(),
+            )
+            .await;
+        }
+        // What the plugins keep of the project changed.
+        self.catalog_changed();
+    }
+
+    /// Runs `landing`, which lands a run in several repositories, and
+    /// tells the plugins once after it, of them all.
+    pub(super) async fn holding_landed<T>(
+        &self,
+        landing: impl std::future::Future<Output = T>,
+    ) -> T {
+        use std::sync::atomic::Ordering;
+        self.landed_held.fetch_add(1, Ordering::SeqCst);
+        let done = landing.await;
+        self.landed_held.fetch_sub(1, Ordering::SeqCst);
+        self.tell_landed().await;
+        done
+    }
+}

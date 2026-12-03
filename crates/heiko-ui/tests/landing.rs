@@ -66,6 +66,7 @@ fn start(
             project: ws.selected_project().cloned().unwrap_or_default(),
             repo: ws.selected_repo().unwrap_or_default().to_owned(),
             images: Vec::new(),
+            issue: None,
         });
     });
     until(cx, "the run to start", |cx| {

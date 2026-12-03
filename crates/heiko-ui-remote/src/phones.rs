@@ -184,6 +184,7 @@ mod tests {
                     project: "heiko".into(),
                     repo: "heiko".into(),
                     images: Vec::new(),
+                    issue: None,
                 },
                 true,
             ),

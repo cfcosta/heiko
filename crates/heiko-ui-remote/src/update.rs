@@ -229,6 +229,12 @@ pub enum HostUpdate {
         run: RunId,
         title: String,
     },
+    /// A run that was shown already has its issue now (ADR 0075): a main
+    /// chat's, at its first message.
+    RunIssue {
+        run: RunId,
+        issue: String,
+    },
     /// A repository was added to `project`, as the project now stands,
     /// with its main chat: the sidebar lists
     /// the chat under it, so it needs the chat's view as well as its id.
@@ -312,6 +318,7 @@ impl HostUpdate {
             Self::Views { .. } => "views",
             Self::PluginFetched { .. } => "plugin fetched",
             Self::Titled { .. } => "titled",
+            Self::RunIssue { .. } => "run issue",
             Self::Repo { .. } => "repo",
             Self::Setup(..) => "setup",
             Self::BranchKept(..) => "branch kept",

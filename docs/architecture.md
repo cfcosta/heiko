@@ -64,7 +64,7 @@ heiko/
 │   ├── heiko-fast-compaction/ # decider-driven pruning of tool history
 │   ├── heiko-github/        # GitHub sign-in, repository listing, pull requests
 │   ├── heiko-goal/          # `/goal` loop checked with the decider
-│   ├── heiko-issues/        # a project's issue board
+│   ├── heiko-issues/        # a project's issues, the runs on each, the moves runs propose
 │   ├── heiko-memory/        # linked notes kept across a project's runs
 │   ├── heiko-notify/        # desktop notices while heiko is in the background
 │   ├── heiko-reasoning/     # picks a run's reasoning effort automatically

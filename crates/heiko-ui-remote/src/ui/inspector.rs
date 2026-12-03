@@ -54,11 +54,24 @@ pub fn groups(
     t: &Theme,
     cx: &mut Context<Workspace>,
 ) -> Vec<AnyElement> {
-    let mut groups = vec![
-        standing(ws, run, t),
-        repositories(ws, run, t, cx),
-        context(ws, run, t, cx),
-    ];
+    // A run of an issue a plugin keeps: the issue first, then the
+    // run (ADR 0075).
+    let book = ws.book_of_run(run);
+    let issue = book.as_ref().and_then(|(_, book)| {
+        Some((book, book.issue(run.issue.as_deref()?)?))
+    });
+    let mut groups = match issue {
+        Some((book, head)) => vec![
+            super::screens::issue::standing(ws, book, head, t, cx),
+            repositories(ws, run, t, cx),
+            this_run(ws, run, t, cx),
+        ],
+        None => vec![
+            standing(ws, run, t),
+            repositories(ws, run, t, cx),
+            context(ws, run, t, cx),
+        ],
+    };
     groups.extend(limits(run, t));
     groups.extend(plan(ws, run, t, cx));
     groups.extend(forks(ws, run, t, cx));
@@ -88,6 +101,23 @@ fn row(
 /// it started; once it stopped, what it used.
 fn standing(ws: &Workspace, run: &RunView, t: &Theme) -> AnyElement {
     let state = ws.run_state(run);
+    let mut rows = vec![row(
+        "Status",
+        div()
+            .flex()
+            .items_center()
+            .gap(sp(1.75))
+            .child(status_icon(state, t))
+            .child(state_word(state)),
+        t,
+    )];
+    rows.extend(turn_rows(ws, run, t));
+    rows.extend(more_rows(run, t));
+    prop_group(None, rows, t).into_any_element()
+}
+
+/// The run's turn, model and mode.
+fn turn_rows(ws: &Workspace, run: &RunView, t: &Theme) -> Vec<AnyElement> {
     let effort = ws
         .run_plan(run)
         .into_iter()
@@ -98,22 +128,19 @@ fn standing(ws: &Workspace, run: &RunView, t: &Theme) -> AnyElement {
         None => run.turn.to_string(),
     };
     let mut rows = vec![
-        row(
-            "Status",
-            div()
-                .flex()
-                .items_center()
-                .gap(sp(1.75))
-                .child(status_icon(state, t))
-                .child(state_word(state)),
-            t,
-        ),
         row("Turn", turn, t),
         row("Model", pill(run.model.clone(), t), t),
     ];
     if let Some(effort) = effort {
         rows.push(row("Mode", pill(effort, t), t));
     }
+    rows
+}
+
+/// The run's agent and when it started; once it stopped, what stopped
+/// it and what it used.
+fn more_rows(run: &RunView, t: &Theme) -> Vec<AnyElement> {
+    let mut rows = Vec::new();
     if !run.agent.is_empty() {
         rows.push(row("Agent", run.agent.clone(), t));
     }
@@ -130,7 +157,22 @@ fn standing(ws: &Workspace, run: &RunView, t: &Theme) -> AnyElement {
         }
         rows.push(row("Tokens", num(tokens(run.usage.tokens), t), t));
     }
-    prop_group(None, rows, t).into_any_element()
+    rows
+}
+
+/// The open run of an issue ("This run"): its turn, model and mode,
+/// how full its context is and what fills it, then the rest of where
+/// it stands. Its state is the icon on its tab.
+fn this_run(
+    ws: &Workspace,
+    run: &RunView,
+    t: &Theme,
+    cx: &mut Context<Workspace>,
+) -> AnyElement {
+    let mut rows = turn_rows(ws, run, t);
+    rows.extend(context_rows(ws, run, t, cx));
+    rows.extend(more_rows(run, t));
+    prop_group(Some("This run".into()), rows, t).into_any_element()
 }
 
 /// The repositories the run works in, its home first, each with what
@@ -205,6 +247,17 @@ fn context(
     t: &Theme,
     cx: &mut Context<Workspace>,
 ) -> AnyElement {
+    prop_group(Some("Context".into()), context_rows(ws, run, t, cx), t)
+        .into_any_element()
+}
+
+/// The rows of [`context`], under no heading of their own.
+fn context_rows(
+    ws: &Workspace,
+    run: &RunView,
+    t: &Theme,
+    cx: &mut Context<Workspace>,
+) -> Vec<AnyElement> {
     let trigger = ws.context_trigger(run);
     let context = &run.context;
     let extras = ws.drawn(
@@ -212,7 +265,6 @@ fn context(
         &heiko_ui_plugin::points::AtRun { run: run.info() },
         cx,
     );
-    let heading = Some(SharedString::from("Context"));
     let count = |text: String| {
         div().typeset(Type::CONTROL).text_color(t.text).child(text)
     };
@@ -222,7 +274,7 @@ fn context(
                 .into_any_element(),
         ];
         rows.extend(extras);
-        return prop_group(heading, rows, t).into_any_element();
+        return rows;
     };
     let (used, total) = (context.used as usize, window as usize);
     let share = context.used as f32 / window as f32;
@@ -251,6 +303,7 @@ fn context(
             .flex()
             .flex_col()
             .gap(sp(2.))
+            .mt(sp(2.))
             .mb(sp(2.))
             .child(count(format!(
                 "{} of {} tokens",
@@ -302,7 +355,7 @@ fn context(
         ));
     }
     rows.extend(extras);
-    prop_group(heading, rows, t).into_any_element()
+    rows
 }
 
 /// The run's own limits: each its value over how much of it is used,

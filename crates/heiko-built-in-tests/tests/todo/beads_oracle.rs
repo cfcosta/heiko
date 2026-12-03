@@ -10,7 +10,7 @@
 
 use std::{collections::BTreeSet, path::Path, process::Command};
 
-use hegel::{TestCase, generators as gs};
+use hegel::TestCase;
 use serde_json::{Value, json};
 use support::{Luau, graph, texts};
 
@@ -55,19 +55,16 @@ fn beads_finds_the_same_ready_and_blocked(tc: TestCase) {
         return;
     }
     let model = graph(&tc, 6);
-    // beads reads no stored deferral past its date as ready: keep dates
-    // to come or none.
-    let now: i64 = tc.draw(gs::integers().min_value(0).max_value(10));
     let luau = Luau::new();
-    let input = json!({ "issues": model.luau(), "now": now });
+    let input = json!({ "issues": model.luau() });
     let text = luau.call("return beads.export(input.issues)", &input);
     let ready: BTreeSet<String> = texts(
-        &luau.call("return graph.ready(input.issues, input.now)", &input),
+        &luau.call("return graph.ready(input.issues)", &input),
     )
     .into_iter()
     .collect();
     let blocked: BTreeSet<String> = texts(
-        &luau.call("return graph.blocked(input.issues, input.now)", &input),
+        &luau.call("return graph.blocked(input.issues)", &input),
     )
     .into_iter()
     .collect();

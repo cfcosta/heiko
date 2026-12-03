@@ -237,6 +237,9 @@ impl Workspace {
     /// Chooses a project in the switcher: its tree shows, and new runs
     /// start in it. A screen about another project gives way to Home.
     pub fn choose_project(&mut self, id: &ProjectId, cx: &mut Context<Self>) {
+        if self.project.as_ref() != Some(id) {
+            self.new_run_issue = None;
+        }
         self.project = Some(id.clone());
         self.project_menu = None;
         self.switcher_open = false;
@@ -245,6 +248,10 @@ impl Workspace {
         }
         if self.tree_of() != Some(TreeOf::Project(id.clone())) {
             self.navigate(Route::Home, cx);
+        }
+        // An issue is its project's: another project shows its board.
+        if matches!(self.route, Route::Issue { .. }) {
+            self.navigate(Route::board(), cx);
         }
         cx.notify();
     }

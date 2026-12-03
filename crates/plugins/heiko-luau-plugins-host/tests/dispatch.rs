@@ -120,6 +120,7 @@ impl Conversations for Chats {
         &self,
         repo: &str,
         text: String,
+        _issue: Option<String>,
     ) -> HostFuture<'_, anyhow::Result<String>> {
         self.started.lock().unwrap().push((repo.to_owned(), text));
         let refuse = self.refuse;

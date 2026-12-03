@@ -627,6 +627,32 @@ pub struct HostRecord {
     /// The directory of the workspace it worked in.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub workspace: Option<String>,
+    /// The id of the issue the run works on (ADR 0075), when it was
+    /// known as the run was built: a sub-agent's, which is its caller's.
+    /// Any other run's comes in an [`IssueRecord`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub issue: Option<String>,
+}
+
+/// What the host records under [`HOST_RECORD`] once a run has its issue
+/// (ADR 0075): the id the plugin that keeps the project's issues gave
+/// it, or the one it was started on.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct IssueRecord {
+    pub issue: String,
+}
+
+impl IssueRecord {
+    /// The issue `body` names, when it is one of these and no start: a
+    /// [`HostRecord`] names its own.
+    pub fn of(body: &str) -> Option<String> {
+        if serde_json::from_str::<HostRecord>(body).is_ok() {
+            return None;
+        }
+        serde_json::from_str::<Self>(body)
+            .ok()
+            .map(|record| record.issue)
+    }
 }
 
 /// What the host records under [`HOST_RECORD`] when the person allows
@@ -639,12 +665,25 @@ pub struct EnteredRecord {
 impl HostRecord {
     /// How the run whose [`HOST_RECORD`] bodies are `bodies`, oldest
     /// first, started, with every repository it works in now: those of
-    /// its first record, then each it entered since, once.
+    /// its first record, then each it entered since, once. Its issue is
+    /// the first any body names, whichever was stored first.
     pub fn of<'a>(bodies: impl IntoIterator<Item = &'a str>) -> Option<Self> {
         let mut start: Option<Self> = None;
+        let mut issue: Option<String> = None;
         for body in bodies {
+            if let Some(named) = IssueRecord::of(body) {
+                issue.get_or_insert(named);
+                continue;
+            }
             match &mut start {
-                None => start = serde_json::from_str(body).ok(),
+                None => {
+                    start = serde_json::from_str(body).ok();
+                    if let Some(named) =
+                        start.as_ref().and_then(|start| start.issue.clone())
+                    {
+                        issue.get_or_insert(named);
+                    }
+                }
                 Some(start) => {
                     let repos = match serde_json::from_str::<EnteredRecord>(body)
                     {
@@ -663,8 +702,37 @@ impl HostRecord {
                 }
             }
         }
-        start
+        let mut start = start?;
+        start.issue = issue;
+        Some(start)
     }
+}
+
+/// A run that started, as the host tells the plugin that keeps its
+/// project's issues ([`crate::HostHalf::run_started`], ADR 0075).
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct RunStarted {
+    pub run: RunId,
+    /// The issue it was started on; none for a new issue.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub issue: Option<String>,
+    /// The run it is a fork of, when the person forked one: it works on
+    /// that run's issue.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parent: Option<RunId>,
+    /// What it was asked.
+    pub text: String,
+    /// Its home repository, by the name it is listed under.
+    pub repo: String,
+}
+
+/// A run whose work landed, as the host tells the plugins
+/// ([`crate::HostHalf::run_landed`]).
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct RunLanded {
+    pub run: RunId,
+    /// The repositories it landed in just now, by name.
+    pub repos: Vec<String>,
 }
 
 /// Who a turn's message is from.
@@ -759,14 +827,16 @@ pub trait Conversations: Send + Sync {
 
     /// Starts a chat in `repo` on the person's message `text`, on the
     /// model they picked for new chats, as if they had written it, and
-    /// answers its id once its message is stored. A host that starts no
-    /// chats refuses.
+    /// answers its id once its message is stored. The chat works on the
+    /// issue with the id `issue` (ADR 0075), or on a new one with none.
+    /// A host that starts no chats refuses.
     fn start(
         &self,
         repo: &str,
         text: String,
+        issue: Option<String>,
     ) -> crate::registry::HostFuture<'_, anyhow::Result<String>> {
-        let _ = (repo, text);
+        let _ = (repo, text, issue);
         Box::pin(async { anyhow::bail!("This host starts no chats") })
     }
 

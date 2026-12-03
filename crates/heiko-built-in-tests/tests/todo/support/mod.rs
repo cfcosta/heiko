@@ -1,4 +1,4 @@
-//! What heiko-todo's models share (ADR 0048, "Testing"): the reference
+//! What heiko-issues' models share (ADR 0048, "Testing"): the reference
 //! model, plain Rust over `BTreeMap`s that answers every question the
 //! slow, obvious way; what draws issue graphs; and the plugin's Luau, to
 //! call its modules with what was drawn.
@@ -15,8 +15,8 @@ use heiko_testing::block_on_io;
 use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
 
-pub const STATUSES: [&str; 5] =
-    ["open", "in_progress", "blocked", "deferred", "closed"];
+pub const COLUMNS: [&str; 5] =
+    ["ready", "in_progress", "to_land", "blocked", "done"];
 pub const KINDS: [&str; 4] = ["blocks", "parent", "found_while", "related"];
 pub const TYPES: [&str; 5] = ["bug", "feature", "task", "epic", "chore"];
 
@@ -26,9 +26,9 @@ pub struct Issue {
     pub id: String,
     pub kind: String,
     pub priority: i64,
-    pub status: String,
+    /// The column it is kept in.
+    pub column: String,
     pub created: i64,
-    pub defer_until: Option<i64>,
     /// `(id, kind)`: kept on the issue that depends.
     pub links: Vec<(String, String)>,
 }
@@ -51,49 +51,46 @@ impl Model {
         })
     }
 
-    /// The open issues that block `id`.
+    /// The issues not Done that block `id`.
     pub fn open_blockers(&self, id: &str) -> Vec<String> {
         self.issues
             .values()
-            .filter(|other| {
-                other.status != "closed" && self.blocks(&other.id, id)
-            })
+            .filter(|other| other.column != "done" && self.blocks(&other.id, id))
             .map(|other| other.id.clone())
             .collect()
     }
 
-    fn waits(&self, issue: &Issue, now: i64) -> bool {
-        issue.status == "deferred"
-            && issue.defer_until.is_none_or(|at| at > now)
+    /// The column `id` shows in: the one it is kept in, but Blocked for
+    /// a Ready issue that waits on one not Done.
+    pub fn shown(&self, id: &str) -> &str {
+        let issue = &self.issues[id];
+        if issue.column == "ready" && !self.open_blockers(id).is_empty() {
+            return "blocked";
+        }
+        &issue.column
     }
 
-    /// Ready at `now`: open, or deferred past its date, nothing open
-    /// blocking it; by priority, then age, then id.
-    pub fn ready(&self, now: i64) -> Vec<String> {
-        let mut ready: Vec<&Issue> = self
+    /// The issues shown in `column`: by priority, then age, then id.
+    pub fn in_column(&self, column: &str) -> Vec<String> {
+        let mut found: Vec<&Issue> = self
             .issues
             .values()
-            .filter(|issue| {
-                (issue.status == "open" || issue.status == "deferred")
-                    && !self.waits(issue, now)
-                    && self.open_blockers(&issue.id).is_empty()
-            })
+            .filter(|issue| self.shown(&issue.id) == column)
             .collect();
-        ready.sort_by(|a, b| {
+        found.sort_by(|a, b| {
             (a.priority, a.created, &a.id).cmp(&(b.priority, b.created, &b.id))
         });
-        ready.into_iter().map(|issue| issue.id.clone()).collect()
+        found.into_iter().map(|issue| issue.id.clone()).collect()
     }
 
-    /// Shown blocked at `now`: stored so, or open with an open blocker.
-    pub fn is_blocked(&self, id: &str, now: i64) -> bool {
-        let issue = &self.issues[id];
-        match issue.status.as_str() {
-            "blocked" => true,
-            "closed" | "in_progress" => false,
-            _ if self.waits(issue, now) => false,
-            _ => !self.open_blockers(id).is_empty(),
-        }
+    /// Ready: kept in Ready, nothing not Done blocking it.
+    pub fn ready(&self) -> Vec<String> {
+        self.in_column("ready")
+    }
+
+    /// Shown blocked: kept so, or Ready and waiting.
+    pub fn is_blocked(&self, id: &str) -> bool {
+        self.shown(id) == "blocked"
     }
 
     /// Whether some way leads from `from` to `to` through `blocks`
@@ -121,7 +118,7 @@ impl Model {
         walk(self, from, to, &mut Vec::new())
     }
 
-    /// An epic's children, and how many are closed.
+    /// An epic's children, and how many are Done.
     pub fn progress(&self, epic: &str) -> (usize, usize) {
         let children: Vec<&Issue> = self
             .issues
@@ -135,7 +132,7 @@ impl Model {
             .collect();
         let done = children
             .iter()
-            .filter(|issue| issue.status == "closed")
+            .filter(|issue| issue.column == "done")
             .count();
         (done, children.len())
     }
@@ -160,45 +157,40 @@ pub fn issue_json(issue: &Issue) -> Value {
         "criteria": [],
         "type": issue.kind,
         "priority": issue.priority,
-        "status": issue.status,
+        "column": issue.column,
+        "maker": "person",
+        "runs": [],
         "labels": [],
         "comments": [],
         "links": issue.links.iter().map(|(id, kind)| json!({ "id": id, "kind": kind })).collect::<Vec<_>>(),
         "created": issue.created,
         "updated": issue.created,
     });
-    if let Some(at) = issue.defer_until {
-        out["defer_until"] = json!(at);
-    }
-    if issue.status == "closed" {
+    if issue.column == "done" {
         out["closed"] = json!(issue.created + 1);
         out["close_reason"] = json!("done");
     }
     out
 }
 
-/// A graph of one to `most` issues: priorities, ages that tie, statuses,
-/// dates past and to come, epics, and links of every kind between them,
-/// cycles of `blocks` among them.
+/// A graph of one to `most` issues: priorities, ages that tie, columns,
+/// epics, and links of every kind between them, cycles of `blocks`
+/// among them.
 pub fn graph(tc: &TestCase, most: usize) -> Model {
     let n: usize = tc.draw(gs::integers().min_value(1).max_value(most));
     let mut model = Model::default();
     for at in 0..n {
         let id = format!("is-{at:04x}");
         let kind = tc.draw(gs::sampled_from(TYPES.to_vec()));
-        let status = tc.draw(gs::sampled_from(STATUSES.to_vec()));
-        let deferred = status == "deferred" && tc.draw(gs::booleans());
+        let column = tc.draw(gs::sampled_from(COLUMNS.to_vec()));
         model.issues.insert(
             id.clone(),
             Issue {
                 id,
                 kind: kind.to_owned(),
                 priority: tc.draw(gs::integers().min_value(0).max_value(4)),
-                status: status.to_owned(),
+                column: column.to_owned(),
                 created: tc.draw(gs::integers().min_value(0).max_value(5)),
-                defer_until: deferred.then(|| {
-                    tc.draw(gs::integers().min_value(0).max_value(10))
-                }),
                 links: Vec::new(),
             },
         );
@@ -383,20 +375,28 @@ pub fn plain(value: &Value) -> Value {
     }
 }
 
-/// What `store` keeps of issues: each issue by id, and the ids retired.
-pub async fn kept(
-    store: &heiko_luau_plugins_host::store::Kv,
-) -> (BTreeMap<String, Value>, Vec<String>) {
+/// What a store keeps of issues: each issue by id, the ids retired,
+/// and the moves that wait for the person, by issue.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Kept {
+    pub issues: BTreeMap<String, Value>,
+    pub retired: Vec<String>,
+    pub moves: BTreeMap<String, Value>,
+}
+
+/// What `store` keeps of issues.
+pub async fn kept(store: &heiko_luau_plugins_host::store::Kv) -> Kept {
     let all = store.everything().await.unwrap();
-    let issues = all
-        .iter()
-        .filter_map(|(key, value)| {
-            Some((key.strip_prefix("issue/")?.to_owned(), plain(value)))
-        })
-        .collect();
-    let retired = all
-        .keys()
-        .filter_map(|key| Some(key.strip_prefix("retired/")?.to_owned()))
-        .collect();
-    (issues, retired)
+    let under = |prefix: &str| -> BTreeMap<String, Value> {
+        all.iter()
+            .filter_map(|(key, value)| {
+                Some((key.strip_prefix(prefix)?.to_owned(), plain(value)))
+            })
+            .collect()
+    };
+    Kept {
+        issues: under("issue/"),
+        retired: under("retired/").into_keys().collect(),
+        moves: under("move/"),
+    }
 }

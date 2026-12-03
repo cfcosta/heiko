@@ -128,6 +128,7 @@ fn what_the_computer_builds_is_what_it_draws(cx: &mut TestAppContext) {
             count(same!(points::SIDEBAR_PROJECT, at()));
             count(same!(points::HOME, at()));
             count(same!(points::COMPOSER_HINT, at()));
+            count(same!(points::ISSUES, at()));
             count(same!(points::PROJECT_MENU, at()));
             count(same!(points::PROJECT_ACTIONS, at()));
             count(same!(points::KIND_ROW_END, at()));

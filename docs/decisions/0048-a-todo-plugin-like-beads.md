@@ -3,6 +3,13 @@
 - Status: accepted. Design canvas:
   <https://claude.ai/artifact/4XyXyNm5R3ZE99EjFAwZvf> (the board, a run
   working an issue, an epic's graph, and two phone screens).
+  [0075](0075-projects-an-inbox-issues-and-runs.md) replaces the claim
+  with a list of runs an issue keeps, the status with five columns, and
+  every move but a run's start with a proposal the person confirms:
+  `issue_claim`, `issue_close` and `issue_defer` are gone,
+  `issue_propose` arrived, and heiko draws the board and the list from
+  the plugin's data. The graph, the store, the ids, beads and the tests'
+  layers stay as written here.
 - Date: 2026-11-04
 
 ## Context

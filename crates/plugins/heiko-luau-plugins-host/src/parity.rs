@@ -106,6 +106,7 @@ pub fn point(name: &str) -> Option<Luau> {
         (COMPOSER.name, "composer"),
         (PANE.name, "pane"),
         (COMPOSER_HINT.name, "project_data.composer"),
+        (ISSUES.name, "project_data.issues"),
         (REPO_KIND.name, "app.repo_kind"),
         (KIND_ROW_END.name, "app.kind_rows"),
         (KIND_ROW_LINE.name, "app.kind_rows"),

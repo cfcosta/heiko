@@ -639,6 +639,34 @@ impl HostHalf for LuauPluginsHost {
         host.project_data(project.id.as_str()).await
     }
 
+    /// The issue the first Luau plugin with a `run_started` gives the
+    /// run, on its store in `project` (ADR 0075).
+    async fn run_started(
+        &self,
+        host: &Self::Host,
+        project: &ProjectCtx,
+        started: &heiko_ui_plugin::RunStarted,
+        _cx: &HostCx,
+    ) -> Option<String> {
+        host.knows_project(project);
+        let started = serde_json::to_value(started).ok()?;
+        host.run_started(project.id.as_str(), started).await
+    }
+
+    async fn run_landed(
+        &self,
+        host: &Self::Host,
+        project: &ProjectCtx,
+        landed: &heiko_ui_plugin::RunLanded,
+        _cx: &HostCx,
+    ) {
+        host.knows_project(project);
+        let Ok(landed) = serde_json::to_value(landed) else {
+            return;
+        };
+        host.run_landed(project.id.as_str(), landed).await;
+    }
+
     async fn record_stored(
         &self,
         host: &Self::Host,

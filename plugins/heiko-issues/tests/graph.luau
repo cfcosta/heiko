@@ -7,7 +7,7 @@ local g = t.gen
 local graph = require("graph")
 local beads = require("beads")
 
-local STATUSES = { "open", "in_progress", "blocked", "deferred", "closed" }
+local COLUMNS = { "ready", "in_progress", "to_land", "blocked", "done" }
 local KINDS = { "blocks", "parent", "found_while", "related" }
 local TYPES = { "bug", "feature", "task", "epic", "chore" }
 
@@ -33,36 +33,35 @@ local function sorted_ids(issues)
 	return ids
 end
 
--- The open issues that block `id`.
+-- The issues not Done that block `id`.
 function model.open_blockers(issues, id)
 	local out = {}
 	for _, other in ipairs(sorted_ids(issues)) do
-		if issues[other].status ~= "closed" and model.blocks(issues, other, id) then
+		if issues[other].column ~= "done" and model.blocks(issues, other, id) then
 			table.insert(out, other)
 		end
 	end
 	return out
 end
 
-local function waits(issue, now)
-	return issue.status == "deferred" and (issue.defer_until == nil or issue.defer_until > now)
+-- The column `id` shows in: the one it is kept in, but Blocked when it
+-- is kept in Ready and something not Done blocks it.
+function model.shown(issues, id)
+	if issues[id].column == "ready" and #model.open_blockers(issues, id) > 0 then
+		return "blocked"
+	end
+	return issues[id].column
 end
 
--- Ready at `now`: open, or deferred past its date, nothing open
--- blocking it; by priority, then age, then id.
-function model.ready(issues, now)
-	local ready = {}
+-- The issues shown in `column`: by priority, then age, then id.
+function model.in_column(issues, column)
+	local found = {}
 	for _, id in ipairs(sorted_ids(issues)) do
-		local issue = issues[id]
-		if
-			(issue.status == "open" or issue.status == "deferred")
-			and not waits(issue, now)
-			and #model.open_blockers(issues, id) == 0
-		then
-			table.insert(ready, issue)
+		if model.shown(issues, id) == column then
+			table.insert(found, issues[id])
 		end
 	end
-	table.sort(ready, function(a, b)
+	table.sort(found, function(a, b)
 		if a.priority ~= b.priority then
 			return a.priority < b.priority
 		end
@@ -72,22 +71,10 @@ function model.ready(issues, now)
 		return a.id < b.id
 	end)
 	local out = {}
-	for _, issue in ipairs(ready) do
+	for _, issue in ipairs(found) do
 		table.insert(out, issue.id)
 	end
 	return out
-end
-
--- Shown blocked at `now`: stored so, or open with an open blocker.
-function model.is_blocked(issues, id, now)
-	local issue = issues[id]
-	if issue.status == "blocked" then
-		return true
-	end
-	if issue.status == "closed" or issue.status == "in_progress" or waits(issue, now) then
-		return false
-	end
-	return #model.open_blockers(issues, id) > 0
 end
 
 -- Whether some way leads from `from` to `to` through `blocks` links,
@@ -121,7 +108,7 @@ function model.progress(issues, epic)
 		for _, link in ipairs(issue.links) do
 			if link.id == epic and link.kind == "parent" then
 				all += 1
-				if issue.status == "closed" then
+				if issue.column == "done" then
 					done += 1
 				end
 				break
@@ -131,9 +118,9 @@ function model.progress(issues, epic)
 	return done, all
 end
 
--- A graph of one to `most` issues: priorities, ages that tie, statuses,
--- dates past and to come, epics, and links of every kind between them,
--- cycles of `blocks` among them.
+-- A graph of one to `most` issues: priorities, ages that tie, columns,
+-- makers and runs, epics, and links of every kind between them, cycles
+-- of `blocks` among them.
 local function issues(most)
 	return g.composite(function(draw)
 		local n = draw(g.integers({ min = 1, max = most }))
@@ -141,8 +128,7 @@ local function issues(most)
 		for at = 0, n - 1 do
 			local id = string.format("is-%04x", at)
 			local kind = draw(g.sampled_from(TYPES))
-			local status = draw(g.sampled_from(STATUSES))
-			local deferred = status == "deferred" and draw(g.booleans())
+			local column = draw(g.sampled_from(COLUMNS))
 			local priority = draw(g.integers({ min = 0, max = 4 }))
 			local created = draw(g.integers({ min = 0, max = 5 }))
 			local issue = {
@@ -152,17 +138,24 @@ local function issues(most)
 				criteria = {},
 				type = kind,
 				priority = priority,
-				status = status,
+				column = column,
+				maker = draw(g.sampled_from({ "person", "agent" })),
+				runs = {},
 				labels = {},
 				comments = {},
 				links = {},
 				created = created,
 				updated = created,
 			}
-			if deferred then
-				issue.defer_until = draw(g.integers({ min = 0, max = 10 }))
+			if issue.maker == "agent" and draw(g.booleans()) then
+				issue.made_in = "run-" .. draw(g.integers({ min = 0, max = 3 }))
 			end
-			if status == "closed" then
+			if column ~= "ready" or draw(g.booleans({ p = 0.2 })) then
+				for n = 1, draw(g.integers({ min = 0, max = 2 })) do
+					table.insert(issue.runs, id .. "-run-" .. n)
+				end
+			end
+			if column == "done" then
 				issue.closed = created + 1
 				issue.close_reason = "done"
 			end
@@ -190,12 +183,22 @@ function model.has_link(issue, on, kind)
 	return false
 end
 
-t.property("ready and blocked are the model's", function(draw)
+t.property("the column each issue shows in is the model's", function(draw)
 	local all = draw(issues(8))
-	local now = draw(g.integers({ min = 0, max = 10 }))
-	t.equal(graph.ready(all, now), model.ready(all, now), "ready")
+	for _, column in ipairs(COLUMNS) do
+		t.equal(graph.in_column(all, column), model.in_column(all, column), column)
+	end
+	t.equal(graph.ready(all), model.in_column(all, "ready"), "ready")
+	t.equal(graph.blocked(all), model.in_column(all, "blocked"), "blocked")
 	for _, id in ipairs(sorted_ids(all)) do
-		t.equal(graph.is_blocked(all, id, now), model.is_blocked(all, id, now), id .. " blocked")
+		t.equal(graph.shown(all, id), model.shown(all, id), id .. " shows in")
+		t.equal(graph.is_ready(all, id), model.shown(all, id) == "ready", id .. " ready")
+		t.equal(graph.is_blocked(all, id), model.shown(all, id) == "blocked", id .. " blocked")
+		t.equal(graph.blockers(all, id), model.open_blockers(all, id), id .. " waits on")
+		-- Only a Ready issue shows anywhere but where it is kept.
+		if all[id].column ~= "ready" then
+			t.equal(graph.shown(all, id), all[id].column, id .. " shows where it is kept")
+		end
 	end
 end, { cases = 200 })
 
@@ -273,23 +276,8 @@ t.property("ids never repeat", function(draw)
 	end
 end, { cases = 150 })
 
--- Every status may go to every other but itself, and a closed one only
--- back to open; a move refused names the status the issue had.
-t.case("every move is in the table", function()
-	for _, from in ipairs(STATUSES) do
-		for _, to in ipairs(STATUSES) do
-			local ok, why = graph.may_move({ id = "is-1", status = from }, to)
-			local allowed = from ~= to and (from ~= "closed" or to == "open")
-			t.equal(ok, allowed, from .. " to " .. to)
-			if not allowed then
-				t.equal(string.find(why, from, 1, true) ~= nil, true, from .. " to " .. to .. ": " .. why)
-			end
-		end
-	end
-end)
-
--- An issue with every field: criteria, comments, labels, dates and a
--- stored blocked status among them.
+-- An issue with every field: criteria, comments, labels, dates, runs
+-- and what one kept in Blocked waits on among them.
 local words = g.lists(g.sampled_from({ "fix", "the", '"sync"', "é", "\n", "a\\b" }), { max = 4 })
 
 local function full(all)
@@ -308,12 +296,8 @@ local function full(all)
 				table.insert(issue.comments, { at = 1793700000 + n, by = "r1", text = "said " .. n .. "\nmore" })
 			end
 			issue.labels = draw(g.booleans()) and { "phone", "sync" } or {}
-			if issue.status == "blocked" and draw(g.booleans()) then
+			if issue.column == "blocked" and draw(g.booleans()) then
 				issue.blocked = "the vendor"
-			end
-			-- A Beads assignee, which claims nothing: a claim is a run's.
-			if draw(g.booleans()) then
-				issue.assignee = "alice"
 			end
 			issue.created += 1793000000
 			issue.updated += 1793000000
@@ -323,8 +307,8 @@ local function full(all)
 	end)
 end
 
--- Read back, an export is every field it had; written again, the same
--- bytes, sorted by id.
+-- Read back, an export is every field it had, the column, the maker
+-- and the runs among them; written again, the same bytes, sorted by id.
 t.property("an export round trips", function(draw)
 	local all = draw(full(draw(issues(6))))
 	local text = beads.export(all)

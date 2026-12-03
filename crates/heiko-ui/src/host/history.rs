@@ -85,6 +85,7 @@ pub(super) async fn stored_view(
                 .collect();
         }
     }
+    view.issue = super::issues::stored_issue(store, &record.id).await;
     let plugin_cost = store
         .plugin_costs(&record.id)
         .await?

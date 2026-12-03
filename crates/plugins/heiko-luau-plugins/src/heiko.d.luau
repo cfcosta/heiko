@@ -313,7 +313,7 @@ type HeikoCmd = {
 	notice: (notice: { title: string, body: string? }) -> Command,
 	chats: {
 		wake: (run: string, text: string) -> Command,
-		start: (chat: { project: string?, repo: string?, text: string }) -> Command,
+		start: (chat: { project: string?, repo: string?, text: string, issue: string? }) -> Command,
 		steer: (chat: { run: string, text: string }) -> Command,
 	},
 	agents: {

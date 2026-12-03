@@ -982,10 +982,14 @@ function test.run(spec)
 			if repo == nil then
 				error("this test's run does not know the project `" .. tostring(at) .. "`: name its `repo`", 0)
 			end
-			table.insert(chats_asked, { kind = "start", project = at, repo = repo, text = args.text })
+			-- `issue` is the issue the chat was started on, when it named one.
+			table.insert(
+				chats_asked,
+				{ kind = "start", project = at, repo = repo, text = args.text, issue = args.issue }
+			)
 			local handler = spec.chats and spec.chats.start
 			if type(handler) == "function" then
-				local res = handler({ project = at, repo = repo, text = args.text })
+				local res = handler({ project = at, repo = repo, text = args.text, issue = args.issue })
 				if type(res) == "string" then
 					return { run = res, project = at, repo = repo }
 				end
@@ -1491,6 +1495,22 @@ function test.run(spec)
 	end
 	function run:recover(input)
 		return call(need(plugin.recover, "recover"), input)
+	end
+	-- A run of the project started (ADR 0075): `input` is `{ run, issue?,
+	-- parent?, text, repo? }`, `repo` the run's home when not given. What
+	-- `run_started` answers: the id of the run's issue, or nil.
+	function run:started(input)
+		local given = table.clone(input or {})
+		given.repo = given.repo or (run_repos[1] and run_repos[1].name)
+		local id = call(need(plugin.run_started, "run_started"), given)
+		if id == json.null then
+			return nil
+		end
+		return id
+	end
+	-- A run of the project landed: `input` is `{ run, repos = { names } }`.
+	function run:landed(input)
+		return call(need(plugin.run_landed, "run_landed"), input)
 	end
 	-- The step the tool `name` gives a call with arguments `c` that
 	-- answered `result` (ADR 0064): what `heiko.reply` gave its step, or

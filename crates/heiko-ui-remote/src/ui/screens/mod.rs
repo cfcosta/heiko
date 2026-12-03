@@ -3,6 +3,8 @@
 
 pub mod compare;
 pub mod history;
+pub mod issue;
+pub mod issues;
 pub mod models;
 pub mod pairing;
 pub mod plan;

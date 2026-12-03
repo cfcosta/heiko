@@ -289,16 +289,26 @@ fn go_on(
         host,
         out,
         async move |host| {
+            let before = host.issue_of(&job_run).await;
             host.resume(&job_run, job_prompt, &job_model).await?;
             host.finish_starting_say(&job_run);
+            // A main chat's first message gave it its issue (ADR 0075).
+            let issue = host
+                .issue_of(&job_run)
+                .await
+                .filter(|issue| before.as_ref() != Some(issue));
             // A message opens a closed conversation again unless a newer
             // `CloseRun` won in the Class A CRDT.
             if host.crdt_state().is_closed(&job_run) != Some(true) {
                 let _ = host.set_closed(&job_run, false).await;
             }
-            Ok(host.starting_of(&job_run, &job_model).await)
+            Ok((host.starting_of(&job_run, &job_model).await, issue))
         },
-        move |starting, out| {
+        move |(starting, issue), out| {
+            if let Some(issue) = issue {
+                let run = run.clone();
+                send_update(out, HostUpdate::RunIssue { run, issue });
+            }
             for (plugin, body) in starting {
                 let run = run.clone();
                 send_update(out, HostUpdate::PluginFold { run, plugin, body });
@@ -596,8 +606,13 @@ fn answer(host: &Arc<Host>, ask: conversations::Ask, out: &OutTx) {
         conversations::Ask::Wake { run, text, done } => {
             wake_chat(host, run, text, done, out);
         }
-        conversations::Ask::Start { repo, text, done } => {
-            start_for_plugin(host, repo, text, Answer::new(done), out);
+        conversations::Ask::Start {
+            repo,
+            text,
+            issue,
+            done,
+        } => {
+            start_for_plugin(host, repo, text, issue, Answer::new(done), out);
         }
         conversations::Ask::Steer { run, text, done } => {
             let _ = out.send(HostOut::Steer { run, text, done });
@@ -606,11 +621,12 @@ fn answer(host: &Arc<Host>, ask: conversations::Ask, out: &OutTx) {
 }
 
 /// Starts a chat in `repo` on the person's `text`, using the host's default
-/// model choice, then answers its id.
+/// model choice, on the issue `issue` or a new one, then answers its id.
 fn start_for_plugin(
     host: &Arc<Host>,
     repo: String,
     text: String,
+    issue: Option<String>,
     done: Answer<RunId>,
     out: &OutTx,
 ) {
@@ -619,7 +635,9 @@ fn start_for_plugin(
     spawn_host_job(
         host,
         out,
-        async move |host| host.start(Prompt::new(text), &model, &repo).await,
+        async move |host| {
+            host.start_on(Prompt::new(text), &model, &repo, issue).await
+        },
         move |view, out| {
             let run = view.id.clone();
             send_update(out, HostUpdate::Run(Box::new(view)));
@@ -934,13 +952,17 @@ fn handle_workspace_event(
             project: _,
             repo,
             images,
+            issue,
         } => {
             let job_prompt = Prompt::new(prompt).images(images.clone());
             let (model, repo) = (model.clone(), repo.clone());
+            let issue = issue.clone();
             start_on_host(
                 handler,
                 prompt,
-                async move |host| host.start(job_prompt, &model, &repo).await,
+                async move |host| {
+                    host.start_on(job_prompt, &model, &repo, issue).await
+                },
                 "Could not start the run",
                 out,
             );

@@ -6,8 +6,14 @@
 -- beads keeps a link on the issue that depends: `blocks` (on what blocks
 -- it), `parent-child` (on its epic), `discovered-from` (on what was
 -- being worked when it was found) and `related`. "Done when" criteria
--- are its `acceptance_criteria`, a Markdown checklist; a stored blocked
--- status says what it waits on in `notes`.
+-- are its `acceptance_criteria`, a Markdown checklist; what an issue
+-- kept in Blocked waits on is its `notes`.
+--
+-- beads has no board: a column is its `status` (Ready is `open`, To land
+-- is `in_progress`, Done is `closed`), and what beads has no word for
+-- (the column itself, the maker, the runs) is the line's `heiko` key,
+-- which beads leaves alone. A file beads wrote has none: a `deferred`
+-- issue is Ready, the person made each, and an assignee holds nothing.
 
 local heiko = require("heiko")
 local time = require("time")
@@ -44,6 +50,9 @@ local function list(items, each)
 	return "[" .. table.concat(parts, ",") .. "]"
 end
 
+local TO_STATUS = { ready = "open", in_progress = "in_progress", to_land = "in_progress", blocked = "blocked", done = "closed" }
+local FROM_STATUS = { open = "ready", in_progress = "in_progress", blocked = "blocked", deferred = "ready", closed = "done" }
+
 local function criteria(issue)
 	if #(issue.criteria or {}) == 0 then
 		return nil
@@ -63,15 +72,13 @@ local function line(issue)
 		{ "description", str(issue.description or "") },
 		{ "acceptance_criteria", criteria(issue) and str(criteria(issue)) },
 		{ "notes", issue.blocked and str(issue.blocked) },
-		{ "status", str(issue.status) },
+		{ "status", str(TO_STATUS[issue.column]) },
 		{ "priority", tostring(issue.priority) },
 		{ "issue_type", str(issue.type) },
-		{ "assignee", issue.assignee and str(issue.assignee) },
 		{ "created_at", str(time.iso(issue.created)) },
 		{ "updated_at", str(time.iso(issue.updated)) },
 		{ "closed_at", issue.closed and str(time.iso(issue.closed)) },
 		{ "close_reason", issue.close_reason and str(issue.close_reason) },
-		{ "defer_until", issue.defer_until and str(time.iso(issue.defer_until)) },
 		{ "labels", list(issue.labels, str) },
 		{
 			"dependencies",
@@ -95,6 +102,15 @@ local function line(issue)
 					{ "created_at", str(time.iso(comment.at)) },
 				})
 			end),
+		},
+		{
+			"heiko",
+			object({
+				{ "column", str(issue.column) },
+				{ "maker", str(issue.maker or "person") },
+				{ "made_in", issue.made_in and str(issue.made_in) },
+				{ "runs", list(issue.runs, str) },
+			}),
 		},
 	})
 end
@@ -140,7 +156,6 @@ local function read_criteria(text)
 	return out
 end
 
-local STATUSES = { open = true, in_progress = true, blocked = true, deferred = true, closed = true }
 local TYPES = { bug = true, feature = true, task = true, epic = true, chore = true }
 
 -- beads' JSONL `text` as issues by id; an issue beads tombstoned is left
@@ -158,9 +173,17 @@ function beads.import(text)
 				if type(raw.id) ~= "string" or type(raw.title) ~= "string" then
 					error("line " .. at .. ": an issue needs its id and title", 0)
 				end
-				local status = raw.status or "open"
-				if not STATUSES[status] then
-					error(id .. ": no status `" .. tostring(status) .. "`", 0)
+				local column = FROM_STATUS[raw.status or "open"]
+				if not column then
+					error(id .. ": no status `" .. tostring(raw.status) .. "`", 0)
+				end
+				-- What heiko wrote of it, when it was heiko that wrote the line.
+				local ours = type(raw.heiko) == "table" and raw.heiko or {}
+				if ours.column ~= nil then
+					if TO_STATUS[ours.column] == nil then
+						error(id .. ": no column `" .. tostring(ours.column) .. "`", 0)
+					end
+					column = ours.column
 				end
 				local kind = raw.issue_type or "task"
 				if not TYPES[kind] then
@@ -173,29 +196,31 @@ function beads.import(text)
 					criteria = array(read_criteria(raw.acceptance_criteria)),
 					type = kind,
 					priority = math.clamp(math.floor(tonumber(raw.priority) or 2), 0, 4),
-					status = status,
+					column = column,
+					maker = ours.maker == "agent" and "agent" or "person",
+					runs = array({}),
 					labels = array({}),
 					comments = array({}),
 					links = array({}),
 					created = when(raw.created_at, "created_at", id),
 					updated = when(raw.updated_at or raw.created_at, "updated_at", id),
 				}
-				if status == "blocked" and type(raw.notes) == "string" and raw.notes ~= "" then
+				if type(ours.made_in) == "string" and ours.made_in ~= "" then
+					issue.made_in = ours.made_in
+				end
+				for _, run in ipairs(type(ours.runs) == "table" and ours.runs or {}) do
+					table.insert(issue.runs, tostring(run))
+				end
+				if column == "blocked" and type(raw.notes) == "string" and raw.notes ~= "" then
 					issue.blocked = raw.notes
 				end
-				-- A person, not a heiko run: kept as it is, it claims nothing
-				-- (a claim is a run's, while it goes on).
-				if raw.assignee and raw.assignee ~= "" then
-					issue.assignee = tostring(raw.assignee)
-				end
-				if raw.closed_at then
-					issue.closed = when(raw.closed_at, "closed_at", id)
-				end
-				if raw.close_reason and raw.close_reason ~= "" then
-					issue.close_reason = raw.close_reason
-				end
-				if raw.defer_until then
-					issue.defer_until = when(raw.defer_until, "defer_until", id)
+				if column == "done" then
+					if raw.closed_at then
+						issue.closed = when(raw.closed_at, "closed_at", id)
+					end
+					if raw.close_reason and raw.close_reason ~= "" then
+						issue.close_reason = raw.close_reason
+					end
 				end
 				for _, label in ipairs(raw.labels or {}) do
 					table.insert(issue.labels, tostring(label))

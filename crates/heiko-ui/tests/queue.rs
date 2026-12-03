@@ -169,6 +169,7 @@ impl Setup {
                 project: ws.selected_project().cloned().unwrap_or_default(),
                 repo: ws.selected_repo().unwrap_or_default().to_owned(),
                 images: Vec::new(),
+                issue: None,
             });
         });
         let workspace = self.workspace.clone();

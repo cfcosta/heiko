@@ -99,20 +99,34 @@ pub static SCREENS: &[(&str, Screen)] = &[
         memory_at(ws, Some("docbert"), "notes", cx)
     }),
     ("constitution", |ws, _, cx| rules_at(ws, "constitution", cx)),
-    ("issues", |ws, _, cx| {
-        let link = heiko_luau_plugins::ui::project_page_link(
-            heiko_luau_plugins::names::ISSUES,
-            "board",
-            "heiko-agent",
-        );
+    // The open project's issues (ADR 0075), from heiko-issues' book:
+    // the board (a phone opens it on what is in progress), the list,
+    // an issue on its newest run, one with no run, a new run's
+    // composer, and a run that proposes moving its issue.
+    ("issues", |ws, _, cx| board(ws, cx)),
+    ("issues-board", |ws, _, cx| board(ws, cx)),
+    ("issues-list", |ws, _, cx| {
         ws.navigate(
-            Route::Plugin {
-                plugin: heiko_luau_plugins::NAME.into(),
-                page: link.page,
-                params: link.params,
+            Route::Issues {
+                view: heiko_ui_remote::route::IssuesView::List,
+                column: None,
+                filter: None,
             },
             cx,
-        );
+        )
+    }),
+    ("issue", |ws, _, cx| {
+        issue_day(ws);
+        ws.navigate(Route::Run(run_id()), cx)
+    }),
+    ("issue-empty", |ws, _, cx| {
+        issue_day(ws);
+        ws.navigate(Route::issue("is-ced7"), cx)
+    }),
+    ("new-run", |ws, _, cx| ws.navigate(Route::NewRun, cx)),
+    ("issue-move", |ws, _, cx| {
+        issue_day(ws);
+        ws.navigate(Route::Run(RunId(Arc::from("rotation-jitter"))), cx)
     }),
     ("suggestions", |ws, _, cx| {
         let link = heiko_luau_plugins::ui::project_page_link(
@@ -738,6 +752,27 @@ pub static SCREENS: &[(&str, Screen)] = &[
         ws.apply(alert, cx);
     }),
 ];
+
+/// The board of heiko-agent's issues, on the column the concept board
+/// shows a phone.
+fn board(ws: &mut Workspace, cx: &mut Context<Workspace>) {
+    ws.navigate(
+        Route::Issues {
+            view: heiko_ui_remote::route::IssuesView::Board,
+            column: Some("in_progress".into()),
+            filter: None,
+        },
+        cx,
+    );
+}
+
+/// Sets the workspace's clock to the day heiko-issues' demo book was
+/// made on, so its issues read as made today.
+fn issue_day(ws: &mut Workspace) {
+    /// 2026-11-05 12:00 UTC, in nanoseconds since the epoch.
+    const NOON: u64 = 1_793_880_000 * 1_000_000_000;
+    ws.set_clock(Some(std::rc::Rc::new(|| NOON)));
+}
 
 /// Opens the screen `name` on the workspace; false when the demo has
 /// none by that name.
@@ -2167,9 +2202,9 @@ fn memory_calls(workspace: &mut Workspace, cx: &mut Context<Workspace>) {
     }
 }
 
-/// heiko-agent's main chat after it filed an issue, claimed it and wrote
-/// its steps: heiko-issues' note and held issue, and heiko-todo's steps
-/// over the composer.
+/// heiko-agent's main chat after it filed an issue it found on the way,
+/// asked that it wait on its own, and wrote its steps: heiko-issues'
+/// note and the run's issue, and heiko-todo's steps over the composer.
 fn todo(workspace: &mut Workspace, cx: &mut Context<Workspace>) {
     let run = run_id();
     workspace.navigate(Route::Run(run.clone()), cx);
@@ -2191,13 +2226,13 @@ fn todo(workspace: &mut Workspace, cx: &mut Context<Workspace>) {
     let calls = [
         (
             "issue_create",
-            serde_json::json!({ "title": "Honor retry-after on 429 and 503" }),
-            "Created is-0cad: Honor retry-after on 429 and 503",
+            serde_json::json!({ "title": "Log malformed headers once per run" }),
+            "Created is-4974: Log malformed headers once per run",
         ),
         (
-            "issue_claim",
-            serde_json::json!({ "id": "is-0cad" }),
-            "Claimed is-0cad",
+            "issue_propose",
+            serde_json::json!({ "id": "is-4974", "to": "blocked", "reason": "is-0cad" }),
+            "Asked to move is-4974 to Blocked",
         ),
         (
             "todo_write",

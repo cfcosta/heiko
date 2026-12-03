@@ -122,6 +122,7 @@ pub fn issue_card(
     t: &Theme,
 ) -> Div {
     let title = title.into();
+    let priority = priority.into();
     probed(
         issue_card_of(
             vec![
@@ -139,7 +140,11 @@ pub fn issue_card(
                             .child(id.into()),
                     )
                     .child(maker)
-                    .child(small_pill(priority, t))
+                    // An issue with no priority has no pill.
+                    .children(
+                        (!priority.is_empty())
+                            .then(|| small_pill(priority, t)),
+                    )
                     .into_any_element(),
                 issue_title(title.clone(), t).into_any_element(),
                 div()

@@ -7,7 +7,9 @@ use std::path::PathBuf;
 use hegel::{TestCase, generators as gs};
 
 use crate::{
+    EnteredRecord,
     HostRecord,
+    IssueRecord,
     Place,
     ProjectCtx,
     ProjectId,
@@ -88,6 +90,60 @@ fn the_hosts_record_names_the_project_and_the_repositories() {
         serde_json::to_value(&record).unwrap(),
         serde_json::json!({ "project": "p-1", "repos": ["r-1"] })
     );
+}
+
+/// A run's issue is the first any of its records names: its start's, a
+/// sub-agent's, or the record stored once the run has one, whichever was
+/// stored first. It adds no repository, and the names on the wire are
+/// pinned.
+#[test]
+fn the_hosts_record_reads_the_runs_issue_from_the_first_body_that_names_one() {
+    let start = |issue: Option<&str>| {
+        serde_json::to_string(&HostRecord {
+            project: ProjectId("p-1".into()),
+            repos: vec![RepoId("r-1".into())],
+            issue: issue.map(str::to_owned),
+            ..HostRecord::default()
+        })
+        .unwrap()
+    };
+    let named = |issue: &str| {
+        serde_json::to_string(&IssueRecord {
+            issue: issue.into(),
+        })
+        .unwrap()
+    };
+    let entered = serde_json::to_string(&EnteredRecord {
+        entered: RepoId("r-2".into()),
+    })
+    .unwrap();
+    assert_eq!(named("is-1"), r#"{"issue":"is-1"}"#);
+    assert_eq!(
+        start(Some("is-1")),
+        r#"{"project":"p-1","repos":["r-1"],"issue":"is-1"}"#
+    );
+    let of = |bodies: &[&String]| {
+        HostRecord::of(bodies.iter().map(|body| body.as_str()))
+    };
+    // None named.
+    assert_eq!(of(&[&start(None)]).unwrap().issue, None);
+    // Named after the start, and before it.
+    let after = of(&[&start(None), &named("is-1"), &entered]).unwrap();
+    assert_eq!(after.issue.as_deref(), Some("is-1"));
+    assert_eq!(after.repos, [RepoId("r-1".into()), RepoId("r-2".into())]);
+    let before = of(&[&named("is-1"), &start(None)]).unwrap();
+    assert_eq!(before.issue.as_deref(), Some("is-1"));
+    assert_eq!(before.repos, [RepoId("r-1".into())]);
+    // The first one stays.
+    let twice = of(&[&start(None), &named("is-1"), &named("is-2")]).unwrap();
+    assert_eq!(twice.issue.as_deref(), Some("is-1"));
+    // A sub-agent's start names its caller's.
+    let child = of(&[&start(Some("is-3")), &named("is-4")]).unwrap();
+    assert_eq!(child.issue.as_deref(), Some("is-3"));
+    // An issue alone is no start.
+    assert_eq!(of(&[&named("is-1")]), None);
+    assert_eq!(IssueRecord::of(&start(Some("is-1"))), None);
+    assert_eq!(IssueRecord::of(&entered), None);
 }
 
 /// The names a generated project's repositories and requests take: more

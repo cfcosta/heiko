@@ -38,6 +38,22 @@ pub enum Route {
     /// The open project's repositories: each one's branch, the runs
     /// working in it, and what is not pushed.
     Repositories,
+    /// The open project's issues (ADR 0075): the board, the list, or
+    /// one of the views the plugin that keeps them has of them.
+    Issues {
+        view: IssuesView,
+        /// The column a phone shows, by id: it shows one at a time.
+        /// None is the one the board opens on.
+        column: Option<String>,
+        /// The filter pressed, by id.
+        filter: Option<String>,
+    },
+    /// An issue of the open project, by id: one with runs shows its
+    /// newest run's tab, as [`Route::Run`] of that run does; one with
+    /// none shows the new run's composer under its head.
+    Issue {
+        issue: String,
+    },
     /// A plugin's page (ADR 0017).
     Plugin {
         plugin: String,
@@ -46,23 +62,62 @@ pub enum Route {
     },
 }
 
+/// How the issues screen shows the project's issues.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum IssuesView {
+    /// Columns of cards.
+    #[default]
+    Board,
+    /// One row each, grouped by column.
+    List,
+    /// One of the plugin's own views, by its place among the book's
+    /// (`IssueBook::views`): its page, under the same bar.
+    Page(usize),
+}
+
+impl Route {
+    /// The open project's board.
+    pub fn board() -> Self {
+        Self::Issues {
+            view: IssuesView::Board,
+            column: None,
+            filter: None,
+        }
+    }
+
+    /// The issue with the id `issue`.
+    pub fn issue(issue: impl Into<String>) -> Self {
+        Self::Issue {
+            issue: issue.into(),
+        }
+    }
+}
+
 /// The phone's bottom tabs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Tab {
     /// Runs, grouped by repository, with each one's memory and rules.
     Runs,
+    /// The open project's board, while a plugin keeps its issues.
+    Issues,
     History,
     Plugins,
     Models,
 }
 
 impl Tab {
-    pub const ALL: [Self; 4] =
-        [Self::Runs, Self::History, Self::Plugins, Self::Models];
+    pub const ALL: [Self; 5] = [
+        Self::Runs,
+        Self::Issues,
+        Self::History,
+        Self::Plugins,
+        Self::Models,
+    ];
 
     pub fn label(self) -> &'static str {
         match self {
             Self::Runs => "Runs",
+            Self::Issues => "Issues",
             Self::History => "History",
             Self::Plugins => "Plugins",
             Self::Models => "Models",
@@ -72,6 +127,7 @@ impl Tab {
     pub fn route(self) -> Route {
         match self {
             Self::Runs => Route::Home,
+            Self::Issues => Route::board(),
             Self::History => Route::History,
             Self::Plugins => Route::Plugins,
             Self::Models => Route::Models,
@@ -108,6 +164,7 @@ impl Route {
             Self::History => Tab::History,
             Self::Plugins => Tab::Plugins,
             Self::Models => Tab::Models,
+            Self::Issues { .. } | Self::Issue { .. } => Tab::Issues,
             _ => Tab::Runs,
         }
     }
@@ -127,6 +184,8 @@ impl Route {
             Self::PullRequest(_) => "Pull request",
             Self::Models => "Models",
             Self::Repositories => "Repositories",
+            Self::Issues { .. } => "Issues",
+            Self::Issue { .. } => "Issue",
             // The page names itself; see `Workspace::route_title`.
             Self::Plugin { .. } => "",
         }
@@ -148,7 +207,11 @@ impl Route {
     pub fn is_top_level(&self) -> bool {
         matches!(
             self,
-            Self::Home | Self::History | Self::Plugins | Self::Models
+            Self::Home
+                | Self::History
+                | Self::Plugins
+                | Self::Models
+                | Self::Issues { .. }
         )
     }
 }
@@ -239,6 +302,27 @@ mod tests {
                 None,
                 None,
                 Tab::Runs,
+                false,
+                false,
+            ),
+            (Route::board(), None, None, Tab::Issues, true, false),
+            (
+                Route::Issues {
+                    view: IssuesView::Page(1),
+                    column: Some("blocked".into()),
+                    filter: Some("bugs".into()),
+                },
+                None,
+                None,
+                Tab::Issues,
+                true,
+                false,
+            ),
+            (
+                Route::issue("is-3f2a"),
+                None,
+                None,
+                Tab::Issues,
                 false,
                 false,
             ),

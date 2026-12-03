@@ -61,11 +61,17 @@ fn close_after(plugin: &Plugin, steps: &[Step], writes: i64) -> bool {
         let store =
             block_on_io(stores.of(heiko_luau_plugins::names::ISSUES, "home"))
                 .unwrap();
-        let (issues, retired) = block_on_io(kept(&store));
+        let found = block_on_io(kept(&store));
+        let issues = found.issues;
         assert_eq!(issues, model.issues, "what heiko found as it started");
         let model_retired: Vec<String> =
             model.retired.iter().cloned().collect();
-        assert_eq!(retired, model_retired);
+        assert_eq!(found.retired, model_retired);
+        assert_eq!(found.moves, model.moves, "the moves that wait");
+        // No move of an issue that is not there.
+        for id in found.moves.keys() {
+            assert!(issues.contains_key(id), "a move of {id}, gone");
+        }
         // No link to an issue that is not there.
         for issue in issues.values() {
             for link in issue["links"].as_array().into_iter().flatten() {
@@ -122,8 +128,9 @@ fn a_crash_anywhere_loses_nothing_it_answered_nightly(tc: TestCase) {
 }
 
 /// Every write of every tool in turn is where heiko closes, so no place
-/// to close depends on a draw: one issue made, linked, claimed, checked,
-/// closed, deleted.
+/// to close depends on a draw: issues made and linked, a run started on
+/// one, criteria checked, moves proposed, refused and confirmed, an
+/// issue deleted.
 #[test]
 fn every_write_is_a_place_to_close() {
     let plugin = Plugin::new();
@@ -149,6 +156,7 @@ fn every_write_is_a_place_to_close() {
                 priority: 1,
                 criteria: 1,
                 parent: None,
+                blocked_by: Vec::new(),
             },
         );
         let (hook, input) = step.call();
@@ -158,9 +166,31 @@ fn every_write_is_a_place_to_close() {
     };
     let (first, a) = create(10, "the epic", "epic");
     let (second, b) = create(20, "a task", "task");
+    let (third, c) = create(25, "a find", "task");
+    let propose = |now: i64, id: &str, to: &str| {
+        at(
+            now,
+            "r2",
+            Op::Propose {
+                id: Some(id.to_owned()),
+                to: to.into(),
+                reason: "done".into(),
+            },
+        )
+    };
+    let confirm = |now: i64, n: u32| {
+        at(
+            now,
+            "r1",
+            Op::Confirm {
+                mv: format!("mv-{n}"),
+            },
+        )
+    };
     let steps = vec![
         first,
         second,
+        third,
         at(
             30,
             "r1",
@@ -171,7 +201,34 @@ fn every_write_is_a_place_to_close() {
                 remove: false,
             },
         ),
-        at(40, "r2", Op::Claim { id: b.clone() }),
+        // c would wait on b: proposed, and refused.
+        at(
+            35,
+            "r1",
+            Op::Link {
+                id: c.clone(),
+                kind: "blocked_by".into(),
+                on: b.clone(),
+                remove: false,
+            },
+        ),
+        at(
+            37,
+            "r1",
+            Op::Refuse {
+                mv: "mv-1".into(),
+            },
+        ),
+        at(
+            40,
+            "r1",
+            Op::Started {
+                run: "r2".into(),
+                issue: Some(b.clone()),
+                parent: None,
+                text: "Work on it.".into(),
+            },
+        ),
         at(
             50,
             "r2",
@@ -188,24 +245,21 @@ fn every_write_is_a_place_to_close() {
                 text: "half way".into(),
             },
         ),
+        // Its end proposes To land; the person confirms.
         at(70, "r2", Op::RunEnd),
+        confirm(75, 2),
         at(
             80,
             "r1",
-            Op::Close {
-                id: b.clone(),
-                reason: "done".into(),
+            Op::Landed {
+                run: "r2".into(),
+                repos: vec!["home".into()],
             },
         ),
-        at(
-            90,
-            "r1",
-            Op::Close {
-                id: a.clone(),
-                reason: "done".into(),
-            },
-        ),
-        at(100, "r1", Op::Delete { id: b }),
+        confirm(85, 3),
+        propose(90, &a, "done"),
+        confirm(95, 4),
+        at(100, "r1", Op::Delete { id: c }),
     ];
     let mut writes = 0;
     while close_after(&plugin, &steps, writes) {

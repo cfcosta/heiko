@@ -294,6 +294,23 @@ impl Host {
         recovered: bool,
         keep: bool,
     ) -> anyhow::Result<Landing> {
+        let landing = self.land_locked(child, on, recovered, keep).await?;
+        // The plugins hear that it landed there (ADR 0075).
+        if let Ok(repo) = self.slot_of_run(on).await {
+            self.note_landed(child, &repo.name).await;
+        }
+        self.tell_landed().await;
+        Ok(landing)
+    }
+
+    /// [`Host::land_as`], while no run starts in the repository.
+    async fn land_locked(
+        &self,
+        child: &RunId,
+        on: &RunId,
+        recovered: bool,
+        keep: bool,
+    ) -> anyhow::Result<Landing> {
         // No run starts while it lands: a main chat's turn would start
         // on the stack the landing rewrites.
         let state = self.repo_state_of(on).await?;

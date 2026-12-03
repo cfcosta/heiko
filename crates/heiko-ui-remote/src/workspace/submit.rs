@@ -123,7 +123,11 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         let repo = self.selected_repo().unwrap_or_default().to_owned();
-        if let Some(main) = self.fresh_main(&repo) {
+        let issue = self.start_issue();
+        // A run on an issue there already is a chat of its own, which
+        // the host records the issue on.
+        if let Some(main) = self.fresh_main(&repo).filter(|_| issue.is_none())
+        {
             // The model picked for the new run.
             self.run_models
                 .insert(main.clone(), self.next_model.clone());
@@ -140,7 +144,9 @@ impl Workspace {
             project,
             repo,
             images,
+            issue,
         });
+        self.new_run_issue = None;
     }
 
     /// Sends `text` to `run`, with the model picked for it or the one it
@@ -379,6 +385,7 @@ impl Workspace {
         let forking = self.forking.is_some();
         let continues = self.continues_chat();
         let hint = self.composer_hint().map(|hint| hint.placeholder);
+        let on_issue = matches!(self.route, Route::Issue { .. });
         self.composer.update(cx, |input, _| {
             input.set_placeholder(if forking {
                 "What should the fork try instead?"
@@ -386,6 +393,8 @@ impl Workspace {
                 "Steer the run"
             } else if continues {
                 "Reply to go on with this run"
+            } else if on_issue {
+                "Add anything the run should know"
             } else {
                 hint.as_deref().unwrap_or(NEW_RUN_PLACEHOLDER)
             })

@@ -688,6 +688,44 @@ heiko-luau-plugins the plugins repository.
   A plugin's settings may have a project's own copy (`SCOPE` is a
   project's id, ADR 0029).
   Test: `project_tests` in `heiko-ui-plugin`.
+- **Issues.** Every run works on an issue
+  ([0075](../decisions/0075-projects-an-inbox-issues-and-runs.md)).
+  Core knows an issue as an id on the run (`RunView::issue`,
+  `RunInfo::issue`) and names no plugin: it asks whichever plugin
+  answers for the rest. As a run starts, its first message stored, the
+  host calls `HostHalf::run_started(host, project, started, cx)` on each
+  plugin in the registry's order, with `RunStarted { run, issue, parent,
+  text, repo }`: `issue` the id it was started on (none for a new
+  issue), `parent` the run it is a fork of, `repo` its home by name. The
+  first plugin that answers an id names the run's issue; with none, the
+  run keeps the one it was started on, if any. A fork works on its
+  parent's issue, whatever a plugin answers; a main chat gets its issue
+  at the person's first message; a sub-agent works on its caller's, and
+  no plugin hears it start. The run records the id under `HOST_RECORD`
+  as an `IssueRecord { issue }`, itself, at its next event
+  (`HostRecord::of` reads it back, so a stored run names the same issue
+  after a restart), and a main chat's reaches every interface as
+  `HostUpdate::RunIssue`.
+  `WorkspaceEvent::NewRun` carries `issue` (none is a new issue), and so
+  does `Conversations::start(repo, text, issue)`. When a run lands, the
+  host calls `HostHalf::run_landed(host, project, landed, cx)` on every
+  plugin with `RunLanded { run, repos }`, the repositories it landed in
+  by name: once per landing, and once for a landing in several
+  repositories at once. A sub-agent's landing is its caller's work, and
+  is not told. The plugin gives the project's issues at the point
+  `heiko.project.issues` (`points::ISSUES`, an `IssueBook`): `columns`
+  (`{ id, title }`), `issues` (each an `IssueHead`: `id`, `title`,
+  `description`, `column`, `priority`, `maker` (`person` or `agent`),
+  `made_in`, `created` in seconds, `runs`, `waits_on` and `blocks` (`{
+  id, title }` each), `tags`, `shown_by`), `moves` (each a
+  `ProposedMove`: `id`, `issue`, `run`, `to`, `title`, `line`, and the
+  two answers `confirm` and `refuse`, `{ label, action, args }`),
+  `filters` (`{ id, label }`), `views` (`{ label, link }`) and `save`,
+  the action that makes an issue with no run from `{ text }`. The first
+  contribution is the project's.
+  Tests: `issues_model` in `heiko-ui`'s tests, and in `heiko-ui-plugin`
+  `the_hosts_record_reads_the_runs_issue_from_the_first_body_that_names_one`
+  and `outputs_and_requests_read_back_what_they_wrote`.
 - **The repository.** `RepoCtx` says which repository a run or a host
   half works in: its `id` (`RepoId`), the `project` it belongs to
   (exactly one), its `name`, its `remote` (GitHub's URL for a clone from
@@ -1077,13 +1115,65 @@ names it (`heiko-luau-plugins-host`'s `tests/projects.rs` unless said).
   one of the project's repositories by name, or the start is refused, as
   is a project heiko does not list
   (`a_chat_starts_in_a_project_and_one_of_its_repositories`,
-  `a_runs_chat_starts_in_its_home_by_default`).
+  `a_runs_chat_starts_in_its_home_by_default`). With `issue`, an
+  issue's id, the chat works on that issue; with none, on a new one
+  (`a_chat_starts_on_the_issue_it_names`).
+- **Issues.** A plugin that keeps a project's issues (ADR 0075) has
+  two more hooks of a project outside a run, each on its store there.
+  `run_started(input, model, env)` hears each run of the project that
+  starts, `input` being `{ run, issue?, parent?, text, repo }`: `issue`
+  the id the run was started on (nil for a new issue), `parent` the run
+  it is a fork of, `repo` its home by name. It adds the run to that
+  issue, or makes one, and returns the issue's id, a string; nil leaves
+  the run to the next plugin. `run_landed(input, model, env)` hears
+  each landing, `input` being `{ run, repos }`, the names of the
+  repositories the run landed in. What the plugin keeps of the project
+  is read again after each
+  (`run_started_names_the_runs_issue_and_run_landed_hears_the_landing`).
+  The plugin gives the project's issues as its `project_data`'s
+  `issues`, a table that feeds the point `heiko.project.issues`:
+
+  ```luau
+  issues = {
+    columns = { { id = "ready", title = "Ready" } },
+    issues = { {
+      id = "is-7a20", title = "Log once", description = "…",
+      column = "ready", priority = "P2", maker = "person", -- or "agent"
+      made_in = nil, created = 1764720000, runs = { "r2" },
+      waits_on = { { id = "is-1", title = "…" } }, blocks = {},
+      tags = { "mine" }, shown_by = nil,
+    } },
+    moves = { {
+      id = "m1", issue = "is-7a20", run = "r2", to = "done",
+      title = "Landed in heiko-agent", line = "Landed. Move is-7a20 to Done?",
+      confirm = { label = "Move to Done", action = "confirm_move", args = { move = "m1" } },
+      refuse = { label = "Keep", action = "refuse_move", args = { move = "m1" } },
+    } },
+    filters = { { id = "mine", label = "Mine" } },
+    views = { { label = "Graph", page = "graph", params = {} } },
+    save = "save_issue",
+  }
+  ```
+
+  `issues` are in the order a column lists them; `tags` are the ids of
+  the filters an issue passes, and `shown_by` the one filter that shows
+  it at all. `save` and a move's two `action`s are the plugin's own
+  actions, carried out in the project (`save` with `{ text }`); a view
+  is one of its pages of the project. A list left out, or an empty
+  table, is an empty list; the first active plugin with an `issues`
+  table gives the project's, and a table that is no such book gives
+  none (`ui::tests::the_issue_book_is_the_first_active_plugins_issues`).
 - **Tests.** A fake run (`t.run`) takes `project` (`test` by default),
   `project_name`, `run_repos` (`env.run.repos`; one repository `test` at
   `/test` by default) and `project_repos` (`env.project.repos`; the
   run's by default); `spec.repos` stays what `cmd.files.repositories()`
   lists. A loop (`t.loop`) takes `project`
   (`the_fake_run_of_a_test_is_in_a_project`, `a_loops_run_is_in_a_project`).
+  `run:started{ run, issue?, parent?, text, repo? }` calls
+  `run_started` and returns the id it answers (`repo` is the run's home
+  unless given); `run:landed{ run, repos }` calls `run_landed`; and a
+  chat a test started on an issue says so in `run.chats[n].issue`, as
+  `spec.chats.start` is given it.
 
 ### The standard part of `heiko`
 

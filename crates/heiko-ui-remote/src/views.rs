@@ -754,6 +754,7 @@ impl Workspace {
             p if p == points::COMPOSER_HINT.name => {
                 at!(points::COMPOSER_HINT, at_project())
             }
+            p if p == points::ISSUES.name => at!(points::ISSUES, at_project()),
             p if p == points::SIDEBAR_PROJECT.name => {
                 at!(points::SIDEBAR_PROJECT, at_project())
             }

@@ -168,6 +168,43 @@ pub async fn project_data(
     data
 }
 
+/// The id of the issue a run of `project` that started works on, as the
+/// first plugin that answers says (`HostHalf::run_started`): the one that
+/// keeps the project's issues.
+pub async fn run_started(
+    hosted: &[Hosted],
+    project: &heiko_ui_plugin::ProjectCtx,
+    started: &heiko_ui_plugin::RunStarted,
+    cx: &HostCx,
+) -> Option<String> {
+    for hosted in hosted {
+        let issue = hosted
+            .plugin
+            .run_started(&hosted.state, project, started, cx)
+            .await;
+        if issue.is_some() {
+            return issue;
+        }
+    }
+    None
+}
+
+/// Tells each plugin that a run of `project` landed, in the registry's
+/// order (`HostHalf::run_landed`).
+pub async fn run_landed(
+    hosted: &[Hosted],
+    project: &heiko_ui_plugin::ProjectCtx,
+    landed: &heiko_ui_plugin::RunLanded,
+    cx: &HostCx,
+) {
+    for hosted in hosted {
+        hosted
+            .plugin
+            .run_landed(&hosted.state, project, landed, cx)
+            .await;
+    }
+}
+
 /// The model and effort `repo`'s conversations go to by default, as the
 /// first plugin that sets them says.
 pub async fn conversation_model(

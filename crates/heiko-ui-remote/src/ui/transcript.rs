@@ -199,22 +199,32 @@ fn said(text: impl Into<SharedString>) -> AnyElement {
         .into_any_element()
 }
 
-/// The run's page head, above its chat: its name in a tag and its
-/// title. Step 6 of the redesign draws the issue here: its id, title
-/// and description, then its runs as tabs.
-pub fn head(run: &RunView, t: &Theme, compact: bool) -> AnyElement {
-    super::thread_row(
-        div()
-            .w_full()
-            .pt(sp(if compact { 4. } else { 7. }))
-            .pb(sp(3.5))
-            .child(title_block(
+/// The run's page head, above its chat: its issue's id, title and
+/// description, then the issue's runs as tabs (ADR 0075). A run whose
+/// issue no plugin keeps draws its own name in a tag and its title.
+pub fn head(
+    ws: &Workspace,
+    run: &RunView,
+    t: &Theme,
+    compact: bool,
+    cx: &mut Context<Workspace>,
+) -> AnyElement {
+    let head = super::screens::issue::run_head(ws, run, compact, t, cx)
+        .unwrap_or_else(|| {
+            title_block(
                 (!compact).then(|| super::run_name(run).into()),
                 run.title.clone(),
                 None,
                 compact,
                 t,
-            )),
+            )
+        });
+    super::thread_row(
+        div()
+            .w_full()
+            .pt(sp(if compact { 4. } else { 7. }))
+            .pb(sp(3.5))
+            .child(head),
         compact,
     )
     .into_any_element()
@@ -384,6 +394,9 @@ fn end(
         .chain(super::queue::cards(ws, run, hang, t, cx))
         .chain(card)
         .chain(super::push::card(ws, run, hang, t, cx))
+        // What the run proposes for its issue, last: after what it
+        // says happened.
+        .chain(super::screens::issue::move_cards(ws, run, hang, t, cx))
         .collect();
     let cards = (!cards.is_empty()).then(|| {
         let cards = div()
@@ -660,7 +673,7 @@ fn user(text: &str, t: &Theme) -> Div {
         .flex()
         .items_start()
         .gap(sp(3.))
-        .child(super::avatar("Y", t).mt(size::AVATAR_DROP))
+        .child(super::avatar(super::YOU, t).mt(size::AVATAR_DROP))
         .child(
             message_box(t)
                 .flex_1()

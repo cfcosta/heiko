@@ -107,13 +107,17 @@ async fn approve_or_decline(
     request_id: &str,
     decision: promotion::Decision,
 ) -> Result<(), String> {
-    use heiko_ui_plugin::{HOST_RECORD, HostRecord};
+    use heiko_ui_plugin::{HOST_RECORD, HostRecord, IssueRecord};
 
-    let own_hosts = cx
+    // The run's issue is recorded beside its start: it names no home.
+    let own_hosts: Vec<String> = cx
         .store
         .records(&run.0, HOST_RECORD)
         .await
-        .map_err(|error| error.to_string())?;
+        .map_err(|error| error.to_string())?
+        .into_iter()
+        .filter(|body| IssueRecord::of(body).is_none())
+        .collect();
     if own_hosts.len() != 1 {
         return Err("run has no unique persisted host record".into());
     }

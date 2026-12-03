@@ -568,6 +568,7 @@ impl Workspace {
                         project,
                         repo,
                         images: Vec::new(),
+                        issue: None,
                     });
                 }
             }

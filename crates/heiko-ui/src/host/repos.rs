@@ -4,8 +4,12 @@
 use super::*;
 
 /// Records how a run started: the repository it works on, so history
-/// lists the run under it, and its plan, so history shows it.
-pub(super) struct RunTag(pub(super) HostRecord);
+/// lists the run under it, and its plan, so history shows it; then the
+/// issue it works on, once the host knows it (ADR 0075).
+pub(super) struct RunTag(
+    pub(super) HostRecord,
+    pub(super) Option<super::issues::Named>,
+);
 
 #[async_trait]
 impl Plugin for RunTag {
@@ -21,6 +25,7 @@ impl Plugin for RunTag {
         Ok(Box::new(TagOnce {
             record: self.0.clone(),
             done: false,
+            issue: self.1.clone(),
         }))
     }
 }
@@ -28,11 +33,14 @@ impl Plugin for RunTag {
 pub(super) struct TagOnce {
     pub(super) record: HostRecord,
     pub(super) done: bool,
+    /// Where the run's issue comes from, until it is recorded.
+    pub(super) issue: Option<super::issues::Named>,
 }
 
 #[async_trait]
 impl PluginRun for TagOnce {
     async fn on_event(&mut self, event: &RunEvent, ctx: &PluginCtx) {
+        self.record_issue(event, ctx).await;
         // At its first turn: the run is stored by then.
         let RunEvent::TurnStart { run, .. } = event else {
             return;
@@ -41,6 +49,34 @@ impl PluginRun for TagOnce {
             return;
         }
         self.done = ctx.record(&self.record).await.is_ok();
+    }
+}
+
+impl TagOnce {
+    /// Records the run's issue at the first event after the host knows
+    /// it: the run stores it itself, so what it knows of its own entries
+    /// stays whole. The host asks the plugins once the run's first turn
+    /// started, so no event waits for the answer but the run's end.
+    async fn record_issue(&mut self, event: &RunEvent, ctx: &PluginCtx) {
+        let Some(named) = &mut self.issue else {
+            return;
+        };
+        let ends =
+            matches!(event, RunEvent::RunEnd { run, .. } if run == &ctx.run);
+        let decided = match ends {
+            true => named.wait().await,
+            false => named.now(),
+        };
+        let Some(issue) = decided else {
+            return;
+        };
+        self.issue = None;
+        if let Some(issue) = issue
+            && let Err(error) =
+                ctx.record(&heiko_ui_plugin::IssueRecord { issue }).await
+        {
+            eprintln!("{}'s issue was not recorded: {error}", ctx.run.0);
+        }
     }
 }
 

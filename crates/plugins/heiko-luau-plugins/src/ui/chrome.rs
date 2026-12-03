@@ -8,6 +8,8 @@ use heiko_ui_plugin::{
         HomeAction,
         HomeList,
         HomeRow,
+        IssueBook,
+        IssueView,
         SetupAt,
         SetupRepo,
         SetupView,
@@ -253,6 +255,84 @@ pub(super) fn home_lists<'a>(
                 rows,
             })
         })
+}
+
+/// The issues of the project with the id `project` (ADR 0075), from the
+/// first active plugin whose `project_data` keeps an `issues` table
+/// there: `{ columns, issues, moves, filters, views, save }`, as
+/// [`IssueBook`] names them. An action it names (`save`, a move's
+/// `confirm.action` and `refuse.action`) is one of the plugin's own,
+/// carried out in the project; a view is `{ label, page, params }`, one
+/// of its pages of the project. A table that does not read as a book
+/// gives none.
+pub(super) fn issue_book(
+    overview: &Overview,
+    kept: Option<&crate::ProjectValues>,
+    project: &str,
+) -> Option<IssueBook> {
+    overview
+        .plugins
+        .iter()
+        .filter(|entry| matches!(entry.standing, Standing::Active))
+        .find_map(|entry| {
+            let issues = &kept?.0.get(&entry.name)?["issues"];
+            let mut table = issues.as_object()?.clone();
+            let views = table.remove("views").unwrap_or_default();
+            // An empty Luau table reads as no list.
+            as_lists(&mut table, &["columns", "issues", "moves", "filters"]);
+            for issue in table.get_mut("issues")?.as_array_mut()? {
+                as_lists(
+                    issue.as_object_mut()?,
+                    &["runs", "waits_on", "blocks", "tags"],
+                );
+            }
+            let mut book: IssueBook =
+                serde_json::from_value(Value::Object(table)).ok()?;
+            let own = |action: &mut String| {
+                if !action.is_empty() {
+                    *action = format!("{LUAU_PROJECT}{}/{action}", entry.name);
+                }
+            };
+            if let Some(save) = &mut book.save {
+                own(save);
+            }
+            for proposed in &mut book.moves {
+                own(&mut proposed.confirm.action);
+                own(&mut proposed.refuse.action);
+            }
+            book.views = views
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|view| {
+                    let page = view["page"].as_str()?;
+                    let mut link =
+                        project_page_link(&entry.name, page, project);
+                    let params = view["params"].as_object();
+                    for (name, value) in params.into_iter().flatten() {
+                        if let Some(value) = value.as_str() {
+                            link = link.param(name, value);
+                        }
+                    }
+                    Some(IssueView {
+                        label: view["label"].as_str()?.to_owned(),
+                        link,
+                    })
+                })
+                .collect();
+            Some(book)
+        })
+}
+
+/// Makes each of `table`'s `keys` a list: one left out, or an empty
+/// table, is an empty one.
+fn as_lists(table: &mut serde_json::Map<String, Value>, keys: &[&str]) {
+    for key in keys {
+        let value = table.entry(*key).or_insert(Value::Null);
+        if value.as_object().map_or(value.is_null(), |map| map.is_empty()) {
+            *value = Value::Array(Vec::new());
+        }
+    }
 }
 
 /// The active plugins' entries in `project`'s menu: a link to the page its
