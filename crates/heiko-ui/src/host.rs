@@ -2346,7 +2346,8 @@ impl Host {
         &self,
         run: &RunId,
     ) -> anyhow::Result<Option<Ending>> {
-        stored_ending(&self.store, &run.0).await
+        let listed = self.listed_repo_ids();
+        stored_ending(&self.store, &run.0, Some(&listed)).await
     }
 
     /// Fails, saying why, when `run` landed or was dropped: going on

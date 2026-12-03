@@ -22,7 +22,7 @@ struct Runs {
     endings: HashMap<String, Ending>,
 }
 
-async fn runs(store: &Store) -> anyhow::Result<Runs> {
+async fn runs(store: &Store, listed: &HashSet<String>) -> anyhow::Result<Runs> {
     // How each started, with every repository it works in by now.
     let mut bodies: HashMap<String, Vec<String>> = HashMap::new();
     for (run, body) in store.plugin_entries_everywhere(HOST_RECORD).await? {
@@ -46,7 +46,7 @@ async fn runs(store: &Store) -> anyhow::Result<Runs> {
         records: store.retained_runs().await?,
         tags,
         linked,
-        endings: endings(store).await?,
+        endings: endings(store, Some(listed)).await?,
     })
 }
 
@@ -221,7 +221,7 @@ impl Host {
                 Err(error) => eprintln!("heiko-ui: cannot sweep: {error:#}"),
             }
         }
-        let runs = runs(&self.store).await?;
+        let runs = runs(&self.store, &self.listed_repo_ids()).await?;
         // The runs of this session, and the workspaces they work in,
         // which the store may not name yet.
         let (live, live_workspaces): (HashSet<String>, Vec<String>) = {

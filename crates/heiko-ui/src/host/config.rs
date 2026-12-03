@@ -422,10 +422,16 @@ impl ProjectList {
     fn put_into(&mut self, repo: RepoId, name: &str, into: &AddTo) -> ProjectId {
         let found = match into {
             AddTo::Own => None,
-            AddTo::New(named) => self
-                .projects
-                .iter()
-                .position(|project| !project.hidden && &project.name == named),
+            AddTo::New(named) => {
+                let named = named.trim();
+                (!named.is_empty())
+                    .then(|| {
+                        self.projects.iter().position(|project| {
+                            self.lists(&project.id) && project.name == named
+                        })
+                    })
+                    .flatten()
+            }
             AddTo::Project(id) => {
                 self.projects.iter().position(|project| &project.id == id)
             }
@@ -669,4 +675,41 @@ pub(super) async fn load_settings(
                 .set_default("coder", ModelChoice::new(model, Effort::Auto));
             settings
         })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn put_into_trims_new_name_and_does_not_revive_unlisted_project() {
+        let mut list = ProjectList::default();
+        let a = list.list(Path::new("/tmp/repo-a"), &AddTo::New("Alpha".into()));
+        assert_eq!(a, "repo-a");
+        let first_project = list.projects[0].id.clone();
+
+        // Untrimmed matching name joins the existing listed project.
+        let b = list.list(
+            Path::new("/tmp/repo-b"),
+            &AddTo::New("  Alpha  ".into()),
+        );
+        assert_eq!(b, "repo-b");
+        assert_eq!(list.projects.len(), 1);
+        assert_eq!(list.projects[0].repos.len(), 2);
+
+        // Remove `a` and move the last active repo `b` into another
+        // project: `first_project` keeps only the removed repo, so it is
+        // unlisted (`!lists`). Reusing its name must create a fresh
+        // project instead of reviving the unlisted one.
+        let other = list.list(Path::new("/tmp/repo-other"), &AddTo::Own);
+        let other_project = list.project_of_named(&other).unwrap().id.clone();
+        assert!(list.remove_repo(&a));
+        assert!(list.move_repo(&b, &other_project));
+        assert!(!list.lists(&first_project));
+
+        let c = list.list(Path::new("/tmp/repo-c"), &AddTo::New("Alpha".into()));
+        assert_eq!(c, "repo-c");
+        assert_eq!(list.projects.len(), 3);
+        assert_ne!(list.projects[2].id, first_project);
+    }
 }

@@ -138,6 +138,7 @@ pub(super) async fn stored_view(
 pub(super) async fn stored_ending(
     store: &Store,
     run: &str,
+    listed: Option<&HashSet<String>>,
 ) -> anyhow::Result<Option<Ending>> {
     if !store.plugin_entries(run, DROPPED_RECORD).await?.is_empty() {
         return Ok(Some(Ending::Dropped));
@@ -168,7 +169,7 @@ pub(super) async fn stored_ending(
     let links =
         of_parent(store.plugin_entries(&parent, WORKSPACE_PLUGIN).await?);
     let entered = HashMap::from([(run.to_owned(), entered)]);
-    Ok(landed(&landings, &links, &entered).remove(run))
+    Ok(landed(&landings, &links, &entered, listed).remove(run))
 }
 
 /// The repositories `run` was allowed into after its home, by id.
@@ -211,6 +212,7 @@ pub(super) async fn stored_landings(
 /// as it returns); it was dropped when it keeps a [`DROPPED_RECORD`].
 pub(super) async fn endings(
     store: &Store,
+    listed: Option<&HashSet<String>>,
 ) -> anyhow::Result<HashMap<String, Ending>> {
     let landings = store.plugin_entries_everywhere(LANDING_RECORD).await?;
     let links = store.plugin_entries_everywhere(WORKSPACE_PLUGIN).await?;
@@ -220,7 +222,7 @@ pub(super) async fn endings(
             entered_by.entry(run).or_default().push(repo);
         }
     }
-    let mut endings = landed(&landings, &links, &entered_by);
+    let mut endings = landed(&landings, &links, &entered_by, listed);
     for (run, _) in store.plugin_entries_everywhere(DROPPED_RECORD).await? {
         endings.insert(run, Ending::Dropped);
     }
@@ -230,11 +232,13 @@ pub(super) async fn endings(
 /// The chats that landed, from their parents' `(parent, body)` landing
 /// records and links. A chat that was allowed into other repositories
 /// (`entered`, their ids by chat) landed once it did in each of them
-/// too (ADR 0075): until then it is open, with more to land.
+/// that is still `listed` (ADR 0075): until then it is open, with more
+/// to land.
 fn landed(
     landings: &[(String, String)],
     links: &[(String, String)],
     entered: &HashMap<String, Vec<String>>,
+    listed: Option<&HashSet<String>>,
 ) -> HashMap<String, Ending> {
     let mut landed: HashMap<String, Ending> = HashMap::new();
     for (parent, body) in links {
@@ -277,9 +281,14 @@ fn landed(
     }
     landed.retain(|run, _| {
         entered.get(run).is_none_or(|repos| {
-            repos.iter().all(|repo| {
-                elsewhere.get(run).is_some_and(|done| done.contains(repo))
-            })
+            repos
+                .iter()
+                .filter(|repo| {
+                    listed.is_none_or(|listed| listed.contains(repo.as_str()))
+                })
+                .all(|repo| {
+                    elsewhere.get(run).is_some_and(|done| done.contains(repo))
+                })
         })
     });
     landed
@@ -308,7 +317,15 @@ pub async fn history(
     store: &Store,
     pinned: &[String],
 ) -> anyhow::Result<Vec<RunView>> {
-    let endings = endings(store).await?;
+    history_with(store, pinned, None).await
+}
+
+async fn history_with(
+    store: &Store,
+    pinned: &[String],
+    listed: Option<&HashSet<String>>,
+) -> anyhow::Result<Vec<RunView>> {
+    let endings = endings(store, listed).await?;
     let mut records = store.recent_runs(HISTORY).await?;
     for id in pinned {
         if !records.iter().any(|record| &record.id == id)
@@ -405,7 +422,9 @@ impl Host {
     }
 
     pub async fn history(&self) -> anyhow::Result<Vec<RunView>> {
-        let mut views = history(&self.store, &self.mains()).await?;
+        let listed = self.listed_repo_ids();
+        let mut views =
+            history_with(&self.store, &self.mains(), Some(&listed)).await?;
         self.fill_homes(&mut views);
         let models = self.models();
         for view in &mut views {
@@ -457,5 +476,43 @@ impl Host {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn landed_ignores_entered_repositories_that_are_no_longer_listed() {
+        let record = LandingRecord {
+            from: "run-1".into(),
+            title: "t".into(),
+            landing: heiko_vcs::Landing {
+                changes: Vec::new(),
+                conflicts: Vec::new(),
+                head: "h".into(),
+            },
+            recovered: false,
+            kept: false,
+            repo: None,
+        };
+        let landings = vec![(
+            "main-1".to_owned(),
+            serde_json::to_string(&record).unwrap(),
+        )];
+        let entered = HashMap::from([(
+            "run-1".to_owned(),
+            vec!["removed-repo".to_owned()],
+        )]);
+        // Without a listed set, the unlanded entered repo keeps the run open.
+        assert!(landed(&landings, &[], &entered, None).is_empty());
+        // Once the entered repo is no longer listed, landing the home repo
+        // ends the run instead of leaving it stuck forever.
+        let listed = HashSet::from(["home-repo".to_owned()]);
+        assert!(matches!(
+            landed(&landings, &[], &entered, Some(&listed)).get("run-1"),
+            Some(Ending::Landed { .. })
+        ));
     }
 }

@@ -974,14 +974,27 @@ impl Host {
             .filter(|id| *id != kept && !running.contains(id))
             .collect();
         for other in family {
-            let names: Vec<String> = store
-                .plugin_entries(&other, WORKSPACE_PLUGIN)
-                .await?
+            let entries = store.plugin_entries(&other, WORKSPACE_PLUGIN).await?;
+            let names: Vec<String> = entries
                 .iter()
                 .filter_map(|(_, body)| home_link(body))
                 .map(|link| link.workspace)
                 .collect();
             repository.forget_workspaces(names).await?;
+            let mut elsewhere: std::collections::HashMap<String, Vec<String>> =
+                std::collections::HashMap::new();
+            for (_, body) in &entries {
+                if let Some(link) = Link::parse(body)
+                    && let Some(repo) = link.repo
+                {
+                    elsewhere.entry(repo).or_default().push(link.workspace);
+                }
+            }
+            for (repo, names) in elsewhere {
+                if let Some(slot) = self.slot_by_id(&repo) {
+                    slot.repository().await?.forget_workspaces(names).await?;
+                }
+            }
         }
         Ok(())
     }

@@ -530,6 +530,24 @@ impl Host {
             .cloned()
     }
 
+    pub(super) fn slot_by_id(&self, id: &str) -> Option<RepoSlot> {
+        self.repos
+            .lock()
+            .expect("not poisoned")
+            .iter()
+            .find(|slot| slot.id.0 == id)
+            .cloned()
+    }
+
+    pub(super) fn listed_repo_ids(&self) -> std::collections::HashSet<String> {
+        self.repos
+            .lock()
+            .expect("not poisoned")
+            .iter()
+            .map(|slot| slot.id.0.to_string())
+            .collect()
+    }
+
     /// The repository `run` works in: as this session started it, or as
     /// the store recorded it.
     pub(super) async fn slot_of_run(

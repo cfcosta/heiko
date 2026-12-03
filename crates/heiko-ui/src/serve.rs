@@ -373,8 +373,7 @@ impl HeadlessState {
                 run,
                 landing: Ok(landing),
             } => {
-                self.synced.queued.remove(run);
-                self.synced.resuming.remove(run);
+                let mut ended = true;
                 if let Some(child) =
                     self.synced.runs.iter().find(|r| r.id == *run)
                 {
@@ -420,7 +419,6 @@ impl HeadlessState {
                         }
                         // One that works in several repositories ends
                         // once it landed in each (ADR 0075).
-                        let mut ended = true;
                         if let Some(view) = self
                             .synced
                             .runs
@@ -453,6 +451,10 @@ impl HeadlessState {
                             self.synced.closed.insert(run.clone());
                         }
                     }
+                }
+                if ended {
+                    self.synced.queued.remove(run);
+                    self.synced.resuming.remove(run);
                 }
             }
             HostUpdate::LandedIn { run, repo, landing } => {
