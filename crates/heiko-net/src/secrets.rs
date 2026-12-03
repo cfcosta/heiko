@@ -225,3 +225,64 @@ impl Scrub {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use hegel::{TestCase, generators as gs};
+
+    use super::*;
+
+    #[hegel::test(test_cases = 100)]
+    fn of_agent_confines_paths_to_secrets_dir_and_rejects_traversal(
+        tc: TestCase,
+    ) {
+        let dir = tempfile::tempdir().unwrap();
+        let secrets_root = dir.path().join(AGENTS_DIR);
+        let name = tc.draw(hegel::one_of!(
+            gs::from_regex("[a-zA-Z0-9_-]{1,20}").fullmatch(true),
+            gs::sampled_from(vec![
+                "".to_owned(),
+                ".".to_owned(),
+                "..".to_owned(),
+                "../escape".to_owned(),
+                "a/b".to_owned(),
+                "a\\b".to_owned(),
+                ".hidden".to_owned(),
+                "foo..bar".to_owned(),
+                "bad\0name".to_owned(),
+            ]),
+        ));
+        let store = SecretStore::of_agent(dir.path(), &name);
+        assert_eq!(
+            store.path().parent(),
+            Some(secrets_root.as_path()),
+            "agent store path escaped secrets root for {name:?}: {:?}",
+            store.path()
+        );
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        #[allow(
+            clippy::disallowed_methods,
+            reason = "synchronous hegel property test entry point"
+        )]
+        rt.block_on(async {
+            if valid_agent_name(&name) {
+                store.set("API_KEY", "secret-value-1234").await.unwrap();
+                let loaded = store.read().await.unwrap();
+                assert_eq!(
+                    loaded.get("API_KEY").map(String::as_str),
+                    Some("secret-value-1234")
+                );
+                store.remove("API_KEY").await.unwrap();
+                assert!(!store.read().await.unwrap().contains_key("API_KEY"));
+            } else {
+                assert!(
+                    store.set("API_KEY", "secret-value-1234").await.is_err(),
+                    "invalid agent name {name:?} must be refused"
+                );
+            }
+        });
+    }
+}

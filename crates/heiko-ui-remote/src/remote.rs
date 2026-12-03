@@ -1270,4 +1270,57 @@ mod tests {
         }
         writer.flush();
     }
+
+    #[hegel::test(test_cases = 100)]
+    fn outbox_preserves_monotonic_ids_across_acks_clears_and_reloads(
+        tc: hegel::TestCase,
+    ) {
+        use hegel::generators as gs;
+
+        let dir = tempfile::tempdir().unwrap();
+        let mut outbox = Outbox::load(dir.path());
+        let mut highest_id = 0u64;
+        let mut expected_pending: Vec<u64> = Vec::new();
+        let steps = tc.draw(gs::integers::<usize>().min_value(1).max_value(20));
+
+        for step in 0..steps {
+            match tc.draw(gs::integers::<u8>().max_value(3)) {
+                0 | 1 => {
+                    let body =
+                        heiko_remote::Payload::encode_wire(&(step as u64))
+                            .unwrap();
+                    let up = outbox.push(body);
+                    let heiko_remote::Up::Up { id, .. } = up else {
+                        panic!("expected Up::Up");
+                    };
+                    assert!(
+                        id > highest_id,
+                        "Up id must strictly increase ({id} <= {highest_id})"
+                    );
+                    highest_id = id;
+                    expected_pending.push(id);
+                }
+                2 => {
+                    // Out-of-order or duplicate ack.
+                    let ack_id = tc
+                        .draw(gs::integers::<u64>().max_value(highest_id + 2));
+                    outbox.taken(ack_id);
+                    expected_pending.retain(|id| *id > ack_id);
+                }
+                _ => {
+                    // Persist and reload from disk (simulated crash/restart).
+                    outbox.store(dir.path()).unwrap();
+                    outbox = Outbox::load(dir.path());
+                }
+            }
+            let actual_pending: Vec<u64> = outbox
+                .pending()
+                .map(|u| match u {
+                    heiko_remote::Up::Up { id, .. } => id,
+                    other => panic!("unexpected pending frame {other:?}"),
+                })
+                .collect();
+            assert_eq!(actual_pending, expected_pending);
+        }
+    }
 }

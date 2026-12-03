@@ -77,4 +77,36 @@ mod tests {
         assert_eq!(unpack_system_bar_insets(0, 3.0), (0.0, 0.0));
         assert_eq!(unpack_system_bar_insets(packed, 0.0), (120.0, 72.0));
     }
+
+    #[hegel::test(test_cases = 100)]
+    fn unpack_system_bar_insets_is_always_finite_and_non_negative(
+        tc: hegel::TestCase,
+    ) {
+        use hegel::generators as gs;
+
+        let top_px = tc.draw(gs::integers::<u32>());
+        let bottom_px = tc.draw(gs::integers::<u32>());
+        let packed = (((top_px as u64) << 32) | (bottom_px as u64)) as i64;
+        let scale = match tc.draw(gs::integers::<u8>().max_value(5)) {
+            0 => 0.0,
+            1 => -2.0,
+            2 => f32::NAN,
+            3 => f32::INFINITY,
+            4 => f32::NEG_INFINITY,
+            _ => tc.draw(gs::floats::<f32>().min_value(0.25).max_value(8.0)),
+        };
+        let (top, bottom) = unpack_system_bar_insets(packed, scale);
+        assert!(top.is_finite() && top >= 0.0, "top={top} scale={scale}");
+        assert!(
+            bottom.is_finite() && bottom >= 0.0,
+            "bottom={bottom} scale={scale}"
+        );
+        if scale.is_finite() && scale > 0.0 {
+            assert_eq!(top, top_px as f32 / scale);
+            assert_eq!(bottom, bottom_px as f32 / scale);
+        } else {
+            assert_eq!(top, top_px as f32);
+            assert_eq!(bottom, bottom_px as f32);
+        }
+    }
 }

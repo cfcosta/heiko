@@ -443,4 +443,93 @@ Binary files a/logo.png and b/logo.png differ
         assert_eq!(mode.files[0].path, "run.sh");
         assert!(mode.files[0].hunks.is_empty());
     }
+
+    #[hegel::test(test_cases = 100)]
+    fn parse_files_numbers_lines_monotonically_and_never_panics_on_truncation(
+        tc: hegel::TestCase,
+    ) {
+        use hegel::generators as gs;
+
+        let file_count =
+            tc.draw(gs::integers::<usize>().min_value(1).max_value(4));
+        let mut diff = String::new();
+        let mut expected_added = Vec::new();
+        let mut expected_removed = Vec::new();
+        for f in 0..file_count {
+            let path = if tc.draw(gs::booleans()) {
+                format!("dir b/file_{f}.rs")
+            } else {
+                format!("src/f{f}.rs")
+            };
+            let old_start =
+                tc.draw(gs::integers::<u32>().min_value(1).max_value(50));
+            let new_start =
+                tc.draw(gs::integers::<u32>().min_value(1).max_value(50));
+            let line_count =
+                tc.draw(gs::integers::<usize>().min_value(1).max_value(12));
+            let mut body = String::new();
+            let (mut old_n, mut new_n, mut added, mut removed) =
+                (0u32, 0u32, 0usize, 0usize);
+            for l in 0..line_count {
+                match tc.draw(gs::integers::<u8>().max_value(2)) {
+                    0 => {
+                        body.push_str(&format!(" ctx {l}\n"));
+                        old_n += 1;
+                        new_n += 1;
+                    }
+                    1 => {
+                        body.push_str(&format!("+add {l}\n"));
+                        new_n += 1;
+                        added += 1;
+                    }
+                    _ => {
+                        body.push_str(&format!("-del {l}\n"));
+                        old_n += 1;
+                        removed += 1;
+                    }
+                }
+            }
+            diff.push_str(&format!(
+                "diff --git a/{path} b/{path}\n--- a/{path}\n+++ b/{path}\n@@ -{old_start},{old_n} +{new_start},{new_n} @@\n{body}"
+            ));
+            expected_added.push(added);
+            expected_removed.push(removed);
+        }
+
+        let parsed = parse_files(&diff);
+        assert_eq!(parsed.len(), file_count);
+        for (idx, file) in parsed.iter().enumerate() {
+            assert_eq!(file.added, expected_added[idx]);
+            assert_eq!(file.removed, expected_removed[idx]);
+            for hunk in &file.hunks {
+                let mut prev_old = 0;
+                let mut prev_new = 0;
+                for line in &hunk.lines {
+                    if let Some(o) = line.old {
+                        assert!(
+                            o > prev_old,
+                            "old line numbers must strictly increase"
+                        );
+                        prev_old = o;
+                    }
+                    if let Some(n) = line.new {
+                        assert!(
+                            n > prev_new,
+                            "new line numbers must strictly increase"
+                        );
+                        prev_new = n;
+                    }
+                }
+            }
+        }
+
+        // Arbitrary UTF-8 prefix truncation must never panic.
+        let cut = tc.draw(gs::integers::<usize>().max_value(diff.len()));
+        let mut safe_cut = cut;
+        while safe_cut > 0 && !diff.is_char_boundary(safe_cut) {
+            safe_cut -= 1;
+        }
+        let truncated = parse_files(&diff[..safe_cut]);
+        assert!(truncated.len() <= file_count);
+    }
 }

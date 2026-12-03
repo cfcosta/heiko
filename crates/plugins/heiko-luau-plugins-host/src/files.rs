@@ -998,4 +998,61 @@ mod tests {
         assert_eq!(by_name("out_dir_link")["dir"], json!(false));
         assert_eq!(by_name("out_dir_link")["size"], json!(0));
     }
+
+    #[hegel::test(test_cases = 100)]
+    fn detect_and_dimensions_never_panic_on_arbitrary_or_truncated_headers(
+        tc: hegel::TestCase,
+    ) {
+        use hegel::generators as gs;
+
+        let prefix = tc.draw(gs::sampled_from(vec![
+            Vec::new(),
+            b"\x89PNG\r\n\x1a\n".to_vec(),
+            b"\xff\xd8\xff\xe0".to_vec(),
+            b"GIF89a".to_vec(),
+            b"RIFF\x00\x00\x00\x00WEBP".to_vec(),
+            b"<svg xmlns=\"http://www.w3.org/2000/svg\"/>".to_vec(),
+        ]));
+        let tail = tc.draw(gs::vecs(gs::integers::<u8>()).max_size(64));
+        let mut bytes = prefix;
+        bytes.extend(tail);
+        if let Some(mime) = detect(&bytes) {
+            let dims = dimensions(&bytes, mime);
+            if mime == "image/svg+xml" {
+                assert_eq!(dims, None);
+            }
+        }
+    }
+
+    #[hegel::test(test_cases = 80)]
+    fn writable_refuses_traversal_and_paths_outside_declared_writes(
+        tc: hegel::TestCase,
+    ) {
+        use hegel::generators as gs;
+
+        let dir = tempfile::tempdir().unwrap();
+        let repo = dir.path().join("repo");
+        std::fs::create_dir_all(repo.join("notes")).unwrap();
+        let files = Files::new(&["repository/notes".to_owned()], None, None)
+            .writing(&["repository/notes".to_owned()])
+            .with_repository(Some(repo.clone()));
+
+        let bad_input = tc.draw(gs::sampled_from(vec![
+            format!("{}/../escape.md", repo.join("notes").display()),
+            format!("{}/outside.md", dir.path().display()),
+            repo.join("notes").display().to_string(),
+            "/etc/passwd".to_owned(),
+            "relative/escape.md".to_owned(),
+        ]));
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        rt.block_on(async {
+            assert!(
+                files.writable(&bad_input).await.is_err(),
+                "writable must refuse {bad_input:?}"
+            );
+        });
+    }
 }

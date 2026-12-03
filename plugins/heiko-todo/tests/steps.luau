@@ -289,3 +289,56 @@ t.fixture("note", function()
 	}, "call_todo_3")
 	return { state = run.state, view = run:view() }
 end)
+
+t.machine("todo lifecycle preserves at-most-one in_progress and band open/clear invariants", {
+	init = function()
+		return { run = t.run({ id = "r1" }), seq = 0, running = true }
+	end,
+	rules = {
+		write_steps = function(m, draw)
+			m.seq += 1
+			local count = draw(g.integers({ min = 1, max = 5 }))
+			local in_prog = draw(g.integers({ min = 0, max = count }))
+			local steps = {}
+			for i = 1, count do
+				local status = i == in_prog and "in_progress" or draw(g.sampled_from({ "done", "pending" }))
+				table.insert(steps, { text = "Step " .. m.seq .. "." .. i, status = status })
+			end
+			m.run:tool("todo_write", { steps = steps }, "c" .. m.seq)
+			m.running = true
+		end,
+		run_end = function(m)
+			m.run:run_end({ stop = "Stop", turns = 1, cost = 0 })
+			m.running = false
+		end,
+		start = function(m)
+			m.run:start({ input = "continue" })
+			m.running = true
+		end,
+	},
+	invariant = function(m)
+		local steps = m.run.state.steps or {}
+		local in_prog_count = 0
+		local all_done = #steps > 0
+		for _, s in ipairs(steps) do
+			if s.status == "in_progress" then
+				in_prog_count += 1
+			end
+			if s.status ~= "done" then
+				all_done = false
+			end
+		end
+		t.equal(in_prog_count <= 1, true, "at most one step is in_progress")
+		local band = m.run:view().band
+		if #steps == 0 then
+			t.equal(band, nil, "no band when empty")
+		elseif not m.running and all_done then
+			t.equal(band, nil, "cleared on run_end when all done")
+		elseif not m.running then
+			t.equal(band ~= nil and band.open == false, true, "collapsed on run_end when incomplete")
+		else
+			t.equal(band ~= nil and band.open == true, true, "open while running")
+		end
+	end,
+	steps = 20,
+}, { cases = 40 })

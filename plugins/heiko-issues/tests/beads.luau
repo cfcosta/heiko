@@ -74,3 +74,43 @@ t.case("import errors report accurate non-doubled line numbers", function()
 	t.equal(ok, false)
 	t.equal(tostring(why), "line 2 is not an issue")
 end)
+
+t.property("beads export and import round-trip arbitrary UTF-8 issues deterministically", function(draw)
+	local g = t.gen
+	local count = draw(g.integers({ min = 1, max = 5 }))
+	local issues = {}
+	for i = 1, count do
+		local id = "is-" .. i
+		local status = draw(g.sampled_from({ "open", "in_progress", "blocked", "closed" }))
+		local created = draw(g.integers({ min = 1700000000, max = 1800000000 }))
+		local updated = created + draw(g.integers({ min = 0, max = 10000 }))
+		local issue = {
+			id = id,
+			title = draw(g.sampled_from({ "Fix \"quotes\"", "Line\\slash", "Café résumé", "Simple title " .. i })),
+			description = draw(g.sampled_from({ "", "Line 1\nLine 2", "Has \"quotes\" & \ttabs" })),
+			criteria = {},
+			type = draw(g.sampled_from({ "bug", "feature", "task", "epic", "chore" })),
+			priority = draw(g.integers({ min = 0, max = 4 })),
+			status = status,
+			labels = draw(g.lists(g.sampled_from({ "ui", "sync", "phone", "v0.1" }), { max = 3 })),
+			comments = {},
+			links = {},
+			created = created,
+			updated = updated,
+		}
+		if status == "blocked" then
+			issue.blocked = "waiting on upstream"
+		elseif status == "closed" then
+			issue.closed = updated
+			issue.close_reason = "done"
+		end
+		if i > 1 and draw(g.booleans()) then
+			table.insert(issue.links, { id = "is-" .. (i - 1), kind = draw(g.sampled_from({ "blocks", "related" })) })
+		end
+		issues[id] = issue
+	end
+	local exported = beads.export(issues)
+	local imported = beads.import(exported)
+	t.equal(imported, issues, "import matches original issues")
+	t.equal(beads.export(imported), exported, "re-export is byte-identical")
+end, { cases = 60 })
