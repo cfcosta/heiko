@@ -416,3 +416,22 @@ fn the_shell_draws_at_the_widths_where_the_layout_changes(
         holds(runs, width, cx);
     }
 }
+
+/// A run that stopped with an error or cancellation (not only one cut
+/// off by heiko closing) draws its stopped end card in the transcript.
+#[gpui::test]
+fn a_stopped_run_draws_its_end_card_in_the_transcript(cx: &mut TestAppContext) {
+    install(cx);
+    let mut failed = fork("failed", None);
+    failed.finish_stored(StopReason::Error("boom".into()), 0.0, 0.0);
+    let (workspace, mut cx) = open(vec![main_chat(), failed], catalog(), 1200., cx);
+    workspace.update(&mut cx, |ws, cx| ws.navigate(Route::Run(id("failed")), cx));
+    cx.run_until_parked();
+    let drawn = cx.update(|_, cx| probe::snapshot(cx));
+    for label in ["Continue", "Close run"] {
+        assert!(
+            drawn.iter().any(|el| el.text == label),
+            "stopped card action `{label}` must render in the run transcript"
+        );
+    }
+}

@@ -339,6 +339,7 @@ impl World {
                 run.map(|run| (run, Rank::Held)),
             ));
         }
+        all.retain(|(id, _)| !self.left.contains(id));
         let mut waiting = BTreeSet::new();
         for (at, (id, run)) in all.iter().enumerate() {
             let first = match run {
@@ -352,7 +353,7 @@ impl World {
                     },
                 ),
             };
-            if first && !self.left.contains(id) {
+            if first {
                 waiting.insert(id.clone());
             }
         }
@@ -1242,5 +1243,38 @@ fn a_phone_opens_an_item_to_its_answer(cx: &mut TestAppContext) {
         assert_eq!(ws.route(), &opened);
         ws.back(cx);
         assert_eq!(ws.route(), &Route::inbox());
+    });
+}
+
+/// Leaving a stopped run as it is removes only that stopped item; a
+/// lower-rank waiting item for the same run (such as a proposed move)
+/// still surfaces in Waiting instead of being dropped by deduplication.
+#[gpui::test]
+fn leaving_a_stopped_run_keeps_its_waiting_move(cx: &mut TestAppContext) {
+    let mut world = base();
+    world
+        .runs
+        .push((ALPHA.into(), "stopped".into(), Stands::Cancelled));
+    *KEPT.lock().unwrap() = Kept {
+        moves: vec![(
+            ALPHA.into(),
+            "mv".into(),
+            "is-1".into(),
+            Some("stopped".into()),
+        )],
+        ..Kept::default()
+    };
+    let mut computer = computer(&world, cx);
+    let alpha = ProjectId::from(ALPHA);
+    computer.ws.update(&mut computer.cx, |ws, cx| {
+        assert_eq!(
+            ids(&ws.waiting_in(&alpha)),
+            BTreeSet::from(["stopped:stopped:0".to_owned()])
+        );
+        ws.leave_inbox_item(&alpha, "stopped:stopped:0", cx);
+        assert_eq!(
+            ids(&ws.waiting_in(&alpha)),
+            BTreeSet::from(["move:mv".to_owned()])
+        );
     });
 }

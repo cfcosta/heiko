@@ -483,7 +483,8 @@ impl Workspace {
                     || !self.moves_at(run).is_empty()
                     || several
                     || matches!(run.ending, Some(Ending::Landed { .. }))
-                    || run.status == RunStatus::Interrupted
+                    || ui::stopped::stopped(self, run)
+                    || self.reasoning_for(&run.id).is_some()
                     || self.queued(&run.id).is_some()
                     || !run.landing_queue.is_empty()
                     || run

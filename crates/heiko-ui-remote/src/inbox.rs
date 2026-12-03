@@ -477,10 +477,8 @@ impl Workspace {
             });
         }
         items.extend(self.left_for(project));
+        items.retain(|item| !left.contains(&item.id));
         one_per_run(items)
-            .into_iter()
-            .filter(|item| !left.contains(&item.id))
-            .collect()
     }
 
     /// What plugins' things left for the person
