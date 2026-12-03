@@ -68,7 +68,7 @@ JSON, Luau, Nix, Python, Rust, TOML, TSX and TypeScript; the Luau
 highlight query is in `queries/luau.scm`.
 
 `build.rs` embeds OpenAI's and GitHub's marks when their approved files are
-in `assets/brand/` (`chatgpt-mark.svg`, `github-mark.svg`). heiko does not
+in `assets/brand/` (`chatgpt-mark.svg`, `google-mark.svg`, `github-mark.svg`). heiko does not
 ship them. Without them, `Brand::svg` is `None` and a neutral placeholder
 stands in.
 

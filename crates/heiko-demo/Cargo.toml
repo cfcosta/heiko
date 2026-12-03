@@ -50,6 +50,7 @@ heiko-ui-remote.workspace = true
 # The plugins whose screens it shows, with their demo data.
 heiko-agents.workspace = true
 heiko-chatgpt.workspace = true
+heiko-google.workspace = true
 heiko-codemode.workspace = true
 heiko-direnv.workspace = true
 heiko-decide.workspace = true

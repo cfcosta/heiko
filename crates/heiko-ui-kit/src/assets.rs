@@ -228,15 +228,17 @@ mod brand {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Brand {
     ChatGpt,
+    Google,
     GitHub,
 }
 
 impl Brand {
-    const ALL: [Self; 2] = [Self::ChatGpt, Self::GitHub];
+    const ALL: [Self; 3] = [Self::ChatGpt, Self::Google, Self::GitHub];
 
     pub fn path(self) -> &'static str {
         match self {
             Self::ChatGpt => "brand/chatgpt-mark.svg",
+            Self::Google => "brand/google-mark.svg",
             Self::GitHub => "brand/github-mark.svg",
         }
     }
@@ -245,6 +247,7 @@ impl Brand {
     pub fn svg(self) -> Option<&'static [u8]> {
         match self {
             Self::ChatGpt => brand::CHATGPT_MARK,
+            Self::Google => brand::GOOGLE_MARK,
             Self::GitHub => brand::GITHUB_MARK,
         }
     }

@@ -1015,6 +1015,11 @@ fn provider_tab_label(ws: &Workspace, plugin: &str, title: &str) -> String {
     if !title.is_empty() && !title.eq_ignore_ascii_case("model") {
         return title.to_owned();
     }
+    match plugin {
+        "heiko-chatgpt" => return "ChatGPT".to_owned(),
+        "heiko-google" => return "Google".to_owned(),
+        _ => {}
+    }
     if let Some(provider) =
         ws.catalog().models.access.providers.iter().find(|p| {
             p.id == plugin && !p.label.is_empty() && p.label != "signed out"
@@ -1022,7 +1027,14 @@ fn provider_tab_label(ws: &Workspace, plugin: &str, title: &str) -> String {
     {
         return provider.label.clone();
     }
-    plugin.strip_prefix("heiko-").unwrap_or(plugin).to_owned()
+    let short = plugin.strip_prefix("heiko-").unwrap_or(plugin);
+    let mut chars = short.chars();
+    match chars.next() {
+        Some(first) => {
+            first.to_uppercase().collect::<String>() + chars.as_str()
+        }
+        None => String::new(),
+    }
 }
 
 /// A plugin's step: its headline and what it draws under it, and a way

@@ -4585,6 +4585,7 @@ dependencies = [
  "heiko-codemode-host",
  "heiko-decide",
  "heiko-direnv",
+ "heiko-google",
  "heiko-luau-plugins",
  "heiko-luau-plugins-host",
  "heiko-mcp",
