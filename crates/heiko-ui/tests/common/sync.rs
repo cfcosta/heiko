@@ -154,6 +154,10 @@ pub struct Gate {
     /// Each request waiting, with the first message of its run's
     /// conversation.
     waiting: Arc<Mutex<Vec<Waiting>>>,
+    /// Held while a reply is scripted and taken: the scripted model
+    /// keeps one queue of turns for every session, so two runs answered
+    /// at once, on two threads, could each take the other's.
+    script: Arc<Mutex<()>>,
     /// Sessions open: one per run going on.
     pub sessions: Arc<AtomicUsize>,
 }
@@ -265,6 +269,7 @@ impl LlmSession for GatedSession {
         timestamp: Timestamp,
     ) -> EventStream {
         if self.side {
+            let _script = self.gate.script.lock().unwrap();
             let _ = self.gate.model.clone().turn(|turn| turn.text("Notes."));
             return self.inner.lock().unwrap().respond(transcript, timestamp);
         }
@@ -277,14 +282,16 @@ impl LlmSession for GatedSession {
             })
             .unwrap_or_default();
         self.gate.waiting.lock().unwrap().push((first, answer));
-        let (model, inner, transcript) = (
+        let (model, inner, transcript, script) = (
             self.gate.model.clone(),
             self.inner.clone(),
             transcript.to_vec(),
+            self.gate.script.clone(),
         );
         // The turn is scripted once the test answers, as it answers.
         let reply = async move {
             let reply = answered.await.unwrap_or(Reply::Text);
+            let _script = script.lock().unwrap();
             let _ = model.turn(|turn| match reply {
                 Reply::Text => turn.text("Done."),
                 Reply::Write { path, content } => turn.tool_call(

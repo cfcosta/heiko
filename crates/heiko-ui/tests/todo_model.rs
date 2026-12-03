@@ -301,6 +301,63 @@ impl Todo {
         self.issues.push(id.clone());
     }
 
+    /// The person starts a chat in `repo`, of the issues' project.
+    fn start_in(&mut self, repo: &str) {
+        self.next += 1;
+        let mark = format!("«chat {}»", self.next);
+        let device = &mut self.net.computer;
+        let model = device
+            .workspace
+            .read_with(&device.cx, |ws, _| ws.next_model().clone());
+        let prompt = format!("{mark} work");
+        let project = self.project.clone();
+        let device = &mut self.net.computer;
+        device.workspace.update(&mut device.cx, |_, cx| {
+            cx.emit(WorkspaceEvent::NewRun {
+                prompt,
+                model,
+                project,
+                repo: repo.into(),
+                images: Vec::new(),
+                issue: None,
+            })
+        });
+        self.net.host_settles();
+        let run = self.run_of(&mark).expect("the chat started");
+        self.started(&run, &mark);
+        self.chats.push(Chat { mark, run });
+        self.check();
+    }
+
+    /// The first `n` chats propose for the issue `id` at once, each to
+    /// another column.
+    fn propose_together(&mut self, id: &str, n: usize) {
+        let contenders: Vec<Chat> = self.chats[..n].to_vec();
+        let targets = ["to_land", "done", "blocked"];
+        for (at, chat) in contenders.iter().enumerate() {
+            self.answer(
+                chat,
+                Reply::Tool {
+                    name: "issue_propose".into(),
+                    args: json!({ "id": id, "to": targets[at], "reason": "the reason" }),
+                },
+            );
+        }
+        self.net.host_settles();
+        for chat in &contenders {
+            let (_, failed) =
+                self.last_call(&chat.run, "issue_propose").unwrap();
+            assert_eq!(failed, None, "{} could not propose", chat.mark);
+        }
+        let mv = &self.moves()[id];
+        let by = contenders
+            .iter()
+            .position(|chat| mv["run"] == json!(chat.run.0.as_ref()))
+            .unwrap_or_else(|| panic!("{mv} is none of theirs"));
+        assert_eq!(mv["to"], json!(targets[by]), "a move is one run's, whole");
+        self.check();
+    }
+
     fn check(&mut self) {
         assert_other_keeps_none(&self.net);
         let kept = self.kept();
@@ -349,30 +406,7 @@ impl Todo {
             return;
         }
         let repo = tc.draw(gs::sampled_from(vec![REPO, SIBLING]));
-        self.next += 1;
-        let mark = format!("«chat {}»", self.next);
-        let device = &mut self.net.computer;
-        let model = device
-            .workspace
-            .read_with(&device.cx, |ws, _| ws.next_model().clone());
-        let prompt = format!("{mark} work");
-        let project = self.project.clone();
-        let device = &mut self.net.computer;
-        device.workspace.update(&mut device.cx, |_, cx| {
-            cx.emit(WorkspaceEvent::NewRun {
-                prompt,
-                model,
-                project,
-                repo: repo.into(),
-                images: Vec::new(),
-                issue: None,
-            })
-        });
-        self.net.host_settles();
-        let run = self.run_of(&mark).expect("the chat started");
-        self.started(&run, &mark);
-        self.chats.push(Chat { mark, run });
-        self.check();
+        self.start_in(repo);
     }
 
     /// A chat proposes a move of an issue: it is answered, a move
@@ -414,30 +448,7 @@ impl Todo {
                 .min_value(2)
                 .max_value(self.chats.len().min(3)),
         );
-        let contenders: Vec<Chat> = self.chats[..n].to_vec();
-        let targets = ["to_land", "done", "blocked"];
-        for (at, chat) in contenders.iter().enumerate() {
-            self.answer(
-                chat,
-                Reply::Tool {
-                    name: "issue_propose".into(),
-                    args: json!({ "id": id, "to": targets[at], "reason": "the reason" }),
-                },
-            );
-        }
-        self.net.host_settles();
-        for chat in &contenders {
-            let (_, failed) =
-                self.last_call(&chat.run, "issue_propose").unwrap();
-            assert_eq!(failed, None, "{} could not propose", chat.mark);
-        }
-        let mv = &self.moves()[&id];
-        let by = contenders
-            .iter()
-            .position(|chat| mv["run"] == json!(chat.run.0.as_ref()))
-            .unwrap_or_else(|| panic!("{mv} is none of theirs"));
-        assert_eq!(mv["to"], json!(targets[by]), "a move is one run's, whole");
-        self.check();
+        self.propose_together(&id, n);
     }
 
     /// A chat sets its steps.
@@ -581,6 +592,19 @@ impl Todo {
 #[hegel::test(test_cases = 6, suppress_health_check = [HealthCheck::TooSlow])]
 fn runs_stay_with_their_issues(tc: TestCase) {
     hegel::stateful::machine(Todo::new()).steps(14).run(tc);
+}
+
+/// Two chats answered at once took each other's scripted turn, so a
+/// move was one run's with the other's column: the gate scripts and
+/// takes a turn under one lock. Twice, since it raced.
+#[test]
+fn two_runs_proposing_at_once_each_propose_their_own() {
+    for _ in 0..2 {
+        let mut todo = Todo::new();
+        todo.start_in(REPO);
+        todo.start_in(SIBLING);
+        todo.propose_together("is-0001", 2);
+    }
 }
 
 #[hegel::test(
