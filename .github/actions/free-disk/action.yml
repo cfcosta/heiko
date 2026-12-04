@@ -1,7 +1,10 @@
 # A hosted runner starts with about 14 GB free on /, where the nix
 # store and the target directory both go; a build of the workspace
 # with GPUI and its tests needs more. This drops the toolchains heiko
-# never uses, before nix is installed.
+# never uses, before nix is installed. That includes the runner's own
+# rustup: Rust comes from the dev shell, and rust-cache hashes every
+# rustup toolchain it finds into its key, so the runner's, updated
+# almost daily, made the cache miss.
 name: Free disk space
 description: Remove the runner's preinstalled toolchains that heiko does not use.
 
@@ -21,6 +24,8 @@ runs:
           /usr/share/swift \
           /usr/local/share/powershell \
           /usr/local/share/chromium \
-          /usr/local/lib/node_modules
+          /usr/local/lib/node_modules \
+          "$HOME/.rustup" \
+          "$HOME/.cargo/bin"
         sudo docker image prune --all --force > /dev/null
         df -h /

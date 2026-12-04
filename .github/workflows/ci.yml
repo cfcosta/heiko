@@ -9,10 +9,12 @@ on:
   pull_request:
   workflow_dispatch:
 
-# A newer push to the same branch or pull request supersedes a run.
+# A newer push to a pull request supersedes its run. On main a run
+# finishes and the next waits: one cancelled while saving the build
+# cache leaves the next run to build everything again.
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   CARGO_TERM_COLOR: always
@@ -31,8 +33,8 @@ jobs:
       - uses: ./.github/actions/free-disk
       - uses: DeterminateSystems/determinate-nix-action@main
       - uses: DeterminateSystems/flakehub-cache-action@main
-      # The key's Rust version is the dev shell's, not the runner's own
-      # rustup, which changes almost daily and made most runs miss. The
+      # The key's Rust version is the dev shell's: free-disk removes the
+      # runner's own rustup, which changes almost daily. The
       # key follows the lockfiles and the toolchain, not flake.lock: a
       # flake update that keeps the compiler keeps the compiled
       # dependencies, and a newer key still restores an older cache.
