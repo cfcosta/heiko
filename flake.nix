@@ -188,6 +188,13 @@
 
                 # Planned crates get only the native inputs they declare.
                 crateOverrides.yeslogic-fontconfig-sys = _: { buildInputs = [ pkgs.fontconfig ]; };
+                # Its build script finds the flake's libghostty-vt through
+                # pkg-config; without both it falls back to cloning Ghostty,
+                # which the sandbox cannot.
+                crateOverrides.libghostty-vt-sys = _: {
+                  nativeBuildInputs = [ pkgs.pkg-config ];
+                  buildInputs = [ libghostty-vt ];
+                };
 
                 nativeBuildInputs = [
                   pkgs.pkg-config
