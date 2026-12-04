@@ -1,6 +1,6 @@
 -- heiko-orchestrate: tells a run to lead its work through
 -- sub-agents (ADR 0031) and fills `heiko.sub-agent-policy` with concurrency
--- limits, `spawn` wording, and main-chat drain report templates.
+-- limits, `spawn` wording, and the templates of what comes back.
 --
 -- The orchestration prompt goes in the first message (`context`), not in
 -- `instructions`, so main, side chats, and sub-agents share byte-identical
@@ -19,10 +19,6 @@ local ORCHESTRATE = "You lead this run's work as an orchestrator. "
 	.. "they work; as each lands, heiko starts a turn of yours with what it "
 	.. "did so you can check it against what was asked, resolve any "
 	.. "conflicts, commit, and decide what comes next."
-
-local FORKED = "Note: this run was forked from the one that leads the "
-	.. "work, and no longer leads it. Do the work directly here; do not call "
-	.. "`spawn`."
 
 local POLICY = {
 	max_running = 8,
@@ -78,21 +74,15 @@ return heiko.plugin({
 	fills = { "heiko.sub-agent-policy" },
 	sub_agent_policy = POLICY,
 
+	-- Every run but a sub-agent leads its work, forks too (ADR 0076). A
+	-- fork carries its parent's note in the conversation it forks, so it
+	-- is told once; sub-agents do not nest.
 	start = function(_, model, env)
-		if env.run.kind == "main" then
-			model.from_main = true
-			if model.orchestrated then
-				return nil
-			end
-			model.orchestrated = true
-			return heiko.start({ context = { ORCHESTRATE } })
+		if env.run.kind == "sub_agent" or model.orchestrated then
+			return nil
 		end
-		if model.from_main then
-			model.from_main = nil
-			model.orchestrated = nil
-			return heiko.start({ context = { FORKED } })
-		end
-		return nil
+		model.orchestrated = true
+		return heiko.start({ context = { ORCHESTRATE } })
 	end,
 
 	rewritten = function(info, model)

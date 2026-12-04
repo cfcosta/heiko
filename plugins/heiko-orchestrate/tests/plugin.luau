@@ -1,7 +1,7 @@
 local heiko = require("heiko")
 local t = heiko.test
 
-t.case("only a run that leads its work receives orchestration context", function()
+t.case("every run but a sub-agent leads its work and is told so once", function()
 	local main = t.run({ kind = "main" })
 	local out = main:start({ input = "build the feature" })
 	t.equal(type(out), "table")
@@ -9,7 +9,7 @@ t.case("only a run that leads its work receives orchestration context", function
 	t.equal(string.find(out.context[1], "work as an orchestrator", 1, true) ~= nil, true)
 	t.equal(string.find(out.context[1], "Handle simple requests directly", 1, true) ~= nil, true)
 	t.equal(heiko.values.opt(out.instructions), nil, "must stay out of instructions to preserve shared prompt cache")
-	-- Resuming main does not re-inject the orchestration prompt until a
+	-- Resuming does not re-inject the orchestration prompt until a
 	-- conversation-dropping compaction clears it.
 	t.equal(main:start({ input = "follow up" }), nil, "resume does not duplicate orchestration context")
 	main:rewritten({ plugin = "compaction", before = 10, after = 2, drops_conversation = false })
@@ -19,41 +19,37 @@ t.case("only a run that leads its work receives orchestration context", function
 	t.equal(type(after), "table")
 	t.equal(#after.context, 1)
 
-	for _, kind in ipairs({ "chat", "sub_agent" }) do
-		local other = t.run({ kind = kind })
-		t.equal(other:start({ input = "hello" }), nil, kind .. " gets no orchestration context")
-	end
+	-- A chat leads its work too (ADR 0076); a sub-agent does not nest.
+	local chat = t.run({ kind = "chat" })
+	local led = chat:start({ input = "hello" })
+	t.equal(type(led), "table")
+	t.equal(string.find(led.context[1], "work as an orchestrator", 1, true) ~= nil, true)
+	t.equal(t.run({ kind = "sub_agent" }):start({ input = "hello" }), nil, "a sub-agent gets no orchestration context")
 
-	-- A chat forked from main inherits main's model (and transcript prefix)
-	-- and gets a one-time reminder not to call `spawn`.
+	-- A fork carries its parent's note in the conversation it forks: it is
+	-- told nothing more, and nothing tells it not to spawn.
 	local forked = t.run({ kind = "chat", state = main.state })
-	local note = forked:start({ input = "work on this issue" })
-	t.equal(type(note), "table")
-	t.equal(#note.context, 1)
-	t.equal(string.find(note.context[1], "no longer leads it", 1, true) ~= nil, true)
-	t.equal(string.find(note.context[1], "do not call `spawn`", 1, true) ~= nil, true)
-	t.equal(forked:start({ input = "next turn" }), nil, "reminder is sent once")
+	t.equal(forked:start({ input = "work on this issue" }), nil, "a fork is told once, through its parent")
 end)
 
-t.property("forked runs get a one-time non-main reminder and standalone runs get none", function(draw)
+t.property("a run is told to lead once unless it is a sub-agent, forked or not", function(draw)
 	local g = t.gen
-	local kind = draw(g.sampled_from({ "chat", "sub_agent" }))
-	local from_main = draw(g.booleans())
+	local kind = draw(g.sampled_from({ "main", "chat", "sub_agent" }))
+	local forked = draw(g.booleans())
 	local turns = draw(g.integers({ min = 1, max = 4 }))
 	local state = nil
-	if from_main then
-		local main = t.run({ kind = "main" })
-		local out = main:start({ input = "lead" })
-		t.equal(#out.context, 1)
-		state = main.state
+	if forked then
+		local parent = t.run({ kind = "chat" })
+		t.equal(#parent:start({ input = "lead" }).context, 1)
+		state = parent.state
 	end
-	local child = t.run({ kind = kind, state = state })
+	local run = t.run({ kind = kind, state = state })
 	for turn = 1, turns do
-		local out = child:start({ input = "turn " .. turn })
-		if from_main and turn == 1 then
+		local out = run:start({ input = "turn " .. turn })
+		if kind ~= "sub_agent" and not forked and turn == 1 then
 			t.equal(type(out), "table")
 			t.equal(#out.context, 1)
-			t.equal(string.find(out.context[1], "do not call `spawn`", 1, true) ~= nil, true)
+			t.equal(string.find(out.context[1], "do not call `spawn`", 1, true), nil)
 		else
 			t.equal(out, nil)
 		end
