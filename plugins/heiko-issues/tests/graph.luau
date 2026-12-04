@@ -7,7 +7,7 @@ local g = t.gen
 local graph = require("graph")
 local beads = require("beads")
 
-local COLUMNS = { "ready", "in_progress", "to_land", "blocked", "done" }
+local COLUMNS = { "ready", "in_progress", "in_review", "blocked", "done" }
 local KINDS = { "blocks", "parent", "found_while", "related" }
 local TYPES = { "bug", "feature", "task", "epic", "chore" }
 

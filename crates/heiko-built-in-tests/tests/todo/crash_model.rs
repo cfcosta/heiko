@@ -245,7 +245,7 @@ fn every_write_is_a_place_to_close() {
                 text: "half way".into(),
             },
         ),
-        // Its end proposes To land; the person confirms.
+        // Its end proposes In review; the person confirms.
         at(70, "r2", Op::RunEnd),
         confirm(75, 2),
         at(

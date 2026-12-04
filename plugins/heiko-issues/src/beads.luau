@@ -9,11 +9,12 @@
 -- are its `acceptance_criteria`, a Markdown checklist; what an issue
 -- kept in Blocked waits on is its `notes`.
 --
--- beads has no board: a column is its `status` (Ready is `open`, To land
+-- beads has no board: a column is its `status` (Ready is `open`, In review
 -- is `in_progress`, Done is `closed`), and what beads has no word for
--- (the column itself, the maker, the runs) is the line's `heiko` key,
--- which beads leaves alone. A file beads wrote has none: a `deferred`
--- issue is Ready, the person made each, and an assignee holds nothing.
+-- (the column itself, the maker, the runs, PRs, GitHub issues) is the line's
+-- `heiko` key, which beads leaves alone. A file beads wrote has none: a
+-- `deferred` issue is Ready, the person made each, and an assignee holds
+-- nothing.
 
 local heiko = require("heiko")
 local time = require("time")
@@ -50,7 +51,7 @@ local function list(items, each)
 	return "[" .. table.concat(parts, ",") .. "]"
 end
 
-local TO_STATUS = { ready = "open", in_progress = "in_progress", to_land = "in_progress", blocked = "blocked", done = "closed" }
+local TO_STATUS = { ready = "open", in_progress = "in_progress", in_review = "in_progress", blocked = "blocked", done = "closed" }
 local FROM_STATUS = { open = "ready", in_progress = "in_progress", blocked = "blocked", deferred = "ready", closed = "done" }
 
 local function criteria(issue)
@@ -110,6 +111,34 @@ local function line(issue)
 				{ "maker", str(issue.maker or "person") },
 				{ "made_in", issue.made_in and str(issue.made_in) },
 				{ "runs", list(issue.runs, str) },
+				{
+					"prs",
+					#(issue.prs or {}) > 0
+						and list(issue.prs, function(pr)
+							return object({
+								{ "repo", str(pr.repo) },
+								{ "number", tostring(pr.number) },
+								{ "url", pr.url and str(pr.url) },
+								{ "state", pr.state and str(pr.state) },
+								{ "checks", pr.checks and str(pr.checks) },
+								{ "review", pr.review and str(pr.review) },
+							})
+						end)
+						or nil,
+				},
+				{
+					"github_issues",
+					#(issue.github_issues or {}) > 0
+						and list(issue.github_issues, function(gh)
+							return object({
+								{ "repo", str(gh.repo) },
+								{ "number", tostring(gh.number) },
+								{ "title", gh.title and str(gh.title) },
+								{ "url", gh.url and str(gh.url) },
+							})
+						end)
+						or nil,
+				},
 			}),
 		},
 	})
@@ -210,6 +239,34 @@ function beads.import(text)
 				end
 				for _, run in ipairs(type(ours.runs) == "table" and ours.runs or {}) do
 					table.insert(issue.runs, tostring(run))
+				end
+				if type(ours.prs) == "table" and #ours.prs > 0 then
+					issue.prs = array({})
+					for _, pr in ipairs(ours.prs) do
+						if type(pr) == "table" and type(pr.repo) == "string" and tonumber(pr.number) then
+							table.insert(issue.prs, {
+								repo = pr.repo,
+								number = math.floor(tonumber(pr.number)),
+								url = type(pr.url) == "string" and pr.url or nil,
+								state = type(pr.state) == "string" and pr.state or nil,
+								checks = type(pr.checks) == "string" and pr.checks or nil,
+								review = type(pr.review) == "string" and pr.review or nil,
+							})
+						end
+					end
+				end
+				if type(ours.github_issues) == "table" and #ours.github_issues > 0 then
+					issue.github_issues = array({})
+					for _, gh in ipairs(ours.github_issues) do
+						if type(gh) == "table" and type(gh.repo) == "string" and tonumber(gh.number) then
+							table.insert(issue.github_issues, {
+								repo = gh.repo,
+								number = math.floor(tonumber(gh.number)),
+								title = type(gh.title) == "string" and gh.title or nil,
+								url = type(gh.url) == "string" and gh.url or nil,
+							})
+						end
+					end
 				end
 				if column == "blocked" and type(raw.notes) == "string" and raw.notes ~= "" then
 					issue.blocked = raw.notes

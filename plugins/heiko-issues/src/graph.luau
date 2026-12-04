@@ -22,7 +22,7 @@ graph.KINDS = { blocks = true, parent = true, found_while = true, related = true
 graph.COLUMNS = {
 	{ id = "ready", title = "Ready" },
 	{ id = "in_progress", title = "In progress" },
-	{ id = "to_land", title = "To land" },
+	{ id = "in_review", title = "In review" },
 	{ id = "blocked", title = "Blocked" },
 	{ id = "done", title = "Done" },
 }

@@ -9,8 +9,8 @@
       "title": "In progress"
     },
     {
-      "id": "to_land",
-      "title": "To land"
+      "id": "in_review",
+      "title": "In review"
     },
     {
       "id": "blocked",
@@ -94,7 +94,7 @@
     },
     {
       "blocks": [],
-      "column": "to_land",
+      "column": "in_review",
       "created": 1793870400,
       "description": "",
       "id": "is-c91f",
@@ -170,6 +170,7 @@
       "waits_on": []
     }
   ],
+  "link_github": "link_github",
   "moves": [
     {
       "confirm": {
@@ -187,7 +188,7 @@
         "args": {
           "move": "mv-4"
         },
-        "label": "Leave in To land"
+        "label": "Leave in In review"
       },
       "run": "jitter",
       "title": "Landed in heiko-agent and heiko-plugins",

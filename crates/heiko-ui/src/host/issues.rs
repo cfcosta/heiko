@@ -225,7 +225,12 @@ impl Host {
                 continue;
             };
             let project = self.project_ctx_of(&home);
-            let landed = RunLanded { run, repos };
+            let landed = RunLanded {
+                run,
+                repos,
+                prs: Vec::new(),
+                stage: None,
+            };
             crate::hosted::run_landed(
                 &self.hosted,
                 &project,

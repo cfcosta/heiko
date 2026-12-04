@@ -51,8 +51,8 @@
             "title": "In progress"
           },
           {
-            "id": "to_land",
-            "title": "To land"
+            "id": "in_review",
+            "title": "In review"
           },
           {
             "id": "blocked",
@@ -182,12 +182,38 @@
           },
           {
             "blocks": [],
-            "column": "to_land",
+            "column": "in_review",
             "created": 1793850600,
             "description": "",
+            "github_issues": [
+              {
+                "number": 18,
+                "repo": "heiko/heiko-agent",
+                "title": "Connection storms at top of minute",
+                "url": "https://github.com/heiko/heiko-agent/issues/18"
+              }
+            ],
             "id": "is-7a20",
             "maker": "person",
             "priority": "P2",
+            "prs": [
+              {
+                "checks": "passed",
+                "number": 142,
+                "repo": "heiko/heiko-agent",
+                "review": "approved",
+                "state": "open",
+                "url": "https://github.com/heiko/heiko-agent/pull/142"
+              },
+              {
+                "checks": "passed",
+                "number": 38,
+                "repo": "heiko/heiko-plugins",
+                "review": "approved",
+                "state": "open",
+                "url": "https://github.com/heiko/heiko-plugins/pull/38"
+              }
+            ],
             "runs": [
               "rotation-jitter"
             ],
@@ -199,12 +225,22 @@
           },
           {
             "blocks": [],
-            "column": "to_land",
+            "column": "in_review",
             "created": 1793851200,
             "description": "",
             "id": "is-b3e9",
             "maker": "person",
             "priority": "P2",
+            "prs": [
+              {
+                "checks": "running",
+                "number": 143,
+                "repo": "heiko/heiko-agent",
+                "review": "pending",
+                "state": "open",
+                "url": "https://github.com/heiko/heiko-agent/pull/143"
+              }
+            ],
             "runs": [
               "mutants-triage"
             ],
@@ -236,24 +272,25 @@
             ]
           }
         ],
+        "link_github": "link_github",
         "moves": [
           {
             "confirm": {
               "action": "confirm",
               "args": {
-                "move": "mv-3"
+                "move": "mv-1"
               },
               "label": "Move to Done"
             },
-            "id": "mv-3",
+            "id": "mv-1",
             "issue": "is-7a20",
             "line": "Landed. Move is-7a20 to Done?",
             "refuse": {
               "action": "refuse",
               "args": {
-                "move": "mv-3"
+                "move": "mv-1"
               },
-              "label": "Leave in To land"
+              "label": "Leave in In review"
             },
             "run": "rotation-jitter",
             "title": "Landed in heiko-agent and heiko-plugins",
@@ -282,7 +319,7 @@
         "detail": "3"
       },
       "ready": 3,
-      "rev": 10
+      "rev": 9
     }
   }
 }

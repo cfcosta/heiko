@@ -134,11 +134,11 @@ fn book_of(project: &str) -> IssueBook {
         .collect();
     for proposed in &moves {
         if !issues.iter().any(|issue| issue.id == proposed.issue) {
-            issues.push(head(&proposed.issue, "to_land"));
+            issues.push(head(&proposed.issue, "in_review"));
         }
     }
     IssueBook {
-        columns: vec![column("ready"), column("to_land"), column("done")],
+        columns: vec![column("ready"), column("in_review"), column("done")],
         issues,
         moves,
         ..IssueBook::default()

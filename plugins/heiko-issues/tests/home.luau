@@ -45,12 +45,10 @@ local function demo_run()
 		run:at("2026-11-05T" .. at .. ":00Z")
 		t.equal(run:started({ run = name, issue = id, parent = parent, text = "Work on " .. id .. "." }), id)
 	end
-	-- `name` proposes To land for its issue, and the person confirms.
-	local function to_land(at, name)
+	-- `name` ships pull requests (moving its issue to In review).
+	local function ship_prs(at, name, prs)
 		local of = t.run({ id = name, project = "heiko-agent", store = run.store, now = "2026-11-05T" .. at .. ":00Z" })
-		of:tool("issue_propose", { to = "to_land" })
-		local moves = of:project_data().issues.moves
-		of:action(moves[1].confirm.action, moves[1].confirm.args)
+		of:landed({ run = name, repos = { "heiko-agent", "heiko-plugins" }, stage = "shipped", prs = prs })
 	end
 
 	issue("03:50", "is-7a20", { title = "Spread out connection rotations with jitter" })
@@ -82,8 +80,40 @@ local function demo_run()
 		found_while = "is-3f2a",
 		blocked_by = { "is-ced7" },
 	}, { maker = "agent", made_in = "retry-after" })
-	to_land("05:10", "rotation-jitter")
-	to_land("05:20", "mutants-triage")
+	ship_prs("05:10", "rotation-jitter", {
+		{
+			repo = "heiko/heiko-agent",
+			number = 142,
+			url = "https://github.com/heiko/heiko-agent/pull/142",
+			state = "open",
+			checks = "passed",
+			review = "approved",
+		},
+		{
+			repo = "heiko/heiko-plugins",
+			number = 38,
+			url = "https://github.com/heiko/heiko-plugins/pull/38",
+			state = "open",
+			checks = "passed",
+			review = "approved",
+		},
+	})
+	run:action("link_github", {
+		issue = "is-7a20",
+		repo = "heiko/heiko-agent",
+		number = 18,
+		title = "Connection storms at top of minute",
+	})
+	ship_prs("05:20", "mutants-triage", {
+		{
+			repo = "heiko/heiko-agent",
+			number = 143,
+			url = "https://github.com/heiko/heiko-agent/pull/143",
+			state = "open",
+			checks = "running",
+			review = "pending",
+		},
+	})
 	run:at("2026-11-05T05:30:00Z")
 	run:landed({ run = "rotation-jitter", repos = { "heiko-agent", "heiko-plugins" } })
 	return run
@@ -108,8 +138,8 @@ t.case("the demo's book is the boards', id for id", function()
 		"in_progress is-3f2a P1 person backoff",
 		"in_progress is-5d07 P1 person lane-audit",
 		"in_progress is-8c41 P2 person plugin-docs",
-		"to_land is-7a20 P2 person rotation-jitter",
-		"to_land is-b3e9 P2 person mutants-triage",
+		"in_review is-7a20 P2 person rotation-jitter",
+		"in_review is-b3e9 P2 person mutants-triage",
 		"blocked is-4e99 P1 agent ",
 	})
 	local by = {}
@@ -135,7 +165,9 @@ t.case("the demo's book is the boards', id for id", function()
 		"Landed in heiko-agent and heiko-plugins",
 		"Landed. Move is-7a20 to Done?",
 	})
-	t.equal({ move.confirm.label, move.refuse.label }, { "Move to Done", "Leave in To land" })
+	t.equal({ move.confirm.label, move.refuse.label }, { "Move to Done", "Leave in In review" })
+	t.equal(#by["is-7a20"].prs, 2)
+	t.equal(by["is-7a20"].github_issues[1].number, 18)
 	-- Beside Issues: the three that are ready, as the book has them.
 	t.equal(data.nav, { detail = "3" })
 	local titles = {}

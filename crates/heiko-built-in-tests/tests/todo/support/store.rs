@@ -201,7 +201,7 @@ fn title_of(column: &str) -> &'static str {
     match column {
         "ready" => "Ready",
         "in_progress" => "In progress",
-        "to_land" => "To land",
+        "in_review" => "In review",
         "blocked" => "Blocked",
         "done" => "Done",
         other => panic!("no column {other}"),
@@ -743,10 +743,10 @@ impl Store {
                 self.get(&id)?;
                 let line = format!("Move {id} to {}?", title_of(to));
                 let (title, kept, on, blocked) = match to.as_str() {
-                    "to_land" if reason.is_empty() => {
-                        ("Ready to land".to_owned(), None, None, None)
+                    "in_review" if reason.is_empty() => {
+                        ("Ready for review".to_owned(), None, None, None)
                     }
-                    "to_land" => (reason.clone(), None, None, None),
+                    "in_review" => (reason.clone(), None, None, None),
                     _ if reason.is_empty() => return Err(()),
                     "done" => (reason.clone(), Some(reason.clone()), None, None),
                     _ => match self.issues.get(reason) {
@@ -879,7 +879,7 @@ impl Store {
             }
             Op::RunEnd => {
                 // It ended by itself: its issue, In progress, is proposed
-                // for To land. Nothing moves, and the run stays its issue's.
+                // for In review. Nothing moves, and the run stays its issue's.
                 let Some(id) = self.of_run(&step.run) else {
                     return Ok(());
                 };
@@ -890,10 +890,10 @@ impl Store {
                     now,
                     Ask {
                         issue: &id,
-                        to: "to_land",
+                        to: "in_review",
                         run: &step.run,
-                        title: "Ready to land".into(),
-                        line: format!("Move {id} to To land?"),
+                        title: "Ready for review".into(),
+                        line: format!("Move {id} to In review?"),
                         reason: None,
                         on: None,
                         blocked: None,
@@ -1034,7 +1034,7 @@ pub fn draw_step(tc: &TestCase, model: &Store, now: &mut i64) -> Step {
         }
         10..=12 => {
             let to = tc
-                .draw(gs::sampled_from(vec!["to_land", "done", "blocked"]))
+                .draw(gs::sampled_from(vec!["in_review", "done", "blocked"]))
                 .to_owned();
             // What a blocked one waits on: an issue, or something else;
             // now and then no reason at all.

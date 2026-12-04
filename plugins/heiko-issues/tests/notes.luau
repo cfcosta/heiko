@@ -51,7 +51,7 @@ t.case("each issue filed has its own id and undo", function()
 	local run = t.run({ id = "r1" })
 	local a = run:tool("issue_create", { title = "a" }, "c1").issue.id
 	local b = run:tool("issue_create", { title = "b" }, "c2").issue.id
-	run:tool("issue_propose", { id = a, to = "to_land" }, "c3")
+	run:tool("issue_propose", { id = a, to = "in_review" }, "c3")
 	local calls = run:view().calls
 	t.equal({ step(calls.c1) }, { a })
 	local label, undo = step(calls.c2)
@@ -64,7 +64,7 @@ t.case("calls about an issue the run did not file keep their lines", function()
 	local shared = {}
 	local id = t.run({ id = "r0", store = shared }):tool("issue_create", { title = "old" }, "c0").issue.id
 	local run = t.run({ id = "r1", store = shared })
-	run:tool("issue_propose", { id = id, to = "to_land" }, "c1")
+	run:tool("issue_propose", { id = id, to = "in_review" }, "c1")
 	run:tool("issue_propose", { id = id, to = "done", reason = "done" }, "c3")
 	t.equal(run:view().calls, nil)
 end)
@@ -102,9 +102,9 @@ t.case("a change's step shows what it did, with an undo of its fields", function
 	t.equal(drawn.action.args.restore.priority, 2)
 	-- A proposal's step says what was asked, and has nothing to undo:
 	-- the person answers it.
-	result = run:tool("issue_propose", { id = id, to = "to_land" }, "c3")
-	drawn = run:step("issue_propose", { id = id, to = "to_land" }, result)
-	t.equal(drawn.receipt[1].text, "asked to move " .. id .. " to To land")
+	result = run:tool("issue_propose", { id = id, to = "in_review" }, "c3")
+	drawn = run:step("issue_propose", { id = id, to = "in_review" }, result)
+	t.equal(drawn.receipt[1].text, "asked to move " .. id .. " to In review")
 	t.equal(drawn.action, nil)
 	-- A read's step lists what it found, each with the column it shows in.
 	local listed = run:step("issue_list", {}, run:tool("issue_list", {}))

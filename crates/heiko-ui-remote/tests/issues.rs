@@ -69,7 +69,7 @@ const TRACKER: &str = "tracker";
 const COLUMNS: [(&str, &str); 5] = [
     ("ready", "Ready"),
     ("in_progress", "In progress"),
-    ("to_land", "To land"),
+    ("in_review", "In review"),
     ("blocked", "Blocked"),
     ("done", "Done"),
 ];
@@ -335,6 +335,7 @@ fn world(tc: &TestCase) -> World {
                 tags,
                 shown_by: (tc.draw(gs::integers::<u8>().max_value(4)) == 0)
                     .then(|| "old".to_owned()),
+                ..IssueHead::default()
             }
         })
         .collect();
@@ -382,6 +383,7 @@ fn world(tc: &TestCase) -> World {
                 .collect(),
             views: Vec::new(),
             save: Some("save".into()),
+            link_github: None,
         },
         runs: run_views,
     }
@@ -1024,7 +1026,7 @@ fn a_move_to_where_the_issue_is_draws_nothing(cx: &mut TestAppContext) {
             args: json!({ "move": n }),
         },
         refuse: MoveAnswer {
-            label: "Leave in To land".into(),
+            label: "Leave in In review".into(),
             action: "refuse".into(),
             args: json!({ "move": n }),
         },
@@ -1035,10 +1037,10 @@ fn a_move_to_where_the_issue_is_draws_nothing(cx: &mut TestAppContext) {
             columns: columns(),
             issues: vec![IssueHead {
                 id: "is-0".into(),
-                column: "to_land".into(),
+                column: "in_review".into(),
                 ..IssueHead::default()
             }],
-            moves: vec![proposed(0, "to_land"), proposed(1, "done")],
+            moves: vec![proposed(0, "in_review"), proposed(1, "done")],
             ..IssueBook::default()
         },
         runs: vec![
@@ -1463,6 +1465,7 @@ fn the_screens_of_issues_draw_where_the_layout_changes(
                 .collect(),
             views: Vec::new(),
             save: Some("save".into()),
+            link_github: None,
         },
         runs: (0..5)
             .flat_map(|n| {

@@ -685,13 +685,21 @@ pub struct RunStarted {
     pub repo: String,
 }
 
-/// A run whose work landed, as the host tells the plugins
-/// ([`crate::HostHalf::run_landed`]).
+/// A run whose work landed or whose PR set changed stage, as the host
+/// tells the plugins ([`crate::HostHalf::run_landed`], ADR 0077).
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct RunLanded {
     pub run: RunId,
-    /// The repositories it landed in just now, by name.
+    /// The repositories it touched or landed in, by name.
+    #[serde(default)]
     pub repos: Vec<String>,
+    /// Multi-repo PR standing for `shipped`, `updated`, or `merged`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub prs: Vec<crate::points::IssuePr>,
+    /// Optional PR lifecycle stage (`"shipped"`, `"updated"`, `"merged"`).
+    /// `None` denotes a direct/stacked landing with no PR stage.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stage: Option<String>,
 }
 
 /// Who a turn's message is from.

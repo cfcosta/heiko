@@ -290,7 +290,7 @@ impl Board {
             return;
         }
         let id = tc.draw(gs::sampled_from(self.live.clone()));
-        let to = tc.draw(gs::sampled_from(vec!["to_land", "done", "blocked"]));
+        let to = tc.draw(gs::sampled_from(vec!["in_review", "done", "blocked"]));
         assert!(
             self.net.gate.answer_for(
                 &format!("Work on {id}"),

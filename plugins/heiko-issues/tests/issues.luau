@@ -146,10 +146,10 @@ t.case("a run that starts on an issue in any other column joins it where it is",
 	run:started({ run = "r2", issue = waits, text = "Start anyway." })
 	t.equal({ listed(run, waits).column, listed(run, waits).runs }, { "blocked", { "r2" } })
 	run:started({ run = "r3", issue = blocker, text = "Go." })
-	run:tool("issue_propose", { id = blocker, to = "to_land" })
+	run:tool("issue_propose", { id = blocker, to = "in_review" })
 	confirm(run, blocker)
 	run:started({ run = "r4", issue = blocker, text = "Once more." })
-	t.equal({ listed(run, blocker).column, listed(run, blocker).runs }, { "to_land", { "r3", "r4" } })
+	t.equal({ listed(run, blocker).column, listed(run, blocker).runs }, { "in_review", { "r3", "r4" } })
 	finish(run, blocker)
 	run:started({ run = "r5", issue = blocker, text = "After the fact." })
 	t.equal({ listed(run, blocker).column, listed(run, blocker).runs }, { "done", { "r3", "r4", "r5" } })
@@ -244,7 +244,7 @@ t.case("a run with no issue has no move of its own to propose", function()
 	person:action("save", { text = "a" })
 	local r1 = t.run({ id = "r1", store = store })
 	t.errors(function()
-		r1:tool("issue_propose", { to = "to_land", reason = "it is" })
+		r1:tool("issue_propose", { to = "in_review", reason = "it is" })
 	end, "this run works on no issue")
 	-- Its end and its landing propose nothing.
 	r1:run_end({ stop = "Stop", text = "Found it." })
@@ -280,16 +280,16 @@ t.case("a run moves no issue: it proposes, and the person confirms", function()
 	local id = open_in(person, "r1", "fix it")
 	local run = t.run({ id = "r1", store = store, now = "2026-11-05T09:00:00Z" })
 	-- With no id, the issue the run works on.
-	local said = run:tool("issue_propose", { to = "to_land", reason = "The tests pass." })
-	t.equal(said.line, "asked to move " .. id .. " to To land")
+	local said = run:tool("issue_propose", { to = "in_review", reason = "The tests pass." })
+	t.equal(said.line, "asked to move " .. id .. " to In review")
 	t.equal(listed(run, id).column, "in_progress", "proposing moves nothing")
 	local move = move_of(run, id)
-	t.equal({ move.issue, move.run, move.to, move.title, move.line }, { id, "r1", "to_land", "The tests pass.", "Move " .. id .. " to To land?" })
-	t.equal(move.confirm, { label = "Move to To land", action = "confirm", args = { move = move.id } })
+	t.equal({ move.issue, move.run, move.to, move.title, move.line }, { id, "r1", "in_review", "The tests pass.", "Move " .. id .. " to In review?" })
+	t.equal(move.confirm, { label = "Move to In review", action = "confirm", args = { move = move.id } })
 	t.equal(move.refuse, { label = "Leave in In progress", action = "refuse", args = { move = move.id } })
-	t.equal(run:tool("issue_show", {}).issue.proposed.to, "to_land")
+	t.equal(run:tool("issue_show", {}).issue.proposed.to, "in_review")
 	confirm(person, id)
-	t.equal(listed(run, id).column, "to_land")
+	t.equal(listed(run, id).column, "in_review")
 	t.equal(#book(run).moves, 0)
 	-- Done takes its reason, which is kept with the issue.
 	t.errors(function()
@@ -305,10 +305,10 @@ end)
 t.case("a run with no issue names the one it proposes for", function()
 	local run = t.run({ id = "r1" })
 	t.errors(function()
-		run:tool("issue_propose", { to = "to_land" })
+		run:tool("issue_propose", { to = "in_review" })
 	end, "this run works on no issue")
 	t.errors(function()
-		run:tool("issue_propose", { id = "is-none", to = "to_land" })
+		run:tool("issue_propose", { id = "is-none", to = "in_review" })
 	end, "there is no issue is-none")
 end)
 
@@ -317,12 +317,12 @@ t.case("a refused move changes nothing, and the same run does not ask the same a
 	local person = t.run({ id = "person", store = store })
 	local id = open_in(person, "r1", "fix it")
 	local run = t.run({ id = "r1", store = store })
-	run:tool("issue_propose", { to = "to_land" })
+	run:tool("issue_propose", { to = "in_review" })
 	local before = book(person).issues
 	refuse(person, id)
 	t.equal(book(person).issues, before)
 	t.equal(#book(person).moves, 0)
-	local again = run:tool("issue_propose", { to = "to_land" })
+	local again = run:tool("issue_propose", { to = "in_review" })
 	t.equal(again.move, nil)
 	t.contains(again.line, "the person left " .. id .. " in In progress")
 	t.equal(#book(person).moves, 0)
@@ -332,7 +332,7 @@ t.case("a refused move changes nothing, and the same run does not ask the same a
 	-- Another move, or another run, may ask.
 	t.equal(type(run:tool("issue_propose", { to = "done", reason = "it works" }).move), "string")
 	refuse(person, id)
-	t.equal(type(t.run({ id = "r9", store = store }):tool("issue_propose", { id = id, to = "to_land" }).move), "string")
+	t.equal(type(t.run({ id = "r9", store = store }):tool("issue_propose", { id = id, to = "in_review" }).move), "string")
 	-- Once its column changed, what was declined is forgotten.
 	confirm(person, id)
 	t.equal(store["issue/" .. id].declined, nil)
@@ -341,7 +341,7 @@ end)
 t.case("one move waits for an issue: a newer one takes its place", function()
 	local run = t.run({ id = "r1" })
 	local id = open_in(run, "r1", "fix it")
-	local first = run:tool("issue_propose", { to = "to_land" }).move
+	local first = run:tool("issue_propose", { to = "in_review" }).move
 	local second = run:tool("issue_propose", { to = "done", reason = "nothing to land" }).move
 	t.equal(first ~= second, true)
 	t.equal(#book(run).moves, 1)
@@ -355,11 +355,11 @@ end)
 t.case("a move to the column an issue is in is not made, and one that waits goes when the issue gets there", function()
 	local run = t.run({ id = "r1" })
 	local id = open_in(run, "r1", "fix it")
-	run:tool("issue_propose", { to = "to_land" })
+	run:tool("issue_propose", { to = "in_review" })
 	confirm(run, id)
-	local said = run:tool("issue_propose", { to = "to_land" })
+	local said = run:tool("issue_propose", { to = "in_review" })
 	t.equal(said.move, nil)
-	t.contains(said.line, "is in To land already")
+	t.contains(said.line, "is in In review already")
 	t.equal(#book(run).moves, 0)
 	-- An issue born waiting; a run asks that it wait no more; its blocker
 	-- goes to Done first, so it shows Ready by itself.
@@ -484,9 +484,9 @@ t.case("blocked takes what an issue waits on: an issue, or what outside heiko", 
 	confirm(run, id)
 	t.equal({ listed(run, id).column, listed(run, id).blocked }, { "blocked", "the vendor's answer" })
 	-- It leaves Blocked as it leaves any column, and the text goes.
-	run:tool("issue_propose", { to = "to_land" })
+	run:tool("issue_propose", { to = "in_review" })
 	confirm(run, id)
-	t.equal({ listed(run, id).column, listed(run, id).blocked }, { "to_land", nil })
+	t.equal({ listed(run, id).column, listed(run, id).blocked }, { "in_review", nil })
 	-- On an issue: it is linked, and Ready again once that one is Done.
 	local other = run:tool("issue_create", { title = "the other" }).issue.id
 	run:tool("issue_propose", { to = "blocked", reason = other })
@@ -501,7 +501,7 @@ t.case("blocked takes what an issue waits on: an issue, or what outside heiko", 
 	end, "is done")
 end)
 
-t.case("a run that ended by itself proposes To land with its last words, and moves nothing", function()
+t.case("a run that ended by itself proposes In review with its last words, and moves nothing", function()
 	local store = {}
 	local person = t.run({ id = "person", store = store })
 	local id = open_in(person, "r1", "fix it")
@@ -510,11 +510,11 @@ t.case("a run that ended by itself proposes To land with its last words, and mov
 	t.equal(#book(person).moves, 0, "a run that was stopped proposes nothing")
 	run:run_end({ stop = "Stop", text = "The hint wins over our backoff now.\nTests pass." })
 	local move = move_of(person, id)
-	t.equal({ move.to, move.run, move.title, move.line }, { "to_land", "r1", "Ready to land", "The hint wins over our backoff now. Tests pass." })
+	t.equal({ move.to, move.run, move.title, move.line }, { "in_review", "r1", "Ready for review", "The hint wins over our backoff now. Tests pass." })
 	local issue = listed(person, id)
 	t.equal({ issue.column, issue.runs }, { "in_progress", { "r1" } }, "the run stays its issue's")
 	confirm(person, id)
-	-- In To land already, its next end proposes nothing.
+	-- In In review already, its next end proposes nothing.
 	run:run_end({ stop = "Stop", text = "Still done." })
 	t.equal(#book(person).moves, 0)
 	-- A run with no issue says nothing.
@@ -828,7 +828,7 @@ t.case("the book names its columns, filters and views, and how to save", functio
 	t.equal(b.columns, {
 		{ id = "ready", title = "Ready" },
 		{ id = "in_progress", title = "In progress" },
-		{ id = "to_land", title = "To land" },
+		{ id = "in_review", title = "In review" },
 		{ id = "blocked", title = "Blocked" },
 		{ id = "done", title = "Done" },
 	})
@@ -837,7 +837,7 @@ t.case("the book names its columns, filters and views, and how to save", functio
 		{ label = "Graph", page = "board", params = { view = "graph" } },
 		{ label = "Beads", page = "board", params = { view = "beads" } },
 	})
-	t.equal({ b.save, b.issues, b.moves }, { "save", {}, {} })
+	t.equal({ b.save, b.link_github, b.issues, b.moves }, { "save", "link_github", {}, {} })
 	local data = run:project_data()
 	t.equal(data.nav, { detail = "0" })
 end)
@@ -896,7 +896,7 @@ t.case("forgetting an issue takes its links and its move with it", function()
 	local a = run:tool("issue_create", { title = "a" }).issue.id
 	local b = run:tool("issue_create", { title = "b", blocked_by = { a } }).issue.id
 	local c = run:tool("issue_create", { title = "c" }).issue.id
-	run:tool("issue_propose", { id = a, to = "to_land" })
+	run:tool("issue_propose", { id = a, to = "in_review" })
 	run:tool("issue_link", { id = c, kind = "blocked_by", on = a })
 	t.equal(#book(run).moves, 2)
 	run:action("undo", { forget = a })
@@ -996,7 +996,7 @@ local function scripted(draw, store)
 			elseif what == "start_on" and id then
 				run:started({ run = "run-" .. n, issue = id, text = "go" })
 			elseif what == "propose" and id then
-				run:tool("issue_propose", { id = id, to = draw(g.sampled_from({ "to_land", "done", "blocked" })), reason = "because" })
+				run:tool("issue_propose", { id = id, to = draw(g.sampled_from({ "in_review", "done", "blocked" })), reason = "because" })
 			elseif what == "confirm" then
 				local moves = book(run).moves
 				if #moves > 0 then
@@ -1061,7 +1061,7 @@ t.fixture("book", function()
 	-- It only reads: it has no issue, and the book does not list it.
 	t.equal(run:started({ run = "audit", text = "Hey, I want you to do an audit of the last 24h of changes." }), nil)
 	local jitter_run = t.run({ id = "jitter", project = "heiko-agent", store = store, now = "2026-11-05T09:30:00Z" })
-	jitter_run:tool("issue_propose", { to = "to_land", reason = "Rotations are spread over the window." })
+	jitter_run:tool("issue_propose", { to = "in_review", reason = "Rotations are spread over the window." })
 	jitter_run:action("confirm", book(jitter_run).moves[1].confirm.args)
 	local vendor_run = t.run({ id = "vendor", project = "heiko-agent", store = store, now = "2026-11-05T09:40:00Z" })
 	vendor_run:tool("issue_propose", { to = "blocked", reason = "the vendor's answer" })
@@ -1070,4 +1070,122 @@ t.fixture("book", function()
 	run:landed({ run = "jitter", repos = { "heiko-agent", "heiko-plugins" } })
 	t.equal({ jitter ~= nil, vendor ~= nil }, { true, true })
 	return book(run)
+end)
+
+t.case("tracks multi-repo PR lifecycles and linked GitHub issues across shipped, updated, and merged stages", function()
+	local store = {}
+	local person = t.run({ id = "person", store = store, now = "2026-11-05T10:00:00Z" })
+	local run = t.run({ id = "r1", store = store, now = "2026-11-05T10:05:00Z" })
+	local id = run:tool("issue_open", { title = "Ship multi-repo auth" }).issue.id
+	run:tool("issue_update", { id = id, criteria = { "API passes", "UI passes" } })
+
+	-- Link GitHub issues via both tool and UI action (`owner/repo#N` and URL).
+	local linked = run:tool("issue_link_github", {
+		repo = "acme/api",
+		number = 12,
+		title = "Token refresh race",
+	})
+	t.equal(linked.line, id .. ": linked acme/api#12")
+	person:action("link_github", {
+		issue = id,
+		ref = "https://github.com/acme/web/issues/77",
+		title = "Show expired session banner",
+	})
+	t.equal(listed(person, id).github_issues, {
+		{
+			repo = "acme/api",
+			number = 12,
+			title = "Token refresh race",
+			url = "https://github.com/acme/api/issues/12",
+		},
+		{
+			repo = "acme/web",
+			number = 77,
+			title = "Show expired session banner",
+			url = "https://github.com/acme/web/issues/77",
+		},
+	})
+
+	-- Run ends, proposing In review; shipping PRs moves directly to In review
+	-- and settles the waiting move.
+	run:run_end({ stop = "Stop", text = "Ready for PRs." })
+	t.equal(#book(person).moves, 1)
+	person:landed({
+		run = "r1",
+		repos = { "api", "web" },
+		stage = "shipped",
+		prs = {
+			{
+				repo = "acme/api",
+				number = 101,
+				url = "https://github.com/acme/api/pull/101",
+				state = "open",
+				checks = "running",
+				review = "pending",
+			},
+			{
+				repo = "acme/web",
+				number = 202,
+				url = "https://github.com/acme/web/pull/202",
+				state = "open",
+				checks = "running",
+				review = "none",
+			},
+		},
+	})
+	t.equal(listed(person, id).column, "in_review")
+	t.equal(#book(person).moves, 0)
+	t.equal(#listed(person, id).prs, 2)
+
+	-- Polling updates checks & review on one PR without losing the other.
+	person:landed({
+		run = "r1",
+		repos = { "api" },
+		stage = "updated",
+		prs = {
+			{
+				repo = "acme/api",
+				number = 101,
+				state = "open",
+				checks = "passed",
+				review = "approved",
+			},
+		},
+	})
+	t.equal(listed(person, id).prs[1].checks, "passed")
+	t.equal(listed(person, id).prs[1].review, "approved")
+	t.equal(listed(person, id).prs[2].number, 202)
+
+	-- Merging while criteria remain unchecked proposes Done instead of forcing it.
+	run:tool("issue_check", { id = id, criterion = 1 })
+	person:landed({
+		run = "r1",
+		repos = { "api", "web" },
+		stage = "merged",
+	})
+	t.equal(listed(person, id).column, "in_review")
+	t.equal(listed(person, id).prs[1].state, "merged")
+	t.equal(listed(person, id).prs[2].state, "merged")
+	t.equal(move_of(person, id).title, "Merged in api and web")
+
+	-- With all criteria checked, merging moves directly to Done!
+	local r2 = t.run({ id = "r2", store = store, now = "2026-11-05T10:20:00Z" })
+	local id2 = r2:tool("issue_open", { title = "Hotfix header" }).issue.id
+	person:landed({
+		run = "r2",
+		repos = { "api" },
+		stage = "shipped",
+		prs = { { repo = "acme/api", number = 105, state = "open" } },
+	})
+	person:landed({
+		run = "r2",
+		repos = { "api" },
+		stage = "merged",
+	})
+	t.equal(listed(person, id2).column, "done")
+	t.equal(r2:tool("issue_show", {}).issue.close_reason, "Merged in api")
+
+	-- Unlinking removes the GitHub issue cleanly.
+	run:tool("issue_link_github", { repo = "acme/api", number = 12, remove = true })
+	t.equal(#listed(person, id).github_issues, 1)
 end)

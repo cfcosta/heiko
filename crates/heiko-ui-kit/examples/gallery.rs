@@ -1509,7 +1509,7 @@ impl Gallery {
         let columns = [
             ("Ready", "3"),
             ("In progress", "3"),
-            ("To land", "2"),
+            ("In review", "2"),
             ("Blocked", "1"),
             ("Done", "0"),
         ];
@@ -1617,7 +1617,7 @@ impl Gallery {
                 "P1",
                 you(),
             ))
-            .child(group("To land", "2"))
+            .child(group("In review", "2"))
             .child(row(
                 "is-7a20",
                 "Spread out connection rotations with jitter",
@@ -2338,7 +2338,7 @@ impl Gallery {
                     vec![
                         column("Ready", "3", false),
                         column("In progress", "3", true),
-                        column("To land", "2", false),
+                        column("In review", "2", false),
                         column("Blocked", "1", false),
                         column("Done", "0", false),
                     ],

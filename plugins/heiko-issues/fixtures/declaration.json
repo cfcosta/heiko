@@ -196,6 +196,47 @@
       "kind": "change"
     },
     {
+      "name": "issue_link_github",
+      "description": "Links or unlinks an external GitHub issue (owner/repo#number) on a project issue so opened pull requests inject `Closes owner/repo#number` automatically. With no id, links on the issue this run works on.",
+      "parameters": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "description": "The issue's id, such as is-4e1b.",
+            "type": "string"
+          },
+          "number": {
+            "description": "GitHub issue number.",
+            "type": "integer"
+          },
+          "remove": {
+            "description": "Unlink instead of linking.",
+            "type": "boolean"
+          },
+          "repo": {
+            "description": "GitHub repository full name, such as owner/repo.",
+            "type": "string"
+          },
+          "title": {
+            "description": "Optional GitHub issue title.",
+            "type": "string"
+          },
+          "url": {
+            "description": "Optional GitHub issue URL.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "repo",
+          "number"
+        ],
+        "type": "object"
+      },
+      "step": true,
+      "subject": "repo",
+      "kind": "change"
+    },
+    {
       "name": "issue_list",
       "description": "Project issues by column, label, type, priority or run; with tree, each epic's children under it.",
       "parameters": {
@@ -205,7 +246,7 @@
             "enum": [
               "ready",
               "in_progress",
-              "to_land",
+              "in_review",
               "blocked",
               "done"
             ],
@@ -316,7 +357,7 @@
     },
     {
       "name": "issue_propose",
-      "description": "Proposes a move of an issue to another column; nothing moves until the person confirms it. to_land: the work is ready to land. done: with the reason, which is kept with it (an epic once its children are done). blocked: the reason is what it waits on, an issue's id or what outside heiko. With no id, the issue this run works on. One move waits an issue: a new one takes its place.",
+      "description": "Proposes a move of an issue to another column; nothing moves until the person confirms it. in_review: the work is ready for review / pull requests. done: with the reason, which is kept with it (an epic once its children are done). blocked: the reason is what it waits on, an issue's id or what outside heiko. With no id, the issue this run works on. One move waits an issue: a new one takes its place.",
       "parameters": {
         "additionalProperties": false,
         "properties": {
@@ -325,12 +366,12 @@
             "type": "string"
           },
           "reason": {
-            "description": "Why it is done; what a blocked one waits on; for to_land, what is ready.",
+            "description": "Why it is done; what a blocked one waits on; for in_review, what is ready.",
             "type": "string"
           },
           "to": {
             "enum": [
-              "to_land",
+              "in_review",
               "done",
               "blocked"
             ],
@@ -515,6 +556,7 @@
     "comment",
     "confirm",
     "import",
+    "link_github",
     "refuse",
     "save",
     "start",

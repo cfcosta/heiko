@@ -16,7 +16,7 @@ use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
 
 pub const COLUMNS: [&str; 5] =
-    ["ready", "in_progress", "to_land", "blocked", "done"];
+    ["ready", "in_progress", "in_review", "blocked", "done"];
 pub const KINDS: [&str; 4] = ["blocks", "parent", "found_while", "related"];
 pub const TYPES: [&str; 5] = ["bug", "feature", "task", "epic", "chore"];
 

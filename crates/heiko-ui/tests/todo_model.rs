@@ -17,8 +17,8 @@
 //!   starts on it, or opens it, ready.
 //! - One move waits for an issue at most: of runs proposing for one
 //!   issue at once, each is answered, and one move is left.
-//! - A run that ended by itself proposes To land for its issue; one with
-//!   no issue proposes nothing.
+//! - A run that ended by itself proposes In review for its issue; one
+//!   with no issue proposes nothing.
 //! - An allowed dispatch starts exactly one run, on the issue, however
 //!   many devices allowed it; a denied one starts nothing.
 //! - A main chat is a conversation: whatever is said in it, from the
@@ -348,7 +348,7 @@ impl Todo {
     /// another column.
     fn propose_together(&mut self, id: &str, n: usize) {
         let contenders: Vec<Chat> = self.chats[..n].to_vec();
-        let targets = ["to_land", "done", "blocked"];
+        let targets = ["in_review", "done", "blocked"];
         for (at, chat) in contenders.iter().enumerate() {
             self.answer(
                 chat,
@@ -599,7 +599,7 @@ impl Todo {
             return;
         };
         let id = self.pick_issue(&tc);
-        let to = tc.draw(gs::sampled_from(vec!["to_land", "done", "blocked"]));
+        let to = tc.draw(gs::sampled_from(vec!["in_review", "done", "blocked"]));
         self.answer(
             &chat,
             Reply::Tool {
@@ -660,8 +660,8 @@ impl Todo {
         self.check();
     }
 
-    /// A chat's turn ends: its issue, In progress, is proposed for To
-    /// land, and stays where it is, the run still its own.
+    /// A chat's turn ends: its issue, In progress, is proposed for In
+    /// review, and stays where it is, the run still its own.
     #[rule(weight = 2)]
     fn finish(&mut self, tc: TestCase) {
         let Some(chat) = self.pick_chat(&tc) else {
@@ -676,7 +676,7 @@ impl Todo {
                 let mv = &self.moves()[&id];
                 assert_eq!(
                     mv["to"],
-                    json!("to_land"),
+                    json!("in_review"),
                     "{id} after {}",
                     chat.mark
                 );
@@ -829,7 +829,7 @@ fn a_chat_after_the_main_chat_spoke_has_no_issue() {
 /// The person's case: a chat that only reads makes no issue, on either
 /// device; once its work turns to changing code it opens one, and the
 /// run is that issue's on the computer and a phone, mid-run, at its
-/// end, and after heiko starts again. Its end proposes To land only
+/// end, and after heiko starts again. Its end proposes In review only
 /// then.
 #[test]
 fn a_chat_that_only_reads_makes_no_issue_then_opens_one() {
@@ -875,7 +875,7 @@ fn a_chat_that_only_reads_makes_no_issue_then_opens_one() {
     todo.answer(&chat, Reply::Text);
     todo.net.host_settles();
     todo.chats.clear();
-    assert_eq!(todo.moves()[&id]["to"], json!("to_land"));
+    assert_eq!(todo.moves()[&id]["to"], json!("in_review"));
     todo.check();
     todo.net.restart();
     todo.check();

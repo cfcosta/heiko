@@ -1262,7 +1262,7 @@ fn pieces() -> Vec<(&'static str, Piece)> {
                 let handle = gpui::ScrollHandle::new();
                 el(phone_tabs_scrolled(
                     "columns",
-                    ["Ready", "In progress", "To land", "Blocked", "Done"]
+                    ["Ready", "In progress", "In review", "Blocked", "Done"]
                         .into_iter()
                         .enumerate()
                         .map(|(n, column)| {
@@ -1775,7 +1775,7 @@ fn five_tabs(t: &Theme) -> AnyElement {
         vec![
             tab("Ready", "3", false),
             tab("In progress", "3", true),
-            tab("To land", "2", false),
+            tab("In review", "2", false),
             tab("Blocked", "1", false),
             tab("Done", "0", false),
         ],

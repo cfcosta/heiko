@@ -50,7 +50,7 @@ local function atomic(f)
 end
 
 -- What a run is told of the issues, as it starts.
-local PROMPT = [[This project keeps persistent issues for all runs, managed with the issue_* tools. An issue is work that changes code. A run started on an issue works on it from the start; any other run starts with no issue, and issue_show with no id reads yours whole, or says you have none. While you read, search and investigate, open no issue. Once your work turns to changing code, before your first change, open this run's issue with issue_open: a short title that names the work, and a description of what you found (the root cause, and what you will change). When an issue there already fits the work (look with issue_search or issue_ready), join it instead, with issue_open and its id. A run has one issue. Check off its "done when" criteria with issue_check as you meet them. When you find work outside your issue, file it with issue_create rather than drift into it. You move no issue yourself, and a run with no issue has no move of its own to propose: propose a move with issue_propose (to_land when the work is ready to land, done with the reason, blocked with what it waits on), and the person confirms it. Before choosing other work, check issue_ready; to have a ready issue worked in a run of its own, ask with issue_dispatch (the person allows it).]]
+local PROMPT = [[This project keeps persistent issues for all runs, managed with the issue_* tools. An issue is work that changes code. A run started on an issue works on it from the start; any other run starts with no issue, and issue_show with no id reads yours whole, or says you have none. While you read, search and investigate, open no issue. Once your work turns to changing code, before your first change, open this run's issue with issue_open: a short title that names the work, and a description of what you found (the root cause, and what you will change). When an issue there already fits the work (look with issue_search or issue_ready), join it instead, with issue_open and its id. A run has one issue. Check off its "done when" criteria with issue_check as you meet them, and link any external GitHub issue with issue_link_github so opened pull requests close it automatically. When you find work outside your issue, file it with issue_create rather than drift into it. You move no issue yourself, and a run with no issue has no move of its own to propose: propose a move with issue_propose (in_review when the work is ready for review, done with the reason, blocked with what it waits on), and the person confirms it. Before choosing other work, check issue_ready; to have a ready issue worked in a run of its own, ask with issue_dispatch (the person allows it).]]
 
 -- One line of an issue, for the model.
 local function brief(all, issue)
@@ -73,6 +73,30 @@ local function brief(all, issue)
 	end
 	if #(issue.labels or {}) > 0 then
 		out.labels = issue.labels
+	end
+	if #(issue.prs or {}) > 0 then
+		out.prs = array({})
+		for _, pr in ipairs(issue.prs) do
+			table.insert(out.prs, {
+				repo = pr.repo,
+				number = pr.number,
+				url = pr.url or "",
+				state = pr.state or "open",
+				checks = pr.checks or "none",
+				review = pr.review or "none",
+			})
+		end
+	end
+	if #(issue.github_issues or {}) > 0 then
+		out.github_issues = array({})
+		for _, gh in ipairs(issue.github_issues) do
+			table.insert(out.github_issues, {
+				repo = gh.repo,
+				number = gh.number,
+				title = gh.title or "",
+				url = gh.url or "",
+			})
+		end
 	end
 	return out
 end
@@ -373,7 +397,7 @@ local tools = {
 		kind = "look",
 		description = "Project issues by column, label, type, priority or run; with tree, each epic's children under it.",
 		parameters = object({
-			column = { type = "string", enum = { "ready", "in_progress", "to_land", "blocked", "done" } },
+			column = { type = "string", enum = { "ready", "in_progress", "in_review", "blocked", "done" } },
 			label = { type = "string" },
 			type = TYPE,
 			priority = PRIORITY,
@@ -621,13 +645,44 @@ local tools = {
 		step = change_step,
 		subject = "id",
 	},
-	issue_propose = {
+	issue_link_github = {
 		kind = "change",
-		description = "Proposes a move of an issue to another column; nothing moves until the person confirms it. to_land: the work is ready to land. done: with the reason, which is kept with it (an epic once its children are done). blocked: the reason is what it waits on, an issue's id or what outside heiko. With no id, the issue this run works on. One move waits an issue: a new one takes its place.",
+		description = "Links or unlinks an external GitHub issue (owner/repo#number) on a project issue so opened pull requests inject `Closes owner/repo#number` automatically. With no id, links on the issue this run works on.",
 		parameters = object({
 			id = ID,
-			to = { type = "string", enum = { "to_land", "done", "blocked" } },
-			reason = { type = "string", description = "Why it is done; what a blocked one waits on; for to_land, what is ready." },
+			repo = { type = "string", description = "GitHub repository full name, such as owner/repo." },
+			number = { type = "integer", description = "GitHub issue number." },
+			title = { type = "string", description = "Optional GitHub issue title." },
+			url = { type = "string", description = "Optional GitHub issue URL." },
+			remove = { type = "boolean", description = "Unlink instead of linking." },
+		}, { "repo", "number" }),
+		call = function(args, model, env, store)
+			local all = issues.all(store)
+			local id = opt(args.id) or issues.of_run(all, env.run.id)
+			if id == nil then
+				error("this run works on no issue: name one by its id", 0)
+			end
+			local issue, repo, number = issues.link_github(store, heiko.now(env), {
+				id = id,
+				repo = args.repo,
+				number = args.number,
+				title = args.title,
+				url = args.url,
+				remove = args.remove,
+			})
+			local verb = args.remove == true and "unlinked " or "linked "
+			return changed(store, issue, issue.id .. ": " .. verb .. repo .. "#" .. number)
+		end,
+		step = change_step,
+		subject = "repo",
+	},
+	issue_propose = {
+		kind = "change",
+		description = "Proposes a move of an issue to another column; nothing moves until the person confirms it. in_review: the work is ready for review / pull requests. done: with the reason, which is kept with it (an epic once its children are done). blocked: the reason is what it waits on, an issue's id or what outside heiko. With no id, the issue this run works on. One move waits an issue: a new one takes its place.",
+		parameters = object({
+			id = ID,
+			to = { type = "string", enum = { "in_review", "done", "blocked" } },
+			reason = { type = "string", description = "Why it is done; what a blocked one waits on; for in_review, what is ready." },
 		}, { "to" }),
 		call = function(args, model, env, store)
 			local all = issues.all(store)
@@ -640,8 +695,8 @@ local tools = {
 			local reason = opt(args.reason)
 			reason = type(reason) == "string" and heiko.text.trim(reason) or ""
 			local ask = { issue = id, to = to, run = env.run.id, line = "Move " .. id .. " to " .. tostring(graph.TITLES[to]) .. "?" }
-			if to == "to_land" then
-				ask.title = reason ~= "" and headline(reason) or "Ready to land"
+			if to == "in_review" then
+				ask.title = reason ~= "" and headline(reason) or "Ready for review"
 			elseif to == "done" then
 				if reason == "" then
 					error("say why " .. id .. " is done: the reason is kept with it", 0)
@@ -660,7 +715,7 @@ local tools = {
 					ask.title = "Waits on " .. headline(reason)
 				end
 			else
-				error("a run proposes a move to to_land, done or blocked, not " .. tostring(to), 0)
+				error("a run proposes a move to in_review, done or blocked, not " .. tostring(to), 0)
 			end
 			local move, why = issues.propose(store, heiko.now(env), ask)
 			if move == nil then
@@ -770,6 +825,23 @@ local actions = {
 		bump(store)
 		return "Imported " .. heiko.count.plural(n, "issue") .. "."
 	end,
+	-- Links or removes an external GitHub issue (`owner/repo#number`) on an issue.
+	link_github = function(args, model, env, store)
+		local id = opt(args.issue) or opt(args.id) or (args.params and opt(args.params.issue))
+		if not id then
+			error("name the issue to link", 0)
+		end
+		issues.link_github(store, heiko.now(env), {
+			id = id,
+			ref = args.ref or args.text,
+			repo = args.repo,
+			number = args.number,
+			title = args.title,
+			url = args.url,
+			remove = args.remove,
+		})
+		bump(store)
+	end,
 }
 
 -- What the band shows of the issue the run works on, kept in the model
@@ -805,7 +877,18 @@ local function refresh(model, env)
 	for _, criterion in ipairs(issue.criteria or {}) do
 		table.insert(criteria, { text = criterion.text, done = criterion.done == true })
 	end
-	model.band = { id = id, title = issue.title, criteria = criteria, found = found, next = next }
+	local prs = array({})
+	for _, pr in ipairs(issue.prs or {}) do
+		table.insert(prs, pr.repo .. "#" .. pr.number .. " (" .. (pr.state or "open") .. ")")
+	end
+	model.band = {
+		id = id,
+		title = issue.title,
+		criteria = criteria,
+		prs = prs,
+		found = found,
+		next = next,
+	}
 end
 
 -- `f` as a hook that leaves the band's issue as the store has it.
@@ -845,6 +928,9 @@ local function band(model)
 	local lines = {}
 	for _, criterion in ipairs(on.criteria) do
 		table.insert(lines, ui.row({ check(criterion.done), ui.toned(criterion.text, criterion.done and "good" or "neutral") }))
+	end
+	if #(on.prs or {}) > 0 then
+		table.insert(lines, ui.mono("prs: " .. table.concat(on.prs, ", ")))
 	end
 	if #on.found > 0 then
 		table.insert(lines, ui.mono("found: " .. table.concat(on.found, ", ")))
@@ -915,33 +1001,17 @@ return heiko.plugin({
 		end
 		return id
 	end),
-	-- A run landed, in its project: its issue is proposed for Done. A
+	-- A run landed or updated its PR set, in its project (ADR 0077). A
 	-- run with no issue proposes nothing.
 	run_landed = refreshing(function(input, model, env, store)
-		local all = issues.all(store)
-		local id = issues.of_run(all, input.run)
-		if id == nil or all[id].column == "done" or not graph.may_close(all, id) then
-			return nil
-		end
-		local where = listed(input.repos or {})
-		local title = where ~= "" and ("Landed in " .. where) or "Landed"
-		local move = issues.propose(store, heiko.now(env), {
-			issue = id,
-			to = "done",
-			run = input.run,
-			title = title,
-			line = "Landed. Move " .. id .. " to Done?",
-			reason = title,
-			-- A landing is news: it asks even where the person refused before.
-			again = true,
-		})
-		if move ~= nil then
+		if issues.landed(store, heiko.now(env), input, listed) then
 			bump(store)
 		end
 		return nil
 	end),
-	-- A run that ended by itself with its issue In progress proposes To
-	-- land, with its last words; one with no issue proposes nothing. It moves nothing, and lets nothing go:
+	-- A run that ended by itself with its issue In progress proposes In
+	-- review, with its last words; one with no issue proposes nothing. It
+	-- moves nothing, and lets nothing go:
 	-- the run stays one of its issue's.
 	run_end = refreshing(function(run, model, env, store)
 		if run.stop ~= "Stop" then
@@ -955,10 +1025,10 @@ return heiko.plugin({
 		local said = type(run.text) == "string" and headline(run.text) or ""
 		local move = issues.propose(store, heiko.now(env), {
 			issue = id,
-			to = "to_land",
+			to = "in_review",
 			run = env.run.id,
-			title = "Ready to land",
-			line = said ~= "" and said or ("Move " .. id .. " to To land?"),
+			title = "Ready for review",
+			line = said ~= "" and said or ("Move " .. id .. " to In review?"),
 		})
 		if move ~= nil then
 			bump(store)

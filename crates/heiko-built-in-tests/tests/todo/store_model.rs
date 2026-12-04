@@ -197,7 +197,7 @@ fn a_run_proposes_and_the_person_confirms() {
     assert_eq!(model.of_run("r1"), Some(id.clone()));
     step(&mut model, "r1", Op::RunEnd).unwrap();
     assert_eq!(model.shown(&id), "in_progress", "its end moves nothing");
-    assert_eq!(model.moves[&id]["to"], "to_land");
+    assert_eq!(model.moves[&id]["to"], "in_review");
     step(&mut model, "r1", Op::Refuse { mv: "mv-1".into() }).unwrap();
     step(&mut model, "r1", Op::RunEnd).unwrap();
     assert!(model.moves.is_empty(), "refused, it is not asked again");

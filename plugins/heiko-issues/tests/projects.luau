@@ -224,7 +224,7 @@ t.machine("what a project files never shows or changes in another", {
 			r:tool("issue_comment", { id = id, text = "seen" })
 		end),
 		proposes = changes(function(r, id, _, draw)
-			r:tool("issue_propose", { id = id, to = draw(g.sampled_from({ "to_land", "done", "blocked" })), reason = "because" })
+			r:tool("issue_propose", { id = id, to = draw(g.sampled_from({ "in_review", "done", "blocked" })), reason = "because" })
 		end),
 		-- Moves are numbered in each project from one: a move's id says
 		-- nothing of another project's.

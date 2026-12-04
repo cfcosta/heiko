@@ -463,6 +463,11 @@ pub struct IssueBook {
     /// later"), called with `{ text }`.
     #[serde(default)]
     pub save: Option<String>,
+    /// The plugin's action that links or removes an external GitHub
+    /// issue (`owner/repo#number`) on an issue, called with
+    /// `{ issue, ref?, repo?, number?, remove? }` (ADR 0077).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub link_github: Option<String>,
 }
 
 impl IssueBook {
@@ -538,6 +543,43 @@ pub struct IssueHead {
     /// filter is on.
     #[serde(default)]
     pub shown_by: Option<String>,
+    /// Multi-repo pull requests opened for this issue (ADR 0077).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub prs: Vec<IssuePr>,
+    /// Optional external GitHub Issues linked to this issue (ADR 0077).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub github_issues: Vec<GithubIssueLink>,
+}
+
+/// A pull request tracked on an [`IssueHead`] (ADR 0077).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct IssuePr {
+    /// Repository full name (`owner/name`) or short project repo name.
+    pub repo: String,
+    pub number: u64,
+    #[serde(default)]
+    pub url: String,
+    /// `open`, `draft`, `merged`, `closed`.
+    #[serde(default)]
+    pub state: String,
+    /// `none`, `running`, `passed`, `failed`.
+    #[serde(default)]
+    pub checks: String,
+    /// `none`, `pending`, `approved`, `changes_requested`.
+    #[serde(default)]
+    pub review: String,
+}
+
+/// An external GitHub Issue linked to an [`IssueHead`] (ADR 0077).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GithubIssueLink {
+    /// Repository full name (`owner/name`).
+    pub repo: String,
+    pub number: u64,
+    #[serde(default)]
+    pub title: String,
+    #[serde(default)]
+    pub url: String,
 }
 
 /// Who made an issue.

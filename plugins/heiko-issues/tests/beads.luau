@@ -50,17 +50,35 @@ t.case("an export reads back as every field it had, and is the same bytes again"
 		},
 		["is-3"] = {
 			id = "is-3",
-			title = "waiting to land",
+			title = "waiting for review",
 			description = "",
 			criteria = {},
 			type = "task",
 			priority = 2,
-			column = "to_land",
+			column = "in_review",
 			maker = "person",
 			runs = { "r3" },
 			labels = {},
 			comments = {},
 			links = {},
+			prs = {
+				{
+					repo = "heiko/heiko-agent",
+					number = 42,
+					url = "https://github.com/heiko/heiko-agent/pull/42",
+					state = "open",
+					checks = "passed",
+					review = "approved",
+				},
+			},
+			github_issues = {
+				{
+					repo = "heiko/heiko-agent",
+					number = 18,
+					title = "Spread out connection rotations",
+					url = "https://github.com/heiko/heiko-agent/issues/18",
+				},
+			},
 			created = 1793700000,
 			updated = 1793700500,
 		},
@@ -71,19 +89,19 @@ t.case("an export reads back as every field it had, and is the same bytes again"
 	t.equal(string.sub(text, 1, 18), '{"id":"is-1","titl')
 end)
 
--- beads has no board: To land is `in_progress` to it, and Ready is
+-- beads has no board: In review is `in_progress` to it, and Ready is
 -- `open`. What it has no word for rides in the line's `heiko` key.
 t.case("a column beads has no word for is its nearest status, and kept beside it", function()
 	local text = beads.export({
 		["is-3"] = {
-			id = "is-3", title = "to land", description = "", criteria = {}, type = "task", priority = 2,
-			column = "to_land", maker = "agent", made_in = "r1", runs = { "r1" },
+			id = "is-3", title = "in review", description = "", criteria = {}, type = "task", priority = 2,
+			column = "in_review", maker = "agent", made_in = "r1", runs = { "r1" },
 			labels = {}, comments = {}, links = {}, created = 1793700000, updated = 1793700000,
 		},
 	})
 	t.contains(text, '"status":"in_progress"')
-	t.contains(text, '"heiko":{"column":"to_land","maker":"agent","made_in":"r1","runs":["r1"]}')
-	t.equal(beads.import(text)["is-3"].column, "to_land")
+	t.contains(text, '"heiko":{"column":"in_review","maker":"agent","made_in":"r1","runs":["r1"]}')
+	t.equal(beads.import(text)["is-3"].column, "in_review")
 end)
 
 -- A file beads itself wrote has no `heiko` key. Its statuses are the
@@ -135,7 +153,7 @@ t.property("beads export and import round-trip arbitrary UTF-8 issues determinis
 	local issues = {}
 	for i = 1, count do
 		local id = "is-" .. i
-		local column = draw(g.sampled_from({ "ready", "in_progress", "to_land", "blocked", "done" }))
+		local column = draw(g.sampled_from({ "ready", "in_progress", "in_review", "blocked", "done" }))
 		local created = draw(g.integers({ min = 1700000000, max = 1800000000 }))
 		local updated = created + draw(g.integers({ min = 0, max = 10000 }))
 		local issue = {

@@ -7,9 +7,11 @@
 -- refuses it. A change that fails raises its error, and the hook's
 -- store keeps none of what it wrote.
 --
--- An issue's column changes in three places only: `issues.started` (a
--- run starts on a Ready issue), `issues.open` (a run's agent opens its
--- issue, or joins a Ready one), and `issues.confirm`.
+-- An issue's column changes in `issues.started` (a run starts on a
+-- Ready issue), `issues.open` (a run's agent opens its issue, or joins
+-- a Ready one), `issues.confirm` (the person confirms a proposed move),
+-- and `issues.landed` (shipping PRs moves to In review; merging PRs with
+-- all criteria checked moves to Done).
 
 local graph = require("graph")
 local heiko = require("heiko")
@@ -662,6 +664,212 @@ function issues.comment(store, now, id, text, by)
 	return issue
 end
 
+local function parse_github_ref(args)
+	local repo = opt(args.repo)
+	local number = opt(args.number)
+	local ref = opt(args.ref)
+	if type(ref) == "string" then
+		ref = heiko.text.trim(ref)
+		local url_repo, url_num = string.match(ref, "^https?://[^/]+/([^/%s#]+/[^/%s#]+)/issues/(%d+)/?$")
+		if url_repo then
+			repo = url_repo
+			number = tonumber(url_num)
+		else
+			local r, n = string.match(ref, "^([^/%s#]+/[^/%s#]+)#(%d+)$")
+			if r then
+				repo = r
+				number = tonumber(n)
+			end
+		end
+	end
+	if type(repo) ~= "string" or not string.match(repo, "^[^/%s#]+/[^/%s#]+$") then
+		fail("name a GitHub repository as owner/repo, such as owner/repo#42")
+	end
+	local n = tonumber(number)
+	if n == nil or n ~= math.floor(n) or n < 1 then
+		fail("a GitHub issue number is a positive integer")
+	end
+	return repo, n
+end
+
+-- Links or unlinks an external GitHub Issue (`owner/repo#number`) on
+-- `args.id` (ADR 0077). Gives `issue, repo, number`.
+function issues.link_github(store, now, args)
+	local all = issues.all(store)
+	local issue = find(all, args.id)
+	local repo, number = parse_github_ref(args)
+	local kept = array({})
+	local found
+	for _, existing in ipairs(issue.github_issues or {}) do
+		if existing.repo == repo and existing.number == number then
+			found = existing
+		else
+			table.insert(kept, existing)
+		end
+	end
+	if args.remove == true then
+		if not found then
+			fail(issue.id .. " is not linked to " .. repo .. "#" .. number)
+		end
+		issue.github_issues = #kept > 0 and kept or nil
+		save(store, issue, now)
+		return issue, repo, number
+	end
+	local raw_title = opt(args.title)
+	local title = type(raw_title) == "string" and heiko.text.one_line(raw_title) or (found and found.title or "")
+	local raw_url = opt(args.url)
+	local url = (type(raw_url) == "string" and raw_url ~= "") and raw_url
+		or (found and found.url)
+		or ("https://github.com/" .. repo .. "/issues/" .. number)
+	local next_list = array({})
+	local replaced = false
+	for _, existing in ipairs(issue.github_issues or {}) do
+		if existing.repo == repo and existing.number == number then
+			table.insert(next_list, { repo = repo, number = number, title = title, url = url })
+			replaced = true
+		else
+			table.insert(next_list, existing)
+		end
+	end
+	if not replaced then
+		table.insert(next_list, { repo = repo, number = number, title = title, url = url })
+	end
+	issue.github_issues = next_list
+	save(store, issue, now)
+	return issue, repo, number
+end
+
+local function upsert_prs(issue, prs)
+	local list = array({})
+	for _, existing in ipairs(issue.prs or {}) do
+		table.insert(list, table.clone(existing))
+	end
+	local touched = false
+	for _, pr in ipairs(prs or {}) do
+		local repo = type(pr) == "table" and tostring(pr.repo or "") or ""
+		local number = type(pr) == "table" and math.floor(tonumber(pr.number) or 0) or 0
+		if repo ~= "" and number > 0 then
+			touched = true
+			local at
+			for i, existing in ipairs(list) do
+				if existing.repo == repo and existing.number == number then
+					at = i
+					break
+				end
+			end
+			local prev = at and list[at] or {}
+			local entry = {
+				repo = repo,
+				number = number,
+				url = (type(pr.url) == "string" and pr.url ~= "") and pr.url or (prev.url or ""),
+				state = (type(pr.state) == "string" and pr.state ~= "") and pr.state or (prev.state or "open"),
+				checks = (type(pr.checks) == "string" and pr.checks ~= "") and pr.checks or (prev.checks or "none"),
+				review = (type(pr.review) == "string" and pr.review ~= "") and pr.review or (prev.review or "none"),
+			}
+			if at then
+				list[at] = entry
+			else
+				table.insert(list, entry)
+			end
+		end
+	end
+	if touched then
+		issue.prs = list
+	end
+	return touched
+end
+
+-- Applies a host `run_landed` event (`{ run, repos, prs?, stage? }`) to
+-- the issue `input.run` works on (ADR 0077). Returns true when store
+-- state changed so callers bump `rev`.
+function issues.landed(store, now, input, listed)
+	local all = issues.all(store)
+	local id = issues.of_run(all, opt(input.run))
+	if id == nil then
+		return false
+	end
+	local issue = all[id]
+	local changed = upsert_prs(issue, opt(input.prs))
+	local stage = opt(input.stage)
+	if stage == "shipped" then
+		if issue.column == "ready" or issue.column == "in_progress" then
+			place(issue, "in_review")
+			changed = true
+		end
+		if changed then
+			save(store, issue, now)
+			issues.settle(store)
+		end
+		return changed
+	end
+	if stage == "updated" then
+		if changed then
+			save(store, issue, now)
+		end
+		return changed
+	end
+	if stage == "merged" then
+		if #(opt(input.prs) or {}) == 0 and #(issue.prs or {}) > 0 then
+			for _, pr in ipairs(issue.prs) do
+				if pr.state == "open" or pr.state == "draft" then
+					pr.state = "merged"
+					changed = true
+				end
+			end
+		end
+		if issue.column ~= "done" and graph.may_close(all, id) then
+			local done, total = graph.checked(issue)
+			local where = listed(opt(input.repos) or {})
+			local title = where ~= "" and ("Merged in " .. where) or "Merged"
+			if done == total then
+				place(issue, "done")
+				issue.closed = now
+				issue.close_reason = title
+				save(store, issue, now)
+				store.delete(MOVE .. issue.id)
+				issues.settle(store)
+				return true
+			end
+			if changed then
+				save(store, issue, now)
+			end
+			local move = issues.propose(store, now, {
+				issue = id,
+				to = "done",
+				run = input.run,
+				title = title,
+				line = "Merged. Move " .. id .. " to Done?",
+				reason = title,
+				again = true,
+			})
+			return changed or move ~= nil
+		end
+		if changed then
+			save(store, issue, now)
+		end
+		return changed
+	end
+	if changed then
+		save(store, issue, now)
+	end
+	if issue.column == "done" or not graph.may_close(all, id) then
+		return changed
+	end
+	local where = listed(opt(input.repos) or {})
+	local title = where ~= "" and ("Landed in " .. where) or "Landed"
+	local move = issues.propose(store, now, {
+		issue = id,
+		to = "done",
+		run = input.run,
+		title = title,
+		line = "Landed. Move " .. id .. " to Done?",
+		reason = title,
+		-- A landing is news: it asks even where the person refused before.
+		again = true,
+	})
+	return changed or move ~= nil
+end
+
 -- Deletes `id`: its id is kept as used, and links to it and the move
 -- that waited for it go. An issue a run works on stays: the run would
 -- have none.
@@ -772,6 +980,32 @@ function issues.book(store, now)
 			for _, run in ipairs(issue.runs or {}) do
 				table.insert(runs, run)
 			end
+			local prs = nil
+			if #(issue.prs or {}) > 0 then
+				prs = array({})
+				for _, pr in ipairs(issue.prs) do
+					table.insert(prs, {
+						repo = pr.repo,
+						number = pr.number,
+						url = pr.url or "",
+						state = pr.state or "open",
+						checks = pr.checks or "none",
+						review = pr.review or "none",
+					})
+				end
+			end
+			local github_issues = nil
+			if #(issue.github_issues or {}) > 0 then
+				github_issues = array({})
+				for _, gh in ipairs(issue.github_issues) do
+					table.insert(github_issues, {
+						repo = gh.repo,
+						number = gh.number,
+						title = gh.title or "",
+						url = gh.url or "",
+					})
+				end
+			end
 			table.insert(listed, {
 				id = id,
 				title = issue.title,
@@ -786,6 +1020,8 @@ function issues.book(store, now)
 				blocks = named(all, issue.column ~= "done" and graph.blocking(all, id) or {}),
 				blocked = issue.blocked,
 				tags = tags,
+				prs = prs,
+				github_issues = github_issues,
 				-- A Done issue from before today shows only through "All done".
 				shown_by = (column.id == "done" and (issue.closed or 0) < today) and "done" or nil,
 			})
@@ -828,6 +1064,7 @@ function issues.book(store, now)
 			{ label = "Beads", page = "board", params = { view = "beads" } },
 		}),
 		save = "save",
+		link_github = "link_github",
 	}
 end
 

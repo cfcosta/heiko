@@ -18,9 +18,9 @@ local heiko = require("heiko")
 local t = heiko.test
 local g = t.gen
 
-local COLUMNS = { "ready", "in_progress", "to_land", "blocked", "done" }
-local TITLE = { ready = "Ready", in_progress = "In progress", to_land = "To land", blocked = "Blocked", done = "Done" }
-local AT = { ready = 1, in_progress = 2, to_land = 3, blocked = 4, done = 5 }
+local COLUMNS = { "ready", "in_progress", "in_review", "blocked", "done" }
+local TITLE = { ready = "Ready", in_progress = "In progress", in_review = "In review", blocked = "Blocked", done = "Done" }
+local AT = { ready = 1, in_progress = 2, in_review = 3, blocked = 4, done = 5 }
 
 -- The world: one project's store, a clock, and the model.
 local function world()
@@ -550,7 +550,7 @@ rules.propose = {
 		else
 			id = an_issue(w, draw)
 		end
-		local to = draw(g.sampled_from({ "to_land", "done", "blocked" }))
+		local to = draw(g.sampled_from({ "in_review", "done", "blocked" }))
 		local reason = draw(g.sampled_from({ "it is finished", "ready", "the vendor's answer" }))
 		local on = to == "blocked" and draw(g.booleans({ p = 0.7 }))
 		if on then
@@ -768,7 +768,7 @@ rules.land = {
 }
 
 -- A run ends: one that ended by itself, its issue In progress, proposes
--- To land. Nothing moves, and the run stays its issue's.
+-- In review. Nothing moves, and the run stays its issue's.
 rules.run_end = {
 	weight = 3,
 	run = function(w, draw)
@@ -778,7 +778,7 @@ rules.run_end = {
 		local id = w.runs[run]
 		local came = "none"
 		if stop == "Stop" and id and w.issues[id].column == "in_progress" then
-			came = propose(w, { issue = id, to = "to_land", run = run })
+			came = propose(w, { issue = id, to = "in_review", run = run })
 		end
 		local before = came == "none" and kept(w) or nil
 		run_of(w, run):run_end({ stop = stop, text = "All done.\nThe tests pass." })
@@ -1054,7 +1054,7 @@ t.hooks("tools, presses, starts and landings in any order keep the store whole",
 			weight = 3,
 			run = function(r, draw, world)
 				local id = pick(world, draw)
-				local to = draw(g.sampled_from({ "to_land", "done", "blocked" }))
+				local to = draw(g.sampled_from({ "in_review", "done", "blocked" }))
 				local reason = to == "blocked" and draw(g.booleans()) and pick(world, draw) or "because"
 				r:tool("issue_propose", { id = id, to = to, reason = reason })
 			end,

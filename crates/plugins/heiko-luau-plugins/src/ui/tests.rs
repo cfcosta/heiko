@@ -752,6 +752,8 @@ fn the_issue_book_is_the_first_active_plugins_issues() {
                     blocks: Vec::new(),
                     tags: vec!["mine".into()],
                     shown_by: Some("closed".into()),
+                    prs: Vec::new(),
+                    github_issues: Vec::new(),
                 },
                 IssueHead {
                     id: "is-2".into(),
@@ -781,6 +783,7 @@ fn the_issue_book_is_the_first_active_plugins_issues() {
                 },
             ],
             save: Some("luau-project/tracker/save_issue".into()),
+            link_github: None,
         }
     );
     assert_eq!(book.in_column("ready").count(), 1);

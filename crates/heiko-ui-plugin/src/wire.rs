@@ -731,6 +731,24 @@ mod tests {
                     blocks: (0..some(&tc)).map(|_| reference(&tc)).collect(),
                     tags: (0..some(&tc)).map(|_| word(&tc)).collect(),
                     shown_by: maybe(&tc),
+                    prs: (0..some(&tc))
+                        .map(|_| crate::points::IssuePr {
+                            repo: word(&tc),
+                            number: tc.draw(gs::integers::<u64>().min_value(1)),
+                            url: word(&tc),
+                            state: word(&tc),
+                            checks: word(&tc),
+                            review: word(&tc),
+                        })
+                        .collect(),
+                    github_issues: (0..some(&tc))
+                        .map(|_| crate::points::GithubIssueLink {
+                            repo: word(&tc),
+                            number: tc.draw(gs::integers::<u64>().min_value(1)),
+                            title: word(&tc),
+                            url: word(&tc),
+                        })
+                        .collect(),
                 })
                 .collect(),
             moves: (0..some(&tc))
@@ -758,6 +776,7 @@ mod tests {
                 })
                 .collect(),
             save: maybe(&tc),
+            link_github: maybe(&tc),
         };
         wired_back(&book);
         assert_eq!(back(&book), book);

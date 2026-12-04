@@ -1052,6 +1052,8 @@ fn a_landing_tells_the_plugins_once() {
             RunLanded {
                 run,
                 repos: vec![REPO.to_owned()],
+                prs: Vec::new(),
+                stage: None,
             }
         )]
     );

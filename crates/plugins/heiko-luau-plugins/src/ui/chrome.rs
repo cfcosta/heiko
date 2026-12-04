@@ -351,7 +351,14 @@ pub(super) fn issue_book(
             for issue in table.get_mut("issues")?.as_array_mut()? {
                 as_lists(
                     issue.as_object_mut()?,
-                    &["runs", "waits_on", "blocks", "tags"],
+                    &[
+                        "runs",
+                        "waits_on",
+                        "blocks",
+                        "tags",
+                        "prs",
+                        "github_issues",
+                    ],
                 );
             }
             let mut book: IssueBook =
@@ -363,6 +370,9 @@ pub(super) fn issue_book(
             };
             if let Some(save) = &mut book.save {
                 own(save);
+            }
+            if let Some(link_github) = &mut book.link_github {
+                own(link_github);
             }
             for proposed in &mut book.moves {
                 own(&mut proposed.confirm.action);
