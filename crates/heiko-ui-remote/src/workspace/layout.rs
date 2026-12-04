@@ -18,6 +18,12 @@ impl Workspace {
         }
     }
 
+    /// Where the app's screen starts in the window, at the last frame:
+    /// the phone preview's corner, or below a phone's system bar.
+    pub fn screen_origin(&self) -> (f32, f32) {
+        self.origin
+    }
+
     /// The rem every size is in, as the zoom sets it.
     pub fn rem(&self) -> gpui::Pixels {
         px(16. * self.zoom)
@@ -155,6 +161,17 @@ impl Render for Workspace {
         // widths they would for a window that much smaller.
         let phone = self.phone_preview || width / self.zoom < PHONE_MAX;
         self.width = if self.phone_preview { px(390.) } else { width };
+        // The preview draws the phone in the middle of what the bars
+        // leave, as tall as the phone or the window, whichever is less.
+        self.origin = if self.phone_preview {
+            let tall = f32::from(height).min(844.);
+            (
+                (f32::from(width) - 390.) / 2.,
+                bars.top + (f32::from(height) - tall) / 2.,
+            )
+        } else {
+            (0., bars.top)
+        };
         // A run's pane, while open, takes the inspector's place.
         let pane = self.run_pane(cx);
         self.pane_title = pane.as_ref().map(|pane| pane.title.clone());
@@ -445,6 +462,10 @@ impl Workspace {
         if unseen {
             self.composer_unseen = true;
         }
+        // A plugin's area that held the keys and is drawn no more keeps
+        // them from every binding: Ctrl K would open nothing.
+        let stranded =
+            stranded || self.tree_widgets.borrow_mut().stranded(window, cx);
         if stranded || unseen || window.focused(cx).is_none() {
             self.focus.focus(window, cx);
         }

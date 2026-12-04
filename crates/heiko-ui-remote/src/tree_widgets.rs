@@ -60,6 +60,10 @@ impl<V> LruMap<V> {
         self.tick
     }
 
+    pub(crate) fn iter(&self) -> impl Iterator<Item = (&String, &V)> {
+        self.entries.iter().map(|(key, (value, _))| (key, value))
+    }
+
     pub(crate) fn get(&self, key: &str) -> Option<&V> {
         self.entries.get(key).map(|(value, _)| value)
     }
@@ -146,6 +150,8 @@ pub struct TreeWidgets {
     /// Each area that takes the keys: its focus, and the focus number it
     /// last took them for.
     areas: LruMap<(gpui::FocusHandle, Option<u64>)>,
+    /// The areas drawn in the frame being built.
+    drawn: std::collections::HashSet<String>,
     /// While the composer's place is drawn after holding the composer: an
     /// area drawn there takes the keys, whatever its focus number.
     pub(crate) composer_anew: bool,
@@ -159,8 +165,21 @@ impl Default for TreeWidgets {
             pictures: LruMap::new(MAX_PICTURES),
             trees: LruMap::new(MAX_TREES),
             areas: LruMap::new(MAX_AREAS),
+            drawn: std::collections::HashSet::new(),
             composer_anew: false,
         }
+    }
+}
+
+impl TreeWidgets {
+    /// Whether the keys are in an area the last frame did not draw (its
+    /// screen left, or its plugin drew it no more), where nothing takes
+    /// them and no binding of the window reaches: the next frame begins.
+    pub(crate) fn stranded(&mut self, window: &gpui::Window, cx: &App) -> bool {
+        let drawn = std::mem::take(&mut self.drawn);
+        self.areas.iter().any(|(id, (focus, _))| {
+            !drawn.contains(id) && focus.contains_focused(window, cx)
+        })
     }
 }
 
@@ -304,6 +323,7 @@ fn area(
     let (focus, refocus) = {
         let mut all = widgets.borrow_mut();
         let composer_anew = all.composer_anew;
+        all.drawn.insert(id.clone());
         let (focus, last) = all
             .areas
             .get_or_insert_with(id, || (cx.focus_handle(), None));

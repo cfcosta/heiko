@@ -17,7 +17,7 @@ const OWN_PLUGINS: &str = "heiko-own-plugins";
 
 pub static SCREENS: &[(&str, Screen)] = &[
     // The open project's inbox (ADR 0075), on each kind of item its
-    // boards draw: a run that asks to work in another repository, one
+    // boards draw: a run that asks the person a question, one
     // that stopped with its goal not met, one ready to land in two
     // repositories, a move it proposes once landed, changes not pushed,
     // issues ready to pick up, a rule holding a final answer, a server
@@ -66,11 +66,6 @@ pub static SCREENS: &[(&str, Screen)] = &[
     ("repository-open", |ws, _, cx| {
         ws.open_repositories(&"heiko-agent".into(), cx);
         ws.toggle_repo_row_menu("heiko-plugins", cx);
-    }),
-    // A run asks to work in the project's second repository (ADR
-    // 0075): its ask waits at the end of its chat.
-    ("repository-ask", |ws, _, cx| {
-        ws.navigate(Route::Run(RunId("plugin-docs".into())), cx)
     }),
     // A run ready to land in two repositories: one action lands both,
     // and each has its own.

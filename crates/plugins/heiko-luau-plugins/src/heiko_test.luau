@@ -1682,6 +1682,12 @@ local function make_app()
 		return self:resize(390, 844)
 	end
 
+	-- The phone as the demo's `--phone` draws it, in the middle of a
+	-- window 1440 × 900; the layout laws hold inside the phone.
+	function app:preview()
+		return call("preview")
+	end
+
 	function app:click(selector)
 		return call("click", { selector = tostring(selector) })
 	end

@@ -989,6 +989,7 @@ impl Workspace {
         Draw::new(&t, id.to_owned())
             .width(f32::from(self.screen_width()))
             .window((f32::from(self.width), f32::from(self.height)))
+            .origin(self.origin)
             .ui(self.ui_state.of(plugin))
             .on_act(on_act)
             .inputs(&inputs)

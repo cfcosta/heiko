@@ -171,6 +171,10 @@ struct Driver {
     host_updates: Vec<Value>,
     width: f32,
     height: f32,
+    /// The screen inside the window, as its left edge and its width: the
+    /// window's own but in the phone preview, where the phone is drawn
+    /// in the window's middle. The layout laws hold inside it.
+    screen: (f32, f32),
 }
 
 impl Driver {
@@ -225,6 +229,7 @@ impl Driver {
             host_updates: Vec::new(),
             width,
             height,
+            screen: (0., width),
         };
         driver.settle();
         driver
@@ -274,6 +279,21 @@ impl Driver {
 
     fn probed(&mut self) -> Vec<ProbedElement> {
         self.active_cx().update(|_, cx| probe::snapshot(cx))
+    }
+
+    /// What [`Self::probed`] finds, measured from the screen's left
+    /// edge, with the screen's width: what the layout laws read.
+    fn on_screen(&mut self) -> (Vec<ProbedElement>, f32) {
+        let (left, width) = self.screen;
+        let elements = self
+            .probed()
+            .into_iter()
+            .map(|mut el| {
+                el.bounds.origin.x -= px(left);
+                el
+            })
+            .collect();
+        (elements, width)
     }
 
     fn mode_label(&self) -> String {
@@ -388,6 +408,7 @@ impl Driver {
                 })? as f32;
                 self.width = width;
                 self.height = height;
+                self.screen = (0., width);
                 if self.in_tree {
                     let tree = self.ensure_tree();
                     *tree.width.borrow_mut() = width;
@@ -395,11 +416,31 @@ impl Driver {
                 } else {
                     let phone = width <= 500.;
                     self.workspace.update(&mut self.cx, |ws, cx| {
+                        ws.set_phone_preview(false, cx);
                         ws.set_frame(phone.then_some((width, height)), cx);
                     });
                     self.cx.simulate_resize(size(px(width), px(height)));
                 }
                 self.settle();
+                Ok(Value::Null)
+            }
+            // The phone as `--phone` draws it: 390 × 844 in the middle
+            // of a window 1440 × 900, the layout laws held inside the
+            // phone.
+            "preview" => {
+                self.in_tree = false;
+                self.width = 1440.;
+                self.height = 900.;
+                self.workspace.update(&mut self.cx, |ws, cx| {
+                    ws.set_frame(None, cx);
+                    ws.set_phone_preview(true, cx);
+                });
+                self.cx.simulate_resize(size(px(1440.), px(900.)));
+                self.settle();
+                let (left, _) = self
+                    .workspace
+                    .read_with(&self.cx, |ws, _| ws.screen_origin());
+                self.screen = (left, 390.);
                 Ok(Value::Null)
             }
             "click" => {
@@ -441,10 +482,12 @@ impl Driver {
                 self.host_updates.clear();
                 self.width = 1440.;
                 self.height = 900.;
+                self.screen = (0., 1440.);
                 if let Some(tree) = self.tree.as_ref() {
                     tree.acted.borrow_mut().clear();
                 }
                 self.workspace.update(&mut self.cx, |ws, cx| {
+                    ws.set_phone_preview(false, cx);
                     ws.set_frame(None, cx);
                     ws.finish_setup(cx);
                 });
@@ -556,11 +599,10 @@ impl Driver {
                 ))
             }
             "assert_layout_clean" => {
-                let elements = self.probed();
+                let (elements, width) = self.on_screen();
                 let mut problems = Vec::new();
                 for el in &elements {
-                    if let Some(issue) = layout_issue(el, &elements, self.width)
-                    {
+                    if let Some(issue) = layout_issue(el, &elements, width) {
                         problems
                             .push(format!("{}({:?}): {issue}", el.kind, el.id));
                     }
@@ -587,6 +629,7 @@ impl Driver {
 
     fn build_failure_context(&mut self, label: &str) -> String {
         let elements = self.probed();
+        let (on_screen, screen_width) = self.on_screen();
         let mode = self.mode_label();
         let mut out = String::new();
         let _ = writeln!(
@@ -603,7 +646,11 @@ impl Driver {
                 .iter()
                 .enumerate()
                 .map(|(i, el)| {
-                    (i, el, layout_issue(el, &elements, self.width))
+                    (
+                        i,
+                        el,
+                        layout_issue(&on_screen[i], &on_screen, screen_width),
+                    )
                 })
                 .collect();
         // Surface offending elements first if the screen has many controls.

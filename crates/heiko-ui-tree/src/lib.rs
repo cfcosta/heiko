@@ -193,6 +193,22 @@ fn card_title(children: &[Node]) -> String {
         .unwrap_or_default()
 }
 
+/// Whether a row's `children` are a mark and then one piece of words:
+/// a test's state and its name, a step's state and what it says.
+fn marked_words(children: &[Node]) -> bool {
+    matches!(
+        children,
+        [
+            Node::Status { .. } | Node::Icon { .. },
+            Node::Text { .. }
+                | Node::Rich { .. }
+                | Node::Mono { .. }
+                | Node::Toned { .. }
+                | Node::Stack { .. },
+        ]
+    )
+}
+
 /// Whether `node` is a row with its own rule under it, which touches
 /// the next such row in a stack.
 fn ruled_row(node: &Node) -> bool {
@@ -297,6 +313,10 @@ pub struct Draw<'a> {
     pub width: f32,
     /// The window's size, in pixels, where a modal lays its backdrop.
     pub window: (f32, f32),
+    /// Where the screen the tree is on starts in the window, in pixels:
+    /// a modal's backdrop starts there, so a phone drawn inside a larger
+    /// window, or below its system's bar, has it over its own screen.
+    pub origin: (f32, f32),
 }
 
 impl<'a> Draw<'a> {
@@ -312,6 +332,7 @@ impl<'a> Draw<'a> {
             fetches: None,
             width: 960.,
             window: (960., 720.),
+            origin: (0., 0.),
         }
     }
 
@@ -335,6 +356,11 @@ impl<'a> Draw<'a> {
 
     pub fn window(mut self, window: (f32, f32)) -> Self {
         self.window = window;
+        self
+    }
+
+    pub fn origin(mut self, origin: (f32, f32)) -> Self {
+        self.origin = origin;
         self
     }
 
@@ -826,9 +852,15 @@ impl<'a> Draw<'a> {
                 .typeset(Type::SMALL)
                 .child(rich(text, t.text_soft, t))
                 .into_any_element(),
-            Node::Mono { text } => {
-                mono(text.clone(), Type::PATH, t.text_soft).into_any_element()
-            }
+            // In a row too narrow for it, it wraps on a line of its own,
+            // and inside the line where it is longer than that.
+            Node::Mono { text } => heiko_ui_kit::probe::attach(
+                mono(text.clone(), Type::PATH, t.text_soft).min_w(size::NONE),
+                text.clone(),
+                "mono",
+                text.clone(),
+            )
+            .into_any_element(),
             Node::Num { text } => num(text.clone(), t).into_any_element(),
             Node::Say { text } => feed_prose(text, self.compact(), t)
                 .ml(size::NONE)
@@ -1143,6 +1175,27 @@ impl<'a> Draw<'a> {
                         }),
                 )
                 .into_any_element(),
+            // A row that leads with a mark and then says something keeps
+            // the words on the mark's line: they give way and wrap beside
+            // it, never under it (marks say state, on the line).
+            Node::Row { children } if marked_words(children) => {
+                let mut drawn =
+                    self.children(children, depth, path, cx).into_iter();
+                let mark = drawn.next();
+                div()
+                    .w_full()
+                    .min_w(size::NONE)
+                    .flex()
+                    .items_start()
+                    .gap(sp(2.))
+                    .children(
+                        mark.map(|mark| div().flex_shrink_0().child(mark)),
+                    )
+                    .children(drawn.map(|words| {
+                        div().flex_1().min_w(size::NONE).child(words)
+                    }))
+                    .into_any_element()
+            }
             Node::Row { children } => div()
                 .w_full()
                 .min_w(size::NONE)
@@ -1165,8 +1218,14 @@ impl<'a> Draw<'a> {
                     .children(drawn.into_iter().map(|piece| {
                         div().min_w(size::NONE).truncate().child(piece)
                     }))
+                    // The last takes the rest, and gives way as the others
+                    // do, by its width: a long lead leaves it its share.
                     .children(last.map(|piece| {
-                        div().flex_1().min_w(size::NONE).truncate().child(piece)
+                        div()
+                            .flex_grow(1.)
+                            .min_w(size::NONE)
+                            .truncate()
+                            .child(piece)
                     }))
                     .into_any_element()
             }
@@ -1890,7 +1949,10 @@ impl<'a> Draw<'a> {
                 gpui::deferred(
                     gpui::anchored()
                         .position_mode(gpui::AnchoredPositionMode::Window)
-                        .position(gpui::Point::default())
+                        .position(gpui::point(
+                            gpui::px(self.origin.0),
+                            gpui::px(self.origin.1),
+                        ))
                         .child(backdrop),
                 )
                 .with_priority(2)
@@ -2025,38 +2087,60 @@ impl<'a> Draw<'a> {
                 picked,
                 action,
                 args,
-            } => seg_control(
-                choices.iter().take(MAX_CHILDREN).enumerate().map(
-                    |(n, choice)| {
-                        // What the click sends: the piece's `args`, and
-                        // the choice's value.
-                        let mut sent = match args {
-                            Value::Object(args) => args.clone(),
-                            _ => Map::new(),
-                        };
-                        sent.insert("value".to_owned(), choice.value.clone());
-                        segment(
-                            choice.label.clone(),
-                            !picked.is_null() && *picked == choice.value,
-                            t,
-                        )
-                        .id(SharedString::from(format!("{path}:segment{n}")))
-                        .debug_selector(selector("segment", &choice.label))
-                        .when_some(
-                            self.click(Act::Plugin {
-                                action: action.clone(),
-                                args: Value::Object(sent),
-                            }),
-                            |segment, click| segment.on_click(click),
-                        )
-                    },
-                ),
-                t,
-            )
-            // Too many for one line, they wrap inside the outline.
-            .flex_wrap()
-            .max_w_full()
-            .into_any_element(),
+            } => {
+                let control = seg_control(
+                    choices.iter().take(MAX_CHILDREN).enumerate().map(
+                        |(n, choice)| {
+                            // What the click sends: the piece's `args`, and
+                            // the choice's value.
+                            let mut sent = match args {
+                                Value::Object(args) => args.clone(),
+                                _ => Map::new(),
+                            };
+                            sent.insert(
+                                "value".to_owned(),
+                                choice.value.clone(),
+                            );
+                            segment(
+                                choice.label.clone(),
+                                !picked.is_null() && *picked == choice.value,
+                                t,
+                            )
+                            .id(SharedString::from(format!(
+                                "{path}:segment{n}"
+                            )))
+                            .debug_selector(selector("segment", &choice.label))
+                            .when_some(
+                                self.click(Act::Plugin {
+                                    action: action.clone(),
+                                    args: Value::Object(sent),
+                                }),
+                                |segment, click| segment.on_click(click),
+                            )
+                        },
+                    ),
+                    t,
+                );
+                // A phone keeps them on one line, which scrolls sideways
+                // as its tabs do; wider, too many for one line wrap
+                // inside the outline.
+                if self.compact() {
+                    let id = format!("{path}:segments");
+                    return div()
+                        .max_w_full()
+                        .min_w(size::NONE)
+                        .child(heiko_ui_kit::probe::scroller(
+                            div()
+                                .id(SharedString::from(id.clone()))
+                                .flex()
+                                .overflow_x_scroll()
+                                .child(control),
+                            id,
+                        ))
+                        .into_any_element();
+                }
+                control.flex_wrap().max_w_full().into_any_element()
+            }
             Node::Link { label, to } => {
                 match self.click(Act::Navigate(to.clone())) {
                     Some(click) => text_link(label.clone(), Type::SMALL, t)

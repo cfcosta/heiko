@@ -56,6 +56,7 @@ type Acted = Rc<RefCell<Vec<Act>>>;
 struct Sandbox {
     node: Rc<RefCell<Node>>,
     width: Rc<RefCell<f32>>,
+    origin: Rc<RefCell<(f32, f32)>>,
     acted: Acted,
 }
 
@@ -72,7 +73,8 @@ impl Render for Sandbox {
         let draw = Draw::new(&theme, "laws")
             .on_act(Rc::new(move |act, _| acted.borrow_mut().push(act)))
             .width(width)
-            .window((width, 900.));
+            .window((width, 900.))
+            .origin(*self.origin.borrow());
         let drawn = draw.draw(&self.node.borrow(), cx);
         div().w(px(width)).child(drawn)
     }
@@ -82,6 +84,7 @@ struct Harness {
     cx: VisualTestContext,
     node: Rc<RefCell<Node>>,
     width: Rc<RefCell<f32>>,
+    origin: Rc<RefCell<(f32, f32)>>,
     acted: Acted,
 }
 
@@ -96,13 +99,19 @@ impl Harness {
             text: String::new(),
         }));
         let width_cell = Rc::new(RefCell::new(width));
+        let origin = Rc::new(RefCell::new((0., 0.)));
         let acted: Acted = Rc::default();
         let window = app.open_window(size(px(width), px(900.)), {
-            let (node, width_cell, acted) =
-                (node.clone(), width_cell.clone(), acted.clone());
+            let (node, width_cell, origin, acted) = (
+                node.clone(),
+                width_cell.clone(),
+                origin.clone(),
+                acted.clone(),
+            );
             move |_, _| Sandbox {
                 node,
                 width: width_cell,
+                origin,
                 acted,
             }
         });
@@ -111,13 +120,33 @@ impl Harness {
             cx,
             node,
             width: width_cell,
+            origin,
             acted,
         }
+    }
+
+    /// Shows `node` on a screen `width` wide whose corner is at `origin`
+    /// in a window `window` wide, as the phone preview draws a phone.
+    fn show_at(
+        &mut self,
+        node: Node,
+        width: f32,
+        origin: (f32, f32),
+        window: f32,
+    ) {
+        *self.node.borrow_mut() = node;
+        *self.width.borrow_mut() = width;
+        *self.origin.borrow_mut() = origin;
+        self.acted.borrow_mut().clear();
+        self.cx.simulate_resize(size(px(window), px(900.)));
+        self.cx.run_until_parked();
+        self.cx.update(|window, cx| window.draw(cx).clear(cx));
     }
 
     fn show(&mut self, node: Node, width: f32) {
         *self.node.borrow_mut() = node;
         *self.width.borrow_mut() = width;
+        *self.origin.borrow_mut() = (0., 0.);
         self.acted.borrow_mut().clear();
         self.cx.simulate_resize(size(px(width), px(900.)));
         self.cx.run_until_parked();
@@ -2027,5 +2056,185 @@ fn a_phones_tabs_scroll_and_none_draw_nothing() {
             320.,
         );
         harness.assert_layout_clean(320.);
+    }
+}
+
+/// The segments of one choice, at `width`: their tops, from left to right.
+fn segment_tops(
+    harness: &mut Harness,
+    choices: &[&str],
+    width: f32,
+) -> Vec<f32> {
+    harness.show(
+        Node::Segments {
+            choices: choices
+                .iter()
+                .map(|label| Segment {
+                    label: (*label).to_owned(),
+                    value: json!(label),
+                })
+                .collect(),
+            picked: json!(choices[0]),
+            action: "pick".to_owned(),
+            args: json!({}),
+        },
+        width,
+    );
+    harness.assert_layout_clean(width);
+    harness
+        .probed()
+        .into_iter()
+        .filter(|el| el.kind == "segment")
+        .map(|el| f32::from(el.bounds.origin.y))
+        .collect()
+}
+
+/// On a phone a choice's segments are one line, which scrolls sideways
+/// as a phone's tabs do; they never wrap into a second row.
+#[test]
+fn a_phones_segments_stay_on_one_line() {
+    let mut harness = Harness::new(320.);
+    hegel::hegel(|tc| {
+        let width = tc
+            .draw(gs::integers::<u16>().min_value(320).max_value(767))
+            as f32;
+        let count = tc.draw(gs::integers::<usize>().min_value(1).max_value(8));
+        let labels: Vec<String> =
+            (0..count).map(|_| draw_word(&tc)).collect();
+        let labels: Vec<&str> = labels.iter().map(String::as_str).collect();
+        let tops = segment_tops(&mut harness, &labels, width);
+        assert_eq!(tops.len(), count);
+        assert!(tops.iter().all(|top| *top == tops[0]), "{tops:?}");
+    });
+}
+
+/// Pinned: the New agent form's four models on a phone wrapped onto
+/// two lines.
+#[test]
+fn the_new_agents_models_are_one_line_on_a_phone() {
+    let mut harness = Harness::new(358.);
+    let models =
+        ["gpt-6.2-sol", "gpt-6-luna", "gpt-6.2-astra", "gpt-6.1-terra"];
+    let tops = segment_tops(&mut harness, &models, 358.);
+    assert_eq!(tops.len(), 4);
+    assert!(tops.iter().all(|top| *top == tops[0]), "{tops:?}");
+}
+
+/// Where the words of a row led by a mark start, at `width`.
+fn words_left(harness: &mut Harness, words: &str, width: f32) -> f32 {
+    harness.show(
+        Node::row([
+            Node::Status {
+                state: State::Met,
+                count: None,
+                label: None,
+            },
+            Node::stack([Node::Mono {
+                text: words.to_owned(),
+            }]),
+        ]),
+        width,
+    );
+    harness.assert_layout_clean(width);
+    let mono = harness
+        .probed()
+        .into_iter()
+        .find(|el| el.kind == "mono")
+        .expect("the words are drawn");
+    f32::from(mono.bounds.origin.x)
+}
+
+/// A row that leads with a mark keeps its words on the mark's line at
+/// any width: they start where they start for a short word, and wrap
+/// beside the mark.
+#[test]
+fn words_after_a_mark_stay_beside_it() {
+    let mut harness = Harness::new(320.);
+    let short = words_left(&mut harness, "ok", 1440.);
+    assert!(short > 0., "the words start after the mark");
+    hegel::hegel(|tc| {
+        let width = tc
+            .draw(gs::integers::<u16>().min_value(320).max_value(1440))
+            as f32;
+        let words = draw_label(&tc);
+        let left = words_left(&mut harness, &words, width);
+        assert_eq!(left, short, "{words:?}");
+    });
+}
+
+/// Pinned: on a phone, the longest of a plugin's tests dropped under
+/// its mark.
+#[test]
+fn a_long_test_name_stays_beside_its_mark_on_a_phone() {
+    let mut harness = Harness::new(358.);
+    let short = words_left(&mut harness, "push · says why it refused", 358.);
+    let long = words_left(
+        &mut harness,
+        "push · lets a run force-push its own bookmark",
+        358.,
+    );
+    assert_eq!(long, short);
+}
+
+/// The buttons of a modal drawn on a screen `width` wide whose corner
+/// is at `origin`: their left and right edges.
+fn modal_buttons(
+    harness: &mut Harness,
+    width: f32,
+    origin: (f32, f32),
+    window: f32,
+) -> Vec<(f32, f32)> {
+    harness.show_at(
+        Node::Modal {
+            title: "Add server".to_owned(),
+            children: vec![Node::row([
+                small_button("Cancel"),
+                small_button("Save"),
+            ])],
+            dismiss: None,
+        },
+        width,
+        origin,
+        window,
+    );
+    harness
+        .probed()
+        .into_iter()
+        .filter(|el| el.kind == "button")
+        .map(|el| {
+            let left = f32::from(el.bounds.origin.x);
+            (left, left + f32::from(el.bounds.size.width))
+        })
+        .collect()
+}
+
+/// A modal lies over the screen it is drawn for, wherever that screen
+/// is in its window: the phone preview's phone, below a phone's bar.
+#[test]
+fn a_modal_lies_over_its_own_screen() {
+    let mut harness = Harness::new(1440.);
+    hegel::hegel(|tc| {
+        let width = tc
+            .draw(gs::integers::<u16>().min_value(320).max_value(1440))
+            as f32;
+        let room = 1440 - width as u16;
+        let left = tc.draw(gs::integers::<u16>().max_value(room)) as f32;
+        let top = tc.draw(gs::integers::<u16>().max_value(60)) as f32;
+        let buttons = modal_buttons(&mut harness, width, (left, top), 1440.);
+        assert_eq!(buttons.len(), 2);
+        for (from, to) in buttons {
+            assert!(from >= left && to <= left + width + 1., "{from}..{to}");
+        }
+    });
+}
+
+/// Pinned: the phone preview drew MCP's Add server modal at the
+/// window's corner, off the phone in its middle.
+#[test]
+fn a_modal_is_on_the_phone_in_the_preview() {
+    let mut harness = Harness::new(1440.);
+    let left = (1440. - 390.) / 2.;
+    for (from, to) in modal_buttons(&mut harness, 390., (left, 28.), 1440.) {
+        assert!(from >= left && to <= left + 390., "{from}..{to}");
     }
 }

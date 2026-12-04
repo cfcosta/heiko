@@ -33,6 +33,12 @@ t.screen("example", function(app)
 end)
 ```
 
+`app:phone()` is a 390 × 844 window; `app:preview()` is the phone as
+`--demo --phone` draws it, in the middle of a 1440 × 900 window, with the
+layout laws held inside the phone. `layout_sweep.luau` opens every demo
+screen at all three under the laws, and `phone.luau` checks what the laws
+alone let slip on a phone.
+
 `heiko-plugin types` includes the full `ScreenApp` and `ProbedElement` Luau
 type definitions.
 

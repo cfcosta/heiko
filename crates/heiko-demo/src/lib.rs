@@ -308,9 +308,9 @@ pub fn history() -> Vec<RunView> {
                     body,
                 });
             }
-            // It asks to work in the project's second repository (ADR
-            // 0075), and its call waits for the person: after it read
-            // what heiko-agent has of the hooks.
+            // It asks the person a question, and waits for the answer
+            // (ADR 0075): after it read what the project has of the
+            // hooks.
             if id == "plugin-docs" {
                 let mut s = Script::for_run(view.id.clone());
                 s.turn();
@@ -343,6 +343,13 @@ pub fn history() -> Vec<RunView> {
                     lines(88),
                 );
                 view = play(view, s);
+                for body in luau(heiko_luau_plugins::names::ASK, "docs") {
+                    view.apply(&RunEvent::PluginReport {
+                        run: view.id.clone(),
+                        plugin: heiko_luau_plugins::NAME.into(),
+                        body,
+                    });
+                }
                 view.status = RunStatus::Running;
                 return view;
             }

@@ -211,6 +211,7 @@ impl Workspace {
             system_bars: _,
             width: _,
             height: _,
+            origin: _,
             _subscriptions: _,
             weak: _,
             // Plugins keep what interfaces share in their records, which

@@ -1874,6 +1874,79 @@ fn notes_cards_and_picks_follow_the_clicks(cx: &mut TestAppContext) {
     .run();
 }
 
+/// Ctrl K opens search from wherever the person is: an inbox item, a
+/// run, another project, after a plugin's area took the keys and left
+/// the screen with them.
+#[gpui::test]
+fn ctrl_k_opens_search_from_anywhere(cx: &mut TestAppContext) {
+    use hegel::generators as gs;
+
+    #[derive(Debug, Clone)]
+    enum Step {
+        Project(usize),
+        Item(usize),
+        Run(usize),
+    }
+    hegel::pretty_print_as_debug!(Step);
+
+    const PROJECTS: [&str; 3] = ["heiko-agent", "docbert", "homelab"];
+    const RUNS: [&str; 3] = ["plugin-docs", "retry-after", "lane-audit"];
+    let (workspace, mut cx, _) = open_demo(cx);
+    hegel::Hegel::new(|tc: hegel::TestCase| {
+        let step = hegel::compose!(|tc| {
+            let n = tc.draw(gs::integers::<usize>().max_value(2));
+            match tc.draw(gs::integers::<u8>().max_value(2)) {
+                0 => Step::Project(n),
+                1 => Step::Item(n),
+                _ => Step::Run(n),
+            }
+        });
+        let steps: Vec<Step> = tc.draw(gs::vecs(step).max_size(6));
+        for step in &steps {
+            workspace.update(&mut cx, |ws, cx| match *step {
+                Step::Project(n) => ws.choose_project(&PROJECTS[n].into(), cx),
+                Step::Item(n) => {
+                    ws.open_inbox(false, cx);
+                    if n < ws.inbox_waiting().len() {
+                        ws.select_inbox(n, cx);
+                    }
+                }
+                Step::Run(n) => ws.navigate(
+                    Route::Run(heiko_agent::tool::RunId(RUNS[n].into())),
+                    cx,
+                ),
+            });
+            cx.run_until_parked();
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+            cx.simulate_keystrokes("ctrl-k");
+            workspace.read_with(&cx, |ws, _| {
+                assert!(ws.is_searching(), "after {steps:?}");
+            });
+            workspace.update(&mut cx, |ws, cx| ws.close_search(cx));
+        }
+    })
+    .settings(hegel::Settings::new().test_cases(60))
+    .run();
+}
+
+/// Pinned: with heiko-agent's inbox on `plugin-docs`, whose question
+/// took the keys, choosing another project left them in an area no
+/// longer drawn, and Ctrl K opened nothing.
+#[gpui::test]
+fn ctrl_k_opens_search_after_a_question_leaves_the_screen(
+    cx: &mut TestAppContext,
+) {
+    let (workspace, mut cx, _) = open_demo(cx);
+    cx.run_until_parked();
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+    workspace.update(&mut cx, |ws, cx| {
+        ws.choose_project(&"homelab".into(), cx)
+    });
+    cx.run_until_parked();
+    cx.simulate_keystrokes("ctrl-k");
+    workspace.read_with(&cx, |ws, _| assert!(ws.is_searching()));
+}
+
 /// A fork lands from the compare screen: a preview first, then the
 /// landing, which leaves a card in the parent's chat, closes the fork,
 /// and opens the parent.

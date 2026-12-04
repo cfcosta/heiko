@@ -1,6 +1,7 @@
 -- The questions the demo shows waiting, as the plugin leaves and draws
 -- them: untouched, a checklist's note being written, and on the review;
--- and another chat waiting on one question.
+-- another chat waiting on one question; and the run the inbox's board
+-- opens on, waiting on one question with two answers.
 local heiko = require("heiko")
 local t = heiko.test
 
@@ -90,6 +91,21 @@ t.fixture("sweep", function()
 				options = {
 					{ label = "Delete them", description = "No run uses them." },
 					{ label = "Keep them", description = "Look at them first." },
+				},
+			},
+		},
+	}, {})
+end)
+
+t.fixture("docs", function()
+	return demo_of("plugin-docs", "call_docs", {
+		questions = {
+			{
+				question = "hooks.rs and plugins.md disagree on two hooks. Which should the reference follow?",
+				header = "Hooks",
+				options = {
+					{ label = "hooks.rs", description = "What the code does." },
+					{ label = "plugins.md", description = "What the docs promised." },
 				},
 			},
 		},

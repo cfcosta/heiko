@@ -552,6 +552,7 @@ export type ScreenApp = {
 	resize: (self: ScreenApp, width: number, height: number) -> (),
 	desktop: (self: ScreenApp) -> (),
 	phone: (self: ScreenApp) -> (),
+	preview: (self: ScreenApp) -> (),
 	click: (self: ScreenApp, selector: string) -> (),
 	click_xy: (self: ScreenApp, x: number, y: number) -> (),
 	reset: (self: ScreenApp) -> (),

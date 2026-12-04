@@ -720,6 +720,10 @@ pub struct Workspace {
     /// The window's height at the last frame, where a plugin's modal
     /// lays its backdrop.
     pub(crate) height: gpui::Pixels,
+    /// Where the app's screen starts in the window at the last frame:
+    /// below the system's bar on a phone, and the phone's own corner in
+    /// the phone preview, where a plugin's modal lays its backdrop.
+    pub(crate) origin: (f32, f32),
     _subscriptions: Vec<Subscription>,
     /// The workspace itself, for plugins' handles.
     pub(crate) weak: gpui::WeakEntity<Workspace>,
@@ -1006,6 +1010,7 @@ impl Workspace {
             system_bars: None,
             width: NARROW_MAX,
             height: px(900.),
+            origin: (0., 0.),
             _subscriptions: subscriptions,
         };
         // Scrolling up stops following new output; back at the bottom,
