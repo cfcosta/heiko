@@ -844,10 +844,10 @@ after a change to heiko-ai went from 205 s to 115 s on one machine.
 
 ## CI tiers
 
-| Tier    | When       | Runs                                                                                                                                                                              |
-| ------- | ---------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Check   | every push | `nix fmt` check, `cargo clippy --all-targets -D warnings`, `cargo nextest run --release --profile ci` (all but the model tests), `cargo sqlx prepare --check`, `cargo deny check` |
-| Nightly | once a day | `cargo nextest run --release --profile models` (the model tests), then `cargo nextest run --release --run-ignored only` (nightly properties)                                      |
+| Tier    | When       | Runs                                                                                                                                                                                                  |
+| ------- | ---------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Check   | every push | `nix fmt` check, `cargo clippy --all-targets -D warnings`, `cargo nextest run --cargo-profile release-tests --profile ci` (all but the model tests), `cargo sqlx prepare --check`, `cargo deny check` |
+| Nightly | once a day | `cargo nextest run --cargo-profile release-tests --profile models` (the model tests), then the same with `--run-ignored only` (nightly properties)                                                    |
 
 The model tests are the tests in `*_model` modules, in heiko-vcs-host's
 `model`, and heiko-vcs-host's tests that check parity with the jj or git
@@ -857,10 +857,16 @@ profiles. A new model test goes in a module so named, a `tests/*_model.rs`
 file, or both filters gain it; so does a new parity test. Locally, a plain
 `cargo nextest run --release` still runs everything.
 
-Tests run in release in CI, as they do locally: the debug test binaries,
+Tests run optimized in CI, as they do locally: the debug test binaries,
 each linking GPUI or jj-lib, come to over 40 GB, more than a hosted
-runner's disk holds. `.github/actions/free-disk` also clears the
-runner's unused toolchains first.
+runner's disk holds. CI builds them with the `release-tests` profile
+(`Cargo.toml`): release with heiko's own crates at opt-level 1, which
+halves their compile time on a 4-core runner while the tests run as
+fast as in release; the dependencies, at opt-level 3, come from the
+build cache. Its key follows the lockfiles and the dev shell's Rust
+version, not `flake.lock`, so a flake update keeps the cache.
+`.github/actions/free-disk` also clears the runner's unused toolchains
+first.
 
 The Check tier's tests should stay under five minutes of running. If they
 grow past that, move cases to nightly variants rather than lowering the

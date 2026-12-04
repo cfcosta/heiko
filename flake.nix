@@ -179,7 +179,7 @@
                   "heiko"
                   "heiko-plugin"
                 ];
-                # Tests run in CI (`cargo nextest run --release`); skip them
+                # Tests run in CI (`cargo nextest run`); skip them
                 # during `nix build` / `nixos-rebuild`.
                 doCheck = false;
 

@@ -31,12 +31,14 @@ jobs:
       - uses: ./.github/actions/free-disk
       - uses: DeterminateSystems/determinate-nix-action@main
       - uses: DeterminateSystems/flakehub-cache-action@main
-      # Keyed on the flake's toolchain, not the runner's own rustup, which
-      # changes almost daily and made most runs miss the cache.
+      # The key's Rust version is the dev shell's, not the runner's own
+      # rustup, which changes almost daily and made most runs miss. The
+      # key follows the lockfiles and the toolchain, not flake.lock: a
+      # flake update that keeps the compiler keeps the compiled
+      # dependencies, and a newer key still restores an older cache.
       - uses: Swatinem/rust-cache@v2
         with:
-          add-rust-environment-hash-key: false
-          key: ${{ hashFiles('flake.lock', 'rust-toolchain.toml') }}
+          cmd-format: nix develop -c {0}
 
       - name: Format
         run: nix fmt -- --ci
@@ -59,12 +61,13 @@ jobs:
       - name: Allow user namespaces
         run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
 
-      # In release, as developers run them: the debug test binaries,
-      # each with GPUI or jj-lib linked in, come to over 40 GB and fill
-      # the runner's disk; the release ones come to about 8 GB. The model
-      # tests run nightly: the `ci` profile leaves them out.
+      # In the release-tests profile (Cargo.toml), as developers run
+      # them: the debug test binaries, each with GPUI or jj-lib linked
+      # in, come to over 40 GB and fill the runner's disk; the release
+      # ones come to about 8 GB. The model tests run nightly: the `ci`
+      # profile leaves them out.
       - name: Tests
-        run: nix develop -c cargo nextest run --release --workspace --no-fail-fast --profile ci
+        run: nix develop -c cargo nextest run --cargo-profile release-tests --workspace --no-fail-fast --profile ci
 
       - name: sqlx offline metadata is current
         working-directory: crates/heiko-store-sqlite

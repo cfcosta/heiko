@@ -203,3 +203,16 @@ heiko-ui-plugin = { path = "crates/heiko-ui-plugin", version = "0.1.0" }
 heiko-ui-remote = { path = "crates/heiko-ui-remote", version = "0.1.0" }
 heiko-plugins = { path = "crates/heiko-plugins", version = "0.1.0" }
 heiko-demo = { path = "crates/heiko-demo", version = "0.1.0" }
+
+# What CI builds the tests with: release, but heiko's own
+# crates at opt-level 1. They are most of a test build's compile time
+# (2,763 of 4,114 s at -j4, as much again for each crate's unit tests)
+# and at opt-level 1 compile in about half that, while the tests run as
+# fast: the time they spend is in the dependencies, still at opt-level 3.
+# opt-level 0 overflows the stack in the Luau package tests.
+[profile.release-tests]
+inherits = "release"
+opt-level = 1
+
+[profile.release-tests.package."*"]
+opt-level = 3
