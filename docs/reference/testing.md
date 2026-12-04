@@ -849,10 +849,12 @@ after a change to heiko-ai went from 205 s to 115 s on one machine.
 | Check   | every push | `nix fmt` check, `cargo clippy --all-targets -D warnings`, `cargo nextest run --release --profile ci` (all but the model tests), `cargo sqlx prepare --check`, `cargo deny check` |
 | Nightly | once a day | `cargo nextest run --release --profile models` (the model tests), then `cargo nextest run --release --run-ignored only` (nightly properties)                                      |
 
-The model tests are the tests in `*_model` modules, and in heiko-vcs-host's
-`model`: `.config/nextest.toml` names them in the `ci` and `models`
+The model tests are the tests in `*_model` modules, in heiko-vcs-host's
+`model`, and heiko-vcs-host's tests that check parity with the jj or git
+CLI (the ones that compare with `jj_cli::matching_jj` or with what `git`
+reports): `.config/nextest.toml` names them in the `ci` and `models`
 profiles. A new model test goes in a module so named, a `tests/*_model.rs`
-file, or both filters gain it. Locally, a plain
+file, or both filters gain it; so does a new parity test. Locally, a plain
 `cargo nextest run --release` still runs everything.
 
 Tests run in release in CI, as they do locally: the debug test binaries,

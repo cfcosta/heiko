@@ -10,18 +10,35 @@ command = "scripts/no-disk-syncs.sh"
 filter = "all()"
 setup = "no-disk-syncs"
 
-# The state-machine model tests: the slowest half of the suite, run by the
+# The state-machine model tests, and heiko-vcs-host's tests that check
+# parity with the jj or git CLI: the slowest half of the suite, run by the
 # Nightly tier rather than on every push (docs/reference/testing.md, "CI
 # tiers"). `ci` leaves them out; `models` runs only them. Keep the two
 # filters each other's opposite.
 [profile.ci]
 default-filter = """
 not (test(/(^|::)[a-z0-9_]*_model::/)
-  | (package(heiko-vcs-host) & binary(=tests) & test(/^model::/)))
+  | (package(heiko-vcs-host) & binary(=tests) & (
+      test(/^(model|worktrees|git_lock|operations_jj_cli|jj_cli_repo_format)::/)
+      | test(/^run_heads::(run_heads_are_refs_no_branch_or_bookmark_shows|old_run_bookmarks_become_the_same_heads)$/)
+      | test(/^clone_trunk_config::(a_clone_sets_trunk_as_jj_git_clone_does|a_clone_keeps_what_the_repository_config_held)$/)
+      | test(=immutable_config::the_jj_cli_finds_the_same_immutable_commits)
+      | test(/^inspect::(inspection_sees_what_git_sees|lfs_and_submodules_are_refused_where_git_has_them|inspection_sees_what_jj_sees)$/)
+      | test(/^local_setup::(setup_leaves_the_persons_git_as_it_was|a_failed_setup_leaves_the_folder_as_it_was|a_crashed_setup_is_taken_away_by_the_next|setup_matches_jj_git_init_colocate|a_tracked_branch_follows_origin_as_jj_moves_it|the_persons_head_and_index_move_only_with_them)$/)
+      | test(/^main_workspace::(an_old_checkout_opens_renamed_and_goes_on_as_a_new_one|heiko_forgets_a_run_as_jj_workspace_remove_does|a_sweep_never_forgets_the_persons_workspaces)$/)
+    )))
 """
 
 [profile.models]
 default-filter = """
 test(/(^|::)[a-z0-9_]*_model::/)
-  | (package(heiko-vcs-host) & binary(=tests) & test(/^model::/))
+  | (package(heiko-vcs-host) & binary(=tests) & (
+      test(/^(model|worktrees|git_lock|operations_jj_cli|jj_cli_repo_format)::/)
+      | test(/^run_heads::(run_heads_are_refs_no_branch_or_bookmark_shows|old_run_bookmarks_become_the_same_heads)$/)
+      | test(/^clone_trunk_config::(a_clone_sets_trunk_as_jj_git_clone_does|a_clone_keeps_what_the_repository_config_held)$/)
+      | test(=immutable_config::the_jj_cli_finds_the_same_immutable_commits)
+      | test(/^inspect::(inspection_sees_what_git_sees|lfs_and_submodules_are_refused_where_git_has_them|inspection_sees_what_jj_sees)$/)
+      | test(/^local_setup::(setup_leaves_the_persons_git_as_it_was|a_failed_setup_leaves_the_folder_as_it_was|a_crashed_setup_is_taken_away_by_the_next|setup_matches_jj_git_init_colocate|a_tracked_branch_follows_origin_as_jj_moves_it|the_persons_head_and_index_move_only_with_them)$/)
+      | test(/^main_workspace::(an_old_checkout_opens_renamed_and_goes_on_as_a_new_one|heiko_forgets_a_run_as_jj_workspace_remove_does|a_sweep_never_forgets_the_persons_workspaces)$/)
+    ))
 """
