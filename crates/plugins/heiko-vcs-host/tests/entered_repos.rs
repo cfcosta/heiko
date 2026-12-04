@@ -1431,3 +1431,101 @@ fn home_repository_is_addressable_by_name() {
         }
     });
 }
+
+/// ADR 0077: `has_run_commits`, `replay_run`, and `keep_local_bookmark`
+/// operate uniformly across mounted repositories without ever moving
+/// local `main`.
+#[test]
+fn multi_repo_replay_and_local_bookmark_never_touch_main() {
+    let root = tempfile::tempdir().unwrap();
+    let project = Arc::new(Project::new(root.path()));
+    runtime().block_on(async {
+        let store = heiko_store_sqlite::memory().await.unwrap();
+        let home = project.workspace(0).await;
+        home.set_home_name("core");
+        project.enter(&home, 0).await.unwrap();
+        project.enter(&home, 1).await.unwrap();
+
+        let core_trunk_before = project.repositories[0].trunk().await.unwrap();
+        let docs_trunk_before = project.repositories[1].trunk().await.unwrap();
+
+        let llm = ScriptedModel::new()
+            .turn(|t| {
+                t.tool_call(
+                    "put",
+                    json!({ "path": "core.txt", "content": "v1\n" }),
+                )
+            })
+            .turn(|t| {
+                t.tool_call(
+                    "vcs_commit",
+                    json!({ "message": "feat(core): add core.txt", "repository": "core" }),
+                )
+            })
+            .turn(|t| {
+                t.tool_call(
+                    "put",
+                    json!({ "repository": "docs", "path": "docs.md", "content": "doc\n" }),
+                )
+            })
+            .turn(|t| {
+                t.tool_call(
+                    "vcs_commit",
+                    json!({ "message": "docs: add docs.md", "repository": "docs" }),
+                )
+            })
+            .turn(|t| t.text("done"));
+
+        let outcome = project
+            .agent(llm, &home)
+            .run("ship across core and docs", &store)
+            .await
+            .unwrap();
+        let run = &outcome.run;
+
+        assert!(project.repositories[0].has_run_commits(run).await.unwrap());
+        assert!(project.repositories[1].has_run_commits(run).await.unwrap());
+        assert!(!project.repositories[2].has_run_commits(run).await.unwrap());
+
+        let replayed_core = project.repositories[0]
+            .replay_run(run, None)
+            .await
+            .unwrap();
+        let replayed_docs = project.repositories[1]
+            .replay_run(run, None)
+            .await
+            .unwrap();
+        assert_eq!(replayed_core.commits.len(), 1);
+        assert_eq!(replayed_docs.commits.len(), 1);
+
+        // Local-only bookmark keeps commits under `ship/...` and refuses `main`.
+        assert!(
+            project.repositories[0]
+                .keep_local_bookmark(run, "main")
+                .await
+                .is_err()
+        );
+        let saved = project.repositories[0]
+            .keep_local_bookmark(run, "ship/is-10-feature")
+            .await
+            .unwrap();
+        assert!(saved.is_some());
+        assert_eq!(
+            project.repositories[2]
+                .keep_local_bookmark(run, "ship/is-10-feature")
+                .await
+                .unwrap(),
+            None
+        );
+        assert_eq!(
+            project.repositories[0].trunk().await.unwrap(),
+            core_trunk_before,
+            "local main must never move"
+        );
+        assert_eq!(
+            project.repositories[1].trunk().await.unwrap(),
+            docs_trunk_before,
+            "local main must never move"
+        );
+    });
+}

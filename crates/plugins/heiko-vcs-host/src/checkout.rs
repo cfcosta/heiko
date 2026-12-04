@@ -1394,6 +1394,34 @@ impl CheckoutRepo {
             .map(|id| id.hex()))
     }
 
+    /// Sets local bookmark `name` to `commit_hex` (ADR 0077), refusing
+    /// trunk (`main`) so local trunk is never mutated by a run's landing.
+    pub fn set_bookmark(
+        &self,
+        name: &str,
+        commit_hex: &str,
+    ) -> anyhow::Result<()> {
+        let trunk = self.trunk_name()?;
+        anyhow::ensure!(
+            name != trunk && name != "main",
+            "Refusing to move local trunk bookmark `{name}`"
+        );
+        let repo_lock = self.lock()?;
+        let repo = self.load()?;
+        let target = commit(&repo, commit_hex)?;
+        let mut tx = repo.start_transaction();
+        tx.repo_mut().set_local_bookmark_target(
+            RefName::new(name),
+            jj_lib::op_store::RefTarget::normal(target.id().clone()),
+        );
+        crate::colocate::commit(
+            tx,
+            format!("set bookmark {name}"),
+            &repo_lock.git()?,
+        )?;
+        Ok(())
+    }
+
     /// Removes the local bookmark `name`, if there is one. The commits it
     /// named stay.
     pub fn remove_bookmark(&self, name: &str) -> Result<(), VcsError> {

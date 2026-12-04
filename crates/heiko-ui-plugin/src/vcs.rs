@@ -742,4 +742,29 @@ pub trait Repository: Send + Sync {
         files: &'a [RepoFile],
         description: &'a str,
     ) -> HostFuture<'a, anyhow::Result<String>>;
+
+    /// Whether `run` has at least one commit ahead of trunk in this
+    /// repository (ADR 0077). Used to skip untouched repositories when
+    /// shipping a multi-repo run.
+    fn has_run_commits<'a>(
+        &'a self,
+        run: &'a RunId,
+    ) -> HostFuture<'a, anyhow::Result<bool>> {
+        Box::pin(async move { Ok(self.run_head(run).await?.is_some()) })
+    }
+
+    /// Creates or advances a local bookmark `bookmark` at `run`'s head in
+    /// a local-only repository without touching `main`/trunk (ADR 0077).
+    /// Returns `Ok(Some(commit_hex))` when `run` had commits, `Ok(None)`
+    /// when `run` had no commits in this repository.
+    fn keep_local_bookmark<'a>(
+        &'a self,
+        run: &'a RunId,
+        bookmark: &'a str,
+    ) -> HostFuture<'a, anyhow::Result<Option<String>>> {
+        let _ = (run, bookmark);
+        Box::pin(async {
+            anyhow::bail!("this repository does not support `keep_local_bookmark`")
+        })
+    }
 }

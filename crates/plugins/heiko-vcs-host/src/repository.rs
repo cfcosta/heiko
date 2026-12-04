@@ -611,6 +611,46 @@ impl vcs::Repository for JjRepository {
         })
     }
 
+    fn has_run_commits<'a>(
+        &'a self,
+        run: &'a RunId,
+    ) -> HostFuture<'a, anyhow::Result<bool>> {
+        let head = Head::Run(run.clone());
+        Box::pin(async move {
+            self.checkout
+                .read(move |checkout| {
+                    let Some(commit) = checkout.head(&head)? else {
+                        return anyhow::Ok(false);
+                    };
+                    Ok(!checkout.stack(&commit)?.is_empty())
+                })
+                .await
+        })
+    }
+
+    fn keep_local_bookmark<'a>(
+        &'a self,
+        run: &'a RunId,
+        bookmark: &'a str,
+    ) -> HostFuture<'a, anyhow::Result<Option<String>>> {
+        let head = Head::Run(run.clone());
+        let bookmark = bookmark.to_owned();
+        Box::pin(async move {
+            self.checkout
+                .run(move |checkout| {
+                    let Some(commit) = checkout.head(&head)? else {
+                        return anyhow::Ok(None);
+                    };
+                    if checkout.stack(&commit)?.is_empty() {
+                        return Ok(None);
+                    }
+                    checkout.set_bookmark(&bookmark, &commit)?;
+                    Ok(Some(commit))
+                })
+                .await
+        })
+    }
+
     fn commit_folder_on_trunk<'a>(
         &'a self,
         folder: &'a str,
@@ -652,12 +692,13 @@ fn replay(
         anyhow::bail!("The run has no commits, so there is nothing to propose");
     }
     let trunk = checkout.trunk_name()?;
-    let upstream = || {
-        checkout.upstream()?.ok_or_else(|| {
+    let upstream = || match checkout.upstream()? {
+        Some(up) => Ok(up),
+        None => checkout.trunk().map_err(|_| {
             anyhow::anyhow!(
                 "The remote has no {trunk} for the pull request to go on"
             )
-        })
+        }),
     };
     let (onto, changes) = match after {
         // Changes keep their ids when a landing restacks them.
