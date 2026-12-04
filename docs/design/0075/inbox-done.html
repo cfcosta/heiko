@@ -45,14 +45,14 @@
 <button type="button" class="row"><svg class="ic"><use href="#i-plus"/></svg>New run<span class="meta"><kbd>ctrl n</kbd></span></button>
 <button type="button" class="row"><svg class="ic"><use href="#i-search"/></svg>Search<span class="meta"><kbd>ctrl k</kbd></span></button>
 
-<a href="#" class="row on" aria-current="page">Inbox<span class="badge hot">7</span></a>
+<a href="#" class="row on" aria-current="page">Inbox<span class="badge hot">8</span></a>
 
 <h2 class="sec">Runs</h2>
 <a href="#" class="row"><svg class="ic st-working" role="img" aria-label="Working"><use href="#i-working"/></svg>retry-after</a>
 <div class="tree">
 <a href="#" class="row"><svg class="ic st-done" role="img" aria-label="Done"><use href="#i-done"/></svg>backoff, fork</a>
 <a href="#" class="row" style="color: var(--text-3)"><svg class="ic st-done" role="img" aria-label="Done"><use href="#i-done"/></svg>rotation-jitter</a>
-<a href="#" class="row"><svg class="ic st-working" role="img" aria-label="Working"><use href="#i-working"/></svg>plugin-docs</a>
+<a href="#" class="row"><svg class="ic st-ask" role="img" aria-label="Asks you"><use href="#i-ask"/></svg>plugin-docs</a>
 <a href="#" class="row"><svg class="ic st-ready" role="img" aria-label="Ready to land"><use href="#i-land"/></svg>mutants-triage</a>
 <a href="#" class="row"><svg class="ic st-stopped" role="img" aria-label="Stopped"><use href="#i-stopped"/></svg>lane-audit</a>
 </div>
@@ -73,7 +73,7 @@
 <a href="#" class="row">Models and accounts</a>
 </div>
 <div class="pop" role="menu" aria-label="Projects">
-<a href="#" class="row on" role="menuitem"><span class="sq cur" aria-hidden="true">H</span>heiko-agent<span class="badge hot">7</span></a>
+<a href="#" class="row on" role="menuitem"><span class="sq cur" aria-hidden="true">H</span>heiko-agent<span class="badge hot">8</span></a>
 <a href="#" class="row" role="menuitem"><span class="sq dim" aria-hidden="true">D</span>docbert<span class="badge hot">2</span></a>
 <a href="#" class="row" role="menuitem"><span class="sq dim" aria-hidden="true">Ho</span>homelab</a>
 <hr>
@@ -83,13 +83,12 @@
 
 <main class="main" style="flex-direction: row; flex-wrap: wrap">
 <nav class="list" aria-label="Inbox">
-<header class="bar" style="padding-left: 16px"><span style="display: flex; gap: 2px; margin-left: -6px"><button type="button" class="tabx" aria-pressed="false">Waiting<span class="badge hot">7</span></button><button type="button" class="tabx on" aria-pressed="true">Done</button></span><span class="grow"><button type="button" class="btn sm"><svg class="ic" style="width: 12px; height: 12px"><use href="#i-plus"/></svg>New run</button></span></header>
-<a href="#" class="item was on"><svg class="ic st-done"><use href="#i-ask"/></svg><b>plugin-docs</b><span class="t"></span><p>You allowed heiko-plugins</p></a>
-<a href="#" class="item was"><svg class="ic st-done"><use href="#i-land"/></svg><b>rotation-jitter</b><span class="t"></span><p>Landed in heiko-agent and heiko-plugins</p></a>
+<header class="bar" style="padding-left: 16px"><span style="display: flex; gap: 2px; margin-left: -6px"><button type="button" class="tabx" aria-pressed="false">Waiting<span class="badge hot">8</span></button><button type="button" class="tabx on" aria-pressed="true">Done</button></span><span class="grow"><button type="button" class="btn sm"><svg class="ic" style="width: 12px; height: 12px"><use href="#i-plus"/></svg>New run</button></span></header>
+<a href="#" class="item was on"><svg class="ic st-done"><use href="#i-land"/></svg><b>rotation-jitter</b><span class="t"></span><p>Landed in heiko-agent and heiko-plugins</p></a>
 </nav>
 <div style="flex: 999 1 480px; min-width: 0; display: flex; flex-direction: column">
 <header class="bar">
-<span class="crumb" style="display: flex; align-items: center; gap: 8px"><svg class="ic st-working" role="img" aria-label="Working"><use href="#i-working"/></svg><b>plugin-docs</b></span>
+<span class="crumb" style="display: flex; align-items: center; gap: 8px"><svg class="ic st-done" role="img" aria-label="Landed"><use href="#i-done"/></svg><b>rotation-jitter</b></span>
 <span class="grow"><button type="button" class="btn ghost">Open the run <kbd>↵</kbd></button></span>
 </header>
 <div class="thread">
@@ -97,22 +96,22 @@
 <div class="feed">
 <div class="evs">
 <div class="ev"><span class="i"><svg class="ic "><use href="#i-chev"/></svg></span><a href="#" class="more">Earlier steps</a><span class="r"></span></div>
-<div class="ev"><span class="i"><svg class="ic "><use href="#i-file"/></svg></span><span class="w"><b>read</b><span class="s path">docs/reference/plugins.md</span></span><span class="r">212 lines</span></div>
-<div class="ev"><span class="i"><svg class="ic "><use href="#i-file"/></svg></span><span class="w"><b>read</b><span class="s path">crates/heiko-plugins/src/hooks.rs</span></span><span class="r">140 lines</span></div>
-<div class="ev"><span class="i"><svg class="ic "><use href="#i-file"/></svg></span><span class="w"><b>read</b><span class="s path">crates/heiko-plugins/src/manifest.rs</span></span><span class="r">88 lines</span></div>
-<div class="ev"><span class="i"><svg class="ic st-done"><use href="#i-ask"/></svg></span><span class="w"><b>ask</b><span class="s">The hooks live in heiko-plugins. Work there as well as in heiko-agent?</span></span><span class="r">allowed</span></div>
 </div>
+<p class="say in">Each deadline is <code>opened_at + MAX_AGE</code>, so connections opened in one burst expire in one burst. I'll draw a jitter once, when the connection opens.</p>
+<div class="evs">
+<div class="ev"><span class="i"><svg class="ic "><use href="#i-pencil"/></svg></span><span class="w"><b>edit</b><span class="s path">crates/heiko-ai/src/ws/proto/pool.rs</span></span><span class="r"><span class="plus">+3</span><span class="minus">−1</span></span></div>
+<div class="ev"><span class="i"><svg class="ic "><use href="#i-term"/></svg></span><span class="w"><b>exec_command</b><span class="s path">cargo nextest run -p heiko-ai ws::</span></span><span class="r">52 passed, 4.2 s</span></div>
+</div>
+<p class="say in">Draws a jitter of up to 10% of <code>MAX_AGE</code> when the connection opens. One field, one line in <code>deadline()</code>. The reviewer approved it with no problems.</p>
+<div class="endc multi">
+<div><b>Landed on retry-after</b><div class="acts"><button type="button" class="btn md">Open retry-after</button></div></div>
+<div class="rp"><svg class="ic "><use href="#i-branch"/></svg>heiko-agent<span class="num"><span class="plus">+3</span><span class="minus">−1</span></span><button type="button" class="btn sm">Push<span class="badge">3</span></button></div>
+<div class="rp"><svg class="ic "><use href="#i-branch"/></svg>heiko-plugins<span class="num"><span class="plus">+12</span><span class="minus">−0</span></span><svg class="ic st-done" role="img" aria-label="Pushed"><use href="#i-done"/></svg></div>
+</div>
+<div class="endc"><b>Landed in heiko-agent and heiko-plugins</b><div class="acts"><button type="button" class="btn md primary">Move to Done</button><button type="button" class="btn md">Leave in To land</button></div></div>
 </div>
 
-<form class="composer" style="margin-top: auto">
-<label for="steer-ph" class="sr">Steer the run</label>
-<textarea id="steer-ph" name="steer" rows="1" placeholder="Steer the run"></textarea>
-<div class="tools">
-<span class="with">with <button type="button" class="word">gpt-6.2-sol</button> <button type="button" class="word">auto</button></span>
-<span class="hints"><button type="button" class="ib" aria-label="Attach a file" title="Attach a file">@</button><button type="button" class="ib" aria-label="Run a command" title="Run a command">/</button></span>
-<button type="submit" class="btn primary">Send <kbd>↵</kbd></button>
-</div>
-</form>
+<div class="endc" style="margin-top: auto"><b>This run landed. It takes no more messages.</b><div class="acts"><button type="button" class="btn md primary">New run</button></div></div>
 </div>
 </div>
 </div>

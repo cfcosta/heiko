@@ -1,7 +1,8 @@
 # What needs the person
 
-With several chats going, the sidebar and the inbox say which need the
-person, and heiko notifies the desktop while its window is not focused. Code:
+With several runs going, the inbox says which need the person, the
+sidebar shows each run's state as its mark, and heiko notifies the
+desktop while its window is not focused. Code:
 `heiko_ui_remote::attention`, `heiko-ui`'s `host/forecast.rs` and
 `notify.rs`.
 
@@ -38,15 +39,12 @@ The first that holds, top to bottom, wins. A queued chat needs
 confirmation when it would conflict in a file the person did not
 confirm (`Waiting::needs_confirmation`); only then has it a mark.
 
-- **The sidebar** is a rail of tiles (Home, each repository, each
-  agent) and, beside it, the tree of the one chosen. A chat's row in
-  the tree is its title and, at its right edge, its marks
-  (`Marks::shown`), in one order: met, working, limit, failing, asks,
-  each with a count above one. A row with replies not read yet is in
-  bold. A row over others (a chat with its forks and sub-agents folded
-  under it, an agent) shows their marks added to its own.
-- **Order:** a state never moves a row. Main stays first; the rest
-  keep newest first.
+- **The sidebar** has the open project's runs, under the switcher
+  that picks the project, each with its forks and sub-agents under it
+  (ADR 0075). A run's row leads with its status icon, the one mark of
+  its state, before its title. A row with replies not read yet is in
+  bold.
+- **Order:** a state never moves a row. Runs keep newest first.
 - **Ended chats stay listed:** a chat that landed or was dropped is
   closed, but its row stays, dim, with no marks and no close button. A
   chat closed by hand leaves the sidebar.
@@ -87,7 +85,7 @@ stays (`inbox::one_per_run`):
 
 | Rank      | The run                                                                 |
 | --------- | ----------------------------------------------------------------------- |
-| `Ask`     | asks a question, asks to work in another repository, or waits in the landing queue for conflicts to be confirmed |
+| `Ask`     | asks a question, or waits in the landing queue for conflicts to be confirmed |
 | `Held`    | is named by a plugin's item (`InboxItem::run`): a rule holds its final answer |
 | `Stopped` | was stopped, failed, reached a limit, was cut off by heiko closing, left its goal not met, or has conflicts |
 | `Land`    | is ready to land                                                        |

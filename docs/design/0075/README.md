@@ -9,17 +9,31 @@ reference for sizes, colors and spacing until `heiko-ui-kit` holds them.
 `scripts/design-compare.sh <board> <screen>` draws a board and the
 demo's screen side by side.
 
-The boards draw the demo's scenario: `retry-after` is heiko-agent's
-main chat, with no issue (`tool-states`); `is-3f2a` is worked on by
-its fork `backoff, fork` (`issue`); the chats under the main chat are
-newest first. Where the app draws a state the boards were drawn
-without (the main chat's panel, the Details row under an issue's
-panel and under the main chat's, which holds what plugins add to the
-panel), the board follows the app.
+The boards draw the demo's scenario: `retry-after` is a top-level
+run of heiko-agent, with no issue (`tool-states`); `is-3f2a` is
+worked on by its fork `backoff, fork` (`issue`); the runs under it
+are newest first. Where the app draws a state the boards were drawn
+without (the panel of a run with no issue, the Details row under an
+issue's panel and under such a run's, which holds what plugins add
+to the panel), the board follows the app.
+
+Each board is compared with the demo screen of the same name, but
+for the phone's: `phone-inbox` with `inbox`, `phone-ask` with
+`inbox-ask`, `phone-issue` with `issue` and `phone-board` with
+`issues-board`; `tool-states` at a height of 1500. The end cards
+`tool-states` stacks under its feed are each a screen of their own:
+`end-landed`, `end-pr` and `end-conflict`.
+
+Where [ADR 0076](../../decisions/0076-projects-own-runs-and-workspaces.md)
+changed a rule, the boards follow it: no run asks to work in another
+repository (`plugin-docs` asks a question instead), any run but a
+sub-agent can be forked, and the new-run sentence names no
+repository or bookmark, since a run has every repository of its
+project.
 
 | Board | What it shows |
 |---|---|
-| `inbox-ask` | The inbox; a run asks to work in another repository |
+| `inbox-ask` | The inbox; a run asks a question |
 | `inbox-stopped` | A run that stopped with its goal not met |
 | `inbox-land` | A run ready to land in two repositories |
 | `inbox-move` | After landing, the run proposes moving its issue |

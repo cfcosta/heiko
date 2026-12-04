@@ -1,63 +1,95 @@
 # heiko
 
 heiko is a coding agent that runs on your Linux desktop and that you can
-also steer from an Android phone. It works in your GitHub repositories:
-each chat gets its own jj workspace, the model commits its own work, and
-that work lands as stacked changes you can push to GitHub. It runs on
-your ChatGPT plan through Sign in with ChatGPT, so there are no API keys
-and the interface shows no dollar amounts.
+also steer from an Android phone. It works in your GitHub repositories,
+grouped into projects: each run gets its own jj workspace with every
+repository of its project, the model commits its own work, and that work
+lands as stacked changes you can push to GitHub. It runs on your ChatGPT
+plan through Sign in with ChatGPT, so there are no API keys and the
+interface shows no dollar amounts.
 
 The name is 並行 (heikō), "in parallel": several agents work side by
 side.
 
-![A chat in heiko: the transcript with its tool calls, beside the sidebar's rail and the repository's chats](docs/screenshots/run.png)
+![An issue in heiko, open on the run that works on it: its tool calls, and the issue's panel](docs/screenshots/issue.png)
 
 ## A tour
 
-### Home and the sidebar
+### Projects and the inbox
 
-Home is where a run starts: what to do, where it starts and on which
-model, and Start. Beside it is a list of what happened since you last
-looked, across every repository and agent: a chat that asks you
-something, one ready to land, one that failed, changes not pushed yet.
-Each has the one thing to do about it.
+The switcher at the top of the sidebar picks a project. A project holds
+its repositories (none, one or several), its issues, its runs, and one
+constitution, memory and set of MCP servers that its repositories share.
+Under the switcher are New run, Search, the inbox and the project's
+runs, each with its status icon.
 
-![Home: new run composer, ready issues, and what happened since you last looked](docs/screenshots/home.png)
+The app opens on the project's inbox: what waits on you, and nothing
+else. A run that asks you something, one that stopped, one ready to
+land, a move it proposes for its issue, changes not pushed, issues ready
+to pick up, and what the constitution or an MCP server needs you to
+decide. Each is answered in place, with what it is about beside the
+list, and moves to Done.
 
-The sidebar is a rail of tiles, one per repository and one per agent,
-and beside it the tree of the one you chose: its chats, with their
-forks and sub-agents under them, and what plugins keep for it. A small
-mark at a row's end says what state it is in, and a tile shows when
-something inside needs you.
+<p>
+  <img src="docs/screenshots/inbox.png" alt="The inbox: a run asks a question, answered in place" width="49%">
+  <img src="docs/screenshots/inbox-land.png" alt="A run ready to land in two repositories, from the inbox" width="49%">
+</p>
 
-In a chat, what you wrote and what the model answered lead. A tool call
-is one line, with its name, its arguments and what came back, and it
-opens to show the rest.
+### Issues own the work
 
-### The main chat leads
+An issue is work that changes code. A run starts on an issue you pick,
+or on none; while it only reads and investigates it has none, and when
+its work turns to changing code its agent opens one, or joins one that
+fits. The board has five columns, Ready, In progress, To land, Blocked
+and Done, and the list shows the same issues grouped by column. A run
+proposes every move of its issue in the inbox; it never moves a card by
+itself.
 
-Each repository has a main chat. Main splits a request into tasks,
-spawns up to 8 sub-agents to work on them side by side, and checks each
-one as it lands. Its crew sits above the composer while they work. Every
-other chat is a fork of main, with main's conversation and code.
+<p>
+  <img src="docs/screenshots/issues-board.png" alt="A project's issues on the board" width="49%">
+  <img src="docs/screenshots/issues-list.png" alt="The same issues as a list" width="49%">
+</p>
 
-![Main's crew: two sub-agents at work above the composer](docs/screenshots/crew.png)
+An issue opens on its runs as tabs, the newest open, with the issue's
+column, priority, maker and repositories beside it. A new run reads as
+one sentence whose words are what you can change: the issue, the model
+and the effort. "Save for later" makes the issue and no run. A run with
+no issue opens as its own page.
 
-### Work lands as stacked diffs
+<p>
+  <img src="docs/screenshots/new-run.png" alt="The new-run composer, and the issues ready to pick up" width="49%">
+  <img src="docs/screenshots/run-investigating.png" alt="A run that only investigates, with no issue" width="49%">
+</p>
 
-Each chat works in its own jj workspace and the model commits its own
-work, with its own messages. A finished chat lands on its parent: its
-commits are rebased on top, and a conflict goes to the parent's next
-turn to resolve. While the parent is working, landings wait in a queue.
+In a run, what you wrote and what the model answered lead. A tool call
+is one line on the turn's line: an icon, the tool's name, its subject and
+its count. It opens to show matches by file, a diff, or output.
+
+### Repositories and stacked diffs
+
+The Repositories screen has each repository's branch, the runs working in
+it, and what is not pushed. Any run but a sub-agent can spawn up to 8
+sub-agents to work side by side, or be forked at a turn; its crew sits
+above the composer while they work.
+
+<p>
+  <img src="docs/screenshots/repositories.png" alt="A project's repositories" width="49%">
+  <img src="docs/screenshots/crew.png" alt="A run's crew: sub-agents at work above the composer" width="49%">
+</p>
+
+A finished fork lands on its parent, and a top-level run on each
+repository's `main`: its commits are rebased on top, in every repository
+it touched or in none. A conflict goes to the parent's next turn to
+resolve, and while the parent is working, landings wait in a queue.
 
 <p>
   <img src="docs/screenshots/land.png" alt="A fork landing on its parent, with a conflict" width="49%">
-  <img src="docs/screenshots/land-queue.png" alt="Two chats waiting to land on main" width="49%">
+  <img src="docs/screenshots/land-queue.png" alt="Two runs waiting to land on their parent" width="49%">
 </p>
 
 Forks of the same checkpoint can be compared side by side: turns, tokens,
-tests and code. The model reaches version control only through
-its own tools, whose calls you can open in the chat.
+tests and code. The model reaches version control only through its own
+tools, whose calls you can open in the run.
 
 <p>
   <img src="docs/screenshots/compare.png" alt="Two forks compared side by side" width="49%">
@@ -66,18 +98,19 @@ its own tools, whose calls you can open in the chat.
 
 ### GitHub
 
-Main pushes to GitHub. A chat can open a pull request, with a
-description written from the run.
+Pushes go to GitHub per repository, and a run can open a pull request,
+with a description written from the run.
 
 <p>
-  <img src="docs/screenshots/pull-request.png" alt="Opening a pull request from a chat" width="49%">
-  <img src="docs/screenshots/pushed.png" alt="A push to origin/main, in its chat" width="49%">
+  <img src="docs/screenshots/pull-request.png" alt="Opening a pull request from a run" width="49%">
+  <img src="docs/screenshots/pushed.png" alt="A push to origin/main, in its run" width="49%">
 </p>
 
 ### Talking with the agent
 
 The agent can ask you structured questions, with a preview for each
-choice. You can always write your own answer instead.
+choice, in place of the composer. You can always write your own answer
+instead.
 
 ![A question from the agent, with previews, in place of the composer](docs/screenshots/ask.png)
 
@@ -88,7 +121,7 @@ attach them.
 
 ### Agents that keep going
 
-An agent is a conversation that never ends, in a repository of its own.
+An agent is a conversation that never ends, in a project of its own.
 Schedules, polls and streams wake it, it keeps to a daily budget, and it
 can rewrite its own `src/agent.luau` as it learns. It leaves you questions
 and notes on the Agents page.
@@ -98,22 +131,26 @@ and notes on the Agents page.
   <img src="docs/screenshots/agent.png" alt="An agent's conversation, with what wakes it" width="49%">
 </p>
 
-A plain chat can schedule itself to wake up once, later, with a note to
+A plain run can schedule itself to wake up once, later, with a note to
 itself.
 
-![A chat that scheduled itself a look at a pull request](docs/screenshots/scheduled.png)
+![A run that scheduled itself a look at a pull request](docs/screenshots/scheduled.png)
 
 ### On your phone
 
 The phone runs no agent. It pairs with the heiko on your computer by QR
 code, over your LAN or a VPN such as Tailscale, and shows and steers the
-same runs with the same screens.
+same projects in one column. A bar at the bottom has Inbox, Issues, Runs
+and More; the inbox is the list alone and an item opens to its answer,
+the board shows one column at a time, and an issue opens on its newest
+run.
 
 ![The computer's Phones screen, with its pairing code](docs/screenshots/phones.png)
 
 <p>
-  <img src="docs/screenshots/phone-agents.png" alt="The runs and agents on a phone" width="19%">
-  <img src="docs/screenshots/phone-run.png" alt="A chat on a phone" width="19%">
+  <img src="docs/screenshots/phone-inbox.png" alt="The inbox on a phone" width="19%">
+  <img src="docs/screenshots/phone-board.png" alt="The issues on a phone, one column at a time" width="19%">
+  <img src="docs/screenshots/phone-issue.png" alt="An issue on a phone, open on its newest run" width="19%">
   <img src="docs/screenshots/phone-ask.png" alt="A question from the agent on a phone" width="19%">
   <img src="docs/screenshots/phone-pair.png" alt="Pairing a phone by QR code" width="19%">
 </p>
@@ -123,10 +160,10 @@ same runs with the same screens.
 Most of heiko is plugins. Each has a half every screen draws (the phone
 links it) and a half on the computer that does the work, and each has
 its settings in a pane on the Plugins page. You can write your own in
-Luau: `/plugin` and what it should do, in any chat. heiko keeps them in a
+Luau: `/plugin` and what it should do, in any run. heiko keeps them in a
 repository of its own, tests them, and loads each change once it lands.
-A plugin's notes in a chat can draw small graphics from the
-interface's own pieces: ticks, marks, stamps, squares and slips.
+A plugin's notes in a run are drawn with the interface's own pieces:
+status icons, badges, pills, rows of bars, tables and boards.
 
 <p>
   <img src="docs/screenshots/plugins.png" alt="The built-in plugins and their settings" width="49%">
@@ -137,26 +174,28 @@ What the built-in plugins add:
 
 - **Codemode.** A tool whose input is a Luau script that calls the
   run's other tools as functions, to chain calls, run them in parallel
-  and filter large results before the model reads them.
+  and filter large results before the model reads them. Its call is one
+  row; open, it holds the calls it made.
 
   ![A codemode call, with each tool it called and its output](docs/screenshots/codemode.png)
 
-- **Long-term memory.** A Zettelkasten of typed, linked Markdown notes
-  that runs search and write. A run starts with the notes that fit its
-  task. What Claude Code and Codex learned on this computer can come
-  along: memory reads what they saved and their chats, and proposes
-  notes you keep or drop.
+- **Long-term memory.** A Zettelkasten of typed, linked Markdown notes,
+  one store per project, that runs search and write. A run starts with
+  the notes that fit its task. What Claude Code and Codex learned on this
+  computer can come along: memory reads what they saved and their chats,
+  and proposes notes you keep or drop.
 
   ![A project's memory notes](docs/screenshots/memory.png)
 
 - **The constitution.** A project's rules. The decider checks every tool
-  call and final answer against them, and a call that breaks one is
-  blocked and sent back to the model, as in the first screenshot.
+  call and final answer against them; a call that breaks one is blocked
+  and sent back to the model, and a held final answer waits in the
+  inbox.
 
   ![A project's rules](docs/screenshots/constitution.png)
 
 - **MCP.** Connects runs to MCP servers and adds their tools. A
-  project's own servers wait for your approval.
+  project's own servers wait for your approval in the inbox.
 
   ![A project's MCP servers](docs/screenshots/mcp.png)
 
@@ -172,14 +211,11 @@ What the built-in plugins add:
 
   ![heiko asking whether to load a repository's .envrc](docs/screenshots/direnv.png)
 
-- **Issues and todos.** `heiko-issues` keeps a project's shared issue
-  board with priorities and dependencies; `heiko-todo` keeps a chat's own
-  working checklist above the composer.
+- **Issues and todos.** `heiko-issues` keeps a project's issues, their
+  runs, priorities and dependencies, and the moves runs propose;
+  `heiko-todo` keeps a run's own working checklist above the composer.
 
-  <p>
-    <img src="docs/screenshots/issues.png" alt="A project's issue board" width="49%">
-    <img src="docs/screenshots/todo.png" alt="A chat's working checklist above the composer" width="49%">
-  </p>
+  ![A run's working checklist above the composer](docs/screenshots/todo.png)
 
 - **Skills.** Instructions from `~/.agents/skills`, which the model
   loads when a task calls for one.
@@ -207,7 +243,7 @@ cheap decisions.
 ### Finding your way
 
 History lists every run in every project, by day, and
-search reaches any run, chat or action.
+search reaches any run, issue or action.
 
 <p>
   <img src="docs/screenshots/history.png" alt="History" width="49%">
@@ -247,8 +283,10 @@ was built from, or from `HEIKO_PLUGINS_DIR` (ADR 0051). Without them it starts
 no agents, and says why. `heiko-plugin test plugins/heiko-goal` runs one's tests
 with nothing to compile, and `heiko-plugin check` loads them all (ADR 0053).
 
-On first start, heiko asks you to sign in with ChatGPT and with GitHub.
-After that, "Add repository" picks a repository from GitHub to clone.
+On first start, heiko asks you to sign in with ChatGPT and with GitHub,
+then to make a project. A project needs no repository; "Add a
+repository" on its Repositories screen picks one from GitHub to clone,
+or a folder of your own.
 
 <p>
   <img src="docs/screenshots/welcome.png" alt="The first screen of onboarding" width="49%">
@@ -256,7 +294,7 @@ After that, "Add repository" picks a repository from GitHub to clone.
 </p>
 
 `--model <id>` picks the model (gpt-6.2-sol by default), and
-`--prompt <text>` starts a chat with that task. The demo replays a
+`--prompt <text>` starts a run with that task. The demo replays a
 scripted session with no sign-in and no agent:
 
 ```sh
@@ -290,7 +328,7 @@ details, including how to build without Nix.
 
 | Path                         | What                                              |
 | ---------------------------- | ------------------------------------------------- |
-| `~/.local/share/heiko/repos` | The clones, with a jj workspace per chat          |
+| `~/.local/share/heiko/repos` | The clones, with a jj workspace per run           |
 | `~/.local/share/heiko/`      | The run store, uploads, and the plugins' own data |
 | `~/.config/heiko/`           | Sign-ins, model choices and interface settings    |
 | `~/.agents/skills`           | Your skills, shared with other agents             |

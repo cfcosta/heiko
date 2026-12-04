@@ -29,8 +29,14 @@ oxipng=$(echo "$tools" | grep -- '-oxipng-' | head -1)/bin/oxipng
 # that adds its card at start needs `--steps 0`, or the demo's script
 # pushes the card out of view; `--finished` opens the run done.
 shots='
+issue              issue             8
 inbox              inbox             7
-run                run               8
+inbox-land         inbox-land        7
+issues-board       issues-board      7
+issues-list        issues-list       7
+new-run            new-run           7
+run-investigating  run-investigating 7
+repositories       repositories      7
 crew               crew              8
 land               land              7
 land-queue         land-queue        8
@@ -52,7 +58,6 @@ mcp                mcp               7
 ledger             ledger            12 --finished
 direnv             envrc-consent     8
 skill              skill             7  --steps 0
-issues             issues            7  --steps 0
 todo               todo              7  --steps 0
 goal               goal              8
 watcher            watcher-open      7  --finished
@@ -62,10 +67,11 @@ search             search            8
 welcome            welcome           7
 model              model             7
 phones             phones            7
-phone-run          run               8  --phone
+phone-inbox        inbox             7  --phone
+phone-issue        issue             8  --phone
+phone-board        issues-board      7  --phone
+phone-ask          inbox-ask         8  --phone
 phone-pair         pair-scan         7  --phone
-phone-agents       agents-home       7  --phone
-phone-ask          ask               8  --phone
 '
 
 shoot() {

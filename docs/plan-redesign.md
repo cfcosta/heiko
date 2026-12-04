@@ -9,6 +9,30 @@ kept in `docs/design/0075/` (step 0) so they outlive the canvas.
 Each step ends with a build, the tests it touches, and one jj commit.
 No step keeps a shim for the thing it replaces.
 
+## Done
+
+Every step below is built (2026-12-04).
+
+- **Built:** the kit's tokens and pieces; plugin trees in them; the
+  shell, with the phone's bottom bar; projects of several
+  repositories; issues that own runs, with the board, the list and the
+  issue page; the per-project inbox with Waiting and Done, kept in the
+  synced state; every other screen in the new look on the desktop and
+  the phone. The 23 boards match their screens, compared side by side.
+- **Moved to [ADR 0076](decisions/0076-projects-own-runs-and-workspaces.md):**
+  a project owns its runs and may have no repository; no main run is
+  made per repository; every run has all of its project's repositories
+  in its workspace, so the ask to work in another repository is gone;
+  any run but a sub-agent forks and spawns; landing is all or nothing
+  across the repositories a run touched; memory is one store per
+  project. The boards follow it where it changed a rule.
+- **Still open,** as ADR 0075 lists: the Graph and Beads views and the
+  board's filters; the screen for suggestions and its inbox item;
+  where another project's waiting count shows; compaction's own card.
+  One look differs from its board: a run's question is drawn by the
+  ask plugin's own panel in the composer's place, where `inbox-ask`
+  and `phone-ask` draw a card in the feed.
+
 ## What the survey found
 
 - One crate draws both shells. `heiko-ui-remote` (about 37k lines) holds

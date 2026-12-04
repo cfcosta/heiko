@@ -609,7 +609,14 @@ heiko-luau-plugins the plugins repository.
   page's bar: its `meta` (numbers, a `Status` with its total, or a
   `Row` of an icon and its total) and `actions` at the right; that of
   a page a Luau plugin draws too. In a `Stack`, rows that carry their
-  own rule (`Note`, `RuleRow`, `Server`, `Setting`) touch. `Tabs` may
+  own rule (`Note`, `RuleRow`, `Server`, `Setting`) touch. A `Row`
+  of a `Status` or an `Icon` and then one piece of words (`Text`,
+  `Rich`, `Mono`, `Toned` or a `Stack`) keeps the words beside the
+  mark, wrapping there, never under it. On a phone `Segments` stay on
+  one line that scrolls sideways, as `Tabs` do; wider, they wrap. A
+  `Modal` lies over the screen it is drawn on, also where that screen
+  is only part of the window (the phone preview, a phone's system
+  bar). `Tabs` may
   have pieces `before` them on their row, the tabs at its right, such
   as the search of the list they filter (`ui.tabs(id, tabs, { before
   = { ui.search(...) } })`). `Bars` may have `labels`, small print under
@@ -674,7 +681,7 @@ heiko-luau-plugins the plugins repository.
   (`WorkspaceDir`); how its commands start (`RunCommands`: `Direct`,
   `Through` the joined launcher, or `Off` for an agent's repository
   without a sandbox); what wakes it with heiko's message (`RunWake`), for
-  main chats and chats, not sub-agents; `AgentRepo` when it works in an
+  runs, not sub-agents; `AgentRepo` when it works in an
   agent's repository; and the repository's joined launcher
   (`RepoLauncher`) when a plugin gives one.
 - **A run's tools and prompt.** The host builds a run's agent (ADR
@@ -726,9 +733,7 @@ heiko-luau-plugins the plugins repository.
   has no issue, the host asks again as each of its steps ends and as it
   ends, with `RunStarted { run, repo }` alone (no issue, no parent, no
   text): the plugin answers the issue the run's agent opened by then,
-  or none, and makes nothing. A main chat is a
-  conversation: it has no issue, no plugin hears of it, and its
-  sub-agents work on none, no plugin hearing them start either. The run
+  or none, and makes nothing. The run
   records the id under `HOST_RECORD` as an `IssueRecord { issue }`,
   itself, at its next event, and reports it (`RunEvent::PluginReport`):
   every interface's `RunView` takes the issue from it at once, so a run
@@ -764,13 +769,16 @@ heiko-luau-plugins the plugins repository.
   a clone heiko keeps), its `checkout`, heiko's `dir` for it, and its
   `workspaces`. Its id is a UUID given once, as the repository is
   listed, and never made from a path, so it survives a move. What is a
-  repository's own stays keyed on it: its checkout, its main chat, its
-  forge, what is not pushed.
+  repository's own stays keyed on it: its checkout, its forge, what is
+  not pushed.
 - **A run's project and repositories.** `RunCtx::project` is the
   project a run belongs to, with all its repositories; `RunCtx::repos`
   the repositories the run works in, its home first (`RunCtx::home()`).
-  A run works in exactly one repository, its home. The host records
-  both as the run starts (`HostRecord { project, repos }`).
+  A run has every repository of its project in its workspace, each in
+  a folder of its own name, `<run-ws>/<repo-name>/`, even when there is
+  one; a project with none gives it a plain folder
+  ([0076](../decisions/0076-projects-own-runs-and-workspaces.md)). The
+  host records both as the run starts (`HostRecord { project, repos }`).
 - **A project's menu.** `points::PROJECT_MENU` (`Point<AtProject>`)
   takes entries for a project's menu in the switcher, before heiko's
   own: a toggle the plugin keeps, or a page of its own for the project
@@ -786,9 +794,10 @@ heiko-luau-plugins the plugins repository.
   `at_project_is_keyed_by_the_projects_id` (heiko-ui-plugin),
   `project_actions` and `repositories` (heiko-ui-remote).
 - **Kinds of repository.** `points::REPO_KIND`
-  (`Point<AtApp, RepoKind>`) gives the repositories of one kind their
-  own tiles on the sidebar's rail, a tree of the kind's pages, and a
-  section of the phone's list: its `kind` as the catalog's `Repo::own`
+  (`Point<AtApp, RepoKind>`) gives the repositories of one kind a
+  section of their own, where the Plugins screen lists them under its
+  plugins, a tree of the kind's pages, and a section of the phone's
+  list: its `kind` as the catalog's `Repo::own`
   names it (`agent`), its `title`, the `page` its heading opens, the
   `new` page its `+` opens, and the line it shows while there are none.
   `points::KIND_ROW_END` (`Point<AtProject>`) is drawn at a row's end
@@ -1624,23 +1633,20 @@ gap L; it was the Rust crates `heiko-memory` and `heiko-memory-host` until
   the chat's model instead". A family the plan lacks, or an effort the
   model does not take, falls back on the run's model or the model's
   default.
-- **Scope:** a note lives in one repository, or in the user scope for
-  preferences everywhere; a fact lives in exactly one. A project's
-  notes are the union of its repositories' notes plus the person's
-  (ADR 0075): search, recall, the count as a run starts and the
-  project's notes page read all of them.
-  - A new note goes to the run's home repository
-    (`env.run.repos[1]`); outside a run, to the project's first. An
-    update or a supersede of a note stays in the note's repository.
-  - An id alone names a note of the home repository,
-    `@<repository>:<id>` one of another repository of the project, and
-    `user:<id>` one of the person's. Another project's notes are never
-    reachable.
-  - Stale marks, the index note and links are a repository's own.
+- **Scope:** a note lives in its project, or in the user scope for
+  preferences everywhere; a fact lives in exactly one
+  ([0076](../decisions/0076-projects-own-runs-and-workspaces.md)). A
+  project has one store of notes, whatever its repositories, none
+  included: search, recall, the count as a run starts and the
+  project's notes page read it and the person's.
+  - A new note goes to the project's store. An id alone names a note of
+    the project, and `user:<id>` one of the person's. Another project's
+    notes are never reachable.
+  - Stale marks, the index note and links are the project's own.
   - Tests: `plugins/heiko-memory/tests/projects.luau`.
-  - In the app, a repository's notes are in `heiko-memory/` in heiko's
-    directory for it (`uses.files`' `repository/heiko-memory`), and the
-    user's in `heiko-memory/` in heiko's data directory (`data/heiko-memory`):
+  - In the app, a project's notes are in
+    `heiko-memory/projects/<project id>/` in heiko's data directory, and
+    the user's in `heiko-memory/` there (`uses.files`' `data/heiko-memory`):
     the plugin's own folders, which it writes with no Allow.
   - Plugin context sits in the run's first message as text blocks before
     the input; the app shows only the last block as what the user

@@ -552,7 +552,7 @@ moving, on the computer and on a phone, across reconnects and restarts:
 | Every repository is in exactly one project | `heiko-ui` `host.rs` tests, `every_repository_is_in_exactly_one_project` (the list alone, state machine); `tests/projects_model.rs` (the real `Host`: clones from a fake forge and local folders into a project of their own, a new one, one there, one that is not; restarts change no id); `heiko-ui-remote` `tests/project_laws.rs` (the catalog and the workspace) |
 | A project's runs are exactly the runs of its repositories, so a repository that moves takes its runs along | `project_laws.rs`; `common/projects.rs` `assert_projects_hold`, an invariant of `host_phone_parity_model`, `plugins_model`, `sync_model`, `offline_model`, `phone_model` |
 | Hiding a project, or removing a repository from one, takes its runs out of the sidebar, search and the need-you counts; History still lists them under the project's name | `project_laws.rs`; `assert_hidden_out_of_sight` in the models |
-| A project with no repository left, each removed or moved away, is not listed, nor open; History still names it | `project_laws.rs` (`a_project_with_no_repository_left_is_not_listed`); `host.rs` `an_open_project_is_listed`, an invariant of the list's machine |
+| A project with no repository left, each removed or moved away, stays listed with none (ADR 0076) | `project_laws.rs` (`a_project_with_no_repository_left_stays_listed`); `host.rs` `a_project_with_zero_active_repositories_stays_listed` and `an_open_project_is_listed`, an invariant of the list's machine |
 | The phone's catalog converges to the computer's, projects included, under any interleaving and reconnect, a project hidden on a phone while away too | `sync_model`, `offline_model`, `host_phone_parity_model`, `phone_model` |
 | A plugin's data, settings copy and store of one project are never another's | `plugins_model` (`assert_data_stays_home`); `heiko-luau-plugins-host` `a_projects_store_never_returns_another_projects_keys`; each scoped package's `tests/projects.luau` |
 | After a crash every run keeps its home and the listing is unchanged | `crash_model` |
@@ -582,6 +582,51 @@ nightly twin (`nightly_slow`, 40 steps) in about 12 minutes. Two
 restart, and across a re-pair), and one asks whether a changed
 certificate is said so.
 `PHONE_MODEL_TRACE=1` prints each step.
+
+## Screens
+
+There is no pixel test. What the interface draws is held four ways:
+
+- **Layout laws.** Pieces the kit marks with a probe
+  (`heiko_ui_kit::probe`: buttons, segments, `Mono` text, sideways
+  scrollers, …) are read back with their bounds from a headless gpui
+  window. Each has a size, and none runs past the screen's sides,
+  unless it is inside a sideways scroller, which is held to the law
+  itself (`probe::runs_out`). `heiko-ui-tree`'s `tests/laws.rs` draws
+  any `Node` tree Hegel makes at widths from 320 to 1440 under them,
+  with properties for single pieces (a phone's segments stay on one
+  line, words after a mark stay beside it, a modal lies over its own
+  screen) and a plain test for each case a property found.
+- **`t.screen` tests** in Luau drive the real `Workspace` over the
+  demo (`heiko-demo`'s `screen_harness`): open a demo screen, resize,
+  click, read the probed elements, `app:assert_layout_clean()`.
+  `app:phone()` is a 390 × 844 window; `app:preview()` is the phone as
+  `--demo --phone` draws it, in the middle of a 1440 × 900 window, with
+  the laws held inside the phone. `t.screen_property` draws sizes and
+  screens with Hegel. `tests/ui/layout_sweep.luau` opens every demo
+  screen on the desktop, the phone and the phone preview under the
+  laws; `tests/ui/phone.luau` holds what the laws alone let slip on a
+  phone. Run them with `heiko-plugin test tests/ui`, and a package's
+  with `heiko-plugin test plugins/<name>`.
+- **Fixtures.** A Luau package's `t.fixture` writes the tree its view
+  draws for a state to `fixtures/*.json` with `--bless`; the test
+  fails when the drawn tree changes without one. The demo draws its
+  plugins' screens from them. Read what a bless rewrote before
+  keeping it.
+- **Sight.** `scripts/design-compare.sh` shoots the demo in a headless
+  sway of its own (never the person's desktop) and grabs it with grim:
+  `<board> <screen> [height] [flags]` puts a board of
+  `docs/design/0075/` beside its screen (a phone board crops the
+  phone), `--board <board>` draws the board alone, `--screen <screen>`
+  a screen with no board (`--phone` among the flags crops the phone),
+  and `--gallery [height] [scene]` the kit's gallery. The boards'
+  README says which screen each board is compared with.
+  `scripts/readme-screenshots.sh` retakes the README's screenshots the
+  same way.
+
+The state behind the screens has its own hegel models in
+`heiko-ui`'s `tests/*_model.rs` (above), run with the `models`
+profile.
 
 ## ScriptedModel
 
