@@ -52,6 +52,10 @@ fn updates_round_trip() {
             run: run.clone(),
             state: demo::opened(),
         },
+        HostUpdate::PullRequestMerged {
+            run: run.clone(),
+            prs: 2,
+        },
         HostUpdate::Dropped {
             run: run.clone(),
             result: Err("it has children".into()),

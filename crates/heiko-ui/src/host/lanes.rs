@@ -349,7 +349,7 @@ impl Host {
         }
         match self.ending_of(child).await? {
             None => {}
-            Some(Ending::Landed { .. }) => {
+            Some(Ending::Landed { .. } | Ending::Merged { .. }) => {
                 anyhow::bail!("{} landed already", child.0)
             }
             Some(Ending::Dropped) => {

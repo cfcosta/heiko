@@ -220,7 +220,11 @@ fn main_pushes_and_a_moved_main_fetches_first() {
 
     go_on(&host, &mut events, &main, "write m");
     let ahead = listed(&host, &repo.name);
-    assert_eq!(ahead.unpushed, 1);
+    assert_eq!(
+        ahead.unpushed, 0,
+        "Catalog never surfaces unpushed local main changes (ADR 0077)"
+    );
+    assert_eq!(checkout.blocking().unpushed().unwrap().len(), 1);
     assert_eq!(ahead.trunk.as_deref(), Some("main"));
 
     let pushed = host.block_on(host.push_main(&repo.name, false)).unwrap();
@@ -405,4 +409,305 @@ fn a_chat_on_mains_unpushed_file_would_conflict() {
         .block_on(host.prepare_pull_request(&chat.id))
         .unwrap_err();
     assert_eq!(error.to_string(), "would conflict on origin/main: m.txt");
+}
+
+/// Multi-repo project end-to-end (ADR 0077):
+/// - Mounts 2 GitHub repos (`cfcosta/api`, `cfcosta/web`) + 1 local-only
+///   repo (`notes`) in a single project.
+/// - Links external GitHub issue `cfcosta/api#19` (`Closes cfcosta/api#19`).
+/// - Ships PRs across both GitHub repos (cross-linking sibling PRs!) and
+///   creates `ship/<issue>` bookmark in `notes` without ever mutating local
+///   `main` in any repository.
+/// - Resumes the `In review` run AND folds a stacked fork into it, verifying
+///   both advance the open PR branches without touching `main`.
+/// - Merges the PR set via `merge_pull_requests`, verifying `origin/main` is
+///   fetched into local `main`, the run becomes `Ending::Merged`, and
+///   `heiko-issues` transitions `Ready -> In progress -> In review -> Done`.
+#[test]
+fn multi_repo_project_ships_prs_and_local_bookmarks_tracks_issues_and_merges_without_touching_main()
+ {
+    use heiko_ui_plugin::forge::MergeMethod;
+    use heiko_ui_remote::{view::Ending, workspace::AddTo};
+
+    let remote_root = tempfile::tempdir().unwrap();
+    let make_bare = |full: &str, init_file: &str| -> PathBuf {
+        let src = remote_root.path().join(format!("src-{}", full.replace('/', "-")));
+        std::fs::create_dir_all(&src).unwrap();
+        git(&src, &["init", "--quiet"]);
+        std::fs::write(src.join(init_file), "v0\n").unwrap();
+        git(&src, &["add", init_file]);
+        git(&src, &["commit", "--quiet", "-m", "initial"]);
+        let bare = remote_root.path().join(format!("{full}.git"));
+        std::fs::create_dir_all(bare.parent().unwrap()).unwrap();
+        git(
+            remote_root.path(),
+            &[
+                "clone",
+                "--quiet",
+                "--bare",
+                src.to_str().unwrap(),
+                bare.to_str().unwrap(),
+            ],
+        );
+        bare
+    };
+    let api_bare = make_bare("cfcosta/api", "api.txt");
+    let web_bare = make_bare("cfcosta/web", "web.txt");
+
+    let local_folder = remote_root.path().join("notes");
+    std::fs::create_dir_all(&local_folder).unwrap();
+    git(&local_folder, &["init", "--quiet"]);
+    std::fs::write(local_folder.join("notes.md"), "init\n").unwrap();
+    git(&local_folder, &["add", "notes.md"]);
+    git(&local_folder, &["commit", "--quiet", "-m", "initial notes"]);
+
+    let web_url = format!("file://{}", remote_root.path().display());
+    let forge = std::sync::Arc::new(FakeForge::at(web_url).signed_in("cfcosta"));
+
+    let llm = ScriptedModel::new()
+        // Root run turn 1: open issue, link GitHub issue, write & commit across all 3 repos.
+        .turn(|t| {
+            t.tool_call(
+                "issue_open",
+                serde_json::json!({ "title": "Ship multi-repo auth" }),
+            )
+        })
+        .turn(|t| {
+            t.tool_call(
+                "issue_link_github",
+                serde_json::json!({
+                    "repo": "cfcosta/api",
+                    "number": 19,
+                    "title": "Auth token race"
+                }),
+            )
+        })
+        .turn(|t| t.tool_call("write", write("@api/auth.rs", "pub fn auth() {}\n")))
+        .turn(|t| {
+            t.tool_call(
+                "vcs_commit",
+                serde_json::json!({ "repository": "api", "message": "feat(api): add auth" }),
+            )
+        })
+        .turn(|t| t.tool_call("write", write("@web/login.ts", "export const login = 1;\n")))
+        .turn(|t| {
+            t.tool_call(
+                "vcs_commit",
+                serde_json::json!({ "repository": "web", "message": "feat(web): add login" }),
+            )
+        })
+        .turn(|t| t.tool_call("write", write("@notes/plan.md", "shipped\n")))
+        .turn(|t| {
+            t.tool_call(
+                "vcs_commit",
+                serde_json::json!({ "repository": "notes", "message": "docs(notes): record plan" }),
+            )
+        })
+        .turn(|t| t.text("Implemented auth across api, web, and notes. 8 passed."))
+        // Follow-up turn while In review:
+        .turn(|t| t.tool_call("write", write("@api/refresh.rs", "pub fn refresh() {}\n")))
+        .turn(|t| {
+            t.tool_call(
+                "vcs_commit",
+                serde_json::json!({ "repository": "api", "message": "fix(api): refresh token" }),
+            )
+        })
+        .turn(|t| t.text("Added token refresh."))
+        // Stacked fork turn:
+        .turn(|t| t.tool_call("write", write("@web/logout.ts", "export const logout = 1;\n")))
+        .turn(|t| {
+            t.tool_call(
+                "vcs_commit",
+                serde_json::json!({ "repository": "web", "message": "feat(web): add logout" }),
+            )
+        })
+        .turn(|t| t.text("Added logout in fork."));
+
+    let data = tempfile::tempdir().unwrap();
+    let (host, mut events) = host(llm, forge.clone(), data.path());
+    let project = host.block_on(host.create_project("platform")).unwrap();
+    let api_repo = host
+        .block_on(host.clone_from_forge_into(
+            "cfcosta/api",
+            &AddTo::Project(project.clone()),
+        ))
+        .unwrap();
+    let web_repo = host
+        .block_on(host.clone_from_forge_into(
+            "cfcosta/web",
+            &AddTo::Project(project.clone()),
+        ))
+        .unwrap();
+    let notes_repo = host
+        .block_on(host.add_local_into(
+            &local_folder,
+            AddTo::Project(project.clone()),
+            |_| std::ops::ControlFlow::Continue(()),
+        ))
+        .unwrap();
+
+    let api_checkout = common::checkout(&host, &api_repo.name);
+    let web_checkout = common::checkout(&host, &web_repo.name);
+    let notes_checkout = common::checkout(&host, &notes_repo.name);
+    let api_main_0 = api_checkout.blocking().trunk().unwrap();
+    let web_main_0 = web_checkout.blocking().trunk().unwrap();
+    let notes_main_0 = notes_checkout.blocking().trunk().unwrap();
+
+    // Start Root run in the multi-repo project.
+    let run = host
+        .block_on(host.start_in_project(
+            "Ship multi-repo auth",
+            &ModelChoice::default(),
+            &project,
+            None,
+        ))
+        .unwrap();
+    until_end(&mut events);
+    wait_until_done(&host, &run.id);
+
+    let issue_before = host.block_on(host.issue_head_of(&run.id)).unwrap();
+    assert_eq!(issue_before.column, "in_progress");
+    assert_eq!(issue_before.github_issues.len(), 1);
+    assert_eq!(issue_before.github_issues[0].number, 19);
+
+    // Prepare multi-repo PR draft set.
+    let draft = host.block_on(host.prepare_pull_request(&run.id)).unwrap();
+    assert_eq!(draft.repo, "cfcosta/api");
+    assert_eq!(draft.siblings.len(), 1);
+    assert_eq!(draft.siblings[0].repo, "cfcosta/web");
+    assert_eq!(draft.local_bookmarks.len(), 1);
+    assert_eq!(draft.local_bookmarks[0].repo, "notes");
+    assert!(
+        draft.local_bookmarks[0].bookmark.starts_with("ship/"),
+        "local bookmark must use ship/ prefix: {}",
+        draft.local_bookmarks[0].bookmark
+    );
+    assert!(
+        draft.body.contains("Closes cfcosta/api#19"),
+        "body missing Closes line: {}",
+        draft.body
+    );
+    assert!(
+        !draft.siblings[0].body.contains("Closes cfcosta/api#19"),
+        "web PR must not close api's GitHub issue"
+    );
+
+    // Ship all repos together!
+    let (shipped, _) = host
+        .block_on(host.ship_pull_requests(
+            &run.id,
+            &draft,
+            &draft.title,
+            &draft.body,
+            false,
+            true,
+            &["reviewer1".into()],
+            &[],
+        ))
+        .unwrap();
+    assert!(shipped.is_open());
+    assert_eq!(shipped.total_prs(), 2);
+
+    // Verify cross-linked sibling PR bodies on the forge!
+    let pulls = forge.pulls();
+    assert_eq!(pulls.len(), 2);
+    assert!(
+        pulls[0].body.contains("cfcosta/web#8"),
+        "api PR body should cross-link web#8: {}",
+        pulls[0].body
+    );
+    assert!(
+        pulls[1].body.contains("cfcosta/api#7"),
+        "web PR body should cross-link api#7: {}",
+        pulls[1].body
+    );
+
+    // Verify local-only repo received `ship/<issue>` bookmark and local `main`
+    // in ALL THREE repos was NEVER mutated!
+    let ship_ref = format!("refs/heads/{}", draft.local_bookmarks[0].bookmark);
+    let ship_sha = git(&local_folder, &["rev-parse", &ship_ref]);
+    assert!(!ship_sha.is_empty());
+    assert_eq!(api_checkout.blocking().trunk().unwrap(), api_main_0);
+    assert_eq!(web_checkout.blocking().trunk().unwrap(), web_main_0);
+    assert_eq!(notes_checkout.blocking().trunk().unwrap(), notes_main_0);
+
+    // Catalog reports open_prs == 1 on api and web!
+    assert_eq!(listed(&host, &api_repo.name).open_prs, 1);
+    assert_eq!(listed(&host, &web_repo.name).open_prs, 1);
+
+    // Issue moved to `in_review` with 2 PRs!
+    let issue_in_review = host.block_on(host.issue_head_of(&run.id)).unwrap();
+    assert_eq!(issue_in_review.column, "in_review");
+    assert_eq!(issue_in_review.prs.len(), 2);
+
+    // Run stays resumable (`In review`)! Follow-up turn pushes to api's PR branch.
+    assert_eq!(host.block_on(host.ending_of(&run.id)).unwrap(), None);
+    go_on(&host, &mut events, &run.id, "add token refresh");
+    assert!(host.block_on(host.push_later_commits(&run.id)).unwrap());
+    let api_pr_head = git(&api_bare, &["rev-parse", &format!("refs/heads/{}", draft.head)]);
+    assert!(
+        git::output(&api_bare, &["cat-file", "-e", &format!("{api_pr_head}:refresh.rs")])
+            .status
+            .success()
+    );
+
+    // Stacked fork folds into `run` across repos AND pushes to `web`'s open PR!
+    let fork = host
+        .block_on(host.fork(
+            &run.id,
+            None,
+            "add logout",
+            &ModelChoice::default(),
+        ))
+        .unwrap();
+    until_end(&mut events);
+    wait_until_done(&host, &fork.id);
+    host.block_on(host.land_all_atomic(&fork.id, &[])).unwrap();
+    assert!(matches!(
+        host.block_on(host.ending_of(&fork.id)).unwrap(),
+        Some(Ending::Landed { ref on, .. }) if on == &run.id
+    ));
+    let web_pr_head = git(
+        &web_bare,
+        &[
+            "rev-parse",
+            &format!("refs/heads/{}", draft.siblings[0].head),
+        ],
+    );
+    assert!(
+        git::output(&web_bare, &["cat-file", "-e", &format!("{web_pr_head}:logout.ts")])
+            .status
+            .success()
+    );
+    // Local `main` STILL untouched before merge!
+    assert_eq!(api_checkout.blocking().trunk().unwrap(), api_main_0);
+    assert_eq!(web_checkout.blocking().trunk().unwrap(), web_main_0);
+
+    // Merge the PR set from heiko!
+    let merged_count = host
+        .block_on(host.merge_pull_requests(&run.id, MergeMethod::Squash))
+        .unwrap();
+    assert_eq!(merged_count, 2);
+    assert_eq!(
+        host.block_on(host.ending_of(&run.id)).unwrap(),
+        Some(Ending::Merged { prs: 2 })
+    );
+    assert_eq!(listed(&host, &api_repo.name).open_prs, 0);
+    assert_eq!(listed(&host, &web_repo.name).open_prs, 0);
+
+    // Local `main` in api and web advanced ONLY via fetch from `origin/main`!
+    assert_eq!(
+        api_checkout.blocking().trunk().unwrap(),
+        git(&api_bare, &["rev-parse", "refs/heads/main"])
+    );
+    assert_eq!(
+        web_checkout.blocking().trunk().unwrap(),
+        git(&web_bare, &["rev-parse", "refs/heads/main"])
+    );
+    assert_eq!(notes_checkout.blocking().trunk().unwrap(), notes_main_0);
+
+    // Issue transitioned directly to `done` with both PRs marked `merged`!
+    let issue_done = host.block_on(host.issue_head_of(&run.id)).unwrap();
+    assert_eq!(issue_done.column, "done");
+    assert!(issue_done.prs.iter().all(|pr| pr.state == "merged"));
 }

@@ -1,18 +1,40 @@
 //! A forge for tests, in place of GitHub: it clones and pushes at a
 //! `file://` folder of bare repositories, says who is signed in and
-//! where the sign-in can push, opens pull requests and answers their
-//! checks, and keeps what it was asked.
+//! where the sign-in can push, opens pull requests, tracks statuses and
+//! cross-linked bodies, and merges pull requests onto bare `refs/heads/*`.
 
-use std::sync::Mutex;
+use std::{path::PathBuf, sync::Mutex};
 
+use heiko_testing::git;
 use heiko_ui_plugin::{
-    forge::{Checks, Forge, ForgeRepo, OpenPull, Opened},
+    forge::{
+        Checks,
+        Forge,
+        ForgeIssue,
+        ForgeRepo,
+        MergeMethod,
+        OpenPull,
+        Opened,
+        PullState,
+        PullStatus,
+        ReviewDecision,
+    },
     registry::HostFuture,
     vcs::Remote,
 };
 
 /// The token a signed-in fake hands out with its remotes.
 pub const TOKEN: &str = "ghu_token";
+
+#[derive(Clone)]
+struct StoredPull {
+    number: u64,
+    pull: OpenPull,
+    state: PullState,
+    review: ReviewDecision,
+    checks: Checks,
+    mergeable: Option<bool>,
+}
 
 /// A fake GitHub whose repositories are `<web>/<owner>/<name>.git`.
 pub struct FakeForge {
@@ -21,7 +43,7 @@ pub struct FakeForge {
     /// Whether the sign-in can push to each repository.
     push: bool,
     /// The pull requests it opened, in order.
-    pulls: Mutex<Vec<OpenPull>>,
+    pulls: Mutex<Vec<StoredPull>>,
     /// What it was asked that reaches GitHub's API, in order.
     asked: Mutex<Vec<String>>,
 }
@@ -56,9 +78,34 @@ impl FakeForge {
         *self.user.lock().unwrap() = Some(user.to_owned());
     }
 
-    /// The pull requests it opened.
+    /// The pull requests it opened (with any updated bodies).
     pub fn pulls(&self) -> Vec<OpenPull> {
-        self.pulls.lock().unwrap().clone()
+        self.pulls
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|s| s.pull.clone())
+            .collect()
+    }
+
+    /// Sets simulated CI check and review status on pull request `number`.
+    #[allow(dead_code)]
+    pub fn set_status(
+        &self,
+        number: u64,
+        checks: Checks,
+        review: ReviewDecision,
+    ) {
+        if let Some(entry) = self
+            .pulls
+            .lock()
+            .unwrap()
+            .iter_mut()
+            .find(|s| s.number == number)
+        {
+            entry.checks = checks;
+            entry.review = review;
+        }
     }
 
     /// What it was asked of GitHub's API: `open_pull owner/name`,
@@ -79,6 +126,27 @@ impl FakeForge {
         self.user()
             .map(|_| TOKEN.to_owned())
             .ok_or_else(|| anyhow::anyhow!("Sign in to GitHub first"))
+    }
+
+    fn bare_path(&self, full_name: &str) -> Option<PathBuf> {
+        let dir = self.web.strip_prefix("file://")?;
+        let path = PathBuf::from(dir).join(format!("{full_name}.git"));
+        path.exists().then_some(path)
+    }
+
+    fn head_sha_on_disk(&self, full_name: &str, branch: &str) -> String {
+        let Some(bare) = self.bare_path(full_name) else {
+            return String::new();
+        };
+        let out = git::output(
+            &bare,
+            &["rev-parse", &format!("refs/heads/{branch}")],
+        );
+        if out.status.success() {
+            String::from_utf8_lossy(&out.stdout).trim().to_owned()
+        } else {
+            String::new()
+        }
     }
 }
 
@@ -144,7 +212,6 @@ impl Forge for FakeForge {
 
     fn repos(&self) -> HostFuture<'_, anyhow::Result<Vec<ForgeRepo>>> {
         Box::pin(async move {
-            // None that the tests list.
             self.token()?;
             Ok(Vec::new())
         })
@@ -158,8 +225,25 @@ impl Forge for FakeForge {
             self.token()?;
             self.ask(format!("open_pull {}", pull.repo));
             let mut pulls = self.pulls.lock().unwrap();
-            pulls.push(pull.clone());
-            let number = 6 + pulls.len() as u64;
+            let number = 6 + pulls.len() as u64 + 1;
+            let state = if pull.draft {
+                PullState::Draft
+            } else {
+                PullState::Open
+            };
+            let review = if pull.reviewers.is_empty() {
+                ReviewDecision::None
+            } else {
+                ReviewDecision::Pending
+            };
+            pulls.push(StoredPull {
+                number,
+                pull: pull.clone(),
+                state,
+                review,
+                checks: Checks::Passed,
+                mergeable: Some(true),
+            });
             Ok(Opened {
                 number,
                 url: format!("https://github.com/{}/pull/{number}", pull.repo),
@@ -176,6 +260,132 @@ impl Forge for FakeForge {
             self.token()?;
             self.ask(format!("checks {full_name} {head}"));
             Ok(Checks::Passed)
+        })
+    }
+
+    fn pull_status<'a>(
+        &'a self,
+        full_name: &'a str,
+        number: u64,
+    ) -> HostFuture<'a, anyhow::Result<PullStatus>> {
+        Box::pin(async move {
+            self.token()?;
+            let entry = self
+                .pulls
+                .lock()
+                .unwrap()
+                .iter()
+                .find(|s| s.pull.repo == full_name && s.number == number)
+                .cloned()
+                .ok_or_else(|| {
+                    anyhow::anyhow!("No pull #{number} in {full_name}")
+                })?;
+            let head_sha = self.head_sha_on_disk(full_name, &entry.pull.head);
+            Ok(PullStatus {
+                state: entry.state,
+                head_sha,
+                mergeable: entry.mergeable,
+                review: entry.review,
+                checks: entry.checks,
+            })
+        })
+    }
+
+    fn merge_pull<'a>(
+        &'a self,
+        full_name: &'a str,
+        number: u64,
+        expected_head_sha: &'a str,
+        _method: MergeMethod,
+    ) -> HostFuture<'a, anyhow::Result<String>> {
+        Box::pin(async move {
+            self.token()?;
+            self.ask(format!("merge_pull {full_name} #{number}"));
+            let entry = self
+                .pulls
+                .lock()
+                .unwrap()
+                .iter()
+                .find(|s| s.pull.repo == full_name && s.number == number)
+                .cloned()
+                .ok_or_else(|| {
+                    anyhow::anyhow!("No pull #{number} in {full_name}")
+                })?;
+            let disk_sha = self.head_sha_on_disk(full_name, &entry.pull.head);
+            if !expected_head_sha.is_empty()
+                && !disk_sha.is_empty()
+                && disk_sha != expected_head_sha
+            {
+                anyhow::bail!(
+                    "Head branch was modified (expected {expected_head_sha}, \
+                     found {disk_sha})"
+                );
+            }
+            let target_sha = if disk_sha.is_empty() {
+                expected_head_sha.to_owned()
+            } else {
+                disk_sha
+            };
+            if let Some(bare) = self.bare_path(full_name)
+                && !target_sha.is_empty()
+            {
+                git::git(
+                    &bare,
+                    &[
+                        "update-ref",
+                        &format!("refs/heads/{}", entry.pull.base),
+                        &target_sha,
+                    ],
+                );
+            }
+            if let Some(stored) = self
+                .pulls
+                .lock()
+                .unwrap()
+                .iter_mut()
+                .find(|s| s.pull.repo == full_name && s.number == number)
+            {
+                stored.state = PullState::Merged;
+            }
+            Ok(target_sha)
+        })
+    }
+
+    fn update_pull_body<'a>(
+        &'a self,
+        full_name: &'a str,
+        number: u64,
+        body: &'a str,
+    ) -> HostFuture<'a, anyhow::Result<()>> {
+        Box::pin(async move {
+            self.token()?;
+            self.ask(format!("update_pull {full_name} #{number}"));
+            let mut pulls = self.pulls.lock().unwrap();
+            let stored = pulls
+                .iter_mut()
+                .find(|s| s.pull.repo == full_name && s.number == number)
+                .ok_or_else(|| {
+                    anyhow::anyhow!("No pull #{number} in {full_name}")
+                })?;
+            stored.pull.body = body.to_owned();
+            Ok(())
+        })
+    }
+
+    fn fetch_issue<'a>(
+        &'a self,
+        full_name: &'a str,
+        number: u64,
+    ) -> HostFuture<'a, anyhow::Result<ForgeIssue>> {
+        Box::pin(async move {
+            self.token()?;
+            Ok(ForgeIssue {
+                number,
+                title: format!("Issue #{number} in {full_name}"),
+                body: String::new(),
+                state: "open".into(),
+                url: format!("https://github.com/{full_name}/issues/{number}"),
+            })
         })
     }
 }

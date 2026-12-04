@@ -74,7 +74,9 @@ fn allowed(facts: &Facts) -> Vec<(u8, Attention)> {
     let changes = facts.forecast.as_ref().map_or(0, |f| f.changes);
     let mut allowed = vec![(9, Attention::Idle)];
     match facts.ending {
-        Some(Ending::Landed { .. }) => allowed.push((0, Attention::Landed)),
+        Some(Ending::Landed { .. } | Ending::Merged { .. }) => {
+            allowed.push((0, Attention::Landed));
+        }
         Some(Ending::Dropped) => allowed.push((0, Attention::Dropped)),
         None => {}
     }

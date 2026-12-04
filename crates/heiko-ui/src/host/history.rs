@@ -143,6 +143,21 @@ pub(super) async fn stored_ending(
     if !store.plugin_entries(run, DROPPED_RECORD).await?.is_empty() {
         return Ok(Some(Ending::Dropped));
     }
+    if let Some(shipped) = store
+        .plugin_entries(run, super::pull_request::SHIPPED_RECORD)
+        .await?
+        .into_iter()
+        .rev()
+        .find_map(|(_, body)| {
+            serde_json::from_str::<super::pull_request::ShippedRecord>(&body)
+                .ok()
+        })
+        && shipped.merged
+    {
+        return Ok(Some(Ending::Merged {
+            prs: shipped.prs.len().max(shipped.local_bookmarks.len()),
+        }));
+    }
     let Some(record) = store.run(run).await? else {
         return Ok(None);
     };
@@ -279,6 +294,22 @@ pub(super) async fn endings(
         }
     }
     let mut endings = landed(&landings, &links, &entered_by, listed);
+    for (run, body) in store
+        .plugin_entries_everywhere(super::pull_request::SHIPPED_RECORD)
+        .await?
+    {
+        if let Ok(shipped) =
+            serde_json::from_str::<super::pull_request::ShippedRecord>(&body)
+            && shipped.merged
+        {
+            endings.insert(
+                run,
+                Ending::Merged {
+                    prs: shipped.prs.len().max(shipped.local_bookmarks.len()),
+                },
+            );
+        }
+    }
     for (run, _) in store.plugin_entries_everywhere(DROPPED_RECORD).await? {
         endings.insert(run, Ending::Dropped);
     }
@@ -307,7 +338,7 @@ fn landed(
             .or_insert(Ending::Landed { on, changes: 0 })
         {
             Ending::Landed { changes, .. } => *changes += 1,
-            Ending::Dropped => {}
+            Ending::Merged { .. } | Ending::Dropped => {}
         }
     }
     // A landing's record counts its changes itself, and covers one that

@@ -396,6 +396,10 @@ pub struct Repo {
     /// Trunk's branch, which `origin/<trunk>` names on the forge.
     #[serde(default)]
     pub trunk: Option<String>,
+    /// Number of open pull requests tracked across runs in this repository
+    /// (ADR 0077).
+    #[serde(default)]
+    pub open_prs: u32,
     /// The kind of heiko's own repository it is, as a plugin names it,
     /// like the plugins repository (ADR 0027) or an agent's (ADR 0037):
     /// runs work in it, but the sidebar's Repositories, search and

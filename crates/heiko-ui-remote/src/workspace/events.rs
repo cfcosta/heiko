@@ -396,6 +396,9 @@ impl Workspace {
             HostUpdate::PullRequestState { run, state } => {
                 self.set_pull_request_state(&run, state, cx)
             }
+            HostUpdate::PullRequestMerged { run, prs } => {
+                self.set_pull_request_merged(&run, prs, cx)
+            }
             HostUpdate::Pushed { repo, result } => {
                 self.pushed(&repo, result, cx)
             }

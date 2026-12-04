@@ -256,4 +256,105 @@ impl Host {
         self.tell_landed().await;
         done
     }
+
+    /// Reads the [`heiko_ui_plugin::points::IssueHead`] of `run` from its
+    /// project's issue plugin (`heiko-issues`), if `run` works on an issue.
+    pub async fn issue_head_of(
+        &self,
+        run: &RunId,
+    ) -> Option<heiko_ui_plugin::points::IssueHead> {
+        let id = self.issue_of(run).await?;
+        let home = self.slot_of_run(run).await.ok()?;
+        let project = self.project_ctx_of(&home);
+        let data = crate::hosted::project_data(
+            &self.hosted,
+            &project,
+            &self.host_cx(),
+        )
+        .await;
+        find_issue_in_project_data(&data, &id)
+    }
+
+    /// Notifies project plugins of a PR lifecycle stage (`"shipped"`,
+    /// `"updated"`, `"merged"`) on `run` (ADR 0077).
+    pub(super) async fn notify_pr_stage(
+        &self,
+        run: &RunId,
+        repos: Vec<String>,
+        prs: Vec<heiko_ui_plugin::points::IssuePr>,
+        stage: &str,
+    ) {
+        let Ok(home) = self.slot_of_run(run).await else {
+            return;
+        };
+        let project = self.project_ctx_of(&home);
+        let landed = RunLanded {
+            run: run.clone(),
+            repos,
+            prs,
+            stage: Some(stage.to_owned()),
+        };
+        crate::hosted::run_landed(
+            &self.hosted,
+            &project,
+            &landed,
+            &self.host_cx(),
+        )
+        .await;
+        self.catalog_changed();
+    }
+}
+
+fn find_issue_in_project_data(
+    data: &std::collections::BTreeMap<String, heiko_ui_plugin::PluginValue>,
+    issue_id: &str,
+) -> Option<heiko_ui_plugin::points::IssueHead> {
+    let normalize = |mut raw: serde_json::Value| -> serde_json::Value {
+        if let Some(obj) = raw.as_object_mut() {
+            for key in [
+                "runs",
+                "waits_on",
+                "blocks",
+                "tags",
+                "prs",
+                "github_issues",
+            ] {
+                if obj.get(key).is_some_and(serde_json::Value::is_object) {
+                    obj.insert(key.to_owned(), serde_json::Value::Array(vec![]));
+                }
+            }
+        }
+        raw
+    };
+    let search_book =
+        |book: &serde_json::Value| -> Option<heiko_ui_plugin::points::IssueHead> {
+            let list = book.get("issues")?.as_array()?;
+            for item in list {
+                if item.get("id").and_then(serde_json::Value::as_str)
+                    == Some(issue_id)
+                {
+                    return serde_json::from_value(normalize(item.clone()))
+                        .ok();
+                }
+            }
+            None
+        };
+    for value in data.values() {
+        let json = value.json();
+        if let Some(book) = json.get("issues")
+            && let Some(found) = search_book(book)
+        {
+            return Some(found);
+        }
+        if let Some(entries) = json.as_object() {
+            for entry in entries.values() {
+                if let Some(book) = entry.get("issues")
+                    && let Some(found) = search_book(book)
+                {
+                    return Some(found);
+                }
+            }
+        }
+    }
+    None
 }

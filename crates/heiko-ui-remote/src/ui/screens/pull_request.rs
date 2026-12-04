@@ -465,6 +465,7 @@ fn opened(
         number,
         url,
         checks,
+        ..
     } = &pr.state
     else {
         return div().into_any_element();

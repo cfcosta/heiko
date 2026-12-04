@@ -1096,9 +1096,10 @@ pub fn pull_request() -> PullRequest {
                 removed: 0,
             },
         ],
-        draft: true,
+        draft: false,
         keep_pushing: true,
         state: PrState::Draft,
+        ..PullRequest::default()
     }
 }
 
@@ -1108,6 +1109,8 @@ pub fn opened() -> PrState {
         number: 142,
         url: "https://github.com/cfcosta/heiko-agent/pull/142".into(),
         checks: Checks::Running,
+        review: heiko_ui_remote::pull_request::Review::Pending,
+        mergeable: true,
     }
 }
 

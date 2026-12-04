@@ -393,7 +393,8 @@ pub enum WorkspaceEvent {
         repo: String,
         fetch: bool,
     },
-    /// Push the run's branch and open the pull request.
+    /// Push the run's branch(es) and open the pull request set (or ship
+    /// local bookmarks).
     CreatePullRequest {
         run: RunId,
         title: String,
@@ -401,6 +402,12 @@ pub enum WorkspaceEvent {
         draft: bool,
         keep_pushing: bool,
         reviewers: Vec<String>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        sibling_edits: Vec<crate::pull_request::PrDraftEdit>,
+    },
+    /// Merge all open pull requests in `run`'s PR set on the forge (ADR 0077).
+    MergePullRequest {
+        run: RunId,
     },
 }
 

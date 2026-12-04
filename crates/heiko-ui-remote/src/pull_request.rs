@@ -1,42 +1,164 @@
-//! A pull request made from a run: the draft the host writes from the
-//! run's commits, and what the forge says once it is open.
+//! Pull requests and local bookmarks shipped from a run (ADR 0023, ADR
+//! 0077): the multi-repository draft the host composes from the run's
+//! commits across touched repositories, and live CI / review / merge
+//! standing once opened on the forge.
 
 use serde::{Deserialize, Serialize};
 
-/// A commit the pull request carries, with its line counts.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+const fn default_true() -> bool {
+    true
+}
+
+/// A commit a pull request carries, with its line counts.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PrCommit {
     pub title: String,
     pub added: u32,
     pub removed: u32,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Checks {
     Running,
     Passed,
     Failed,
     /// The repository runs no checks.
+    #[default]
     None,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+/// Aggregate code-review standing on an open pull request (ADR 0077).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Review {
+    #[default]
+    None,
+    Pending,
+    Approved,
+    ChangesRequested,
+}
+
+impl Review {
+    pub fn as_issue_str(self) -> &'static str {
+        match self {
+            Self::None => "none",
+            Self::Pending => "pending",
+            Self::Approved => "approved",
+            Self::ChangesRequested => "changes_requested",
+        }
+    }
+}
+
+impl Checks {
+    pub fn as_issue_str(self) -> &'static str {
+        match self {
+            Self::Running => "running",
+            Self::Passed => "passed",
+            Self::Failed => "failed",
+            Self::None => "none",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum PrState {
     /// The user is still editing it.
+    #[default]
     Draft,
     Creating,
     Opened {
         number: u64,
         url: String,
         checks: Checks,
+        #[serde(default)]
+        review: Review,
+        #[serde(default = "default_true")]
+        mergeable: bool,
+    },
+    Merging {
+        number: u64,
+        url: String,
+    },
+    Merged {
+        number: u64,
+        url: String,
+    },
+    Closed {
+        number: u64,
+        url: String,
     },
     Failed(String),
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct PullRequest {
+impl PrState {
+    pub fn is_open_or_done(&self) -> bool {
+        matches!(
+            self,
+            Self::Opened { .. }
+                | Self::Merging { .. }
+                | Self::Merged { .. }
+                | Self::Closed { .. }
+        )
+    }
+
+    pub fn is_live(&self) -> bool {
+        matches!(self, Self::Opened { .. } | Self::Merging { .. })
+    }
+
+    pub fn number_and_url(&self) -> Option<(u64, &str)> {
+        match self {
+            Self::Opened { number, url, .. }
+            | Self::Merging { number, url }
+            | Self::Merged { number, url }
+            | Self::Closed { number, url } => Some((*number, url.as_str())),
+            Self::Draft | Self::Creating | Self::Failed(_) => None,
+        }
+    }
+}
+
+/// An additional repository's pull request in a multi-repo run (ADR 0077).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RepoPullRequest {
     /// `owner/name`.
     pub repo: String,
+    /// Short repository name in the project (`heiko-plugins`).
+    #[serde(default)]
+    pub repo_name: String,
+    pub head: String,
+    pub base: String,
+    pub mergeable: bool,
+    pub summary: String,
+    pub tests: Option<String>,
+    pub title: String,
+    pub body: String,
+    pub commits: Vec<PrCommit>,
+    pub state: PrState,
+}
+
+/// A local bookmark (`ship/<issue-or-slug>`) kept for a touched repository
+/// that has no GitHub remote (ADR 0077).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LocalBookmark {
+    pub repo: String,
+    pub bookmark: String,
+}
+
+/// Per-repository title/description overrides sent when shipping a
+/// multi-repo pull request set.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PrDraftEdit {
+    pub repo: String,
+    pub title: String,
+    pub body: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PullRequest {
+    /// `owner/name` (empty when shipping local-only bookmarks with 0 forge PRs).
+    pub repo: String,
+    /// Short repository name in the project (`heiko-agent`).
+    #[serde(default)]
+    pub repo_name: String,
     /// The branch heiko pushes.
     pub head: String,
     pub base: String,
@@ -54,11 +176,128 @@ pub struct PullRequest {
     /// Push the run's later turns to the same branch.
     pub keep_pushing: bool,
     pub state: PrState,
+    /// Additional GitHub repositories touched by this run (ADR 0077).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub siblings: Vec<RepoPullRequest>,
+    /// Local-only repositories touched by this run (`ship/<slug>`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub local_bookmarks: Vec<LocalBookmark>,
 }
 
 impl PullRequest {
+    /// Whether the pull request set has been opened on the forge (or shipped).
     pub fn is_open(&self) -> bool {
-        matches!(self.state, PrState::Opened { .. })
+        self.state.is_open_or_done()
+            || self.siblings.iter().any(|s| s.state.is_open_or_done())
+    }
+
+    /// Whether at least one pull request in the set is currently open/merging.
+    pub fn has_live_prs(&self) -> bool {
+        (!self.repo.is_empty() && self.state.is_live())
+            || self.siblings.iter().any(|s| s.state.is_live())
+    }
+
+    /// Total number of forge pull requests in this set.
+    pub fn total_prs(&self) -> usize {
+        usize::from(!self.repo.is_empty()) + self.siblings.len()
+    }
+
+    /// Iterates `(repo, repo_name, head, base, title, state)` across all
+    /// forge pull requests in this set.
+    pub fn all_states(
+        &self,
+    ) -> impl Iterator<Item = (&str, &str, &str, &str, &str, &PrState)> {
+        let primary = (!self.repo.is_empty()).then_some((
+            self.repo.as_str(),
+            if self.repo_name.is_empty() {
+                self.repo.as_str()
+            } else {
+                self.repo_name.as_str()
+            },
+            self.head.as_str(),
+            self.base.as_str(),
+            self.title.as_str(),
+            &self.state,
+        ));
+        let rest = self.siblings.iter().map(|s| {
+            (
+                s.repo.as_str(),
+                if s.repo_name.is_empty() {
+                    s.repo.as_str()
+                } else {
+                    s.repo_name.as_str()
+                },
+                s.head.as_str(),
+                s.base.as_str(),
+                s.title.as_str(),
+                &s.state,
+            )
+        });
+        primary.into_iter().chain(rest)
+    }
+
+    /// Whether every pull request in the set has merged.
+    pub fn all_merged(&self) -> bool {
+        let mut count = 0;
+        for (_, _, _, _, _, state) in self.all_states() {
+            count += 1;
+            if !matches!(state, PrState::Merged { .. }) {
+                return false;
+            }
+        }
+        count > 0
+    }
+
+    /// Whether any open pull request has failing CI, requested changes,
+    /// or merge conflicts.
+    pub fn needs_attention(&self) -> Option<String> {
+        for (repo, _, _, _, _, state) in self.all_states() {
+            if let PrState::Opened {
+                number,
+                checks,
+                review,
+                mergeable,
+                ..
+            } = state
+            {
+                if *checks == Checks::Failed {
+                    return Some(format!("{repo}#{number}: checks failed"));
+                }
+                if *review == Review::ChangesRequested {
+                    return Some(format!("{repo}#{number}: changes requested"));
+                }
+                if !mergeable {
+                    return Some(format!("{repo}#{number}: merge conflict"));
+                }
+            }
+        }
+        None
+    }
+
+    /// Whether all non-merged pull requests in the set are non-draft,
+    /// conflict-free, and have passing (or no) checks with no requested
+    /// changes or pending Running checks.
+    pub fn ready_to_merge(&self) -> bool {
+        if self.draft || !self.has_live_prs() {
+            return false;
+        }
+        let mut any_open = false;
+        for (_, _, _, _, _, state) in self.all_states() {
+            match state {
+                PrState::Merged { .. } => {}
+                PrState::Opened {
+                    checks: Checks::Passed | Checks::None,
+                    review:
+                        Review::Approved | Review::None | Review::Pending,
+                    mergeable: true,
+                    ..
+                } => {
+                    any_open = true;
+                }
+                _ => return false,
+            }
+        }
+        any_open
     }
 
     /// The description's first paragraph, for the phone.
@@ -79,16 +318,63 @@ mod tests {
             head: "heiko/x".into(),
             base: "main".into(),
             mergeable: true,
-            summary: String::new(),
-            tests: None,
             title: "t".into(),
             body: "one\ntwo\n\nthree".into(),
-            commits: vec![],
             draft: true,
             keep_pushing: true,
             state: PrState::Draft,
+            ..PullRequest::default()
         };
         assert_eq!(pr.short_body(), "one two");
         assert!(!pr.is_open());
+    }
+
+    #[test]
+    fn multi_repo_attention_and_merge_readiness() {
+        let mut pr = PullRequest {
+            repo: "acme/api".into(),
+            head: "heiko/is-1".into(),
+            base: "main".into(),
+            mergeable: true,
+            title: "Ship auth".into(),
+            state: PrState::Opened {
+                number: 10,
+                url: "https://github.com/acme/api/pull/10".into(),
+                checks: Checks::Passed,
+                review: Review::Approved,
+                mergeable: true,
+            },
+            siblings: vec![RepoPullRequest {
+                repo: "acme/web".into(),
+                head: "heiko/is-1".into(),
+                base: "main".into(),
+                mergeable: true,
+                title: "Ship auth UI".into(),
+                state: PrState::Opened {
+                    number: 20,
+                    url: "https://github.com/acme/web/pull/20".into(),
+                    checks: Checks::Failed,
+                    review: Review::None,
+                    mergeable: true,
+                },
+                ..RepoPullRequest::default()
+            }],
+            ..PullRequest::default()
+        };
+        assert_eq!(
+            pr.needs_attention().as_deref(),
+            Some("acme/web#20: checks failed")
+        );
+        assert!(!pr.ready_to_merge());
+
+        pr.siblings[0].state = PrState::Opened {
+            number: 20,
+            url: "https://github.com/acme/web/pull/20".into(),
+            checks: Checks::Passed,
+            review: Review::Approved,
+            mergeable: true,
+        };
+        assert_eq!(pr.needs_attention(), None);
+        assert!(pr.ready_to_merge());
     }
 }

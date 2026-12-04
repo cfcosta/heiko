@@ -147,7 +147,9 @@ impl Attention {
     ///    land its changes. With nothing to land it is idle.
     pub fn of(facts: &Facts) -> Self {
         match facts.ending {
-            Some(Ending::Landed { .. }) => return Self::Landed,
+            Some(Ending::Landed { .. } | Ending::Merged { .. }) => {
+                return Self::Landed;
+            }
             Some(Ending::Dropped) => return Self::Dropped,
             None => {}
         }

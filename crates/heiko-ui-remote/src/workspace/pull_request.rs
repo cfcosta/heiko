@@ -98,6 +98,62 @@ impl Workspace {
         }
     }
 
+    /// Marks every pull request in `run`'s set as merged and closes the
+    /// run with [`Ending::Merged`] (ADR 0077).
+    pub fn set_pull_request_merged(
+        &mut self,
+        run: &RunId,
+        prs: usize,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(pr) = self.pull_requests.get_mut(run) {
+            if let Some((number, url)) = pr.state.number_and_url() {
+                let url = url.to_owned();
+                pr.state = PrState::Merged { number, url };
+            }
+            for sibling in &mut pr.siblings {
+                if let Some((number, url)) = sibling.state.number_and_url() {
+                    let url = url.to_owned();
+                    sibling.state = PrState::Merged { number, url };
+                }
+            }
+        }
+        if let Some(view) = self.runs.iter_mut().find(|view| &view.id == run) {
+            view.ending = Some(Ending::Merged { prs });
+        }
+        cx.notify();
+    }
+
+    pub fn merge_pull_request(&mut self, run: &RunId, cx: &mut Context<Self>) {
+        if let Some(pr) = self.pull_requests.get_mut(run) {
+            if let PrState::Opened { number, url, .. } = &pr.state {
+                pr.state = PrState::Merging {
+                    number: *number,
+                    url: url.clone(),
+                };
+            }
+            for sibling in &mut pr.siblings {
+                if let PrState::Opened { number, url, .. } = &sibling.state {
+                    sibling.state = PrState::Merging {
+                        number: *number,
+                        url: url.clone(),
+                    };
+                }
+            }
+        }
+        if let Some(project) = self.run(run).map(|v| self.project_of(v).clone())
+        {
+            self.answering(
+                &project,
+                &format!("pr-merge:{run}"),
+                crate::inbox::Answer::Said("You merged the pull requests".into()),
+                cx,
+            );
+        }
+        cx.emit(WorkspaceEvent::MergePullRequest { run: run.clone() });
+        cx.notify();
+    }
+
     pub(crate) fn toggle_pr_option(
         &mut self,
         run: &RunId,
@@ -139,6 +195,7 @@ impl Workspace {
             draft: pr.draft,
             keep_pushing: pr.keep_pushing,
             reviewers,
+            sibling_edits: Vec::new(),
         };
         cx.emit(event);
         cx.notify();

@@ -502,7 +502,10 @@ impl Workspace {
         self.landings.contains_key(&run.id)
             || !self.moves_at(run).is_empty()
             || several
-            || matches!(run.ending, Some(Ending::Landed { .. }))
+            || matches!(
+                run.ending,
+                Some(Ending::Landed { .. } | Ending::Merged { .. })
+            )
             || ui::stopped::stopped(self, run)
             || (!run.status.is_live() && self.pull_request(&run.id).is_some())
             || self.reasoning_for(&run.id).is_some()

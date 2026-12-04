@@ -1061,20 +1061,22 @@ fn handle_workspace_event(
             draft,
             keep_pushing,
             reviewers,
+            sibling_edits,
         } => {
             let Some(prepared) = handler.draft(run) else {
                 return;
             };
             let job = {
-                let (run, title, body, reviewers) = (
+                let (run, title, body, reviewers, sibling_edits) = (
                     run.clone(),
                     title.clone(),
                     body.clone(),
                     reviewers.clone(),
+                    sibling_edits.clone(),
                 );
                 let (draft, keep_pushing) = (*draft, *keep_pushing);
                 handler.spawn(async move |host| {
-                    host.create_pull_request(
+                    host.ship_pull_requests(
                         &run,
                         &prepared,
                         &title,
@@ -1082,6 +1084,7 @@ fn handle_workspace_event(
                         draft,
                         keep_pushing,
                         &reviewers,
+                        &sibling_edits,
                     )
                     .await
                 })
@@ -1093,22 +1096,26 @@ fn handle_workspace_event(
                     Err(error) => Err(error.to_string()),
                 };
                 match created {
-                    Ok((opened, _)) => {
-                        let number = opened.number;
-                        let url = opened.url;
+                    Ok((shipped, first_opened)) => {
+                        let local_count = shipped.local_bookmarks.len();
                         send_update(
                             &out,
-                            HostUpdate::PullRequestState {
+                            HostUpdate::PullRequest {
                                 run: run.clone(),
-                                state: PrState::Opened {
-                                    number,
-                                    url: url.clone(),
-                                    checks:
-                                        crate::pull_request::Checks::Running,
-                                },
+                                pr: Box::new(shipped),
                             },
                         );
-                        watch_checks(host, run, number, url, out).await;
+                        if first_opened.is_some() {
+                            watch_checks(host, run, out).await;
+                        } else if local_count > 0 {
+                            send_update(
+                                &out,
+                                HostUpdate::PullRequestMerged {
+                                    run,
+                                    prs: local_count,
+                                },
+                            );
+                        }
                     }
                     Err(error) => {
                         send_update(
@@ -1121,6 +1128,27 @@ fn handle_workspace_event(
                     }
                 }
             });
+        }
+        WorkspaceEvent::MergePullRequest { run } => {
+            let (job_run, done_run) = (run.clone(), run.clone());
+            spawn_host_job(
+                handler,
+                out,
+                async move |host| {
+                    host.merge_pull_requests(
+                        &job_run,
+                        heiko_ui_plugin::forge::MergeMethod::Squash,
+                    )
+                    .await
+                },
+                move |prs, out| {
+                    send_update(
+                        out,
+                        HostUpdate::PullRequestMerged { run: done_run, prs },
+                    );
+                },
+                alert_handler("Could not merge the pull requests"),
+            );
         }
         WorkspaceEvent::Push { repo, fetch } => {
             let (job_repo, fetch) = (repo.clone(), *fetch);
@@ -1478,60 +1506,103 @@ fn handle_workspace_event(
             );
         }
         WorkspaceEvent::Land { run } => {
-            let (job_run, failed_run) = (run.clone(), run.clone());
+            let (job_run, done_run, failed_run) =
+                (run.clone(), run.clone(), run.clone());
             let shower = handler.clone();
+            enum LandOutcome {
+                Queued(
+                    Vec<(LandingTarget, anyhow::Result<DrainReport>)>,
+                    Vec<RepoId>,
+                ),
+                Stacked(Vec<(RepoId, Landing)>),
+            }
             spawn_host_job(
                 handler,
                 out,
                 async move |host| {
-                    let reports = host.queue_landing_all(&job_run).await?;
-                    let untouched =
-                        host.untouched_of(&job_run).await.unwrap_or_default();
-                    anyhow::Ok((reports, untouched))
-                },
-                move |(reports, untouched), out| {
-                    // A repository it has mounted and never changed has
-                    // nothing to land (ADR 0076): it is landed there.
-                    for repo in untouched {
-                        send_update(
-                            out,
-                            HostUpdate::LandedIn {
-                                run: failed_run.clone(),
-                                repo,
-                                landing: Ok(Landing {
-                                    changes: Vec::new(),
-                                    conflicts: Vec::new(),
-                                    head: String::new(),
-                                }),
-                            },
-                        );
+                    let non_main_parent = host
+                        .parent_of(&job_run)
+                        .await
+                        .ok()
+                        .filter(|parent| !host.is_main(parent));
+                    if non_main_parent.is_some() {
+                        let landed =
+                            host.land_all_atomic(&job_run, &[]).await?;
+                        Ok(LandOutcome::Stacked(landed))
+                    } else {
+                        let reports = host.queue_landing_all(&job_run).await?;
+                        let untouched = host
+                            .untouched_of(&job_run)
+                            .await
+                            .unwrap_or_default();
+                        Ok(LandOutcome::Queued(reports, untouched))
                     }
-                    for (target, report) in reports {
-                        let error = match report {
-                            Ok(report) => {
-                                show_drain(&shower, report, out);
-                                continue;
-                            }
-                            Err(error) => Err(format!("{error:#}")),
+                },
+                move |outcome, out| match outcome {
+                    LandOutcome::Queued(reports, untouched) => {
+                        // A repository it has mounted and never changed has
+                        // nothing to land (ADR 0076): it is landed there.
+                        for repo in untouched {
+                            send_update(
+                                out,
+                                HostUpdate::LandedIn {
+                                    run: failed_run.clone(),
+                                    repo,
+                                    landing: Ok(Landing {
+                                        changes: Vec::new(),
+                                        conflicts: Vec::new(),
+                                        head: String::new(),
+                                    }),
+                                },
+                            );
+                        }
+                        for (target, report) in reports {
+                            let error = match report {
+                                Ok(report) => {
+                                    show_drain(&shower, report, out);
+                                    continue;
+                                }
+                                Err(error) => Err(format!("{error:#}")),
+                            };
+                            let run = failed_run.clone();
+                            send_update(
+                                out,
+                                if target.home {
+                                    HostUpdate::Landed {
+                                        run,
+                                        landing: error,
+                                    }
+                                } else {
+                                    HostUpdate::LandedIn {
+                                        run,
+                                        repo: target.repo,
+                                        landing: error,
+                                    }
+                                },
+                            );
+                        }
+                    }
+                    LandOutcome::Stacked(landings) => {
+                        let combined = Landing {
+                            head: landings
+                                .first()
+                                .map_or_else(String::new, |(_, l)| {
+                                    l.head.clone()
+                                }),
+                            changes: landings
+                                .into_iter()
+                                .flat_map(|(_, l)| l.changes)
+                                .collect(),
+                            conflicts: Vec::new(),
                         };
-                        // What it has in the other repositories stays
-                        // as it landed.
-                        let run = failed_run.clone();
                         send_update(
                             out,
-                            if target.home {
-                                HostUpdate::Landed {
-                                    run,
-                                    landing: error,
-                                }
-                            } else {
-                                HostUpdate::LandedIn {
-                                    run,
-                                    repo: target.repo,
-                                    landing: error,
-                                }
+                            HostUpdate::Landed {
+                                run: done_run,
+                                landing: Ok(combined),
                             },
                         );
+                        shower.catalog_changed();
                     }
                 },
                 {
@@ -1818,14 +1889,27 @@ impl Host {
 
         show_catalogs(&host, &out_tx, closed.clone());
 
-        // Load past runs from SQLite.
+        // Load past runs and shipped PR sets from SQLite.
         {
-            let history = host.spawn(async move |host| host.history().await);
+            let history = host.spawn(async move |host| {
+                let runs = host.history().await?;
+                let shipped = host.restore_shipped_pull_requests().await;
+                anyhow::Ok((runs, shipped))
+            });
             let out = out_tx.clone();
             host.runtime.spawn(async move {
                 match history.await {
-                    Ok(Ok(runs)) => {
-                        send_update(&out, HostUpdate::History(runs))
+                    Ok(Ok((runs, shipped))) => {
+                        send_update(&out, HostUpdate::History(runs));
+                        for (run, pr) in shipped {
+                            send_update(
+                                &out,
+                                HostUpdate::PullRequest {
+                                    run,
+                                    pr: Box::new(pr),
+                                },
+                            );
+                        }
                     }
                     Ok(Err(error)) => {
                         eprintln!("heiko-ui: cannot read past runs: {error:#}")
@@ -1931,13 +2015,18 @@ impl Host {
                         && host_ref.keeps_pushing(run)
                     {
                         let run = run.clone();
+                        let out_watch = out.clone();
                         host_ref.spawn(async move |pusher| {
-                            if let Err(error) =
-                                pusher.push_later_commits(&run).await
-                            {
-                                eprintln!(
-                                    "heiko-ui: cannot push the turn: {error:#}"
-                                );
+                            match pusher.push_later_commits(&run).await {
+                                Ok(true) => {
+                                    watch_checks(pusher, run, out_watch).await;
+                                }
+                                Ok(false) => {}
+                                Err(error) => {
+                                    eprintln!(
+                                        "heiko-ui: cannot push the turn: {error:#}"
+                                    );
+                                }
                             }
                         });
                     }

@@ -301,6 +301,40 @@ impl HeadlessState {
                     pr.state = state.clone();
                 }
             }
+            HostUpdate::PullRequestMerged { run, prs } => {
+                if let Some(pr) = self.synced.pull_requests.get_mut(run) {
+                    if let Some((number, url)) = pr.state.number_and_url() {
+                        let url = url.to_owned();
+                        pr.state =
+                            heiko_ui_remote::pull_request::PrState::Merged {
+                                number,
+                                url,
+                            };
+                    }
+                    for sibling in &mut pr.siblings {
+                        if let Some((number, url)) =
+                            sibling.state.number_and_url()
+                        {
+                            let url = url.to_owned();
+                            sibling.state =
+                                heiko_ui_remote::pull_request::PrState::Merged {
+                                    number,
+                                    url,
+                                };
+                        }
+                    }
+                }
+                if let Some(view) =
+                    self.synced.runs.iter_mut().find(|r| r.id == *run)
+                {
+                    view.ending = Some(heiko_ui_remote::view::Ending::Merged {
+                        prs: *prs,
+                    });
+                }
+                self.synced.closed.insert(run.clone());
+                self.synced.queued.remove(run);
+                self.synced.resuming.remove(run);
+            }
             HostUpdate::Pushed { repo, result } => match result {
                 Ok(summary) => {
                     self.synced.pushes.insert(

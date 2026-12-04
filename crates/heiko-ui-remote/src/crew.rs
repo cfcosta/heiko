@@ -91,6 +91,7 @@ pub fn standing(run: &RunView) -> Standing {
         (Some(Ending::Landed { changes, .. }), _) => {
             Standing::Landed { changes: *changes }
         }
+        (Some(Ending::Merged { prs }), _) => Standing::Landed { changes: *prs },
         (Some(Ending::Dropped), RunStatus::Finished(StopReason::Cancelled)) => {
             Standing::Stopped
         }

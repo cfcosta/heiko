@@ -1854,7 +1854,9 @@ impl Machine {
             let ending = life.host.block_on(life.host.ending_of(&id)).unwrap();
             let fate = match ending {
                 None => Fate::Open,
-                Some(Ending::Landed { .. }) => Fate::Landed,
+                Some(Ending::Landed { .. } | Ending::Merged { .. }) => {
+                    Fate::Landed
+                }
                 Some(Ending::Dropped) => Fate::Dropped,
             };
             if let Some(chat) = self.chats.iter_mut().find(|chat| chat.id == id)

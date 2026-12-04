@@ -97,7 +97,9 @@ fn standing(
         return Standing::Kept;
     }
     match (ending, kind, status) {
-        (Some(Ending::Landed { .. }), _, _) => Standing::Landed,
+        (Some(Ending::Landed { .. } | Ending::Merged { .. }), _, _) => {
+            Standing::Landed
+        }
         (Some(Ending::Dropped), _, _) => Standing::Discarded,
         (
             None,

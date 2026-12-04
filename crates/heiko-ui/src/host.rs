@@ -66,7 +66,7 @@ use crate::{
     accounts::Credentials,
     catalog::{Catalog, PluginInfo, CheckoutStatus, Repo, Seam, StoreInfo},
     models::{AccessInfo, Effort, ModelChoice, ModelSettings, Models},
-    pull_request::{PrCommit, PrState, PullRequest},
+    pull_request::{PrState, PullRequest},
     setup::{CloneState, RepoClone, SetupUpdate},
     update::HostUpdate,
     view::{
@@ -225,7 +225,7 @@ pub struct Host {
     /// Pull request drafts written from runs, until they are opened.
     drafts: Mutex<HashMap<RunId, PullRequest>>,
     /// Pull requests opened from runs, for pushing their later turns.
-    prs: Arc<Mutex<HashMap<RunId, OpenPr>>>,
+    prs: Arc<Mutex<HashMap<RunId, Vec<OpenPr>>>>,
     /// Each run going on: how to steer and cancel it, and whether its
     /// end went by.
     runs: Arc<Mutex<HashMap<RunId, Going>>>,
@@ -1115,28 +1115,10 @@ impl Host {
                 continue;
             };
             if let Some(slot) = slot.filter(|_| !listed.hidden) {
-                // What the main chat would push, for a repository from
-                // the forge (ADR 0023).
-                if listed.forge.is_some()
-                    && let Some(repository) = slot.checkout.ready()
-                {
-                    let ahead = repository.unpushed().await.unwrap_or_default();
-                    repo.unpushed = ahead.len() as u32;
-                    // Their titles, the newest first, for the inbox.
-                    repo.ahead = ahead
-                        .iter()
-                        .rev()
-                        .map(|change| {
-                            change
-                                .description
-                                .lines()
-                                .next()
-                                .unwrap_or_default()
-                                .to_owned()
-                        })
-                        .collect();
+                if let Some(repository) = slot.checkout.ready() {
                     repo.trunk = repository.trunk_name().await.ok();
                 }
+                repo.open_prs = self.open_pr_count(&listed.name);
                 repo.model = self.conversation_model(slot).await;
             }
             repos.push(repo);
@@ -2619,6 +2601,10 @@ impl Host {
                      messages. Its work is on {on}: start a new chat from it."
                 )
             }
+            Some(Ending::Merged { .. }) => anyhow::bail!(
+                "This chat's pull requests merged, so it no longer takes \
+                 messages. Start a new run."
+            ),
             Some(Ending::Dropped) => anyhow::bail!(
                 "This chat was dropped, so it no longer takes messages. \
                  Start a new chat from main."

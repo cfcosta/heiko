@@ -181,6 +181,9 @@ pub fn note(
 ) -> Option<Div> {
     let why = match run.ending.as_ref()? {
         Ending::Landed { .. } => "This run landed. It takes no more messages.",
+        Ending::Merged { .. } => {
+            "This run's pull requests merged. It takes no more messages."
+        }
         Ending::Dropped => "This run was dropped. It takes no more messages.",
     };
     let project = run.project.clone();

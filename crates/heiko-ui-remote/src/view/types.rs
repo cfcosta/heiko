@@ -18,6 +18,8 @@ use super::RunView;
 pub enum Ending {
     /// Its changes landed on `on`, its parent: `changes` of them.
     Landed { on: RunId, changes: usize },
+    /// Its pull requests merged (or local bookmarks shipped) cleanly (ADR 0077).
+    Merged { prs: usize },
     /// It was dropped: its own changes were abandoned.
     Dropped,
 }

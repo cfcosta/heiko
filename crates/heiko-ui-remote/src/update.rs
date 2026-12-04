@@ -54,6 +54,12 @@ pub enum HostUpdate {
         run: RunId,
         state: PrState,
     },
+    /// Every pull request in `run`'s set merged (or local bookmarks
+    /// shipped), ending the run cleanly (ADR 0077).
+    PullRequestMerged {
+        run: RunId,
+        prs: usize,
+    },
     /// What pushing a repository's trunk to the forge did (ADR 0023).
     Pushed {
         repo: String,
@@ -285,6 +291,7 @@ impl HostUpdate {
             Self::QueryResult(..) => "query result",
             Self::PullRequest { .. } => "pull request",
             Self::PullRequestState { .. } => "pull request state",
+            Self::PullRequestMerged { .. } => "pull request merged",
             Self::Pushed { .. } => "pushed",
             Self::LandingPreview { .. } => "landing preview",
             Self::Forecast { .. } => "forecast",

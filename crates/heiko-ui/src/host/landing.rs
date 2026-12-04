@@ -641,8 +641,19 @@ impl Host {
 
         // Phase 2: all touched repositories are clean (or confirmed) — land
         // them together.
+        let child_title = self.title_of(child).await.unwrap_or_default();
+        let parent_turn = match &stacked_parent {
+            Some(parent) => self
+                .link(parent, None)
+                .await?
+                .map_or(0, |(_, link)| link.turn),
+            None => 0,
+        };
+        let home_id = self.slot_of_run(child).await.ok().map(|s| s.id);
+        let mut touched_ids = HashSet::new();
         let mut results = Vec::with_capacity(prepared.len());
         for item in prepared {
+            touched_ids.insert(item.repo_id.clone());
             item.repository
                 .ready_workspace(&item.parent_workspace)
                 .await?;
@@ -650,23 +661,118 @@ impl Host {
                 .repository
                 .land(heiko_ui_plugin::vcs::Land {
                     child: item.child_head,
-                    workspace: item.parent_workspace,
+                    workspace: item.parent_workspace.clone(),
                     onto: item.onto,
                     confirm: true,
                 })
                 .await?;
+            if let Some(parent) = &stacked_parent {
+                let is_home = home_id.as_ref() == Some(&item.repo_id);
+                let mut entries: Vec<Entry> = landing
+                    .changes
+                    .iter()
+                    .rev()
+                    .filter_map(|change| {
+                        let link = Link {
+                            turn: parent_turn,
+                            workspace: item.parent_workspace.clone(),
+                            commit_id: change.commit_id.clone(),
+                            change_id: change.change_id.clone(),
+                            changed: true,
+                            from: is_home.then(|| child.0.to_string()),
+                            snapshot: false,
+                            repo: (!is_home).then(|| item.repo_id.0.clone()),
+                        };
+                        Some(Entry::Plugin {
+                            plugin: WORKSPACE_PLUGIN.to_owned(),
+                            body: serde_json::to_string(&link).ok()?,
+                        })
+                    })
+                    .collect();
+                let record = LandingRecord {
+                    from: child.0.to_string(),
+                    title: child_title.clone(),
+                    landing: landing.clone(),
+                    recovered: false,
+                    kept: false,
+                    repo: (!is_home).then(|| item.repo_id.0.clone()),
+                };
+                entries.push(Entry::Plugin {
+                    plugin: LANDING_RECORD.to_owned(),
+                    body: serde_json::to_string(&record)?,
+                });
+                self.store
+                    .append_turn(&parent.0, &entries, TurnUsage::default())
+                    .await?;
+            } else {
+                self.note_landed(child, &item.repo_name).await;
+            }
             let _ = item
                 .repository
                 .forget_workspaces(vec![child_workspace.clone()])
                 .await;
             let _ = item.repository.forget_run(child).await;
-            self.note_landed(child, &item.repo_name).await;
             results.push((item.repo_id, landing));
         }
-        self.tell_landed().await;
+
+        // Clean up untouched mounted repositories and record empty landings
+        // on `stacked_parent` so multi-repo fork completion (`Ending::Landed`)
+        // resolves cleanly across all mounted repos.
+        for repo_id in &repo_ids {
+            if touched_ids.contains(repo_id) {
+                continue;
+            }
+            if let Some(name) = self.name_of(repo_id)
+                && let Some(slot) = self.slot(&name)
+                && let Ok(repository) = slot.repository().await
+            {
+                let _ = repository
+                    .forget_workspaces(vec![child_workspace.clone()])
+                    .await;
+                let _ = repository.forget_run(child).await;
+            }
+            if let Some(parent) = &stacked_parent {
+                let is_home = home_id.as_ref() == Some(repo_id);
+                let record = LandingRecord {
+                    from: child.0.to_string(),
+                    title: child_title.clone(),
+                    landing: Landing {
+                        head: String::new(),
+                        changes: Vec::new(),
+                        conflicts: Vec::new(),
+                    },
+                    recovered: false,
+                    kept: false,
+                    repo: (!is_home).then(|| repo_id.0.clone()),
+                };
+                self.store
+                    .append_turn(
+                        &parent.0,
+                        &[Entry::Plugin {
+                            plugin: LANDING_RECORD.to_owned(),
+                            body: serde_json::to_string(&record)?,
+                        }],
+                        TurnUsage::default(),
+                    )
+                    .await?;
+            }
+        }
+
+        if stacked_parent.is_none() {
+            self.tell_landed().await;
+        }
+        self.session(child, |run| run.workspace.take());
         let _ =
             tokio::fs::remove_dir_all(self.runs_dir().join(&child_workspace))
                 .await;
+
+        // If the parent run already has open PRs (`In review`), push the
+        // newly folded commits to its PR branches across all touched repos!
+        if let Some(parent) = &stacked_parent
+            && self.keeps_pushing(parent)
+        {
+            let _ = self.push_later_commits(parent).await;
+        }
         Ok(results)
     }
 
@@ -688,16 +794,24 @@ impl Host {
             .collect())
     }
 
-    /// Where `child` lands: its parent when stacked and open, else each
-    /// mounted repository's trunk (ADR 0076).
+    /// Where `child` lands: its parent across all touched repositories when
+    /// stacked on another run, else each touched repository's trunk handle.
     pub async fn landing_targets(
         &self,
         child: &RunId,
     ) -> anyhow::Result<Vec<LandingTarget>> {
         let home = self.slot_of_run(child).await?;
-        let parent = match self.parent_of(child).await {
-            Ok(parent) => parent,
-            Err(_) => self.main_of(&home.name).await?,
+        let stacked_parent = self
+            .parent_of(child)
+            .await
+            .ok()
+            .filter(|parent| !self.is_main(parent));
+        let parent = match &stacked_parent {
+            Some(parent) => parent.clone(),
+            None => match self.parent_of(child).await {
+                Ok(parent) => parent,
+                Err(_) => self.main_of(&home.name).await?,
+            },
         };
         let mut targets = vec![LandingTarget {
             repo: home.id.clone(),
@@ -711,7 +825,10 @@ impl Host {
             if !touched.contains(other.id.0.as_str()) {
                 continue;
             }
-            let on = self.main_of(&other.name).await?;
+            let on = match &stacked_parent {
+                Some(parent) => parent.clone(),
+                None => self.main_of(&other.name).await?,
+            };
             targets.push(LandingTarget {
                 repo: other.id,
                 name: other.name,
@@ -973,7 +1090,7 @@ impl Host {
         // messages, and should heiko close before the rest is done, its
         // start finishes it (`Host::sweep`).
         let ending = self.ending_of(child).await?;
-        if let Some(Ending::Landed { .. }) = ending {
+        if let Some(Ending::Landed { .. } | Ending::Merged { .. }) = ending {
             anyhow::bail!("{} landed already; it cannot be dropped", child.0);
         }
         if ending.is_none() {
@@ -1081,7 +1198,7 @@ impl Host {
         let elsewhere = self.elsewhere(child, on).await?;
         match self.ending_of(child).await? {
             None => {}
-            Some(Ending::Landed { .. }) => {
+            Some(Ending::Landed { .. } | Ending::Merged { .. }) => {
                 anyhow::bail!("{} landed already", child.0)
             }
             Some(Ending::Dropped) => {
