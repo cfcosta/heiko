@@ -1325,6 +1325,7 @@ impl Host {
                 kind,
             })
             .await?;
+        home_ws.set_home_name(&repo.name);
         let mut mounted = vec![(self.repo_ctx(repo), home_ws.dir())];
         let mut mounts = vec![(repo.name.clone(), home_ws.dir())];
         for other in others {

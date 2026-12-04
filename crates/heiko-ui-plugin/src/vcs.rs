@@ -422,6 +422,11 @@ pub trait RunWorkspace: Send + Sync {
     /// it each turn and commits what is left at the end.
     fn agent_plugins(&self) -> Vec<Box<dyn Plugin>>;
 
+    /// Records the listed repository name of this workspace so VCS tools
+    /// can address it by name (ADR 0076), not only by omitting
+    /// `repository`.
+    fn set_home_name(&self, _name: &str) {}
+
     /// Takes `other`, the run's workspace in the repository `repo` (its
     /// id) of the same VCS, which the run may work in beside this one,
     /// its home (ADR 0075): `other` is made now when the run is going,

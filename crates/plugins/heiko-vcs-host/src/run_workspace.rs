@@ -72,10 +72,10 @@ pub const COMMIT_FIRST: &str = "You have uncommitted changes. Commit your work w
      with a message a reviewer can read, before you finish.";
 
 /// What follows [`COMMIT_FIRST`] when the uncommitted work is in a
-/// repository the run entered.
-pub const COMMIT_THERE: &str = "Paths that start with `@<name>/` are in \
-     another repository: commit them with `vcs_commit` and `repository` \
-     set to that name.";
+/// repository the run mounted.
+pub const COMMIT_THERE: &str = "Pass `repository` to `vcs_commit` with the \
+     repository's name to commit changes in a specific repository of the \
+     project.";
 
 /// What the run's model is asked, to describe work it left uncommitted.
 const DESCRIBE: &str = "Write the commit message for this change, in Conventional Commits \
@@ -126,10 +126,14 @@ impl Entered {
     }
 }
 
-/// The repositories a run entered, in the order it did. Clones share
-/// them.
+/// The repositories a run mounted, in the order they were added, plus
+/// the home repository's listed name so VCS tools can address it by
+/// name too (ADR 0076). Clones share them.
 #[derive(Clone, Default)]
-pub struct EnteredRepos(Arc<Mutex<Vec<Entered>>>);
+pub struct EnteredRepos {
+    entries: Arc<Mutex<Vec<Entered>>>,
+    home_name: Arc<Mutex<Option<String>>>,
+}
 
 impl fmt::Debug for EnteredRepos {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -141,12 +145,27 @@ impl fmt::Debug for EnteredRepos {
 
 impl EnteredRepos {
     pub(crate) fn all(&self) -> Vec<Entered> {
-        self.0.lock().expect("not poisoned").clone()
+        self.entries.lock().expect("not poisoned").clone()
+    }
+
+    /// Records the listed name of the home repository so `Workspaces::of`
+    /// recognizes it when passed explicitly as `repository`.
+    pub(crate) fn set_home_name(&self, name: &str) {
+        *self.home_name.lock().expect("not poisoned") = Some(name.to_owned());
+    }
+
+    /// Whether `name` is the home repository's listed name.
+    pub(crate) fn is_home(&self, name: &str) -> bool {
+        self.home_name
+            .lock()
+            .expect("not poisoned")
+            .as_deref()
+            == Some(name)
     }
 
     /// The repository listed as `name`, if the run entered it.
     pub(crate) fn named(&self, name: &str) -> Option<Entered> {
-        let entered = self.0.lock().expect("not poisoned");
+        let entered = self.entries.lock().expect("not poisoned");
         entered.iter().find(|entered| entered.name == name).cloned()
     }
 }
@@ -302,7 +321,7 @@ impl RunWorkspace {
             since: Arc::default(),
         };
         {
-            let mut all = self.entered.0.lock().expect("not poisoned");
+            let mut all = self.entered.entries.lock().expect("not poisoned");
             if all.iter().any(|known| known.repo == repo) {
                 return Ok(());
             }
@@ -319,7 +338,7 @@ impl RunWorkspace {
             return Ok(());
         };
         if let Err(error) = entered.ready(&run).await {
-            let mut all = self.entered.0.lock().expect("not poisoned");
+            let mut all = self.entered.entries.lock().expect("not poisoned");
             all.retain(|known| known.repo != repo);
             return Err(anyhow::Error::new(error)
                 .context(format!("the run's workspace in {name}")));
@@ -735,6 +754,10 @@ impl kernel::RunWorkspace for JjRunWorkspace {
             RunKind::SubAgent => tools.refusing_landing(SUB_AGENTS_DO_NOT_LAND),
         };
         vec![Box::new(tools), Box::new(self.workspace.clone())]
+    }
+
+    fn set_home_name(&self, name: &str) {
+        self.workspace.entered().set_home_name(name);
     }
 
     /// `other` must be jj's own: a workspace of another VCS is refused.

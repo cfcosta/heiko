@@ -897,9 +897,8 @@ fn a_commit_with_a_repository_commits_there_and_not_at_home() {
     };
     assert_eq!(
         not_entered("lib"),
-        "This run does not work in the repository `lib`. Ask to work in it \
-         with `enter_repository` first, or leave `repository` out for the \
-         repository the run started in."
+        "This run does not have a repository named `lib` mounted in its \
+         project."
     );
     let refused = read
         .iter()
@@ -1355,8 +1354,8 @@ fn every_tool_but_land_takes_a_repository() {
             let description = property["description"].as_str().unwrap();
             assert_eq!(
                 description.replace('\n', " "),
-                "Another repository of the project this run works in, by \
-                 name (default: the repository the run started in)",
+                "Repository of the project to act in, by name (default: the \
+                 project's first repository)",
                 "{}: {schema}",
                 tool.name()
             );
@@ -1369,4 +1368,66 @@ fn every_tool_but_land_takes_a_repository() {
         }
     }
     assert_eq!(seen, 11);
+}
+
+/// Under ADR 0076 all project repositories are mounted uniformly, so
+/// passing the first repository's own name (with or without a trailing
+/// slash) to VCS tools resolves to the home workspace instead of
+/// failing with "does not have a repository named ...".
+#[test]
+fn home_repository_is_addressable_by_name() {
+    let root = tempfile::tempdir().unwrap();
+    let project = Arc::new(Project::new(root.path()));
+    runtime().block_on(async {
+        let store = heiko_store_sqlite::memory().await.unwrap();
+        let home = project.workspace(0).await;
+        home.set_home_name("rust-dev-tools.nix");
+        let second = project.workspace(1).await;
+        home.enter("repo-docs", "docs", second).await.unwrap();
+        let llm = ScriptedModel::new()
+            .turn(|t| {
+                t.tool_call(
+                    "vcs_log",
+                    serde_json::json!({ "repository": "rust-dev-tools.nix" }),
+                )
+            })
+            .turn(|t| {
+                t.tool_call(
+                    "vcs_log",
+                    serde_json::json!({ "repository": "rust-dev-tools.nix/" }),
+                )
+            })
+            .turn(|t| {
+                t.tool_call(
+                    "vcs_log",
+                    serde_json::json!({ "repository": "docs" }),
+                )
+            })
+            .turn(|t| t.text("done"));
+        let outcome = project
+            .agent(llm.clone(), &home)
+            .run("inspect both repos", &store)
+            .await
+            .unwrap();
+        assert_eq!(outcome.text, "done");
+        let results: Vec<_> = llm
+            .requests()
+            .last()
+            .unwrap()
+            .transcript
+            .iter()
+            .filter_map(|msg| match msg {
+                heiko_ai::message::Message::ToolResult(r)
+                    if r.tool_name == "vcs_log" =>
+                {
+                    Some(r.clone())
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(results.len(), 3);
+        for res in results {
+            assert!(!res.is_error, "{:?}", res.content);
+        }
+    });
 }

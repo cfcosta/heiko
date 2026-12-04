@@ -58,12 +58,16 @@ impl Workspaces {
         &self.home
     }
 
-    /// The workspace a call acts on: the home's, or the one in the
-    /// repository the call names, which the run must have entered.
+    /// The workspace a call acts on: the home's (when omitted or named
+    /// explicitly), or another mounted repository of the project.
     fn of(&self, repository: Option<&str>) -> Result<Vcs, ToolError> {
         let Some(name) = repository else {
             return Ok(self.home.clone());
         };
+        let name = name.trim_end_matches('/');
+        if self.entered.is_home(name) {
+            return Ok(self.home.clone());
+        }
         match self.entered.named(name) {
             Some(entered) => Ok(entered.vcs().clone()),
             None => Err(not_entered(name).into()),
@@ -101,8 +105,8 @@ async fn run(
 /// `vcs_status`'s arguments.
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct StatusArgs {
-    /// Another repository of the project this run works in, by name
-    /// (default: the repository the run started in)
+    /// Repository of the project to act in, by name (default: the
+    /// project's first repository)
     pub repository: Option<String>,
 }
 
@@ -133,8 +137,8 @@ pub struct DiffArgs {
     /// Only these files or directories, relative to the repository root
     /// (default: all)
     pub paths: Option<Vec<String>>,
-    /// Another repository of the project this run works in, by name
-    /// (default: the repository the run started in)
+    /// Repository of the project to act in, by name (default: the
+    /// project's first repository)
     pub repository: Option<String>,
 }
 
@@ -164,8 +168,8 @@ impl TypedTool for Diff {
 pub struct LogArgs {
     /// Maximum number of changes to show (default: 10, at most 100)
     pub limit: Option<u32>,
-    /// Another repository of the project this run works in, by name
-    /// (default: the repository the run started in)
+    /// Repository of the project to act in, by name (default: the
+    /// project's first repository)
     pub repository: Option<String>,
 }
 
@@ -196,8 +200,8 @@ impl TypedTool for Log {
 pub struct ShowArgs {
     /// Change id or commit id (or a unique prefix) to show
     pub change: String,
-    /// Another repository of the project this run works in, by name
-    /// (default: the repository the run started in)
+    /// Repository of the project to act in, by name (default: the
+    /// project's first repository)
     pub repository: Option<String>,
 }
 
@@ -227,8 +231,8 @@ impl TypedTool for Show {
 pub struct DescribeArgs {
     /// The new description; replaces the old one
     pub message: String,
-    /// Another repository of the project this run works in, by name
-    /// (default: the repository the run started in)
+    /// Repository of the project to act in, by name (default: the
+    /// project's first repository)
     pub repository: Option<String>,
 }
 
@@ -263,8 +267,8 @@ pub struct CommitArgs {
     /// in the new working-copy change.
     #[serde(default)]
     pub paths: Option<Vec<String>>,
-    /// Another repository of the project this run works in, by name
-    /// (default: the repository the run started in)
+    /// Repository of the project to act in, by name (default: the
+    /// project's first repository)
     pub repository: Option<String>,
 }
 
@@ -345,8 +349,8 @@ impl TypedTool for Land {
 pub struct NewArgs {
     /// Description for the new change (default: none)
     pub message: Option<String>,
-    /// Another repository of the project this run works in, by name
-    /// (default: the repository the run started in)
+    /// Repository of the project to act in, by name (default: the
+    /// project's first repository)
     pub repository: Option<String>,
 }
 
@@ -380,8 +384,8 @@ pub struct RestoreArgs {
     /// Change id or commit id (or a unique prefix) to take the files from
     /// (default: the working copy's parent)
     pub from: Option<String>,
-    /// Another repository of the project this run works in, by name
-    /// (default: the repository the run started in)
+    /// Repository of the project to act in, by name (default: the
+    /// project's first repository)
     pub repository: Option<String>,
 }
 
@@ -410,8 +414,8 @@ impl TypedTool for Restore {
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct ResolveArgs {
     pub paths: Vec<String>,
-    /// Another repository of the project this run works in, by name
-    /// (default: the repository the run started in)
+    /// Repository of the project to act in, by name (default: the
+    /// project's first repository)
     pub repository: Option<String>,
 }
 
@@ -439,8 +443,8 @@ impl TypedTool for Resolve {
 /// `vcs_undo`'s arguments.
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct UndoArgs {
-    /// Another repository of the project this run works in, by name
-    /// (default: the repository the run started in)
+    /// Repository of the project to act in, by name (default: the
+    /// project's first repository)
     pub repository: Option<String>,
 }
 
