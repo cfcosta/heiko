@@ -197,7 +197,7 @@ impl TreeWidgets {
 
     /// Whether the keys are in an area the frame just drawn left out:
     /// its plugin drew it no more, as an ask once answered.
-    pub(crate) fn left_out(&self, window: &gpui::Window, cx: &App) -> bool {
+    pub(crate) fn left_out(&self, window: &gpui::Window) -> bool {
         // Once drawn without it, the area holds the keys yet is in no
         // tree the window dispatches to: only its own handle says so.
         self.areas.iter().any(|(id, (focus, _))| {

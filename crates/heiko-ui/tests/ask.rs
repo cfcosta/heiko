@@ -274,76 +274,122 @@ fn a_waiting_run_is_answered_from_whichever_device_first() {
     );
 }
 
-/// A key from a device that had not yet seen the answers, stored after the
-/// run took them, changes nothing: the first call keeps its reply, the run
-/// goes on to its second question, and that one takes its answers too.
-#[test]
-fn a_late_key_does_not_take_back_the_answers() {
-    let single = json!({ "questions": [{
+/// The lone question every call of these runs asks.
+fn lane() -> Value {
+    json!({ "questions": [{
         "question": "Which lane?",
         "header": "Lane",
         "options": [
             { "label": "Left", "description": "l" },
             { "label": "Right", "description": "r" }
         ]
-    }]});
+    }]})
+}
+
+/// heiko-ask's state in `run` as the host stored it last.
+fn stored_ask(host: &Host, run: &RunId) -> Value {
+    host.block_on(host.history())
+        .unwrap()
+        .iter()
+        .find(|stored| stored.id == *run)
+        .map(ask_of)
+        .unwrap()
+}
+
+/// A run whose model asks `lane` twice, started and folded until its
+/// first call waits.
+fn two_lanes() -> (Host, UnboundedReceiver<RunEvent>, RunView, ScriptedModel)
+{
     let llm = ScriptedModel::new()
-        .turn(|t| t.tool_call("ask", single.clone()))
-        .turn(|t| t.tool_call("ask", single.clone()))
+        .turn(|t| t.tool_call("ask", lane()))
+        .turn(|t| t.tool_call("ask", lane()))
         .turn(|t| t.text("Both answered."));
     let (host, mut events) = host_on(&llm);
     let mut view = host
         .block_on(host.start("ask me", &ModelChoice::default(), REPO))
         .unwrap();
-    let run = view.id.clone();
     fold_until(&mut view, &mut events, |view| {
         ask_of(view)["calls"][0].is_object()
     });
-    let stored = |host: &Host| {
-        host.block_on(host.history())
-            .unwrap()
-            .iter()
-            .find(|stored| stored.id == run)
-            .map(ask_of)
-            .unwrap()
-    };
+    (host, events, view, llm)
+}
+
+/// A key from a device that had not yet seen the answers, stored after the
+/// run took them, changes nothing: the first call keeps its reply, the run
+/// goes on to its second question, and that one takes its answer too. A
+/// lone question is answered by its pick.
+#[test]
+fn a_late_key_does_not_take_back_the_answers() {
+    let (host, mut events, mut view, llm) = two_lanes();
+    let run = view.id.clone();
     let behind = ask_of(&view);
     let (error, _) = act(&host, &run, "key", json!({ "key": "1" }), &behind);
-    assert_eq!(error, None);
-    let picked = stored(&host);
-    let (error, _) =
-        act(&host, &run, "key", json!({ "key": "enter" }), &picked);
-    assert_eq!(error, None, "the answers take the first call");
+    assert_eq!(error, None, "the pick answers the first call");
     fold_until(&mut view, &mut events, |view| {
         ask_of(view)["calls"][1].is_object()
     });
 
     // The other device still has the state from before the answers.
+    let now = stored_ask(&host, &run);
     let (late, left) = act(&host, &run, "key", json!({ "key": "2" }), &behind);
     assert_eq!(late, None);
-    assert_ne!(left, behind, "the key changed what that device had");
-
-    let now = stored(&host);
+    assert_eq!(left, now, "the late key changed nothing");
+    assert_eq!(stored_ask(&host, &run), now);
     assert_eq!(
         now["calls"][0]["reply"]["answers"][0]["picked"],
         json!(["Left"])
     );
-    assert!(now["calls"][1].is_object(), "{now}");
+    assert!(now["calls"][1]["reply"].is_null(), "{now}");
 
-    let (error, picked) = act(&host, &run, "key", json!({ "key": "2" }), &now);
-    assert_eq!(error, None);
-    let (error, _) =
-        act(&host, &run, "key", json!({ "key": "enter" }), &picked);
-    assert_eq!(error, None, "the second call still takes its answers");
+    let (error, _) = act(&host, &run, "key", json!({ "key": "2" }), &now);
+    assert_eq!(error, None, "the second call still takes its answer");
     fold_until(&mut view, &mut events, |_| false);
     llm.assert_exhausted();
-    let last = stored(&host);
+    let last = stored_ask(&host, &run);
     assert_eq!(
         last["calls"][0]["reply"]["answers"][0]["picked"],
         json!(["Left"])
     );
     assert_eq!(
         last["calls"][1]["reply"]["answers"][0]["picked"],
+        json!(["Right"])
+    );
+}
+
+/// The race the test above lost under load: a lone question answered on
+/// its pick, then an Enter sent with the state the device had after the
+/// pick, which reached the host once the second call asked. That Enter is
+/// the first call's, and does nothing to the second: no answer, no change.
+#[test]
+fn an_enter_meant_for_the_first_call_does_nothing_to_the_second() {
+    let (host, mut events, mut view, llm) = two_lanes();
+    let run = view.id.clone();
+    let first = ask_of(&view);
+    let (error, picked) =
+        act(&host, &run, "key", json!({ "key": "1" }), &first);
+    assert_eq!(error, None);
+    fold_until(&mut view, &mut events, |view| {
+        ask_of(view)["calls"][1].is_object()
+    });
+    let asking = stored_ask(&host, &run);
+    assert!(asking["calls"][1]["reply"].is_null(), "{asking}");
+
+    for state in [&first, &picked] {
+        let (late, left) =
+            act(&host, &run, "key", json!({ "key": "enter" }), state);
+        assert_eq!(late, None);
+        assert_eq!(left, asking, "the second call is as it was");
+    }
+    assert_eq!(stored_ask(&host, &run), asking);
+    assert_eq!(llm.requests().len(), 2, "the second call still waits");
+
+    let (error, _) =
+        act(&host, &run, "key", json!({ "key": "2" }), &asking);
+    assert_eq!(error, None);
+    fold_until(&mut view, &mut events, |_| false);
+    llm.assert_exhausted();
+    assert_eq!(
+        stored_ask(&host, &run)["calls"][1]["reply"]["answers"][0]["picked"],
         json!(["Right"])
     );
 }

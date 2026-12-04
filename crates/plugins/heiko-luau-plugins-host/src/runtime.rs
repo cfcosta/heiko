@@ -886,6 +886,18 @@ impl Context {
         }
         env
     }
+
+    /// What an action reads as `env`: [`Self::env`], and `seen`, the
+    /// model as the interface that sent the action had it (`state`). The
+    /// model may have gone on since, other devices' actions and the run's
+    /// hooks changing it; the plugin judges whether the action still holds.
+    pub fn action_env(&self, models: Value) -> Value {
+        let mut env = self.env(models);
+        if !self.state.is_null() {
+            env["seen"] = self.state.clone();
+        }
+        env
+    }
 }
 
 /// The file the plugin `plugin`'s secrets are kept in, in heiko's
@@ -1294,7 +1306,10 @@ impl Loaded {
             error: Some(error),
             wall: started.elapsed(),
         };
-        let env = context.env(plan_models());
+        let env = match hook {
+            Hook::Action(_) => context.action_env(plan_models()),
+            _ => context.env(plan_models()),
+        };
         let limit = hook.limit_for(&self.declaration);
         if hook.draws() {
             let input = (!matches!(hook, Hook::View)).then_some(&input);

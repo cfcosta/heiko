@@ -87,6 +87,8 @@ type Env = {
 	settings: { [string]: any },
 	models: { ModelInfo },
 	drafts: { [string]: string }?,
+	-- In an action: the model as the device that sent it had it.
+	seen: any?,
 }
 
 type UiPiece = {

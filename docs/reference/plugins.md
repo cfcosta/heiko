@@ -1062,8 +1062,10 @@ one model per run (and one for each of its jobs, and one of the
 app), and every hook is `(input, model, env)`: `input` what it is given
 (`nil` for a job's `run`, `project_data` and `app`), `model` the model
 itself, changed in place, and `env` the run's `run`, the `project` of a
-hook that has one, `now`, `settings`, `models` and a command's
-`drafts`. `view` is `(model, env)`, a tool's
+hook that has one, `now`, `settings`, `models`, a command's
+`drafts` and an action's `seen`: the model as the device that sent the
+action had it, which the model may have gone on from since (heiko-ask
+drops a key meant for a call no longer asking). `view` is `(model, env)`, a tool's
 `step` `(input, model, env)` with `input = { call, result }`, and
 `settings.view` `(settings, model, env)`: each draws a frozen copy of the
 model and cannot await. A tool's `step` runs once, when its call ends

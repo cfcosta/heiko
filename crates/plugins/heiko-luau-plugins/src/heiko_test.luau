@@ -1239,7 +1239,8 @@ function test.run(spec)
 	-- answer taken in the next, to its end. `context.run` is `env.run`
 	-- in place of the run's own, `context.slot` the model ("state", or
 	-- "job_state" for a job), `context.job` gives a job's reaches, and
-	-- `context.drafts` an action's drafts.
+	-- `context.drafts` an action's drafts and `context.seen` the model its
+	-- device had.
 	local function call_in(context, hook, input)
 		local slot = context.slot or "state"
 		local actor = actor_of(slot)
@@ -1251,6 +1252,7 @@ function test.run(spec)
 			settings = run.data.settings,
 			models = run.data.models,
 			drafts = context.drafts,
+			seen = context.seen,
 		}
 		next_id += 1
 		local id = "h" .. next_id
@@ -1368,9 +1370,13 @@ function test.run(spec)
 		local page = need(plugin.settings and plugin.settings.view, "settings.view")
 		return draw(page, settings or run.data.settings)
 	end
-	function run:action(name, args)
+	-- `seen` is the model as the device that sent the action had it
+	-- (`env.seen`): the run's own, as it stands, when not given; an
+	-- older one for a device behind.
+	function run:action(name, args, seen)
 		args = args or {}
-		return call_in({ drafts = args.drafts }, need((plugin.actions or {})[name], "action " .. name), args)
+		local hook = need((plugin.actions or {})[name], "action " .. name)
+		return call_in({ drafts = args.drafts, seen = seen or deep_copy(actor_of("state").model) }, hook, args)
 	end
 	-- `call` is the call's id, `ctx.run.call`: "call_1" when not given.
 	-- What the tool `name` answers: for `heiko.reply(text, data)`, the

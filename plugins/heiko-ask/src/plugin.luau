@@ -110,6 +110,22 @@ local function waiting(state)
 	return nil
 end
 
+-- The call an action is for: the first still waiting, if the device
+-- that sent it showed that one waiting too (`env.seen`). A device behind,
+-- whose call has since been answered or closed and another come, acts on
+-- none: its key or click was meant for a call no longer asking.
+local function asked_of(model, env)
+	local call = waiting(model)
+	if call == nil then
+		return nil
+	end
+	local shown = waiting(env.seen or model)
+	if shown == nil or shown.call ~= call.call then
+		return nil
+	end
+	return call
+end
+
 -- The call `id`.
 local function call_of(state, id)
 	for _, call in ipairs(state.calls or {}) do
@@ -145,14 +161,14 @@ local function form(questions)
 	return asked
 end
 
--- What a key or click of the ask does, on the waiting call's draft:
--- `step(questions, draft, focus, args)` changes them and says what
--- follows, "stay", "write_other", "write_note" or "send"; nil does
--- nothing at all. What changed is kept; Send answers the call, and so
+-- What a key or click of the ask does, on the draft of the call it is
+-- for (`asked_of`): `step(questions, draft, focus, args)` changes them
+-- and says what follows, "stay", "write_other", "write_note" or "send";
+-- nil does nothing at all. What changed is kept; Send answers the call, and so
 -- does the answer to a lone question, which has no review.
 local function acting(step)
 	return function(args, model, env)
-		local call = waiting(model)
+		local call = asked_of(model, env)
 		if call == nil then
 			return nil
 		end
@@ -324,7 +340,7 @@ return heiko.plugin({
 			return "send"
 		end),
 		decline = function(_, model, env)
-			local call = waiting(model)
+			local call = asked_of(model, env)
 			if call == nil then
 				return nil
 			end

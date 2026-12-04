@@ -2342,7 +2342,7 @@ impl Registry {
             .or(idle.as_deref().map(|idle| &idle.mailbox))
             .expect("one of the two");
         let executor = crate::runtime::Executor::new(&loaded, &context, reach);
-        let env = context.env(self.models_env());
+        let env = context.action_env(self.models_env());
         let (ended, kept) = mailbox
             .call_kept(
                 hook.path(),

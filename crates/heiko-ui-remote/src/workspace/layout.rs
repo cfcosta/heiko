@@ -208,7 +208,7 @@ impl Render for Workspace {
             gpui::canvas(
                 |_, _, _| (),
                 move |_, _, window, cx| {
-                    if widgets.borrow().left_out(window, cx) {
+                    if widgets.borrow().left_out(window) {
                         window.defer(cx, move |window, cx| {
                             composer.focus(window, cx);
                             window.refresh();

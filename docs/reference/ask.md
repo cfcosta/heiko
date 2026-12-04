@@ -132,8 +132,9 @@ the computer started.
 - **The ask takes the keys** as it first appears, and the note's field
   when it opens.
 - **A key that crosses the answers** is dropped: an action counts only on the
-  state it was carried out on, so a device that had not seen the answers cannot
-  take them back.
+  call the device that sent it showed waiting (`env.seen`). A device that had
+  not seen the answers cannot take them back, nor act on the call that came
+  after: its key changes nothing.
 - **Sending** leaves the state as it is: the run takes the answers, and
   the ask goes once the call has them. Answers the host refuses (the
   call stopped waiting, or another device answered first) are the

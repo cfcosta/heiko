@@ -295,6 +295,46 @@ t.case("sending a lone question's answer leaves the question in view", function(
 	t.equal(draft_of(run).tab, 0)
 end)
 
+-- heiko-ui's `a_late_key_does_not_take_back_the_answers`, shrunk: a lone
+-- question answered on its pick, then an Enter from the state the device
+-- had before the run took the answers, which reached the host once the
+-- next call asked and answered that one with its first choice.
+t.case("a key from a device behind does nothing to the call that came after", function()
+	local run = t.run({ live = true })
+	local first = run:begin_tool("ask", lone(false), "c1")
+	local behind = heiko.values.copy(run.state)
+	key(run, "1")
+	t.equal(run.answers[1], { call = "c1", answers = { { picked = { "hooks.rs" } } }, declined = false })
+	first:answer({ answers = run.answers[1].answers })
+	run:begin_tool("ask", lone(false), "c2")
+	local before = heiko.values.copy(run.state)
+	-- Every action from the device behind, each meant for c1.
+	local late = {
+		{ "key", { key = "enter", field = false } },
+		{ "key", { key = "2", field = false } },
+		{ "key", { key = "n", field = false } },
+		{ "choose", { row = 1 } },
+		{ "own", { text = "mine" } },
+		{ "note-open", {} },
+		{ "note-done", { text = "late" } },
+		{ "go", { to = 0 } },
+		{ "next", {} },
+		{ "send", {} },
+		{ "decline", {} },
+	}
+	for _, each in ipairs(late) do
+		t.equal(run:action(each[1], each[2], behind), nil, each[1])
+		t.equal(run.state, before, each[1])
+		t.equal(#run.answers, 1, each[1])
+	end
+	-- A device that showed no call waiting acts on none either.
+	run:action("key", { key = "1" }, { calls = { run.state.calls[1] } })
+	t.equal(#run.answers, 1)
+	-- The device that has c2 answers it.
+	key(run, "2")
+	t.equal(run.answers[2], { call = "c2", answers = { { picked = { "plugins.md" } } }, declined = false })
+end)
+
 -- The pieces of an ask's foot, by label.
 local function labels(row)
 	local out = {}
@@ -391,11 +431,68 @@ end)
 
 -- Over any calls that ask, answers and closes, the view shows the first
 -- call, in the order they asked, still waiting; and it says so.
+-- The first call still waiting in `state`, by id.
+local function first_waiting(state)
+	for _, call in ipairs(state.calls or {}) do
+		if call.reply == nil and not call.closed then
+			return call.call
+		end
+	end
+	return nil
+end
+
+-- What a device behind may send, as `run:action`'s name and args.
+local LATE = {
+	{ "key", { key = "enter", field = false } },
+	{ "key", { key = "1", field = false } },
+	{ "choose", { row = 0 } },
+	{ "own", { text = "mine" } },
+	{ "note-done", { text = "late" } },
+	{ "next", {} },
+	{ "send", {} },
+	{ "decline", {} },
+}
+
+-- Over any calls that ask, answers and closes, and actions from devices
+-- that saw the run at some earlier point, the view shows the first call
+-- still waiting; and an action from a device that showed another call
+-- waiting, or none, changes nothing and answers nothing.
 t.machine("the view shows the first call still waiting", {
 	init = function()
-		return { run = t.run({ id = "r1" }), calls = {}, n = 0 }
+		return { run = t.run({ id = "r1", live = true }), calls = {}, n = 0, seen = {} }
 	end,
 	rules = {
+		-- A device folds the run as it stands now.
+		look = function(m)
+			table.insert(m.seen, heiko.values.copy(m.run.state))
+		end,
+		-- A device sends an action from what it last folded.
+		late = function(m, draw)
+			t.assume(#m.seen > 0)
+			local seen = m.seen[draw(g.integers({ min = 1, max = #m.seen }))]
+			local action = LATE[draw(g.integers({ min = 1, max = #LATE }))]
+			local before = heiko.values.copy(m.run.state)
+			local sent = #m.run.answers
+			local now = first_waiting(m.run.state)
+			m.run:action(action[1], heiko.values.copy(action[2]), seen)
+			if now == nil or first_waiting(seen) ~= now then
+				t.equal(m.run.state, before, "a device behind changes nothing")
+				t.equal(#m.run.answers, sent, "a device behind answers nothing")
+				return
+			end
+			-- Meant for the call that asks: what it answered, the call takes.
+			local answered = m.run.answers[sent + 1]
+			if answered == nil then
+				return
+			end
+			t.equal(answered.call, now)
+			for _, call in ipairs(m.calls) do
+				if call.id == now then
+					call.pending:answer(answered.declined and { declined = true } or { answers = answered.answers })
+					call.waits = false
+				end
+			end
+		end,
 		ask = function(m)
 			m.n += 1
 			local id = "call_" .. m.n
@@ -435,7 +532,15 @@ t.machine("the view shows the first call still waiting", {
 			end
 		end
 		local view = m.run:view()
-		t.equal(view.composer_answer ~= nil, first ~= nil, "the composer answers while one waits")
+		-- A device's keys may have taken the first call to its review,
+		-- where the composer takes nothing.
+		local reviewing = false
+		for _, call in ipairs(m.run.state.calls or {}) do
+			if call.call == first and call.draft ~= nil then
+				reviewing = ask.reviewing(call.ask, call.draft)
+			end
+		end
+		t.equal(view.composer_answer ~= nil, first ~= nil and not reviewing, "the composer answers a question in view")
 		t.equal(view.asks ~= nil, first ~= nil, "asks while one waits")
 		for _, call in ipairs(m.calls) do
 			local drawn = view.calls[call.id]
