@@ -207,6 +207,8 @@ impl RunView {
                 delay: *delay,
                 error: error.clone(),
             }),
+            // heiko's word of a call's later end is the call's row's.
+            RunEvent::Steered { text, .. } if self.read_end(text) => {}
             // What the person steered with, read by the run.
             RunEvent::Steered { text, .. } => self.push_user(text.clone()),
             // A plugin with its UI says it in what it publishes.

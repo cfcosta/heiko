@@ -20,12 +20,23 @@ pub struct Card {
     pub body: Option<Body>,
     /// `exit 100`: the command failed.
     pub failed: Option<String>,
+    /// The call left the command running, to be told of its end: its row
+    /// has the working mark until the end comes ([`CallData::later`]).
+    pub going: bool,
 }
 
 /// The card of an `exec_command` or `write_stdin` call. `cut` says a
 /// plugin cut what the model got: its marks read back, and the full
 /// output is the host's to open.
 pub fn card(tool: &str, data: &CallData, cut: bool) -> Card {
+    if let Some(end) = data
+        .later
+        .as_ref()
+        .and_then(heiko_ui_plugin::Later::ended)
+        .and_then(LaterEnd::of)
+    {
+        return end.card();
+    }
     let term = TermOutput::of(data, cut);
     let ended = data.result.is_some()
         && term.as_ref().is_none_or(|term| {
@@ -40,10 +51,17 @@ pub fn card(tool: &str, data: &CallData, cut: bool) -> Card {
             .into_iter()
             .chain(super::command_label(tool, data))
             .collect();
+        // Left running with `notify`, its end comes later, unless heiko
+        // started again since (`Later::Unseen`).
+        let going = tool == "exec_command"
+            && data.result.is_some()
+            && data.later.is_none()
+            && data.args.get("notify").and_then(Value::as_bool) == Some(true);
         return Card {
             receipt,
             body: (!lines.is_empty()).then(|| Body::output(lines)),
             failed: None,
+            going,
         };
     }
     let seen: Vec<SeenLine> = match &term {
@@ -153,12 +171,65 @@ pub fn card(tool: &str, data: &CallData, cut: bool) -> Card {
         receipt: vec![receipt],
         body,
         failed,
+        going: false,
     }
 }
 
 /// `4.4 s`.
 fn seconds(secs: f64) -> String {
     format!("{secs:.1} s")
+}
+
+/// The end of a command its call left running, as it came after the
+/// call (`heiko_tools_host`'s `later_end`): how it exited and how long it
+/// ran.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LaterEnd {
+    pub code: i64,
+    pub elapsed_ms: Option<u64>,
+}
+
+impl LaterEnd {
+    /// From a call's later details; none unless they say it exited.
+    pub fn of(details: &Value) -> Option<Self> {
+        let term = details.get("term")?;
+        if term.get("status").and_then(Value::as_str) != Some("exited") {
+            return None;
+        }
+        Some(Self {
+            code: term.get("exitCode").and_then(Value::as_i64)?,
+            elapsed_ms: term.get("elapsedMs").and_then(Value::as_u64),
+        })
+    }
+
+    /// Its row: `exit 0 · 12 s`, red with the failed mark when it exited
+    /// with another code. Its output is `write_stdin`'s to read: the end
+    /// carries none.
+    pub fn card(self) -> Card {
+        let failed = (self.code != 0).then(|| format!("exit {}", self.code));
+        let tone = if failed.is_some() { Tone::Bad } else { Tone::Good };
+        let receipt = std::iter::once(Receipt::stamp(
+            format!("exit {}", self.code),
+            tone,
+        ))
+        .chain(self.elapsed_ms.map(|ms| Receipt::measure(took(ms))))
+        .collect();
+        Card {
+            receipt,
+            body: None,
+            failed,
+            going: false,
+        }
+    }
+}
+
+/// How long a command ran: `4.4 s`, `12 s`, `2 m 05 s`.
+pub fn took(ms: u64) -> String {
+    match ms / 1000 {
+        0..10 => seconds(ms as f64 / 1000.0),
+        secs @ 10..60 => format!("{secs} s"),
+        secs => format!("{} m {:02} s", secs / 60, secs % 60),
+    }
 }
 
 /// What a test run's summary line says.
@@ -417,6 +488,85 @@ mod tests {
         assert_eq!(bad, Some(vec![0]));
         assert_eq!(foot, ["exit 100", "4.4 s"]);
         assert!(copy);
+    }
+
+    /// A background `exec_command` (`notify`) and its end: while it runs
+    /// its row has the working mark and says `process 5`, never the word
+    /// `running`; once its end comes after the call, the same row says
+    /// `exit 0 · 12 s`, or, red with the failed mark, `exit 1 · 2 m 05
+    /// s`, with no output of its own. A row heiko started again under
+    /// (`Later::Unseen`) stops going.
+    #[test]
+    fn a_background_command_ends_in_its_own_row() {
+        let running = CallData {
+            args: serde_json::json!({"cmd": "nix build", "notify": true}),
+            result: Some(heiko_ui_plugin::CallResult {
+                text: "building…\n\nprocess 5 is still running: …".into(),
+                details: Some(serde_json::json!({"term": {
+                    "cols": 120, "rows": 40, "status": "running",
+                    "exitCode": null, "elapsedMs": 10_000, "process": 5,
+                    "chunks": 0, "outputBytes": 0, "replay": "stream",
+                    "bytes": ""}})),
+                error: false,
+            }),
+            ..CallData::default()
+        };
+        let going = card("exec_command", &running, false);
+        assert!(going.going);
+        assert_eq!(going.receipt, [Receipt::measure("process 5")]);
+        assert_eq!(going.failed, None);
+        let end = |code: i64, ms: u64| CallData {
+            later: Some(heiko_ui_plugin::Later::Ended(serde_json::json!({
+                "term": {"status": "exited", "exitCode": code,
+                    "elapsedMs": ms, "process": 5}}))),
+            ..running.clone()
+        };
+        let passed = card("exec_command", &end(0, 12_400), false);
+        assert_eq!(
+            passed,
+            Card {
+                receipt: vec![
+                    Receipt::stamp("exit 0", Tone::Good),
+                    Receipt::measure("12 s"),
+                ],
+                body: None,
+                failed: None,
+                going: false,
+            }
+        );
+        let failed = card("exec_command", &end(1, 125_000), false);
+        assert_eq!(
+            failed.receipt,
+            [
+                Receipt::stamp("exit 1", Tone::Bad),
+                Receipt::measure("2 m 05 s")
+            ]
+        );
+        assert_eq!(failed.failed.as_deref(), Some("exit 1"));
+        assert!(!failed.going);
+        let unseen = CallData {
+            later: Some(heiko_ui_plugin::Later::Unseen),
+            ..running.clone()
+        };
+        let gone = card("exec_command", &unseen, false);
+        assert!(!gone.going);
+        assert_eq!(gone.receipt, [Receipt::measure("process 5")]);
+        // Without `notify` nothing tells of its end: it never goes.
+        let quiet = CallData {
+            args: serde_json::json!({"cmd": "nix build"}),
+            ..running
+        };
+        assert!(!card("exec_command", &quiet, false).going);
+    }
+
+    /// How long a command ran reads as a person says it.
+    #[test]
+    fn a_run_time_reads_as_said() {
+        assert_eq!(took(400), "0.4 s");
+        assert_eq!(took(9_950), "9.9 s");
+        assert_eq!(took(12_400), "12 s");
+        assert_eq!(took(60_000), "1 m 00 s");
+        assert_eq!(took(3_725_000), "62 m 05 s");
     }
 
     /// A line is red when its first letters are, whatever comes after.

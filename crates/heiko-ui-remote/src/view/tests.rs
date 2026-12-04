@@ -997,4 +997,299 @@ mod cases {
             view.log
         );
     }
+
+    /// A background command's process (ADR 0038), as these tests run it:
+    /// the call that started it, its process id and its command.
+    fn build(n: usize) -> (String, i64, String) {
+        let process = [3, 5, 7, 9][n];
+        (
+            format!("bg{n}"),
+            process,
+            format!("nix build .#target{n}"),
+        )
+    }
+
+    /// The note heiko wakes the run with as `process` ends: the model's.
+    fn note(process: i64, cmd: &str, code: i64) -> String {
+        format!(
+            "Process {process} (`{cmd}`) exited with code {code}. \
+             write_stdin with process_id {process} reads its output."
+        )
+    }
+
+    fn later_end(n: usize, code: i64) -> heiko_ui_plugin::LaterEnd {
+        let (call, process, _) = build(n);
+        heiko_ui_plugin::LaterEnd {
+            call,
+            details: json!({"term": {"status": "exited", "exitCode": code,
+                "elapsedMs": 12_400, "process": process}}),
+        }
+    }
+
+    fn ended(n: usize, code: i64) -> heiko_ui_plugin::Later {
+        heiko_ui_plugin::Later::Ended(later_end(n, code).details)
+    }
+
+    fn stored(value: Value) -> Stored {
+        Stored::Message(serde_json::from_value(value).unwrap())
+    }
+
+    fn assistant(content: Value, stop: &str) -> Stored {
+        let usage = json!({"input": 0, "output": 0, "cacheRead": 0,
+            "cacheWrite": 0, "totalTokens": 0,
+            "cost": {"input": 0, "output": 0, "cacheRead": 0,
+                     "cacheWrite": 0, "total": 0}});
+        stored(json!({
+            "role": "assistant", "content": content, "api": "responses",
+            "provider": "openai", "model": "m", "usage": usage,
+            "stopReason": stop, "timestamp": 0
+        }))
+    }
+
+    fn said(text: &str) -> Stored {
+        stored(json!({"role": "user", "content": text, "timestamp": 0}))
+    }
+
+    /// How a background command ended, and how heiko told the run: in a
+    /// turn of its own, steered into the turn going on, or not at all,
+    /// as a call read the end to the model.
+    #[derive(Debug, Clone, Copy, PartialEq)]
+    enum Told {
+        Turn,
+        Steered,
+        Read,
+    }
+
+    /// A run that started `builds` background commands, live and as the
+    /// store keeps it; then `ends`, in their order, each told as it says.
+    fn builds_end(
+        builds: usize,
+        ends: &[(usize, i64, Told)],
+    ) -> (RunView, RunView) {
+        let mut live = view();
+        live.push_user("watch the builds");
+        let mut timeline = vec![said("watch the builds")];
+        let details = |process: i64| {
+            json!({"term": {"status": "running", "exitCode": null,
+                "process": process}})
+        };
+        for n in 0..builds {
+            let (call, process, cmd) = build(n);
+            let args = json!({"cmd": cmd, "notify": true});
+            live.apply(&RunEvent::ToolStart {
+                run: run(),
+                call_id: call.as_str().into(),
+                tool: "exec_command".into(),
+                args: args.clone(),
+                parent: None,
+            });
+            let text = format!("process {process} is still running");
+            live.apply(&RunEvent::ToolEnd {
+                run: run(),
+                call_id: call.as_str().into(),
+                output: Arc::new(ToolOutput {
+                    details: Some(details(process)),
+                    ..ToolOutput::text(&text)
+                }),
+                is_error: false,
+                parent: None,
+            });
+            timeline.push(assistant(
+                json!([{"type": "toolCall", "id": call,
+                        "name": "exec_command", "arguments": args}]),
+                "toolUse",
+            ));
+            timeline.push(stored(json!({
+                "role": "toolResult", "toolCallId": call,
+                "toolName": "exec_command",
+                "content": [{"type": "text", "text": text}],
+                "details": details(process),
+                "isError": false, "timestamp": 0
+            })));
+        }
+        // What a steered run reads at its turn's end comes after the
+        // record heiko stores as it steers it.
+        let mut unread = Vec::new();
+        for &(n, code, told) in ends {
+            let ended = later_end(n, code);
+            let (_, process, cmd) = build(n);
+            let text = note(process, &cmd, code);
+            let prompt = (told != Told::Read).then(|| text.clone());
+            timeline.push(Stored::Record {
+                plugin: HEIKO_MESSAGE_RECORD.into(),
+                body: match &prompt {
+                    Some(prompt) => json!({"prompt": prompt, "ended": ended}),
+                    None => json!({"ended": ended}),
+                },
+            });
+            match told {
+                Told::Turn => {
+                    live.call_ended(&ended, None);
+                    timeline.push(said(&text));
+                }
+                Told::Steered => {
+                    live.call_ended(&ended, Some(text.clone()));
+                    unread.push(text);
+                }
+                Told::Read => {
+                    live.call_ended(&ended, None);
+                }
+            }
+        }
+        for text in unread {
+            live.apply(&RunEvent::Steered {
+                run: run(),
+                text: text.clone(),
+            });
+            timeline.push(said(&text));
+        }
+        timeline.push(assistant(json!([{"type": "text", "text": "ok"}]), "stop"));
+        live.end_turn();
+        let stored =
+            RunView::from_timeline(run(), "retry-after", "coder", "gpt-5.5", &timeline);
+        (live, stored)
+    }
+
+    /// Each card's later end, by call.
+    fn ends_of(
+        view: &RunView,
+    ) -> Vec<(String, Option<heiko_ui_plugin::Later>)> {
+        view.items
+            .iter()
+            .filter_map(|item| match item {
+                Item::Tool(card) => {
+                    Some((card.call_id.clone(), card.data.later.clone()))
+                }
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// The messages the transcript draws, the person's and heiko's.
+    fn messages(view: &RunView) -> Vec<&Item> {
+        view.items
+            .iter()
+            .filter(|item| matches!(item, Item::User(_) | Item::Heiko(_)))
+            .collect()
+    }
+
+    /// Background commands end in any order, each told to the run in a
+    /// turn of heiko's, steered into a turn going on, or read to it by a
+    /// call. Live, rebuilt from the store and on a phone (the view as it
+    /// goes over the wire): no message stands for an end, each end is in
+    /// the card of the call that started its process and in no other,
+    /// and every card holds the same.
+    #[hegel::test(test_cases = 300)]
+    fn a_command_ends_in_its_call_live_stored_and_on_a_phone(
+        tc: hegel::TestCase,
+    ) {
+        use hegel::generators::{self as gs, Generator as _};
+        let builds = tc.draw(gs::integers::<usize>().min_value(1).max_value(4));
+        let mut order: Vec<usize> = (0..builds).collect();
+        // Any order, any subset.
+        for at in (1..order.len()).rev() {
+            let to = tc.draw(gs::integers::<usize>().max_value(at));
+            order.swap(at, to);
+        }
+        let how_many = tc.draw(gs::integers::<usize>().max_value(builds));
+        let ends: Vec<(usize, i64, Told)> = order[..how_many]
+            .iter()
+            .map(|&n| {
+                let code = tc.draw(gs::sampled_from(vec![0_i64, 1, 101]));
+                let told = tc.draw(
+                    gs::sampled_from(vec![Told::Turn, Told::Steered, Told::Read])
+                        .print_as_debug(),
+                );
+                (n, code, told)
+            })
+            .collect();
+        let (live, stored) = builds_end(builds, &ends);
+        let phone: RunView =
+            serde_json::from_value(serde_json::to_value(&live).unwrap())
+                .unwrap();
+        for view in [&live, &stored, &phone] {
+            assert_eq!(
+                messages(view),
+                [&Item::User("watch the builds".into())],
+                "{ends:?}"
+            );
+            for (call, later) in ends_of(view) {
+                let n: usize = call[2..].parse().unwrap();
+                let end = ends.iter().find(|(ended, ..)| *ended == n);
+                assert_eq!(
+                    later,
+                    end.map(|&(n, code, _)| ended(n, code)),
+                    "{call}: {ends:?}"
+                );
+            }
+        }
+        assert_eq!(ends_of(&live), ends_of(&stored));
+        assert_eq!(ends_of(&live), ends_of(&phone));
+        assert!(live.unread_ends.is_empty());
+    }
+
+    /// The person's case: two background nix builds, processes 3 and 5,
+    /// each ending while the run is idle (a turn of heiko's) and while it
+    /// works (steered). Neither shows as a message, live or rebuilt, and
+    /// each shows in its own call's row.
+    #[test]
+    fn two_nix_builds_end_in_their_rows() {
+        for told in [Told::Turn, Told::Steered] {
+            let ends = [(1, 1, told), (0, 0, told)];
+            let (live, stored) = builds_end(2, &ends);
+            for view in [&live, &stored] {
+                assert_eq!(
+                    messages(view),
+                    [&Item::User("watch the builds".into())]
+                );
+                assert_eq!(
+                    ends_of(view),
+                    [
+                        ("bg0".into(), Some(ended(0, 0))),
+                        ("bg1".into(), Some(ended(1, 1))),
+                    ]
+                );
+            }
+        }
+    }
+
+    /// Pinned: heiko kept one word of its next message, so two ends
+    /// stored before the run read either (two steers in one turn) left
+    /// the first drawn as the person's message once rebuilt.
+    #[test]
+    fn two_ends_stored_before_either_is_read_draw_neither() {
+        let (_, stored) =
+            builds_end(2, &[(0, 0, Told::Steered), (1, 1, Told::Steered)]);
+        assert_eq!(messages(&stored), [&Item::User("watch the builds".into())]);
+    }
+
+    /// Pinned: heiko started a turn on a command's end as the person's
+    /// (`resume`), so the stored run drew the note as their message.
+    /// Now its record comes first and draws it nowhere.
+    #[test]
+    fn a_turn_heiko_starts_on_an_end_is_not_the_persons() {
+        let (_, stored) = builds_end(1, &[(0, 0, Told::Turn)]);
+        assert!(
+            !stored
+                .items
+                .iter()
+                .any(|item| matches!(item, Item::User(text) if text.contains("Process 3")))
+        );
+    }
+
+    /// heiko started again: what the calls left going ended with the
+    /// heiko before, and a card no end reached says so; one an end
+    /// reached keeps it.
+    #[test]
+    fn work_left_going_ends_with_the_heiko_before() {
+        let (mut stored, _) = builds_end(2, &[(0, 0, Told::Turn)]);
+        stored.outlived_its_work();
+        assert_eq!(
+            ends_of(&stored),
+            [
+                ("bg0".into(), Some(ended(0, 0))),
+                ("bg1".into(), Some(heiko_ui_plugin::Later::Unseen)),
+            ]
+        );
+    }
 }

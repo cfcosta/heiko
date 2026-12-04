@@ -631,6 +631,7 @@ mod tests {
             subject: maybe(&tc),
             receipt: (0..receipts).map(|_| receipt(&tc)).collect(),
             failed: maybe(&tc),
+            going: tc.draw(gs::booleans()),
             body: tc.draw(gs::booleans()).then(|| Body::Tree {
                 node: Box::new(node(&tc)),
                 folds: tc.draw(gs::booleans()),

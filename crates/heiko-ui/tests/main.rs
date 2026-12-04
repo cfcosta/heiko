@@ -19,6 +19,7 @@ mod host_phone_parity_model;
 mod issues_model;
 mod kernel;
 mod landing;
+mod later_end_model;
 mod local;
 mod notify;
 mod offline_model;

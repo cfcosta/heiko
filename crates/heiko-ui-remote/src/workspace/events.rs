@@ -448,6 +448,12 @@ impl Workspace {
             HostUpdate::HeikoTurn { run, prompt } => {
                 self.heiko_turn(&run, prompt, cx)
             }
+            HostUpdate::CallEnded {
+                run,
+                ended,
+                text,
+                turn,
+            } => self.call_ended(&run, &ended, text, turn, cx),
             HostUpdate::BranchCode { main, fork, code } => {
                 self.set_branch_code(&main, &fork, code, cx)
             }

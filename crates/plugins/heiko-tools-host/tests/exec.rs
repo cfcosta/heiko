@@ -505,6 +505,11 @@ async fn a_notify_process_tells_when_it_ends() {
     assert_eq!(notice.process, id);
     assert_eq!(notice.code, 3);
     assert_eq!(notice.command, "sleep 1; echo done; exit 3");
+    // It belongs to the call that started it, which it outlived; no call
+    // reported it, so the run is woken.
+    assert_eq!(notice.call, "call_1");
+    assert!(notice.elapsed_ms >= 1000, "{}", notice.elapsed_ms);
+    assert!(!notice.reported);
 
     let rest = t
         .write
@@ -548,8 +553,9 @@ async fn a_process_without_notify_is_not_told_of() {
     assert_eq!(told_once_watchers_end(t.exec, ended).await, []);
 }
 
-/// A call that reports the end first leaves nothing to tell: a command
-/// that ends within its call, and one a later poll sees end.
+/// A call that reports the end first leaves nothing to wake the run
+/// with: a command that ends within its call is not told of at all, and
+/// one a later poll sees end only as reported, for its row.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_process_whose_end_a_call_reported_is_not_told_of() {
     let (t, ended) = notified(tools());
@@ -574,7 +580,13 @@ async fn a_process_whose_end_a_call_reported_is_not_told_of() {
         .call(json!({ "process_id": id, "yield_time_ms": 5000 }), ctx())
         .await
         .unwrap();
-    assert_eq!(told_once_watchers_end(t.exec, ended).await, []);
+    let told = told_once_watchers_end(t.exec, ended).await;
+    assert_eq!(
+        told.iter()
+            .map(|ended| (ended.process, ended.reported))
+            .collect::<Vec<_>>(),
+        [(id, true)]
+    );
 }
 
 /// A process the store kills is not told of.

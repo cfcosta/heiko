@@ -50,6 +50,45 @@ pub struct CallData {
     /// and in history alike.
     #[serde(default)]
     pub nested_marks: Vec<NestedMark>,
+    /// What came of the work it left going, after the call returned:
+    /// its tool's plugin draws the end in the call's own row.
+    #[serde(default)]
+    pub later: Option<Later>,
+}
+
+/// What came of the work a call left going, after it returned.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Later {
+    /// It ended and said this ([`LaterEnd::details`]).
+    Ended(Value),
+    /// It ended unseen: heiko started again since, and the work ended
+    /// with the heiko before.
+    Unseen,
+}
+
+impl Later {
+    /// What it said as it ended, when it was seen to end.
+    pub fn ended(&self) -> Option<&Value> {
+        match self {
+            Self::Ended(details) => Some(details),
+            Self::Unseen => None,
+        }
+    }
+}
+
+/// A tool call's later end: the work it started and left going, such as
+/// a command it left running, ended after the call returned. Its card
+/// keeps `details` ([`CallData::later`]) for the tool's plugin, live and
+/// in history alike ([`Later::Ended`]), and no message of the person's
+/// stands for it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct LaterEnd {
+    /// The id of the call that started the work.
+    pub call: String,
+    /// What the tool's plugin reads of the end, in the shape of its
+    /// result's details.
+    pub details: Value,
 }
 
 /// The most characters a nested call's text keeps: its latest update,
@@ -330,5 +369,31 @@ pub fn summarize_args(args: &Value) -> String {
                 .unwrap_or_default()
                 .to_owned(),
         },
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Pinned (the later-end model found it): a call whose work ended
+    /// unseen said so with `null`, which reads back as no end at all, so
+    /// a phone's row went on. Each way a call's work stands reads back
+    /// as it was.
+    #[test]
+    fn a_later_end_reads_back_as_it_was() {
+        for later in [
+            None,
+            Some(Later::Unseen),
+            Some(Later::Ended(serde_json::json!({"term": {"exitCode": 0}}))),
+            Some(Later::Ended(Value::Null)),
+        ] {
+            let data = CallData {
+                later,
+                ..CallData::default()
+            };
+            let json = serde_json::to_string(&data).unwrap();
+            assert_eq!(serde_json::from_str::<CallData>(&json).unwrap(), data);
+        }
     }
 }

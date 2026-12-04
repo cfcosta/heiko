@@ -147,6 +147,11 @@ pub struct RunView {
     /// Empty for a run of one repository.
     #[serde(default)]
     pub landings: Vec<RepoLanding>,
+    /// What heiko steered the run with to tell it of a call's later end,
+    /// until the run reads it: the steer it reads with these words draws
+    /// nothing, as the call's row says the end ([`Self::call_ended`]).
+    #[serde(default)]
+    pub unread_ends: Vec<String>,
 }
 
 impl RunView {
@@ -346,6 +351,55 @@ impl RunView {
                 }
             }
         }
+    }
+
+    /// The work the call `ended.call` left going ended: its card keeps
+    /// the end, for its tool's plugin to draw in the call's row. `steered`
+    /// is what heiko steered the run with to tell it, which the
+    /// transcript never draws ([`Self::unread_ends`]). False when no card
+    /// has that id: a nested call's, which has no row.
+    pub fn call_ended(
+        &mut self,
+        ended: &heiko_ui_plugin::LaterEnd,
+        steered: Option<String>,
+    ) -> bool {
+        self.unread_ends.extend(steered);
+        let Some(card) = self.items.iter_mut().find_map(|item| match item {
+            Item::Tool(card) if card.call_id == ended.call => Some(card),
+            _ => None,
+        }) else {
+            return false;
+        };
+        std::sync::Arc::make_mut(&mut card.data).later =
+            Some(heiko_ui_plugin::Later::Ended(ended.details.clone()));
+        true
+    }
+
+    /// heiko started again since the run's calls returned: the work they
+    /// left going ended with the heiko that ran it, and no later end will
+    /// come. A call none reached says so
+    /// ([`heiko_ui_plugin::Later::Unseen`]), so its row stops saying it
+    /// goes.
+    pub fn outlived_its_work(&mut self) {
+        for item in &mut self.items {
+            if let Item::Tool(card) = item
+                && card.data.later.is_none()
+            {
+                std::sync::Arc::make_mut(&mut card.data).later =
+                    Some(heiko_ui_plugin::Later::Unseen);
+            }
+        }
+    }
+
+    /// The run read a steer with `text`: true when it was heiko's word of
+    /// a call's later end ([`Self::call_ended`]), which draws nothing.
+    pub fn read_end(&mut self, text: &str) -> bool {
+        let Some(at) = self.unread_ends.iter().position(|said| said == text)
+        else {
+            return false;
+        };
+        self.unread_ends.remove(at);
+        true
     }
 
     /// Adds the user's message. The run's own events never carry it. A

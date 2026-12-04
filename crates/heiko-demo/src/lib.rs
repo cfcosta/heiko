@@ -3583,6 +3583,86 @@ pub fn tool_states_script(stopped: bool) -> Vec<Step> {
     s.steps
 }
 
+/// Three builds the demo run left running with `notify` (ADR 0038):
+/// each `exec_command` returned with its process still going, and the
+/// run's turn ended. [`background_ends`] are what came of two of them.
+pub fn background_script() -> Vec<Step> {
+    let mut s = Script::new();
+    let run = s.run.clone();
+    s.event(
+        0,
+        RunEvent::RunStart {
+            run: run.clone(),
+            parent: None,
+            agent: Arc::from("coder"),
+            call: None,
+        },
+    );
+    s.turn();
+    s.say(
+        "The builds take a while. I started them in the background and \
+         will look again when each one ends.",
+    );
+    for (call, process, cmd) in BACKGROUND {
+        s.start_tool(
+            call,
+            "exec_command",
+            json!({ "cmd": cmd, "notify": true, "yield_time_ms": 10_000 }),
+        );
+        s.end_tool(
+            0,
+            call,
+            ToolOutput {
+                details: Some(json!({ "term": {
+                    "cols": 120, "rows": 40, "status": "running",
+                    "exitCode": null, "elapsedMs": 10_000,
+                    "process": process, "chunks": 0, "outputBytes": 0,
+                    "replay": "stream", "bytes": "",
+                }})),
+                ..ToolOutput::text(format!(
+                    "evaluating derivation…\n\nprocess {process} is still \
+                     running: write_stdin with process_id {process} reads \
+                     more of its output"
+                ))
+            },
+        );
+    }
+    s.end_turn(18_000, 900, 0.021);
+    s.event(
+        0,
+        RunEvent::RunEnd {
+            run,
+            parent: None,
+            stop: StopReason::Stop,
+            cost: 0.0,
+        },
+    );
+    s.steps
+}
+
+/// The demo's background builds: their calls, processes and commands.
+const BACKGROUND: [(&str, i64, &str); 3] = [
+    ("bg1", 3, "nix build .#heiko"),
+    ("bg2", 5, "nix build .#heiko-phone"),
+    ("bg3", 7, "nix flake check"),
+];
+
+/// How two of [`background_script`]'s builds ended, after their calls:
+/// process 3 with 0 after 12 s, process 5 with 1 after 2 m 05 s; process
+/// 7 still runs.
+pub fn background_ends() -> Vec<heiko_ui_plugin::LaterEnd> {
+    [("bg1", 3, 0, 12_400), ("bg2", 5, 1, 125_000)]
+        .into_iter()
+        .map(|(call, process, code, ms)| heiko_ui_plugin::LaterEnd {
+            call: call.into(),
+            details: json!({ "term": {
+                "status": "exited", "exitCode": code, "elapsedMs": ms,
+                "process": process,
+            }}),
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use heiko_ui_remote::view::{Item, ToolState};

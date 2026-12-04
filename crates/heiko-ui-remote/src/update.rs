@@ -116,6 +116,18 @@ pub enum HostUpdate {
         run: RunId,
         prompt: String,
     },
+    /// The work a call of `run` left going ended (a command it left
+    /// running): the call's row says the end. `text` is what heiko told
+    /// the run of it, which no interface draws: none when a call had
+    /// told it already. `turn`: it started a turn of heiko's, as
+    /// [`Self::HeikoTurn`] does, with no message of its own in the
+    /// transcript.
+    CallEnded {
+        run: RunId,
+        ended: heiko_ui_plugin::LaterEnd,
+        text: Option<String>,
+        turn: bool,
+    },
     /// The code of a run and one of its forks, to compare.
     BranchCode {
         main: RunId,
@@ -284,6 +296,7 @@ impl HostUpdate {
             Self::LandingFinished(..) => "landing finished",
             Self::LandedItself(..) => "landed itself",
             Self::HeikoTurn { .. } => "heiko turn",
+            Self::CallEnded { .. } => "call ended",
             Self::BranchCode { .. } => "branch code",
             Self::Steered { .. } => "steered",
             Self::Resumed { .. } => "resumed",

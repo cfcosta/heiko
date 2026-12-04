@@ -103,12 +103,19 @@ least 5 seconds for output. Returns the output since the last call and \
 whether the process is still running. The process needs `tty: true` to \
 take input.";
 
-/// A process that left running ended, and nothing had reported it.
+/// A process left running with `notify` ended.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Ended {
     pub process: i32,
     pub command: String,
     pub code: i32,
+    /// The id of the `exec_command` call that started it.
+    pub call: String,
+    /// How long it ran, in milliseconds.
+    pub elapsed_ms: u64,
+    /// A call reported the end to the model first: only the interface
+    /// is told, and the run is not woken.
+    pub reported: bool,
 }
 
 /// Told when a process started with `notify` ends.
@@ -299,11 +306,18 @@ impl AgentTool for ExecCommand {
             && let Some(notifier) = self.notifier.clone()
             && self.processes.get(process.id).is_some()
         {
-            process.watch_end(&self.processes, move |process, exit| {
+            let call = ctx.call_id().to_owned();
+            let (id, command, started) =
+                (process.id, process.command.clone(), process.started);
+            process.watch_end(&self.processes, move |exit, reported| {
                 notifier(Ended {
-                    process: process.id,
-                    command: process.command.clone(),
+                    process: id,
+                    command,
                     code: exit.code,
+                    call,
+                    elapsed_ms: u64::try_from(started.elapsed().as_millis())
+                        .unwrap_or(u64::MAX),
+                    reported,
                 })
             });
         }

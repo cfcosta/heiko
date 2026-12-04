@@ -22,15 +22,49 @@ impl Workspace {
         prompt: String,
         cx: &mut Context<Self>,
     ) {
+        self.heiko_starts(run, Some(prompt), cx);
+    }
+
+    /// heiko starts `run`'s next turn itself, with `prompt` shown as
+    /// heiko's message, or with none shown.
+    fn heiko_starts(
+        &mut self,
+        run: &RunId,
+        prompt: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
         let Some(at) = self.runs.iter().position(|view| &view.id == run) else {
             return;
         };
         let mut view = self.runs.remove(at);
         self.closed.remove(run);
         self.resuming.insert(run.clone(), view.status.clone());
-        view.items.push(Item::Heiko(prompt));
+        view.items.extend(prompt.map(Item::Heiko));
         view.status = RunStatus::Planning;
         self.runs.insert(0, view);
+        cx.notify();
+    }
+
+    /// The work a call of `run` left going ended
+    /// ([`HostUpdate::CallEnded`]): the call's row says the end, and
+    /// heiko's word of it to the run shows nowhere. `turn`: heiko woke
+    /// the run with it, a turn of its own.
+    pub fn call_ended(
+        &mut self,
+        run: &RunId,
+        ended: &heiko_ui_plugin::LaterEnd,
+        text: Option<String>,
+        turn: bool,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(view) = self.runs.iter_mut().find(|view| &view.id == run) {
+            // A turn heiko starts reads it as its prompt, which no event
+            // brings back; a steer comes back as the run reads it.
+            view.call_ended(ended, text.filter(|_| !turn));
+        }
+        if turn {
+            self.heiko_starts(run, None, cx);
+        }
         cx.notify();
     }
 

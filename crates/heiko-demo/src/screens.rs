@@ -160,6 +160,44 @@ pub static SCREENS: &[(&str, Screen)] = &[
     // ends on, as the board `tool-states` draws them: the demo run's
     // script stops, and the board's steps play at once.
     ("tool-states", |ws, _, cx| tool_states(ws, true, cx)),
+    // Builds the run left running in the background (ADR 0038): two
+    // ended after their calls, each in its own call's row, one goes on.
+    ("background-commands", |ws, _, cx| {
+        issue_day(ws);
+        ws.stop_replays();
+        let run = run_id();
+        // A demo that has not shown its run yet (the screen tests') is
+        // given it first.
+        if ws.run(&run).is_none() {
+            ws.apply(HostUpdate::Run(Box::new(crate::retry_after())), cx);
+        }
+        // Opened again, it shows what it showed.
+        let shown = ws.run(&run).is_some_and(|view| {
+            view.items.iter().any(|item| {
+                matches!(item, heiko_ui_remote::view::Item::Tool(card)
+                    if card.call_id == "bg1")
+            })
+        });
+        if shown {
+            ws.navigate(Route::Run(run), cx);
+            return;
+        }
+        for (_, update) in crate::background_script() {
+            ws.update_run(&run, update, cx);
+        }
+        for ended in crate::background_ends() {
+            ws.apply(
+                HostUpdate::CallEnded {
+                    run: run.clone(),
+                    ended,
+                    text: None,
+                    turn: false,
+                },
+                cx,
+            );
+        }
+        ws.navigate(Route::Run(run), cx);
+    }),
     // The other cards that board stacks under the feed, one at a time:
     // a fork that landed, with Push and Compare; the run's pull request;
     // and the conflict a turn left on main.

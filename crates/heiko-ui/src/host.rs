@@ -237,6 +237,9 @@ pub struct Host {
     sub_agents: Mutex<HashMap<String, SubAgents>>,
     /// What each run going on was steered with and has not read yet.
     unread: Arc<Mutex<HashMap<RunId, Vec<Prompt>>>>,
+    /// Held while heiko wakes a run ([`heiko_ui_plugin::RunWake`]): one
+    /// wake at a time, so a second waits for the turn the first starts.
+    pub(crate) waking: tokio::sync::Mutex<()>,
     /// Per-run sequential follow-up queue for bursts of `Say` events arriving
     /// while an idle run is starting/resuming (such as an offline phone
     /// replaying multiple queued messages on reconnect).
@@ -332,8 +335,8 @@ pub struct Host {
     /// What woke a run ([`heiko_ui_plugin::RunWake`]), with the name of
     /// its workspace, such as a background command's end, and the
     /// receiving end until [`Self::attach`] takes it.
-    wakes: mpsc::UnboundedSender<(String, String)>,
-    woken: Option<mpsc::UnboundedReceiver<(String, String)>>,
+    wakes: mpsc::UnboundedSender<(String, heiko_ui_plugin::Wake)>,
+    woken: Option<mpsc::UnboundedReceiver<(String, heiko_ui_plugin::Wake)>>,
     /// What plugins' host halves ask of the host's conversations (ADR
     /// 0037), and its receiving end until [`Self::attach`] takes it.
     asks: mpsc::UnboundedSender<conversations::Ask>,
@@ -694,6 +697,7 @@ impl Host {
             settled: Arc::default(),
             sub_agents: Mutex::default(),
             unread: Arc::default(),
+            waking: tokio::sync::Mutex::new(()),
             follow_ups: Mutex::default(),
             events,
             hosted: Vec::new(),
@@ -1436,8 +1440,8 @@ impl Host {
         // running ends: a turn of it, by its workspace's name.
         let wake = {
             let (wakes, workspace) = (self.wakes.clone(), name.clone());
-            heiko_ui_plugin::RunWake(Arc::new(move |text| {
-                let _ = wakes.send((workspace.clone(), text));
+            heiko_ui_plugin::RunWake(Arc::new(move |wake| {
+                let _ = wakes.send((workspace.clone(), wake));
             }))
         };
         let services =
@@ -1920,6 +1924,50 @@ impl Host {
             .await
     }
 
+    /// Stores that the message heiko is about to send `run` with `prompt`
+    /// is heiko's, and, when `ended` says so, that it tells of a call's
+    /// later end: history draws that end in the call's row and the
+    /// message nowhere. With no `prompt` it stores only the end, which a
+    /// call reported to the model already. Stored before the run reads
+    /// it, as the run stores the message once it reads it.
+    pub async fn record_heiko_message(
+        &self,
+        run: &RunId,
+        prompt: Option<&str>,
+        ended: Option<&heiko_ui_plugin::LaterEnd>,
+    ) -> anyhow::Result<()> {
+        let mut body = serde_json::Map::new();
+        if let Some(prompt) = prompt {
+            body.insert("prompt".into(), prompt.into());
+        }
+        if let Some(ended) = ended {
+            body.insert("ended".into(), serde_json::to_value(ended)?);
+        }
+        self.store
+            .append_turn(
+                &run.0,
+                &[Entry::Plugin {
+                    plugin: HEIKO_MESSAGE_RECORD.to_owned(),
+                    body: serde_json::Value::Object(body).to_string(),
+                }],
+                TurnUsage::default(),
+            )
+            .await?;
+        Ok(())
+    }
+
+    /// [`Host::resume_by_heiko`] with the message's record stored already
+    /// ([`Host::record_heiko_message`]).
+    pub async fn resume_recorded(
+        &self,
+        run: &RunId,
+        prompt: &str,
+        choice: &ModelChoice,
+    ) -> anyhow::Result<()> {
+        self.resume_as(run, Prompt::new(prompt), choice, Resumer::Recorded)
+            .await
+    }
+
     /// [`Host::resume`], by `resumer`.
     async fn resume_as(
         &self,
@@ -1940,17 +1988,8 @@ impl Host {
         self.refuse_ended(run).await?;
         // Its message is heiko's: the record says so before the turn
         // stores it.
-        if resumer != Resumer::Person {
-            self.store
-                .append_turn(
-                    &run.0,
-                    &[Entry::Plugin {
-                        plugin: HEIKO_MESSAGE_RECORD.to_owned(),
-                        body: serde_json::json!({ "prompt": prompt.text })
-                            .to_string(),
-                    }],
-                    TurnUsage::default(),
-                )
+        if matches!(resumer, Resumer::Heiko | Resumer::Resolving) {
+            self.record_heiko_message(run, Some(&prompt.text), None)
                 .await?;
         }
         // It goes on from its transcript as an idle compaction left it.
@@ -3442,6 +3481,8 @@ enum Resumer {
     Person,
     /// heiko, with a message of its own.
     Heiko,
+    /// heiko, with a message whose record is stored already.
+    Recorded,
     /// heiko's turn resolving what a landing left in conflict on a main
     /// chat, whose stop is held once while conflicts remain.
     Resolving,

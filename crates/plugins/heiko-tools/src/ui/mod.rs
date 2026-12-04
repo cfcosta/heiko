@@ -264,15 +264,12 @@ pub fn output_lines(data: &CallData) -> Vec<String> {
     text.lines().map(str::to_owned).collect()
 }
 
-/// How a command stands, as the stamp its card ends with: `exit 0`,
-/// `exit 100`, `running`. None for a call that failed before the
-/// command ran.
+/// How a command ended, as the stamp its card ends with: `exit 0`,
+/// `exit 100`. None while it runs, which its row's mark says, and for a
+/// call that failed before the command ran.
 pub fn outcome(data: &CallData) -> Option<Receipt> {
     let stamp = |label: String, tone| Receipt::stamp(label, tone);
-    let running = || stamp("running".into(), Good);
-    let Some(result) = &data.result else {
-        return Some(running());
-    };
+    let result = data.result.as_ref()?;
     let term = result
         .details
         .as_ref()
@@ -283,7 +280,7 @@ pub fn outcome(data: &CallData) -> Option<Receipt> {
     if status == Some("running")
         || (status.is_none() && result.text.contains("is still running: "))
     {
-        return Some(running());
+        return None;
     }
     let code = term
         .and_then(|term| term.get("exitCode"))
@@ -750,6 +747,7 @@ fn card(at: &AtCard, view: &mut ViewCx<'_, ToolsUi>) -> Option<Step> {
                 receipt: card.receipt,
                 failed: card.failed,
                 body: card.body,
+                going: card.going,
                 ..step
             })
         }
@@ -862,8 +860,9 @@ mod tests {
         }
     }
 
-    /// A command's stamp says how it stands: running until it ends and
-    /// when its call left it going, then its exit code, good only at 0.
+    /// A command's stamp says how it ended, its exit code, good only at
+    /// 0; while it runs, and when its call left it going, there is no
+    /// stamp: its row's mark says it runs (ADR 0075).
     #[test]
     fn a_command_is_stamped_with_how_it_stands() {
         let stamp = |label: &str, tone| Some(Receipt::stamp(label, tone));
@@ -871,13 +870,13 @@ mod tests {
             Some(json!({"term": {"status": status, "exitCode": code,
                 "process": 3}}))
         };
-        assert_eq!(outcome(&CallData::default()), stamp("running", Good));
+        assert_eq!(outcome(&CallData::default()), None);
         let done = ended("ok", term("exited", Some(0)), false);
         assert_eq!(outcome(&done), stamp("exit 0", Good));
         let failed = ended("FAIL", term("exited", Some(100)), false);
         assert_eq!(outcome(&failed), stamp("exit 100", Bad));
         let going = ended("so far", term("running", None), false);
-        assert_eq!(outcome(&going), stamp("running", Good));
+        assert_eq!(outcome(&going), None);
         assert_eq!(
             command_label("exec_command", &going),
             Some(Receipt::measure("process 3"))

@@ -86,6 +86,11 @@ models have been trained on exactly this contract.
   (`notify`): the model asks for it for a build or a test run, not for a
   server. It goes through the host (`Host::steer`, then a heiko turn if the
   run is idle) and is told once, only if no call had reported the end.
+  The note is the model's alone: the interfaces draw the end in the row
+  of the `exec_command` call that started the process (`exit 0 · 12 s`),
+  carried as that call's later end (`heiko_ui_plugin::LaterEnd`) and
+  stored with heiko's message record, never as a message of the
+  person's. Until it comes the row has the working mark.
 - **Feed the emulator's text across calls.** Screen rows repeat or are
   withheld, as above.
 

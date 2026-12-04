@@ -497,6 +497,8 @@ impl Host {
         let models = self.models();
         for view in &mut views {
             self.fill_context_window(view, &models);
+            // What their calls left going ended with the heiko before.
+            view.outlived_its_work();
         }
         Ok(views)
     }

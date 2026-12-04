@@ -66,6 +66,7 @@ impl RunView {
             main_conflicts: None,
             forecast: None,
             landings: Vec::new(),
+            unread_ends: Vec::new(),
         }
     }
 
@@ -107,8 +108,12 @@ impl RunView {
         let mut during: Vec<(&str, &Value)> = Vec::new();
         // Whether the turn the records in `during` belong to has begun.
         let mut begun = false;
-        // The words of a message heiko is about to send, as it said them.
-        let mut heiko_prompt: Option<String> = None;
+        // The words of the messages heiko is about to send, as it said
+        // them, each with whether it told of a call's later end, which
+        // the call's row says in its place.
+        let mut heiko_prompts: Vec<(String, bool)> = Vec::new();
+        // The later ends of calls, folded once their cards are in.
+        let mut ended: Vec<heiko_ui_plugin::LaterEnd> = Vec::new();
         let flush = |view: &mut Self, during: &mut Vec<(&str, &Value)>| {
             for (plugin, body) in during.drain(..) {
                 view.report(plugin, body);
@@ -149,7 +154,16 @@ impl RunView {
                 Stored::Record { plugin, body }
                     if plugin == HEIKO_MESSAGE_RECORD =>
                 {
-                    heiko_prompt = body["prompt"].as_str().map(str::to_owned);
+                    let end = body.get("ended").and_then(|end| {
+                        serde_json::from_value::<heiko_ui_plugin::LaterEnd>(
+                            end.clone(),
+                        )
+                        .ok()
+                    });
+                    if let Some(prompt) = body["prompt"].as_str() {
+                        heiko_prompts.push((prompt.to_owned(), end.is_some()));
+                    }
+                    ended.extend(end);
                 }
                 // A child landed between turns: its card follows the
                 // turn it came after.
@@ -179,16 +193,23 @@ impl RunView {
                         Message::Assistant(_) => begun = true,
                         Message::ToolResult(_) => {}
                     }
-                    match message {
-                        Message::User(user)
-                            if heiko_prompt.as_deref()
-                                == Some(&*user_words(&user.content)) =>
-                        {
-                            heiko_prompt = None;
-                            view.items
-                                .push(Item::Heiko(user_words(&user.content)));
+                    let heiko = match message {
+                        Message::User(user) => {
+                            let words = user_words(&user.content);
+                            heiko_prompts
+                                .iter()
+                                .position(|(said, _)| *said == words)
+                                .map(|at| heiko_prompts.remove(at))
                         }
-                        _ => view.push_message(message),
+                        _ => None,
+                    };
+                    match heiko {
+                        // A call's later end: its row says it.
+                        Some((_, true)) => {}
+                        Some((words, false)) => {
+                            view.items.push(Item::Heiko(words));
+                        }
+                        None => view.push_message(message),
                     }
                     if matches!(message, Message::User(_)) {
                         for (plugin, body) in starting.drain(..) {
@@ -201,6 +222,9 @@ impl RunView {
         flush(&mut view, &mut during);
         for (plugin, body) in starting {
             view.report(plugin, body);
+        }
+        for end in &ended {
+            view.call_ended(end, None);
         }
         for (plugin, details) in rewrites {
             view.fold(

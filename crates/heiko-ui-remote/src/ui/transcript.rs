@@ -177,7 +177,7 @@ pub fn call_state(card: &ToolCard, step: &Step) -> Option<State> {
         Some(State::Asks)
     } else if matches!(card.state, ToolState::Flagged { .. }) {
         Some(State::Flagged)
-    } else if matches!(card.state, ToolState::Running) {
+    } else if matches!(card.state, ToolState::Running) || step.going {
         Some(State::Working)
     } else {
         None
@@ -1618,12 +1618,37 @@ fn tool(
         .clone()
         .or_else(|| (inner && drew.is_none()).then(|| card.summary.clone()))
         .unwrap_or_default();
+    // Tests find the row's mark and receipt by its call (`probe`): what
+    // state the mark says, and what the receipt says.
+    let mark = state.map_or("none".to_owned(), |state| {
+        format!("{state:?}").to_lowercase()
+    });
+    let lead = heiko_ui_kit::probe::attach(
+        div().flex().child(lead),
+        format!("mark-{}", card.call_id),
+        "mark",
+        mark,
+    );
+    let said = step
+        .receipt
+        .iter()
+        .map(Receipt::text)
+        .collect::<Vec<_>>()
+        .join(" · ");
     let line = feed_row(
         lead,
         card.tool.clone(),
         subject,
         !matches!(kind, None | Some(ToolKind::People)),
-        receipt(parts, folds && open, t),
+        receipt(parts, folds && open, t).map(|parts| {
+            heiko_ui_kit::probe::attach(
+                div().flex().items_center().child(parts),
+                format!("receipt-{}", card.call_id),
+                "receipt",
+                said,
+            )
+            .into_any_element()
+        }),
         t,
     );
     let row = div()

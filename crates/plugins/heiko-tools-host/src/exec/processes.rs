@@ -109,8 +109,9 @@ pub struct Process {
     killer: Killer,
     input: Option<Input>,
     /// Whether its end was handed over: to a call that reported it, or
-    /// to the notice that wakes the model.
-    end_taken: AtomicBool,
+    /// to the notice that wakes the model. Shared with its watcher
+    /// ([`Self::watch_end`]), which outlives it.
+    end_taken: Arc<AtomicBool>,
     /// One call at a time reads or writes it.
     pub(super) turn: tokio::sync::Mutex<()>,
 }
@@ -153,37 +154,45 @@ impl Process {
         !self.end_taken.swap(true, Ordering::SeqCst)
     }
 
-    /// Calls `notify` once if the process ends and no call reported it
-    /// first. A process the store let go of, or killed, is not told of.
+    /// Calls `notify` once as the process ends: with `false` when no call
+    /// reported the end first, which it takes, else with `true`, though
+    /// the store let go of it once reported. A process the store let go
+    /// of unreported, or killed, is not told of.
     pub fn watch_end(
         self: &Arc<Self>,
         processes: &Processes,
-        notify: impl FnOnce(&Process, Exit) + Send + 'static,
+        notify: impl FnOnce(Exit, bool) + Send + 'static,
     ) {
         let weak = Arc::downgrade(self);
+        // Its state and whether its end was taken outlive it: a call
+        // that reports the end lets it go.
+        let (shared, taken) = (self.shared.clone(), self.end_taken.clone());
         let mut changes = self.changes();
         let weak_processes = Arc::downgrade(&processes.0);
         tokio::spawn(async move {
             loop {
-                {
-                    // Not held across a wait: the store may let it go.
-                    let Some(process) = weak.upgrade() else {
-                        return;
-                    };
-                    let exit = process.shared.state().exit;
-                    if let Some(exit) = exit {
-                        // A call reading it now reports the end itself.
+                let exit = shared.state().exit;
+                if let Some(exit) = exit {
+                    // Not held across a wait for output: the store may
+                    // let it go.
+                    let process = weak.upgrade();
+                    // A call reading it now reports the end itself.
+                    if let Some(process) = &process {
                         drop(process.turn.lock().await);
-                        let kept = weak_processes
+                    }
+                    let kept = process.as_ref().is_some_and(|process| {
+                        weak_processes
                             .upgrade()
                             .map(Processes)
                             .and_then(|processes| processes.get(process.id))
-                            .is_some_and(|kept| Arc::ptr_eq(&kept, &process));
-                        if kept && process.take_end() {
-                            notify(&process, exit);
-                        }
-                        return;
+                            .is_some_and(|kept| Arc::ptr_eq(&kept, process))
+                    });
+                    if kept && !taken.swap(true, Ordering::SeqCst) {
+                        notify(exit, false);
+                    } else if taken.load(Ordering::SeqCst) {
+                        notify(exit, true);
                     }
+                    return;
                 }
                 if changes.changed().await.is_err() {
                     return;
@@ -322,7 +331,7 @@ impl Processes {
             shared: shared.clone(),
             killer: run.killer(),
             input: run.input(),
-            end_taken: AtomicBool::new(false),
+            end_taken: Arc::default(),
             turn: tokio::sync::Mutex::new(()),
         });
         tokio::spawn(async move {

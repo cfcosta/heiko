@@ -154,7 +154,14 @@ impl HostHalf for ToolsHost {
             Some(wake) => {
                 let wake = wake.clone();
                 tools.with_notifier(Arc::new(move |ended| {
-                    wake.wake(ended_note(&ended));
+                    // The call's row says the end: the note is the
+                    // model's alone.
+                    let later = later_end(&ended);
+                    if ended.reported {
+                        wake.ended(later);
+                    } else {
+                        wake.wake_ended(ended_note(&ended), later);
+                    }
                 }))
             }
             None => tools,
@@ -312,6 +319,22 @@ impl HostHalf for ToolsHost {
     }
 }
 
+/// A background command's end, as the row of the call that started it
+/// reads it: its terminal's details as a finished call's
+/// (`heiko_tools::ui`, `exec::DETAILS_KEY`).
+#[cfg(unix)]
+fn later_end(ended: &Ended) -> heiko_ui_plugin::LaterEnd {
+    heiko_ui_plugin::LaterEnd {
+        call: ended.call.clone(),
+        details: serde_json::json!({ crate::exec::DETAILS_KEY: {
+            "status": "exited",
+            "exitCode": ended.code,
+            "elapsedMs": ended.elapsed_ms,
+            "process": ended.process,
+        }}),
+    }
+}
+
 /// What a background command's end tells the run that asked to be told.
 #[cfg(unix)]
 fn ended_note(ended: &Ended) -> String {
@@ -325,4 +348,51 @@ fn ended_note(ended: &Ended) -> String {
          its output.",
         ended.process, ended.command, ended.process
     )
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+
+    fn ended(process: i32, code: i32) -> Ended {
+        Ended {
+            process,
+            command: "nix build .#heiko".into(),
+            code,
+            call: format!("call_{process}"),
+            elapsed_ms: 12_400,
+            reported: false,
+        }
+    }
+
+    /// What the model reads of a background command's end is the note it
+    /// always read, word for word: folding the end into the call's row
+    /// changes only what interfaces draw.
+    #[test]
+    fn the_model_reads_the_same_note() {
+        assert_eq!(
+            ended_note(&ended(3, 0)),
+            "Process 3 (`nix build .#heiko`) exited with code 0. write_stdin \
+             with process_id 3 reads its output."
+        );
+        assert_eq!(
+            ended_note(&ended(5, 1)),
+            "Process 5 (`nix build .#heiko`) exited with code 1. write_stdin \
+             with process_id 5 reads its output."
+        );
+    }
+
+    /// The end goes to the call that started the process, as its
+    /// terminal's details: exited, with its code, how long it ran and
+    /// its process.
+    #[test]
+    fn the_end_belongs_to_the_call_that_started_it() {
+        let later = later_end(&ended(5, 1));
+        assert_eq!(later.call, "call_5");
+        assert_eq!(
+            later.details,
+            serde_json::json!({"term": {"status": "exited", "exitCode": 1,
+                "elapsedMs": 12_400, "process": 5}})
+        );
+    }
 }

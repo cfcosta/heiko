@@ -160,6 +160,9 @@ pub struct Gate {
     script: Arc<Mutex<()>>,
     /// Sessions open: one per run going on.
     pub sessions: Arc<AtomicUsize>,
+    /// Every message of the person's role the model was sent, once each:
+    /// what it heard.
+    pub heard: Arc<Mutex<Vec<String>>>,
 }
 
 impl Gate {
@@ -272,6 +275,17 @@ impl LlmSession for GatedSession {
             let _script = self.gate.script.lock().unwrap();
             let _ = self.gate.model.clone().turn(|turn| turn.text("Notes."));
             return self.inner.lock().unwrap().respond(transcript, timestamp);
+        }
+        {
+            let mut heard = self.gate.heard.lock().unwrap();
+            for message in transcript {
+                if let Message::User(user) = message {
+                    let text = user.content.text();
+                    if !heard.contains(&text) {
+                        heard.push(text);
+                    }
+                }
+            }
         }
         let (answer, answered) = oneshot::channel();
         let first = transcript
@@ -934,8 +948,11 @@ impl Net {
         self.computer.cx.update(|window, _| window.remove_window());
         self.computer.cx.run_until_parked();
         // The cut runs' requests go unanswered with the host they were
-        // made of.
-        self.gate = Gate::default();
+        // made of; what the model heard stays heard.
+        self.gate = Gate {
+            heard: self.gate.heard.clone(),
+            ..Gate::default()
+        };
         let (host, computer) =
             computer(&self.app, &self.disk, &self.gate, &self.wire);
         let old = std::mem::replace(&mut self.host, host);

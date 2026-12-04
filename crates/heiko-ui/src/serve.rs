@@ -185,8 +185,29 @@ impl HeadlessState {
                 {
                     let prev = view.status.clone();
                     self.synced.resuming.insert(run.clone(), prev);
-                    view.push_user(prompt);
+                    view.items.push(heiko_ui_remote::view::Item::Heiko(
+                        prompt.clone(),
+                    ));
                     view.status = RunStatus::Running;
+                }
+            }
+            // As a desktop's workspace takes it: the call's row says the
+            // end, and heiko's word of it shows nowhere.
+            HostUpdate::CallEnded {
+                run,
+                ended,
+                text,
+                turn,
+            } => {
+                if let Some(view) =
+                    self.synced.runs.iter_mut().find(|r| r.id == *run)
+                {
+                    view.call_ended(ended, text.clone().filter(|_| !turn));
+                    if *turn {
+                        let prev = view.status.clone();
+                        self.synced.resuming.insert(run.clone(), prev);
+                        view.status = RunStatus::Running;
+                    }
                 }
             }
             HostUpdate::ResumeFailed(run) => {
@@ -587,11 +608,13 @@ impl HeadlessState {
     /// Applies one streamed agent [`RunEvent`] to the matching [`RunView`].
     pub fn apply_streamed(&mut self, event: &RunEvent) {
         let run_id = event.run();
-        if matches!(event, RunEvent::Steered { .. })
+        // The message the run read leaves the queue, as a desktop's does:
+        // by its words, as heiko's word of a call's end was never queued.
+        if let RunEvent::Steered { text, .. } = event
             && let Some(queue) = self.synced.queued.get_mut(run_id)
-            && !queue.is_empty()
+            && let Some(at) = queue.iter().position(|queued| queued == text)
         {
-            queue.remove(0);
+            queue.remove(at);
             if queue.is_empty() {
                 self.synced.queued.remove(run_id);
             }
@@ -1282,6 +1305,31 @@ mod tests {
             HostUpdate::Run(Box::new(child_run)),
         );
 
+        // A command main left running, whose end comes later (ADR 0038).
+        for event in [
+            RunEvent::ToolStart {
+                run: main_id.clone(),
+                call_id: "bg".into(),
+                tool: "exec_command".into(),
+                args: serde_json::json!({"cmd": "nix build", "notify": true}),
+                parent: None,
+            },
+            RunEvent::ToolEnd {
+                run: main_id.clone(),
+                call_id: "bg".into(),
+                output: std::sync::Arc::new(
+                    heiko_agent::tool::ToolOutput::text("process 3 runs"),
+                ),
+                is_error: false,
+                parent: None,
+            },
+        ] {
+            apply_both(&mut headless, &ws, &mut cx, HostUpdate::Event(event));
+        }
+        // What main was steered with and has not read: the person's, and
+        // heiko's word of the command's end.
+        let mut unread: Vec<String> = Vec::new();
+
         let steps = tc.draw(gs::integers::<usize>().min_value(1).max_value(10));
         let remote_replica = ReplicaId::from_bytes([9; 16]);
         let mut clock = HlcClock::new(remote_replica);
@@ -1289,17 +1337,59 @@ mod tests {
         let mut child_landed = false;
 
         for step in 0..steps {
-            let choice = tc.draw(gs::integers::<u8>().max_value(5));
+            let choice = tc.draw(gs::integers::<u8>().max_value(7));
             match choice {
-                0 => apply_both(
-                    &mut headless,
-                    &ws,
-                    &mut cx,
-                    HostUpdate::Steered {
-                        run: main_id.clone(),
-                        text: format!("steer-{step}"),
-                    },
-                ),
+                0 => {
+                    unread.push(format!("steer-{step}"));
+                    apply_both(
+                        &mut headless,
+                        &ws,
+                        &mut cx,
+                        HostUpdate::Steered {
+                            run: main_id.clone(),
+                            text: format!("steer-{step}"),
+                        },
+                    )
+                }
+                // The command ends while main works: heiko steers it
+                // with its word, which only the command's row says.
+                6 => {
+                    let text = format!("Process 3 ended ({step})");
+                    unread.push(text.clone());
+                    apply_both(
+                        &mut headless,
+                        &ws,
+                        &mut cx,
+                        HostUpdate::CallEnded {
+                            run: main_id.clone(),
+                            ended: heiko_ui_plugin::LaterEnd {
+                                call: "bg".into(),
+                                details: serde_json::json!({"term": {
+                                    "status": "exited", "exitCode": step,
+                                    "process": 3}}),
+                            },
+                            text: Some(text),
+                            turn: false,
+                        },
+                    );
+                }
+                // Main reads one of what it was steered with, in any
+                // order.
+                7 if !unread.is_empty() => {
+                    let at = tc.draw(
+                        gs::integers::<usize>().max_value(unread.len() - 1),
+                    );
+                    let text = unread.remove(at);
+                    apply_both(
+                        &mut headless,
+                        &ws,
+                        &mut cx,
+                        HostUpdate::Event(RunEvent::Steered {
+                            run: main_id.clone(),
+                            text,
+                        }),
+                    );
+                }
                 1 => apply_both(
                     &mut headless,
                     &ws,
@@ -1384,6 +1474,71 @@ mod tests {
                 "step {step} Class B runs Merkle root"
             );
         }
+    }
+
+    fn headless_with(run: &RunId) -> HeadlessState {
+        let mut headless = HeadlessState {
+            synced: Synced::default(),
+            hlc: HlcClock::new(ReplicaId::from_bytes([1; 16])),
+            phone_views: HashMap::new(),
+            devices: BTreeSet::new(),
+            sink: None,
+        };
+        headless.apply(&HostUpdate::Run(Box::new(RunView::new(
+            run.clone(),
+            "main",
+            "coder",
+            "m",
+        ))));
+        headless
+    }
+
+    /// Pinned (the parity model found it): the server took the first
+    /// queued message out as the run read any steer, so heiko's word of
+    /// a command's end, never queued, took the person's message out of
+    /// the queue phones are sent, while the run had not read it.
+    #[test]
+    fn a_steer_read_leaves_the_queue_by_its_words() {
+        let run = RunId("main".into());
+        let mut headless = headless_with(&run);
+        headless.apply(&HostUpdate::Steered {
+            run: run.clone(),
+            text: "and the docs".into(),
+        });
+        headless.apply(&HostUpdate::CallEnded {
+            run: run.clone(),
+            ended: heiko_ui_plugin::LaterEnd {
+                call: "bg".into(),
+                details: serde_json::json!({"term": {"status": "exited"}}),
+            },
+            text: Some("Process 3 ended".into()),
+            turn: false,
+        });
+        headless.apply(&HostUpdate::Event(RunEvent::Steered {
+            run: run.clone(),
+            text: "Process 3 ended".into(),
+        }));
+        assert_eq!(headless.synced().queued[&run], ["and the docs"]);
+        let items = &headless.synced().runs[0].items;
+        assert!(items.is_empty(), "heiko's word draws nothing: {items:?}");
+    }
+
+    /// Pinned: a turn heiko started showed on phones as the person's
+    /// message; the computer shows it as heiko's.
+    #[test]
+    fn a_turn_heiko_starts_is_heiko_s_on_phones() {
+        let run = RunId("main".into());
+        let mut headless = headless_with(&run);
+        headless.apply(&HostUpdate::HeikoTurn {
+            run: run.clone(),
+            prompt: "Resolve the conflict.".into(),
+        });
+        assert_eq!(
+            headless.synced().runs[0].items,
+            [heiko_ui_remote::view::Item::Heiko(
+                "Resolve the conflict.".into()
+            )]
+        );
     }
 
     #[hegel::test(test_cases = 50)]

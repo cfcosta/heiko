@@ -24,6 +24,10 @@ pub struct Step {
     pub body: Option<Body>,
     /// The call failed, as its result tells, though the tool returned.
     pub failed: Option<String>,
+    /// The call returned, and the work it started goes on: a command it
+    /// left running, whose end comes later ([`crate::LaterEnd`]). Its
+    /// row has the working mark until then.
+    pub going: bool,
     /// The call waits on the person: it leaves the spine, under an
     /// orange rule, and shows while its stretch is folded.
     pub waits: bool,
@@ -727,6 +731,7 @@ mod tests {
                 noun: "entry".into(),
             }),
             failed: None,
+            going: true,
             waits: true,
             action: None,
             kind: Some(heiko_ui_data::theme::ToolKind::Search),

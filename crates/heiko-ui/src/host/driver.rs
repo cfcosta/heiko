@@ -448,35 +448,87 @@ pub(super) fn show_drain(host: &Arc<Host>, report: DrainReport, out: &OutTx) {
 }
 
 /// Tells `run` that a command it left running ended: read in its turn if
-/// one is going, else in one heiko starts.
-fn wake(host: &Arc<Host>, run: RunId, text: String, out: &OutTx) {
-    let (job_run, job_text) = (run.clone(), text.clone());
-    let goer = host.clone();
+/// one is going, else in one heiko starts. The message is heiko's: stored
+/// so before the run reads it. When it tells of a call's later end, the
+/// interfaces draw the end in that call's row and the message nowhere; a
+/// wake with no message only tells them of the end. Wakes go one at a
+/// time: a second end that comes while the first starts a turn is read
+/// in that turn, not refused as a second start.
+fn wake(
+    host: &Arc<Host>,
+    run: RunId,
+    heiko_ui_plugin::Wake { text, ended }: heiko_ui_plugin::Wake,
+    out: &OutTx,
+) {
+    let told = out.clone();
     spawn_host_job(
         host,
         out,
-        async move |host| host.steer(&job_run, &job_text).await,
-        move |delivery, out| match delivery {
-            Delivery::Steered => {
-                send_update(out, HostUpdate::Steered { run, text });
-            }
-            Delivery::GoOn => {
-                heiko_turn(
-                    &goer,
-                    &run,
-                    text,
-                    async move |host, run, prompt| {
-                        let choice = host.choice_of(&run);
-                        host.resume(&run, &prompt, &choice).await
+        async move |host| {
+            let _one_at_a_time = host.waking.lock().await;
+            host.record_heiko_message(&run, text.as_deref(), ended.as_ref())
+                .await?;
+            let Some(text) = text else {
+                if let Some(ended) = ended {
+                    send_update(
+                        &told,
+                        HostUpdate::CallEnded {
+                            run,
+                            ended,
+                            text: None,
+                            turn: false,
+                        },
+                    );
+                }
+                return Ok(());
+            };
+            match host.steer(&run, &text).await? {
+                Delivery::Steered => send_update(
+                    &told,
+                    match ended {
+                        Some(ended) => HostUpdate::CallEnded {
+                            run,
+                            ended,
+                            text: Some(text),
+                            turn: false,
+                        },
+                        None => HostUpdate::Steered { run, text },
                     },
-                    "Could not wake the run",
-                    |_| {},
-                    out,
-                );
+                ),
+                Delivery::GoOn => {
+                    send_update(
+                        &told,
+                        match ended {
+                            Some(ended) => HostUpdate::CallEnded {
+                                run: run.clone(),
+                                ended,
+                                text: Some(text.clone()),
+                                turn: true,
+                            },
+                            None => HostUpdate::HeikoTurn {
+                                run: run.clone(),
+                                prompt: text.clone(),
+                            },
+                        },
+                    );
+                    let choice = host.choice_of(&run);
+                    if let Err(error) =
+                        host.resume_recorded(&run, &text, &choice).await
+                    {
+                        send_update(&told, HostUpdate::ResumeFailed(run));
+                        send_alert(
+                            &told,
+                            "Could not wake the run",
+                            format!("{error:#}"),
+                        );
+                    }
+                }
+                // A run that landed or was dropped hears nothing.
+                Delivery::ToMain { .. } => {}
             }
-            // A run that landed or was dropped hears nothing.
-            Delivery::ToMain { .. } => {}
+            Ok(())
         },
+        |(), _| {},
         |_, _| {},
     );
 }
@@ -1826,7 +1878,7 @@ impl Host {
             let (host_weak, out, closed) =
                 (Arc::downgrade(&host), out_tx.clone(), closed.clone());
             host.runtime.spawn(async move {
-                while let Some((name, text)) =
+                while let Some((name, woke)) =
                     recv_until_closed(&mut woken, &closed).await
                 {
                     let Some(host) = host_weak.upgrade() else {
@@ -1835,7 +1887,7 @@ impl Host {
                     let Some(run) = host.run_in(&name) else {
                         continue;
                     };
-                    wake(&host, run, text, &out);
+                    wake(&host, run, woke, &out);
                 }
             });
         }

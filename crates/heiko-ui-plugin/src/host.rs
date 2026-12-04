@@ -290,12 +290,45 @@ impl std::fmt::Debug for RunCommands {
 /// end. The host puts it in [`RunCtx::services`] for main chats and
 /// chats; a sub-agent has none, as it ends and lands.
 #[derive(Clone)]
-pub struct RunWake(pub Arc<dyn Fn(String) + Send + Sync>);
+pub struct RunWake(pub Arc<dyn Fn(Wake) + Send + Sync>);
+
+/// What wakes a run, or only tells its interface: heiko's message for the
+/// model, and the call whose work ended, when that is what woke it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Wake {
+    /// What the run reads, as heiko's message; none wakes nothing and
+    /// only tells the interface of `ended`.
+    pub text: Option<String>,
+    /// The call whose work ended: its row says the end, in place of the
+    /// message ([`crate::LaterEnd`]).
+    pub ended: Option<crate::LaterEnd>,
+}
 
 impl RunWake {
     /// Wakes the run with `text`.
     pub fn wake(&self, text: String) {
-        (self.0)(text);
+        (self.0)(Wake {
+            text: Some(text),
+            ended: None,
+        });
+    }
+
+    /// Wakes the run with `text`, which tells it of `ended`: the call's
+    /// row draws the end, and no message stands for it.
+    pub fn wake_ended(&self, text: String, ended: crate::LaterEnd) {
+        (self.0)(Wake {
+            text: Some(text),
+            ended: Some(ended),
+        });
+    }
+
+    /// Tells the interface of `ended` without waking the run: a call read
+    /// the end to the model already.
+    pub fn ended(&self, ended: crate::LaterEnd) {
+        (self.0)(Wake {
+            text: None,
+            ended: Some(ended),
+        });
     }
 }
 
