@@ -5,8 +5,8 @@
 //! column at a time, chosen from a row of them.
 
 use gpui::{AnyElement, Context, Div, SharedString, div, prelude::*};
-use heiko_ui_kit::assets::Icon;
-use heiko_ui_plugin::points::{IssueBook, IssueHead, IssueMaker};
+use heiko_ui_kit::assets::{Icon, State};
+use heiko_ui_plugin::points::{IssueBook, IssueHead, IssueMaker, IssuePr};
 
 use crate::{
     route::{IssuesView, Route},
@@ -359,6 +359,68 @@ fn waits_on(
         .into_any_element()
 }
 
+pub(crate) fn issue_pr_state(pr: &IssuePr) -> State {
+    if pr.state == "merged" {
+        State::Met
+    } else if pr.state == "closed" {
+        State::Idle
+    } else if pr.checks == "failed" || pr.review == "changes_requested" {
+        State::Failing
+    } else if pr.checks == "running" {
+        State::Working
+    } else if pr.review == "approved" && pr.checks == "passed" {
+        State::Met
+    } else if pr.state == "draft" {
+        State::Idle
+    } else {
+        State::ReadyToLand
+    }
+}
+
+pub(crate) fn short_pr_slug(pr: &IssuePr) -> String {
+    let short = pr.repo.rsplit('/').next().unwrap_or(&pr.repo);
+    format!("{short}#{}", pr.number)
+}
+
+fn pr_links(issue: &IssueHead, t: &Theme) -> Option<AnyElement> {
+    if issue.prs.is_empty() {
+        return None;
+    }
+    let badges = issue.prs.iter().enumerate().map(|(n, pr)| {
+        let selector =
+            format!("issue-pr:{}:{}#{}", issue.id, pr.repo, pr.number);
+        let url = pr.url.clone();
+        div()
+            .id(SharedString::from(format!("issue-pr-{}-{n}", issue.id)))
+            .debug_selector(move || selector.clone())
+            .min_w(size::NONE)
+            .cursor_pointer()
+            .child(
+                ui::issue_run(
+                    ui::status_icon(issue_pr_state(pr), t),
+                    short_pr_slug(pr),
+                )
+                .gap(sp(1.5)),
+            )
+            .on_click(move |_, _, cx| {
+                cx.stop_propagation();
+                if !url.is_empty() {
+                    cx.open_url(&url);
+                }
+            })
+    });
+    Some(
+        div()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .min_w(size::NONE)
+            .gap(sp(2.5))
+            .children(badges)
+            .into_any_element(),
+    )
+}
+
 /// An issue's card: it opens the issue.
 pub(crate) fn card(
     ws: &Workspace,
@@ -367,7 +429,7 @@ pub(crate) fn card(
     t: &Theme,
     cx: &mut Context<Workspace>,
 ) -> AnyElement {
-    let (runs, action) = match foot(ws, book, issue) {
+    let (mut runs, action) = match foot(ws, book, issue) {
         Foot::Runs(runs) => (
             runs.into_iter()
                 .map(|run| run_link(ws, issue, run, 2., t, cx))
@@ -378,6 +440,7 @@ pub(crate) fn card(
         Foot::Waits => (vec![waits_on(issue, t, cx)], None),
         Foot::Nothing => (Vec::new(), None),
     };
+    runs.extend(pr_links(issue, t));
     let selector = format!("issue-card:{}", issue.id);
     let id = issue.id.clone();
     div()
@@ -544,18 +607,20 @@ fn row_runs(
     t: &Theme,
     cx: &mut Context<Workspace>,
 ) -> AnyElement {
-    match foot(ws, book, issue) {
-        Foot::Runs(runs) => ui::cell_row(
-            runs.into_iter()
-                .map(|run| run_link(ws, issue, run, 1.5, t, cx))
-                .collect(),
-        )
-        .gap(sp(3.5))
-        .into_any_element(),
-        Foot::Start => start_button(issue, t, cx),
-        Foot::Waits => waits_on(issue, t, cx),
-        Foot::Nothing => div().into_any_element(),
+    let mut parts: Vec<AnyElement> = match foot(ws, book, issue) {
+        Foot::Runs(runs) => runs
+            .into_iter()
+            .map(|run| run_link(ws, issue, run, 1.5, t, cx))
+            .collect(),
+        Foot::Start => vec![start_button(issue, t, cx)],
+        Foot::Waits => vec![waits_on(issue, t, cx)],
+        Foot::Nothing => Vec::new(),
+    };
+    parts.extend(pr_links(issue, t));
+    if parts.is_empty() {
+        return div().into_any_element();
     }
+    ui::cell_row(parts).gap(sp(3.5)).into_any_element()
 }
 
 /// The list: the board's issues one row each, under the row of the

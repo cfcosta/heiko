@@ -37,7 +37,7 @@ fn catalog() -> Catalog {
         repos: vec![
             Repo {
                 main: Some(id("main")),
-                unpushed: 3,
+                open_prs: 2,
                 trunk: Some("trunk".into()),
                 forge: Some("me/agent".into()),
                 ..Repo::new("agent", "~/agent").in_project(PROJECT)
@@ -133,19 +133,16 @@ fn a_repository_lists_the_runs_working_in_it(cx: &mut TestAppContext) {
     });
 }
 
-/// Push is on the row of a repository with changes not pushed, and
-/// pushes that repository: pushing stays per repository.
+/// Open pull request counts are shown on repositories that have open
+/// pull requests, and direct trunk Push is absent (ADR 0077).
 #[gpui::test]
-fn push_is_on_the_repository_with_changes(cx: &mut TestAppContext) {
-    let (_workspace, mut cx, events) = open(cx);
-    assert!(cx.debug_bounds("push:plugins").is_none());
-    let push = cx.debug_bounds("push:agent").expect("it has changes");
-    cx.simulate_click(push.center(), Modifiers::none());
-    cx.run_until_parked();
-    assert!(events.borrow().contains(&WorkspaceEvent::Push {
-        repo: "agent".into(),
-        fetch: false,
-    }));
+fn open_prs_are_shown_on_repositories_with_open_pull_requests(
+    cx: &mut TestAppContext,
+) {
+    let (_workspace, mut cx, _events) = open(cx);
+    assert!(cx.debug_bounds("open-prs:plugins").is_none());
+    assert!(cx.debug_bounds("open-prs:agent").is_some());
+    assert!(cx.debug_bounds("push:agent").is_none());
 }
 
 /// A repository's row opens on where it is and what is done to it

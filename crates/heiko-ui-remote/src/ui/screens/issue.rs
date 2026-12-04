@@ -14,7 +14,7 @@ use heiko_ui_plugin::points::{
 
 use crate::{
     route::Route,
-    theme::{Theme, size, sp, weight},
+    theme::{Design as _, Theme, Type, size, sp, weight},
     ui::{self, BtnKind, BtnSize, Hang},
     view::RunView,
     workspace::{Workspace, issues::created_label},
@@ -240,6 +240,191 @@ fn blocks(
     Some(ui::prop_group(Some("Blocks".into()), rows, t).into_any_element())
 }
 
+fn pr_standing_word(pr: &heiko_ui_plugin::points::IssuePr) -> &'static str {
+    if pr.state == "merged" {
+        "Merged"
+    } else if pr.state == "closed" {
+        "Closed"
+    } else if pr.checks == "failed" {
+        "Checks failed"
+    } else if pr.review == "changes_requested" {
+        "Changes requested"
+    } else if pr.checks == "running" {
+        "Checks running"
+    } else if pr.review == "approved" {
+        "Approved"
+    } else if pr.state == "draft" {
+        "Draft"
+    } else {
+        "Open"
+    }
+}
+
+/// Multi-repo pull requests tracked on `head` (ADR 0077).
+pub fn pull_requests(head: &IssueHead, t: &Theme) -> Option<AnyElement> {
+    if head.prs.is_empty() {
+        return None;
+    }
+    let rows = head
+        .prs
+        .iter()
+        .enumerate()
+        .map(|(n, pr)| {
+            let selector =
+                format!("issue-pr-row:{}:{}#{}", head.id, pr.repo, pr.number);
+            let url = pr.url.clone();
+            div()
+                .id(SharedString::from(format!(
+                    "issue-pr-row-{}-{n}",
+                    head.id
+                )))
+                .debug_selector(move || selector.clone())
+                .flex()
+                .items_center()
+                .gap(sp(2.))
+                .min_h(size::REPO_ROW)
+                .cursor_pointer()
+                .child(ui::status_icon(super::issues::issue_pr_state(pr), t))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w(size::NONE)
+                        .truncate()
+                        .font_weight(weight::EMPHASIS)
+                        .text_color(t.text)
+                        .child(super::issues::short_pr_slug(pr)),
+                )
+                .child(ui::pill(pr_standing_word(pr), t))
+                .on_click(move |_, _, cx| {
+                    if !url.is_empty() {
+                        cx.open_url(&url);
+                    }
+                })
+                .into_any_element()
+        })
+        .collect();
+    Some(
+        ui::prop_group(Some("Pull requests".into()), rows, t).into_any_element(),
+    )
+}
+
+/// External GitHub issues (`owner/repo#N`) linked onto `head` (ADR 0077).
+pub fn github_issues(
+    ws: &Workspace,
+    book: &IssueBook,
+    head: &IssueHead,
+    t: &Theme,
+    cx: &mut Context<Workspace>,
+) -> Option<AnyElement> {
+    let can_link = book.link_github.is_some() && !ws.draws_remote_views();
+    if head.github_issues.is_empty() && !can_link {
+        return None;
+    }
+    let mut rows: Vec<AnyElement> = head
+        .github_issues
+        .iter()
+        .enumerate()
+        .map(|(n, gh)| {
+            let selector = format!(
+                "github-issue:{}:{}#{}",
+                head.id, gh.repo, gh.number
+            );
+            let url = gh.url.clone();
+            let slug = format!("{}#{}", gh.repo, gh.number);
+            let unlink = book.link_github.is_some().then(|| {
+                let (issue_id, repo, num) =
+                    (head.id.clone(), gh.repo.clone(), gh.number);
+                let unlink_sel =
+                    format!("unlink-github:{}:{repo}#{num}", head.id);
+                div()
+                    .id(SharedString::from(format!(
+                        "unlink-gh-{}-{n}",
+                        head.id
+                    )))
+                    .debug_selector(move || unlink_sel.clone())
+                    .flex_shrink_0()
+                    .cursor_pointer()
+                    .child(ui::btn("Unlink", BtnKind::Ghost, BtnSize::Small, t))
+                    .on_click(cx.listener(move |ws, _, _, cx| {
+                        cx.stop_propagation();
+                        ws.unlink_github_issue(&issue_id, &repo, num, cx)
+                    }))
+            });
+            div()
+                .id(SharedString::from(format!("gh-issue-{}-{n}", head.id)))
+                .debug_selector(move || selector.clone())
+                .flex()
+                .flex_col()
+                .gap(sp(1.))
+                .py(sp(0.5))
+                .when(!url.is_empty(), |el| el.cursor_pointer())
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .gap(sp(2.))
+                        .min_h(size::REPO_ROW)
+                        .child(ui::name_tag(slug, t))
+                        .children(unlink),
+                )
+                .when(!gh.title.trim().is_empty(), |el| {
+                    el.child(
+                        div()
+                            .w_full()
+                            .min_w(size::NONE)
+                            .truncate()
+                            .typeset(Type::SMALL)
+                            .text_color(t.text_soft)
+                            .child(gh.title.clone()),
+                    )
+                })
+                .on_click(move |_, _, cx| {
+                    if !url.is_empty() {
+                        cx.open_url(&url);
+                    }
+                })
+                .into_any_element()
+        })
+        .collect();
+    if can_link {
+        let issue_id = head.id.clone();
+        let selector = format!("link-github:{}", head.id);
+        rows.push(
+            div()
+                .flex()
+                .items_center()
+                .gap(sp(2.))
+                .pt(sp(1.))
+                .child(
+                    ui::search_box(ws.github_issue_ref.clone(), t)
+                        .flex_1()
+                        .min_w(size::NONE),
+                )
+                .child(
+                    div()
+                        .id("link-github-issue")
+                        .debug_selector(move || selector.clone())
+                        .flex_shrink_0()
+                        .cursor_pointer()
+                        .child(ui::btn(
+                            "Link",
+                            BtnKind::Plain,
+                            BtnSize::Small,
+                            t,
+                        ))
+                        .on_click(cx.listener(move |ws, _, _, cx| {
+                            ws.link_github_issue(&issue_id, cx)
+                        })),
+                )
+                .into_any_element(),
+        );
+    }
+    Some(
+        ui::prop_group(Some("GitHub issues".into()), rows, t).into_any_element(),
+    )
+}
+
 /// A move of an issue that waits for the person (`.endc`): what the
 /// run says happened, the answer that moves the issue and the one that
 /// leaves it where it is.
@@ -375,6 +560,8 @@ pub fn empty_page(
         .child(ws.new_run_composer(Some(head), t, cx))
         .children(moves);
     let mut groups = vec![standing(ws, book, head, t, cx)];
+    groups.extend(pull_requests(head, t));
+    groups.extend(github_issues(ws, book, head, t, cx));
     groups.extend(blocks(head, t, cx));
     let beside = !compact && ws.wide();
     let panel = ui::prop_panel(groups, t)

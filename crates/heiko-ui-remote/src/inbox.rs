@@ -152,8 +152,6 @@ pub enum About {
     /// A move of an issue a run proposed, by the move's id, from the
     /// plugin that keeps the issues.
     Move { plugin: String, id: String },
-    /// A repository's changes the forge lacks.
-    Push { repo: String },
     /// The issues that are ready to pick up.
     Issues,
     /// A plugin's item.
@@ -410,27 +408,6 @@ impl Workspace {
                 });
             }
         }
-        for repo in self.catalog.repos_of(project) {
-            let Some((ahead, branch)) = self.unpushed(&repo.name) else {
-                continue;
-            };
-            items.push(Item {
-                id: format!("push:{}", repo.name),
-                mark: Mark::Icon(Icon::Branch),
-                title: repo.name.clone(),
-                line: format!(
-                    "{} on {branch} {} not pushed",
-                    attention::count(ahead as usize, "change"),
-                    if ahead == 1 { "is" } else { "are" },
-                ),
-                time: String::new(),
-                run: None,
-                issue: None,
-                about: About::Push {
-                    repo: repo.name.clone(),
-                },
-            });
-        }
         if let Some((_, book)) = &book {
             let ready = ready_issues(book).len();
             if ready > 0 {
@@ -531,17 +508,27 @@ impl Workspace {
     }
 
     /// `run`'s own item, if it waits for the person: what it asks, how
-    /// it stopped, or that it is ready to land.
+    /// it stopped, that it is ready to land, or that its open pull
+    /// request set needs attention or is ready to merge (ADR 0077).
     fn run_item(&self, run: &RunView) -> Option<Item> {
         let attention = self.attention(run);
         let note = self.run_rows(run).into_iter().next();
         let rests = !run.status.is_live();
+        let sub_agent = matches!(run.origin, Origin::SubAgent { .. });
         let rank = waits(
             &attention,
             &run.status,
             note.as_ref().filter(|_| rests).map(|note| note.tone),
-            matches!(run.origin, Origin::SubAgent { .. }),
-        )?;
+            sub_agent,
+        );
+        let Some(rank) = rank.filter(|rank| {
+            !(*rank == Rank::Land
+                && matches!(run.origin, Origin::Root)
+                && (self.catalog.pull_requests
+                    || self.pull_requests.contains_key(&run.id)))
+        }) else {
+            return self.pr_run_item(run);
+        };
         // Conflicts the person said they will resolve themselves wait
         // on nobody.
         if matches!(attention, Attention::ConflictsOnMain { .. })
@@ -631,6 +618,82 @@ impl Workspace {
             issue: run.issue.clone(),
             about: About::Run(run.id.clone()),
         })
+    }
+
+    /// Inbox item for a resting top-level run's pull request lifecycle:
+    /// (1) an open PR set with failing CI, requested changes, or merge
+    ///     conflicts (`pr-attention:{run}:{turn}`),
+    /// (2) an open PR set ready to merge (`pr-merge:{run}`), or
+    /// (3) a finished `Origin::Root` run with changes ready to open a
+    ///     pull request (`pr-open:{run}`).
+    fn pr_run_item(&self, run: &RunView) -> Option<Item> {
+        if run.status.is_live()
+            || run.ending.is_some()
+            || matches!(run.origin, Origin::SubAgent { .. })
+        {
+            return None;
+        }
+        let (day, ..) = attention::when(&run.started);
+        let time = if day == 2 {
+            String::new()
+        } else {
+            attention::time(&run.started)
+        };
+        if let Some(pr) = self.pull_request(&run.id)
+            && pr.has_live_prs()
+        {
+            if let Some(why) = pr.needs_attention() {
+                return Some(Item {
+                    id: format!("pr-attention:{}:{}", run.id, run.turn),
+                    mark: Mark::State(State::Failing),
+                    title: run.title.clone(),
+                    line: why,
+                    time,
+                    run: Some((run.id.clone(), Rank::Stopped)),
+                    issue: run.issue.clone(),
+                    about: About::Run(run.id.clone()),
+                });
+            }
+            if pr.ready_to_merge() {
+                let total = pr.total_prs();
+                let line = if total > 1 {
+                    format!("{total} pull requests ready to merge")
+                } else {
+                    "Pull request ready to merge".to_owned()
+                };
+                return Some(Item {
+                    id: format!("pr-merge:{}", run.id),
+                    mark: Mark::State(State::ReadyToLand),
+                    title: run.title.clone(),
+                    line,
+                    time,
+                    run: Some((run.id.clone(), Rank::Land)),
+                    issue: run.issue.clone(),
+                    about: About::Run(run.id.clone()),
+                });
+            }
+            return None;
+        }
+        if self.catalog.pull_requests
+            && !self.is_main(&run.id)
+            && matches!(run.origin, Origin::Root)
+            && run.status == RunStatus::Finished(StopReason::Stop)
+            && self.pull_request(&run.id).is_none()
+            && (self.lines_changed(run).is_some()
+                || run.landing_forecast().is_some_and(|f| f.changes > 0))
+        {
+            return Some(Item {
+                id: format!("pr-open:{}", run.id),
+                mark: Mark::State(State::ReadyToLand),
+                title: run.title.clone(),
+                line: "Ready to open a pull request".to_owned(),
+                time,
+                run: Some((run.id.clone(), Rank::Land)),
+                issue: run.issue.clone(),
+                about: About::Run(run.id.clone()),
+            });
+        }
+        None
     }
 
     /// What `run`'s newest call with something to say of the run says
@@ -943,7 +1006,6 @@ impl Workspace {
         match &item.about {
             About::Run(run) => Some(Route::Run(run.clone())),
             About::Move { .. } => item.issue.clone().map(Route::issue),
-            About::Push { .. } => Some(Route::Repositories),
             About::Issues => Some(Route::board()),
             About::Plugin { plugin, item } => item
                 .run
@@ -1007,12 +1069,6 @@ impl Workspace {
         if let Some(answer) = say(rank) {
             self.answering(&project, &id, answer, cx);
         }
-    }
-
-    /// Forgets the answer to the item `id`: what it asked for failed,
-    /// so the item waits on.
-    pub(crate) fn forget_answer(&mut self, id: &str) {
-        self.answers.retain(|(_, item, _)| item.id != id);
     }
 
     /// Forgets the answer to `run`'s item.

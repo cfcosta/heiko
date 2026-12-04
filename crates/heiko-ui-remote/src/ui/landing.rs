@@ -17,11 +17,9 @@ use crate::{
         Hang,
         badge,
         btn,
-        btn_with,
         end_card,
         end_card_multi,
         end_repo_row,
-        kbd_on,
         status_icon,
     },
     view::{Origin, RepoLanding, RunView},
@@ -198,14 +196,13 @@ fn several(
 }
 
 /// One repository's row on the card of a run that landed in several:
-/// what it changed there, then Push with the count of changes the
-/// forge lacks, or a check once nothing waits.
+/// what it changed there, with a check once landed.
 pub(super) fn landed_row(
     ws: &Workspace,
-    run: &RunView,
+    _run: &RunView,
     landing: &RepoLanding,
     t: &Theme,
-    cx: &mut Context<Workspace>,
+    _cx: &mut Context<Workspace>,
 ) -> Div {
     let name = ws
         .catalog
@@ -213,34 +210,7 @@ pub(super) fn landed_row(
         .map_or_else(|| landing.repo.0.clone(), |listed| listed.name.clone());
     let changed = (landing.added + landing.removed > 0)
         .then_some((landing.added, landing.removed));
-    let pushing = matches!(
-        ws.push_state(&name),
-        Some(crate::push::PushState::Pushing { .. })
-    );
-    let action: AnyElement = match ws.unpushed(&name) {
-        _ if pushing => status_icon(State::Working, t).into_any_element(),
-        Some((ahead, _)) => {
-            let repo = name.clone();
-            div()
-                .id(SharedString::from(format!(
-                    "push-{}-{}",
-                    run.id, landing.repo.0
-                )))
-                .child(btn_with(
-                    None,
-                    "Push",
-                    Some(kbd_on(ahead.to_string(), t).into_any_element()),
-                    BtnKind::Plain,
-                    BtnSize::Small,
-                    t,
-                ))
-                .on_click(
-                    cx.listener(move |ws, _, _, cx| ws.push(&repo, false, cx)),
-                )
-                .into_any_element()
-        }
-        None => status_icon(State::Met, t).into_any_element(),
-    };
+    let action: AnyElement = status_icon(State::Met, t).into_any_element();
     end_repo_row(name, changed, Some(action), t)
 }
 

@@ -61,6 +61,48 @@ pub fn created_label(created: i64, now: i64) -> String {
     }
 }
 
+/// Parses a GitHub issue reference (`owner/repo#42`, `#42`, `42`, or a
+/// full `https://github.com/owner/repo/issues/42` URL) into `(repo, number)`.
+pub fn parse_github_issue_ref(
+    text: &str,
+    default_repo: Option<&str>,
+) -> Option<(String, u64)> {
+    let trimmed = text.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    if let Some(rest) = trimmed
+        .strip_prefix("https://github.com/")
+        .or_else(|| trimmed.strip_prefix("http://github.com/"))
+    {
+        let mut parts = rest.split('/').filter(|s| !s.is_empty());
+        let owner = parts.next()?;
+        let name = parts.next()?;
+        let kind = parts.next()?;
+        if kind != "issues" {
+            return None;
+        }
+        let num_str = parts.next()?.split(['?', '#']).next()?;
+        let number = num_str.parse::<u64>().ok().filter(|n| *n > 0)?;
+        return Some((format!("{owner}/{name}"), number));
+    }
+    if let Some((repo, num_str)) = trimmed.split_once('#') {
+        let number = num_str.trim().parse::<u64>().ok().filter(|n| *n > 0)?;
+        let repo = if repo.trim().is_empty() {
+            default_repo?.to_owned()
+        } else {
+            let repo = repo.trim();
+            if !repo.contains('/') {
+                return None;
+            }
+            repo.to_owned()
+        };
+        return Some((repo, number));
+    }
+    let number = trimmed.parse::<u64>().ok().filter(|n| *n > 0)?;
+    Some((default_repo?.to_owned(), number))
+}
+
 impl Workspace {
     /// The issues of `project`, from the first plugin that keeps them.
     /// On a phone it is the book the computer built.
@@ -242,6 +284,84 @@ impl Workspace {
         cx.notify();
     }
 
+    /// Sets the text in the GitHub issue link input, as if typed.
+    pub fn set_github_issue_ref(&mut self, text: &str, cx: &mut Context<Self>) {
+        let text = text.to_owned();
+        self.github_issue_ref
+            .update(cx, |input, cx| input.set_text(text, cx));
+    }
+
+    /// Links the typed GitHub issue (`owner/repo#N` or `#N`) onto `issue`
+    /// via the issue book's `link_github` action (ADR 0077).
+    pub fn link_github_issue(
+        &mut self,
+        issue: &str,
+        cx: &mut Context<Self>,
+    ) {
+        let raw = self.github_issue_ref.read(cx).text().trim().to_owned();
+        let Some((plugin, action)) = self
+            .issue_book()
+            .and_then(|(plugin, book)| Some((plugin, book.link_github?)))
+        else {
+            return;
+        };
+        let default_repo = self
+            .open_project()
+            .and_then(|project| {
+                self.catalog
+                    .repos_of(&project)
+                    .into_iter()
+                    .find_map(|repo| repo.forge.clone())
+            });
+        let Some((repo, number)) =
+            parse_github_issue_ref(&raw, default_repo.as_deref())
+        else {
+            return;
+        };
+        let url = format!("https://github.com/{repo}/issues/{number}");
+        self.github_issue_ref.update(cx, |input, cx| input.clear(cx));
+        self.act_in_project(
+            plugin,
+            &action,
+            &serde_json::json!({
+                "id": issue,
+                "repo": repo,
+                "number": number,
+                "url": url,
+            }),
+            cx,
+        );
+        cx.notify();
+    }
+
+    /// Removes a linked GitHub issue (`repo#number`) from `issue`.
+    pub fn unlink_github_issue(
+        &mut self,
+        issue: &str,
+        repo: &str,
+        number: u64,
+        cx: &mut Context<Self>,
+    ) {
+        let Some((plugin, action)) = self
+            .issue_book()
+            .and_then(|(plugin, book)| Some((plugin, book.link_github?)))
+        else {
+            return;
+        };
+        self.act_in_project(
+            plugin,
+            &action,
+            &serde_json::json!({
+                "id": issue,
+                "repo": repo,
+                "number": number,
+                "unlink": true,
+            }),
+            cx,
+        );
+        cx.notify();
+    }
+
     /// The issue the new run's sentence names, while the open project's
     /// book still lists it; none is "no issue": the run starts on none.
     pub fn new_run_issue(&self) -> Option<String> {
@@ -376,5 +496,31 @@ mod tests {
         assert_eq!(created_label(0, made), "Jan 1 00:00");
         // 2024-02-29 23:59 UTC, a leap day.
         assert_eq!(created_label(1_709_251_140, made), "Feb 29 23:59");
+    }
+
+    #[test]
+    fn github_issue_references_parse_from_slug_hash_or_url() {
+        assert_eq!(
+            parse_github_issue_ref("cfcosta/api#19", None),
+            Some(("cfcosta/api".into(), 19))
+        );
+        assert_eq!(
+            parse_github_issue_ref("#42", Some("cfcosta/web")),
+            Some(("cfcosta/web".into(), 42))
+        );
+        assert_eq!(
+            parse_github_issue_ref("42", Some("cfcosta/web")),
+            Some(("cfcosta/web".into(), 42))
+        );
+        assert_eq!(
+            parse_github_issue_ref(
+                "https://github.com/cfcosta/heiko/issues/108",
+                None
+            ),
+            Some(("cfcosta/heiko".into(), 108))
+        );
+        assert_eq!(parse_github_issue_ref("#42", None), None);
+        assert_eq!(parse_github_issue_ref("bad#42", None), None);
+        assert_eq!(parse_github_issue_ref("", Some("cfcosta/web")), None);
     }
 }

@@ -9,7 +9,6 @@ use heiko_ui_plugin::{ProjectId, points::InboxItem};
 use crate::{
     assets::Icon,
     inbox::{About, Done, Item, Mark, ready_issues},
-    push::PushState,
     route::Route,
     theme::{Design as _, IconSize, Theme, Type, size, sp, weight},
     ui::{
@@ -325,7 +324,6 @@ fn head(ws: &Workspace, t: &Theme) -> Option<Head> {
     let way = match &item.about {
         About::Run(_) => Some(("Open the run".to_owned(), true)),
         About::Move { .. } => Some(("Open the issue".to_owned(), true)),
-        About::Push { .. } => Some(("Repositories".to_owned(), false)),
         About::Issues => Some(("All issues".to_owned(), false)),
         // A plugin's own way to the rest of it, when it gives one.
         About::Plugin { item: of, .. } => match &of.open {
@@ -479,9 +477,6 @@ fn body(
                 .collect(),
             compact,
         )],
-        About::Push { repo } => {
-            vec![page(push(ws, repo, compact, t, cx), compact)]
-        }
         About::Issues => vec![page(issues(ws, t, cx), compact)],
         About::Plugin { plugin, item: of } => vec![page(
             plugin_item(ws, &project, &item, plugin, of, compact, t, cx),
@@ -551,98 +546,6 @@ fn run_body(
             .into_any_element(),
         ws.run_composer(Some(&at), compact, t, cx),
     ]
-}
-
-/// A repository's changes the forge lacks: their titles, then Push.
-fn push(
-    ws: &Workspace,
-    repo: &str,
-    compact: bool,
-    t: &Theme,
-    cx: &mut Context<Workspace>,
-) -> Vec<AnyElement> {
-    let mut parts = Vec::new();
-    let titles = ws
-        .catalog
-        .repo(repo)
-        .map(|repo| repo.ahead.clone())
-        .unwrap_or_default();
-    if !titles.is_empty() {
-        parts.push(
-            feed_card(false, Hang::Flush, t)
-                .children(titles.into_iter().enumerate().map(|(n, title)| {
-                    change_row("", title, None, n == 0, true, false, t)
-                }))
-                .into_any_element(),
-        );
-    }
-    let Some((ahead, branch)) = ws.unpushed(repo) else {
-        return parts;
-    };
-    let forge = ws.catalog.forge_name().to_owned();
-    let (name, fetch) = (repo.to_owned(), repo.to_owned());
-    let card = match ws.push_state(repo) {
-        Some(PushState::Moved { branch, ahead }) => end_card(
-            format!("{forge}'s {branch} moved since the last fetch"),
-            vec![
-                div()
-                    .id("fetch-and-push")
-                    .child(btn(
-                        "Fetch and push",
-                        BtnKind::Primary,
-                        ui::screens::issue::touch(compact),
-                        t,
-                    ))
-                    .on_click(cx.listener(move |ws, _, _, cx| {
-                        ws.push(&fetch, true, cx)
-                    }))
-                    .into_any_element(),
-            ],
-            vec![
-                format!(
-                    "{} not pushed",
-                    crate::attention::count(*ahead as usize, "change")
-                )
-                .into(),
-            ],
-            true,
-            Hang::Flush,
-            t,
-        ),
-        state => {
-            let pushing = matches!(state, Some(PushState::Pushing { .. }));
-            end_card(
-                format!(
-                    "{branch} is {} ahead of {forge}",
-                    crate::attention::count(ahead as usize, "change")
-                ),
-                vec![
-                    div()
-                        .id("inbox-push")
-                        .child(btn(
-                            if pushing { "Pushing\u{2026}" } else { "Push" },
-                            BtnKind::Primary,
-                            ui::screens::issue::touch(compact),
-                            t,
-                        ))
-                        .when(pushing, |button| button.opacity(0.6))
-                        .when(!pushing, |button| {
-                            button.on_click(cx.listener(move |ws, _, _, cx| {
-                                ws.push(&name, false, cx)
-                            }))
-                        })
-                        .into_any_element(),
-                ],
-                Vec::new(),
-                false,
-                Hang::Flush,
-                t,
-            )
-        }
-    };
-    // Under what it is about, as the boards' `.endc` stands off.
-    parts.push(card.mt(sp(2.)).into_any_element());
-    parts
 }
 
 /// The issues that are ready to pick up: a row each, with its id, its

@@ -86,8 +86,12 @@ impl Workspace {
         state: PrState,
         cx: &mut Context<Self>,
     ) {
+        if matches!(state, PrState::Failed(_)) {
+            self.forget_answer_of(run);
+        }
         if let Some(pr) = self.pull_requests.get_mut(run) {
             pr.state = state;
+            self.settle_inbox(cx);
             cx.notify();
         } else if matches!(state, PrState::Failed(_))
             && self.route == Route::PullRequest(run.clone())
@@ -121,10 +125,22 @@ impl Workspace {
         if let Some(view) = self.runs.iter_mut().find(|view| &view.id == run) {
             view.ending = Some(Ending::Merged { prs });
         }
+        self.settle_inbox(cx);
         cx.notify();
     }
 
     pub fn merge_pull_request(&mut self, run: &RunId, cx: &mut Context<Self>) {
+        // Record the Inbox answer BEFORE mutating `pr.state` to `Merging`
+        // (which takes `pr-merge:{run}` out of `waiting_in`).
+        if let Some(project) = self.run(run).map(|v| self.project_of(v).clone())
+        {
+            self.answering(
+                &project,
+                &format!("pr-merge:{run}"),
+                crate::inbox::Answer::Said("You merged the pull requests".into()),
+                cx,
+            );
+        }
         if let Some(pr) = self.pull_requests.get_mut(run) {
             if let PrState::Opened { number, url, .. } = &pr.state {
                 pr.state = PrState::Merging {
@@ -140,15 +156,6 @@ impl Workspace {
                     };
                 }
             }
-        }
-        if let Some(project) = self.run(run).map(|v| self.project_of(v).clone())
-        {
-            self.answering(
-                &project,
-                &format!("pr-merge:{run}"),
-                crate::inbox::Answer::Said("You merged the pull requests".into()),
-                cx,
-            );
         }
         cx.emit(WorkspaceEvent::MergePullRequest { run: run.clone() });
         cx.notify();
@@ -181,6 +188,23 @@ impl Workspace {
             .filter(|name| !name.is_empty())
             .map(str::to_owned)
             .collect();
+        let Some(pr) = self.pull_requests.get(run) else {
+            return;
+        };
+        let total = pr.total_prs();
+        let said = match total {
+            0 => "You shipped local bookmarks".to_owned(),
+            1 => "You opened the pull request".to_owned(),
+            n => format!("You opened {n} pull requests"),
+        };
+        self.answering_run(
+            run,
+            |rank| {
+                (rank == crate::inbox::Rank::Land)
+                    .then_some(crate::inbox::Answer::Said(said))
+            },
+            cx,
+        );
         let Some(pr) = self.pull_requests.get_mut(run) else {
             return;
         };

@@ -250,6 +250,10 @@ enum Stands {
     Asking,
     /// A fork that finished with changes to land.
     Ready,
+    /// A root run whose open PR set is green and ready to merge.
+    PrReady,
+    /// A root run whose open PR set has failing CI checks.
+    PrFailed,
     /// The person stopped it.
     Cancelled,
     /// Done, with nothing to land.
@@ -263,8 +267,6 @@ enum Stands {
 struct World {
     /// (project, name, how it stands).
     runs: Vec<(String, String, Stands)>,
-    /// (repository, how many changes the forge lacks).
-    unpushed: Vec<(String, u32)>,
     /// Ids of items the person left as they are.
     left: BTreeSet<String>,
     /// How many answers Done holds, by project.
@@ -290,7 +292,11 @@ impl World {
             Stands::Cancelled => {
                 Some((Rank::Stopped, format!("stopped:{name}:0")))
             }
+            Stands::PrFailed => {
+                Some((Rank::Stopped, format!("pr-attention:{name}:0")))
+            }
             Stands::Ready => Some((Rank::Land, format!("land:{name}"))),
+            Stands::PrReady => Some((Rank::Land, format!("pr-merge:{name}"))),
             _ => None,
         }
     }
@@ -322,12 +328,6 @@ impl World {
                 format!("move:{id}"),
                 run.map(|run| (run, Rank::Move)),
             ));
-        }
-        for (repo, ahead) in &self.unpushed {
-            let of = if repo == BETA { BETA } else { ALPHA };
-            if of == project && *ahead > 0 {
-                all.push((format!("push:{repo}"), None));
-            }
         }
         if kept.ready.iter().any(|(of, _)| of == project) {
             all.push(("issues".to_owned(), None));
@@ -374,7 +374,9 @@ impl World {
 fn view_of(project: &str, name: &str, stands: Stands) -> RunView {
     let mut view = RunView::new(run_id(name), name, "coder", "gpt-5.5")
         .in_project(project, project);
-    if name != main_of(project) {
+    if name != main_of(project)
+        && !matches!(stands, Stands::PrReady | Stands::PrFailed)
+    {
         view = view.with_origin(Origin::Fork {
             from: run_id(&main_of(project)),
             turn: 1,
@@ -391,23 +393,50 @@ fn view_of(project: &str, name: &str, stands: Stands) -> RunView {
             conflicts: Vec::new(),
         });
     }
+    if stands == Stands::Landed {
+        view.ending = Some(heiko_ui_remote::view::Ending::Merged { prs: 1 });
+    }
     view
 }
 
-fn catalog(world: &World) -> Catalog {
-    let repo = |name: &str, project: &str, main: bool| {
-        let ahead = world
-            .unpushed
-            .iter()
-            .find(|(repo, _)| repo == name)
-            .map_or(0, |(_, ahead)| *ahead);
-        Repo {
-            main: main.then(|| run_id(&main_of(project))),
-            unpushed: ahead,
-            trunk: Some("main".into()),
-            forge: Some(format!("me/{name}")),
-            ..Repo::new(name, "").in_project(project)
-        }
+fn pr_of(project: &str, stands: Stands) -> Option<heiko_ui_remote::pull_request::PullRequest> {
+    use heiko_ui_remote::pull_request::{Checks, PrState, PullRequest, Review};
+    let state = match stands {
+        Stands::PrReady => PrState::Opened {
+            number: 7,
+            url: format!("https://github.com/me/{project}/pull/7"),
+            checks: Checks::Passed,
+            review: Review::Approved,
+            mergeable: true,
+        },
+        Stands::PrFailed => PrState::Opened {
+            number: 8,
+            url: format!("https://github.com/me/{project}/pull/8"),
+            checks: Checks::Failed,
+            review: Review::None,
+            mergeable: true,
+        },
+        _ => return None,
+    };
+    Some(PullRequest {
+        repo: format!("me/{project}"),
+        repo_name: project.into(),
+        head: "heiko/branch".into(),
+        base: "main".into(),
+        mergeable: true,
+        title: format!("PR in {project}"),
+        keep_pushing: true,
+        state,
+        ..PullRequest::default()
+    })
+}
+
+fn catalog(_world: &World) -> Catalog {
+    let repo = |name: &str, project: &str, main: bool| Repo {
+        main: main.then(|| run_id(&main_of(project))),
+        trunk: Some("main".into()),
+        forge: Some(format!("me/{name}")),
+        ..Repo::new(name, "").in_project(project)
     };
     Catalog {
         repos: vec![
@@ -465,7 +494,14 @@ fn computer(world: &World, cx: &mut TestAppContext) -> Device {
     });
     let ws = window.root(cx).unwrap();
     let events = watch(&ws, cx);
-    let cx = VisualTestContext::from_window(window.into(), cx);
+    let mut cx = VisualTestContext::from_window(window.into(), cx);
+    for (project, name, stands) in &world.runs {
+        if let Some(pr) = pr_of(project, *stands) {
+            ws.update(&mut cx, |ws, cx| {
+                ws.set_pull_request(&run_id(name), pr, cx)
+            });
+        }
+    }
     cx.simulate_resize(size(px(1440.), px(900.)));
     cx.run_until_parked();
     Device { ws, cx, events }
@@ -546,21 +582,11 @@ fn serve(world: &mut World, computer: &mut Device, phone: Option<&mut Device>) {
                         }),
                     })
                 }
-                WorkspaceEvent::Push { repo, .. } => {
-                    for (name, ahead) in &mut world.unpushed {
-                        if *name == repo {
-                            *ahead = 0;
-                        }
+                WorkspaceEvent::MergePullRequest { run } => {
+                    if let Some((at, Stands::PrReady)) = world.stands(&run.0) {
+                        world.runs[at].2 = Stands::Landed;
                     }
-                    Some(HostUpdate::Pushed {
-                        repo,
-                        result: Ok(heiko_ui_remote::push::Pushed {
-                            branch: "main".into(),
-                            from: None,
-                            to: "head".into(),
-                            changes: Vec::new(),
-                        }),
-                    })
+                    Some(HostUpdate::PullRequestMerged { run, prs: 1 })
                 }
                 // What a phone did to the shared state reaches the
                 // computer as its delta.
@@ -722,9 +748,11 @@ fn world(tc: &TestCase) -> World {
                 Stands::Working,
                 Stands::Asking,
                 Stands::Ready,
+                Stands::PrReady,
+                Stands::PrFailed,
                 Stands::Cancelled,
                 Stands::Finished,
-            ][tc.draw(gs::integers::<usize>().max_value(4))];
+            ][tc.draw(gs::integers::<usize>().max_value(6))];
             world.runs.push((
                 project.into(),
                 format!("{project}-run-{n}"),
@@ -750,20 +778,14 @@ fn world(tc: &TestCase) -> World {
                 run_of(tc),
             ));
         }
-        for n in 0..tc.draw(gs::integers::<usize>().max_value(2)) {
-            kept.ready
-                .push((project.into(), format!("{project}-ready-{n}")));
+            for n in 0..tc.draw(gs::integers::<usize>().max_value(2)) {
+                kept.ready
+                    .push((project.into(), format!("{project}-ready-{n}")));
+            }
         }
+        *KEPT.lock().unwrap() = kept;
+        world
     }
-    for repo in [ALPHA, "alpha-two", BETA] {
-        world.unpushed.push((
-            repo.into(),
-            tc.draw(gs::integers::<u32>().max_value(2)),
-        ));
-    }
-    *KEPT.lock().unwrap() = kept;
-    world
-}
 
 /// One thing the person does, on the computer or the phone.
 fn act(
@@ -804,7 +826,7 @@ fn act(
                     device.ws.update(&mut device.cx, |ws, cx| ws.land(&run, cx));
                     true
                 }
-                "stopped" => {
+                "stopped" | "pr-attention" => {
                     let run = run.unwrap();
                     let device = at(on_phone, computer, phone);
                     device
@@ -812,12 +834,12 @@ fn act(
                         .update(&mut device.cx, |ws, cx| ws.close_run(&run, cx));
                     true
                 }
-                "push" => {
-                    let repo = item.id["push:".len()..].to_owned();
+                "pr-merge" => {
+                    let run = run.unwrap();
                     let device = at(on_phone, computer, phone);
-                    device
-                        .ws
-                        .update(&mut device.cx, |ws, cx| ws.push(&repo, false, cx));
+                    device.ws.update(&mut device.cx, |ws, cx| {
+                        ws.merge_pull_request(&run, cx)
+                    });
                     true
                 }
                 // A plugin's are answered on the computer, which has
@@ -957,8 +979,10 @@ fn base() -> World {
 fn done_says_how_and_keeps_the_newest(cx: &mut TestAppContext) {
     let mut world = base();
     world.runs.push((ALPHA.into(), "ready".into(), Stands::Ready));
+    world
+        .runs
+        .push((ALPHA.into(), "pr-ready".into(), Stands::PrReady));
     world.runs.push((ALPHA.into(), "stopped".into(), Stands::Cancelled));
-    world.unpushed.push((ALPHA.into(), 3));
     *KEPT.lock().unwrap() = Kept {
         items: vec![(ALPHA.into(), "held".into(), None)],
         moves: vec![(ALPHA.into(), "mv".into(), "is-1".into(), None)],
@@ -969,7 +993,7 @@ fn done_says_how_and_keeps_the_newest(cx: &mut TestAppContext) {
     let alpha = ProjectId::from(ALPHA);
     computer.ws.update(&mut computer.cx, |ws, cx| {
         ws.land(&run_id("ready"), cx);
-        ws.push(ALPHA, false, cx);
+        ws.merge_pull_request(&run_id("pr-ready"), cx);
     });
     serve(&mut world, &mut computer, None);
     computer.ws.update(&mut computer.cx, |ws, cx| {
@@ -1001,7 +1025,7 @@ fn done_says_how_and_keeps_the_newest(cx: &mut TestAppContext) {
             ("land:ready", "Landed in alpha"),
             ("move:mv", "Move to Done"),
             ("plugin:tracker:held", "You sent held back"),
-            ("push:alpha", "You pushed 3 changes to GitHub"),
+            ("pr-merge:pr-ready", "You merged the pull requests"),
             ("stopped:stopped:0", "You closed it"),
         ]
     );
@@ -1110,7 +1134,9 @@ fn the_inbox_draws_its_list_and_what_the_item_is_about(
 ) {
     let mut world = base();
     world.runs.push((ALPHA.into(), "asks".into(), Stands::Asking));
-    world.unpushed.push((ALPHA.into(), 1));
+    world
+        .runs
+        .push((ALPHA.into(), "pr-ready".into(), Stands::PrReady));
     *KEPT.lock().unwrap() = Kept {
         items: vec![(ALPHA.into(), "held".into(), None)],
         ready: vec![(ALPHA.into(), "is-9".into())],
@@ -1125,7 +1151,12 @@ fn the_inbox_draws_its_list_and_what_the_item_is_about(
     let list = cx.debug_bounds("inbox-list").expect("the list");
     let detail = cx.debug_bounds("inbox-detail").expect("the detail");
     assert!(list.right() <= detail.left() + px(1.));
-    for id in ["ask:asks", "push:alpha", "issues", "plugin:tracker:held"] {
+    for id in [
+        "ask:asks",
+        "pr-merge:pr-ready",
+        "issues",
+        "plugin:tracker:held",
+    ] {
         let row = cx
             .debug_bounds(format!("inbox-item:{id}").leak())
             .unwrap_or_else(|| panic!("{id} has a row"));
@@ -1233,6 +1264,87 @@ fn leaving_a_stopped_run_keeps_its_waiting_move(cx: &mut TestAppContext) {
         assert_eq!(
             ids(&ws.waiting_in(&alpha)),
             BTreeSet::from(["move:mv".to_owned()])
+        );
+    });
+}
+
+/// A finished root run that still carries a non-empty `forecast` ships
+/// through its pull request lifecycle rather than appearing as `land:{run}`:
+/// before opening a PR it surfaces `pr-open:{run}`, while checks run it
+/// leaves Waiting, and once checks pass and review is approved it surfaces
+/// `pr-merge:{run}`.
+#[gpui::test]
+fn root_run_with_forecast_tracks_pr_lifecycle_instead_of_land(
+    cx: &mut TestAppContext,
+) {
+    use heiko_ui_remote::pull_request::{Checks, PrState, PullRequest, Review};
+    let world = base();
+    *KEPT.lock().unwrap() = Kept::default();
+    let mut computer = computer(&world, cx);
+    let alpha = ProjectId::from(ALPHA);
+    let run = run_id("root-pr");
+    let mut root_view =
+        RunView::new(run.clone(), "root-pr", "coder", "gpt-5.5")
+            .in_project(ALPHA, ALPHA);
+    root_view.status = RunStatus::Finished(StopReason::Stop);
+    computer.ws.update(&mut computer.cx, |ws, cx| {
+        ws.apply(HostUpdate::Run(Box::new(root_view)), cx);
+        ws.apply(
+            HostUpdate::Forecast {
+                run: run.clone(),
+                forecast: Some(Forecast {
+                    changes: 3,
+                    conflicts: Vec::new(),
+                }),
+            },
+            cx,
+        );
+        assert_eq!(
+            ids(&ws.waiting_in(&alpha)),
+            BTreeSet::from(["pr-open:root-pr".to_owned()])
+        );
+        ws.apply(
+            HostUpdate::PullRequest {
+                run: run.clone(),
+                pr: Box::new(PullRequest {
+                    repo: "cfcosta/alpha".into(),
+                    repo_name: ALPHA.into(),
+                    head: "heiko/root-pr".into(),
+                    base: "main".into(),
+                    mergeable: true,
+                    title: "Fix retry".into(),
+                    state: PrState::Opened {
+                        number: 99,
+                        url: "https://github.com/cfcosta/alpha/pull/99".into(),
+                        checks: Checks::Running,
+                        review: Review::Pending,
+                        mergeable: true,
+                    },
+                    ..PullRequest::default()
+                }),
+            },
+            cx,
+        );
+        assert!(
+            ws.waiting_in(&alpha).is_empty(),
+            "while CI runs, the open PR waits on GitHub, not the person"
+        );
+        ws.apply(
+            HostUpdate::PullRequestState {
+                run: run.clone(),
+                state: PrState::Opened {
+                    number: 99,
+                    url: "https://github.com/cfcosta/alpha/pull/99".into(),
+                    checks: Checks::Passed,
+                    review: Review::Approved,
+                    mergeable: true,
+                },
+            },
+            cx,
+        );
+        assert_eq!(
+            ids(&ws.waiting_in(&alpha)),
+            BTreeSet::from(["pr-merge:root-pr".to_owned()])
         );
     });
 }

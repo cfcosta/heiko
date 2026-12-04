@@ -9,43 +9,10 @@ use crate::{
     attention::count,
     push::{PushState, Pushed},
     theme::Theme,
-    ui::{BtnKind, BtnSize, Hang, btn, btn_with, end_card, kbd_on},
+    ui::{BtnKind, Hang, btn, end_card},
     view::RunView,
     workspace::Workspace,
 };
-
-/// A main chat's Push, carrying how far ahead of the forge trunk is.
-/// Nothing when trunk has nothing to push, and for any other chat.
-pub fn header(
-    ws: &Workspace,
-    run: &RunView,
-    t: &Theme,
-    cx: &mut Context<Workspace>,
-) -> Option<gpui::Stateful<Div>> {
-    let repo = ws.main_repo(&run.id)?.to_owned();
-    let (ahead, _) = ws.unpushed(&repo)?;
-    let pushing =
-        matches!(ws.push_state(&repo), Some(PushState::Pushing { .. }));
-    Some(
-        div()
-            .id("push")
-            .child(btn_with(
-                None,
-                if pushing { "Pushing…" } else { "Push" },
-                (!pushing)
-                    .then(|| kbd_on(ahead.to_string(), t).into_any_element()),
-                BtnKind::Primary,
-                BtnSize::Base,
-                t,
-            ))
-            .when(pushing, |button| button.opacity(0.6))
-            .when(!pushing, |button| {
-                button.on_click(
-                    cx.listener(move |ws, _, _, cx| ws.push(&repo, false, cx)),
-                )
-            }),
-    )
-}
 
 /// The card at the end of the main chat for its repository's last push:
 /// the changes it took, or that the forge refused it, with Fetch and

@@ -9,7 +9,6 @@ use heiko_ui_plugin::ProjectId;
 
 use crate::{
     catalog::Repo,
-    push::PushState,
     theme::{Design as _, IconSize, Theme, Type, size, sp, weight},
     ui::{self, BtnKind, BtnSize},
     view::{Item, RunView},
@@ -158,7 +157,7 @@ pub fn render(
         return list.into_any_element();
     }
     let head = ui::table_head(
-        ["Repository", "Branch", "Runs working in it", "Not pushed"]
+        ["Repository", "Branch", "Runs working in it", "Open PRs"]
             .into_iter()
             .map(|title| title.into_any_element())
             .collect(),
@@ -185,13 +184,12 @@ pub fn render(
 }
 
 /// A repository's cells: its name, its branch, the runs working in it
-/// each with its status icon, and what is not pushed as a count with
-/// Push beside it.
+/// each with its status icon, and how many pull requests are open in it.
 struct Cells {
     named: AnyElement,
     branch: AnyElement,
     runs: gpui::Div,
-    not_pushed: gpui::Div,
+    open_prs: gpui::Div,
 }
 
 /// A repository's row of the table.
@@ -201,13 +199,13 @@ fn row(
     t: &Theme,
     cx: &mut Context<Workspace>,
 ) -> impl IntoElement {
-    let cells = cells(ws, repo, BtnSize::Small, t, cx);
+    let cells = cells(ws, repo, t, cx);
     ui::table_row(
         vec![
             cells.named,
             cells.branch,
             cells.runs.into_any_element(),
-            cells.not_pushed.into_any_element(),
+            cells.open_prs.into_any_element(),
         ],
         &[],
         &WEIGHTS,
@@ -215,7 +213,7 @@ fn row(
     )
 }
 
-/// A repository on a phone: its name, branch and what is not pushed on
+/// A repository on a phone: its name, branch and open pull requests on
 /// one line, the runs working in it under them.
 fn phone_row(
     ws: &Workspace,
@@ -223,7 +221,7 @@ fn phone_row(
     t: &Theme,
     cx: &mut Context<Workspace>,
 ) -> impl IntoElement {
-    let cells = cells(ws, repo, BtnSize::Touch, t, cx);
+    let cells = cells(ws, repo, t, cx);
     let working = !ws.runs_working_in(repo).is_empty();
     div()
         .flex()
@@ -241,7 +239,7 @@ fn phone_row(
                 .min_h(size::TOUCH)
                 .child(div().flex_1().min_w(size::NONE).child(cells.named))
                 .child(cells.branch)
-                .child(cells.not_pushed.flex_nowrap().flex_shrink_0()),
+                .child(cells.open_prs.flex_nowrap().flex_shrink_0()),
         )
         .when(working, |block| block.child(cells.runs.pl(sp(6.))))
 }
@@ -249,7 +247,6 @@ fn phone_row(
 fn cells(
     ws: &Workspace,
     repo: &Repo,
-    push_size: BtnSize,
     t: &Theme,
     cx: &mut Context<Workspace>,
 ) -> Cells {
@@ -294,37 +291,22 @@ fn cells(
             .collect(),
     )
     .gap(sp(3.5));
-    let not_pushed = match ws.unpushed(&repo.name) {
-        Some((count, _)) => {
-            let pushing = matches!(
-                ws.push_state(&repo.name),
-                Some(PushState::Pushing { .. })
-            );
-            let push = name.clone();
-            ui::cell_row(vec![
-                ui::badge(count.to_string(), true, t).into_any_element(),
-                div()
-                    .id(SharedString::from(format!("push-{name}")))
-                    .debug_selector({
-                        let name = name.clone();
-                        move || format!("push:{name}")
-                    })
-                    .cursor_pointer()
-                    .when(pushing, |push| push.opacity(0.5))
-                    .child(ui::btn("Push", BtnKind::Plain, push_size, t))
-                    .on_click(cx.listener(move |ws, _, _, cx| {
-                        ws.push(&push, false, cx)
-                    }))
-                    .into_any_element(),
-            ])
-        }
-        None => div(),
+    let open_prs = if repo.open_prs > 0 {
+        let selector = format!("open-prs:{name}");
+        ui::cell_row(vec![
+            ui::badge(repo.open_prs.to_string(), true, t)
+                .debug_selector(move || selector.clone())
+                .into_any_element(),
+            ui::text("open", Type::SMALL, t.text_soft).into_any_element(),
+        ])
+    } else {
+        div()
     };
     Cells {
         named: named.into_any_element(),
         branch: branch.into_any_element(),
         runs,
-        not_pushed,
+        open_prs,
     }
 }
 

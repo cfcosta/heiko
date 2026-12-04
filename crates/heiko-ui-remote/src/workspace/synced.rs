@@ -235,6 +235,7 @@ impl Workspace {
             composer_replaced: _,
             composer_back: _,
             plugin_keys: _,
+            github_issue_ref: _,
         } = self;
         Synced {
             runs: runs.clone(),

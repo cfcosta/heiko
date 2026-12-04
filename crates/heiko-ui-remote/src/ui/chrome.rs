@@ -1322,13 +1322,7 @@ pub fn phone_run_bar(
             title.child(status_icon(ws.run_state(run), t))
         })
         .child(name_tag(super::run_name(run), t).min_w(size::NONE));
-    // An issue's bar has no Push (the `phone-issue` board): its sheet
-    // pushes.
-    let mut actions: Vec<AnyElement> = super::push::header(ws, run, t, cx)
-        .filter(|_| !of_issue)
-        .into_iter()
-        .map(IntoElement::into_any_element)
-        .collect();
+    let mut actions: Vec<AnyElement> = Vec::new();
     // What a plugin shows in the run's pane.
     if pane {
         actions.push(

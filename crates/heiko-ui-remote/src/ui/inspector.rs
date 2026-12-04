@@ -74,14 +74,26 @@ pub fn groups(
     });
     match issue {
         // What the board shows of an issue, and no more.
-        Some((book, head)) if !ws.panel_details() => vec![
-            group(
+        Some((book, head)) if !ws.panel_details() => {
+            let mut groups = vec![group(
                 "issue",
                 super::screens::issue::standing(ws, book, head, t, cx),
-            ),
-            group("repositories", repositories(ws, run, false, t, cx)),
-            group("this-run", this_run(ws, run, t)),
-        ],
+            )];
+            if let Some(prs) = super::screens::issue::pull_requests(head, t) {
+                groups.push(group("pull-requests", prs));
+            }
+            if let Some(gh) =
+                super::screens::issue::github_issues(ws, book, head, t, cx)
+            {
+                groups.push(group("github-issues", gh));
+            }
+            groups.push(group(
+                "repositories",
+                repositories(ws, run, false, t, cx),
+            ));
+            groups.push(group("this-run", this_run(ws, run, t)));
+            groups
+        }
         Some(_) => details(ws, run, t, cx),
         None => {
             // Behind Details, what plugins add; with nothing added, the
@@ -438,14 +450,14 @@ fn repositories(
         })
         .collect();
     if forge && ws.is_main(&run.id) {
-        let branch = ws
-            .repo_named(&name)
+        let listed = ws.repo_named(&name);
+        let branch = listed
             .trunk
             .clone()
             .unwrap_or_else(|| "main".to_owned());
         rows.push(row("Branch", pill(branch, t), t));
-        if let Some((ahead, _)) = ws.unpushed(&name) {
-            rows.push(row("Not pushed", num(ahead.to_string(), t), t));
+        if listed.open_prs > 0 {
+            rows.push(row("Open PRs", num(listed.open_prs.to_string(), t), t));
         }
     }
     prop_group(Some("Repositories".into()), rows, t).into_any_element()

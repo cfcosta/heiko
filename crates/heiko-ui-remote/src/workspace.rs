@@ -615,6 +615,7 @@ pub struct Workspace {
     pub(crate) first_task: Entity<TextInput>,
     pub(crate) pr_title: Entity<TextInput>,
     pub(crate) reviewers: Entity<TextInput>,
+    pub(crate) github_issue_ref: Entity<TextInput>,
     /// The project the switcher has selected, whose tree the sidebar
     /// shows and whose repositories new runs start in: the one last
     /// chosen, or the last screen's.
@@ -836,6 +837,8 @@ impl Workspace {
             cx.new(|cx| TextInput::new("Title", cx).keep_on_submit());
         let reviewers =
             cx.new(|cx| TextInput::new("@reviewer", cx).keep_on_submit());
+        let github_issue_ref =
+            cx.new(|cx| TextInput::new("owner/repo#42", cx).keep_on_submit());
         let subscriptions = vec![
             cx.subscribe_in(
                 &composer,
@@ -963,6 +966,7 @@ impl Workspace {
             first_task,
             pr_title,
             reviewers,
+            github_issue_ref,
             project: None,
             new_run_issue: None,
             issue_word_open: false,

@@ -1765,7 +1765,7 @@ fn a_run_with_no_kept_issue_keeps_its_one_panel_and_its_bar(
     );
     let bar = buttons(&mut cx);
     assert!(bar.iter().any(|label| label == "Details"), "{bar:?}");
-    assert!(bar.iter().any(|label| label.starts_with("Push")), "{bar:?}");
+    assert!(!bar.iter().any(|label| label.starts_with("Push")), "{bar:?}");
 }
 
 /// The groups plugins add to a run's panel, and its plugins, as the
@@ -2038,4 +2038,109 @@ fn the_main_chat_draws_no_issue_on_the_computer_or_a_phone(
         ws.run(&id("main")).map(|view| view.issue.clone())
     });
     assert_eq!(main, Some(None), "the phone's main chat has no issue");
+}
+
+/// Multi-repo pull request badges render on board cards and issue side
+/// panels, and external GitHub issues (`owner/repo#N`) can be linked and
+/// unlinked from the issue page (ADR 0077).
+#[gpui::test]
+fn multi_repo_pull_requests_and_github_issues_render_and_link_from_issue_page(
+    cx: &mut TestAppContext,
+) {
+    use heiko_ui_plugin::points::{GithubIssueLink, IssuePr};
+
+    let world = World {
+        book: IssueBook {
+            columns: columns(),
+            issues: vec![IssueHead {
+                id: "is-42".into(),
+                title: "Ship multi-repo auth".into(),
+                column: "in_review".into(),
+                priority: "P1".into(),
+                prs: vec![
+                    IssuePr {
+                        repo: "cfcosta/api".into(),
+                        number: 7,
+                        url: "https://github.com/cfcosta/api/pull/7".into(),
+                        state: "open".into(),
+                        checks: "passed".into(),
+                        review: "approved".into(),
+                    },
+                    IssuePr {
+                        repo: "cfcosta/web".into(),
+                        number: 8,
+                        url: "https://github.com/cfcosta/web/pull/8".into(),
+                        state: "open".into(),
+                        checks: "failed".into(),
+                        review: "changes_requested".into(),
+                    },
+                ],
+                github_issues: vec![GithubIssueLink {
+                    repo: "cfcosta/api".into(),
+                    number: 19,
+                    title: "Auth token race".into(),
+                    url: "https://github.com/cfcosta/api/issues/19".into(),
+                }],
+                ..IssueHead::default()
+            }],
+            link_github: Some("link_github".into()),
+            ..IssueBook::default()
+        },
+        runs: Vec::new(),
+    };
+    let (ws, mut cx, events) = open(&world, 1440., cx);
+    go(&ws, Route::board(), &mut cx);
+    assert!(at(&mut cx, "issue-pr:is-42:cfcosta/api#7".into()).is_some());
+    assert!(at(&mut cx, "issue-pr:is-42:cfcosta/web#8".into()).is_some());
+    assert_eq!(problems(&mut cx, 1440.), Vec::<String>::new());
+
+    go(&ws, Route::issue("is-42"), &mut cx);
+    assert!(at(&mut cx, "issue-pr-row:is-42:cfcosta/api#7".into()).is_some());
+    assert!(at(&mut cx, "issue-pr-row:is-42:cfcosta/web#8".into()).is_some());
+    assert!(at(&mut cx, "github-issue:is-42:cfcosta/api#19".into()).is_some());
+    assert_eq!(problems(&mut cx, 1440.), Vec::<String>::new());
+
+    // Link a second GitHub issue from the issue page.
+    events.borrow_mut().clear();
+    ws.update(&mut cx, |ws, cx| {
+        ws.set_github_issue_ref("cfcosta/web#25", cx);
+    });
+    settle(&mut cx);
+    let link_btn =
+        at(&mut cx, "link-github:is-42".into()).expect("link button");
+    cx.simulate_click(link_btn.center(), Modifiers::none());
+    cx.run_until_parked();
+    assert_eq!(
+        actions(&events),
+        vec![json!({
+            "action": "link_github",
+            "args": {
+                "id": "is-42",
+                "repo": "cfcosta/web",
+                "number": 25,
+                "url": "https://github.com/cfcosta/web/issues/25",
+            },
+            "project": PROJECT,
+        })]
+    );
+
+    // Unlink the first GitHub issue.
+    events.borrow_mut().clear();
+    let unlink_btn = at(&mut cx, "unlink-github:is-42:cfcosta/api#19".into())
+        .expect("unlink button");
+    cx.simulate_click(unlink_btn.center(), Modifiers::none());
+    cx.run_until_parked();
+    assert_eq!(
+        actions(&events),
+        vec![json!({
+            "action": "link_github",
+            "args": {
+                "id": "is-42",
+                "repo": "cfcosta/api",
+                "number": 19,
+                "unlink": true,
+            },
+            "project": PROJECT,
+        })]
+    );
 }

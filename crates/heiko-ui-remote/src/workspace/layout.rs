@@ -508,6 +508,7 @@ impl Workspace {
             )
             || ui::stopped::stopped(self, run)
             || (!run.status.is_live() && self.pull_request(&run.id).is_some())
+            || ui::ending::can_offer_pull_request(self, run)
             || self.reasoning_for(&run.id).is_some()
             || self.queued(&run.id).is_some()
             || !run.landing_queue.is_empty()
@@ -598,16 +599,19 @@ impl Workspace {
                     .into_any_element(),
             );
         }
-        // A main chat pushes to the forge instead (ADR 0023).
         let done = self.catalog.pull_requests
             && run.status == RunStatus::Finished(StopReason::Stop)
             && !self.is_main(&run.id);
         if done {
             let id = run.id.clone();
+            let label = match self.pull_request(&run.id) {
+                Some(pr) if pr.total_prs() > 1 => "Pull requests",
+                _ => "Pull request",
+            };
             actions.push(
                 div()
                     .id("pull-request")
-                    .child(ghost("Pull request".into()))
+                    .child(ghost(label.into()))
                     .on_click(cx.listener(move |ws, _, _, cx| {
                         ws.open_pull_request(&id, cx)
                     }))
@@ -662,11 +666,6 @@ impl Workspace {
                     .into_any_element(),
             );
         }
-        actions.extend(
-            ui::push::header(self, run, t, cx)
-                .filter(|_| !on_issue)
-                .map(IntoElement::into_any_element),
-        );
         if self.can_fork(run) {
             actions.push(
                 div()
@@ -1522,11 +1521,6 @@ impl Workspace {
         let done = self.catalog.pull_requests
             && run.status == RunStatus::Finished(StopReason::Stop)
             && !self.is_main(&run.id);
-        // A main chat with changes the forge lacks pushes from here.
-        let push = self
-            .main_repo(&run.id)
-            .filter(|repo| self.unpushed(repo).is_some())
-            .map(str::to_owned);
         let id = run.id.clone();
         let big = |label: String, kind: ui::BtnKind| {
             ui::btn(label, kind, ui::BtnSize::Touch, t).flex_1()
@@ -1545,29 +1539,17 @@ impl Workspace {
                     .into_any_element(),
             );
         }
-        if let Some(repo) = push {
-            actions.push(
-                div()
-                    .id("sheet-push")
-                    .flex()
-                    .flex_1()
-                    .child(big(
-                        format!("Push to {}", self.catalog.forge_name()),
-                        ui::BtnKind::Primary,
-                    ))
-                    .on_click(cx.listener(move |ws, _, _, cx| {
-                        ws.push(&repo, false, cx)
-                    }))
-                    .into_any_element(),
-            );
-        }
         if done {
+            let label = match self.pull_request(&run.id) {
+                Some(pr) if pr.total_prs() > 1 => "Pull requests",
+                _ => "Pull request",
+            };
             actions.push(
                 div()
                     .id("sheet-pull-request")
                     .flex()
                     .flex_1()
-                    .child(big("Pull request".into(), ui::BtnKind::Plain))
+                    .child(big(label.into(), ui::BtnKind::Plain))
                     .on_click(cx.listener(move |ws, _, _, cx| {
                         ws.open_pull_request(&id, cx)
                     }))
