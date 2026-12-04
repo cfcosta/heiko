@@ -555,26 +555,32 @@ fn script(
     llm
 }
 
-/// The run's turns follow the model in every repository it works in,
-/// through a restart, to its end.
-#[hegel::test(
-    test_cases = 60,
-    suppress_health_check = [hegel::HealthCheck::TooSlow]
-)]
-fn a_run_in_several_repositories_follows_the_model(tc: TestCase) {
-    let first = tc.draw(turns());
-    let restart = tc.draw(gs::booleans()).then(|| Restart {
-        edit: tc.draw(gs::booleans()).then(|| {
-            (
-                tc.draw(repository()),
-                tc.draw(gs::sampled_from(PATHS.to_vec())),
-                tc.draw(gs::sampled_from(VALUES.to_vec())),
-            )
-        }),
-        turns: tc.draw(turns()),
-    });
-    let end = tc.draw(gs::sampled_from(vec![End::Answer, End::Fail]));
-    check(&tc, &first, restart.as_ref(), end);
+/// The model tests, which run in the Nightly tier by this module's
+/// name (`.config/nextest.toml`).
+mod entered_repos_model {
+    use super::*;
+
+    /// The run's turns follow the model in every repository it works in,
+    /// through a restart, to its end.
+    #[hegel::test(
+        test_cases = 60,
+        suppress_health_check = [hegel::HealthCheck::TooSlow]
+    )]
+    fn a_run_in_several_repositories_follows_the_model(tc: TestCase) {
+        let first = tc.draw(turns());
+        let restart = tc.draw(gs::booleans()).then(|| Restart {
+            edit: tc.draw(gs::booleans()).then(|| {
+                (
+                    tc.draw(repository()),
+                    tc.draw(gs::sampled_from(PATHS.to_vec())),
+                    tc.draw(gs::sampled_from(VALUES.to_vec())),
+                )
+            }),
+            turns: tc.draw(turns()),
+        });
+        let end = tc.draw(gs::sampled_from(vec![End::Answer, End::Fail]));
+        check(&tc, &first, restart.as_ref(), end);
+    }
 }
 
 /// Runs the turns, the restart and the end through the real plugins,

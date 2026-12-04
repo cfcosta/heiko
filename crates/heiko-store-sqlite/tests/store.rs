@@ -1008,40 +1008,46 @@ impl StoreMachine {
     }
 }
 
-/// The store matches a `Vec`-based model over random sequences of
-/// operations: every read, after every operation.
-#[hegel::test(test_cases = 60)]
-fn store_matches_model(tc: TestCase) {
-    hegel::stateful::machine(StoreMachine::new())
-        .steps(25)
-        .run(tc);
-}
+/// The model tests, which run in the Nightly tier by this module's
+/// name (`.config/nextest.toml`).
+mod store_model {
+    use super::*;
 
-/// [`store_matches_model`] with more cases, for the nightly tier.
-#[hegel::test(profile = "nightly_slow")]
-#[ignore = "nightly"]
-fn store_matches_model_nightly(tc: TestCase) {
-    hegel::stateful::machine(StoreMachine::new())
-        .steps(25)
-        .run(tc);
-}
+    /// The store matches a `Vec`-based model over random sequences of
+    /// operations: every read, after every operation.
+    #[hegel::test(test_cases = 60)]
+    fn store_matches_model(tc: TestCase) {
+        hegel::stateful::machine(StoreMachine::new())
+            .steps(25)
+            .run(tc);
+    }
 
-/// On-disk WAL SQLite store survives interleaved reopen and `interrupt_running`
-/// restarts while matching the reference model after every operation.
-#[hegel::test(test_cases = 25)]
-fn store_on_disk_reopen_matches_model(tc: TestCase) {
-    hegel::stateful::machine(StoreMachine::on_disk())
-        .steps(20)
-        .run(tc);
-}
+    /// [`store_matches_model`] with more cases, for the nightly tier.
+    #[hegel::test(profile = "nightly_slow")]
+    #[ignore = "nightly"]
+    fn store_matches_model_nightly(tc: TestCase) {
+        hegel::stateful::machine(StoreMachine::new())
+            .steps(25)
+            .run(tc);
+    }
 
-/// Nightly twin of [`store_on_disk_reopen_matches_model`].
-#[hegel::test(profile = "nightly_slow")]
-#[ignore = "nightly"]
-fn store_on_disk_reopen_matches_model_nightly(tc: TestCase) {
-    hegel::stateful::machine(StoreMachine::on_disk())
-        .steps(25)
-        .run(tc);
+    /// On-disk WAL SQLite store survives interleaved reopen and `interrupt_running`
+    /// restarts while matching the reference model after every operation.
+    #[hegel::test(test_cases = 25)]
+    fn store_on_disk_reopen_matches_model(tc: TestCase) {
+        hegel::stateful::machine(StoreMachine::on_disk())
+            .steps(20)
+            .run(tc);
+    }
+
+    /// Nightly twin of [`store_on_disk_reopen_matches_model`].
+    #[hegel::test(profile = "nightly_slow")]
+    #[ignore = "nightly"]
+    fn store_on_disk_reopen_matches_model_nightly(tc: TestCase) {
+        hegel::stateful::machine(StoreMachine::on_disk())
+            .steps(25)
+            .run(tc);
+    }
 }
 
 /// A file-backed store keeps its data across reopening, and runs the

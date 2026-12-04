@@ -928,46 +928,52 @@ fn events(
     }
 }
 
-/// Runs side by side keep every run's work, trunk and the links: see
-/// the module docs. Each case starts a main chat turn and up to three
-/// chats, then runs up to 8 rounds.
-#[hegel::test(
-    test_cases = 25,
-    suppress_health_check = [hegel::HealthCheck::TooSlow]
-)]
-fn runs_side_by_side_behave_like_one_after_another(tc: TestCase) {
-    side_by_side(tc);
-}
+/// The model tests, which run in the Nightly tier by this module's
+/// name (`.config/nextest.toml`).
+mod side_by_side_model {
+    use super::*;
 
-#[hegel::test(
-    profile = "nightly_slow",
-    suppress_health_check = [hegel::HealthCheck::TooSlow]
-)]
-#[ignore = "nightly"]
-fn runs_side_by_side_behave_like_one_after_another_nightly(tc: TestCase) {
-    side_by_side(tc);
-}
+    /// Runs side by side keep every run's work, trunk and the links: see
+    /// the module docs. Each case starts a main chat turn and up to three
+    /// chats, then runs up to 8 rounds.
+    #[hegel::test(
+        test_cases = 25,
+        suppress_health_check = [hegel::HealthCheck::TooSlow]
+    )]
+    fn runs_side_by_side_behave_like_one_after_another(tc: TestCase) {
+        side_by_side(tc);
+    }
 
-fn side_by_side(tc: TestCase) {
-    let mut m = Model::new();
-    // A main chat turn and a few chats first, one after another, so the
-    // races start with the first round.
-    let value = tc.draw(gs::sampled_from(VALUES.to_vec()));
-    let first = MainAct::Turn {
-        value,
-        commit: tc.draw(gs::booleans()),
-    };
-    m.round(&tc, first, HostAct::Idle, &[]);
-    for _ in 0..tc.draw(gs::integers::<usize>().min_value(1).max_value(3)) {
-        m.round(&tc, MainAct::Idle, HostAct::Fork, &[]);
+    #[hegel::test(
+        profile = "nightly_slow",
+        suppress_health_check = [hegel::HealthCheck::TooSlow]
+    )]
+    #[ignore = "nightly"]
+    fn runs_side_by_side_behave_like_one_after_another_nightly(tc: TestCase) {
+        side_by_side(tc);
     }
-    let rounds = tc.draw(gs::integers::<usize>().min_value(1).max_value(8));
-    for _ in 0..rounds {
-        let (main, host, chats) = draw_round(&tc, &m);
-        events(&tc, &m, main, host, &chats);
-        m.round(&tc, main, host, &chats);
+
+    fn side_by_side(tc: TestCase) {
+        let mut m = Model::new();
+        // A main chat turn and a few chats first, one after another, so the
+        // races start with the first round.
+        let value = tc.draw(gs::sampled_from(VALUES.to_vec()));
+        let first = MainAct::Turn {
+            value,
+            commit: tc.draw(gs::booleans()),
+        };
+        m.round(&tc, first, HostAct::Idle, &[]);
+        for _ in 0..tc.draw(gs::integers::<usize>().min_value(1).max_value(3)) {
+            m.round(&tc, MainAct::Idle, HostAct::Fork, &[]);
+        }
+        let rounds = tc.draw(gs::integers::<usize>().min_value(1).max_value(8));
+        for _ in 0..rounds {
+            let (main, host, chats) = draw_round(&tc, &m);
+            events(&tc, &m, main, host, &chats);
+            m.round(&tc, main, host, &chats);
+        }
+        m.finish();
     }
-    m.finish();
 }
 
 // The races the property found, one example each.

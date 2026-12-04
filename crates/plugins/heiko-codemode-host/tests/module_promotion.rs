@@ -445,78 +445,97 @@ enum Standing {
     Declined,
 }
 
-/// Whatever requests, approvals and declines come, in whatever order, the
-/// repository's aliases are a model's: a pending request's approval
-/// grants it and points its name at its version, the latest grant
-/// winning; approving it again changes nothing and is no error; a
-/// declined request can never be approved, and a granted one never
-/// declined, both refused with a reply (an approval saying it was
-/// declined); declining again is a no-op. A decided request's records
-/// never grow. The model decides each reply on its own, never from the
-/// host's.
-#[hegel::test]
-fn requests_approvals_and_declines_match_the_authorization_model(
-    tc: hegel::TestCase,
-) {
-    let sequence: Vec<(u8, u8)> = tc.draw(
-        gs::vecs(hegel::tuples!(gs::integers::<u8>(), gs::integers::<u8>()))
+/// The model tests, which run in the Nightly tier by this module's
+/// name (`.config/nextest.toml`).
+mod authorization_model {
+    use super::*;
+
+    /// Whatever requests, approvals and declines come, in whatever order, the
+    /// repository's aliases are a model's: a pending request's approval
+    /// grants it and points its name at its version, the latest grant
+    /// winning; approving it again changes nothing and is no error; a
+    /// declined request can never be approved, and a granted one never
+    /// declined, both refused with a reply (an approval saying it was
+    /// declined); declining again is a no-op. A decided request's records
+    /// never grow. The model decides each reply on its own, never from the
+    /// host's.
+    #[hegel::test]
+    fn requests_approvals_and_declines_match_the_authorization_model(
+        tc: hegel::TestCase,
+    ) {
+        let sequence: Vec<(u8, u8)> = tc.draw(
+            gs::vecs(hegel::tuples!(
+                gs::integers::<u8>(),
+                gs::integers::<u8>()
+            ))
             .max_size(16),
-    );
-    let f = Fixture::new();
-    let mut requests: Vec<(Request, Standing)> = Vec::new();
-    let mut aliases = BTreeMap::<String, String>::new();
-    for (choice, byte) in sequence {
-        if choice % 3 == 0 || requests.is_empty() {
-            let name = if byte % 2 == 0 { "alpha" } else { "beta" };
-            let request = f.request(
-                definition(name, &format!("return {byte}"), BTreeMap::new()),
-                &[],
-            );
-            requests.push((request, Standing::Pending));
-            continue;
-        }
-        let index = byte as usize % requests.len();
-        let (request, standing) = &mut requests[index];
-        let approve = choice % 3 == 1;
-        let was = *standing;
-        let refused = match (approve, *standing) {
-            (true, Standing::Pending) => {
-                *standing = Standing::Granted;
-                aliases.insert(
-                    request.root.name().to_owned(),
-                    request.root.version().to_owned(),
+        );
+        let f = Fixture::new();
+        let mut requests: Vec<(Request, Standing)> = Vec::new();
+        let mut aliases = BTreeMap::<String, String>::new();
+        for (choice, byte) in sequence {
+            if choice % 3 == 0 || requests.is_empty() {
+                let name = if byte % 2 == 0 { "alpha" } else { "beta" };
+                let request = f.request(
+                    definition(
+                        name,
+                        &format!("return {byte}"),
+                        BTreeMap::new(),
+                    ),
+                    &[],
                 );
-                false
+                requests.push((request, Standing::Pending));
+                continue;
             }
-            (false, Standing::Pending) => {
-                *standing = Standing::Declined;
-                false
+            let index = byte as usize % requests.len();
+            let (request, standing) = &mut requests[index];
+            let approve = choice % 3 == 1;
+            let was = *standing;
+            let refused = match (approve, *standing) {
+                (true, Standing::Pending) => {
+                    *standing = Standing::Granted;
+                    aliases.insert(
+                        request.root.name().to_owned(),
+                        request.root.version().to_owned(),
+                    );
+                    false
+                }
+                (false, Standing::Pending) => {
+                    *standing = Standing::Declined;
+                    false
+                }
+                (true, Standing::Granted) | (false, Standing::Declined) => {
+                    false
+                }
+                (true, Standing::Declined) | (false, Standing::Granted) => true,
+            };
+            let decision = if approve {
+                Decision::Approved
+            } else {
+                Decision::Declined
+            };
+            let records = || {
+                f.runtime
+                    .block_on(f.store.records(&f.run.0, PLUGIN))
+                    .unwrap()
+            };
+            let before = records();
+            let reply = f.act(request, decision);
+            assert_eq!(reply.is_some(), refused, "{reply:?}");
+            if approve && was == Standing::Declined {
+                let error = reply.as_ref().unwrap()["error"].as_str().unwrap();
+                assert!(error.contains("declined"), "{error}");
             }
-            (true, Standing::Granted) | (false, Standing::Declined) => false,
-            (true, Standing::Declined) | (false, Standing::Granted) => true,
-        };
-        let decision = if approve {
-            Decision::Approved
-        } else {
-            Decision::Declined
-        };
-        let records = || {
-            f.runtime
-                .block_on(f.store.records(&f.run.0, PLUGIN))
-                .unwrap()
-        };
-        let before = records();
-        let reply = f.act(request, decision);
-        assert_eq!(reply.is_some(), refused, "{reply:?}");
-        if approve && was == Standing::Declined {
-            let error = reply.as_ref().unwrap()["error"].as_str().unwrap();
-            assert!(error.contains("declined"), "{error}");
+            // Only a pending request's decision is written down; a repeat or
+            // a refusal appends nothing.
+            if was != Standing::Pending {
+                assert_eq!(
+                    records(),
+                    before,
+                    "a decided request's records grew"
+                );
+            }
+            assert_eq!(f.selected(), aliases);
         }
-        // Only a pending request's decision is written down; a repeat or
-        // a refusal appends nothing.
-        if was != Standing::Pending {
-            assert_eq!(records(), before, "a decided request's records grew");
-        }
-        assert_eq!(f.selected(), aliases);
     }
 }
