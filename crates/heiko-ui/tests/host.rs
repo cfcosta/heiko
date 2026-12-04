@@ -2755,7 +2755,7 @@ fn main_chats_and_sub_agents_send_the_same_prefix() {
     let first = |request: &heiko_testing::scripted::Request| {
         format!("{:?}", request.transcript.first())
     };
-    assert!(first(main).contains("lead the work as an orchestrator"));
+    assert!(first(main).contains("work as an orchestrator"));
     for (kind, other) in [("sub-agent", sub_agent), ("chat", chat)] {
         assert_eq!(names(other), names(main), "{kind}'s tool order");
         assert_eq!(other.settings.tools, main.settings.tools, "{kind}'s tools");

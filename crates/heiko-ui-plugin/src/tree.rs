@@ -331,6 +331,17 @@ pub enum Node {
         #[serde(default, deserialize_with = "nodes")]
         children: Vec<Node>,
     },
+    /// A question that waits on the person (`.ask`), under the call
+    /// that asks it: `text` in the body face, then its `answers` side
+    /// by side (one under the other on a phone, each the whole width),
+    /// then the rest of its pieces.
+    Ask {
+        text: String,
+        #[serde(default, deserialize_with = "nodes")]
+        answers: Vec<Node>,
+        #[serde(default, deserialize_with = "nodes")]
+        children: Vec<Node>,
+    },
     /// A change, an issue or a rule as one row (`.chg`): its `id` in
     /// quiet mono when given, or in its tag (`.name`) when `named`, its
     /// title (in the code face when `mono`), and `trailing` at its end.
@@ -1012,6 +1023,15 @@ impl Node {
             Self::Card { children } => Self::Card {
                 children: each(children, f),
             },
+            Self::Ask {
+                text,
+                answers,
+                children,
+            } => Self::Ask {
+                text,
+                answers: each(answers, f),
+                children: each(children, f),
+            },
             Self::List { items } => Self::List {
                 items: each(items, f),
             },
@@ -1175,6 +1195,9 @@ impl Node {
                 meta.iter().chain(actions).collect()
             }
             Self::Change { trailing, .. } => trailing.iter().collect(),
+            Self::Ask {
+                answers, children, ..
+            } => answers.iter().chain(children).collect(),
             Self::RuleRow { actions, .. } => actions.iter().collect(),
             Self::Server {
                 actions, children, ..
@@ -1452,6 +1475,7 @@ mod tests {
             json!({ "piece": "bars", "lit": 3 }),
             json!({ "piece": "step", "tool": "read" }),
             json!({ "piece": "figure", "text": "0.95" }),
+            json!({ "piece": "ask", "text": "Which?" }),
         ];
         for piece in &pieces {
             let node = Node::read(piece);
@@ -1565,6 +1589,12 @@ mod tests {
             ] },
             { "piece": "say", "text": "Make the HTTP client honor `retry-after` on 429s" },
             { "piece": "figure", "text": "0.95" },
+            { "piece": "ask", "text": "Which should the reference follow?", "answers": [
+                { "piece": "button", "label": "hooks.rs", "action": "pick", "args": { "row": 0 },
+                  "kind": "primary", "icon": null, "size": "large" },
+            ], "children": [
+                { "piece": "toned", "text": "What the code does.", "tone": "neutral", "mono": false },
+            ] },
         ]});
         let node = Node::read(&wire);
         let Node::Stack { children } = &node else {
@@ -2082,6 +2112,14 @@ mod tests {
                 ],
             ),
             ("figure", &[("text", Text)]),
+            (
+                "ask",
+                &[
+                    ("text", Text),
+                    ("answers", Children),
+                    ("children", Children),
+                ],
+            ),
             ("invalid", &[("why", Text)]),
         ]
     };

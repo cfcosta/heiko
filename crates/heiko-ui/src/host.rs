@@ -931,7 +931,7 @@ impl Host {
 
     pub fn mark_closed(&self, run: &RunId, closed: bool) -> anyhow::Result<()> {
         if closed && self.is_visible_main(run) {
-            anyhow::bail!("A repository's main chat stays open");
+            anyhow::bail!("This run stays open");
         }
         let mut list = self.list.lock().expect("not poisoned");
         list.closed.retain(|id| **id != *run.0);

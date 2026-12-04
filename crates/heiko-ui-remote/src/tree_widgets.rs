@@ -152,6 +152,9 @@ pub struct TreeWidgets {
     areas: LruMap<(gpui::FocusHandle, Option<u64>)>,
     /// The areas drawn in the frame being built.
     drawn: std::collections::HashSet<String>,
+    /// The areas the last frame drew: one drawn again after a frame
+    /// without it (its screen came back) takes the keys again.
+    last_drawn: std::collections::HashSet<String>,
     /// While the composer's place is drawn after holding the composer: an
     /// area drawn there takes the keys, whatever its focus number.
     pub(crate) composer_anew: bool,
@@ -166,6 +169,7 @@ impl Default for TreeWidgets {
             trees: LruMap::new(MAX_TREES),
             areas: LruMap::new(MAX_AREAS),
             drawn: std::collections::HashSet::new(),
+            last_drawn: std::collections::HashSet::new(),
             composer_anew: false,
         }
     }
@@ -177,8 +181,27 @@ impl TreeWidgets {
     /// them and no binding of the window reaches: the next frame begins.
     pub(crate) fn stranded(&mut self, window: &gpui::Window, cx: &App) -> bool {
         let drawn = std::mem::take(&mut self.drawn);
-        self.areas.iter().any(|(id, (focus, _))| {
+        let stranded = self.areas.iter().any(|(id, (focus, _))| {
             !drawn.contains(id) && focus.contains_focused(window, cx)
+        });
+        self.last_drawn = drawn;
+        stranded
+    }
+
+    /// Whether the keys are in one of the areas.
+    pub(crate) fn holds_keys(&self, window: &gpui::Window, cx: &App) -> bool {
+        self.areas.iter().any(|(_, (focus, _))| {
+            focus.is_focused(window) || focus.contains_focused(window, cx)
+        })
+    }
+
+    /// Whether the keys are in an area the frame just drawn left out:
+    /// its plugin drew it no more, as an ask once answered.
+    pub(crate) fn left_out(&self, window: &gpui::Window, cx: &App) -> bool {
+        // Once drawn without it, the area holds the keys yet is in no
+        // tree the window dispatches to: only its own handle says so.
+        self.areas.iter().any(|(id, (focus, _))| {
+            !self.drawn.contains(id) && focus.is_focused(window)
         })
     }
 }
@@ -322,13 +345,13 @@ fn area(
     let id = format!("{}\u{0}{}", handle.plugin(), spec.key);
     let (focus, refocus) = {
         let mut all = widgets.borrow_mut();
-        let composer_anew = all.composer_anew;
+        let anew = all.composer_anew || !all.last_drawn.contains(&id);
         all.drawn.insert(id.clone());
         let (focus, last) = all
             .areas
             .get_or_insert_with(id, || (cx.focus_handle(), None));
         let refocus =
-            spec.focus.is_some() && (spec.focus != *last || composer_anew);
+            spec.focus.is_some() && (spec.focus != *last || anew);
         *last = spec.focus;
         (focus.clone(), refocus)
     };

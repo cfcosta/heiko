@@ -74,71 +74,81 @@ The run's `model.calls`, in the order they asked: each `{ call,
 ask, draft, focus, reply?, closed? }`.
 
 - `draft`: the question in view (`tab`; one past the last is the
-  review), each question's row in focus, the rows picked, what the
-  person wrote and whether it counts, each note, and whether the note
-  in view is open. Rows and tabs count from 0.
-- `focus`: `{ panel, other, note }`, raised to give the panel, the
-  field of the person's own answer or the note's field the keys once.
+  review), each question's choice in focus, the choices picked, what
+  the person wrote as their own answer and whether it counts, each
+  note, and whether the note in view is open. Rows and tabs count
+  from 0.
+- `focus`: `{ panel, note }`, raised to give the ask or the note's
+  field the keys once.
 - `reply`: `{ answers }` or `{ declined = true }`, once answered.
 - `closed`: it stopped waiting without a reply: the run ended
   (`run_end`, a cancelled run too), or a run went on from a history
   that left it waiting (`start`).
 
-## The panel
+## The ask
 
-While a live run has a call waiting, the panel draws in the composer's
-place (the view's `composer`) and takes the keys:
+While a call waits, its ask stands in the feed under the call's `ask`
+row, which has the asks mark (the boards `inbox-ask` and `phone-ask`):
+the view's `calls[call] = { waits, subject, body }`. The composer under
+the run stays, and takes the person's own answer (`composer_answer`):
+it says "Or answer in your own words". The ask takes the keys:
 
-| Key   | On a question                                                       | On the review                         |
-| ----- | ------------------------------------------------------------------- | ------------------------------------- |
-| ↑ ↓   | move between rows                                                   |                                       |
-| 1–9   | pick that row (one answer: and go on); the last is the person's own |                                       |
-| Enter | pick the row (one answer: and go on); a checklist goes on           | send, once every question is answered |
-| Space | toggle the row                                                      |                                       |
-| ← →   | the question before or after; after the last, the review            | back                                  |
-| n     | open the question's note                                            |                                       |
+| Key   | On a question                                                | On the review                         |
+| ----- | ------------------------------------------------------------ | ------------------------------------- |
+| ↑ ↓   | move between the choices                                     |                                       |
+| 1–9   | pick that choice (one answer: and go on)                     |                                       |
+| Enter | pick the choice in focus (one answer: and go on); a checklist goes on | send, once every question is answered |
+| Space | toggle the choice in focus                                   |                                       |
+| ← →   | the question before or after; after the last, the review     | back                                  |
+| n     | open the question's note                                     |                                       |
 
 Each key and click is one of the plugin's actions on the run's state,
 so the draft is the same on every device, and a phone may answer what
 the computer started.
 
-- **The person's own answer** is the last row: picking it puts the keys
-  in its field, and Enter there takes what it holds as the answer
-  (alongside the choices, in a checklist); Esc goes back to the rows.
-- **The panel's parts:** "heiko asks" with which question is in view;
-  a tab per question (✓ once answered) and `submit` for the review;
-  the question, large, over its choices as ruled rows; then add a note,
-  decline and cancel run as words, and Next as the primary action. The
-  choice picked is drawn as the primary one.
+- **The ask's parts:** the question in the body face; its choices as
+  buttons, the one picked primary, or, while none is, the one the
+  question recommends (its "(Recommended)" left off the button), else
+  the first; a quiet line saying what the choice in focus means, and
+  its preview when the choices have previews; the person's own answer
+  and the note, once written; and a foot: which question of how many
+  ("1 of 3") when there are several, Add a note, Decline and Cancel the
+  run as quiet small buttons, and Back and Next at its end. On a phone
+  the choices stand one under the other, each the whole width and a
+  finger tall.
+- **A lone question** has no review: its answer, a click, a digit,
+  Enter or the composer's words, answers the call. A lone checklist
+  has Send at the foot's end, which answers once something is picked.
+- **The person's own answer** is what they send from the composer
+  while a question is in view: it answers that question (alongside the
+  choices, in a checklist, where Remove drops it again) and goes on.
+  On the review the composer steers the run again.
 - **Notes** belong to a question's answer. Enter in the note keeps it,
-  and Esc closes it. A tab with a note shows a pencil, and a kept note
-  shows under the rows.
-- **Previews:** when a one-answer question's choices have previews,
-  the rows sit beside the preview of the row in focus.
-- **Review:** each header and its answer; edit goes back to that
-  question. Send answers waits until all are answered, and says how
-  many are left; decline and cancel run are always there.
-- **A panel takes the keys** whenever it comes back to the composer's place,
-  as on returning to a chat that waits, unless a message is being written.
+  and Esc closes it. A kept note shows under the choices, and the
+  foot's button says Edit the note.
+- **Review:** "Send these answers?", Send answers primary once every
+  question has an answer, and each header with its answer; Edit goes
+  back to that question. Decline and Cancel the run are always there.
+- **The ask takes the keys** as it first appears, and the note's field
+  when it opens.
 - **A key that crosses the answers** is dropped: an action counts only on the
   state it was carried out on, so a device that had not seen the answers cannot
   take them back.
 - **Sending** leaves the state as it is: the run takes the answers, and
-  the panel goes once the call has them. Answers the host refuses (the
+  the ask goes once the call has them. Answers the host refuses (the
   call stopped waiting, or another device answered first) are the
-  action's error.
+  action's error, and the question stays in view.
 - **Several runs:** each waiting call keeps its own draft, in its run.
-  A panel takes the keys once, as it first appears; once answered, the
-  composer has them again.
-- **The call** of an `ask` in the transcript shows the headers, and
-  each answer with its note; while it waits, the asks mark and "waiting
-  for you"; once declined, "declined".
+  Of one run's calls that wait, the first has the ask; the others say
+  "waiting for you".
+- **The call** of an `ask` once answered shows the headers, and each
+  answer with its note; once declined, "declined".
 - **Elsewhere:** while a call waits, the view's `asks` is its first
   question, and its status says how many questions wait. The run's row
   in the sidebar has the asks mark, on a phone it says "Asks you a
-  question", the project's inbox lists it with its answers, and a
-  desktop notification shows the question while heiko's window is not
-  focused ([attention.md](attention.md)).
+  question", the project's inbox lists it with the run's feed and the
+  ask, and a desktop notification shows the question while heiko's
+  window is not focused ([attention.md](attention.md)).
 
 ## Code
 
@@ -146,7 +156,8 @@ the computer started.
   the text the model reads, and the draft and its keys.
 - `src/escaped.luau`: the characters a quoted header writes as
   `\u{...}`.
-- `src/panel.luau`: the panel and the call's body (`panel.card`).
+- `src/panel.luau`: the ask and the call's body once answered
+  (`panel.card`).
 - `src/plugin.luau`: the tool, the actions, `start`, `run_end` and the
   view.
 - `tests/`: the cases and properties, and `fixtures.luau`, which makes

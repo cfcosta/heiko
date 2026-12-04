@@ -104,6 +104,7 @@ pub fn point(name: &str) -> Option<Luau> {
         (CARD_BODY.name, "calls"),
         (CARD_STAT.name, "calls.stat"),
         (COMPOSER.name, "composer"),
+        (COMPOSER_ANSWER.name, "composer_answer"),
         (PANE.name, "pane"),
         (COMPOSER_HINT.name, "project_data.composer"),
         (ISSUES.name, "project_data.issues"),

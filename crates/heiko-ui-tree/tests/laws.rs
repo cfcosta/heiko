@@ -722,6 +722,11 @@ fn draw_node(tc: &TestCase, depth: usize, counter: &mut usize) -> Node {
             children: draw_cells(tc, 2, counter),
         },
         17 => draw_change(tc, counter),
+        18 => Node::Ask {
+            text: draw_label(tc),
+            answers: draw_cells(tc, 3, counter),
+            children: held(2, counter),
+        },
         _ => draw_leaf(tc, counter),
     }
 }
@@ -1176,6 +1181,22 @@ fn an_endless_link_stays_inside_what_holds_it() {
                 children: vec![Node::Card {
                     children: vec![endless()],
                 }],
+            },
+        ),
+        (
+            "an ask",
+            Node::Ask {
+                text: ENDLESS.to_owned(),
+                answers: vec![Node::Button {
+                    label: "hooks.rs".to_owned(),
+                    action: "pick".to_owned(),
+                    args: serde_json::Value::Null,
+                    kind: Kind::Primary,
+                    icon: None,
+                    size: ButtonSize::Large,
+                    wide: false,
+                }],
+                children: vec![endless()],
             },
         ),
         (

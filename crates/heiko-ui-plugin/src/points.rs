@@ -349,6 +349,21 @@ pub struct ComposerHint {
     pub prompt: String,
 }
 
+/// What a run's composer answers ([`COMPOSER_ANSWER`]): while a
+/// plugin waits on the person's own words, the composer says
+/// `placeholder`, and what they send goes to the plugin's `action`,
+/// with `args` and the words as `text`, in place of a message to the
+/// run.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ComposerAnswer {
+    /// What the empty composer says: `Or answer in your own words`.
+    pub placeholder: String,
+    /// The plugin's action the words go to.
+    pub action: String,
+    #[serde(default)]
+    pub args: serde_json::Value,
+}
+
 /// What a plugin puts in a project's inbox ([`INBOX`], ADR 0075): a
 /// thing that waits on the person, answered where it is listed. The
 /// plugin lists it while it waits, and stops once it is answered.
@@ -753,6 +768,12 @@ pub const COMPOSER: Point<AtRun> = Point::new("heiko.run.composer");
 /// note the person may act on while it is new (heiko-watcher's). Every
 /// contribution is drawn, in order.
 pub const COMPOSER_BAND: Point<AtRun> = Point::new("heiko.run.composer.band");
+/// What the composer under a live run answers, while a plugin waits on
+/// the person's own words more than a message: a question the run
+/// asks, which the composer answers in place of steering the run. The
+/// first contribution takes what is sent; the composer stays.
+pub const COMPOSER_ANSWER: Point<AtRun, ComposerAnswer> =
+    Point::new("heiko.run.composer.answer");
 /// What the composer of a new run in a repository says while it is
 /// empty, and the prompt Tab puts in it: a suggestion of the next run
 /// (ADR 0063). The first contribution is shown; with none, the composer
@@ -791,7 +812,7 @@ pub const SETUP: Point<AtSetup, SetupView> = Point::new("heiko.setup.step");
 pub const PANE: Point<AtRun, PaneView> = Point::new("heiko.run.pane");
 
 /// Every point `heiko-ui` declares.
-pub const ALL: [&str; 38] = [
+pub const ALL: [&str; 39] = [
     CARD.name,
     CARD_STAT.name,
     CHANGES.name,
@@ -823,6 +844,7 @@ pub const ALL: [&str; 38] = [
     PICKER_AUTO.name,
     COMPOSER.name,
     COMPOSER_BAND.name,
+    COMPOSER_ANSWER.name,
     COMPOSER_HINT.name,
     ISSUES.name,
     PROJECT_MENU.name,

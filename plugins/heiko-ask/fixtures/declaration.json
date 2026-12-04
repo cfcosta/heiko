@@ -18,7 +18,7 @@
   "tools": [
     {
       "name": "ask",
-      "description": "Ask the person one to four questions and wait for their answers. Use it when you need a decision only they can make: a preference, a trade-off, which of several plans to follow, or something the request leaves open that you cannot settle from the code or a sensible default. Do not use it to ask whether to go on or whether a plan is ready.\n\nEach question has a short header (at most 12 characters, shown as a tab) and two to four choices, each a short label and a description. The person can always write their own answer instead, so never offer an \"Other\". If you recommend a choice, put it first and end its label with \"(Recommended)\". Set multi_select when several choices can hold at once. A choice may carry a preview (Markdown, shown in a monospace box) when the person should compare concrete things, such as code or layouts; previews are only for questions where one choice is picked.\n\nThe result gives each question's answer and any note the person added to it, or says they declined.",
+      "description": "Ask the person one to four questions and wait for their answers. Use it when you need a decision only they can make: a preference, a trade-off, which of several plans to follow, or something the request leaves open that you cannot settle from the code or a sensible default. Do not use it to ask whether to go on or whether a plan is ready.\n\nEach question has a short header (at most 12 characters, shown beside its answer) and two to four choices, each a short label and a description. The person can always write their own answer instead, so never offer an \"Other\". If you recommend a choice, put it first and end its label with \"(Recommended)\". Set multi_select when several choices can hold at once. A choice may carry a preview (Markdown, shown in a monospace box) when the person should compare concrete things, such as code or layouts; previews are only for questions where one choice is picked.\n\nThe result gives each question's answer and any note the person added to it, or says they declined.",
       "parameters": {
         "description": "What the agent asks.",
         "properties": {
@@ -28,7 +28,7 @@
               "description": "One question.",
               "properties": {
                 "header": {
-                  "description": "A word or two for its tab, at most 12 characters: \"Auth method\".",
+                  "description": "A word or two that names it beside its answer, at most 12 characters: \"Auth method\".",
                   "maxLength": 12,
                   "minLength": 1,
                   "type": "string"
@@ -56,7 +56,10 @@
                         "type": "string"
                       }
                     },
-                    "required": ["label", "description"],
+                    "required": [
+                      "label",
+                      "description"
+                    ],
                     "type": "object"
                   },
                   "maxItems": 4,
@@ -68,7 +71,11 @@
                   "type": "string"
                 }
               },
-              "required": ["question", "header", "options"],
+              "required": [
+                "question",
+                "header",
+                "options"
+              ],
               "type": "object"
             },
             "maxItems": 4,
@@ -76,7 +83,9 @@
             "type": "array"
           }
         },
-        "required": ["questions"],
+        "required": [
+          "questions"
+        ],
         "type": "object"
       },
       "step": true,
@@ -114,7 +123,7 @@
     "next",
     "note-done",
     "note-open",
-    "other-done",
+    "own",
     "send"
   ],
   "events": [],

@@ -1370,13 +1370,13 @@ when the update came after the caller read trunk.
 
 ## Sub-agents: spawn
 
-Only the main chat starts sub-agents (ADR 0016). Chats and sub-agents
-declare `spawn` all the same, as `RefusingSpawn` with the same
-description and arguments, so their tools match main's and their first
-request reads main's prompt cache
-(ADR 0022). A call fails with `ONLY_MAIN_SPAWNS`: "Only the main chat
-starts sub-agents; do this work here or ask the person to start a
-chat."
+Any run but a sub-agent starts sub-agents (ADR 0016, ADR 0076).
+Sub-agents declare `spawn` all the same, as `RefusingSpawn` with the
+same description and arguments, so their tools match their caller's
+and their first request reads its prompt cache
+(ADR 0022). A call fails with `ONLY_MAIN_SPAWNS`: "A sub-agent starts
+no sub-agents of its own; do this work here, and say in your answer
+what is left for the run that started you."
 
 A sub-agent is a child run in a chat of its own that forks the
 caller's conversation, unless it is `fresh`, and runs beside it

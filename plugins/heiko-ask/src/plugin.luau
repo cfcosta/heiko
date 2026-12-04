@@ -7,10 +7,12 @@
 -- or the run is cancelled; the answers are the call's result, so the
 -- turn goes on without a new message.
 --
--- While a call waits, its panel takes the composer's place, on the
--- computer and on phones: what the person picks, writes and notes is
--- the run's state, each key and click one of the actions below, and
--- Send gives the call its answers (`heiko.cmd.answer`).
+-- While a call waits, its ask stands in the feed under the call's row,
+-- on the computer and on phones, and the composer under the run takes
+-- the person's own answer (`composer_answer`): what the person picks,
+-- writes and notes is the run's state, each key and click one of the
+-- actions below, and the last answer, or Send, gives the call its
+-- answers (`heiko.cmd.answer`).
 local heiko = require("heiko")
 local ui = heiko.ui
 local ask = require("ask")
@@ -19,7 +21,7 @@ local panel = require("panel")
 -- What the tool tells the model about itself.
 local DESCRIPTION = [[Ask the person one to four questions and wait for their answers. Use it when you need a decision only they can make: a preference, a trade-off, which of several plans to follow, or something the request leaves open that you cannot settle from the code or a sensible default. Do not use it to ask whether to go on or whether a plan is ready.
 
-Each question has a short header (at most 12 characters, shown as a tab) and two to four choices, each a short label and a description. The person can always write their own answer instead, so never offer an "Other". If you recommend a choice, put it first and end its label with "(Recommended)". Set multi_select when several choices can hold at once. A choice may carry a preview (Markdown, shown in a monospace box) when the person should compare concrete things, such as code or layouts; previews are only for questions where one choice is picked.
+Each question has a short header (at most 12 characters, shown beside its answer) and two to four choices, each a short label and a description. The person can always write their own answer instead, so never offer an "Other". If you recommend a choice, put it first and end its label with "(Recommended)". Set multi_select when several choices can hold at once. A choice may carry a preview (Markdown, shown in a monospace box) when the person should compare concrete things, such as code or layouts; previews are only for questions where one choice is picked.
 
 The result gives each question's answer and any note the person added to it, or says they declined.]]
 
@@ -44,7 +46,7 @@ local PARAMETERS = {
 						type = "string",
 					},
 					header = {
-						description = 'A word or two for its tab, at most 12 characters: "Auth method".',
+						description = 'A word or two that names it beside its answer, at most 12 characters: "Auth method".',
 						type = "string",
 						minLength = 1,
 						maxLength = ask.MAX_HEADER,
@@ -82,10 +84,10 @@ local PARAMETERS = {
 	},
 }
 
--- Before anything moved the keys: the panel takes them as it first
+-- Before anything moved the keys: the ask takes them as it first
 -- appears.
 local function focus_start()
-	return { panel = 1, other = 0, note = 0 }
+	return { panel = 1, note = 0 }
 end
 
 local function calls_of(state)
@@ -143,10 +145,11 @@ local function form(questions)
 	return asked
 end
 
--- What a key or click of the panel does, on the waiting call's draft:
+-- What a key or click of the ask does, on the waiting call's draft:
 -- `step(questions, draft, focus, args)` changes them and says what
 -- follows, "stay", "write_other", "write_note" or "send"; nil does
--- nothing at all. What changed is kept; Send answers the call.
+-- nothing at all. What changed is kept; Send answers the call, and so
+-- does the answer to a lone question, which has no review.
 local function acting(step)
 	return function(args, model, env)
 		local call = waiting(model)
@@ -154,11 +157,20 @@ local function acting(step)
 			return nil
 		end
 		local questions = call.ask
-		local draft = call.draft or ask.draft(questions)
-		local focus = call.focus or focus_start()
+		-- Worked on a copy: what sends leaves the state as it was, so an
+		-- answer the host refuses leaves the question in view.
+		local draft = heiko.values.copy(call.draft or ask.draft(questions))
+		local focus = heiko.values.copy(call.focus or focus_start())
 		local follows = step(questions, draft, focus, args or {})
 		if follows == nil then
 			return nil
+		end
+		if #questions.questions == 1 and ask.reviewing(questions, draft) then
+			if ask.ready(draft) then
+				follows = "send"
+			else
+				ask.go(questions, draft, 0)
+			end
 		end
 		if follows == "send" then
 			local reply = ask.reply(questions, draft)
@@ -169,9 +181,7 @@ local function acting(step)
 			heiko.await(heiko.cmd.answer({ call = call.call, answers = reply.answers }))
 			return nil
 		end
-		if follows == "write_other" then
-			focus.other += 1
-		elseif follows == "write_note" then
+		if follows == "write_note" then
 			focus.note += 1
 		end
 		call.draft = draft
@@ -180,7 +190,7 @@ local function acting(step)
 	end
 end
 
--- A row or tab a button names, from 0: what is not a whole number at
+-- A row or question a button names, from 0: what is not a whole number at
 -- least 0 is the first.
 local function index(value)
 	if type(value) == "number" and value >= 0 and value == math.floor(value) then
@@ -257,8 +267,8 @@ return heiko.plugin({
 		close_waiting(model)
 	end,
 	actions = {
-		-- The keys, while the panel has them; in a field, only Esc,
-		-- which gives them back to the panel.
+		-- The keys, while the ask has them; in the note, only Esc,
+		-- which gives them back to the ask.
 		key = acting(function(questions, draft, focus, args)
 			local name = args.key
 			if args.field == true or name == "escape" then
@@ -276,13 +286,24 @@ return heiko.plugin({
 			ask.go(questions, draft, index(args.to))
 			return "stay"
 		end),
+		-- A click on a choice picks it; where one answer is picked, it
+		-- goes on.
 		choose = acting(function(questions, draft, _, args)
-			return ask.choose(questions, draft, index(args.row), false)
+			if ask.reviewing(questions, draft) then
+				return nil
+			end
+			local multi = questions.questions[draft.tab + 1].multi_select
+			return ask.choose(questions, draft, index(args.row), not multi)
 		end),
-		["other-done"] = acting(function(questions, draft, focus, args)
-			ask.write_other(questions, draft, text_of(args))
-			ask.other_done(questions, draft)
-			focus.panel += 1
+		-- What the person sent from the composer: their own answer to
+		-- the question in view, which goes on.
+		own = acting(function(questions, draft, _, args)
+			local text = text_of(args)
+			if ask.reviewing(questions, draft) or heiko.text.trim(text) == "" then
+				return nil
+			end
+			ask.write_other(questions, draft, text)
+			ask.go(questions, draft, draft.tab + 1)
 			return "stay"
 		end),
 		["note-done"] = acting(function(questions, draft, focus, args)
@@ -314,13 +335,27 @@ return heiko.plugin({
 	view = function(state, env)
 		local view = {}
 		local calls = {}
-		for _, call in ipairs(state.calls or {}) do
-			calls[call.call] = { body = panel.card(call.ask, call.reply, waits(call)) }
+		local call = waiting(state)
+		for _, each in ipairs(state.calls or {}) do
+			if each == call then
+				-- The ask stands under the call's row, which waits.
+				calls[each.call] = {
+					waits = true,
+					subject = "",
+					body = panel.tree(
+						{ run = tostring(env.run.id), call = each.call },
+						each.ask,
+						each.draft or ask.draft(each.ask),
+						each.focus or focus_start()
+					),
+				}
+			else
+				calls[each.call] = { body = panel.card(each.ask, each.reply, waits(each)) }
+			end
 		end
 		if next(calls) ~= nil then
 			view.calls = calls
 		end
-		local call = waiting(state)
 		if call == nil then
 			return view
 		end
@@ -328,12 +363,11 @@ return heiko.plugin({
 		view.status = ui.status_line(heiko.count.plural(n, "question waiting", "questions waiting"))
 		-- The run asks the person: its first question says what.
 		view.asks = call.ask.questions[1].question
-		view.composer = panel.tree(
-			{ run = tostring(env.run.id), call = call.call },
-			call.ask,
-			call.draft or ask.draft(call.ask),
-			call.focus or focus_start()
-		)
+		-- The composer takes the person's own answer to the question in
+		-- view.
+		if not ask.reviewing(call.ask, call.draft or ask.draft(call.ask)) then
+			view.composer_answer = { placeholder = panel.OWN, action = "own" }
+		end
 		return view
 	end,
 })

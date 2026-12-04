@@ -1,12 +1,12 @@
 local heiko = require("heiko")
 local t = heiko.test
 
-t.case("only main chats receive orchestration context", function()
+t.case("only a run that leads its work receives orchestration context", function()
 	local main = t.run({ kind = "main" })
 	local out = main:start({ input = "build the feature" })
 	t.equal(type(out), "table")
 	t.equal(#out.context, 1)
-	t.equal(string.find(out.context[1], "lead the work as an orchestrator", 1, true) ~= nil, true)
+	t.equal(string.find(out.context[1], "work as an orchestrator", 1, true) ~= nil, true)
 	t.equal(string.find(out.context[1], "Handle simple requests directly", 1, true) ~= nil, true)
 	t.equal(heiko.values.opt(out.instructions), nil, "must stay out of instructions to preserve shared prompt cache")
 	-- Resuming main does not re-inject the orchestration prompt until a
@@ -30,7 +30,7 @@ t.case("only main chats receive orchestration context", function()
 	local note = forked:start({ input = "work on this issue" })
 	t.equal(type(note), "table")
 	t.equal(#note.context, 1)
-	t.equal(string.find(note.context[1], "no longer the main chat", 1, true) ~= nil, true)
+	t.equal(string.find(note.context[1], "no longer leads it", 1, true) ~= nil, true)
 	t.equal(string.find(note.context[1], "do not call `spawn`", 1, true) ~= nil, true)
 	t.equal(forked:start({ input = "next turn" }), nil, "reminder is sent once")
 end)

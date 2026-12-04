@@ -224,7 +224,7 @@ impl Host {
         incoming: Option<(Hlc, Option<ClassAState>)>,
     ) -> anyhow::Result<(bool, ClassAState)> {
         if closed && self.is_visible_main(run) {
-            anyhow::bail!("A repository's main chat stays open");
+            anyhow::bail!("This run stays open");
         }
         let key = run.0.to_string();
         let (winning_closed, broadcast) = {

@@ -739,6 +739,9 @@ impl Workspace {
             p if p == points::COMPOSER_BAND.name => {
                 at!(points::COMPOSER_BAND, at_run())
             }
+            p if p == points::COMPOSER_ANSWER.name => {
+                at!(points::COMPOSER_ANSWER, at_run())
+            }
             p if p == points::PANE.name => at!(points::PANE, at_run()),
             p if p == points::SIDEBAR.name => at!(points::SIDEBAR, at_app()),
             p if p == points::EVERYWHERE.name => {

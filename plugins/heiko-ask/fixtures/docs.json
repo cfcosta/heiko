@@ -43,7 +43,6 @@
         },
         "focus": {
           "note": 0,
-          "other": 0,
           "panel": 1
         }
       }
@@ -54,248 +53,105 @@
     "calls": {
       "call_docs": {
         "body": {
+          "action": "key",
           "children": [
             {
-              "head": [],
-              "piece": "table",
-              "rows": [
-                [
-                  {
-                    "mono": false,
-                    "piece": "toned",
-                    "text": "Hooks",
-                    "tone": "neutral"
+              "answers": [
+                {
+                  "action": "choose",
+                  "args": {
+                    "row": 0
                   },
-                  {
-                    "children": [
-                      {
-                        "mono": false,
-                        "piece": "toned",
-                        "text": "hooks.rs and plugins.md disagree on two hooks. Which should the reference follow?",
-                        "tone": "neutral"
-                      }
-                    ],
-                    "piece": "stack"
-                  }
-                ]
-              ],
-              "widths": [
-                1,
-                4
-              ]
-            },
-            {
-              "count": null,
-              "label": "waiting for you",
-              "piece": "status",
-              "state": "ask"
-            }
-          ],
-          "piece": "stack"
-        }
-      }
-    },
-    "composer": {
-      "action": "key",
-      "children": [
-        {
-          "children": [
-            {
-              "actions": [
-                {
-                  "mono": true,
-                  "piece": "toned",
-                  "text": "↑↓ move · n note",
-                  "tone": "neutral"
-                }
-              ],
-              "meta": [
-                {
-                  "piece": "num",
-                  "text": "1 of 1"
-                }
-              ],
-              "piece": "header",
-              "title": "heiko asks"
-            },
-            {
-              "children": [
-                {
-                  "piece": "rich",
-                  "text": "**Hooks**"
+                  "kind": "primary",
+                  "label": "hooks.rs",
+                  "piece": "button",
+                  "size": "large"
                 },
+                {
+                  "action": "choose",
+                  "args": {
+                    "row": 1
+                  },
+                  "kind": "plain",
+                  "label": "plugins.md",
+                  "piece": "button",
+                  "size": "large"
+                }
+              ],
+              "children": [
                 {
                   "mono": false,
                   "piece": "toned",
-                  "text": "  ›  ",
+                  "text": "hooks.rs: What the code does.",
                   "tone": "neutral"
-                },
-                {
-                  "action": "go",
-                  "args": {
-                    "to": 1
-                  },
-                  "kind": "ghost",
-                  "label": "submit",
-                  "piece": "button",
-                  "size": "small"
-                }
-              ],
-              "piece": "row"
-            },
-            {
-              "children": [
-                {
-                  "piece": "title",
-                  "subtitle": null,
-                  "text": "hooks.rs and plugins.md disagree on two hooks. Which should the reference follow?"
                 },
                 {
                   "children": [
                     {
-                      "action": "choose",
-                      "args": {
-                        "row": 0
-                      },
-                      "kind": "primary",
-                      "label": "› 1  hooks.rs",
+                      "action": "note-open",
+                      "args": {},
+                      "kind": "ghost",
+                      "label": "Add a note",
                       "piece": "button",
-                      "size": "large",
-                      "wide": true
+                      "size": "small"
                     },
                     {
-                      "mono": false,
-                      "piece": "toned",
-                      "text": "What the code does.",
-                      "tone": "neutral"
+                      "action": "decline",
+                      "args": {},
+                      "kind": "ghost",
+                      "label": "Decline",
+                      "piece": "button",
+                      "size": "small"
+                    },
+                    {
+                      "action": "heiko.cancel",
+                      "args": {},
+                      "kind": "ghost",
+                      "label": "Cancel the run",
+                      "piece": "button",
+                      "size": "small"
                     }
                   ],
-                  "piece": "stack"
-                },
-                {
-                  "head": [],
-                  "piece": "table",
-                  "rows": [
-                    [
-                      {
-                        "action": "choose",
-                        "args": {
-                          "row": 1
-                        },
-                        "kind": "ghost",
-                        "label": "2",
-                        "piece": "button",
-                        "size": "small"
-                      },
-                      {
-                        "piece": "text",
-                        "text": "plugins.md"
-                      }
-                    ]
-                  ],
-                  "widths": [
-                    1,
-                    22
-                  ]
-                },
-                {
-                  "head": [],
-                  "piece": "table",
-                  "rows": [
-                    [
-                      {
-                        "mono": true,
-                        "piece": "pill",
-                        "text": "3"
-                      },
-                      {
-                        "children": [
-                          {
-                            "id": "ask-other-plugin-docs-call_docs-0",
-                            "keep": true,
-                            "multiline": false,
-                            "piece": "input",
-                            "placeholder": "Your own answer…",
-                            "submit": "other-done"
-                          }
-                        ],
-                        "piece": "row"
-                      }
-                    ]
-                  ],
-                  "widths": [
-                    1,
-                    22
-                  ]
+                  "piece": "row"
                 }
               ],
-              "piece": "stack"
-            },
-            {
-              "children": [
-                {
-                  "action": "note-open",
-                  "args": {},
-                  "kind": "plain",
-                  "label": "add a note",
-                  "piece": "button"
-                },
-                {
-                  "action": "decline",
-                  "args": {},
-                  "kind": "plain",
-                  "label": "decline",
-                  "piece": "button"
-                },
-                {
-                  "action": "heiko.cancel",
-                  "args": {},
-                  "kind": "plain",
-                  "label": "cancel run",
-                  "piece": "button"
-                },
-                {
-                  "piece": "spacer"
-                },
-                {
-                  "action": "next",
-                  "args": {},
-                  "kind": "primary",
-                  "label": "Next",
-                  "piece": "button"
-                }
-              ],
-              "piece": "row"
+              "piece": "ask",
+              "text": "hooks.rs and plugins.md disagree on two hooks. Which should the reference follow?"
             }
           ],
-          "piece": "stack"
-        }
-      ],
-      "focus": 1,
-      "id": "ask-panel",
-      "keys": [
-        "up",
-        "down",
-        "left",
-        "right",
-        "enter",
-        "space",
-        "n",
-        "1",
-        "2",
-        "3",
-        "4",
-        "5",
-        "6",
-        "7",
-        "8",
-        "9",
-        "escape"
-      ],
-      "piece": "keys",
-      "through": [
-        "escape"
-      ]
+          "focus": 1,
+          "id": "ask-panel",
+          "keys": [
+            "up",
+            "down",
+            "left",
+            "right",
+            "enter",
+            "space",
+            "n",
+            "1",
+            "2",
+            "3",
+            "4",
+            "5",
+            "6",
+            "7",
+            "8",
+            "9",
+            "escape"
+          ],
+          "piece": "keys",
+          "through": [
+            "escape"
+          ]
+        },
+        "subject": "",
+        "waits": true
+      }
+    },
+    "composer_answer": {
+      "action": "own",
+      "placeholder": "Or answer in your own words"
     },
     "status": {
       "detail": null,

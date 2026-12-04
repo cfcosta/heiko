@@ -1,4 +1,4 @@
 name = "heiko-orchestrate"
 version = "0.1.0"
-description = "Tells a repository's main chat how to orchestrate work through sub-agents"
+description = "Tells a run how to orchestrate its work through sub-agents"
 entry = "src/plugin.luau"

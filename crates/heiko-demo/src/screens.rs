@@ -2215,9 +2215,10 @@ fn uploads(workspace: &mut Workspace, cx: &mut Context<Workspace>) {
     );
 }
 
-/// The live demo run waiting on heiko-ask's questions, its panel in the
-/// state `open` names. heiko-ask is Luau (ADR 0050): its state and view
-/// come from its fixtures, which its tests check against the plugin.
+/// The live demo run waiting on heiko-ask's questions, its ask under
+/// the call's row in the state `open` names. heiko-ask is Luau (ADR
+/// 0050): its state and view come from its fixtures, which its tests
+/// check against the plugin.
 fn ask(workspace: &mut Workspace, open: &str, cx: &mut Context<Workspace>) {
     let run = run_id();
     workspace.navigate(Route::Run(run.clone()), cx);
@@ -2226,15 +2227,50 @@ fn ask(workspace: &mut Workspace, open: &str, cx: &mut Context<Workspace>) {
         "ask-review" => "review",
         _ => "ask",
     };
-    for body in crate::luau(heiko_luau_plugins::names::ASK, fixture) {
-        workspace.apply(
-            HostUpdate::PluginFold {
+    // The call that asks, still waiting: what the fixture's call asked.
+    let state = crate::luau_fixture(heiko_luau_plugins::names::ASK, fixture);
+    let call = &state["state"]["calls"][0];
+    let mut updates = vec![HostUpdate::Event(RunEvent::ToolStart {
+        run: run.clone(),
+        call_id: call["call"].as_str().unwrap_or_default().into(),
+        tool: "ask".into(),
+        args: call["ask"].clone(),
+        parent: None,
+    })];
+    updates.extend(
+        crate::luau(heiko_luau_plugins::names::ASK, fixture)
+            .into_iter()
+            .map(|body| HostUpdate::PluginFold {
                 run: run.clone(),
                 plugin: heiko_luau_plugins::NAME.into(),
                 body,
-            },
-            cx,
-        );
+            }),
+    );
+    // The call comes where the script's run would ask: after its edit
+    // was refused. The script plays at once up to there, and the call
+    // after it. Opened again, it shows what it showed.
+    let id = call["call"].as_str().unwrap_or_default().to_owned();
+    let shown = workspace.run(&run).is_some_and(|view| {
+        view.items.iter().any(|item| {
+            matches!(item, heiko_ui_remote::view::Item::Tool(card)
+                if card.call_id == id)
+        })
+    });
+    workspace.stop_replays();
+    if !shown {
+        for (_, update) in crate::script() {
+            let refused = matches!(&update,
+                heiko_ui_remote::view::RunUpdate::Event(RunEvent::ToolEnd {
+                    call_id, ..
+                }) if call_id == "c4");
+            workspace.update_run(&run, update, cx);
+            if refused {
+                break;
+            }
+        }
+    }
+    for update in updates {
+        workspace.apply(update, cx);
     }
 }
 

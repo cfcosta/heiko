@@ -1,4 +1,4 @@
--- heiko-orchestrate: tells a repository's main chat to lead work through
+-- heiko-orchestrate: tells a run to lead its work through
 -- sub-agents (ADR 0031) and fills `heiko.sub-agent-policy` with concurrency
 -- limits, `spawn` wording, and main-chat drain report templates.
 --
@@ -7,9 +7,8 @@
 -- instructions and read each other's prompt cache (ADR 0022).
 local heiko = require("heiko")
 
-local ORCHESTRATE = "You are this repository's main chat, and you "
-	.. "lead the work as an orchestrator. Handle simple requests directly "
-	.. "yourself — quick questions, reading a few files, status checks, "
+local ORCHESTRATE = "You lead this run's work as an orchestrator. "
+	.. "Handle simple requests directly yourself — quick questions, reading a few files, status checks, "
 	.. "small targeted edits, and coordination. Do not spawn sub-agents for "
 	.. "trivial lookups or one-off checks. Delegate substantial work with "
 	.. "`spawn`: multi-file implementation or refactoring, deep research, "
@@ -21,13 +20,13 @@ local ORCHESTRATE = "You are this repository's main chat, and you "
 	.. "did so you can check it against what was asked, resolve any "
 	.. "conflicts, commit, and decide what comes next."
 
-local FORKED = "Note: this chat was forked from main — you are no longer "
-	.. "the main chat. Do the work directly here; do not call `spawn` "
-	.. "(only the main chat can spawn sub-agents)."
+local FORKED = "Note: this run was forked from the one that leads the "
+	.. "work, and no longer leads it. Do the work directly here; do not call "
+	.. "`spawn`."
 
 local POLICY = {
 	max_running = 8,
-	only_main_spawns = "Only the main chat starts sub-agents; do this work here or ask the person to start a chat.",
+	only_main_spawns = "A sub-agent starts no sub-agents of its own; do this work here, and say in your answer what is left for the run that started you.",
 	report_end = "This message is from heiko, not the person: "
 		.. "your sub-agents came back. Check what landed against what the person "
 		.. "asked, resolve any conflicts and commit, then handle any small "

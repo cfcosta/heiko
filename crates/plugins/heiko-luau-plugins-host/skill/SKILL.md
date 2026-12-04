@@ -793,6 +793,11 @@ await. What it returns goes in these places:
 - `composer`: pieces in the composer's place, while the run goes on: a
   form the run waits on. Only one plugin's draws, the first by name;
   the composer comes back once none does.
+- `composer_answer`: `{ placeholder, action, args? }`, while the run
+  goes on and waits on the person's own words: the composer stays, says
+  `placeholder`, and what the person sends from it goes to the plugin's
+  `action` with `args` and `text`, not to the run (heiko-ask's own
+  answer). Only one plugin's counts, the first by name.
 - `row`: `{ line, count?, tone?, icon?, phone_line?, waits? }`, the
   run's line under its title in the sidebar; `tone` is `"good"`,
   `"warn"` or `"bad"`, `icon` one of the interface's icons, and
@@ -1018,7 +1023,8 @@ card (on phones too), and the first answer resolves the await with
 and withdraws the card.
 
 A tool asks the person a form by mutating `model` (with `env.run.call`) so
-`view` draws the form in `composer`, then awaiting `local reply =
+`view` draws the form, under the call's row in `calls[call].body` (with
+`waits = true`) or in `composer`, then awaiting `local reply =
 heiko.await(heiko.cmd.ask{ questions })` (one to four questions, each
 `{ question, header, options = { { label, description, preview } },
 multi_select, other }`). A UI action delivers the person's response with

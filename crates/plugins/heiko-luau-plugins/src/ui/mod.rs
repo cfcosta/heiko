@@ -450,6 +450,14 @@ impl UiPlugin for LuauPluginsUi {
                 }
                 first_drawn(view.state?, "composer")
             })
+            // What the composer answers while the run waits on the
+            // person's own words: the first plugin's, by name, that says.
+            .contribute(points::COMPOSER_ANSWER, |at: &AtRun, view| {
+                if !at.run.live {
+                    return None;
+                }
+                run::composer_answer(view.state?)
+            })
             .contribute(points::PLAN_STEPS, |_: &AtRun, view| {
                 drawn(view.state?, "plan_steps")
             })

@@ -14,8 +14,9 @@ pub const SUB_AGENT_POLICY: Slot<dyn SubAgentPolicy> =
 pub const DEFAULT_MAX_RUNNING: usize = 8;
 
 /// Default refusal message when a non-main run calls `spawn`.
-pub const DEFAULT_ONLY_MAIN_SPAWNS: &str = "Only the main chat starts \
-    sub-agents; do this work here or ask the person to start a chat.";
+pub const DEFAULT_ONLY_MAIN_SPAWNS: &str = "A sub-agent starts no \
+    sub-agents of its own; do this work here, and say in your answer what is \
+    left for the run that started you.";
 
 /// Default closing paragraph appended to main-chat sub-agent drain reports.
 pub const DEFAULT_REPORT_END: &str = "This message is from heiko, not the \

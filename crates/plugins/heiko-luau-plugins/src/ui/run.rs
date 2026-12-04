@@ -61,6 +61,37 @@ pub(super) fn doing(state: &State) -> Option<String> {
         })
 }
 
+/// What the composer answers, from the first plugin by name whose view
+/// gives `composer_answer = { placeholder, action, args }`, neither word
+/// empty: its action marked as the plugin's, carried out in the run.
+pub(super) fn composer_answer(
+    state: &State,
+) -> Option<heiko_ui_plugin::points::ComposerAnswer> {
+    state
+        .plugins
+        .iter()
+        .filter(|(_, plugin)| plugin.off.is_none())
+        .find_map(|(name, plugin)| {
+            let answer = plugin.view.get("composer_answer")?;
+            let word = |key: &str| {
+                answer
+                    .get(key)?
+                    .as_str()
+                    .map(str::trim)
+                    .filter(|word| !word.is_empty())
+            };
+            Some(heiko_ui_plugin::points::ComposerAnswer {
+                placeholder: word("placeholder")?.to_owned(),
+                action: format!("{LUAU}{name}/{}", word("action")?),
+                args: answer
+                    .get("args")
+                    .filter(|args| !args.is_null())
+                    .cloned()
+                    .unwrap_or(Value::Null),
+            })
+        })
+}
+
 /// What the first plugin by name whose view has `key` drew there: for a
 /// place only one plugin may fill.
 pub(super) fn first_drawn(state: &State, key: &str) -> Option<Node> {

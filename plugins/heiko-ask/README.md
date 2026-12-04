@@ -26,9 +26,9 @@ The Luau, under `src/`:
 
 | File             | What it is                                                                     |
 | ---------------- | ------------------------------------------------------------------------------ |
-| `plugin.luau`    | The plugin: the `ask` tool, the panel's actions, `start`, `run_end`, its view  |
+| `plugin.luau`    | The plugin: the `ask` tool, the ask's actions, `start`, `run_end`, its view    |
 | `lib/ask.luau`   | The limits and their check, whether answers fit, what the model reads, a draft |
-| `lib/panel.luau` | The panel in the composer's place, and the card                                |
+| `lib/panel.luau` | The ask under its call's row, and the card once answered                       |
 | `tests/*.luau`   | Its tests: cases, properties and a state machine, against fake runs            |
 
 ## How it fits
@@ -36,7 +36,8 @@ The Luau, under `src/`:
 heiko-luau-plugins-host lists it among the Luau plugins heiko comes with
 (`BUILT_IN`), always active. Its tool answers `heiko.ask`, and the host
 holds the call until one of its actions answers `heiko.answer` (ADR 0050,
-gap C); its view's `composer` is the panel. An agent's runs leave it
+gap C); its view draws the ask under the call's row, in the feed, and
+has the composer take the person's own answer (`composer_answer`). An agent's runs leave it
 out: they ask through heiko-agents' own `ask` (ADR 0037). `heiko-demo`
 draws it from the fixtures, as the demo runs no Luau; `heiko-plugin test`
 checks each fixture is what the plugin leaves and draws.
@@ -52,7 +53,7 @@ target/release/heiko-plugin test plugins/heiko-ask --bless   # writes its fixtur
 `tests/fixtures.luau` makes the demo's fixtures, which it holds to
 `fixtures/`.
 heiko-ui's `tests/ask.rs` runs it in a host, answered from two devices,
-and draws its panel in the workspace.
+and draws its ask in the workspace.
 
 ## Further reading
 

@@ -399,6 +399,7 @@ type HeikoUi = {
 	secret: (name: string, opts: { placeholder: string? }?) -> UiPiece,
 	keys: (id: string, keys: { string }, action: string, children: { UiChild }, opts: { through: { string }?, focus: number? }?) -> UiPiece,
 	card: (children: { UiChild }) -> UiPiece,
+	ask: (text: string, answers: { UiChild }?, children: { UiChild }?) -> UiPiece,
 	spacer: () -> UiPiece,
 	modal: (title: string, children: { UiChild }, opts: { dismiss: string? }?) -> UiPiece,
 	diff: (text: string, path: string?) -> UiPiece,

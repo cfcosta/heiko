@@ -196,11 +196,35 @@ impl Render for Workspace {
         if self.composer_back.take() {
             self.composer.read(cx).focus_handle(cx).focus(window, cx);
         }
+        // A plugin's area that holds the keys under a run, such as an
+        // ask, may be left out of this frame (its question answered): the
+        // composer takes the keys back. The transcript draws its rows as
+        // it is laid out, so it is looked at once the rest is painted.
+        let left_out = (self.shown_run().is_some()
+            && self.tree_widgets.borrow().holds_keys(window, cx))
+        .then(|| {
+            let widgets = self.tree_widgets.clone();
+            let composer = self.composer.read(cx).focus_handle(cx);
+            gpui::canvas(
+                |_, _, _| (),
+                move |_, _, window, cx| {
+                    if widgets.borrow().left_out(window, cx) {
+                        window.defer(cx, move |window, cx| {
+                            composer.focus(window, cx);
+                            window.refresh();
+                        });
+                    }
+                },
+            )
+            .absolute()
+            .size_0()
+        });
         // A dialog covers the app, wherever the app is drawn.
         let body = div()
             .relative()
             .size_full()
             .child(body)
+            .children(left_out)
             .when_some(self.model_overlay(phone, &t, cx), |body, overlay| {
                 body.child(overlay)
             })
@@ -462,6 +486,11 @@ impl Workspace {
         if unseen {
             self.composer_unseen = true;
         }
+        let composer_drawn = match &self.route {
+            Route::Run(_) | Route::NewRun | Route::Issue { .. } => true,
+            Route::Inbox { .. } => self.shown_run().is_some(),
+            _ => false,
+        };
         // A plugin's area that held the keys and is drawn no more keeps
         // them from every binding: Ctrl K would open nothing.
         let stranded =
@@ -471,11 +500,6 @@ impl Workspace {
         }
         // Drawn again, the composer has the keys back, unless the
         // person gave them to something else since.
-        let composer_drawn = match &self.route {
-            Route::Run(_) | Route::NewRun | Route::Issue { .. } => true,
-            Route::Inbox { .. } => self.shown_run().is_some(),
-            _ => false,
-        };
         if composer_drawn
             && std::mem::take(&mut self.composer_unseen)
             && self.focus.is_focused(window)
@@ -784,7 +808,16 @@ impl Workspace {
             (Some(instead), None) => ui::thread_row(instead, compact)
                 .py(sp(5.))
                 .into_any_element(),
-            (None, None) => self.composer(compact, t, cx).into_any_element(),
+            (None, None) => {
+                // A plugin the composer answers says what it asks for as
+                // soon as its view does, and stops once it no longer does.
+                let placeholder = self.placeholder_now();
+                if self.composer.read(cx).placeholder() != placeholder {
+                    self.composer
+                        .update(cx, |input, _| input.set_placeholder(placeholder));
+                }
+                self.composer(compact, t, cx).into_any_element()
+            }
         }
     }
 

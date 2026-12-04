@@ -351,6 +351,14 @@ pub fn history() -> Vec<RunView> {
                     json!({ "path": "crates/heiko-plugins/src/manifest.rs" }),
                     lines(88),
                 );
+                // The call that asks, as heiko-ask's fixture has it.
+                let docs = luau_fixture(heiko_luau_plugins::names::ASK, "docs");
+                let call = &docs["state"]["calls"][0];
+                s.start_tool(
+                    call["call"].as_str().unwrap_or_default(),
+                    "ask",
+                    call["ask"].clone(),
+                );
                 view = play(view, s);
                 for body in luau(heiko_luau_plugins::names::ASK, "docs") {
                     view.apply(&RunEvent::PluginReport {

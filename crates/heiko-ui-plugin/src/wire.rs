@@ -169,6 +169,7 @@ pub enum WireOut {
     Step(Box<crate::step::Step>),
     PaneView(Box<crate::points::PaneView>),
     ComposerHint(crate::points::ComposerHint),
+    ComposerAnswer(crate::points::ComposerAnswer),
     InboxItem(Box<crate::points::InboxItem>),
     IssueBook(Box<crate::points::IssueBook>),
     Weight(f32),
@@ -239,6 +240,7 @@ wired!(
     PlanField => crate::PlanField,
     RowNote => crate::RowNote,
     ComposerHint => crate::points::ComposerHint,
+    ComposerAnswer => crate::points::ComposerAnswer,
     Weight => f32,
     Text => String,
 );
@@ -506,6 +508,7 @@ mod tests {
             WaitItem,
             Waiting,
             points::{
+                ComposerAnswer,
                 ComposerHint,
                 InboxAction,
                 InboxItem,
@@ -660,6 +663,17 @@ mod tests {
             prompt: word(&tc),
         };
         wired_back(&hint);
+
+        let answer = ComposerAnswer {
+            placeholder: word(&tc),
+            action: word(&tc),
+            args: if tc.draw(gs::booleans()) {
+                serde_json::json!({ "call": word(&tc) })
+            } else {
+                serde_json::Value::Null
+            },
+        };
+        wired_back(&answer);
 
         let item = InboxItem {
             id: word(&tc),

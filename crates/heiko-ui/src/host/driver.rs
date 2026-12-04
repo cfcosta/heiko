@@ -1379,8 +1379,8 @@ fn handle_workspace_event(
                         goer.finish_starting_say(&run);
                         send_alert(
                             out,
-                            "Sent to main",
-                            "The sub-agent had finished, so its main chat got your message."
+                            "Sent to the run that started it",
+                            "The sub-agent had finished, so the run that started it got your message."
                                 .to_owned(),
                         );
                         if steered {

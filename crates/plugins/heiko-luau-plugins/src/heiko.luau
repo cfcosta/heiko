@@ -1111,6 +1111,19 @@ function ui.card(children)
 	return { piece = "card", children = pieces(children) }
 end
 
+-- A question that waits on the person (`.ask`), under the call that
+-- asks it: `text` in the body face, then its `answers` (large buttons,
+-- the one to lead with primary) side by side, one under the other and
+-- each the whole width on a phone, then the rest of its `children`.
+function ui.ask(text, answers, children)
+	return {
+		piece = "ask",
+		text = tostring(text),
+		answers = pieces(answers or {}),
+		children = pieces(children or {}),
+	}
+end
+
 -- Room that pushes what follows in a row to its end.
 function ui.spacer()
 	return { piece = "spacer" }

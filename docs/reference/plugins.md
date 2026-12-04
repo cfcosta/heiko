@@ -588,14 +588,17 @@ heiko-luau-plugins the plugins repository.
   thresholds marked and labels under them), `Num`, `Say` (what is
   said to the person, as the chat's prose), `Figure`, `Change` (a
   change, an issue or a rule as one row, its id in a tag when
-  `named`; several in a `Card` are one list), `RuleRow`, `Server` and `Tool`, `Note`, `Setting`, `Search`
+  `named`; several in a `Card` are one list), `RuleRow`, `Server` and `Tool`, `Note`, `Setting`, `Search`,
+  `Ask` (a question that waits on the person, under the call that
+  asks it: its text in the body face, its `answers` side by side, one
+  under the other and each the whole width on a phone, then the rest)
   and `Step` (a call made inside another, ADR 0060); in Luau,
   `ui.badge(text, hot)`, `ui.pill(text, mono)`, `ui.status(state,
   count, label)`, `ui.bars(lit, { total, look, marks, labels })`,
   `ui.num`, `ui.say`, `ui.figure`, `ui.change(title, opts)`,
   `ui.rule_row(rule)`, `ui.server(server)`, `ui.tool(name)`,
   `ui.note(note)`, `ui.setting(label, children)`, `ui.search(id,
-  opts)` and `ui.step`. A view's `status`, its line in the run's list
+  opts)`, `ui.ask(text, answers, children)` and `ui.step`. A view's `status`, its line in the run's list
   of plugins, is words: `ui.status_line(text, detail)`. A button's
   kind is `primary` (the one thing to do), `plain` (the default) or
   `ghost` (a word in a bar or a row); its size is `small` (24 px, in
@@ -643,7 +646,14 @@ heiko-luau-plugins the plugins repository.
   false` takes the line away: only the `body` shows, a note in the
   call's place, and with no `body` the call draws nothing at all, nor
   does reasoning without words right before it (`heiko-todo`'s calls
-  that set a run's steps). A view's `notes[key]` is what the plugin
+  that set a run's steps). The composer under a live run stays where
+  it is; a plugin that waits on the person's own words has it answer
+  instead of steering the run (`points::COMPOSER_ANSWER`, a
+  `ComposerAnswer { placeholder, action, args }`): the composer says
+  its `placeholder`, and what the person sends goes to its `action`
+  with `args` and the words as `text`. The first contribution takes
+  it. A Luau view says it with `composer_answer = { placeholder,
+  action, args }` (heiko-ask's own answer). A view's `notes[key]` is what the plugin
   says in the chat where the run was when the key first appeared:
   `{ text, tone, body, actions }` is drawn as a row under the plugin's
   name, as a call is under its tool's (ADR 0074): its words, in its
@@ -1841,11 +1851,13 @@ Built: `plugins/heiko-ask`, a Luau plugin heiko comes with (ADR
 
 - **Seams:** `tools` (`ask`, the model's alone, which answers
   `heiko.ask` and waits for the person), `start` and `run_end` (they close
-  the calls that wait), and the view's `composer` (the panel), `calls`
-  (each call's card), `asks` and `status`.
+  the calls that wait), and the view's `calls` (each call's card; the
+  ask under the row of the call that waits, which `waits`),
+  `composer_answer` (the composer takes the person's own answer),
+  `asks` and `status`.
 - **State:** the run's `model.calls`: each call's questions, the
   person's draft and focus, and the reply. Each key and click of the
-  panel is one of its actions; Send gives the call the answers with
+  ask is one of its actions; Send gives the call the answers with
   `heiko.answer`, and its `answered` action takes them in the run.
 - **Left out** of an agent's runs, whose kind names it (ADR 0037).
 

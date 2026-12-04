@@ -53,11 +53,15 @@ t.case("the call waits on its form, and the model reads the answers with their n
 	t.equal(form.questions[2].multi_select, true)
 	t.equal(form.questions[1].options[2].label, "End the turn")
 	t.equal(run.state.calls[1].call, "call_1")
-	-- While it waits, the run says so and its panel takes the composer.
+	-- While it waits, the run says so, its ask stands under the call's
+	-- row, which waits, and the composer takes the person's own answer.
 	local view = run:view()
 	t.equal(view.status.text, "2 questions waiting")
 	t.equal(view.asks, "How should the ask tool wait for your answer?")
-	t.equal(view.composer.piece, "keys")
+	t.equal(view.calls.call_1.body.piece, "keys")
+	t.equal(view.calls.call_1.waits, true)
+	t.equal(view.composer, nil, "the composer stays")
+	t.equal(view.composer_answer, { placeholder = "Or answer in your own words", action = "own" })
 	-- The answers reach the call: the model reads them.
 	local text, data = pending:answer({ answers = answered() })
 	t.equal(
@@ -72,7 +76,8 @@ t.case("the call waits on its form, and the model reads the answers with their n
 	})
 	-- Nothing waits once answered.
 	local after = run:view()
-	t.equal(after.composer, nil)
+	t.equal(after.composer_answer, nil)
+	t.equal(after.calls.call_1.waits, nil)
 	t.equal(after.status, nil)
 	t.equal(after.asks, nil)
 end)
@@ -119,7 +124,7 @@ t.case("a run that ends, cancelled or not, closes the call that waits", function
 	run:begin_tool("ask", questions())
 	run:run_end({ stop = "Cancelled", turns = 1, cost = 0, text = "" })
 	t.equal(run.state.calls[1].closed, true)
-	t.equal(run:view().composer, nil)
+	t.equal(run:view().composer_answer, nil)
 	-- Its card shows what it asked, waiting for no one.
 	local body = run:view().calls.call_1.body
 	t.equal(#body.children, 1)
@@ -153,13 +158,13 @@ local function key(run, name, field)
 	return run:action("key", { key = name, field = field == true })
 end
 
-t.case("the panel takes the keys, and Send gives the call what was picked, written and noted", function()
+t.case("the ask takes the keys, and Send gives the call what was picked, written and noted", function()
 	local asked = questions()
 	asked.questions[1].options[1].preview = "select! { a = rx => a }"
 	asked.questions[1].options[2].preview = "stop_run()"
 	local run = t.run({ id = "r1", live = true })
 	run:begin_tool("ask", asked, "call_ask")
-	t.equal(run.state.calls[1].focus.panel, 1, "the panel takes the keys as it appears")
+	t.equal(run.state.calls[1].focus.panel, 1, "the ask takes the keys as it appears")
 	-- `2` picks the second choice and goes on; on the checklist `1` and
 	-- `3` toggle, and `n` opens the note, which takes text and closes.
 	t.equal(key(run, "2"), nil)
@@ -171,7 +176,7 @@ t.case("the panel takes the keys, and Send gives the call what was picked, writt
 	t.equal(run.state.calls[1].focus.note, 1, "the note's field takes the keys")
 	run:action("note-done", { text = "only for long waits" })
 	t.equal(draft_of(run).note_open, false)
-	t.equal(run.state.calls[1].focus.panel, 2, "back on the panel")
+	t.equal(run.state.calls[1].focus.panel, 2, "back on the ask")
 	-- Right is the review, and Enter sends, leaving the state as it is.
 	key(run, "right")
 	local before = heiko.values.copy(run.state)
@@ -187,21 +192,35 @@ t.case("the panel takes the keys, and Send gives the call what was picked, writt
 	})
 end)
 
-t.case("the person's own answer goes on to the next question, and Esc gives the keys back", function()
+t.case("the composer's words answer the question in view and go on, and Esc gives the keys back", function()
 	local run = t.run({ live = true })
 	run:begin_tool("ask", questions())
-	-- The third row is the person's own: its field takes the keys.
+	-- No digit past the choices: the person's own answer is written.
 	key(run, "3")
-	t.equal(run.state.calls[1].focus.other, 1)
-	run:action("other-done", { text = "  ask me later  " })
-	t.equal(draft_of(run).tab, 1, "written, a one-answer question goes on")
-	-- Esc in a field: back to the panel.
+	t.equal(draft_of(run).tab, 0)
+	t.equal(draft_of(run).other_on[1], false)
+	-- Blank words answer nothing.
+	run:action("own", { text = "   " })
+	t.equal(draft_of(run).tab, 0)
+	run:action("own", { text = "  ask me later  " })
+	t.equal(draft_of(run).tab, 1, "written, the question goes on")
+	t.equal(run:view().calls.call_1.body.children[1].text, "Where else should a waiting question show?")
+	-- Esc in the note: back to the ask.
+	key(run, "n")
 	key(run, "escape", true)
-	t.equal(run.state.calls[1].focus.panel, 3)
+	t.equal(draft_of(run).note_open, false)
+	t.equal(run.state.calls[1].focus.panel, 2)
+	-- A checklist's own answer goes with its choices, and on to the review,
+	-- where the composer takes nothing.
 	run:action("choose", { row = 1 })
-	run:action("go", { to = 2 })
+	run:action("own", { text = "the tray icon" })
+	t.equal(draft_of(run).tab, 2)
+	t.equal(run:view().composer_answer, nil, "the review asks nothing of the composer")
 	run:action("send", {})
-	t.equal(run.answers[1].answers, { { picked = {}, other = "ask me later" }, { picked = { "Notification" } } })
+	t.equal(run.answers[1].answers, {
+		{ picked = {}, other = "ask me later" },
+		{ picked = { "Notification" }, other = "the tray icon" },
+	})
 	-- Not ready, Send sends nothing.
 	local fresh = t.run({})
 	fresh:begin_tool("ask", questions())
@@ -211,76 +230,149 @@ t.case("the person's own answer goes on to the next question, and Esc gives the 
 	t.equal(fresh.answers[1], { call = "call_1", declined = true })
 end)
 
-t.case("the panel draws the question in view, its preview, and the review", function()
+-- One question, as the board `inbox-ask` draws it.
+local function lone(multi)
+	return {
+		questions = {
+			{
+				question = "hooks.rs and plugins.md disagree on two hooks. Which should the reference follow?",
+				header = "Hooks",
+				multi_select = multi,
+				options = {
+					{ label = "hooks.rs", description = "What the code does." },
+					{ label = "plugins.md", description = "What the docs promised." },
+				},
+			},
+		},
+	}
+end
+
+t.case("a lone question is answered by its answer: a click, a digit, or the composer's words", function()
+	for _, how in ipairs({ "click", "digit", "own" }) do
+		local run = t.run({ live = true })
+		run:begin_tool("ask", lone(false), "c1")
+		if how == "click" then
+			run:action("choose", { row = 1 })
+		elseif how == "digit" then
+			key(run, "2")
+		else
+			run:action("own", { text = "Neither: ask the maintainers" })
+		end
+		local answer = how == "own" and { picked = {}, other = "Neither: ask the maintainers" }
+			or { picked = { "plugins.md" } }
+		t.equal(run.answers[1], { call = "c1", answers = { answer }, declined = false }, how)
+	end
+	-- A note written first goes with the answer.
+	local noted = t.run({ live = true })
+	noted:begin_tool("ask", lone(false), "c1")
+	noted:action("note-open", {})
+	noted:action("note-done", { text = "the code is newer" })
+	noted:action("choose", { row = 0 })
+	t.equal(noted.answers[1].answers, { { picked = { "hooks.rs" }, note = "the code is newer" } })
+	-- A lone checklist sends with Send once it holds an answer, and
+	-- never shows a review.
+	local checks = t.run({ live = true })
+	checks:begin_tool("ask", lone(true), "c1")
+	checks:action("next", {})
+	t.equal(#checks.answers, 0)
+	t.equal(draft_of(checks).tab, 0, "no review for one question")
+	checks:action("choose", { row = 0 })
+	checks:action("choose", { row = 1 })
+	checks:action("next", {})
+	t.equal(checks.answers[1].answers, { { picked = { "hooks.rs", "plugins.md" } } })
+end)
+
+-- Shrunk from "picking, going on and back, ... keep the ask whole": a
+-- lone question's answer went on to its review before it was sent, so
+-- an answer the host refused left a review no lone question has.
+t.case("sending a lone question's answer leaves the question in view", function()
+	local run = t.run({ live = true })
+	run:begin_tool("ask", lone(false), "c1")
+	local before = heiko.values.copy(run.state)
+	key(run, "1")
+	t.equal(run.answers[1].answers, { { picked = { "hooks.rs" } } })
+	t.equal(run.state, before, "sending changes nothing")
+	t.equal(draft_of(run).tab, 0)
+end)
+
+-- The pieces of an ask's foot, by label.
+local function labels(row)
+	local out = {}
+	for _, piece in ipairs(row.children) do
+		table.insert(out, piece.label or piece.text or piece.piece)
+	end
+	return out
+end
+
+t.case("the ask draws the question, its choices as buttons, its foot, and the review", function()
 	local asked = questions()
 	asked.questions[1].options[1].preview = "select! { a = rx => a }"
 	local run = t.run({ id = "r1" })
 	run:begin_tool("ask", asked, "c1")
-	local tree = run:view().composer
+	local tree = run:view().calls.c1.body
 	t.equal(tree.id, "ask-panel")
 	t.equal(tree.through, { "escape" })
-	local body = tree.children[1]
-	local head, tabs, question, foot = body.children[1], body.children[2], body.children[3], body.children[4]
-	t.equal(head.piece, "header")
-	t.equal(head.title, "heiko asks")
-	t.equal(head.meta, { heiko.ui.num("1 of 2") })
-	-- The word of the question in view is bright, the others links.
-	t.equal(tabs.children[1], { piece = "rich", text = "**Waiting**" })
-	t.equal(tabs.children[3].label, "Surfaces")
-	t.equal(tabs.children[#tabs.children].label, "submit", "the tabs' line holds the tabs alone")
-	-- The question, large; the rows, the person's own field last; and the
-	-- preview of the row in focus, its description over it.
-	t.equal(question.children[1].piece, "title")
-	t.equal(question.children[1].text, "How should the ask tool wait for your answer?")
-	local first, second = question.children[2], question.children[3]
-	local said = first.children[2]
-	first = first.children[1]
-	t.equal(first.piece, "button")
-	t.equal(first.label, "› 1  Hold the call open (Recommended)")
-	t.equal(first.kind, "primary", "the row in focus, while none is picked")
-	t.equal(first.size, "large")
-	t.equal(first.wide, true, "a row the panel's width")
-	t.equal(said, heiko.ui.toned("Block until the answer comes.", "neutral"), "what it means, under it")
-	-- A row not chosen is ruled: its key on a button that picks it, its
-	-- label in plain text.
-	t.equal(second.piece, "table")
-	local key, label = second.rows[1][1], second.rows[1][2]
-	t.equal(key.piece, "button")
-	t.equal(key.label, "2")
-	t.equal(key.kind, "ghost")
-	t.equal(key.size, "small")
-	t.equal(key.action, "choose")
-	t.equal(key.args, { row = 1 })
-	t.equal(label, { piece = "text", text = "End the turn" })
-	-- The person's own answer, after the choices; then the preview.
-	local own, side = question.children[#question.children - 1], question.children[#question.children]
-	t.equal(own.piece, "table")
-	t.equal(own.rows[1][1], heiko.ui.pill("3", true))
-	t.equal(own.rows[1][2].children[1].id, "ask-other-r1-c1-0")
-	t.equal(#side.children, 1, "its row says what it means already")
-	t.equal(side.children[1].text, "select! { a = rx => a }")
-	t.equal(foot.children[3].action, "heiko.cancel")
-	t.equal(foot.children[#foot.children].label, "Next")
-	t.equal(foot.children[#foot.children].kind, "primary")
+	local card = tree.children[1]
+	t.equal(card.piece, "ask")
+	t.equal(card.text, "How should the ask tool wait for your answer?")
+	-- The recommended choice leads, its word dropped: the primary button
+	-- says it; the rest are plain. All are large: a finger's on a phone.
+	local first, second = card.answers[1], card.answers[2]
+	t.equal({ first.label, first.kind, first.size, first.action }, { "Hold the call open", "primary", "large", "choose" })
+	t.equal(first.args, { row = 0 })
+	t.equal({ second.label, second.kind }, { "End the turn", "plain" })
+	-- What the choice in focus means, a quiet line; its preview.
+	t.equal(card.children[1], heiko.ui.toned("Hold the call open: Block until the answer comes.", "neutral"))
+	t.equal(card.children[2].text, "select! { a = rx => a }")
+	-- The foot: which question of how many, then words in sentence case,
+	-- and the way on.
+	local foot = card.children[#card.children]
+	t.equal(labels(foot), { "1 of 2", "Add a note", "Decline", "Cancel the run", "spacer", "Next" })
+	t.equal(foot.children[1], heiko.ui.num("1 of 2"))
+	t.equal(foot.children[4].action, "heiko.cancel")
+	t.equal(foot.children[6].kind, "primary")
+	-- Moving the focus moves the line; picking makes the choice primary.
+	key(run, "down")
+	card = run:view().calls.c1.body.children[1]
+	t.equal(card.children[1].text, "End the turn: Stop, and read the answer as the next message.")
+	t.equal(card.answers[1].kind, "primary", "nothing picked: the lead stays")
+	-- The second question: a checklist, Back and Next.
+	run:action("go", { to = 1 })
+	run:action("choose", { row = 2 })
+	card = run:view().calls.c1.body.children[1]
+	t.equal(card.answers[3].kind, "primary")
+	t.equal(card.answers[1].kind, "plain")
+	t.equal(labels(card.children[#card.children]), { "2 of 2", "Add a note", "Decline", "Cancel the run", "spacer", "Back", "Next" })
+	-- Own words and a note show under the choices.
+	run:action("own", { text = "the tray icon" })
+	run:action("go", { to = 1 })
+	run:action("note-done", { text = "only when away" })
+	card = run:view().calls.c1.body.children[1]
+	local own = card.children[#card.children - 2]
+	t.equal(labels(own), { "Your answer", "the tray icon", "Remove" })
+	t.equal(labels(card.children[#card.children - 1]), { "Note", "only when away" })
+	t.equal(labels(card.children[#card.children])[2], "Edit the note")
 	-- The review: each answer, or that there is none, with a way back.
-	run:action("key", { key = "1" })
-	run:action("key", { key = "right" })
-	tree = run:view().composer
-	t.equal(tree.children[1].children[1].meta, { heiko.ui.num("review · 1 of 2 answered") })
-	local review = tree.children[1].children[3]
-	t.equal(review.piece, "table")
-	t.equal(review.rows[1][2].text, "Hold the call open (Recommended)")
-	t.equal(review.rows[2][2].text, "not answered")
-	local send = tree.children[1].children[4].children[4]
-	t.equal(send.label, "Send answers · 1 left")
-	t.equal(send.kind, "plain")
+	run:action("go", { to = 2 })
+	local review = run:view().calls.c1.body.children[1]
+	t.equal(review.text, "Send these answers?")
+	t.equal({ review.answers[1].label, review.answers[1].kind }, { "Send answers", "plain" })
+	t.equal(review.children[1].rows[1][2].text, "Not answered")
+	t.equal(review.children[1].rows[2][2].text, "Parent run, the tray icon")
+	t.equal(labels(review.children[2]), { "1 of 2 answered", "Decline", "Cancel the run", "spacer", "Back" })
+	run:action("go", { to = 0 })
+	key(run, "1")
+	t.equal(draft_of(run).tab, 1, "a one-answer question goes on")
+	run:action("go", { to = 2 })
+	t.equal(run:view().calls.c1.body.children[1].answers[1].kind, "primary", "ready, Send answers leads")
 end)
 
 t.case("the card shows each answer with its note", function()
 	local run = t.run({})
 	local pending = run:begin_tool("ask", questions())
-	local waiting = run:view().calls.call_1.body
-	t.equal(waiting.children[2], heiko.ui.status("ask", nil, "waiting for you"))
+	-- A call waiting behind another says it waits.
+	run:begin_tool("ask", lone(false), "call_2")
+	t.equal(run:view().calls.call_2.body.children[2], heiko.ui.status("ask", nil, "waiting for you"))
 	pending:answer({ answers = answered() })
 	local body = run:view().calls.call_1.body
 	local rows = body.children[1].rows
@@ -289,6 +381,7 @@ t.case("the card shows each answer with its note", function()
 	t.equal(rows[1][2].children[2].children[2].text, "Cancel must drop the sender too.")
 	t.equal(rows[2][2].children[1].text, "**Run list badge, Parent run, the tray icon**")
 	t.equal(#body.children, 1)
+	t.equal(run:view().calls.call_2.body.piece, "keys", "the next call's ask stands")
 	local declined = t.run({})
 	local pending_dec = declined:begin_tool("ask", questions())
 	pending_dec:answer({ declined = true })
@@ -342,21 +435,14 @@ t.machine("the view shows the first call still waiting", {
 			end
 		end
 		local view = m.run:view()
-		t.equal(view.composer ~= nil, first ~= nil, "a panel while one waits")
+		t.equal(view.composer_answer ~= nil, first ~= nil, "the composer answers while one waits")
 		t.equal(view.asks ~= nil, first ~= nil, "asks while one waits")
-		if first ~= nil then
-			-- The row of the person's own answer: its key, then its field.
-			local id = nil
-			for _, piece in ipairs(view.composer.children[1].children[3].children) do
-				local field = piece.piece == "table" and piece.rows[1][2] or nil
-				if field and field.piece == "row" and field.children[1].piece == "input" then
-					id = field.children[1].id
-				end
-			end
-			t.equal(id, "ask-other-r1-" .. first .. "-0")
-		end
 		for _, call in ipairs(m.calls) do
-			t.equal(view.calls[call.id] ~= nil, true, "every call has its card")
+			local drawn = view.calls[call.id]
+			t.equal(drawn ~= nil, true, "every call has its card")
+			-- The ask stands under the first call waiting, alone.
+			t.equal(drawn.body.piece == "keys", call.id == first, call.id)
+			t.equal(drawn.waits == true, call.id == first, call.id)
 		end
 	end,
 })
@@ -389,7 +475,7 @@ t.hooks("interleaved panel actions and lifecycle hooks keep view consistent", {
 		other = {
 			weight = 2,
 			run = function(r, draw)
-				r:action("other-done", { text = draw(g.sampled_from({ "", "custom" })) })
+				r:action("own", { text = draw(g.sampled_from({ "", "custom" })) })
 			end,
 		},
 		note = {
@@ -430,8 +516,91 @@ t.hooks("interleaved panel actions and lifecycle hooks keep view consistent", {
 			end
 		end
 		local view = r:view()
-		t.equal(view.composer ~= nil, has_waiting, "composer iff a call waits")
+		t.equal(view.composer, nil, "the composer stays")
+		local asking = false
+		for _, call in pairs(view.calls or {}) do
+			asking = asking or call.waits == true
+		end
+		t.equal(asking, has_waiting, "an ask iff a call waits")
 		t.equal(view.asks ~= nil, has_waiting, "asks iff a call waits")
 		t.equal(view.status ~= nil, has_waiting, "status iff a call waits")
 	end,
 }, { cases = 40 })
+
+-- Each rule, then what the host does with the answers it gave: the call
+-- takes them and stops waiting.
+local function settled(rules)
+	local out = {}
+	for name, rule in pairs(rules) do
+		out[name] = function(m, draw)
+			rule(m, draw)
+			local answered = m.run.answers[1]
+			if answered ~= nil and not m.pending.done then
+				m.pending:answer(answered.declined and { declined = true } or { answers = answered.answers })
+			end
+		end
+	end
+	return out
+end
+
+-- Over picks, the composer's words, Next, Back, Send, Decline and
+-- cancelling the run, of one question or several: the question in view
+-- stays on a question or the review, a lone question never shows a
+-- review, the composer answers only while a question is in view, and
+-- the call is answered at most once, with answers that fit.
+t.machine("picking, going on and back, sending, declining and cancelling keep the ask whole", {
+	init = function(draw)
+		local asked = draw(g.booleans()) and questions() or { questions = { questions().questions[draw(g.integers({ min = 1, max = 2 }))] } }
+		local run = t.run({ id = "r1", live = true })
+		local pending = run:begin_tool("ask", asked, "c1")
+		return { run = run, asked = asked, pending = pending, ended = false }
+	end,
+	rules = settled({
+		pick = function(m, draw)
+			m.run:action("choose", { row = draw(g.integers({ min = 0, max = 3 })) })
+		end,
+		digit = function(m, draw)
+			m.run:action("key", { key = tostring(draw(g.integers({ min = 1, max = 9 }))) })
+		end,
+		own = function(m, draw)
+			m.run:action("own", { text = draw(g.sampled_from({ "", "mine", "  spaced  " })) })
+		end,
+		next = function(m)
+			m.run:action("next", {})
+		end,
+		back = function(m)
+			local draft = m.run.state.calls[1].draft
+			m.run:action("go", { to = math.max(draft.tab - 1, 0) })
+		end,
+		send = function(m)
+			m.run:action("send", {})
+		end,
+		decline = function(m)
+			m.run:action("decline", {})
+		end,
+		cancel = function(m)
+			m.run:run_end({ stop = "Cancelled", turns = 1, cost = 0, text = "" })
+			m.ended = true
+		end,
+	}),
+	invariant = function(m)
+		local n = #m.asked.questions
+		local call = m.run.state.calls[1]
+		local draft = call.draft
+		t.equal(draft.tab <= n, true, "on a question or the review")
+		if n == 1 then
+			t.equal(draft.tab, 0, "a lone question has no review")
+		end
+		t.equal(#m.run.answers <= 1, true, "answered at most once")
+		local answered = m.run.answers[1]
+		if answered ~= nil and not answered.declined then
+			t.equal(ask.check_reply(m.asked, answered), nil, "answers that fit")
+		end
+		local view = m.run:view()
+		local waiting = call.reply == nil and not call.closed
+		t.equal(waiting, answered == nil and not m.ended, "it waits until answered or the run ends")
+		local asking = waiting and draft.tab < n
+		t.equal(view.composer_answer ~= nil, asking, "the composer answers a question in view")
+		t.equal(view.calls.c1.body.piece == "keys", waiting, "the ask stands while it waits")
+	end,
+})

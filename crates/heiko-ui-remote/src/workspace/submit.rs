@@ -81,6 +81,13 @@ impl Workspace {
     }
 
     pub(crate) fn send(&mut self, text: String, cx: &mut Context<Self>) {
+        // A run that waits on the person's own words takes them as an
+        // answer; a picture goes to the run as a message.
+        if self.attachments.is_empty() && self.answer_in_composer(&text, cx) {
+            self.sync_composer_draft(cx);
+            cx.notify();
+            return;
+        }
         let (text, images) = self.take_attachments(text, cx);
         if let Some((run, turn)) = self.forking.take() {
             cx.emit(WorkspaceEvent::Fork {
@@ -401,10 +408,17 @@ impl Workspace {
     }
 
     pub(crate) fn sync_placeholder(&mut self, cx: &mut Context<Self>) {
+        let placeholder = self.placeholder_now();
+        self.composer
+            .update(cx, |input, _| input.set_placeholder(placeholder));
+    }
+
+    /// What the composer says while it is empty, as things stand: what
+    /// a message to the run on screen does, or a plugin's words when the
+    /// composer answers it.
+    pub(crate) fn placeholder_now(&self) -> String {
         let live = self.is_live();
-        let forking = self.forking.is_some();
         let continues = self.continues_chat();
-        let hint = self.composer_hint().map(|hint| hint.placeholder);
         let on_issue = matches!(self.route, Route::Issue { .. });
         // Beside an item of the inbox the composer says what a message
         // does about it.
@@ -412,29 +426,102 @@ impl Workspace {
             .inbox_item()
             .and_then(|item| item.run)
             .map(|(_, rank)| rank);
-        self.composer.update(cx, |input, _| {
-            input.set_placeholder(if forking {
-                "What should the fork try instead?"
-            } else if let Some(rank) = waits {
-                match rank {
-                    crate::inbox::Rank::Ask | crate::inbox::Rank::Held => {
-                        "Or answer in your own words"
-                    }
-                    crate::inbox::Rank::Stopped => "Tell it what to do next",
-                    crate::inbox::Rank::Land | crate::inbox::Rank::Move => {
-                        "Ask for a change before landing"
-                    }
+        if self.forking.is_some() {
+            return "What should the fork try instead?".to_owned();
+        }
+        if let Some((_, answer, _)) = self.composer_answer() {
+            return answer.placeholder;
+        }
+        if let Some(rank) = waits {
+            return match rank {
+                crate::inbox::Rank::Ask | crate::inbox::Rank::Held => {
+                    "Or answer in your own words"
                 }
-            } else if live {
-                "Steer the run"
-            } else if continues {
-                "Reply to go on with this run"
-            } else if on_issue {
-                "Add anything the run should know"
-            } else {
-                hint.as_deref().unwrap_or(NEW_RUN_PLACEHOLDER)
-            })
-        });
+                crate::inbox::Rank::Stopped => "Tell it what to do next",
+                crate::inbox::Rank::Land | crate::inbox::Rank::Move => {
+                    "Ask for a change before landing"
+                }
+            }
+            .to_owned();
+        }
+        if live {
+            "Steer the run"
+        } else if continues {
+            "Reply to go on with this run"
+        } else if on_issue {
+            "Add anything the run should know"
+        } else {
+            return self
+                .composer_hint()
+                .map(|hint| hint.placeholder)
+                .unwrap_or_else(|| NEW_RUN_PLACEHOLDER.to_owned());
+        }
+        .to_owned()
+    }
+
+    /// What the composer answers for a plugin, while the live run on
+    /// screen waits on the person's own words
+    /// ([`heiko_ui_plugin::points::COMPOSER_ANSWER`]): the plugin, what
+    /// it takes, and the run.
+    pub(crate) fn composer_answer(
+        &self,
+    ) -> Option<(&'static str, heiko_ui_plugin::points::ComposerAnswer, RunId)>
+    {
+        if self.forking.is_some() {
+            return None;
+        }
+        // A run the person closed takes a message, which opens it again.
+        let run = self
+            .shown_run()
+            .filter(|run| run.status.is_live() && !self.is_closed(&run.id))?;
+        let at = heiko_ui_plugin::points::AtRun { run: run.info() };
+        let (plugin, answer) = self
+            .contributions_by(heiko_ui_plugin::points::COMPOSER_ANSWER, &at)
+            .into_iter()
+            .next()?;
+        Some((plugin, answer, run.id.clone()))
+    }
+
+    /// Gives what the person wrote to the plugin the composer answers,
+    /// when it answers one: their own answer to what the run asks, in
+    /// place of a message to the run.
+    fn answer_in_composer(
+        &mut self,
+        text: &str,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some((plugin, answer, run)) = self.composer_answer() else {
+            return false;
+        };
+        let mut args = match answer.args {
+            serde_json::Value::Object(args) => args,
+            _ => serde_json::Map::new(),
+        };
+        args.insert("text".into(), serde_json::Value::from(text));
+        self.answering_run(
+            &run,
+            |rank| {
+                (rank == crate::inbox::Rank::Ask).then(|| {
+                    crate::inbox::Answer::Said(
+                        "You answered in your own words".into(),
+                    )
+                })
+            },
+            cx,
+        );
+        let origin = crate::plugins::Origin {
+            run: Some(run),
+            params: Default::default(),
+        };
+        self.act_as(
+            plugin,
+            &answer.action,
+            &serde_json::Value::Object(args),
+            &origin,
+            cx,
+        );
+        self.settle_inbox(cx);
+        true
     }
 
     /// A plugin's suggestion for the next run in the selected repository,

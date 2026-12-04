@@ -1,9 +1,10 @@
 //! heiko-ask, Luau now (ADR 0050). In a host: a run waits on its
 //! questions, answered from two devices, the first answers taking them
 //! and the model reading them. In the workspace: a question a live run
-//! waits on takes the composer's place and the keys, and what the person
-//! picks, writes and notes goes to the call as its answers; here the
-//! test runs the plugin's actions as the host would.
+//! waits on stands under its call and takes the keys, the composer takes
+//! the person's own answer, and what the person picks, writes and notes
+//! goes to the call as its answers; here the test runs the plugin's
+//! actions as the host would.
 
 #![allow(
     clippy::disallowed_methods,
@@ -483,6 +484,7 @@ impl Serving {
         run: &RunId,
         asked: Value,
     ) {
+        let asked_args = asked.clone();
         let actor = self.loaded.actor(&json!({})).unwrap();
         let step = actor
             .deliver(
@@ -507,6 +509,17 @@ impl Serving {
         );
         self.actors.insert(run.0.to_string(), actor);
         workspace.update(cx, |ws, cx| {
+            // The call that asks, in the run's feed: its ask stands under it.
+            ws.apply(
+                HostUpdate::Event(RunEvent::ToolStart {
+                    run: run.clone(),
+                    call_id: "call_ask".into(),
+                    tool: "ask".into(),
+                    args: asked_args.clone(),
+                    parent: None,
+                }),
+                cx,
+            );
             publish(ws, &self.loaded, run, step.model, cx)
         });
         cx.run_until_parked();
@@ -679,7 +692,7 @@ fn keys(
 }
 
 #[gpui::test]
-fn a_waiting_question_takes_the_composers_place_and_its_keys(
+fn a_waiting_question_stands_under_its_call_and_takes_the_keys(
     cx: &mut TestAppContext,
 ) {
     let (workspace, mut cx, mut serving) = open(cx, vec![demo::retry_after()]);
@@ -689,13 +702,13 @@ fn a_waiting_question_takes_the_composers_place_and_its_keys(
     });
     serving.ask(&workspace, &mut cx, &demo::run_id(), questions());
 
-    // The panel took the keys as it appeared. `2` picks the second
+    // The ask took the keys as it appeared. `2` picks the second
     // choice and goes on; on the checklist `1` and `3` toggle, and `n`
     // opens the note, which takes text and closes on Enter.
     keys(&mut serving, &workspace, &mut cx, "2 1 3 n");
     cx.simulate_input("only for long waits");
     keys(&mut serving, &workspace, &mut cx, "enter");
-    // Back on the panel: Right is the review, and Enter sends.
+    // Back on the ask: Right is the review, and Enter sends.
     keys(&mut serving, &workspace, &mut cx, "right enter");
 
     assert_eq!(serving.sent.len(), 1, "{:?}", serving.sent);
@@ -710,8 +723,8 @@ fn a_waiting_question_takes_the_composers_place_and_its_keys(
         ])
     );
 
-    // Answered, the composer is back with the keys: what the person
-    // types goes into it.
+    // Answered, the ask is gone and the composer has the keys: what the
+    // person types goes into it.
     cx.simulate_input("thanks");
     cx.run_until_parked();
     workspace.update(&mut cx, |ws, cx| {
@@ -721,9 +734,9 @@ fn a_waiting_question_takes_the_composers_place_and_its_keys(
 
 /// A question that comes while the person writes a message does not
 /// take their keys: what they type goes nowhere near an answer. Its
-/// Cancel run stops the run.
+/// Cancel the run stops the run.
 #[gpui::test]
-fn the_panel_does_not_take_the_keys_from_a_message_being_written(
+fn the_ask_does_not_take_the_keys_from_a_message_being_written(
     cx: &mut TestAppContext,
 ) {
     let (workspace, mut cx, mut serving) = open(cx, vec![demo::retry_after()]);
@@ -739,7 +752,7 @@ fn the_panel_does_not_take_the_keys_from_a_message_being_written(
     serving.ask(&workspace, &mut cx, &demo::run_id(), questions());
     keys(&mut serving, &workspace, &mut cx, "2 right enter");
     assert!(serving.sent.is_empty(), "{:?}", serving.sent);
-    // The panel's Cancel run is heiko's own action, on the run.
+    // The ask's Cancel the run is heiko's own action, on the run.
     workspace.update(&mut cx, |ws, cx| {
         let origin = heiko_ui_remote::plugins::Origin {
             run: Some(demo::run_id()),
@@ -767,19 +780,27 @@ fn the_persons_own_answer_counts(cx: &mut TestAppContext) {
         ws.navigate(Route::Run(demo::run_id()), cx)
     });
     serving.ask(&workspace, &mut cx, &demo::run_id(), questions());
-    // `3` is the person's own answer on a two-choice question: its field
-    // takes the text, and Enter goes on.
-    keys(&mut serving, &workspace, &mut cx, "3");
-    cx.simulate_input("hold, but time out");
-    keys(&mut serving, &workspace, &mut cx, "enter 2 right enter");
+    // The composer says what it takes, and what is sent from it is the
+    // person's own answer to the question in view, which goes on.
+    workspace.update(&mut cx, |ws, cx| {
+        assert_eq!(ws.composer_placeholder(cx), "Or answer in your own words");
+        ws.submit_prompt("hold, but time out".into(), cx);
+    });
+    serving.serve(&workspace, &mut cx);
+    keys(&mut serving, &workspace, &mut cx, "2 right enter");
     assert_eq!(serving.sent.len(), 1, "{:?}", serving.sent);
     let answers = &serving.sent[0].1["answers"];
     assert_eq!(answers[0]["other"], "hold, but time out");
     assert_eq!(answers[0]["picked"], json!([]));
     assert_eq!(answers[1]["picked"], json!(["Notification"]));
+    // Nothing went to the run as a message.
+    assert!(!serving.events.borrow().iter().any(|event| matches!(
+        event,
+        WorkspaceEvent::Say { .. }
+    )));
 }
 
-/// Away to a chat with no question and back: the panel has the keys again.
+/// Away to a chat with no question and back: the ask has the keys again.
 #[gpui::test]
 fn a_waiting_question_takes_the_keys_again_on_coming_back(
     cx: &mut TestAppContext,
@@ -838,12 +859,11 @@ fn two_waiting_runs_keep_their_own_answers(cx: &mut TestAppContext) {
     keys(&mut serving, &workspace, &mut cx, "2");
     go(&second, &mut cx);
     keys(&mut serving, &workspace, &mut cx, "3");
+    // The second run's lone question is answered by its answer.
     // Back to the first: it is where it was left, on its checklist.
     go(&demo::run_id(), &mut cx);
     keys(&mut serving, &workspace, &mut cx, "1 right enter");
-    // The first answered, the composer has the keys again, until the
-    // second run's panel is back in its place: it is on its review, and
-    // Enter sends.
+    // Both answered, Enter on the second sends nothing more.
     go(&second, &mut cx);
     keys(&mut serving, &workspace, &mut cx, "enter");
     let send = |cx: &mut VisualTestContext| {

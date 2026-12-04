@@ -15,7 +15,8 @@ ask.MAX_QUESTIONS = 4
 -- own answer.
 ask.MIN_CHOICES = 2
 ask.MAX_CHOICES = 4
--- The longest a question's header is, in characters: it is a tab.
+-- The longest a question's header is, in characters: it names the
+-- question beside its answer.
 ask.MAX_HEADER = 12
 -- What the person's own answer is called: no choice may take it.
 ask.OTHER = "Other"
@@ -253,9 +254,8 @@ end
 
 -- A person's answers to one call as they write them (ADR 0045: the
 -- run's state): the question in view (`tab`; one past the last is the
--- review), each question's row in focus (a choice, or one past the last
--- for the person's own answer), the rows picked, what they wrote and
--- whether it counts, each note, and whether the note in view is open.
+-- review), each question's choice in focus, the choices picked, what
+-- they wrote as their own answer and whether it counts, each note, and whether the note in view is open.
 function ask.draft(questions)
 	local draft = {
 		tab = 0,
@@ -357,15 +357,15 @@ function ask.go(questions, draft, tab)
 end
 
 -- Picks row `row` of the question in view: a choice, or the person's
--- own answer. A one-answer question goes on to the next when `advance`.
--- What the panel does next: "stay", or "write_other" to put the keys in
--- the field of the person's own answer.
+-- own answer, which a checklist drops again once it counts. A
+-- one-answer question goes on to the next when `advance`. What the
+-- panel does next: "stay", or "write_other" when the person's own
+-- answer is the one now.
 function ask.choose(questions, draft, row, advance)
 	local i = draft.tab
 	if ask.reviewing(questions, draft) or row > other_row(questions, i) then
 		return "stay"
 	end
-	draft.cursor[i + 1] = row
 	local multi = questions.questions[i + 1].multi_select
 	if row == other_row(questions, i) then
 		if multi and draft.other_on[i + 1] then
@@ -378,6 +378,7 @@ function ask.choose(questions, draft, row, advance)
 		end
 		return "write_other"
 	end
+	draft.cursor[i + 1] = row
 	if multi then
 		local picked = draft.picked[i + 1]
 		local kept = array({})
@@ -424,19 +425,6 @@ function ask.write_note(questions, draft, text)
 	end
 end
 
--- Enter in the field of the person's own answer: a one-answer question
--- goes on to the next.
-function ask.other_done(questions, draft)
-	local i = draft.tab
-	if
-		not ask.reviewing(questions, draft)
-		and not questions.questions[i + 1].multi_select
-		and ask.answered(draft, i)
-	then
-		ask.go(questions, draft, i + 1)
-	end
-end
-
 -- The key a keystroke names, if the panel takes it: `"up"`, `"down"`,
 -- `"left"`, `"right"`, `"enter"`, `"space"`, `"n"` (the note), or a
 -- digit from 1 to 9 as a number.
@@ -479,7 +467,8 @@ function ask.key(questions, draft, key)
 	end
 	local i = draft.tab
 	local multi = questions.questions[i + 1].multi_select
-	local rows = other_row(questions, i) + 1
+	-- The person's own answer comes from the composer, not a row.
+	local rows = other_row(questions, i)
 	if key == "up" then
 		draft.cursor[i + 1] = math.max(draft.cursor[i + 1] - 1, 0)
 	elseif key == "down" then

@@ -880,6 +880,48 @@ fn a_views_plan_is_the_plans_field() {
     );
 }
 
+/// A view's `composer_answer` is what the run's composer answers: the
+/// first plugin's whose words are not blank, its action marked as the
+/// plugin's; an off plugin's and a view without one give none.
+#[test]
+fn a_views_composer_answer_is_what_the_composer_answers() {
+    let mut state = State::default();
+    let mut run = heiko_ui_plugin::testing::FakeRun::default();
+    let view = |plugin: &str, view: serde_json::Value| Record::View {
+        plugin: plugin.into(),
+        view,
+    };
+    state.apply(view("quiet", json!({})), &mut run);
+    assert_eq!(run::composer_answer(&state), None);
+    state.apply(
+        view(
+            "blank",
+            json!({ "composer_answer": { "placeholder": "  ", "action": "own" } }),
+        ),
+        &mut run,
+    );
+    assert_eq!(run::composer_answer(&state), None, "blank words say nothing");
+    state.apply(
+        view(
+            "heiko-ask",
+            json!({ "composer_answer": {
+                "placeholder": " Or answer in your own words ",
+                "action": "own",
+                "args": { "call": "c1" },
+            } }),
+        ),
+        &mut run,
+    );
+    assert_eq!(
+        run::composer_answer(&state),
+        Some(heiko_ui_plugin::points::ComposerAnswer {
+            placeholder: "Or answer in your own words".into(),
+            action: "luau/heiko-ask/own".into(),
+            args: json!({ "call": "c1" }),
+        })
+    );
+}
+
 /// A person's message draws as the piece a view gives its exact
 /// text, the first plugin's that has one; an off plugin's draws
 /// nothing, and another message stays plain.

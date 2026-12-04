@@ -22,7 +22,7 @@ heiko drops kept work at its next start. Judge and read everything in this sessi
 
 Copy the numbered steps into your working notes as a checklist before you start. Tick each one off. A step you skip stays in the list as `skip: <reason>`. Load each skill a step names when you reach it.
 
-Only the main chat can `spawn`. On a chat or a sub-agent you cannot produce candidates. Running the variants yourself in one conversation is not an eval. Say so, and `ask` whether to move the eval to the main chat.
+A sub-agent cannot `spawn`, so it cannot produce candidates. Running the variants yourself in one conversation is not an eval. As a sub-agent, say so in your answer, so the run that started you runs the eval.
 
 ## Steps
 

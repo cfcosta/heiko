@@ -1264,6 +1264,35 @@ impl<'a> Draw<'a> {
                     .children(self.children(children, depth, path, cx))
                     .into_any_element()
             }
+            // On a phone its answers stand one under the other, each the
+            // whole width (`.ph .ask .btn`).
+            Node::Ask {
+                text,
+                answers,
+                children,
+            } => {
+                let compact = self.compact();
+                let answers: Vec<Node> = answers
+                    .iter()
+                    .cloned()
+                    .map(|mut answer| {
+                        if let Node::Button { wide, .. } = &mut answer {
+                            *wide |= compact;
+                        }
+                        answer
+                    })
+                    .collect();
+                let answers = self.children(
+                    &answers,
+                    depth,
+                    &format!("{path}.answers"),
+                    cx,
+                );
+                ask_card(text.clone(), answers, Hang::Flush, compact, t)
+                    .max_w_full()
+                    .children(self.children(children, depth, path, cx))
+                    .into_any_element()
+            }
             Node::Card { children } => feed_card(false, Hang::Flush, t)
                 .max_w_full()
                 .gap(sp(2.))
