@@ -364,10 +364,12 @@ impl RunView {
         steered: Option<String>,
     ) -> bool {
         self.unread_ends.extend(steered);
-        let Some(card) = self.items.iter_mut().find_map(|item| match item {
-            Item::Tool(card) if card.call_id == ended.call => Some(card),
-            _ => None,
-        }) else {
+        let Some(card) =
+            self.items.iter_mut().rev().find_map(|item| match item {
+                Item::Tool(card) if card.call_id == ended.call => Some(card),
+                _ => None,
+            })
+        else {
             return false;
         };
         std::sync::Arc::make_mut(&mut card.data).later =
@@ -436,14 +438,14 @@ impl RunView {
     }
 
     pub fn tool(&self, call_id: &str) -> Option<&ToolCard> {
-        self.items.iter().find_map(|item| match item {
+        self.items.iter().rev().find_map(|item| match item {
             Item::Tool(card) if card.call_id == call_id => Some(&**card),
             _ => None,
         })
     }
 
     pub fn tool_mut(&mut self, call_id: &str) -> Option<&mut ToolCard> {
-        self.items.iter_mut().find_map(|item| match item {
+        self.items.iter_mut().rev().find_map(|item| match item {
             Item::Tool(card) if card.call_id == call_id => Some(&mut **card),
             _ => None,
         })
@@ -454,7 +456,7 @@ impl RunView {
     /// model's call it came from. Nested calls never reach the
     /// transcript, so they never get a card of their own.
     pub fn card_of(&self, call_id: &str) -> Option<&ToolCard> {
-        self.items.iter().find_map(|item| match item {
+        self.items.iter().rev().find_map(|item| match item {
             Item::Tool(card)
                 if card.call_id == call_id
                     || heiko_ui_plugin::nested_under(
@@ -470,7 +472,7 @@ impl RunView {
 
     /// [`Self::card_of`], to change.
     pub fn card_of_mut(&mut self, call_id: &str) -> Option<&mut ToolCard> {
-        self.items.iter_mut().find_map(|item| match item {
+        self.items.iter_mut().rev().find_map(|item| match item {
             Item::Tool(card)
                 if card.call_id == call_id
                     || heiko_ui_plugin::nested_under(

@@ -163,7 +163,11 @@ impl RunView {
                     if let Some(prompt) = body["prompt"].as_str() {
                         heiko_prompts.push((prompt.to_owned(), end.is_some()));
                     }
-                    ended.extend(end);
+                    if let Some(end) = end
+                        && !view.call_ended(&end, None)
+                    {
+                        ended.push(end);
+                    }
                 }
                 // A child landed between turns: its card follows the
                 // turn it came after.
@@ -216,6 +220,7 @@ impl RunView {
                             view.report(plugin, body);
                         }
                     }
+                    ended.retain(|end| !view.call_ended(end, None));
                 }
             }
         }

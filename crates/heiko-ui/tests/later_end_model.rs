@@ -482,6 +482,31 @@ fn two_builds_end_idle_and_working() {
     builds.check();
 }
 
+/// The model's third case: heiko starts again, the person resumes the
+/// chat, and the new session starts another command whose `call_id`
+/// repeats `call_1`. Its end and result belong to the new card, not the
+/// earlier session's card of the same id.
+#[test]
+fn heiko_starts_again_then_starts_another_command() {
+    let mut builds = Builds::new();
+    builds.heiko_starts_again_now();
+    let run = builds.chat(Who::Computer).id;
+    let text = format!("and the docs {}", builds.said.len());
+    builds.net.say_to(Who::Computer, &run, text.clone());
+    builds.said.push(text);
+    builds.net.host_settles();
+    builds.working = builds.net.gate.waits_for(MARK);
+    builds.check();
+    builds.start("c");
+    builds.check();
+    builds.ends_now("c", 0);
+    while builds.working {
+        builds.answer(Reply::Text);
+    }
+    builds.check();
+    builds.heiko_starts_again_now();
+}
+
 impl Builds {
     fn heiko_starts_again_now(&mut self) {
         self.net.restart();
