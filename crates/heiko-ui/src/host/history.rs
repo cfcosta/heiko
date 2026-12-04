@@ -178,8 +178,11 @@ pub(super) async fn stored_ending(
     Ok(landed(&landings, &links, &entered, listed).remove(run))
 }
 
-/// The extra repositories `run` works in beside its first, by id.
+/// The extra repositories `run` works in beside its first, by id, that
+/// it changed: every repository of its project is mounted (ADR 0076),
+/// and one it never touched has nothing to land.
 async fn entered_of(store: &Store, run: &str) -> anyhow::Result<Vec<String>> {
+    let touched = touched_by(store, run).await?;
     Ok(stored_start(store, run)
         .await
         .map(|start| {
@@ -188,9 +191,42 @@ async fn entered_of(store: &Store, run: &str) -> anyhow::Result<Vec<String>> {
                 .into_iter()
                 .skip(1)
                 .map(|id| id.0.to_string())
+                .filter(|id| touched.contains(id))
                 .collect()
         })
         .unwrap_or_default())
+}
+
+/// The repositories `run` changed beside its first, by id
+/// ([`touched`]).
+pub(super) async fn touched_by(
+    store: &Store,
+    run: &str,
+) -> anyhow::Result<HashSet<String>> {
+    let links: Vec<(String, String)> = store
+        .plugin_entries(run, WORKSPACE_PLUGIN)
+        .await?
+        .into_iter()
+        .map(|(_, body)| (run.to_owned(), body))
+        .collect();
+    Ok(touched(&links).remove(run).unwrap_or_default())
+}
+
+/// The repositories each run changed beside its first, by id, from its
+/// own `(run, body)` links: a turn that changed files there, or a
+/// commit there.
+fn touched(links: &[(String, String)]) -> HashMap<String, HashSet<String>> {
+    let mut touched: HashMap<String, HashSet<String>> = HashMap::new();
+    for (run, body) in links {
+        if let Some(link) = Link::parse(body)
+            && link.changed
+            && link.from.is_none()
+            && let Some(repo) = link.repo
+        {
+            touched.entry(run.clone()).or_default().insert(repo);
+        }
+    }
+    touched
 }
 
 /// Where `run` landed for good so far: for each landing, the
@@ -220,12 +256,20 @@ pub(super) async fn endings(
 ) -> anyhow::Result<HashMap<String, Ending>> {
     let landings = store.plugin_entries_everywhere(LANDING_RECORD).await?;
     let links = store.plugin_entries_everywhere(WORKSPACE_PLUGIN).await?;
+    // Of the repositories each run has mounted, the ones it changed.
+    let touched = touched(&links);
     let mut entered_by: HashMap<String, Vec<String>> = HashMap::new();
     for (run, body) in store.plugin_entries_everywhere(HOST_RECORD).await? {
         if let Ok(record) =
             serde_json::from_str::<heiko_ui_plugin::HostRecord>(&body)
         {
             for id in record.repos.into_iter().skip(1) {
+                if !touched
+                    .get(&run)
+                    .is_some_and(|repos| repos.contains(id.0.as_str()))
+                {
+                    continue;
+                }
                 let entry = entered_by.entry(run.clone()).or_default();
                 let id = id.0.to_string();
                 if !entry.contains(&id) {
@@ -438,6 +482,18 @@ impl Host {
         let mut views =
             history_with(&self.store, &self.mains(), Some(&listed)).await?;
         self.fill_homes(&mut views);
+        // A top-level run heiko closed under before it stored its first
+        // message is nobody's: the host answered that it did not start,
+        // and with no parent (ADR 0076) nothing says where it would work.
+        views.retain(|view| {
+            !(view.origin == Origin::Root
+                && view.repos.is_empty()
+                && view.project.as_str().is_empty()
+                && !view
+                    .items
+                    .iter()
+                    .any(|item| matches!(item, crate::view::Item::User(_))))
+        });
         let models = self.models();
         for view in &mut views {
             self.fill_context_window(view, &models);
@@ -494,6 +550,39 @@ impl Host {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A repository counts as one a run worked in, for its landing,
+    /// once a turn of its own changed files there: the others of its
+    /// project are mounted (ADR 0076) and have nothing to land.
+    #[test]
+    fn only_changed_repositories_are_touched() {
+        let link = |repo: Option<&str>, changed: bool, from: Option<&str>| {
+            serde_json::to_string(&Link {
+                turn: 1,
+                workspace: "w".into(),
+                commit_id: "c".into(),
+                change_id: "x".into(),
+                changed,
+                from: from.map(str::to_owned),
+                snapshot: true,
+                repo: repo.map(str::to_owned),
+            })
+            .unwrap()
+        };
+        let links = vec![
+            ("run-1".to_owned(), link(None, true, None)),
+            ("run-1".to_owned(), link(Some("b"), false, None)),
+            ("run-2".to_owned(), link(Some("b"), true, None)),
+            ("run-3".to_owned(), link(Some("b"), true, Some("run-4"))),
+        ];
+        let touched = touched(&links);
+        assert!(
+            !touched.contains_key("run-1"),
+            "b untouched, home not counted"
+        );
+        assert!(touched["run-2"].contains("b"));
+        assert!(!touched.contains_key("run-3"), "a landing is not its turn");
+    }
 
     #[test]
     fn landed_ignores_entered_repositories_that_are_no_longer_listed() {

@@ -349,13 +349,17 @@ impl Workspace {
 }
 
 impl Workspace {
-    /// `repo`'s forks that finished and are still open, newest first:
-    /// those the host works out a landing forecast for.
+    /// `repo`'s runs that land and finished and are still open, newest
+    /// first: those the host works out a landing forecast for. A
+    /// top-level run lands on trunk and a fork on its parent (ADR 0076);
+    /// a sub-agent's work is its caller's, and the run landings on trunk
+    /// go on lands nowhere.
     pub fn finished_forks(&self, repo: &str) -> Vec<heiko_agent::tool::RunId> {
         self.runs
             .iter()
             .filter(|run| {
-                matches!(run.origin, crate::view::Origin::Fork { .. })
+                !matches!(run.origin, crate::view::Origin::SubAgent { .. })
+                    && self.main_repo(&run.id).is_none()
                     && !run.status.is_live()
                     && self.repo_of(run) == repo
                     && !self.is_closed(&run.id)

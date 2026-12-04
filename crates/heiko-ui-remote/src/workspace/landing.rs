@@ -297,10 +297,10 @@ impl Workspace {
         {
             view.items.push(Item::Landed(card));
         }
-        if self.landed_there(run, repo, changes)
-            && let Some(parent) = parent
-        {
-            self.ended_landed(run, parent, cx);
+        if self.landed_there(run, repo, changes) {
+            // A top-level run lands on trunk, on no run (ADR 0076).
+            let on = parent.unwrap_or_else(|| run.clone());
+            self.ended_landed(run, on, cx);
         }
         cx.notify();
     }
@@ -557,10 +557,14 @@ impl Workspace {
         cx.notify();
     }
 
-    /// Where `run` waits to land, if it does: its place in its main
-    /// chat's queue, from 1, and what the host last found of it.
+    /// Where `run` waits to land, if it does: its place in its parent's
+    /// queue, or in its first repository's for trunk when it is
+    /// top-level (ADR 0076), from 1, and what the host last found of it.
     pub fn queued(&self, run: &RunId) -> Option<(usize, &Waiting)> {
-        let parent = self.run(run)?.origin.parent()?;
+        let view = self.run(run)?;
+        let Some(parent) = view.origin.parent() else {
+            return self.queued_in(run, view.repos.first()?);
+        };
         self.run(parent)?
             .landing_queue
             .iter()

@@ -242,6 +242,27 @@ impl Host {
         Ok(())
     }
 
+    /// Refuses a new run in `repo`'s project while the trunk of any of
+    /// its repositories has conflicts a landing left: each repository's
+    /// run its landings go on says so, when it has one yet.
+    pub(super) async fn refuse_start_in(
+        &self,
+        repo: &RepoSlot,
+    ) -> anyhow::Result<()> {
+        let names: Vec<String> = self
+            .project_ctx_of(repo)
+            .repos
+            .into_iter()
+            .map(|repo| repo.name)
+            .collect();
+        for name in names {
+            if let Some(main) = self.listed(&name).and_then(|l| l.main) {
+                self.refuse_fork_of(&RunId(main.into())).await?;
+            }
+        }
+        Ok(())
+    }
+
     /// Main started a turn: nothing lands until it ends.
     pub(super) async fn main_started(&self, main: &RunId) {
         if let Err(error) = self.with_lane(main, Lane::started).await {

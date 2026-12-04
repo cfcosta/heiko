@@ -136,14 +136,6 @@ pub(super) fn home_link(body: &str) -> Option<Link> {
 }
 
 impl Host {
-    /// What landing `child` on its parent would do (ADR 0009): its
-    /// changes as they would sit on the parent's stack, and the files
-    /// that would conflict. Changes nothing.
-    ///
-    /// It works while the parent runs too: then it reads the parent as
-    /// it is, without catching a main chat up with trunk. What it finds
-    /// is what the person confirms when they land the child
-    /// ([`Host::queue_landing`]).
     /// Where `child` lands in its primary repository: its parent when
     /// forked, or its primary repository's trunk handle (`main_of`) when
     /// it is a top-level `Root` run (ADR 0076).
@@ -163,6 +155,35 @@ impl Host {
         }
     }
 
+    /// [`Host::land_target`], without making the trunk handle: `None`
+    /// for a top-level run of a repository that has none yet.
+    pub(super) async fn known_land_target(
+        &self,
+        child: &RunId,
+    ) -> anyhow::Result<Option<RunId>> {
+        if self.is_main(child) {
+            anyhow::bail!("{} has no parent", child.0);
+        }
+        match self.parent_of(child).await {
+            Ok(parent) => Ok(Some(parent)),
+            Err(_) => {
+                let home = self.slot_of_run(child).await?;
+                Ok(self
+                    .listed(&home.name)
+                    .and_then(|listed| listed.main)
+                    .map(|main| RunId(main.into())))
+            }
+        }
+    }
+
+    /// What landing `child` on its parent would do (ADR 0009): its
+    /// changes as they would sit on the parent's stack, and the files
+    /// that would conflict. Changes nothing.
+    ///
+    /// It works while the parent runs too: then it reads the parent as
+    /// it is, without catching a main chat up with trunk. What it finds
+    /// is what the person confirms when they land the child
+    /// ([`Host::queue_landing`]).
     pub async fn preview_landing(
         &self,
         child: &RunId,
@@ -278,19 +299,21 @@ impl Host {
         {
             return Ok(None);
         }
+        let repo = self.slot_of_run(child).await?;
+        let Some(dir) = self.workspace(child).await else {
+            return Ok(None);
+        };
+        // Asked first: a chat that does not land by itself makes nothing
+        // to land on, not the run trunk's landings go on (ADR 0076).
+        if !self.lands_itself(&repo, &dir).await {
+            return Ok(None);
+        }
         let Ok(parent) = self.land_target(child).await else {
             return Ok(None);
         };
         // Its end went by: it stops in a moment.
         self.settle(child).await;
         if self.is_running(child) || self.is_running(&parent) {
-            return Ok(None);
-        }
-        let repo = self.slot_of_run(child).await?;
-        let Some(dir) = self.workspace(child).await else {
-            return Ok(None);
-        };
-        if !self.lands_itself(&repo, &dir).await {
             return Ok(None);
         }
         let state = self.repo_state(&repo.name);
@@ -647,6 +670,24 @@ impl Host {
         Ok(results)
     }
 
+    /// The repositories of `child`'s project it has mounted and never
+    /// changed (ADR 0076): it has nothing to land there, and is as good
+    /// as landed in them.
+    pub async fn untouched_of(
+        &self,
+        child: &RunId,
+    ) -> anyhow::Result<Vec<RepoId>> {
+        let home = self.slot_of_run(child).await?;
+        let touched = super::history::touched_by(&self.store, &child.0).await?;
+        Ok(self
+            .others_of(child, &home)
+            .await
+            .into_iter()
+            .map(|other| other.id)
+            .filter(|id| !touched.contains(id.0.as_str()))
+            .collect())
+    }
+
     /// Where `child` lands: its parent when stacked and open, else each
     /// mounted repository's trunk (ADR 0076).
     pub async fn landing_targets(
@@ -664,7 +705,12 @@ impl Host {
             on: parent,
             home: true,
         }];
+        // Mounted and never changed (ADR 0076): nothing to land there.
+        let touched = super::history::touched_by(&self.store, &child.0).await?;
         for other in self.others_of(child, &home).await {
+            if !touched.contains(other.id.0.as_str()) {
+                continue;
+            }
             let on = self.main_of(&other.name).await?;
             targets.push(LandingTarget {
                 repo: other.id,

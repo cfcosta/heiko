@@ -562,7 +562,14 @@ impl Workspace {
                 text,
             } => {
                 let project = heiko_ui_plugin::ProjectId(project);
-                if self.catalog.is_listed_project(&project) {
+                // Any project shown, heiko's own too (the plugins
+                // repository's, an agent's), with or without
+                // repositories (ADR 0076).
+                let shown = self
+                    .catalog
+                    .project(&project)
+                    .is_some_and(|project| !project.hidden);
+                if shown {
                     cx.emit(WorkspaceEvent::NewRun {
                         prompt: text,
                         model: self.next_model.clone(),

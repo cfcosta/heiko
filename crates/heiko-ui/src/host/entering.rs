@@ -157,6 +157,28 @@ impl RunWorkspace for ProjectWorkspace {
     }
 }
 
+/// A launcher for a run in a project workspace (ADR 0076): a command
+/// asked to start at the workspace's root starts as one in the mount of
+/// its first repository would, so that repository's environment holds
+/// there as it did when the run worked in the repository itself.
+pub(super) struct MountedLauncher {
+    pub(super) inner: Arc<dyn heiko_agent::launch::Launcher>,
+    pub(super) root: PathBuf,
+    pub(super) home: PathBuf,
+}
+
+#[async_trait]
+impl heiko_agent::launch::Launcher for MountedLauncher {
+    async fn launch(&self, dir: &Path) -> heiko_agent::launch::Launch {
+        let dir = if dir == self.root {
+            self.home.as_path()
+        } else {
+            dir
+        };
+        self.inner.launch(dir).await
+    }
+}
+
 /// A plain directory workspace for a 0-repository project (ADR 0076):
 /// no VCS plugins, no conflicts, no landing.
 pub(super) struct PlainWorkspace {

@@ -829,6 +829,7 @@ impl Resumed {
             clock: agent.0.clock.clone(),
             history,
             prelude: Vec::new(),
+            with_input: Vec::new(),
             reports: shared.reports,
             last_seq: shared.last_seq,
             charged: shared.charged,
@@ -1273,6 +1274,14 @@ async fn run_task(
     }
 
     plan.set_starting(None);
+    let with_input: Vec<Entry> = plan
+        .take_with_input()
+        .into_iter()
+        .map(|(index, body)| Entry::Plugin {
+            plugin: agent.0.plugins[index].name().to_owned(),
+            body: body.to_string(),
+        })
+        .collect();
     // Tools plugins added are compiled now; the run's tools are fixed.
     let mut tools = Vec::new();
     for (tool, entry) in plan.take_tools() {
@@ -1332,6 +1341,7 @@ async fn run_task(
         clock: agent.0.clock.clone(),
         history,
         prelude,
+        with_input,
         reports: shared.reports,
         last_seq: shared.last_seq,
         charged: shared.charged,

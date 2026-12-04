@@ -875,7 +875,9 @@ impl Workspace {
     /// replaced. A project hidden before that the host lists again
     /// leaves the hidden set every interface shares too, as it did at
     /// the host: else the next merge, or a phone's snapshot, hides it
-    /// again.
+    /// again. The computer phones mirror makes that change, and sends
+    /// it to them as one they join; a phone makes none of its own, as
+    /// what it hid since, which the host has not seen, would go too.
     pub fn add_repo(
         &mut self,
         project: Project,
@@ -883,8 +885,9 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         let id = project.id.clone();
-        if !project.hidden {
-            self.crdt.show_project(id.as_str());
+        if !project.hidden && self.mirrored {
+            let delta = self.crdt.show_project(id.as_str());
+            cx.emit(crate::update::HostUpdate::ClassADelta(Box::new(delta)));
         }
         match self.catalog.project_mut(&id) {
             Some(listed) => *listed = project,

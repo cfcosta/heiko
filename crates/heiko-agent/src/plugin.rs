@@ -439,6 +439,9 @@ pub struct RunPlan {
     owners: Vec<PlanTool>,
     /// The plugin being started, which owns the tools it adds.
     starting: Option<usize>,
+    /// Records stored in the same write as the run's input, by the index
+    /// of the plugin that keeps them ([`Self::record_with_input`]).
+    with_input: Vec<(usize, Value)>,
 }
 
 /// What the loop keeps of a [`RunPlan`] tool besides the tool.
@@ -496,7 +499,22 @@ impl RunPlan {
             tools: Vec::new(),
             owners: Vec::new(),
             starting: None,
+            with_input: Vec::new(),
         }
+    }
+
+    /// Stores `record` as the plugin being started's in the same write as
+    /// the run's input, so no heiko closing stores the input without it:
+    /// what has to hold from the run's first entry on, as where it works.
+    pub fn record_with_input(&mut self, record: Value) {
+        if let Some(plugin) = self.starting {
+            self.with_input.push((plugin, record));
+        }
+    }
+
+    /// The records [`Self::record_with_input`] kept, by plugin index.
+    pub(crate) fn take_with_input(&mut self) -> Vec<(usize, Value)> {
+        std::mem::take(&mut self.with_input)
     }
 
     /// Adds a tool for this run only, as heiko-mcp adds the servers' direct

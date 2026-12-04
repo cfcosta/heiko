@@ -19,12 +19,22 @@ impl Plugin for RunTag {
 
     async fn start(
         &self,
-        _plan: &mut RunPlan,
+        plan: &mut RunPlan,
         _ctx: &PluginCtx,
     ) -> Result<Box<dyn PluginRun>, PluginError> {
+        // Stored with the run's message: no run is without its place,
+        // whenever heiko closes (ADR 0076: a top-level run has no parent
+        // to tell it).
+        let done = match serde_json::to_value(&self.0) {
+            Ok(record) => {
+                plan.record_with_input(record);
+                true
+            }
+            Err(_) => false,
+        };
         Ok(Box::new(TagOnce {
             record: self.0.clone(),
-            done: false,
+            done,
             issue: self.1.clone(),
         }))
     }
@@ -410,6 +420,11 @@ impl Host {
             checkout: CheckoutSlot::new(CheckoutState::Ready(repository)),
         });
         drop(repos);
+        // Kept, so the next start lists it under the same id: its runs
+        // and its project's records name it by that.
+        if let Err(error) = self.setting_up(self.save_list()) {
+            eprintln!("heiko-ui: cannot save the list with {name}: {error:#}");
+        }
         self
     }
 
@@ -465,6 +480,8 @@ impl Host {
             }
         }
         self.save_list().await?;
+        // Every interface lists it once the catalog names it.
+        self.catalog_changed();
         Ok(RunId(id.into()))
     }
 
@@ -795,9 +812,8 @@ impl Host {
 
     /// Adds the folder `folder` on this computer as a local repository,
     /// worked in where it is (ADR 0043): inspects it, sets it up in place
-    /// (`Vcs::setup_local`, all or nothing), lists it with where its
-    /// pushes go, makes its main chat and moves the main chat's
-    /// workspace onto trunk. Returns it as the sidebar shows it.
+    /// (`Vcs::setup_local`, all or nothing), and lists it with where its
+    /// pushes go. Returns it as the sidebar shows it.
     ///
     /// `progress` hears of each step of the setup before it starts, and
     /// stops the setup by breaking. It runs while the VCS plugin holds the
@@ -902,6 +918,12 @@ impl Host {
             checkout: CheckoutSlot::new(CheckoutState::Ready(repository.clone())),
         };
         self.repos.lock().expect("not poisoned").push(slot);
+        // Kept, or not listed at all: the next start lists what this
+        // one did.
+        if let Err(error) = self.save_list().await {
+            self.unlist(&name).await;
+            return Err(NotAdded::Failed(error));
+        }
         // Added into a project hidden before, it shows the project
         // again, for every interface too.
         self.show_project_of_repo(&name).await;
@@ -963,6 +985,23 @@ impl Host {
             .iter()
             .find(|listed| listed.name == name)
             .cloned()
+    }
+
+    /// Takes the repository `name` off the list and the host, for an add
+    /// that failed after listing it.
+    async fn unlist(&self, name: &str) {
+        {
+            let mut list = self.list.lock().expect("not poisoned");
+            list.repos.retain(|listed| listed.name != name);
+            list.settle();
+        }
+        self.repos
+            .lock()
+            .expect("not poisoned")
+            .retain(|slot| slot.name != name);
+        if let Err(error) = self.save_list().await {
+            eprintln!("heiko-ui: cannot unlist {name}: {error:#}");
+        }
     }
 
     /// Where a local repository's pushes go, chosen as it is added (ADR

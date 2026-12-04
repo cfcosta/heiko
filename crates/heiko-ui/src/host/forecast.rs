@@ -55,6 +55,29 @@ impl Host {
         if repository.run_head(child).await?.is_none() {
             return Ok(None);
         }
+        // A top-level run of a repository nothing landed in yet reads
+        // trunk itself: a forecast makes nothing, not the run landings
+        // go on either (ADR 0076).
+        if self.known_land_target(child).await?.is_none() {
+            let workspace = self.workspace_of(child).await?;
+            let Newest::Commit(head) =
+                repository.newest(child, &workspace).await?
+            else {
+                anyhow::bail!(
+                    "{} has uncommitted or oversized untracked files",
+                    child.0
+                );
+            };
+            let landing = repository
+                .land(heiko_ui_plugin::vcs::Land {
+                    child: head,
+                    workspace: repository.main_workspace().to_owned(),
+                    onto: Onto::Trunk,
+                    confirm: false,
+                })
+                .await?;
+            return Ok(Some(Forecast::from(&landing)));
+        }
         let landing = self.land_dry(child, Reading::Forecast).await?;
         Ok(Some(Forecast::from(&landing)))
     }
@@ -69,10 +92,11 @@ impl Host {
         &self,
         child: &RunId,
     ) -> anyhow::Result<Vec<RepoForecast>> {
-        let targets = self.landing_targets(child).await?;
-        if targets.len() < 2 {
+        // Read before the targets, which make what they land on.
+        if self.repos_of(child).await?.len() < 2 {
             return Ok(Vec::new());
         }
+        let targets = self.landing_targets(child).await?;
         let mut found = Vec::new();
         for target in targets {
             if self.landed_on(child, &target.on).await? {
@@ -211,12 +235,17 @@ fn forecast_in_background(
                 if !host.forecast_current(&repo, generation) {
                     return (Vec::new(), Vec::new());
                 }
-                let Ok(parent) = host.land_target(&fork).await else {
+                // Known, not made: a forecast writes nothing.
+                let Ok(parent) = host.known_land_target(&fork).await else {
                     continue;
                 };
                 host.settle(&fork).await;
-                host.settle(&parent).await;
-                if host.is_running(&fork) || host.is_running(&parent) {
+                if let Some(parent) = &parent {
+                    host.settle(parent).await;
+                }
+                if host.is_running(&fork)
+                    || parent.as_ref().is_some_and(|p| host.is_running(p))
+                {
                     continue;
                 }
                 // One that works in several repositories: each one's.

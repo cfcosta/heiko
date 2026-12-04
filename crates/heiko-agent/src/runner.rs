@@ -167,6 +167,9 @@ pub(crate) struct Runner {
     /// Messages the run starts with, stored as its own before its
     /// input: a forking sub-agent's copy of its caller's pending turn.
     pub prelude: Vec<Message>,
+    /// Plugin records stored in the same write as the input
+    /// ([`crate::plugin::RunPlan::record_with_input`]).
+    pub with_input: Vec<Entry>,
     /// The `seq` of the run's last stored entry, -1 before the first.
     /// Shared with plugins, which store records too.
     pub last_seq: Arc<AtomicI64>,
@@ -284,7 +287,9 @@ impl Runner {
         });
         let mut start = std::mem::take(&mut self.prelude);
         start.push(first);
-        self.persist(&start, &own).await?;
+        let mut entries: Vec<Entry> = start.iter().map(entry).collect();
+        entries.extend(std::mem::take(&mut self.with_input));
+        self.persist_entries(entries, &own, 0).await?;
         let mut transcript = std::mem::take(&mut self.history);
         let inherited = transcript.len() + start.len() > 1;
         transcript.extend(start);

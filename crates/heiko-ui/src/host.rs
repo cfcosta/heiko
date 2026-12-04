@@ -1268,6 +1268,45 @@ impl Host {
         };
         let repository = repo.repository().await?;
         let notes = self.vcs().ok_or_else(no_vcs)?.spawn_notes();
+        // A run and its sub-agents work the same way, each in its own
+        // workspace: `spawn`, the plugins' tools, then the VCS's parts,
+        // then what plugins add, which hear each turn's commit. Every run
+        // declares the same tools, in the same order, so each reads the
+        // others' prompt cache (ADR 0022): only the main chat can spawn
+        // sub-agents, so sub-agents do not nest, and the others' `spawn`
+        // refuses, as the VCS's landing tool does on the runs that do not
+        // propose their landing (ADR 0014).
+        let home_ws = repository
+            .run_workspace(RunSpec {
+                name: name.clone(),
+                kind,
+            })
+            .await?;
+        home_ws.set_home_name(&repo.name);
+        let mut mounted = vec![(self.repo_ctx(repo), home_ws.dir())];
+        let mut mounts = vec![(repo.name.clone(), home_ws.dir())];
+        for other in others {
+            let entered = other
+                .repository()
+                .await?
+                .run_workspace(RunSpec {
+                    name: name.clone(),
+                    kind,
+                })
+                .await?;
+            home_ws
+                .enter(&other.id.0, &other.name, entered.clone())
+                .await?;
+            mounted.push((self.repo_ctx(other), entered.dir()));
+            mounts.push((other.name.clone(), entered.dir()));
+        }
+        let home_dir = home_ws.dir();
+        let workspace: Arc<dyn RunWorkspace> = if main {
+            home_ws
+        } else {
+            let root = self.runs_dir().join(&name);
+            Arc::new(entering::ProjectWorkspace::new(root, home_ws, &mounts)?)
+        };
         // How the run's commands start: through what the plugins give
         // them, an environment. An agent's commands run only in its
         // sandbox: without one, its runs have no commands (ADR 0037).
@@ -1276,7 +1315,15 @@ impl Host {
             .kind_of(&repo.path)
             .is_some_and(|(_, kind)| kind.sandboxed);
         let commands = match self.launcher_of(repo).await {
-            Some(launcher) => heiko_ui_plugin::RunCommands::Through(launcher),
+            // A command at the project workspace's root starts as one in
+            // its first repository's mount would (ADR 0076).
+            Some(launcher) => heiko_ui_plugin::RunCommands::Through(Arc::new(
+                entering::MountedLauncher {
+                    inner: launcher,
+                    root: workspace.dir(),
+                    home: home_dir,
+                },
+            )),
             None if agent_repo => heiko_ui_plugin::RunCommands::Off,
             None => heiko_ui_plugin::RunCommands::Direct,
         };
@@ -1311,50 +1358,6 @@ impl Host {
                 }
                 services
             };
-        // A run and its sub-agents work the same way, each in its own
-        // workspace: `spawn`, the plugins' tools, then the VCS's parts,
-        // then what plugins add, which hear each turn's commit. Every run
-        // declares the same tools, in the same order, so each reads the
-        // others' prompt cache (ADR 0022): only the main chat can spawn
-        // sub-agents, so sub-agents do not nest, and the others' `spawn`
-        // refuses, as the VCS's landing tool does on the runs that do not
-        // propose their landing (ADR 0014).
-        let home_ws = repository
-            .run_workspace(RunSpec {
-                name: name.clone(),
-                kind,
-            })
-            .await?;
-        home_ws.set_home_name(&repo.name);
-        let mut mounted = vec![(self.repo_ctx(repo), home_ws.dir())];
-        let mut mounts = vec![(repo.name.clone(), home_ws.dir())];
-        for other in others {
-            let entered = other
-                .repository()
-                .await?
-                .run_workspace(RunSpec {
-                    name: name.clone(),
-                    kind,
-                })
-                .await?;
-            home_ws
-                .enter(&other.id.0, &other.name, entered.clone())
-                .await?;
-            mounted.push((self.repo_ctx(other), entered.dir()));
-            mounts.push((other.name.clone(), entered.dir()));
-        }
-        let workspace: Arc<dyn RunWorkspace> = if main {
-            home_ws
-        } else {
-            let root = self
-                .config
-                .repos
-                .parent()
-                .unwrap_or(&self.config.repos)
-                .join("runs")
-                .join(&name);
-            Arc::new(entering::ProjectWorkspace::new(root, home_ws, &mounts)?)
-        };
         let repos = heiko_ui_plugin::RunRepos::mounted(mounted);
         // Its own issue is recorded once the run has one
         // ([`Host::name_issue`]).
@@ -1466,11 +1469,11 @@ impl Host {
         })
     }
 
-    /// Starts a chat in `repo`, which must be listed: a fork of the
-    /// repository's main chat at its latest turn, on that turn's code,
-    /// or at its start when it has none. Returns the chat's view, ready
-    /// to be pushed into the workspace before its first event arrives.
-    /// The chat works on a new issue (ADR 0075).
+    /// Starts a top-level chat in `repo`, which must be listed, with
+    /// every repository of its project mounted, each on its trunk (ADR
+    /// 0076). Returns the chat's view, ready to be pushed into the
+    /// workspace before its first event arrives. The chat works on a new
+    /// issue (ADR 0075).
     pub async fn start(
         &self,
         prompt: impl Into<Prompt>,
@@ -1521,31 +1524,8 @@ impl Host {
         self.keep_uploads(&prompt.images).await;
         let choice = &self.models().fit(choice.clone());
         let name = workspace_name(&branch_slug(&prompt.text));
-        let runs_root = self
-            .config
-            .repos
-            .parent()
-            .unwrap_or(&self.config.repos)
-            .join("runs");
-        let workspace: Arc<dyn RunWorkspace> =
-            Arc::new(entering::PlainWorkspace::new(runs_root, name.clone())?);
-        let models = self.models();
-        let window = models
-            .find(&choice.model)
-            .map(|option| option.context)
-            .or_else(|| find(&choice.model).map(|m| m.context_window));
-        let start = HostRecord {
-            project: project.clone(),
-            repos: Vec::new(),
-            effort: choice
-                .effort
-                .reasoning()
-                .map(|effort| effort.as_str().to_owned()),
-            access: Some(models.provider_label_for(&choice.model).to_owned()),
-            workspace: Some(workspace.dir().display().to_string()),
-            issue: issue.clone(),
-        };
-        let agent = for_model(self.base.clone(), choice, window, start, None);
+        let (agent, tracked) =
+            self.zero_repo_agent(choice, project, name, issue.clone())?;
         let running = agent.start(
             Input::new(&prompt.text).images(prompt.images.clone()),
             &self.store,
@@ -1556,14 +1536,6 @@ impl Host {
             self.unshown_count
                 .store(unshown.len(), std::sync::atomic::Ordering::Release);
         }
-        let tracked = entering::Tracked {
-            workspace: name,
-            working: entering::Working {
-                home: workspace,
-                repos: heiko_ui_plugin::RunRepos::default(),
-            },
-            others: Vec::new(),
-        };
         let (id, mut started) = self.track(running, tracked, choice, "");
         if let Err(error) = started.stored().await {
             self.take_unshown(&id);
@@ -1583,6 +1555,61 @@ impl Host {
         Ok(view)
     }
 
+    /// The agent for a run of the 0-repository project `project`, in the
+    /// plain workspace `name` (ADR 0076), and what the host keeps of it.
+    fn zero_repo_agent(
+        &self,
+        choice: &ModelChoice,
+        project: &ProjectId,
+        name: String,
+        issue: Option<String>,
+    ) -> anyhow::Result<(Agent, entering::Tracked)> {
+        let workspace: Arc<dyn RunWorkspace> = Arc::new(
+            entering::PlainWorkspace::new(self.runs_dir(), name.clone())?,
+        );
+        let models = self.models();
+        let window = models
+            .find(&choice.model)
+            .map(|option| option.context)
+            .or_else(|| find(&choice.model).map(|m| m.context_window));
+        let start = HostRecord {
+            project: project.clone(),
+            repos: Vec::new(),
+            effort: choice
+                .effort
+                .reasoning()
+                .map(|effort| effort.as_str().to_owned()),
+            access: Some(models.provider_label_for(&choice.model).to_owned()),
+            workspace: Some(workspace.dir().display().to_string()),
+            issue,
+        };
+        let agent = for_model(self.base.clone(), choice, window, start, None);
+        let tracked = entering::Tracked {
+            workspace: name,
+            working: entering::Working {
+                home: workspace,
+                repos: heiko_ui_plugin::RunRepos::default(),
+            },
+            others: Vec::new(),
+        };
+        Ok((agent, tracked))
+    }
+
+    /// The project of `run` when it is a run of a 0-repository project
+    /// (ADR 0076), and the plain workspace it works in, by name.
+    async fn zero_repo_of(&self, run: &RunId) -> Option<(ProjectId, String)> {
+        let start = stored_start(&self.store, &run.0).await?;
+        if !start.repos.is_empty() || start.project.as_str().is_empty() {
+            return None;
+        }
+        let name = start
+            .workspace
+            .as_deref()
+            .and_then(|dir| Path::new(dir).file_name())
+            .map(|name| name.to_string_lossy().into_owned())?;
+        Some((start.project, name))
+    }
+
     /// Starts a top-level (`RunKind::Root`) run on `repo` and all sibling
     /// repositories of its project (ADR 0076), with no synthetic `"main"`
     /// parent run.
@@ -1597,6 +1624,9 @@ impl Host {
         let repo = self
             .slot(repo)
             .ok_or_else(|| anyhow::anyhow!("No repository {repo}"))?;
+        // A run started now on a trunk a landing left conflicted would
+        // start on conflicted code (ADR 0024).
+        self.refuse_start_in(&repo).await?;
         self.keep_uploads(&prompt.images).await;
         let state = self.repo_state(&repo.name);
         let starting = state.starting.lock().await;
@@ -1917,6 +1947,22 @@ impl Host {
         }
         // It goes on from its transcript as an idle compaction left it.
         self.stop_compacting(run).await;
+        // A run of a project with no repository goes on in its plain
+        // workspace (ADR 0076).
+        if let Some((project, name)) = self.zero_repo_of(run).await {
+            let choice = &self.models().fit(choice.clone());
+            let issue = self.issue_of(run).await;
+            let (agent, tracked) =
+                self.zero_repo_agent(choice, &project, name, issue.clone())?;
+            let resumed = agent.resume(run).start(
+                Input::new(prompt.text).images(prompt.images),
+                &self.store,
+            );
+            let (_, mut started) = self.track(resumed, tracked, choice, "");
+            self.session(run, |session| session.issue = issue);
+            started.stored().await?;
+            return Ok(());
+        }
         let repo = self.slot_of_run(run).await?;
         let state = self.repo_state(&repo.name);
         let starting = state.starting.lock().await;

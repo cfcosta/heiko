@@ -706,7 +706,7 @@ pub struct Workspace {
     pub(crate) column_tabs: gpui::ScrollHandle,
     pub(crate) revealed_column: std::cell::Cell<Option<usize>>,
     /// Echo what the host applies, for phones.
-    mirrored: bool,
+    pub(crate) mirrored: bool,
     /// Lay out at exactly this size, pinned to the top left: for
     /// comparing screens against their designs.
     frame: Option<(f32, f32)>,

@@ -12,6 +12,30 @@ use super::{
     *,
 };
 
+/// Whether `dir` is a project workspace whose repository mounts all
+/// lead nowhere: it mounts at least one, and each one's workspace is
+/// gone. A plain workspace, which mounts none, is not one.
+async fn mounts_gone(dir: &Path) -> bool {
+    let Ok(mut entries) = tokio::fs::read_dir(dir).await else {
+        return false;
+    };
+    let mut mounts = 0;
+    while let Ok(Some(entry)) = entries.next_entry().await {
+        let Ok(kind) = entry.file_type().await else {
+            return false;
+        };
+        if !kind.is_symlink() {
+            continue;
+        }
+        // Followed: a mount whose workspace is gone does not exist.
+        if tokio::fs::try_exists(entry.path()).await.unwrap_or(true) {
+            return false;
+        }
+        mounts += 1;
+    }
+    mounts > 0
+}
+
 /// What the store says of every run, for deciding what a sweep keeps.
 struct Runs {
     records: Vec<heiko_store::RunRecord>,
@@ -265,6 +289,15 @@ impl Host {
                 heads: holds.heads,
             };
             repository.sweep(owners, holds).await?;
+        }
+        // A project workspace (ADR 0076) whose every mount the sweeps
+        // took goes too: nothing in it is a run's any more.
+        if let Ok(mut entries) = tokio::fs::read_dir(self.runs_dir()).await {
+            while let Ok(Some(entry)) = entries.next_entry().await {
+                if mounts_gone(&entry.path()).await {
+                    let _ = tokio::fs::remove_dir_all(entry.path()).await;
+                }
+            }
         }
         Ok(())
     }

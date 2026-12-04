@@ -162,6 +162,8 @@ fn show_catalogs(
         let mut hidden = host_weak
             .upgrade()
             .map(|host| host.crdt_state().hidden_projects);
+        // The runs landings go on that every interface was given.
+        let mut mains: HashSet<RunId> = HashSet::new();
         loop {
             let changed = tokio::select! {
                 biased;
@@ -189,11 +191,39 @@ fn show_catalogs(
                 send_update(&out, HostUpdate::ClassADelta(Box::new(delta)));
             }
             let signing = catalog.pull_requests;
+            let made: Vec<heiko_ui_remote::catalog::Repo> = catalog
+                .repos
+                .iter()
+                .filter(|repo| {
+                    repo.main.as_ref().is_some_and(|main| !mains.contains(main))
+                })
+                .cloned()
+                .collect();
             if out
                 .send(HostOut::Update(HostUpdate::catalog(catalog)))
                 .is_err()
             {
                 return;
+            }
+            // A run a repository's landings go on is made the first time
+            // one is asked for (ADR 0076): every interface gets it then,
+            // as history gave it the ones made before, to show its queue
+            // and its cards.
+            if let Some(host) = host_weak.upgrade() {
+                for repo in made {
+                    match host.main_view(&repo).await {
+                        Ok(Some(view)) => {
+                            mains.insert(view.id.clone());
+                            send_update(&out, HostUpdate::History(vec![view]));
+                        }
+                        Ok(None) => {}
+                        Err(error) => eprintln!(
+                            "heiko-ui: cannot read {}'s run for landings: \
+                             {error:#}",
+                            repo.name
+                        ),
+                    }
+                }
             }
             if signed_in != Some(signing) {
                 signed_in = Some(signing);
@@ -1401,8 +1431,29 @@ fn handle_workspace_event(
             spawn_host_job(
                 handler,
                 out,
-                async move |host| host.queue_landing_all(&job_run).await,
-                move |reports, out| {
+                async move |host| {
+                    let reports = host.queue_landing_all(&job_run).await?;
+                    let untouched =
+                        host.untouched_of(&job_run).await.unwrap_or_default();
+                    anyhow::Ok((reports, untouched))
+                },
+                move |(reports, untouched), out| {
+                    // A repository it has mounted and never changed has
+                    // nothing to land (ADR 0076): it is landed there.
+                    for repo in untouched {
+                        send_update(
+                            out,
+                            HostUpdate::LandedIn {
+                                run: failed_run.clone(),
+                                repo,
+                                landing: Ok(Landing {
+                                    changes: Vec::new(),
+                                    conflicts: Vec::new(),
+                                    head: String::new(),
+                                }),
+                            },
+                        );
+                    }
                     for (target, report) in reports {
                         let error = match report {
                             Ok(report) => {
