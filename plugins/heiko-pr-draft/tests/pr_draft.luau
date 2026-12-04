@@ -41,8 +41,33 @@ t.case("pr_draft hook composes expected draft fields", function()
 	t.equal(out.summary, "1 file over 3 turns")
 	t.equal(out.tests, "7 tests passed")
 	t.equal(out.body, "Added c.txt. 7 passed.\n\n---\nMade with heiko from run `run-1234567890`.")
-	t.equal(out.draft, true)
+	t.equal(out.draft, false)
 	t.equal(out.keep_pushing, true)
+end)
+
+t.case("pr_draft embeds issue id, Closes refs, and sibling repositories when provided", function()
+	local r = t.run({})
+	local out = r:pr_draft({
+		repo = "acme/api",
+		base = "main",
+		run_id = "run-abcdef123456",
+		run_title = "Auth token sync",
+		slug = "auth-token-sync",
+		prompt = "sync auth tokens across api and web",
+		answer = "Implemented token refresh. 12 passed.",
+		turns = 4,
+		changed = 3,
+		commits = {},
+		issue_id = "is-42",
+		issue_title = "Sync auth tokens across services",
+		closes = { "acme/api#19" },
+		sibling_repos = { "acme/web" },
+	})
+	t.equal(out.head, "heiko/is-42-auth-token-sync")
+	t.equal(out.title, "Sync auth tokens across services")
+	t.equal(string.find(out.body, "Closes acme/api#19", 1, true) ~= nil, true, out.body)
+	t.equal(string.find(out.body, "Paired repositories in this change set: `acme/web`.", 1, true) ~= nil, true, out.body)
+	t.equal(string.find(out.body, "(issue `is-42`)", 1, true) ~= nil, true, out.body)
 end)
 
 t.property("pr_title never exceeds 72 chars, has no trailing period, and is never empty", function(draw)

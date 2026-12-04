@@ -401,4 +401,128 @@ function github.checks(repo, commit)
 	return "running"
 end
 
+-- Aggregate review standing from `/pulls/{n}/reviews` and `requested_reviewers`.
+local function review_standing(repo, number, requested_reviewers)
+	local path = "/repos/" .. repo .. "/pulls/" .. string.format("%d", number) .. "/reviews"
+	local reviews, status = all_pages(path)
+	if reviews == nil then
+		if status == 404 or status == 403 then
+			return "none"
+		end
+		error("GitHub answered " .. tostring(status) .. " for the pull request reviews", 0)
+	end
+	local latest = {}
+	local order = {}
+	for _, r in ipairs(reviews) do
+		local login = type(r.user) == "table" and r.user.login or nil
+		local state = r.state
+		if type(login) == "string" and (state == "APPROVED" or state == "CHANGES_REQUESTED" or state == "DISMISSED") then
+			if latest[login] == nil then
+				table.insert(order, login)
+			end
+			latest[login] = state
+		end
+	end
+	local approved = false
+	for _, login in ipairs(order) do
+		local st = latest[login]
+		if st == "CHANGES_REQUESTED" then
+			return "changes_requested"
+		elseif st == "APPROVED" then
+			approved = true
+		end
+	end
+	local waiting = type(requested_reviewers) == "table" and #requested_reviewers > 0
+	if waiting then
+		return "pending"
+	elseif approved then
+		return "approved"
+	end
+	return "none"
+end
+
+-- Live state, head SHA, mergeability, review standing, and checks of a pull
+-- request (ADR 0077).
+function github.pull_status(repo, number)
+	local n = math.floor(tonumber(number) or 0)
+	local value = expect("GET", "/repos/" .. repo .. "/pulls/" .. string.format("%d", n), nil, "read the pull request")
+	local merged = type(value) == "table" and value.merged == true
+	local draft = type(value) == "table" and value.draft == true
+	local raw = type(value) == "table" and value.state or "open"
+	local state
+	if merged then
+		state = "merged"
+	elseif raw == "closed" then
+		state = "closed"
+	elseif draft then
+		state = "draft"
+	else
+		state = "open"
+	end
+	local head_sha = (type(value) == "table" and type(value.head) == "table" and type(value.head.sha) == "string") and value.head.sha or ""
+	local mergeable = json.null
+	if type(value) == "table" and type(value.mergeable) == "boolean" then
+		mergeable = value.mergeable
+	end
+	local review = "none"
+	local checks = "none"
+	if state == "open" or state == "draft" then
+		review = review_standing(repo, n, type(value) == "table" and value.requested_reviewers or nil)
+		if head_sha ~= "" then
+			checks = github.checks(repo, head_sha)
+		end
+	end
+	return {
+		state = state,
+		head_sha = head_sha,
+		mergeable = mergeable,
+		review = review,
+		checks = checks,
+	}
+end
+
+-- Merges pull request `number` guarded by `sha` using `method` ("squash",
+-- "merge", or "rebase").
+function github.merge_pull(repo, number, sha, method)
+	local n = math.floor(tonumber(number) or 0)
+	local body = { merge_method = method or "squash" }
+	if type(sha) == "string" and sha ~= "" then
+		body.sha = sha
+	end
+	local value = expect(
+		"PUT",
+		"/repos/" .. repo .. "/pulls/" .. string.format("%d", n) .. "/merge",
+		body,
+		"merge the pull request"
+	)
+	return { sha = (type(value) == "table" and type(value.sha) == "string") and value.sha or "" }
+end
+
+-- Updates the Markdown body of pull request `number` (for cross-linking
+-- sibling multi-repo pull requests).
+function github.update_pull(repo, number, body)
+	local n = math.floor(tonumber(number) or 0)
+	expect(
+		"PATCH",
+		"/repos/" .. repo .. "/pulls/" .. string.format("%d", n),
+		{ body = tostring(body or "") },
+		"update the pull request"
+	)
+	return { ok = true }
+end
+
+-- Fetches an issue from GitHub (`owner/repo#number`) for optional GitHub Issue
+-- linking (ADR 0077).
+function github.fetch_issue(repo, number)
+	local n = math.floor(tonumber(number) or 0)
+	local value = expect("GET", "/repos/" .. repo .. "/issues/" .. string.format("%d", n), nil, "read the issue")
+	return {
+		number = (type(value) == "table" and type(value.number) == "number") and value.number or n,
+		title = (type(value) == "table" and type(value.title) == "string") and value.title or "",
+		body = (type(value) == "table" and type(value.body) == "string") and value.body or "",
+		state = (type(value) == "table" and type(value.state) == "string") and value.state or "open",
+		url = (type(value) == "table" and type(value.html_url) == "string") and value.html_url or "",
+	}
+end
+
 return github

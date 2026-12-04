@@ -31,6 +31,18 @@ pub struct PrDraftInput {
     pub turns: u32,
     pub changed: usize,
     pub commits: Vec<PrDraftCommit>,
+    /// Project issue id working on this run, when present (ADR 0077).
+    #[serde(default)]
+    pub issue_id: Option<String>,
+    /// Project issue title, when titled (ADR 0077).
+    #[serde(default)]
+    pub issue_title: Option<String>,
+    /// Linked external forge issues (`owner/repo#N`) to close in this PR.
+    #[serde(default)]
+    pub closes: Vec<String>,
+    /// Other project repositories touched in the same multi-repo PR set.
+    #[serde(default)]
+    pub sibling_repos: Vec<String>,
 }
 
 /// Output returned by the `heiko.pr-draft` slot.

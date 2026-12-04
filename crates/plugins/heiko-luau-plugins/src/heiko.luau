@@ -165,7 +165,18 @@ end
 -- hooks it has.
 function heiko._forge(forge)
 	local hooks = array({})
-	for _, name in ipairs({ "account", "repos", "can_push", "open_pull", "checks", "refused" }) do
+	for _, name in ipairs({
+		"account",
+		"repos",
+		"can_push",
+		"open_pull",
+		"checks",
+		"refused",
+		"pull_status",
+		"merge_pull",
+		"update_pull",
+		"fetch_issue",
+	}) do
 		if type(forge[name]) == "function" then
 			table.insert(hooks, name)
 		end

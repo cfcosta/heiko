@@ -1001,6 +1001,134 @@ impl heiko_ui_plugin::forge::Forge for LuauForge {
             })
         })
     }
+
+    fn pull_status<'a>(
+        &'a self,
+        full_name: &'a str,
+        number: u64,
+    ) -> heiko_ui_plugin::registry::HostFuture<
+        'a,
+        anyhow::Result<heiko_ui_plugin::forge::PullStatus>,
+    > {
+        use heiko_ui_plugin::forge::{
+            Checks,
+            PullState,
+            PullStatus,
+            ReviewDecision,
+        };
+        Box::pin(async move {
+            let answer = self
+                .ask(
+                    "pull_status",
+                    json!({ "repo": full_name, "number": number }),
+                )
+                .await?;
+            let state = match answer["state"].as_str() {
+                Some("open") => PullState::Open,
+                Some("draft") => PullState::Draft,
+                Some("merged") => PullState::Merged,
+                Some("closed") => PullState::Closed,
+                other => anyhow::bail!(
+                    "`pull_status` answered unknown `state`: {other:?}"
+                ),
+            };
+            let review = match answer["review"].as_str().unwrap_or("none") {
+                "approved" => ReviewDecision::Approved,
+                "changes_requested" => ReviewDecision::ChangesRequested,
+                "pending" => ReviewDecision::Pending,
+                _ => ReviewDecision::None,
+            };
+            let checks = match answer["checks"].as_str().unwrap_or("none") {
+                "running" => Checks::Running,
+                "passed" => Checks::Passed,
+                "failed" => Checks::Failed,
+                _ => Checks::None,
+            };
+            Ok(PullStatus {
+                state,
+                head_sha: answer["head_sha"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .to_owned(),
+                mergeable: answer["mergeable"].as_bool(),
+                review,
+                checks,
+            })
+        })
+    }
+
+    fn merge_pull<'a>(
+        &'a self,
+        full_name: &'a str,
+        number: u64,
+        expected_head_sha: &'a str,
+        method: heiko_ui_plugin::forge::MergeMethod,
+    ) -> heiko_ui_plugin::registry::HostFuture<'a, anyhow::Result<String>> {
+        Box::pin(async move {
+            let answer = self
+                .ask(
+                    "merge_pull",
+                    json!({
+                        "repo": full_name,
+                        "number": number,
+                        "sha": expected_head_sha,
+                        "method": method.as_str(),
+                    }),
+                )
+                .await?;
+            Ok(answer["sha"].as_str().unwrap_or_default().to_owned())
+        })
+    }
+
+    fn update_pull_body<'a>(
+        &'a self,
+        full_name: &'a str,
+        number: u64,
+        body: &'a str,
+    ) -> heiko_ui_plugin::registry::HostFuture<'a, anyhow::Result<()>> {
+        Box::pin(async move {
+            let _ = self
+                .ask(
+                    "update_pull",
+                    json!({
+                        "repo": full_name,
+                        "number": number,
+                        "body": body,
+                    }),
+                )
+                .await?;
+            Ok(())
+        })
+    }
+
+    fn fetch_issue<'a>(
+        &'a self,
+        full_name: &'a str,
+        number: u64,
+    ) -> heiko_ui_plugin::registry::HostFuture<
+        'a,
+        anyhow::Result<heiko_ui_plugin::forge::ForgeIssue>,
+    > {
+        Box::pin(async move {
+            let answer = self
+                .ask(
+                    "fetch_issue",
+                    json!({ "repo": full_name, "number": number }),
+                )
+                .await?;
+            let num = answer["number"].as_u64().unwrap_or(number);
+            Ok(heiko_ui_plugin::forge::ForgeIssue {
+                number: num,
+                title: answer["title"].as_str().unwrap_or_default().to_owned(),
+                body: answer["body"].as_str().unwrap_or_default().to_owned(),
+                state: answer["state"]
+                    .as_str()
+                    .unwrap_or("open")
+                    .to_owned(),
+                url: answer["url"].as_str().unwrap_or_default().to_owned(),
+            })
+        })
+    }
 }
 
 /// The repository `url` names on the forge at `host`, as `owner/name`: an

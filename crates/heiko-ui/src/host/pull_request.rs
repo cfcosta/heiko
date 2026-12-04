@@ -125,6 +125,10 @@ impl Host {
                         removed: commit.removed,
                     })
                     .collect(),
+                issue_id: None,
+                issue_title: None,
+                closes: Vec::new(),
+                sibling_repos: Vec::new(),
             })
             .await?;
         let draft = PullRequest {

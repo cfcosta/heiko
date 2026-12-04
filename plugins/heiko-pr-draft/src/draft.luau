@@ -77,16 +77,48 @@ function M.compose(input: { [string]: any }): { [string]: any }
 	end
 	local turns = math.floor(tonumber(input.turns) or 0)
 	local changed = math.floor(tonumber(input.changed) or 0)
-	local head = "heiko/" .. slug .. "-" .. heiko.text.tail(run_id, 6)
+	local issue_id = heiko.values.opt(input.issue_id)
+	local issue_title = heiko.values.opt(input.issue_title)
+	local head
+	if type(issue_id) == "string" and issue_id ~= "" then
+		head = "heiko/" .. issue_id .. "-" .. slug
+	else
+		head = "heiko/" .. slug .. "-" .. heiko.text.tail(run_id, 6)
+	end
+	local title_source = prompt
+	if type(issue_title) == "string" and heiko.text.trim(issue_title) ~= "" then
+		title_source = issue_title
+	end
+	local extras = {}
+	if type(input.closes) == "table" then
+		for _, ref in ipairs(input.closes) do
+			if type(ref) == "string" and ref ~= "" then
+				table.insert(extras, "Closes " .. ref)
+			end
+		end
+	end
+	if type(input.sibling_repos) == "table" and #input.sibling_repos > 0 then
+		table.insert(extras, "Paired repositories in this change set: `" .. table.concat(input.sibling_repos, "`, `") .. "`.")
+	end
+	local footer = "Made with heiko from run `" .. run_id .. "`"
+	if type(issue_id) == "string" and issue_id ~= "" then
+		footer = footer .. " (issue `" .. issue_id .. "`)"
+	end
+	footer = footer .. "."
+	local body = answer
+	if #extras > 0 then
+		body = body .. "\n\n" .. table.concat(extras, "\n")
+	end
+	body = body .. "\n\n---\n" .. footer
 	return {
 		head = head,
-		title = M.pr_title(prompt),
-		body = answer .. "\n\n---\nMade with heiko from run `" .. run_id .. "`.",
+		title = M.pr_title(title_source),
+		body = body,
 		-- What the run did, as the pull request's end card says it under
 		-- its branch (the board `tool-states` of ADR 0075).
 		summary = heiko.count.plural(changed, "file") .. " over " .. heiko.count.plural(turns, "turn"),
 		tests = M.tests_passed(answer),
-		draft = true,
+		draft = false,
 		keep_pushing = true,
 	}
 end

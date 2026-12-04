@@ -47,13 +47,69 @@ pub struct Opened {
 }
 
 /// How the checks on a commit stand.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Checks {
     Running,
     Passed,
     Failed,
     /// The repository runs no checks.
     None,
+}
+
+/// Lifecycle state of a pull request on the forge (ADR 0077).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum PullState {
+    Open,
+    Draft,
+    Merged,
+    Closed,
+}
+
+/// Aggregate review standing on an open pull request (ADR 0077).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ReviewDecision {
+    None,
+    Pending,
+    Approved,
+    ChangesRequested,
+}
+
+/// Strategy used when merging a pull request from heiko.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum MergeMethod {
+    Squash,
+    Merge,
+    Rebase,
+}
+
+impl MergeMethod {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Squash => "squash",
+            Self::Merge => "merge",
+            Self::Rebase => "rebase",
+        }
+    }
+}
+
+/// Live status of a pull request on the forge (ADR 0077).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PullStatus {
+    pub state: PullState,
+    pub head_sha: String,
+    pub mergeable: Option<bool>,
+    pub review: ReviewDecision,
+    pub checks: Checks,
+}
+
+/// Metadata of an external issue on the forge (`owner/repo#number`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ForgeIssue {
+    pub number: u64,
+    pub title: String,
+    pub body: String,
+    pub state: String,
+    pub url: String,
 }
 
 /// Where repositories are hosted: what fills [`FORGE`].
@@ -119,4 +175,63 @@ pub trait Forge: Send + Sync {
         full_name: &'a str,
         head: &'a str,
     ) -> HostFuture<'a, anyhow::Result<Checks>>;
+
+    /// Reads the live state, head SHA, mergeability, review decision, and
+    /// check standing of pull request `number` in `full_name` (ADR 0077).
+    fn pull_status<'a>(
+        &'a self,
+        full_name: &'a str,
+        number: u64,
+    ) -> HostFuture<'a, anyhow::Result<PullStatus>> {
+        let name = self.name().to_owned();
+        let _ = (full_name, number);
+        Box::pin(async move {
+            anyhow::bail!("{name} does not implement `pull_status`")
+        })
+    }
+
+    /// Merges pull request `number` in `full_name`, guarded by
+    /// `expected_head_sha` so stale heads never merge (ADR 0077).
+    fn merge_pull<'a>(
+        &'a self,
+        full_name: &'a str,
+        number: u64,
+        expected_head_sha: &'a str,
+        method: MergeMethod,
+    ) -> HostFuture<'a, anyhow::Result<String>> {
+        let name = self.name().to_owned();
+        let _ = (full_name, number, expected_head_sha, method);
+        Box::pin(async move {
+            anyhow::bail!("{name} does not implement `merge_pull`")
+        })
+    }
+
+    /// Updates the Markdown description of pull request `number` in
+    /// `full_name` (used to cross-link sibling PRs in a multi-repo batch).
+    fn update_pull_body<'a>(
+        &'a self,
+        full_name: &'a str,
+        number: u64,
+        body: &'a str,
+    ) -> HostFuture<'a, anyhow::Result<()>> {
+        let name = self.name().to_owned();
+        let _ = (full_name, number, body);
+        Box::pin(async move {
+            anyhow::bail!("{name} does not implement `update_pull`")
+        })
+    }
+
+    /// Fetches issue `number` from `full_name` for optional GitHub Issue
+    /// linking (ADR 0077).
+    fn fetch_issue<'a>(
+        &'a self,
+        full_name: &'a str,
+        number: u64,
+    ) -> HostFuture<'a, anyhow::Result<ForgeIssue>> {
+        let name = self.name().to_owned();
+        let _ = (full_name, number);
+        Box::pin(async move {
+            anyhow::bail!("{name} does not implement `fetch_issue`")
+        })
+    }
 }

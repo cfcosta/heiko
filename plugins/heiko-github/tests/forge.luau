@@ -265,3 +265,81 @@ t.case("a refused push says the app writes only where it is installed, and where
 	t.equal(string.find(why, "GitHub refused the push to cfcosta/rust-dev-tools.nix", 1, true) ~= nil, true, why)
 	t.equal(string.find(why, "/installations/new", 1, true) ~= nil, true, why)
 end)
+
+t.case("pull_status reports open/draft/merged/closed, reviews, and check standing", function()
+	local http = route({
+		["GET /repos/o/r/pulls/10"] = {
+			json = {
+				state = "open",
+				draft = false,
+				merged = false,
+				mergeable = true,
+				head = { sha = "sha10" },
+				requested_reviewers = {},
+			},
+		},
+		["GET /repos/o/r/pulls/10/reviews?per_page=100&page=1"] = {
+			json = {
+				{ user = { login = "ann" }, state = "CHANGES_REQUESTED" },
+				{ user = { login = "ann" }, state = "APPROVED" },
+			},
+		},
+		["GET /repos/o/r/commits/sha10/check-runs?per_page=100&page=1"] = {
+			json = { check_runs = { { status = "completed", conclusion = "success" } } },
+		},
+		["GET /repos/o/r/pulls/11"] = {
+			json = {
+				state = "closed",
+				draft = false,
+				merged = true,
+				head = { sha = "sha11" },
+			},
+		},
+	})
+	local r = t.run({ http = http, secrets = { github = true } })
+	t.equal(r:forge("pull_status", { repo = "o/r", number = 10 }), {
+		state = "open",
+		head_sha = "sha10",
+		mergeable = true,
+		review = "approved",
+		checks = "passed",
+	})
+	t.equal(r:forge("pull_status", { repo = "o/r", number = 11 }), {
+		state = "merged",
+		head_sha = "sha11",
+		mergeable = json.null,
+		review = "none",
+		checks = "none",
+	})
+end)
+
+t.case("merge_pull, update_pull, and fetch_issue talk to GitHub's REST endpoints", function()
+	local http, asked = route({
+		["PUT /repos/o/r/pulls/10/merge"] = { json = { sha = "merged-sha", merged = true } },
+		["PATCH /repos/o/r/pulls/10"] = { json = { number = 10 } },
+		["GET /repos/o/r/issues/7"] = {
+			json = {
+				number = 7,
+				title = "Support multi-repo landing",
+				body = "Track PRs per issue.",
+				state = "open",
+				html_url = "https://github.com/o/r/issues/7",
+			},
+		},
+	})
+	local r = t.run({ http = http, secrets = { github = true } })
+	t.equal(
+		r:forge("merge_pull", { repo = "o/r", number = 10, sha = "sha10", method = "squash" }),
+		{ sha = "merged-sha" }
+	)
+	t.equal(json.decode(asked[1].body), { sha = "sha10", merge_method = "squash" })
+	t.equal(r:forge("update_pull", { repo = "o/r", number = 10, body = "Paired with o/web#4" }), { ok = true })
+	t.equal(json.decode(asked[2].body), { body = "Paired with o/web#4" })
+	t.equal(r:forge("fetch_issue", { repo = "o/r", number = 7 }), {
+		number = 7,
+		title = "Support multi-repo landing",
+		body = "Track PRs per issue.",
+		state = "open",
+		url = "https://github.com/o/r/issues/7",
+	})
+end)

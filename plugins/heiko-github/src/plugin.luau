@@ -214,6 +214,18 @@ return heiko.plugin({
 		checks = function(input)
 			return github.checks(input.repo, input.head)
 		end,
+		pull_status = function(input)
+			return github.pull_status(input.repo, input.number)
+		end,
+		merge_pull = function(input)
+			return github.merge_pull(input.repo, input.number, input.sha, input.method)
+		end,
+		update_pull = function(input)
+			return github.update_pull(input.repo, input.number, input.body)
+		end,
+		fetch_issue = function(input)
+			return github.fetch_issue(input.repo, input.number)
+		end,
 		-- Why a push GitHub refused was refused.
 		refused = function(input)
 			return github.push_refused(input.repo)
