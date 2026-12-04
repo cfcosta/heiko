@@ -711,28 +711,31 @@ heiko-luau-plugins the plugins repository.
   A plugin's settings may have a project's own copy (`SCOPE` is a
   project's id, ADR 0029).
   Test: `project_tests` in `heiko-ui-plugin`.
-- **Issues.** Every run works on an issue
+- **Issues.** An issue is work that changes code
   ([0075](../decisions/0075-projects-an-inbox-issues-and-runs.md)).
   Core knows an issue as an id on the run (`RunView::issue`,
   `RunInfo::issue`) and names no plugin: it asks whichever plugin
   answers for the rest. As a run starts, its first message stored, the
   host calls `HostHalf::run_started(host, project, started, cx)` on each
   plugin in the registry's order, with `RunStarted { run, issue, parent,
-  text, repo }`: `issue` the id it was started on (none for a new
-  issue), `parent` the run it is a fork of, `repo` its home by name. The
-  first plugin that answers an id names the run's issue; with none, the
-  run keeps the one it was started on, if any. A fork works on its
-  parent's issue, whatever a plugin answers; a fork of a main chat,
-  which has none, on the plugin's answer. A main chat is a
+  text, repo }`: `issue` the id it was started on (none when it starts
+  on none), `parent` the run it is a fork of, `repo` its home by name.
+  The first plugin that answers an id names the run's issue; with none,
+  the run keeps the one it was started on, if any, or has none. A fork
+  works on its parent's issue, whatever a plugin answers. While a run
+  has no issue, the host asks again as each of its steps ends and as it
+  ends, with `RunStarted { run, repo }` alone (no issue, no parent, no
+  text): the plugin answers the issue the run's agent opened by then,
+  or none, and makes nothing. A main chat is a
   conversation: it has no issue, no plugin hears of it, and its
   sub-agents work on none, no plugin hearing them start either. The run
   records the id under `HOST_RECORD` as an `IssueRecord { issue }`,
-  itself, at its next event (`HostRecord::of` reads it back, so a stored
-  run names the same issue after a restart). An `IssueHead` or
-  `IssueRef` with an empty `title` is one its run's agent has not
-  titled yet: every screen draws `points::UNTITLED` ("Untitled") in its
-  place (`IssueHead::shown_title`).
-  `WorkspaceEvent::NewRun` carries `issue` (none is a new issue), and so
+  itself, at its next event, and reports it (`RunEvent::PluginReport`):
+  every interface's `RunView` takes the issue from it at once, so a run
+  whose agent opened its issue mid-run shows as that issue's on the
+  computer and on phones (`HostRecord::of` reads it back, so a stored
+  run names the same issue after a restart).
+  `WorkspaceEvent::NewRun` carries `issue` (none starts it on none), and so
   does `Conversations::start(repo, text, issue)`. When a run lands, the
   host calls `HostHalf::run_landed(host, project, landed, cx)` on every
   plugin with `RunLanded { run, repos }`, the repositories it landed in
@@ -1181,19 +1184,21 @@ names it (`heiko-luau-plugins-host`'s `tests/projects.rs` unless said).
   is a project heiko does not list
   (`a_chat_starts_in_a_project_and_one_of_its_repositories`,
   `a_runs_chat_starts_in_its_home_by_default`). With `issue`, an
-  issue's id, the chat works on that issue; with none, on a new one
+  issue's id, the chat works on that issue; with none, on none
   (`a_chat_starts_on_the_issue_it_names`).
 - **Issues.** A plugin that keeps a project's issues (ADR 0075) has
   two more hooks of a project outside a run, each on its store there.
   `run_started(input, model, env)` hears each run of the project that
   starts, `input` being `{ run, issue?, parent?, text, repo }`: `issue`
-  the id the run was started on (nil for a new issue), `parent` the run
-  it is a fork of, `repo` its home by name. It adds the run to that
-  issue, or makes one, and returns the issue's id, a string; nil leaves
-  the run to the next plugin. heiko-issues makes a new one with no
-  title, `text` its description word for word, and gives the run's
-  agent `issue_title` to name it (only its own run's issue); a title is
-  never cut from `text`. `run_landed(input, model, env)` hears
+  the id the run was started on (nil when it starts on none), `parent`
+  the run it is a fork of, `repo` its home by name. It adds the run to
+  that issue, or its parent's, and returns the issue's id, a string;
+  nil leaves the run to the next plugin, and a run started on none has
+  none. heiko asks again as the run's steps end, with `{ run, repo }`
+  alone: the answer is the issue the run has by then. heiko-issues
+  makes no issue as a run starts: the run's agent opens one with
+  `issue_open` once its work turns to changing code (a title and what
+  it found), or joins one by its id. `run_landed(input, model, env)` hears
   each landing, `input` being `{ run, repos }`, the names of the
   repositories the run landed in. What the plugin keeps of the project
   is read again after each

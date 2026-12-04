@@ -1,12 +1,15 @@
-//! Every run works on an issue (ADR 0075): the host knows the issue as
-//! an id on the run, and asks the plugin that keeps the project's
-//! issues for the rest as a run starts.
+//! An issue is work that changes code (ADR 0075): the host knows the
+//! issue as an id on the run, and asks the plugin that keeps the
+//! project's issues for the rest as a run starts, and again as each of
+//! its steps ends while it has none.
 //!
 //! The model is a host with one repository and a plugin that keeps
-//! issues in memory, under the person's and heiko's messages to the main
-//! chat, new runs on a new issue or a named one, forks of the main chat,
-//! and restarts. The plugin answers as the contract says, or as one that
-//! breaks it would: another issue than the one named, or nothing.
+//! issues in memory, with a tool that opens a run's issue, under the
+//! person's and heiko's messages to the main chat, new runs on no issue
+//! or a named one, runs that only read, runs whose agent opens their
+//! issue or joins one, forks, and restarts. The plugin answers a start
+//! as the contract says, or as one that breaks it would: another issue
+//! than the one named, or nothing.
 //!
 //! The laws, after every step:
 //!
@@ -15,13 +18,12 @@
 //! - the plugin hears of each run that started exactly once, with the
 //!   issue it was started on, the run it is a fork of, what it was asked
 //!   and where;
-//! - a fork works on its parent's issue, whatever the plugin answers; a
-//!   fork of the main chat, which has none, on the plugin's answer;
-//! - a run started on an issue works on it when the plugin keeps to the
-//!   contract, and on the plugin's answer otherwise; one the plugin says
-//!   nothing of works on the issue it was started on, if any;
-//! - while the plugin keeps to the contract, every run that started has
-//!   an issue;
+//! - a run started on no issue has none until its agent opens one; one
+//!   started on an issue, or a fork of a run that has one, has it from
+//!   the start, when the plugin keeps to the contract;
+//! - a fork works on its parent's issue, whatever the plugin answers;
+//! - a run whose agent opens its issue, or joins one, works on that
+//!   issue from that step on; one that only reads never gets one;
 //! - the issue a run names is the same in its view, in the host and in
 //!   history, and the same again after a restart.
 
@@ -31,13 +33,19 @@
 )]
 
 use std::{
+    collections::BTreeMap,
     path::PathBuf,
-    sync::{Mutex, Once},
+    sync::{Arc, Mutex, Once},
     time::{Duration, Instant},
 };
 
 use hegel::{HealthCheck, TestCase, generators as gs};
-use heiko_agent::{agent::Agent, event::RunEvent, tool::RunId};
+use heiko_agent::{
+    agent::Agent,
+    event::RunEvent,
+    error::ToolError,
+    tool::{AgentTool, RunId, ToolCtx, ToolOutput},
+};
 use heiko_testing::{git::git, scripted::ScriptedModel};
 use heiko_ui::{
     accounts::Credentials,
@@ -70,8 +78,7 @@ const WAIT: Duration = Duration::from_secs(60);
     Debug, Clone, Copy, Default, PartialEq, Eq, hegel::PrettyPrintable,
 )]
 enum Mode {
-    /// As the contract says: the issue the run was started on, or a new
-    /// one.
+    /// As the contract says: the issue the run was started on, or none.
     #[default]
     Kept,
     /// A new issue, whatever the run was started on.
@@ -97,6 +104,11 @@ struct Book {
     made: u32,
     started: Vec<Heard>,
     landed: Vec<(ProjectId, RunLanded)>,
+    /// The issue of each run the tracker gave one: by its start, or as
+    /// its agent opened one.
+    issues: BTreeMap<RunId, String>,
+    /// How often the host asked again which issue a run works on.
+    asked: usize,
 }
 
 static BOOK: Mutex<Book> = Mutex::new(Book {
@@ -104,7 +116,74 @@ static BOOK: Mutex<Book> = Mutex::new(Book {
     made: 0,
     started: Vec::new(),
     landed: Vec::new(),
+    issues: BTreeMap::new(),
+    asked: 0,
 });
+
+/// Whether `started` is the host asking again which issue a run works
+/// on by now, as each of its steps ends: it names nothing, and says
+/// nothing was asked.
+fn asks_again(started: &RunStarted) -> bool {
+    started.issue.is_none()
+        && started.parent.is_none()
+        && started.text.is_empty()
+}
+
+/// The tool that opens the run's issue, as the agent calls it once its
+/// work turns to changing code: a new one, or the one `id` names.
+struct OpenIssue;
+
+#[async_trait::async_trait]
+impl AgentTool for OpenIssue {
+    fn name(&self) -> &str {
+        "issue_open"
+    }
+    fn description(&self) -> &str {
+        "Opens this run's issue."
+    }
+    fn parameters(&self) -> &serde_json::Value {
+        static SCHEMA: std::sync::LazyLock<serde_json::Value> =
+            std::sync::LazyLock::new(|| {
+                serde_json::json!({
+                    "type": "object",
+                    "properties": { "id": { "type": "string" } },
+                })
+            });
+        &SCHEMA
+    }
+    async fn call(
+        &self,
+        args: serde_json::Value,
+        ctx: ToolCtx,
+    ) -> Result<ToolOutput, ToolError> {
+        let mut book = book();
+        if let Some(had) = book.issues.get(&ctx.run) {
+            return Err(ToolError::Message(format!("works on {had} already")));
+        }
+        let id = match args["id"].as_str() {
+            Some(id) => id.to_owned(),
+            None => {
+                book.made += 1;
+                format!("is-{}", book.made)
+            }
+        };
+        book.issues.insert(ctx.run.clone(), id.clone());
+        Ok(ToolOutput::text(format!("opened {id}")))
+    }
+}
+
+/// What the tracker adds to every run: the tool that opens its issue.
+struct OpenIssues;
+
+#[async_trait::async_trait]
+impl heiko_agent::plugin::Plugin for OpenIssues {
+    fn name(&self) -> &str {
+        NAME
+    }
+    fn tools(&self) -> Vec<Arc<dyn AgentTool>> {
+        vec![Arc::new(OpenIssue)]
+    }
+}
 
 fn book() -> std::sync::MutexGuard<'static, Book> {
     BOOK.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
@@ -124,7 +203,9 @@ impl UiPlugin for Tracker {
     }
 
     fn declaration(&self) -> heiko_ui_plugin::Declaration {
+        // Its tool that opens a run's issue.
         heiko_ui_plugin::Declaration::new()
+            .seams(&[heiko_ui_plugin::Seam::Tools])
     }
 
     fn manifest(&self) -> Manifest<Self> {
@@ -144,7 +225,7 @@ impl HostHalf for TrackerHost {
         _: &RunCtx,
         _: &(),
     ) -> anyhow::Result<Vec<Box<dyn heiko_agent::plugin::Plugin>>> {
-        Ok(Vec::new())
+        Ok(vec![Box::new(OpenIssues)])
     }
 
     async fn catalog(&self, _: &(), _: &HostCx, _: &()) -> PluginInfo {
@@ -159,18 +240,26 @@ impl HostHalf for TrackerHost {
         _: &HostCx,
     ) -> Option<String> {
         let mut book = book();
-        let named = match book.mode {
-            Mode::Kept => started.issue.clone(),
-            Mode::Other | Mode::Nothing => None,
-        };
-        let answered = match (book.mode, named) {
-            (Mode::Nothing, _) => None,
-            (_, Some(named)) => Some(named),
-            (_, None) => {
-                book.made += 1;
-                Some(format!("is-{}", book.made))
+        // Asked again: the issue the run has by now, and nothing made.
+        if asks_again(started) {
+            book.asked += 1;
+            return book.issues.get(&started.run).cloned();
+        }
+        let answered = if let Some(had) = book.issues.get(&started.run) {
+            Some(had.clone())
+        } else {
+            match book.mode {
+                Mode::Kept => started.issue.clone(),
+                Mode::Nothing => None,
+                Mode::Other => {
+                    book.made += 1;
+                    Some(format!("is-{}", book.made))
+                }
             }
         };
+        if let Some(answered) = &answered {
+            book.issues.insert(started.run.clone(), answered.clone());
+        }
         book.started.push(Heard {
             project: project.id.clone(),
             started: started.clone(),
@@ -436,11 +525,30 @@ impl Hosts {
         self.write_to_main(mode, Writer::Person, &text);
     }
 
-    /// A new run, on `given` or a new issue.
-    fn start_run(&mut self, mode: Mode, given: Option<String>) {
+    /// A new run, on `given` or on none. With `opens`, its agent opens
+    /// its issue in its first step, a new one or the one named: only a
+    /// run started on none does.
+    fn start_run(
+        &mut self,
+        mode: Mode,
+        given: Option<String>,
+        opens: Option<Option<String>>,
+    ) {
+        assert!(opens.is_none() || given.is_none());
         book().mode = mode;
         let text = self.words();
-        let _ = self.llm.clone().turn(|t| t.text("done"));
+        let llm = self.llm.clone();
+        let llm = match &opens {
+            Some(id) => {
+                let args = match id {
+                    Some(id) => serde_json::json!({ "id": id }),
+                    None => serde_json::json!({}),
+                };
+                llm.turn(|t| t.tool_call("issue_open", args))
+            }
+            None => llm,
+        };
+        let _ = llm.turn(|t| t.text("done"));
         let host = self.host();
         let view = host
             .block_on(host.start_on(
@@ -463,19 +571,68 @@ impl Hosts {
             }
         );
         // The plugin's answer, else what it was started on.
-        let issue = heard.answered.or(given.clone());
-        if mode == Mode::Kept {
-            assert!(issue.is_some(), "a run that started has an issue");
-            if given.is_some() {
-                assert_eq!(issue, given, "it works on the issue it named");
-            }
+        let started = heard.answered.or(given.clone());
+        if mode == Mode::Kept && opens.is_none() {
+            assert_eq!(
+                started, given,
+                "it works on the issue it named, or none"
+            );
         }
-        assert_eq!(view.issue, issue, "the view it starts with says so");
+        assert_eq!(view.issue, started, "the view it starts with says so");
+        // Its agent's issue, once it opened one.
+        let issue = match &opens {
+            Some(_) => {
+                let opened = book().issues.get(&view.id).cloned();
+                assert!(opened.is_some(), "its agent opened its issue");
+                started.or(opened)
+            }
+            None => started,
+        };
         self.chats.push(Known {
             id: view.id,
             issue,
             heard: 1,
         });
+    }
+
+    /// A run that ended goes on: its agent only reads, or turns to
+    /// changing code and opens its issue, a new one or one `joins`
+    /// names. A run that has an issue keeps it; one that has none gets
+    /// the one its agent opened, and none from only reading.
+    fn go_on(&mut self, at: usize, opens: Option<Option<String>>) {
+        let known = self.chats[at].clone();
+        let llm = self.llm.clone();
+        let llm = match &opens {
+            Some(id) => {
+                let args = match id {
+                    Some(id) => serde_json::json!({ "id": id }),
+                    None => serde_json::json!({}),
+                };
+                llm.turn(|t| t.tool_call("issue_open", args))
+            }
+            None => llm,
+        };
+        let _ = llm.turn(|t| t.text("read it all"));
+        let text = self.words();
+        let heard = book().started.len();
+        let asked = book().asked;
+        let host = self.host();
+        host.block_on(host.resume(
+            &known.id,
+            text.as_str(),
+            &ModelChoice::default(),
+        ))
+        .unwrap();
+        self.wait(&known.id);
+        assert_eq!(book().started.len(), heard, "going on is no start");
+        if known.issue.is_none() {
+            assert!(book().asked > asked, "the host asks as its steps end");
+            if opens.is_some() {
+                let opened = book().issues.get(&known.id).cloned();
+                assert!(opened.is_some(), "its agent opened its issue");
+                self.chats[at].issue = opened;
+            }
+        }
     }
 
     /// The person forks the main chat.
@@ -519,11 +676,11 @@ impl Hosts {
                 repo: REPO.to_owned(),
             }
         );
-        // The main chat has no issue to give it: the plugin's answer, a
-        // new one when it keeps to the contract.
+        // The main chat has no issue to give it: the plugin's answer,
+        // none when it keeps to the contract.
         let issue = heard.answered;
-        if mode != Mode::Nothing {
-            assert!(issue.is_some(), "a fork of the main chat has an issue");
+        if mode == Mode::Kept {
+            assert_eq!(issue, None, "a fork of a run with no issue has none");
         }
         assert_eq!(view.issue, issue, "the view it starts with says so");
         self.chats.push(Known {
@@ -628,7 +785,22 @@ impl Hosts {
     fn a_run_starts(&mut self, tc: TestCase) {
         let mode = draw_mode(&tc);
         let given = self.draw_issue(&tc);
-        self.start_run(mode, given);
+        let opens = match given {
+            None if tc.draw(gs::booleans()) => Some(self.draw_issue(&tc)),
+            _ => None,
+        };
+        self.start_run(mode, given, opens);
+    }
+
+    /// A run goes on: it reads, or opens its issue or joins one.
+    #[rule(weight = 4)]
+    fn a_run_goes_on(&mut self, tc: TestCase) {
+        if self.chats.is_empty() {
+            return;
+        }
+        let at = tc.draw(gs::integers().max_value(self.chats.len() - 1));
+        let opens = tc.draw(gs::booleans()).then(|| self.draw_issue(&tc));
+        self.go_on(at, opens);
     }
 
     #[rule(weight = 3)]
@@ -670,9 +842,9 @@ fn every_run_works_on_one_issue_nightly(tc: TestCase) {
 
 /// The whole of it once, by hand, with a plugin that keeps to the
 /// contract: the main chat gets no issue at its messages; a new run gets
-/// a new issue, or the one it names; a fork of the main chat a new one;
-/// and each names the same issue after a restart, when no plugin hears
-/// of them again.
+/// none, or the one it names; a fork of the main chat none; and each
+/// names the same issue after a restart, when no plugin hears of them
+/// again.
 #[test]
 fn runs_name_their_issues_across_a_restart() {
     let mut hosts = Hosts::new();
@@ -680,9 +852,9 @@ fn runs_name_their_issues_across_a_restart() {
     hosts.say_to_main(Mode::Kept);
     hosts.say_to_main(Mode::Kept);
     assert_eq!((hosts.main.issue.clone(), book().started.len()), (None, 0));
-    hosts.start_run(Mode::Kept, None);
-    hosts.start_run(Mode::Kept, Some("is-1".into()));
-    hosts.start_run(Mode::Kept, Some("is-elsewhere".into()));
+    hosts.start_run(Mode::Kept, None, None);
+    hosts.start_run(Mode::Kept, Some("is-1".into()), None);
+    hosts.start_run(Mode::Kept, Some("is-elsewhere".into()), None);
     hosts.fork_main(Mode::Kept);
     let issues = |hosts: &Hosts| -> Vec<Option<String>> {
         hosts.chats.iter().map(|chat| chat.issue.clone()).collect()
@@ -690,16 +862,101 @@ fn runs_name_their_issues_across_a_restart() {
     let some = |id: &str| Some(id.to_owned());
     assert_eq!(
         issues(&hosts),
-        [some("is-1"), some("is-1"), some("is-elsewhere"), some("is-2")]
+        [None, some("is-1"), some("is-elsewhere"), None]
     );
     hosts.check();
     hosts.restart();
     hosts.check();
     hosts.say_to_main(Mode::Kept);
     hosts.fork_main(Mode::Kept);
-    assert_eq!(hosts.chats.last().unwrap().issue, some("is-3"));
+    assert_eq!(hosts.chats.last().unwrap().issue, None);
     hosts.check();
     assert_eq!(book().started.len(), 5);
+}
+
+/// The person's case: a run that only reads makes no issue, however
+/// long it goes on; once its work turns to changing code its agent
+/// opens one, and from that step the run works on it, in the host, in
+/// history and after a restart. One that opens its issue in its first
+/// step has it as that step ends, and one joins an issue there is.
+#[test]
+fn a_run_that_only_reads_makes_no_issue_then_opens_one_as_it_edits() {
+    let mut hosts = Hosts::new();
+    hosts.start_run(Mode::Kept, None, None);
+    assert_eq!(hosts.chats[0].issue, None);
+    hosts.go_on(0, None);
+    hosts.go_on(0, None);
+    assert_eq!(hosts.chats[0].issue, None, "reading makes no issue");
+    hosts.check();
+    hosts.go_on(0, Some(None));
+    assert_eq!(hosts.chats[0].issue.as_deref(), Some("is-1"));
+    hosts.check();
+    hosts.restart();
+    hosts.check();
+    // It has one: opening again changes nothing.
+    hosts.go_on(0, Some(None));
+    assert_eq!(hosts.chats[0].issue.as_deref(), Some("is-1"));
+    hosts.start_run(Mode::Kept, None, Some(None));
+    assert_eq!(hosts.chats[1].issue.as_deref(), Some("is-2"));
+    hosts.start_run(Mode::Kept, None, Some(Some("is-1".into())));
+    assert_eq!(hosts.chats[2].issue.as_deref(), Some("is-1"));
+    hosts.check();
+    hosts.restart();
+    hosts.check();
+}
+
+/// A fork of a run that has an issue works on it from the start: the
+/// plugin hears it named, with the run it is a fork of.
+#[test]
+fn a_fork_of_a_run_with_an_issue_has_it_from_the_start() {
+    let mut hosts = Hosts::new();
+    book().mode = Mode::Kept;
+    let write = serde_json::json!({ "path": "a.txt", "content": "x\n" });
+    let commit = serde_json::json!({ "message": "feat: a.txt" });
+    let _ = hosts
+        .llm
+        .clone()
+        .turn(|t| t.tool_call("write", write))
+        .turn(|t| t.tool_call("vcs_commit", commit))
+        .turn(|t| t.text("done"));
+    let host = hosts.host();
+    let parent = host
+        .block_on(host.start_on(
+            "write a",
+            &ModelChoice::default(),
+            REPO,
+            Some("is-7".into()),
+        ))
+        .unwrap();
+    hosts.wait(&parent.id);
+    hosts.chats.push(Known {
+        id: parent.id.clone(),
+        issue: Some("is-7".into()),
+        heard: 1,
+    });
+    let _ = hosts.llm.clone().turn(|t| t.text("tried"));
+    let host = hosts.host();
+    let fork = host
+        .block_on(host.fork(
+            &parent.id,
+            None,
+            "try it another way",
+            &ModelChoice::default(),
+        ))
+        .unwrap();
+    hosts.wait(&fork.id);
+    let heard = hosts.last_heard(&fork.id);
+    assert_eq!(heard.started.issue.as_deref(), Some("is-7"));
+    assert_eq!(heard.started.parent.as_ref(), Some(&parent.id));
+    assert_eq!(fork.issue.as_deref(), Some("is-7"), "from the start");
+    hosts.chats.push(Known {
+        id: fork.id,
+        issue: Some("is-7".into()),
+        heard: 1,
+    });
+    hosts.check();
+    hosts.restart();
+    hosts.check();
 }
 
 /// The case the person found: their first message in the project's main
@@ -736,7 +993,7 @@ fn a_fork_of_the_main_chat_works_on_the_plugins_answer() {
     assert_eq!(hosts.chats[0].issue.as_deref(), Some("is-1"));
     hosts.fork_main(Mode::Nothing);
     assert_eq!(hosts.chats[1].issue, None);
-    hosts.start_run(Mode::Other, Some("is-1".into()));
+    hosts.start_run(Mode::Other, Some("is-1".into()), None);
     assert_eq!(hosts.chats[2].issue.as_deref(), Some("is-2"));
     hosts.check();
     hosts.restart();
@@ -749,8 +1006,8 @@ fn a_fork_of_the_main_chat_works_on_the_plugins_answer() {
 fn a_run_no_plugin_answers_for_keeps_the_issue_it_was_started_on() {
     let mut hosts = Hosts::new();
     hosts.say_to_main(Mode::Nothing);
-    hosts.start_run(Mode::Nothing, None);
-    hosts.start_run(Mode::Nothing, Some("is-7a20".into()));
+    hosts.start_run(Mode::Nothing, None, None);
+    hosts.start_run(Mode::Nothing, Some("is-7a20".into()), None);
     hosts.fork_main(Mode::Nothing);
     let issues: Vec<Option<&str>> =
         hosts.chats.iter().map(|chat| chat.issue.as_deref()).collect();

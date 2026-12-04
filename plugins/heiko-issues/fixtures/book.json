@@ -78,8 +78,9 @@
       "column": "in_progress",
       "created": 1793869200,
       "description": "The hint should win over our own backoff.",
-      "id": "is-9379",
-      "maker": "person",
+      "id": "is-9dc9",
+      "made_in": "retry",
+      "maker": "agent",
       "priority": "P2",
       "runs": [
         "retry",
@@ -93,28 +94,12 @@
     },
     {
       "blocks": [],
-      "column": "in_progress",
-      "created": 1793870400,
-      "description": "Hey, I want you to do an audit of the last 24h of changes.",
-      "id": "is-de6d",
-      "maker": "person",
-      "priority": "P2",
-      "runs": [
-        "audit"
-      ],
-      "tags": [
-        "done"
-      ],
-      "title": "",
-      "waits_on": []
-    },
-    {
-      "blocks": [],
       "column": "to_land",
       "created": 1793870400,
-      "description": "Spread out connection rotations with jitter",
-      "id": "is-bd9d",
-      "maker": "person",
+      "description": "",
+      "id": "is-c91f",
+      "made_in": "jitter",
+      "maker": "agent",
       "priority": "P2",
       "runs": [
         "jitter"
@@ -151,9 +136,10 @@
       "blocks": [],
       "column": "blocked",
       "created": 1793870400,
-      "description": "Ask the vendor for a higher rate limit",
-      "id": "is-53ca",
-      "maker": "person",
+      "description": "",
+      "id": "is-9134",
+      "made_in": "vendor",
+      "maker": "agent",
       "priority": "P2",
       "runs": [
         "vendor"
@@ -168,9 +154,10 @@
       "blocks": [],
       "column": "done",
       "created": 1793808000,
-      "description": "Bump the pinned toolchain",
-      "id": "is-bbbc",
-      "maker": "person",
+      "description": "",
+      "id": "is-4396",
+      "made_in": "old",
+      "maker": "agent",
       "priority": "P2",
       "runs": [
         "old"
@@ -193,8 +180,8 @@
         "label": "Move to Done"
       },
       "id": "mv-4",
-      "issue": "is-bd9d",
-      "line": "Landed. Move is-bd9d to Done?",
+      "issue": "is-c91f",
+      "line": "Landed. Move is-c91f to Done?",
       "refuse": {
         "action": "refuse",
         "args": {

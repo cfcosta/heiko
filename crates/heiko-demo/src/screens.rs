@@ -204,15 +204,11 @@ pub static SCREENS: &[(&str, Screen)] = &[
             cx,
         );
     }),
-    // The issue a run started on none has until its agent titles it
-    // (ADR 0075): on the board, and open on its run.
-    ("issues-untitled", |ws, host, cx| {
-        untitled(ws, host, cx);
-        board(ws, cx)
-    }),
-    ("issue-untitled", |ws, host, cx| {
-        untitled(ws, host, cx);
-        ws.navigate(Route::issue(crate::host::UNTITLED), cx)
+    // A run started on no issue that only investigates (ADR 0075): it
+    // has no issue, and opens as its own page.
+    ("run-investigating", |ws, _, cx| {
+        let run = investigating(ws, cx);
+        ws.navigate(Route::Run(run), cx)
     }),
     ("issue-empty", |ws, _, cx| {
         issue_day(ws);
@@ -899,33 +895,22 @@ fn inbox_item_titled(
     }
 }
 
-/// A run started from New run a moment ago, on no issue: heiko-issues
-/// made it one with no title, the person's message its description, In
-/// progress, and its agent has not titled it yet (ADR 0075).
-fn untitled(
-    ws: &mut Workspace,
-    host: &DemoHost,
-    cx: &mut Context<Workspace>,
-) {
+/// A run started from New run a moment ago, on no issue: it only
+/// investigates, so it has none, and heiko-issues' book lists it nowhere
+/// (ADR 0075). Gives its id.
+fn investigating(ws: &mut Workspace, cx: &mut Context<Workspace>) -> RunId {
     issue_day(ws);
-    let run = RunId(Arc::from(crate::host::UNTITLED_RUN));
+    let run = RunId(Arc::from(crate::host::INVESTIGATING_RUN));
     if ws.run(&run).is_none() {
         let mut view =
-            RunView::new(run.clone(), "last-day-audit", "coder", MODEL)
+            RunView::new(run.clone(), "Audit the last day", "coder", MODEL)
                 .in_repo("heiko-agent")
-                .on_issue(crate::host::UNTITLED)
-                .started("today 11:58")
-                .with_origin(Origin::Fork {
-                    from: run_id(),
-                    turn: 1,
-                });
-        view.push_user(crate::host::UNTITLED_ASKED);
+                .started("today 11:58");
+        view.push_user(crate::host::INVESTIGATING_ASKED);
         view.status = RunStatus::Running;
         ws.add_history(vec![view], cx);
     }
-    host.untitled();
-    let catalog = host.catalog(ws.catalog().clone());
-    ws.set_catalog(catalog, cx);
+    run
 }
 
 /// Sets the workspace's clock to the day heiko-issues' demo book was

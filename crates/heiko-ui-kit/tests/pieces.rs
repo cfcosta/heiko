@@ -334,7 +334,7 @@ fn pieces() -> Vec<(&'static str, Piece)> {
                 el(with_sentence(
                     [
                         Phrase::Said(s("for")),
-                        Phrase::Word(el(word("a new issue", t))),
+                        Phrase::Word(el(word("no issue", t))),
                         Phrase::Said(s("in")),
                         Phrase::Word(el(word("heiko-agent", t))),
                         Phrase::Said(s("from")),

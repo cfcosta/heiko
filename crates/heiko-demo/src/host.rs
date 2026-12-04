@@ -50,9 +50,6 @@ pub struct DemoHost {
     /// Whether the run that is ready to land has landed: it proposes
     /// moving its issue only then.
     landed: std::sync::atomic::AtomicBool,
-    /// Whether a run started on no issue a moment ago: its issue, which
-    /// its agent has not titled yet, is in heiko-agent's book.
-    untitled: std::sync::atomic::AtomicBool,
     /// Plugins whose entry and data a screen set, whatever their host
     /// half says.
     pinned: Mutex<Vec<(PluginInfo, PluginValue)>>,
@@ -175,7 +172,6 @@ impl DemoHost {
             repo_settings: Mutex::default(),
             pushed: Mutex::new(Some(pushed)),
             landed: std::sync::atomic::AtomicBool::new(false),
-            untitled: std::sync::atomic::AtomicBool::new(false),
             pinned: Mutex::default(),
             skills_app,
             github,
@@ -196,13 +192,6 @@ impl DemoHost {
     /// proposed from here on.
     pub fn landed(&self) {
         self.landed
-            .store(true, std::sync::atomic::Ordering::Relaxed);
-    }
-
-    /// A run started on no issue a moment ago ([`UNTITLED_RUN`]): its
-    /// issue is in heiko-agent's book from here on, untitled.
-    pub fn untitled(&self) {
-        self.untitled
             .store(true, std::sync::atomic::Ordering::Relaxed);
     }
 
@@ -330,14 +319,6 @@ impl DemoHost {
                     && let Some(moves) = kept.pointer_mut("/issues/moves")
                 {
                     *moves = serde_json::json!([]);
-                }
-                if self.untitled.load(std::sync::atomic::Ordering::Relaxed)
-                    && plugin == heiko_luau_plugins::names::ISSUES
-                    && repo.name == "heiko-agent"
-                    && let Some(serde_json::Value::Array(issues)) =
-                        kept.pointer_mut("/issues/issues")
-                {
-                    with_untitled(issues);
                 }
                 (!kept.is_null()).then(|| (plugin.to_owned(), kept))
             })
@@ -695,41 +676,10 @@ fn luau_page(plugin: &str, action: &Value) -> Option<Value> {
     Some(serde_json::json!({ "tree": tree.value() }))
 }
 
-/// The issue heiko-issues made for [`UNTITLED_RUN`], which its agent has
-/// not titled yet (ADR 0075).
-pub const UNTITLED: &str = "is-a0d1";
+/// A run started from New run a moment ago, on no issue: it only
+/// investigates, so it has none (ADR 0075).
+pub const INVESTIGATING_RUN: &str = "last-day-audit";
 
-/// A run started from New run a moment ago, on no issue.
-pub const UNTITLED_RUN: &str = "last-day-audit";
-
-/// What the person asked [`UNTITLED_RUN`]: its issue's description.
-pub const UNTITLED_ASKED: &str =
+/// What the person asked [`INVESTIGATING_RUN`].
+pub const INVESTIGATING_ASKED: &str =
     "Hey, I want you to do an audit of the last 24h of changes.";
-
-/// `issues`, a book's, with [`UNTITLED`] in progress: after the others
-/// there, as the newest of its priority.
-fn with_untitled(issues: &mut Vec<serde_json::Value>) {
-    if issues.iter().any(|issue| issue["id"] == UNTITLED) {
-        return;
-    }
-    let at = issues
-        .iter()
-        .rposition(|issue| issue["column"] == "in_progress")
-        .map_or(issues.len(), |last| last + 1);
-    issues.insert(
-        at,
-        serde_json::json!({
-            "id": UNTITLED,
-            "title": "",
-            "description": UNTITLED_ASKED,
-            "column": "in_progress",
-            "priority": "P2",
-            "maker": "person",
-            "created": 1_793_879_880,
-            "runs": [UNTITLED_RUN],
-            "waits_on": [],
-            "blocks": [],
-            "tags": ["done"],
-        }),
-    );
-}

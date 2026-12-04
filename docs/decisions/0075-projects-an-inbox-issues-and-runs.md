@@ -52,24 +52,32 @@ the sidebar's header. They show on the project's Repositories screen, on
 each run for the repositories it works in, and as an inbox item when
 changes wait to be pushed.
 
-### Every run has an issue
+### An issue is work that changes code
 
-Each run works on an issue. Starting a run makes an issue or picks one.
-The person or the agent can also make an issue for later, with no run.
-A fork works on the same issue as the run it came from.
+A run that only investigates has no issue. A run starts with no issue
+unless it was started on one: from "Start a run" on a card, from an
+issue named in the new run's sentence, or as a fork of a run that has
+one. Then it joins that issue at once, even while it only reads. The
+person or the agent can also make an issue for later, with no run.
 
 A repository's main chat is a conversation, not work: it has no issue,
 whatever is said in it, and its sub-agents have none from it. It never
-shows on the board. A fork of it, or a run started from it, makes its
-own issue as any new run does, and the agent in the main chat can still
+shows on the board. A fork of it, or a run started from it, starts with
+no issue as any new run does, and the agent in the main chat can still
 file issues for later.
 
-A new issue made for a run is titled by that run's agent. It starts In
-progress, with the person as its maker and the run as its run, but with
-no title: the person's first message is kept as its description, word
-for word, and the issue shows "Untitled" until the agent names it with
-an issue tool in its first turn. Nothing else makes up a title from the
-message, and no other run can title it.
+The agent decides at every turn. While it gathers what it needs there
+is no issue. When its work turns to changing code, it opens the run's
+issue with an issue tool, writing the title and description from what
+it found: one call makes the issue, In progress, with the agent as its
+maker, made in this run, and the run as its run. If an issue already
+fits, the same tool joins it by its id instead. A run has one issue.
+The run's instructions say so on every turn, in the same words.
+
+A run with no issue is on no card, and proposes no move of its own: its
+end and its landing ask the person nothing. It opens as its own page,
+and once its agent opens an issue, the same page becomes that issue's,
+on the run's tab.
 
 The board has five columns: **Ready, In progress, To land, Blocked,
 Done**. A card shows the issue's id, its title, its priority, who made
@@ -77,15 +85,15 @@ it, and each run that works on it with that run's status icon.
 
 Opening an issue shows its title and description, then its runs as tabs
 with the newest open. The run's activity is the chat of ADR 0074. A run
-has no page of its own: opening a run, from the sidebar, the inbox or a
-card, opens its issue on that run's tab. The panel beside it shows the
+with an issue has no page of its own: opening it, from the sidebar, the
+inbox or a card, opens its issue on that run's tab. The panel beside it shows the
 issue's column, priority, maker and repositories, then the open run's
 turn, model and context.
 
 A card moves in two ways only:
 
-- The person starts a run on a Ready issue. The issue moves to In
-  progress at once.
+- The person starts a run on a Ready issue, or a run's agent joins it.
+  The issue moves to In progress at once.
 - A run proposes every other move (to To land, to Done, to Blocked) as
   an inbox item, and the person confirms it. A run never moves a card
   by itself.
@@ -158,9 +166,10 @@ action that lands all of them and one action per repository.
 ### A new run
 
 The composer asks what the run should do, then reads as one sentence
-whose words are the things that can change: "for a new issue in
-heiko-agent from main with gpt-6.2-sol auto". Start begins the run.
-"Save for later" makes the issue and no run.
+whose words are the things that can change: "for no issue in
+heiko-agent from main with gpt-6.2-sol auto". A new run is no new issue:
+the issue word names one the person picks, or none. Start begins the
+run. "Save for later" makes the issue and no run.
 
 ### Marks say state, words say data
 

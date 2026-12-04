@@ -212,6 +212,17 @@ impl RunView {
             // A plugin with its UI says it in what it publishes.
             RunEvent::Continued { plugin, .. }
                 if crate::plugins::has_ui(plugin) => {}
+            // The run's issue, once it has one (ADR 0075): one its agent
+            // opened as it works shows as soon as the run says it.
+            RunEvent::PluginReport { plugin, body, .. }
+                if &**plugin == heiko_ui_plugin::HOST_RECORD =>
+            {
+                if let Some(issue) = heiko_ui_plugin::IssueRecord::of(
+                    &body.to_string(),
+                ) {
+                    self.issue = Some(issue);
+                }
+            }
             RunEvent::PluginReport { plugin, body, .. } => {
                 if fold_plugins {
                     return self.fold_collecting(plugin, body).map(

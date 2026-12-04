@@ -1298,7 +1298,7 @@ impl Gallery {
                                 with_sentence(
                                     [
                                         said("for"),
-                                        w("a new issue"),
+                                        w("no issue"),
                                         said("in"),
                                         w("heiko-agent"),
                                         said("from"),

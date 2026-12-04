@@ -7,9 +7,9 @@
 -- refuses it. A change that fails raises its error, and the hook's
 -- store keeps none of what it wrote.
 --
--- An issue's column changes in three places only: `issues.started`
--- (a run starts on a Ready issue, or with no issue), and
--- `issues.confirm`.
+-- An issue's column changes in three places only: `issues.started` (a
+-- run starts on a Ready issue), `issues.open` (a run's agent opens its
+-- issue, or joins a Ready one), and `issues.confirm`.
 
 local graph = require("graph")
 local heiko = require("heiko")
@@ -23,24 +23,6 @@ local MOVE = "move/"
 -- How long a title may be, in characters: one the person saved for
 -- later, cut from what they wrote, or one a run's agent wrote.
 issues.TITLE = 80
-
--- What an issue with no title yet shows in its place. A run that starts
--- on no issue gets a new one with none: its own agent titles it
--- (`issues.title`), and nothing else makes one up.
-issues.UNTITLED = "Untitled"
-
--- Whether `issue` has no title yet.
-function issues.untitled(issue)
-	return type(issue.title) ~= "string" or heiko.text.trim(issue.title) == ""
-end
-
--- `issue`'s title, or `issues.UNTITLED` while it has none.
-function issues.shown_title(issue)
-	if issues.untitled(issue) then
-		return issues.UNTITLED
-	end
-	return issue.title
-end
 
 -- Every issue, by id.
 function issues.all(store)
@@ -231,16 +213,12 @@ end
 -- labels?, criteria?, parent?, found_while?, blocked_by? }`, made at
 -- `now`. A child of an epic takes its id after the epic's. `born` says
 -- who made it and where it starts: `{ maker?, made_in?, column?, runs?,
--- id?, untitled? }`: the person, in Ready, with no run, unless it says;
--- `id` is for an issue whose id is known already (an import, a
--- fixture); `untitled` for one made with no title, which its run's agent
--- writes.
+-- id? }`: the person, in Ready, with no run, unless it says; `id` is
+-- for an issue whose id is known already (an import, a fixture).
 function issues.create(store, now, args, born)
 	born = born or {}
 	local title = opt(args.title)
-	if born.untitled then
-		title = ""
-	elseif type(title) ~= "string" or title == "" then
+	if type(title) ~= "string" or heiko.text.trim(title) == "" then
 		fail("an issue needs its title")
 	end
 	local all = issues.all(store)
@@ -259,13 +237,7 @@ function issues.create(store, now, args, born)
 		id = id or graph.child_id(ids, epic.id)
 		table.insert(links, { id = epic.id, kind = "parent" })
 	else
-		-- An untitled issue is told apart by its run and what it was
-		-- asked.
-		local seed = title
-		if born.untitled then
-			seed = tostring((born.runs or {})[1]) .. "\n" .. tostring(opt(args.description) or "")
-		end
-		id = id or graph.new_id(ids, seed .. "\n" .. tostring(now))
+		id = id or graph.new_id(ids, title .. "\n" .. tostring(now))
 	end
 	local found_while = opt(args.found_while)
 	if found_while ~= nil then
@@ -304,19 +276,14 @@ function issues.create(store, now, args, born)
 end
 
 -- Changes `args.id`'s title, description, type, priority, labels or
--- criteria. Its column is not a field: a run proposes a move. `by` is
--- the run that asks, if a run does: an issue with no title yet is its
--- own run's to title, and no other run's.
-function issues.update(store, now, args, by)
+-- criteria. Its column is not a field: a run proposes a move.
+function issues.update(store, now, args)
 	local all = issues.all(store)
 	local issue = find(all, args.id)
 	local title = opt(args.title)
 	if title ~= nil then
 		if type(title) ~= "string" or heiko.text.trim(title) == "" then
 			fail("a title is a text")
-		end
-		if by ~= nil and issues.untitled(issue) and issues.of_run(all, by) ~= issue.id then
-			fail(issue.id .. " has no title yet: the run it was made for titles it")
 		end
 		issue.title = title
 	end
@@ -367,15 +334,26 @@ function issues.of_run(all, run)
 	return found
 end
 
+-- `run` joins `id`'s issue in `all`: a Ready issue that waits on
+-- nothing moves to In progress as a run joins it, the one move that
+-- needs no proposal.
+local function join(store, now, all, run, id)
+	local issue = all[id]
+	issue.runs = issue.runs or array({})
+	table.insert(issue.runs, run)
+	if graph.shown(all, id) == "ready" then
+		place(issue, "in_progress")
+	end
+	save(store, issue, now)
+	issues.settle(store)
+end
+
 -- A run started (ADR 0075): `input` is `{ run, issue?, parent?, text? }`.
 -- A fork joins the issue of the run it came from; a run that names an
--- issue joins it; any other makes its own, the person's, In progress,
--- with no title: what it was asked is its description, word for word,
--- and the run's agent writes its title (`issues.title`). A fork of a run
--- with no issue, such as the main chat, makes its own too. A Ready
--- issue that waits on nothing moves to In progress as a run joins it:
--- the one move that needs no proposal. Gives the issue's id; the same
--- for the same run, however often.
+-- issue there is joins it; any other starts with no issue, and its
+-- agent opens one once its work turns to changing code (`issues.open`).
+-- Gives the issue's id, or nil; the same for the same run, however
+-- often, and the issue its agent opened by then.
 function issues.started(store, now, input)
 	local run = opt(input.run)
 	if type(run) ~= "string" or run == "" then
@@ -396,46 +374,39 @@ function issues.started(store, now, input)
 		id = named
 	end
 	if id == nil then
-		local text = opt(input.text)
-		local made = issues.create(store, now, {
-			description = type(text) == "string" and text or "",
-		}, { column = "in_progress", runs = { run }, untitled = true })
-		return made.id
+		return nil
 	end
-	local issue = all[id]
-	issue.runs = issue.runs or array({})
-	table.insert(issue.runs, run)
-	if graph.shown(all, id) == "ready" then
-		place(issue, "in_progress")
-	end
-	save(store, issue, now)
-	issues.settle(store)
+	join(store, now, all, run, id)
 	return id
 end
 
--- The run `run`'s agent titles the issue it works on: `args` is `{
--- title, description? }`, the description replacing the one it had.
--- Only the run's own issue: one run never titles another's. Gives the
--- issue, and the title it had.
-function issues.title(store, now, run, args)
+-- The run `run`'s agent opens the run's issue, as its work turns to
+-- changing code: `args` is `{ id? }` to join an issue there is, or
+-- `issue_create`'s fields to make one, the agent's, made in this run,
+-- In progress, with the run as its run. A run has one issue: one that
+-- has it already opens none, and a Done issue is joined by no run.
+-- Gives the issue.
+function issues.open(store, now, run, args)
 	local all = issues.all(store)
-	local id = issues.of_run(all, run)
-	if id == nil then
-		fail("this run works on no issue: there is none to title")
+	local had = issues.of_run(all, run)
+	if had ~= nil then
+		fail("this run works on " .. had .. " already")
 	end
-	local title = opt(args.title)
-	if type(title) ~= "string" or heiko.text.one_line(title) == "" then
-		fail("a title is a line of text")
+	local id = opt(args.id)
+	if id ~= nil then
+		local issue = find(all, id)
+		if issue.column == "done" then
+			fail(id .. " is done: open a new issue for this work")
+		end
+		join(store, now, all, run, id)
+		return issues.all(store)[id]
 	end
-	local issue = all[id]
-	local was = issue.title
-	issue.title = heiko.text.cut(heiko.text.one_line(title), issues.TITLE)
-	local desc = opt(args.description)
-	if type(desc) == "string" and heiko.text.trim(desc) ~= "" then
-		issue.description = desc
-	end
-	save(store, issue, now)
-	return issue, was
+	return issues.create(store, now, args, {
+		maker = "agent",
+		made_in = run,
+		column = "in_progress",
+		runs = { run },
+	})
 end
 
 -- Whether `issue` has a `blocks` link from `on`.

@@ -1,16 +1,18 @@
-//! Every run works on an issue (ADR 0075).
+//! An issue is work that changes code (ADR 0075).
 //!
 //! The host knows an issue as an id on the run. As a run starts, it asks
 //! the plugins for the rest ([`heiko_ui_plugin::HostHalf::run_started`]):
-//! the one that keeps the project's issues makes one for the run, or adds
-//! the run to the one it was started on, and answers its id. The run
-//! records the id itself ([`heiko_ui_plugin::IssueRecord`], by
-//! [`repos::TagOnce`]), so it names the same issue after a restart, and
-//! what it knows of its own entries stays whole. A fork works on its
-//! parent's issue, whatever a plugin answers. A repository's main chat
-//! is a conversation, not work: it has no issue, and its sub-agents
-//! have none from it; a fork of it, which has none to take, gets a new
-//! one.
+//! the one that keeps the project's issues adds the run to the issue it
+//! was started on, or its parent's, and answers its id; a run started on
+//! none has none. While a run has none, the host asks again as each of
+//! its steps ends ([`Asker`]): once its agent opened its issue, the
+//! answer is that issue. The run records the id itself
+//! ([`heiko_ui_plugin::IssueRecord`], by [`repos::TagOnce`]), so it
+//! names the same issue after a restart, and what it knows of its own
+//! entries stays whole; it reports it too, so every interface's view of
+//! the run has it at once. A fork works on its parent's issue, whatever
+//! a plugin answers. A repository's main chat is a conversation, not
+//! work: it has no issue, and its sub-agents have none from it.
 
 use heiko_ui_plugin::{RunLanded, RunStarted};
 
@@ -18,7 +20,7 @@ use super::*;
 
 /// What a run that starts works on.
 pub(super) enum On {
-    /// The issue with this id, or a new one with none.
+    /// The issue with this id, or none.
     Issue(Option<String>),
     /// The issue the run it is a fork of works on.
     ForkOf(RunId),
@@ -66,6 +68,48 @@ impl Named {
     }
 }
 
+/// Asks the plugins which issue a run of one project works on by now
+/// ([`heiko_ui_plugin::HostHalf::run_started`], naming none): the one
+/// its agent opened, or none yet. A plugin that keeps issues answers
+/// the same for the same run however often, and makes nothing.
+#[derive(Clone)]
+pub(super) struct Asker {
+    hosted: Vec<crate::hosted::Hosted>,
+    project: heiko_ui_plugin::ProjectCtx,
+    cx: heiko_ui_plugin::HostCx,
+    repo: String,
+}
+
+impl Asker {
+    /// The issue `run` works on by now, if a plugin says it has one.
+    pub(super) async fn ask(&self, run: &RunId) -> Option<String> {
+        let asked = RunStarted {
+            run: run.clone(),
+            issue: None,
+            parent: None,
+            text: String::new(),
+            repo: self.repo.clone(),
+        };
+        crate::hosted::run_started(
+            &self.hosted,
+            &self.project,
+            &asked,
+            &self.cx,
+        )
+        .await
+    }
+}
+
+/// How a run comes by its issue, for the run to record it
+/// ([`repos::TagOnce`]): what the host says as it starts, when it is
+/// starting, then, while it has none, what the plugins say as each of
+/// its steps ends.
+#[derive(Clone)]
+pub(super) struct Finding {
+    pub(super) named: Option<Named>,
+    pub(super) asker: Asker,
+}
+
 /// The id of the issue the stored run `run` recorded, if it did.
 pub(super) async fn stored_issue(store: &Store, run: &str) -> Option<String> {
     stored_start(store, run).await?.issue
@@ -84,6 +128,17 @@ impl Host {
             session.issue = Some(issue.clone());
         }
         Some(issue)
+    }
+
+    /// What asks the plugins which issue a run of `repo`'s project works
+    /// on by now.
+    pub(super) fn asker(&self, repo: &RepoSlot) -> Asker {
+        Asker {
+            hosted: self.hosted.clone(),
+            project: self.project_ctx_of(repo),
+            cx: self.host_cx(),
+            repo: repo.name.clone(),
+        }
     }
 
     /// Tells the plugins that `run` started in `repo` on `text`, and

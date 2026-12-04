@@ -209,7 +209,7 @@ pub enum Phrase {
 }
 
 /// The sentence under a composer (`.with`): "with gpt-6.2-sol auto",
-/// or "for a new issue in heiko-agent from main with ...". It wraps
+/// or "for no issue in heiko-agent from main with ...". It wraps
 /// between parts when the composer is narrow.
 pub fn with_sentence(
     parts: impl IntoIterator<Item = Phrase>,

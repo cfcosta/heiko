@@ -25,7 +25,7 @@ use crate::{
 /// says so in its title's place.
 fn title(head: &IssueHead, compact: bool, t: &Theme) -> Div {
     let selector = format!("issue-head:{}", head.id);
-    let shown = head.shown_title().to_owned();
+    let shown = head.title.clone();
     let block = ui::title_block(
         (!compact).then(|| head.id.clone().into()),
         shown.clone(),
@@ -229,7 +229,7 @@ fn blocks(
                     div()
                         .flex_1()
                         .min_w(size::NONE)
-                        .child(blocked.shown_title().to_owned()),
+                        .child(blocked.title.clone()),
                 )
                 .on_click(
                     cx.listener(move |ws, _, _, cx| ws.open_issue(&id, cx)),

@@ -7,9 +7,11 @@
 //! its column and in the book's order; a filter hides exactly what it
 //! should; a proposed move's answers are the plugin's actions; the
 //! sidebar counts what is ready; a phone draws what the computer built;
-//! an issue its run has not titled yet says Untitled in its title's
-//! place; the main chat, which works on no issue, draws none; and with
-//! no book every screen still draws.
+//! a run with no issue opens as its own page and is on no card, and the
+//! issue its agent opens makes its page that issue's, on the computer
+//! and a phone; the main chat, which works on no issue, draws none; the
+//! new run's sentence reads "no issue" until one is picked; and with no
+//! book every screen still draws.
 
 use std::{
     cell::RefCell,
@@ -304,15 +306,9 @@ fn world(tc: &TestCase) -> World {
                 .map(|tag| (*tag).to_owned())
                 .collect();
             let waits = tc.draw(gs::booleans()) && n > 0;
-            // A run's new issue has no title until its agent writes one.
-            let untitled = tc.draw(gs::integers::<u8>().max_value(3)) == 0;
             IssueHead {
                 id: issue_id(n),
-                title: if untitled {
-                    String::new()
-                } else {
-                    format!("Issue {n} {}", "word ".repeat(n))
-                },
+                title: format!("Issue {n} {}", "word ".repeat(n)),
                 description: if n % 2 == 0 {
                     "What it is about.".into()
                 } else {
@@ -562,7 +558,7 @@ fn check_run_page(
             );
             assert_eq!(
                 head_title(cx, &head.id).as_deref(),
-                Some(head.shown_title()),
+                Some(head.title.as_str()),
                 "the title of {} on {}",
                 head.id,
                 run.id
@@ -805,7 +801,7 @@ fn check_board_and_list(
             above = top(card);
             assert_eq!(
                 card_title(cx, card).as_deref(),
-                Some(issue.shown_title()),
+                Some(issue.title.as_str()),
                 "the title on the card of {}",
                 issue.id
             );
@@ -1253,8 +1249,9 @@ fn a_phone_draws_the_board_and_the_head_the_computer_built(tc: TestCase) {
 }
 
 /// A new run is for the issue its sentence names: Start asks the host
-/// for a run on it, or on a new issue; "Save for later" asks the plugin
-/// to keep what is written, and starts no run.
+/// for a run on it, or on none, the sentence reading "no issue"; "Save
+/// for later" asks the plugin to keep what is written, and starts no
+/// run.
 #[hegel::test(test_cases = 30)]
 fn start_names_the_picked_issue_and_save_for_later_starts_no_run(
     tc: TestCase,
@@ -1283,12 +1280,19 @@ fn start_names_the_picked_issue_and_save_for_later_starts_no_run(
     }
     let row = match &picked {
         Some(issue) => format!("new-run-for:{issue}"),
-        None => "new-run-for-new".to_owned(),
+        None => "new-run-for-none".to_owned(),
     };
     let row = at(&mut cx, row).expect("the row to pick");
     cx.simulate_click(row.center(), Modifiers::none());
     settle(&mut cx);
     assert_eq!(ws.read_with(&cx, |ws, _| ws.new_run_issue()), picked);
+    // The word says the issue picked, or that there is none: a new run
+    // is no new issue (ADR 0075).
+    let said = picked.clone().unwrap_or_else(|| "no issue".to_owned());
+    assert!(
+        drawn(&mut cx).iter().any(|el| el.text == said),
+        "the sentence names {said}"
+    );
     // The list under the composer is the ready issues, in order.
     let mut above = f32::MIN;
     for issue in &ready {
@@ -1858,20 +1862,17 @@ fn a_phones_column_tabs_are_one_row_that_scrolls_sideways(
     assert_eq!(problems(&mut cx, 390.), Vec::<String>::new());
 }
 
-/// One issue a run started on none, In progress with that run on it,
-/// which its agent has not titled yet: what the person asked is its
-/// description. The main chat of the project, `main`, works on no issue.
-fn untitled() -> World {
+/// A run that only investigates, `run-0`, on no issue, beside `run-1`
+/// on `is-0`. The main chat of the project, `main`, works on no issue.
+fn investigating() -> World {
     let asked = "Hey, I want you to do an audit of the last 24h of changes.";
     let mut run =
         RunView::new(id("run-0"), "last-day-audit", "coder", "gpt-5.5")
-            .in_repo(PROJECT)
-            .on_issue("is-0")
-            .with_origin(Origin::Fork {
-                from: id("main"),
-                turn: 1,
-            });
+            .in_repo(PROJECT);
     run.push_user(asked);
+    let on = RunView::new(id("run-1"), "retry-after", "coder", "gpt-5.5")
+        .in_repo(PROJECT)
+        .on_issue("is-0");
     let mut main = RunView::new(id("main"), "main", "coder", "gpt-5.5")
         .in_repo(PROJECT);
     main.push_user(asked);
@@ -1880,15 +1881,15 @@ fn untitled() -> World {
             columns: columns(),
             issues: vec![IssueHead {
                 id: "is-0".into(),
-                description: asked.into(),
+                title: "Honor Retry-After".into(),
                 column: "in_progress".into(),
                 priority: "P2".into(),
-                runs: vec![id("run-0")],
+                runs: vec![id("run-1")],
                 ..IssueHead::default()
             }],
             ..IssueBook::default()
         },
-        runs: vec![run, main],
+        runs: vec![run, on, main],
     }
 }
 
@@ -1903,48 +1904,103 @@ fn with_main() -> Catalog {
     }
 }
 
-/// An issue its run has not titled yet says Untitled on its card, in
-/// its row and on its page, at the desktop's size and a phone's: never
-/// an empty title, and never one made from what was asked.
+/// A run that only investigates has no issue (ADR 0075): it opens as
+/// its own page, under no issue's head and with no tab, and is on no
+/// card, at the desktop's size and a phone's.
 #[gpui::test]
-fn an_untitled_issue_says_untitled_on_its_card_its_row_and_its_page(
+fn a_run_with_no_issue_opens_as_its_own_page_and_is_on_no_card(
     cx: &mut TestAppContext,
 ) {
-    let world = untitled();
+    let world = investigating();
     for width in [1440., 390.] {
         *BOOK.lock().unwrap() = Some(world.book.clone());
         let (ws, mut cx, _) =
             open_in(world.runs.clone(), with_main(), width, cx);
-        go(&ws, Route::board(), &mut cx);
-        let card = at(&mut cx, "issue-card:is-0".into()).expect("its card");
-        assert_eq!(
-            card_title(&mut cx, card).as_deref(),
-            Some(points::UNTITLED),
-            "at {width}"
-        );
-        assert_eq!(problems(&mut cx, width), Vec::<String>::new());
-        go(
-            &ws,
-            Route::Issues {
-                view: IssuesView::List,
-                column: None,
-                filter: None,
-            },
-            &mut cx,
-        );
-        assert!(at(&mut cx, "issue-row:is-0".into()).is_some());
-        assert_eq!(problems(&mut cx, width), Vec::<String>::new());
-        go(&ws, Route::issue("is-0"), &mut cx);
+        check_run_page(&world, &ws, &world.runs[0], &mut cx);
         assert_eq!(
             ws.read_with(&cx, |ws, _| ws.route().clone()),
             Route::Run(id("run-0"))
         );
-        assert_eq!(
-            head_title(&mut cx, "is-0").as_deref(),
-            Some(points::UNTITLED),
-            "at {width}"
-        );
+        assert!(at(&mut cx, "issue-tab:run-0".into()).is_none());
         assert_eq!(problems(&mut cx, width), Vec::<String>::new());
+        go(&ws, Route::board(), &mut cx);
+        assert!(at(&mut cx, "issue-card:is-0".into()).is_some());
+        assert!(at(&mut cx, "issue-run:is-0:run-0".into()).is_none());
+        assert_eq!(problems(&mut cx, width), Vec::<String>::new());
+    }
+}
+
+/// The run `run` says its issue, `issue`, as the run reports it once
+/// its agent opened it ([`heiko_ui_plugin::IssueRecord`]).
+fn issue_said(run: &RunId, issue: &str) -> HostUpdate {
+    HostUpdate::Event(heiko_agent::event::RunEvent::PluginReport {
+        run: run.clone(),
+        plugin: heiko_ui_plugin::HOST_RECORD.into(),
+        body: json!({ "issue": issue }),
+    })
+}
+
+/// A run on no issue whose agent opens one, or joins one the book has,
+/// mid-run (ADR 0075): before, it is its own page and on no card; once
+/// the run says its issue and the book lists it there, its page is that
+/// issue's, on that run's tab, on the computer and on a phone that
+/// draws what the computer built.
+#[hegel::test(test_cases = 20)]
+fn an_issue_a_run_opens_makes_its_page_the_issues_on_the_computer_and_a_phone(
+    tc: TestCase,
+) {
+    let mut world = world(&tc);
+    let run = id("run-open");
+    world.runs.insert(
+        0,
+        RunView::new(run.clone(), "investigating", "coder", "gpt-5.5")
+            .in_repo(PROJECT),
+    );
+    let mut app = TestAppContext::single();
+    let (computer, mut computer_cx, _) = open(&world, 1440., &mut app);
+    let (phone, mut cx, events) = phone(&computer, &mut app);
+    check_run_page(&world, &computer, &world.runs[0], &mut computer_cx);
+    phone.update(&mut cx, |ws, cx| ws.navigate(Route::Run(run.clone()), cx));
+    answer(&computer, &mut computer_cx, &phone, &mut cx, &events);
+    check_run_page(&world, &phone, &world.runs[0], &mut cx);
+    // Its agent opens a new issue, or joins one the book lists.
+    let joins = !world.book.issues.is_empty() && tc.draw(gs::booleans());
+    let issue = if joins {
+        let at = tc.draw(
+            gs::integers::<usize>().max_value(world.book.issues.len() - 1),
+        );
+        let head = &mut world.book.issues[at];
+        head.runs.push(run.clone());
+        head.id.clone()
+    } else {
+        world.book.issues.push(IssueHead {
+            id: "is-opened".into(),
+            title: "What the run found".into(),
+            column: "in_progress".into(),
+            priority: "P2".into(),
+            maker: IssueMaker::Agent,
+            made_in: Some(run.clone()),
+            runs: vec![run.clone()],
+            ..IssueHead::default()
+        });
+        "is-opened".to_owned()
+    };
+    world.runs[0].issue = Some(issue.clone());
+    *BOOK.lock().unwrap() = Some(world.book.clone());
+    for (ws, cx) in [(&computer, &mut computer_cx), (&phone, &mut cx)] {
+        ws.update(cx, |ws, cx| {
+            ws.apply(issue_said(&run, &issue), cx);
+            ws.apply(HostUpdate::catalog(catalog()), cx);
+        });
+    }
+    check_run_page(&world, &computer, &world.runs[0], &mut computer_cx);
+    phone.update(&mut cx, |ws, cx| ws.navigate(Route::Run(run.clone()), cx));
+    answer(&computer, &mut computer_cx, &phone, &mut cx, &events);
+    check_run_page(&world, &phone, &world.runs[0], &mut cx);
+    for (ws, cx) in [(&computer, &mut computer_cx), (&phone, &mut cx)] {
+        let said =
+            ws.read_with(cx, |ws, _| ws.run(&run).map(|r| r.issue.clone()));
+        assert_eq!(said, Some(Some(issue.clone())), "the run's issue");
     }
 }
 
@@ -1955,7 +2011,7 @@ fn an_untitled_issue_says_untitled_on_its_card_its_row_and_its_page(
 fn the_main_chat_draws_no_issue_on_the_computer_or_a_phone(
     cx: &mut TestAppContext,
 ) {
-    let world = untitled();
+    let world = investigating();
     *BOOK.lock().unwrap() = Some(world.book.clone());
     let (computer, mut computer_cx, _) =
         open_in(world.runs.clone(), with_main(), 1440., cx);

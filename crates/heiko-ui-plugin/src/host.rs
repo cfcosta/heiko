@@ -638,7 +638,8 @@ impl HostRecord {
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct RunStarted {
     pub run: RunId,
-    /// The issue it was started on; none for a new issue.
+    /// The issue it was started on; none when it starts on none, and
+    /// when the host asks again which issue a run works on by now.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub issue: Option<String>,
     /// The run it is a fork of, when the person forked one: it works on

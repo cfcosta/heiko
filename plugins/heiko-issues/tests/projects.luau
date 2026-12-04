@@ -190,8 +190,7 @@ t.machine("what a project files never shows or changes in another", {
 			t.equal(others(w, project), before)
 		end,
 		-- heiko tells a project of a run on an issue of any: one that is
-		-- not the project's is no issue there, so the run makes its own,
-		-- in its own project.
+		-- not the project's is no issue there, so the run has none.
 		run_starts = function(w, draw)
 			local issue = an_issue(w, draw)
 			local project, home, id = a_run(draw)
@@ -207,8 +206,7 @@ t.machine("what a project files never shows or changes in another", {
 			elseif w.filed[project][issue.id] ~= nil then
 				t.equal(got, issue.id)
 			else
-				t.equal(w.filed[project][got], nil, "its own issue, new in " .. project)
-				w.filed[project][got] = "Run tag:" .. project .. ":" .. w.n
+				t.equal(got, nil, "no issue of " .. project)
 			end
 			w.started[project][run] = got
 			t.equal(others(w, project), before)
@@ -337,8 +335,8 @@ end)
 
 t.case("a run of the same name in two projects is each project's own", function()
 	local w = world()
-	local a = run_in(w, "alpha", 1, "r1"):started({ run = "r1", text = "Fix tag:alpha:1" })
-	local b = run_in(w, "beta", 3, "r1"):started({ run = "r1", text = "Fix tag:beta:2" })
+	local a = run_in(w, "alpha", 1, "r1"):tool("issue_open", { title = "Fix tag:alpha:1" }).issue.id
+	local b = run_in(w, "beta", 3, "r1"):tool("issue_open", { title = "Fix tag:beta:2" }).issue.id
 	-- Its end, and its landing, propose in its own project only.
 	run_in(w, "alpha", 1, "r1"):run_end({ stop = "Stop", text = "done" })
 	t.equal(#run_in(w, "alpha", 1):project_data().issues.moves, 1)
@@ -353,9 +351,8 @@ t.case("a run of the same name in two projects is each project's own", function(
 	t.equal(run_in(w, "beta", 1):tool("issue_show", { id = b }).issue.column, "done")
 	t.equal(run_in(w, "alpha", 1):tool("issue_show", { id = a }).issue.column, "in_progress")
 	t.equal(#run_in(w, "alpha", 1):project_data().issues.moves, 1)
-	-- An issue of another project is no issue here: the run makes its own.
-	local made = run_in(w, "alpha-2", 1, "r2"):started({ run = "r2", issue = b, text = "Fix tag:alpha-2:3" })
-	t.equal(made ~= b, true)
+	-- An issue of another project is no issue here: the run has none.
+	t.equal(run_in(w, "alpha-2", 1, "r2"):started({ run = "r2", issue = b, text = "Fix tag:alpha-2:3" }), nil)
 	t.equal(run_in(w, "beta", 1):tool("issue_show", { id = b }).issue.runs, { "r1" })
 end)
 

@@ -1,6 +1,7 @@
 -- heiko-issues (ADR 0048, ADR 0075): persistent issues a project keeps
--- across runs, like beads. Every run works on an issue, and an issue
--- keeps the runs that worked on it. A run has beads' tool set but moves
+-- across runs, like beads. An issue is work that changes code: a run
+-- starts on one, or opens one once its work turns to changing code,
+-- and an issue keeps the runs that worked on it. A run has beads' tool set but moves
 -- no issue: it proposes a move, and the person confirms it. heiko draws
 -- the board, the list and an issue's page from the book this gives as
 -- `project_data().issues`; the plugin draws the graph, the beads export
@@ -49,7 +50,7 @@ local function atomic(f)
 end
 
 -- What a run is told of the issues, as it starts.
-local PROMPT = [[This project keeps persistent issues for all runs, managed with the issue_* tools. Every run but the project's main chat works on an issue; issue_show with no id reads yours whole. The main chat is a conversation: it works on no issue, and files issues with issue_create. A run started on no issue gets a new one with no title yet, the person's first message kept as its description: in your first turn, give it a short title that names the work with issue_title, and a clearer description when that message is not one. No one else titles it. Check off its "done when" criteria with issue_check as you meet them. When you find work outside your issue, file it with issue_create rather than drift into it. You move no issue yourself: propose the move with issue_propose (to_land when the work is ready to land, done with the reason, blocked with what it waits on), and the person confirms it. Before choosing other work, check issue_ready; to have a ready issue worked in a run of its own, ask with issue_dispatch (the person allows it).]]
+local PROMPT = [[This project keeps persistent issues for all runs, managed with the issue_* tools. An issue is work that changes code. A run started on an issue works on it from the start; any other run starts with no issue, and issue_show with no id reads yours whole, or says you have none. While you read, search and investigate, open no issue. Once your work turns to changing code, before your first change, open this run's issue with issue_open: a short title that names the work, and a description of what you found (the root cause, and what you will change). When an issue there already fits the work (look with issue_search or issue_ready), join it instead, with issue_open and its id. A run has one issue. Check off its "done when" criteria with issue_check as you meet them. When you find work outside your issue, file it with issue_create rather than drift into it. You move no issue yourself, and a run with no issue has no move of its own to propose: propose a move with issue_propose (to_land when the work is ready to land, done with the reason, blocked with what it waits on), and the person confirms it. Before choosing other work, check issue_ready; to have a ready issue worked in a run of its own, ask with issue_dispatch (the person allows it).]]
 
 -- One line of an issue, for the model.
 local function brief(all, issue)
@@ -61,10 +62,6 @@ local function brief(all, issue)
 		priority = "P" .. issue.priority,
 		column = graph.shown(all, issue.id),
 	}
-	if issues.untitled(issue) then
-		-- Its run's agent titles it, with issue_title.
-		out.untitled = true
-	end
 	if total > 0 then
 		out.criteria = done .. "/" .. total
 	end
@@ -159,11 +156,7 @@ end
 
 -- What a new run on `issue` starts with.
 local function opening(issue)
-	local head = "Work on " .. issue.id .. ": " .. issue.title .. "."
-	if issues.untitled(issue) then
-		head = "Work on " .. issue.id .. "."
-	end
-	local lines = { head }
+	local lines = { "Work on " .. issue.id .. ": " .. issue.title .. "." }
 	if (issue.description or "") ~= "" then
 		table.insert(lines, "")
 		table.insert(lines, issue.description)
@@ -219,6 +212,9 @@ local function start_chat(model, at, id, opts)
 	return "Started the run " .. started.run .. " on " .. id .. "."
 end
 
+-- Why a run with no issue has no move of its own to propose (ADR 0075).
+local NO_ISSUE = "this run works on no issue: name the issue to move by its id, or open this run's with issue_open once its work changes code"
+
 local function string_list(desc)
 	return { type = "array", items = { type = "string" }, description = desc }
 end
@@ -235,7 +231,7 @@ end
 local function change_step(input)
 	local result = input.result
 	return {
-		subject = result.issue and issues.shown_title(result.issue) or result.line,
+		subject = result.issue and result.issue.title or result.line,
 		receipt = { ui.receipt.measure(result.line or "") },
 		action = result.undo and ui.button("undo", "undo", result.undo, "ghost", nil, "small") or nil,
 	}
@@ -311,7 +307,7 @@ local function read_step(input)
 	end
 	local rows = {}
 	for _, issue in ipairs(found) do
-		table.insert(rows, { issue.id, issue.priority or "", issues.shown_title(issue), graph.TITLES[issue.column] or "" })
+		table.insert(rows, { issue.id, issue.priority or "", issue.title, graph.TITLES[issue.column] or "" })
 	end
 	return {
 		receipt = { ui.receipt.count(#found, "issue") },
@@ -418,13 +414,13 @@ local tools = {
 	},
 	issue_show = {
 		kind = "look",
-		description = "One project issue whole: its description, criteria, links, what blocks it, its runs, its comments and the move that waits for the person. With no id, the issue this run works on.",
+		description = "One project issue whole: its description, criteria, links, what blocks it, its runs, its comments and the move that waits for the person. With no id, the issue this run works on, or that it has none yet.",
 		parameters = object({ id = ID }),
 		call = function(args, model, env, store)
 			local all = issues.all(store)
 			local id = opt(args.id) or issues.of_run(all, env.run.id)
 			if id == nil then
-				error("this run works on no issue: name one by its id", 0)
+				return { none = "this run works on no issue yet: open one with issue_open once its work turns to changing code" }
 			end
 			return { issue = whole(all, issues.find(all, id), move_of(store, id)) }
 		end,
@@ -498,7 +494,7 @@ local tools = {
 				priority = args.priority,
 				labels = args.labels,
 				criteria = args.criteria,
-			}, env.run.id)
+			})
 			local line = issue.id .. " changed"
 			if before and before.priority ~= issue.priority then
 				line = issue.id .. ": P" .. before.priority .. " to P" .. issue.priority
@@ -512,18 +508,34 @@ local tools = {
 		step = change_step,
 		subject = "id",
 	},
-	issue_title = {
+	issue_open = {
 		kind = "change",
-		description = "Titles the issue this run works on: a short line that names the work. A run started on no issue has a new one with no title yet, the person's first message as its description: title it in your first turn. description replaces that description, when the message was not one. Only this run's own issue.",
+		description = "Opens this run's issue, once its work turns to changing code: the title names the work, the description says what you found (the root cause, and what you will change). It is yours, made in this run, In progress, with this run as its run. With id instead, this run joins that issue, when one there is fits the work. Investigating needs no issue; a run has one.",
 		parameters = object({
+			id = { type = "string", description = "An issue there is, to join instead of opening a new one." },
 			title = { type = "string", description = "A short line that names the work." },
-			description = { type = "string", description = "Markdown; leave it out to keep the one it has." },
-		}, { "title" }),
+			description = { type = "string", description = "Markdown: what you found, and what you will change." },
+			type = TYPE,
+			priority = PRIORITY,
+			labels = string_list("Labels, such as phone."),
+			criteria = string_list("What done means, a line each."),
+			parent = { type = "string", description = "The epic it is part of." },
+		}),
 		call = function(args, model, env, store)
-			local before = snapshot(store, issues.of_run(issues.all(store), env.run.id))
-			local issue, was = issues.title(store, heiko.now(env), env.run.id, args)
-			local line = issues.untitled({ title = was }) and ("titled " .. issue.id) or (issue.id .. " retitled")
-			return changed(store, issue, line, before)
+			local joins = opt(args.id) ~= nil
+			local issue = issues.open(store, heiko.now(env), env.run.id, {
+				id = args.id,
+				title = args.title,
+				description = args.description,
+				type = args.type,
+				priority = args.priority,
+				labels = args.labels,
+				criteria = args.criteria,
+				parent = args.parent,
+			})
+			bump(store)
+			local line = (joins and "joined " or "opened ") .. issue.id .. ": " .. issue.title
+			return { issue = brief(issues.all(store), issue), line = line }
 		end,
 		step = change_step,
 		subject = "title",
@@ -621,7 +633,7 @@ local tools = {
 			local all = issues.all(store)
 			local id = opt(args.id) or issues.of_run(all, env.run.id)
 			if id == nil then
-				error("this run works on no issue: name one by its id", 0)
+				error(NO_ISSUE, 0)
 			end
 			local issue = issues.find(all, id)
 			local to = args.to
@@ -674,7 +686,7 @@ local tools = {
 			end
 			local answer = heiko.await(heiko.cmd.allow({
 				title = "Start a run on " .. issue.id,
-				text = "**" .. heiko.text.escape_rich(issues.shown_title(issue)) .. "**, in a new run.",
+				text = "**" .. heiko.text.escape_rich(issue.title) .. "**, in a new run.",
 			}))
 			if not answer.allowed then
 				if answer.reason ~= nil and answer.reason ~= "" then
@@ -793,7 +805,7 @@ local function refresh(model, env)
 	for _, criterion in ipairs(issue.criteria or {}) do
 		table.insert(criteria, { text = criterion.text, done = criterion.done == true })
 	end
-	model.band = { id = id, title = issues.shown_title(issue), criteria = criteria, found = found, next = next }
+	model.band = { id = id, title = issue.title, criteria = criteria, found = found, next = next }
 end
 
 -- `f` as a hook that leaves the band's issue as the store has it.
@@ -881,9 +893,8 @@ return heiko.plugin({
 	start = function(plan, model, env)
 		refresh(model, env)
 		-- The same words every turn, so the prompt's prefix stays cached:
-		-- heiko tells of a run only once its first message is kept, so
-		-- its issue is not known on its first turn. The run reads its
-		-- issue from issue_show, with no id.
+		-- whether the run has an issue yet changes as it works. The run
+		-- reads its issue from issue_show, with no id.
 		return heiko.start({ instructions = PROMPT })
 	end,
 	-- What another run or the person changed shows in the band by the
@@ -892,18 +903,20 @@ return heiko.plugin({
 		refresh(model, env)
 	end,
 	-- A run started, in its project (ADR 0075): it joins the issue it
-	-- names, or its parent's, or a new one with no title, what it was
-	-- asked its description. Gives the issue's id.
+	-- names, or its parent's, or none. heiko asks again as each of a
+	-- run's steps ends while it has none: the answer is then the issue
+	-- its agent opened, or still none. Gives the issue's id.
 	run_started = refreshing(function(input, model, env, store)
 		local all = issues.all(store)
 		local had = issues.of_run(all, input.run)
 		local id = issues.started(store, heiko.now(env), input)
-		if had == nil then
+		if had == nil and id ~= nil then
 			bump(store)
 		end
 		return id
 	end),
-	-- A run landed, in its project: its issue is proposed for Done.
+	-- A run landed, in its project: its issue is proposed for Done. A
+	-- run with no issue proposes nothing.
 	run_landed = refreshing(function(input, model, env, store)
 		local all = issues.all(store)
 		local id = issues.of_run(all, input.run)
@@ -928,7 +941,7 @@ return heiko.plugin({
 		return nil
 	end),
 	-- A run that ended by itself with its issue In progress proposes To
-	-- land, with its last words. It moves nothing, and lets nothing go:
+	-- land, with its last words; one with no issue proposes nothing. It moves nothing, and lets nothing go:
 	-- the run stays one of its issue's.
 	run_end = refreshing(function(run, model, env, store)
 		if run.stop ~= "Stop" then

@@ -243,7 +243,7 @@ impl Workspace {
     }
 
     /// The issue the new run's sentence names, while the open project's
-    /// book still lists it; none is "a new issue".
+    /// book still lists it; none is "no issue": the run starts on none.
     pub fn new_run_issue(&self) -> Option<String> {
         let picked = self.new_run_issue.as_deref()?;
         self.issue_book()?
@@ -252,7 +252,7 @@ impl Workspace {
             .map(|head| head.id.clone())
     }
 
-    /// Names the issue the new run is for; none is a new one.
+    /// Names the issue the new run is for; none starts it on none.
     pub fn pick_new_run_issue(
         &mut self,
         issue: Option<String>,

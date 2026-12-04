@@ -903,7 +903,7 @@ impl Workspace {
                     .flex_shrink_0()
                     .cursor_pointer()
                     .child(ui::word(
-                        picked.clone().unwrap_or_else(|| NEW_ISSUE.to_owned()),
+                        picked.clone().unwrap_or_else(|| NO_ISSUE.to_owned()),
                         t,
                     ))
                     .on_click(cx.listener(|ws, _, _, cx| {
@@ -926,8 +926,8 @@ impl Workspace {
     }
 
     /// The issues a new run can pick up, under the sentence's word for
-    /// its issue: a new one, then the ones that are ready, and the one
-    /// named now when it is none of them. Choosing one names it there.
+    /// its issue: none, then the ones that are ready, and the one named
+    /// now when it is none of them. Choosing one names it there.
     fn issue_word_menu(
         &self,
         book: &heiko_ui_plugin::points::IssueBook,
@@ -940,10 +940,10 @@ impl Workspace {
             .filter(|id| !ready.iter().any(|issue| issue.id == *id))
             .and_then(|id| book.issue(id));
         let new = div()
-            .id("new-run-for-new")
-            .debug_selector(|| "new-run-for-new".to_owned())
+            .id("new-run-for-none")
+            .debug_selector(|| "new-run-for-none".to_owned())
             .cursor_pointer()
-            .child(ui::menu_row(None, NEW_ISSUE, None, chosen.is_none(), t))
+            .child(ui::menu_row(None, NO_ISSUE, None, chosen.is_none(), t))
             .on_click(cx.listener(|ws, _, _, cx| {
                 cx.stop_propagation();
                 ws.pick_new_run_issue(None, cx)
@@ -959,7 +959,7 @@ impl Workspace {
                     .cursor_pointer()
                     .child(ui::menu_row(
                         Some(ui::num(id.clone(), t).into_any_element()),
-                        issue.shown_title().to_owned(),
+                        issue.title.clone(),
                         None,
                         chosen == Some(id.as_str()),
                         t,
@@ -1012,7 +1012,7 @@ impl Workspace {
                 .debug_selector(move || selector.clone())
                 .child(ui::change_row(
                     issue.id.clone(),
-                    issue.shown_title().to_owned(),
+                    issue.title.clone(),
                     priority,
                     n == 0,
                     false,
@@ -1630,5 +1630,7 @@ impl Workspace {
     }
 }
 
-/// What the new run's sentence calls an issue the run makes.
-const NEW_ISSUE: &str = "a new issue";
+/// What the new run's sentence says while it names no issue: a run
+/// starts on none, and its agent opens one once its work turns to
+/// changing code (ADR 0075).
+const NO_ISSUE: &str = "no issue";

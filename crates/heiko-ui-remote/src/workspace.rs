@@ -167,8 +167,8 @@ pub enum WorkspaceEvent {
         /// Images that go with the prompt.
         #[serde(default)]
         images: Vec<heiko_ai::message::ImageContent>,
-        /// The id of the issue the run works on (ADR 0075); none for a
-        /// new issue.
+        /// The id of the issue the run works on (ADR 0075); none starts
+        /// it on none.
         #[serde(default)]
         issue: Option<String>,
     },
@@ -613,7 +613,7 @@ pub struct Workspace {
     /// chosen, or the last screen's.
     pub(crate) project: Option<heiko_ui_plugin::ProjectId>,
     /// The issue the new run's sentence names, one of the open
-    /// project's; none is a new issue.
+    /// project's; none starts the run on none.
     pub(crate) new_run_issue: Option<String>,
     /// Whether the new run's sentence shows the issues to pick up under
     /// its word for one.

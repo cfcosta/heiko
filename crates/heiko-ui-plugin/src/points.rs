@@ -540,32 +540,6 @@ pub struct IssueHead {
     pub shown_by: Option<String>,
 }
 
-/// What an issue with no title yet shows in its place: a new issue a
-/// run started on has none until that run's agent writes one (ADR 0075).
-pub const UNTITLED: &str = "Untitled";
-
-impl IssueHead {
-    /// Its title, or [`UNTITLED`] while it has none.
-    pub fn shown_title(&self) -> &str {
-        shown_title(&self.title)
-    }
-}
-
-impl IssueRef {
-    /// Its title, or [`UNTITLED`] while it has none.
-    pub fn shown_title(&self) -> &str {
-        shown_title(&self.title)
-    }
-}
-
-fn shown_title(title: &str) -> &str {
-    if title.trim().is_empty() {
-        UNTITLED
-    } else {
-        title
-    }
-}
-
 /// Who made an issue.
 #[derive(
     Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize,

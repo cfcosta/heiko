@@ -639,9 +639,12 @@ pub trait HostHalf: Send + Sync + 'static {
     }
 
     /// A run of `project` started, its first message stored: the plugin
-    /// that keeps the project's issues makes one for it, or adds the run
-    /// to the one it was started on, and answers the issue's id (ADR
-    /// 0075). The first plugin that answers names the run's issue; the
+    /// that keeps the project's issues adds the run to the one it was
+    /// started on, or its parent's, and answers the issue's id; a run
+    /// started on none has none (ADR 0075). While a run has none, the
+    /// host asks again as each of its steps ends, naming none: the
+    /// answer is the issue its agent opened by then, and nothing is
+    /// made. The first plugin that answers names the run's issue; the
     /// host records it. None by default: the plugin keeps no issues.
     fn run_started(
         &self,

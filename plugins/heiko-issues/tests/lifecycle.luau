@@ -1,18 +1,19 @@
 -- Issues own runs (ADR 0075): the whole life of a project's issues,
 -- held to a plain model. Runs start on issues, with none, and as forks;
--- runs propose moves and links, land and end; the person saves issues,
+-- runs with none research, then open their issue or join one; runs
+-- propose moves and links, land and end; the person saves issues,
 -- confirms and refuses. The model says, before each step, what the
 -- plugin must do: which column each issue is kept in and shows in, the
 -- runs it has, and the one move that may wait for it.
 --
 -- A column changes in three places only, and the model has no other:
--- a run starts on an issue that is ready, a run starts with no issue,
--- and the person confirms a move.
+-- a run starts on an issue that is ready, a run's agent opens its issue
+-- or joins a ready one, and the person confirms a move.
 --
--- An issue a run started with no title: what it was asked is its
--- description, and it stays untitled until that run's agent titles it.
--- No other run titles it. The project's main chat works on no issue: a
--- fork of it makes its own.
+-- A run started on no issue has none, and is in no issue's runs, until
+-- its agent opens one: one call makes it, the agent's, made in that
+-- run, In progress, with that run its run. A run with no issue proposes
+-- no move of its own: its end and its landing propose nothing.
 local heiko = require("heiko")
 local t = heiko.test
 local g = t.gen
@@ -202,11 +203,20 @@ local function add_issue(w, id, issue)
 	table.sort(w.ids)
 end
 
--- A run joins `id` in the model.
-local function join(w, run, id, parent)
-	w.runs[run] = id
+-- A run that started on no issue, in the model.
+local function bare(w, run, parent)
 	table.insert(w.run_ids, run)
 	w.parents[run] = parent
+end
+
+-- A run joins `id` in the model: as it starts, or later, `known` once
+-- it has started.
+local function join(w, run, id, parent, known)
+	w.runs[run] = id
+	if not known then
+		table.insert(w.run_ids, run)
+		w.parents[run] = parent
+	end
 	table.insert(w.issues[id].runs, run)
 	if shown(w, id) == "ready" then
 		place(w, id, "in_progress")
@@ -358,44 +368,29 @@ rules.start_on = {
 	end,
 }
 
--- A run starts with no issue, or one that is not there: it makes its own.
+-- A run starts with no issue, or one that is not there: it has none,
+-- and nothing is written.
 rules.start_new = {
-	weight = 2,
+	weight = 3,
 	run = function(w, draw)
 		tick(w, draw)
 		w.chats += 1
 		local run = "run-" .. w.chats
 		local named = draw(g.sampled_from({ "none", "is-nope" }))
-		local text = draw(words) .. " " .. #w.ids .. "\nAnd more."
+		local before = kept(w)
 		local id = run_of(w):started({
 			run = run,
 			issue = named ~= "none" and named or nil,
-			text = text,
+			text = draw(words) .. " " .. #w.ids .. "\nAnd more.",
 		})
-		t.equal(new_ids(w), { id }, "the run's own issue")
-		-- Untitled: what it was asked is its description, word for word.
-		add_issue(w, id, { column = "in_progress", created = w.clock, maker = "person", title = "", description = text })
-		join(w, run, id)
+		t.equal(id, nil, "a run started on no issue has none")
+		t.equal(kept(w), before, "and nothing is made")
+		bare(w, run)
 	end,
 }
 
--- A fork of the main chat, which works on no issue: it makes its own,
--- untitled, as a run started on none does.
-rules.fork_main = {
-	weight = 2,
-	run = function(w, draw)
-		tick(w, draw)
-		w.chats += 1
-		local run = "fork-" .. w.chats
-		local text = draw(words) .. " " .. #w.ids
-		local id = run_of(w):started({ run = run, parent = "main", text = text })
-		t.equal(new_ids(w), { id }, "the fork's own issue")
-		add_issue(w, id, { column = "in_progress", created = w.clock, maker = "person", title = "", description = text })
-		join(w, run, id)
-	end,
-}
-
--- A fork works on its parent's issue.
+-- A fork works on its parent's issue; a fork of a run with none has
+-- the one heiko names, if there is one, else none.
 rules.fork = {
 	weight = 2,
 	run = function(w, draw)
@@ -403,26 +398,117 @@ rules.fork = {
 		local parent = a_run(w, draw)
 		w.chats += 1
 		local run = "fork-" .. w.chats
-		local id = w.runs[parent]
+		local of_parent = w.runs[parent]
 		-- heiko names the parent's issue; a fork that names none, or
 		-- another, is its parent's all the same.
 		local named = draw(g.sampled_from({ "its", "its", "none", "other" }))
-		local issue = id
+		local issue = of_parent
 		if named == "none" then
 			issue = nil
-		elseif named == "other" then
+		elseif named == "other" and #w.ids > 0 then
 			issue = draw(g.sampled_from(w.ids))
 		end
+		local id = of_parent or issue
 		t.equal(run_of(w):started({ run = run, parent = parent, issue = issue, text = "Try it another way." }), id)
-		join(w, run, id, parent)
+		if id then
+			join(w, run, id, parent)
+		else
+			bare(w, run, parent)
+		end
 	end,
 }
 
--- heiko tells of a run twice: the second changes nothing.
+-- A run with no issue: one heiko told of, or one it never did.
+local function a_bare_run(w, draw)
+	local out = {}
+	for _, run in ipairs(w.run_ids) do
+		if w.runs[run] == nil then
+			table.insert(out, run)
+		end
+	end
+	if #out > 0 and draw(g.booleans({ p = 0.9 })) then
+		return draw(g.sampled_from(out))
+	end
+	-- One heiko never told of: the first such that has opened none.
+	local n = draw(g.integers({ min = 1, max = 3 }))
+	while w.runs["stray-" .. n] ~= nil do
+		n += 1
+	end
+	return "stray-" .. n
+end
+
+-- A run with no issue researches: it reads, searches and lists, and
+-- heiko asks again at each step's end. Nothing is written; it still has
+-- none.
+rules.research = {
+	weight = 3,
+	run = function(w, draw)
+		tick(w, draw)
+		local run = a_bare_run(w, draw)
+		local r = run_of(w, run)
+		local before = kept(w)
+		for _ = 1, draw(g.integers({ min = 1, max = 3 })) do
+			local look = draw(g.sampled_from({ "show", "list", "search", "ready" }))
+			if look == "show" then
+				t.equal(r:tool("issue_show", {}).issue, nil, run .. " has no issue to show")
+			elseif look == "list" then
+				r:tool("issue_list", {})
+			elseif look == "search" then
+				r:tool("issue_search", { text = "the" })
+			else
+				r:tool("issue_ready", {})
+			end
+			t.equal(run_of(w):started({ run = run, text = "" }), nil, "asked again, " .. run .. " has none")
+		end
+		t.equal(kept(w), before, "research writes nothing")
+		t.equal(r:view().band, nil, "no issue, no band")
+	end,
+}
+
+-- A run's agent opens its issue as its work turns to changing code: a
+-- new one, or one there is by its id. A run that has one opens none,
+-- and no run joins one that is Done.
+rules.open = {
+	weight = 4,
+	run = function(w, draw)
+		tick(w, draw)
+		local run = draw(g.booleans({ p = 0.85 })) and a_bare_run(w, draw) or any_run(w, draw)
+		local had = w.runs[run]
+		local joins = #w.ids > 0 and draw(g.booleans({ p = 0.4 }))
+		local args
+		if joins then
+			args = { id = an_issue(w, draw) }
+		else
+			args = { title = draw(words) .. " by " .. run, description = "Found the root cause in " .. run .. "." }
+		end
+		local fails = had ~= nil or (joins and w.issues[args.id].column == "done")
+		local out = attempt(w, fails, function()
+			return run_of(w, run):tool("issue_open", args)
+		end, run .. " opening its issue")
+		if fails then
+			return
+		end
+		local known = table.find(w.run_ids, run) ~= nil
+		if joins then
+			t.equal(out.issue.id, args.id, "the issue it joined")
+			join(w, run, args.id, nil, known)
+		else
+			local id = out.issue.id
+			t.equal(new_ids(w), { id }, "exactly one issue is made")
+			add_issue(w, id, { column = "in_progress", created = w.clock, maker = "agent", made_in = run, title = args.title, description = args.description })
+			join(w, run, id, nil, known)
+		end
+		-- heiko asks again: the run's issue now.
+		t.equal(run_of(w):started({ run = run, text = "" }), w.runs[run])
+	end,
+}
+
+-- heiko tells of a run twice: the second changes nothing. A run with
+-- no issue it asks again naming none, as it does as each step ends.
 rules.start_again = function(w, draw)
 	local run = a_run(w, draw)
 	local before = kept(w)
-	local named = #w.ids > 0 and draw(g.booleans()) and draw(g.sampled_from(w.ids)) or nil
+	local named = w.runs[run] and #w.ids > 0 and draw(g.booleans()) and draw(g.sampled_from(w.ids)) or nil
 	t.equal(run_of(w):started({ run = run, issue = named, text = "Again." }), w.runs[run])
 	t.equal(kept(w), before, "a run told of twice")
 end
@@ -713,17 +799,9 @@ rules.fields = {
 		local what = draw(g.sampled_from({ "update", "criteria", "check", "comment" }))
 		if what == "update" then
 			local priority = draw(g.integers({ min = 0, max = 4 }))
-			-- An untitled issue is its own run's to title: another run's
-			-- change is refused whole.
-			local issue = w.issues[id]
-			local refused = issue.title == "" and w.runs[by] ~= id
-			attempt(w, refused, function()
-				return r:tool("issue_update", { id = id, priority = "P" .. priority, title = "Renamed " .. id })
-			end, by .. " renaming " .. id)
-			if not refused then
-				issue.priority = priority
-				issue.title = "Renamed " .. id
-			end
+			r:tool("issue_update", { id = id, priority = "P" .. priority, title = "Renamed " .. id })
+			w.issues[id].priority = priority
+			w.issues[id].title = "Renamed " .. id
 		elseif what == "criteria" then
 			r:tool("issue_update", { id = id, criteria = { "it works", "it is fast" } })
 			w.issues[id].criteria = 2
@@ -732,30 +810,6 @@ rules.fields = {
 			r:tool("issue_check", { id = id, criterion = draw(g.integers({ min = 1, max = 2 })) })
 		else
 			r:tool("issue_comment", { id = id, text = "seen" })
-		end
-	end,
-}
-
--- A run's agent titles its own issue, and may better its description;
--- a run with no issue titles nothing.
-rules.title = {
-	weight = 3,
-	run = function(w, draw)
-		tick(w, draw)
-		local run = any_run(w, draw)
-		local id = w.runs[run]
-		local title = draw(words) .. " for " .. run
-		local described = draw(g.booleans())
-		local args = { title = title, description = described and ("Done when " .. run .. " says so.") or nil }
-		local out = attempt(w, id == nil, function()
-			return run_of(w, run):tool("issue_title", args)
-		end, run .. " titling its issue")
-		if id ~= nil then
-			t.equal(out.issue.id, id, "the run's own issue")
-			w.issues[id].title = title
-			if described then
-				w.issues[id].description = args.description
-			end
 		end
 	end,
 }
@@ -824,7 +878,7 @@ local function invariant(w)
 	-- The count of ready issues, said three ways.
 	t.equal(data.ready, ready, "project_data().ready")
 	t.equal(data.nav, { detail = tostring(ready) }, "the count beside Issues, and no mark")
-	-- Every run that started is one issue's; a fork's is its parent's.
+	-- Every run that has an issue is one issue's.
 	local of_run = {}
 	for _, issue in ipairs(book.issues) do
 		for _, run in ipairs(issue.runs) do
@@ -832,11 +886,10 @@ local function invariant(w)
 			of_run[run] = issue.id
 		end
 	end
+	-- A run with no issue is in no issue's runs, and so never on the
+	-- board.
 	for _, run in ipairs(w.run_ids) do
 		t.equal(of_run[run], w.runs[run], "the issue of " .. run)
-		if w.parents[run] then
-			t.equal(of_run[run], of_run[w.parents[run]], "a fork's issue is its parent's")
-		end
 	end
 	-- The moves that wait: one an issue at most, the model's, oldest
 	-- first, none to the column its issue shows in.
@@ -914,11 +967,11 @@ local function tell(r, world, run, issue, parent)
 	world.of = world.of or {}
 	if world.of[run] == nil then
 		table.insert(world.runs, run)
-		world.of[run] = id
+		world.of[run] = id or false
 	end
-	t.equal(id, world.of[run], "a run's issue stays its issue")
+	t.equal(id or false, world.of[run], "a run's issue stays its issue")
 	world.ids = world.ids or {}
-	if not table.find(world.ids, id) then
+	if id and not table.find(world.ids, id) then
 		table.insert(world.ids, id)
 	end
 end
@@ -940,8 +993,8 @@ t.hooks("tools, presses, starts and landings in any order keep the store whole",
 	may_fail = function(hook, why)
 		-- What a tool or a press may refuse: a move that cannot be, an
 		-- issue that is not ready, a start heiko failed.
-		-- Titling, from a run that works on no issue yet.
-		return hook == "propose" or hook == "link" or hook == "dispatch" or hook == "confirm" or hook == "title"
+		-- Opening, from a run that has its issue already.
+		return hook == "propose" or hook == "link" or hook == "dispatch" or hook == "confirm" or hook == "open"
 	end,
 	hooks = {
 		create = {
@@ -994,7 +1047,7 @@ t.hooks("tools, presses, starts and landings in any order keep the store whole",
 		fork = function(r, draw, world)
 			local parent = a_started(world, draw)
 			started += 1
-			tell(r, world, "fork-" .. started, world.of[parent], parent)
+			tell(r, world, "fork-" .. started, world.of[parent] or nil, parent)
 			t.equal(world.of["fork-" .. started], world.of[parent], "a fork's issue is its parent's")
 		end,
 		propose = {
@@ -1031,8 +1084,14 @@ t.hooks("tools, presses, starts and landings in any order keep the store whole",
 		comment = function(r, draw, world)
 			r:tool("issue_comment", { id = pick(world, draw), text = "note" })
 		end,
-		title = function(r, draw, world)
-			r:tool("issue_title", { title = "named " .. draw(g.integers({ min = 1, max = 9 })) })
+		-- The hooks' run opens its issue, once; or joins one there is.
+		open = function(r, draw, world)
+			local joins = world.ids and #world.ids > 0 and draw(g.booleans())
+			local said = r:tool("issue_open", joins and { id = pick(world, draw) } or { title = "opened" })
+			world.ids = world.ids or {}
+			if not table.find(world.ids, said.issue.id) then
+				table.insert(world.ids, said.issue.id)
+			end
 		end,
 		recover = function(r, draw, world)
 			-- Only with nothing under way: heiko starts with no hook going.
@@ -1064,7 +1123,7 @@ t.hooks("tools, presses, starts and landings in any order keep the store whole",
 			end
 		end
 		for _, run in ipairs(world.runs or {}) do
-			t.equal(of_run[run], world.of[run], "the issue of " .. run)
+			t.equal(of_run[run] or false, world.of[run], "the issue of " .. run)
 		end
 		-- The book reads whole: ids once, moves of listed issues, one an
 		-- issue, none to the column its issue shows in, and the ready

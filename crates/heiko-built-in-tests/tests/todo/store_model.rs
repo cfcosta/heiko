@@ -165,6 +165,7 @@ fn a_run_proposes_and_the_person_confirms() {
         *model = next;
         answers.into_iter().next().unwrap()
     };
+    // It starts on no issue, and opens its own as it turns to code.
     let started = step(
         &mut model,
         "r1",
@@ -175,8 +176,25 @@ fn a_run_proposes_and_the_person_confirms() {
             text: "Honor the header".into(),
         },
     );
-    let id = started.unwrap().as_str().unwrap().to_owned();
+    assert_eq!(started, Ok(serde_json::Value::Null), "it has no issue");
+    assert!(model.issues.is_empty(), "none is made");
+    step(&mut model, "r1", Op::RunEnd).unwrap();
+    assert!(
+        model.moves.is_empty(),
+        "a run with no issue proposes nothing"
+    );
+    let opened = step(
+        &mut model,
+        "r1",
+        Op::Open {
+            id: None,
+            title: "Honor the header".into(),
+        },
+    );
+    let id = opened.unwrap()["issue"]["id"].as_str().unwrap().to_owned();
     assert_eq!(model.shown(&id), "in_progress");
+    assert_eq!(model.issues[&id]["maker"], "agent");
+    assert_eq!(model.of_run("r1"), Some(id.clone()));
     step(&mut model, "r1", Op::RunEnd).unwrap();
     assert_eq!(model.shown(&id), "in_progress", "its end moves nothing");
     assert_eq!(model.moves[&id]["to"], "to_land");
@@ -200,11 +218,11 @@ fn a_run_proposes_and_the_person_confirms() {
 }
 
 /// Found by the model: heiko tells of one run twice at once, once with
-/// no issue and once on an issue there is, as a fork of itself. Whichever
-/// the store takes first decides the run's issue, and the other answers
-/// the same one: the run is one issue's, and no second issue is made
-/// for it. (The model took the first answer for a new issue's id in
-/// every order, and so called an id taken that was the run's own.)
+/// no issue and once on an issue there is, as a fork of itself, while
+/// its agent opens its issue. Whichever the store takes first decides
+/// the run's issue: the run is one issue's, and no second issue is
+/// made for it. (The model took the first answer for a new issue's id
+/// in every order, and so called an id taken that was the run's own.)
 #[test]
 fn a_run_told_of_twice_at_once_is_one_issues() {
     let plugin = Plugin::new();
@@ -254,8 +272,24 @@ fn a_run_told_of_twice_at_once_is_one_issues() {
                 },
             ),
         ];
+        let opens = at(
+            &run,
+            Op::Open {
+                id: None,
+                title: "opened".into(),
+            },
+        );
+        let batch = [batch[0].clone(), batch[1].clone(), opens];
         let (next, answers) = at_once(&plugin, &store, &model, &batch);
-        assert_eq!(answers[0], answers[1], "one run, one issue");
+        let said: Vec<&serde_json::Value> = answers[..2]
+            .iter()
+            .filter_map(|answer| answer.as_ref().ok())
+            .filter(|said| !said.is_null())
+            .collect();
+        assert!(
+            said.windows(2).all(|two| two[0] == two[1]),
+            "one run, one issue"
+        );
         let holders = next
             .issues
             .values()

@@ -250,6 +250,71 @@
       "kind": "look"
     },
     {
+      "name": "issue_open",
+      "description": "Opens this run's issue, once its work turns to changing code: the title names the work, the description says what you found (the root cause, and what you will change). It is yours, made in this run, In progress, with this run as its run. With id instead, this run joins that issue, when one there is fits the work. Investigating needs no issue; a run has one.",
+      "parameters": {
+        "additionalProperties": false,
+        "properties": {
+          "criteria": {
+            "description": "What done means, a line each.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "description": {
+            "description": "Markdown: what you found, and what you will change.",
+            "type": "string"
+          },
+          "id": {
+            "description": "An issue there is, to join instead of opening a new one.",
+            "type": "string"
+          },
+          "labels": {
+            "description": "Labels, such as phone.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "parent": {
+            "description": "The epic it is part of.",
+            "type": "string"
+          },
+          "priority": {
+            "description": "P0 drop everything, to P4 some day; P2 by default.",
+            "enum": [
+              "P0",
+              "P1",
+              "P2",
+              "P3",
+              "P4"
+            ],
+            "type": "string"
+          },
+          "title": {
+            "description": "A short line that names the work.",
+            "type": "string"
+          },
+          "type": {
+            "enum": [
+              "bug",
+              "feature",
+              "task",
+              "epic",
+              "chore"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [],
+        "type": "object"
+      },
+      "step": true,
+      "subject": "title",
+      "kind": "change"
+    },
+    {
       "name": "issue_propose",
       "description": "Proposes a move of an issue to another column; nothing moves until the person confirms it. to_land: the work is ready to land. done: with the reason, which is kept with it (an epic once its children are done). blocked: the reason is what it waits on, an issue's id or what outside heiko. With no id, the issue this run works on. One move waits an issue: a new one takes its place.",
       "parameters": {
@@ -343,7 +408,7 @@
     },
     {
       "name": "issue_show",
-      "description": "One project issue whole: its description, criteria, links, what blocks it, its runs, its comments and the move that waits for the person. With no id, the issue this run works on.",
+      "description": "One project issue whole: its description, criteria, links, what blocks it, its runs, its comments and the move that waits for the person. With no id, the issue this run works on, or that it has none yet.",
       "parameters": {
         "additionalProperties": false,
         "properties": {
@@ -358,30 +423,6 @@
       "step": true,
       "subject": "id",
       "kind": "look"
-    },
-    {
-      "name": "issue_title",
-      "description": "Titles the issue this run works on: a short line that names the work. A run started on no issue has a new one with no title yet, the person's first message as its description: title it in your first turn. description replaces that description, when the message was not one. Only this run's own issue.",
-      "parameters": {
-        "additionalProperties": false,
-        "properties": {
-          "description": {
-            "description": "Markdown; leave it out to keep the one it has.",
-            "type": "string"
-          },
-          "title": {
-            "description": "A short line that names the work.",
-            "type": "string"
-          }
-        },
-        "required": [
-          "title"
-        ],
-        "type": "object"
-      },
-      "step": true,
-      "subject": "title",
-      "kind": "change"
     },
     {
       "name": "issue_update",

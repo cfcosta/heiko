@@ -38,6 +38,12 @@ pub enum Op {
         on: String,
         remove: bool,
     },
+    /// The step's run opens its issue: joins `id`, or makes one titled
+    /// `title`.
+    Open {
+        id: Option<String>,
+        title: String,
+    },
     /// heiko tells of the run `run`: on `issue`, as a fork of `parent`,
     /// or with neither.
     Started {
@@ -127,6 +133,12 @@ impl Step {
                 "issue_link",
                 json!({ "id": id, "kind": kind, "on": on, "remove": remove }),
             ),
+            Op::Open { id: Some(id), .. } => {
+                tool("issue_open", json!({ "id": id }))
+            }
+            Op::Open { id: None, title } => {
+                tool("issue_open", json!({ "title": title }))
+            }
             Op::Started {
                 run,
                 issue,
@@ -657,27 +669,13 @@ impl Store {
                         issue.clone().filter(|id| self.issues.contains_key(id))
                     });
                 let Some(id) = id else {
-                    // Its own issue, untitled: what it was asked is its
-                    // description, and its run's agent titles it.
-                    let id = self
-                        .new_id(answer.as_ref().ok().and_then(Value::as_str))?;
-                    let issue = json!({
-                        "id": id,
-                        "title": "",
-                        "description": asked,
-                        "criteria": [],
-                        "type": "task",
-                        "priority": 2,
-                        "column": "in_progress",
-                        "maker": "person",
-                        "runs": [run],
-                        "labels": [],
-                        "comments": [],
-                        "links": [],
-                        "created": now,
-                    });
-                    self.save(issue, now);
-                    return Ok(());
+                    // It starts on no issue: none is made, and none is
+                    // answered (ADR 0075).
+                    let _ = asked;
+                    return match answer {
+                        Ok(said) if !said.is_null() => Err(()),
+                        _ => Ok(()),
+                    };
                 };
                 Self::answered(answer, &id)?;
                 let ready = self.shown(&id) == "ready";
@@ -688,6 +686,57 @@ impl Store {
                 }
                 self.save(issue, now);
                 self.settle();
+            }
+            Op::Open { id, title } => {
+                // A run has one issue.
+                if self.of_run(&step.run).is_some() {
+                    return Err(());
+                }
+                let said = answer
+                    .as_ref()
+                    .ok()
+                    .and_then(|out| out["issue"]["id"].as_str());
+                match id {
+                    Some(id) => {
+                        let mut issue = self.get(id)?;
+                        if issue["column"] == json!("done") {
+                            return Err(());
+                        }
+                        if said.is_some_and(|said| said != id) {
+                            return Err(());
+                        }
+                        let ready = self.shown(id) == "ready";
+                        issue["runs"]
+                            .as_array_mut()
+                            .unwrap()
+                            .push(json!(step.run));
+                        if ready {
+                            Self::place(&mut issue, "in_progress");
+                        }
+                        self.save(issue, now);
+                        self.settle();
+                    }
+                    None => {
+                        let id = self.new_id(said)?;
+                        let issue = json!({
+                            "id": id,
+                            "title": title,
+                            "description": "",
+                            "criteria": [],
+                            "type": "task",
+                            "priority": 2,
+                            "column": "in_progress",
+                            "maker": "agent",
+                            "made_in": step.run,
+                            "runs": [step.run],
+                            "labels": [],
+                            "comments": [],
+                            "links": [],
+                            "created": now,
+                        });
+                        self.save(issue, now);
+                    }
+                }
             }
             Op::Propose { id, to, reason } => {
                 let id = id.clone().or_else(|| self.of_run(&step.run)).ok_or(())?;
@@ -954,7 +1003,11 @@ pub fn draw_step(tc: &TestCase, model: &Store, now: &mut i64) -> Step {
             id: id(),
             priority: tc.draw(gs::integers().min_value(0).max_value(4)),
         },
-        4..=6 => Op::Link {
+        6 => Op::Open {
+            id: tc.draw(gs::booleans()).then(&id),
+            title: format!("opened {}", tc.draw(gs::integers::<u16>())),
+        },
+        4..=5 => Op::Link {
             id: id(),
             kind: tc
                 .draw(gs::sampled_from(vec![

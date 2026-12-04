@@ -2300,22 +2300,22 @@ fn a_sub_agent_that_finished_as_heiko_closed_lands_at_start() {
     check(&mut machine);
 }
 
-/// heiko closed as a chat started, before it recorded its issue (found
-/// by `every_write_is_a_place_to_close` once a run had a project and a
-/// home: the chat came back with neither, and the interface lists such
-/// a run under whichever project comes first). Where a chat works goes
-/// in the same write as its message (ADR 0076: a top-level chat has no
-/// parent to say it), so started again it is at home where it started,
+/// heiko closed as a chat started, right after its message and before
+/// its first answer (found by `every_write_is_a_place_to_close` once a
+/// run had a project and a home: the chat came back with neither, and
+/// the interface lists such a run under whichever project comes first).
+/// Where a chat works goes in the same write as its message (ADR 0076: a
+/// top-level chat has no parent to say it; it records no issue as it
+/// starts, ADR 0075), so started again it is at home where it started,
 /// works in its project's other repository too, and is of that project.
 #[test]
-fn a_chat_cut_off_before_it_recorded_its_issue_is_at_home() {
+fn a_chat_cut_off_before_its_first_answer_is_at_home() {
     let mut machine = Machine::in_layout(vec![
         vec![REPO.to_owned(), "repo-b".to_owned()],
         vec!["other".to_owned()],
     ]);
     let life = machine.life();
-    life.fuse
-        .arm_at(&format!("record {}", heiko_ui_plugin::HOST_RECORD), 0);
+    life.fuse.arm_at("message assistant", 0);
     let started = life.host.block_on(life.host.start(
         "«write c1.txt»",
         &ModelChoice::default(),
@@ -2323,7 +2323,7 @@ fn a_chat_cut_off_before_it_recorded_its_issue_is_at_home() {
     ));
     let chat = started.expect("the chat and its message were stored").id;
     life.wait(&chat);
-    assert!(machine.blown(), "its record of its issue was cut off");
+    assert!(machine.blown(), "its first answer was cut off");
     machine.reopen();
     let host = &machine.life.as_ref().unwrap().host;
     let views = host.block_on(host.history()).unwrap();
@@ -2416,10 +2416,7 @@ fn a_chat_heiko_showed_outlives_heiko_closing() {
 #[test]
 fn a_chat_cut_off_before_its_first_turn_takes_a_message() {
     let mut machine = Machine::new();
-    machine
-        .life()
-        .fuse
-        .arm_at(&format!("record {}", heiko_ui_plugin::HOST_RECORD), 0);
+    machine.life().fuse.arm_at("message assistant", 0);
     machine.start_chat();
     assert!(machine.blown());
     machine.reopen();

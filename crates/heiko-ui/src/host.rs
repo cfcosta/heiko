@@ -142,7 +142,7 @@ fn for_model(
     choice: &ModelChoice,
     window: Option<u64>,
     start: HostRecord,
-    named: Option<issues::Named>,
+    finding: Option<issues::Finding>,
 ) -> Agent {
     let mut agent = base.model(&choice.model).context_window(window);
     if let Some(effort) = choice.effort.reasoning() {
@@ -153,7 +153,7 @@ fn for_model(
             effort: Some(choice.effort.label().to_owned()),
             ..start
         },
-        named,
+        finding,
     ))
 }
 
@@ -1210,8 +1210,8 @@ impl Host {
     /// into before (ADR 0075): it gets a workspace of the same name in
     /// each.
     ///
-    /// `named` says its issue once the host knows it, for a run that
-    /// has none yet (ADR 0075).
+    /// `finding` says its issue once the host or, as it works, the
+    /// plugins know it, for a run that has none yet (ADR 0075).
     #[allow(
         clippy::too_many_arguments,
         reason = "one run's whole making, in one place"
@@ -1224,7 +1224,7 @@ impl Host {
         main: bool,
         resolving: bool,
         others: &[RepoSlot],
-        named: Option<issues::Named>,
+        finding: Option<issues::Finding>,
     ) -> anyhow::Result<entering::Built> {
         if !self.given_llm && !self.signed_in() {
             anyhow::bail!(
@@ -1251,7 +1251,7 @@ impl Host {
             record.repos.extend(others.iter().map(|other| other.id.clone()));
             move |choice: &ModelChoice,
                   workspace: &dyn RunWorkspace,
-                  named: Option<issues::Named>| {
+                  finding: Option<issues::Finding>| {
                 let window = models
                     .find(&choice.model)
                     .map(|option| option.context)
@@ -1263,7 +1263,7 @@ impl Host {
                     workspace: Some(workspace.dir().display().to_string()),
                     ..record.clone()
                 };
-                for_model(base.clone(), choice, window, start, named)
+                for_model(base.clone(), choice, window, start, finding)
             }
         };
         let repository = repo.repository().await?;
@@ -1361,7 +1361,7 @@ impl Host {
         let repos = heiko_ui_plugin::RunRepos::mounted(mounted);
         // Its own issue is recorded once the run has one
         // ([`Host::name_issue`]).
-        let agent = for_model(choice, workspace.as_ref(), named);
+        let agent = for_model(choice, workspace.as_ref(), finding);
         let offered = self.models();
         let models: Vec<String> = offered
             .options
@@ -1472,7 +1472,7 @@ impl Host {
     /// Starts a top-level chat in `repo`, which must be listed, with
     /// every repository of its project mounted, each on its trunk (ADR
     /// 0076). Returns the chat's view, ready to be pushed into the
-    /// workspace before its first event arrives. The chat works on a new
+    /// workspace before its first event arrives. The chat starts on no
     /// issue (ADR 0075).
     pub async fn start(
         &self,
@@ -1640,6 +1640,10 @@ impl Host {
             .filter_map(|other| self.slot(&other.name))
             .collect();
         let (naming, named) = issues::Naming::new();
+        let finding = issues::Finding {
+            named: Some(named),
+            asker: self.asker(&repo),
+        };
         let built = self
             .agent_for_run(
                 choice,
@@ -1648,7 +1652,7 @@ impl Host {
                 false,
                 false,
                 &others,
-                Some(named),
+                Some(finding),
             )
             .await?;
         let running = built.agent.start(
@@ -1767,6 +1771,10 @@ impl Host {
             .filter_map(|other| self.slot(&other.name))
             .collect();
         let (naming, named) = issues::Naming::new();
+        let finding = issues::Finding {
+            named: Some(named),
+            asker: self.asker(repo),
+        };
         let built = self
             .agent_for_run(
                 choice,
@@ -1775,7 +1783,7 @@ impl Host {
                 false,
                 false,
                 &others,
-                Some(named),
+                Some(finding),
             )
             .await?;
         let forked = built
@@ -2000,18 +2008,22 @@ impl Host {
         // works in.
         let others = self.others_of(run, &repo).await;
         // A run that goes on keeps the issue it has: a main chat has none
-        // (ADR 0075).
+        // (ADR 0075). One that has none yet asks the plugins for it as
+        // each of its steps ends, until its agent opened one.
+        let issue = self.issue_of(run).await;
+        let finding = (issue.is_none() && !main).then(|| issues::Finding {
+            named: None,
+            asker: self.asker(&repo),
+        });
         let built = self
             .agent_for_run(
-                choice, &repo, workspace, main, resolving, &others, None,
+                choice, &repo, workspace, main, resolving, &others, finding,
             )
             .await?;
         let resumed = built
             .agent
             .resume(run)
             .start(Input::new(prompt.text).images(prompt.images), &self.store);
-        // The issue it has.
-        let issue = self.issue_of(run).await;
         let (_, mut started) =
             self.track(resumed, built.tracked(), choice, &repo.name);
         self.session(run, |session| session.issue = issue);

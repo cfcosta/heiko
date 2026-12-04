@@ -1,25 +1,29 @@
 //! heiko-issues (and heiko-todo) in the real host (ADR 0048, ADR 0075):
 //! the computer's window over the host, with every plugin's host half,
 //! a phone, and a model that answers only when the test says, so runs
-//! stay live as long as it wants. Runs start, with an issue of their
-//! own; propose moves, alone and at once; set steps; end, are stopped,
-//! ask for a run on a ready issue; heiko closes and starts again.
+//! stay live as long as it wants. Runs start on no issue; research;
+//! open their issue or join one; propose moves, alone and at once; set
+//! steps; end, are stopped, ask for a run on a ready issue; heiko closes
+//! and starts again.
 //!
-//! - Every run that started is one issue's, and stays so: when it ends,
-//!   when it is stopped, and when heiko starts again.
+//! - A run started on no issue has none, and no issue is made for it,
+//!   until its agent opens one: one call makes exactly one issue, the
+//!   agent's, made in that run, In progress, with the run its run; or
+//!   joins one there is. Research writes nothing.
+//! - Every run's issue, or that it has none, is the same in the store,
+//!   on the computer and on a phone, mid-run, when it ends, when it is
+//!   stopped, and when heiko starts again.
 //! - A run moves no issue: an issue's column changes only as a run
-//!   starts on it, ready.
+//!   starts on it, or opens it, ready.
 //! - One move waits for an issue at most: of runs proposing for one
 //!   issue at once, each is answered, and one move is left.
-//! - A run that ended by itself proposes To land for its issue.
+//! - A run that ended by itself proposes To land for its issue; one with
+//!   no issue proposes nothing.
 //! - An allowed dispatch starts exactly one run, on the issue, however
 //!   many devices allowed it; a denied one starts nothing.
 //! - A main chat is a conversation: whatever is said in it, from the
 //!   computer or a phone, it has no issue, on either, and no issue is
 //!   made for it.
-//! - An issue made for a run that started on none has no title, what it
-//!   was asked its description, until that run's agent titles it; no
-//!   other run titles it.
 
 #![allow(
     clippy::disallowed_methods,
@@ -111,9 +115,11 @@ struct Todo {
     /// The issues handed on once: a chat started on one is told apart
     /// by its first message.
     dispatched: Vec<String>,
-    /// Each issue's title, as the model has it: empty until its run's
-    /// agent titles it.
+    /// Each issue's title, as the model has it.
     titles: BTreeMap<String, String>,
+    /// Every run the test started, with its issue or none, as the model
+    /// has it: live or not, before a restart and after.
+    known: BTreeMap<RunId, Option<String>>,
     /// How often the main chat was written to.
     said_to_main: usize,
 }
@@ -160,6 +166,7 @@ impl Todo {
             next: 0,
             dispatched: Vec::new(),
             said_to_main: 0,
+            known: BTreeMap::new(),
         }
     }
 
@@ -184,13 +191,9 @@ impl Todo {
         self.under("move/")
     }
 
-    /// The issue `run` works on, as the model has it.
-    fn issue_of(&self, run: &RunId) -> String {
-        self.runs
-            .iter()
-            .find(|(_, runs)| runs.contains(run))
-            .map(|(id, _)| id.clone())
-            .unwrap_or_else(|| panic!("{run:?} has no issue"))
+    /// The issue `run` works on, as the model has it, if it has one.
+    fn issue_of(&self, run: &RunId) -> Option<String> {
+        self.known.get(run).cloned().flatten()
     }
 
     /// The run whose conversation starts with `mark`.
@@ -297,25 +300,20 @@ impl Todo {
         );
     }
 
-    /// A run the test started on `prompt` and the model does not know
-    /// yet: the issue heiko-issues made for it as it started, In
-    /// progress, untitled, what it was asked its description.
-    fn started(&mut self, run: &RunId, mark: &str, prompt: &str) {
-        let made: Vec<(String, Value)> = self
-            .kept()
+    /// The issues the store keeps that the model does not know yet.
+    fn made(&self) -> Vec<(String, Value)> {
+        self.kept()
             .into_iter()
             .filter(|(id, _)| !self.runs.contains_key(id))
-            .collect();
-        assert_eq!(made.len(), 1, "one issue for {mark}: {made:#?}");
-        let (id, issue) = &made[0];
-        assert_eq!(issue["runs"], json!([run.0.as_ref()]));
-        assert_eq!(issue["maker"], json!("person"));
-        assert_eq!(issue["title"], json!(""), "{id} waits for its run's title");
-        assert_eq!(issue["description"], json!(prompt), "{id} for {mark}");
-        self.titles.insert(id.clone(), String::new());
-        self.runs.insert(id.clone(), vec![run.clone()]);
-        self.columns.insert(id.clone(), "in_progress");
-        self.issues.push(id.clone());
+            .collect()
+    }
+
+    /// A run the test started on `prompt` and the model does not know
+    /// yet: it has no issue, and none was made for it.
+    fn started(&mut self, run: &RunId, mark: &str) {
+        let made = self.made();
+        assert_eq!(made, Vec::new(), "no issue for {mark}");
+        self.known.insert(run.clone(), None);
     }
 
     /// The person starts a chat in `repo`, of the issues' project.
@@ -341,7 +339,7 @@ impl Todo {
         });
         self.net.host_settles();
         let run = self.run_of(&mark).expect("the chat started");
-        self.started(&run, &mark, &prompt);
+        self.started(&run, &mark);
         self.chats.push(Chat { mark, run });
         self.check();
     }
@@ -376,6 +374,8 @@ impl Todo {
     }
 
     fn check(&mut self) {
+        // The phone hears all the computer did.
+        self.net.settle();
         assert_other_keeps_none(&self.net);
         let kept = self.kept();
         assert_eq!(
@@ -403,6 +403,31 @@ impl Todo {
             );
             assert!(issue["claim"].is_null() && issue["status"].is_null());
             assert_eq!(issue["title"], json!(self.titles[id]), "{id}'s title");
+        }
+        // Each run's issue, or that it has none, on the computer and a
+        // phone: a run with none is in no issue's runs.
+        for (run, issue) in &self.known {
+            if let Some(issue) = issue {
+                assert!(self.runs[issue].contains(run), "{run:?} is {issue}'s");
+            } else {
+                assert!(
+                    self.runs.values().all(|runs| !runs.contains(run)),
+                    "{run:?} is in no issue's runs"
+                );
+            }
+            for who in [Who::Computer, Who::Phone(0)] {
+                let device = self.net.device(who);
+                let shown = device
+                    .runs()
+                    .into_iter()
+                    .find(|view| &view.id == run)
+                    .map(|view| view.issue);
+                assert_eq!(
+                    shown,
+                    Some(issue.clone()),
+                    "{run:?}'s issue on {who:?}"
+                );
+            }
         }
         // No main chat has an issue, on the computer or a phone.
         for repo in [REPO, SIBLING, OTHER] {
@@ -470,47 +495,98 @@ impl Todo {
         self.say_to_main(who);
     }
 
-    /// A chat titles its own issue; or it titles another chat's untitled
-    /// issue, and is refused.
+    /// A chat researches: it reads its issue, lists and searches. It
+    /// writes nothing, and a chat with no issue still has none.
     #[rule(weight = 2)]
-    fn title(&mut self, tc: TestCase) {
+    fn research(&mut self, tc: TestCase) {
         let Some(chat) = self.pick_chat(&tc) else {
             return;
         };
-        let own = self.issue_of(&chat.run);
-        let others: Vec<String> = self
-            .titles
-            .iter()
-            .filter(|(id, title)| title.is_empty() && **id != own)
-            .map(|(id, _)| id.clone())
-            .collect();
-        if !others.is_empty() && tc.draw(gs::booleans()) {
-            let id = tc.draw(gs::sampled_from(others));
-            self.answer(
-                &chat,
-                Reply::Tool {
-                    name: "issue_update".into(),
-                    args: json!({ "id": id, "title": "Not mine" }),
-                },
-            );
-            self.net.host_settles();
-            let (_, failed) =
-                self.last_call(&chat.run, "issue_update").unwrap();
-            let failed = failed.unwrap_or_default();
-            assert!(failed.contains("has no title yet"), "{failed}");
+        let before = self.kept();
+        let (name, args) = tc.draw(gs::sampled_from(vec![
+            ("issue_show", json!({})),
+            ("issue_list", json!({})),
+            ("issue_search", json!({ "text": "work" })),
+        ]));
+        self.answer(
+            &chat,
+            Reply::Tool {
+                name: name.into(),
+                args,
+            },
+        );
+        self.net.host_settles();
+        let (_, failed) = self.last_call(&chat.run, name).unwrap();
+        assert_eq!(failed, None, "{} could not read", chat.mark);
+        assert_eq!(self.kept(), before, "research writes nothing");
+        self.check();
+    }
+
+    /// A chat's work turns to changing code: it opens its issue, or
+    /// joins one there is. A chat that has one is refused.
+    #[rule(weight = 3)]
+    fn open(&mut self, tc: TestCase) {
+        let Some(chat) = self.pick_chat(&tc) else {
+            return;
+        };
+        let had = self.issue_of(&chat.run);
+        let joins = tc.draw(gs::booleans());
+        let args = if joins {
+            json!({ "id": self.pick_issue(&tc) })
         } else {
-            let title = format!("Titled by {}", chat.mark);
-            self.answer(
-                &chat,
-                Reply::Tool {
-                    name: "issue_title".into(),
-                    args: json!({ "title": title }),
-                },
+            json!({ "title": format!("Opened by {}", chat.mark) })
+        };
+        let before = self.kept();
+        self.answer(
+            &chat,
+            Reply::Tool {
+                name: "issue_open".into(),
+                args: args.clone(),
+            },
+        );
+        self.net.host_settles();
+        let (_, failed) = self.last_call(&chat.run, "issue_open").unwrap();
+        if let Some(had) = had {
+            let failed = failed.unwrap_or_default();
+            assert!(
+                failed.contains(&format!("works on {had} already")),
+                "{failed}"
             );
-            self.net.host_settles();
-            let (_, failed) = self.last_call(&chat.run, "issue_title").unwrap();
-            assert_eq!(failed, None, "{} could not title {own}", chat.mark);
-            self.titles.insert(own, title);
+            assert_eq!(self.kept(), before);
+            self.check();
+            return;
+        }
+        if joins {
+            let id = args["id"].as_str().unwrap().to_owned();
+            if self.columns[&id] == "done" {
+                assert!(failed.unwrap_or_default().contains("is done"));
+                assert_eq!(self.kept(), before);
+                self.check();
+                return;
+            }
+            assert_eq!(failed, None, "{} could not join {id}", chat.mark);
+            assert_eq!(self.made(), Vec::new(), "joining makes no issue");
+            self.runs.get_mut(&id).unwrap().push(chat.run.clone());
+            // No issue here waits on another.
+            if self.columns[&id] == "ready" {
+                self.columns.insert(id.clone(), "in_progress");
+            }
+            self.known.insert(chat.run.clone(), Some(id));
+        } else {
+            assert_eq!(failed, None, "{} could not open", chat.mark);
+            let made = self.made();
+            assert_eq!(made.len(), 1, "exactly one issue: {made:#?}");
+            let (id, issue) = &made[0];
+            assert_eq!(issue["runs"], json!([chat.run.0.as_ref()]));
+            assert_eq!(issue["maker"], json!("agent"));
+            assert_eq!(issue["made_in"], json!(chat.run.0.as_ref()));
+            assert_eq!(issue["title"], args["title"]);
+            self.titles
+                .insert(id.clone(), args["title"].as_str().unwrap().into());
+            self.runs.insert(id.clone(), vec![chat.run.clone()]);
+            self.columns.insert(id.clone(), "in_progress");
+            self.issues.push(id.clone());
+            self.known.insert(chat.run.clone(), Some(id.clone()));
         }
         self.check();
     }
@@ -591,13 +667,27 @@ impl Todo {
         let Some(chat) = self.pick_chat(&tc) else {
             return;
         };
+        let before = self.moves();
         self.answer(&chat, Reply::Text);
         self.net.host_settles();
         self.chats.retain(|other| other.run != chat.run);
-        let id = self.issue_of(&chat.run);
-        let mv = &self.moves()[&id];
-        assert_eq!(mv["to"], json!("to_land"), "{id} after {}", chat.mark);
-        assert_eq!(mv["run"], json!(chat.run.0.as_ref()));
+        match self.issue_of(&chat.run) {
+            Some(id) => {
+                let mv = &self.moves()[&id];
+                assert_eq!(
+                    mv["to"],
+                    json!("to_land"),
+                    "{id} after {}",
+                    chat.mark
+                );
+                assert_eq!(mv["run"], json!(chat.run.0.as_ref()));
+            }
+            None => assert_eq!(
+                self.moves(),
+                before,
+                "a run with no issue proposes nothing"
+            ),
+        }
         self.check();
     }
 
@@ -686,6 +776,7 @@ impl Todo {
             let run = self.run_of(&mark).expect("the chat on the issue");
             self.runs.get_mut(&id).unwrap().push(run.clone());
             self.columns.insert(id.clone(), "in_progress");
+            self.known.insert(run.clone(), Some(id.clone()));
             self.chats.push(Chat { mark, run });
         } else {
             assert_eq!(started, 0, "a denied dispatch starts nothing");
@@ -723,15 +814,69 @@ fn runs_stay_with_their_issues_nightly(tc: TestCase) {
 }
 
 /// Pinned from the machine: the person writes to a main chat, then
-/// starts a chat. The main chat makes no issue on either device, and the
-/// chat gets its own, untitled, what it was asked its description. (The
-/// machine first wrote to the issues' project's own main chat, whose
-/// forks open with what it was told: it writes to the other project's.)
+/// starts a chat. The main chat makes no issue on either device, and
+/// neither does the chat: it starts on none. (At first this made an
+/// issue for the main chat's words in the issues' project.)
 #[test]
-fn a_chat_after_the_main_chat_spoke_gets_its_own_untitled_issue() {
+fn a_chat_after_the_main_chat_spoke_has_no_issue() {
     let mut todo = Todo::new();
     todo.say_to_main(Who::Computer);
     todo.say_to_main(Who::Phone(0));
     todo.start_in(REPO);
+    todo.check();
+}
+
+/// The person's case: a chat that only reads makes no issue, on either
+/// device; once its work turns to changing code it opens one, and the
+/// run is that issue's on the computer and a phone, mid-run, at its
+/// end, and after heiko starts again. Its end proposes To land only
+/// then.
+#[test]
+fn a_chat_that_only_reads_makes_no_issue_then_opens_one() {
+    let mut todo = Todo::new();
+    todo.start_in(REPO);
+    let chat = todo.chats[0].clone();
+    for (name, args) in [
+        ("issue_show", json!({})),
+        ("issue_search", json!({ "text": "retry" })),
+        ("issue_list", json!({})),
+    ] {
+        todo.answer(
+            &chat,
+            Reply::Tool {
+                name: name.into(),
+                args,
+            },
+        );
+        todo.net.host_settles();
+        assert_eq!(todo.made(), Vec::new(), "reading makes no issue");
+        todo.check();
+    }
+    todo.answer(
+        &chat,
+        Reply::Tool {
+            name: "issue_open".into(),
+            args: json!({
+                "title": "Honor Retry-After",
+                "description": "The loop ignores the header.",
+            }),
+        },
+    );
+    todo.net.host_settles();
+    let made = todo.made();
+    assert_eq!(made.len(), 1, "{made:#?}");
+    let id = made[0].0.clone();
+    todo.titles.insert(id.clone(), "Honor Retry-After".into());
+    todo.runs.insert(id.clone(), vec![chat.run.clone()]);
+    todo.columns.insert(id.clone(), "in_progress");
+    todo.issues.push(id.clone());
+    todo.known.insert(chat.run.clone(), Some(id.clone()));
+    todo.check();
+    todo.answer(&chat, Reply::Text);
+    todo.net.host_settles();
+    todo.chats.clear();
+    assert_eq!(todo.moves()[&id]["to"], json!("to_land"));
+    todo.check();
+    todo.net.restart();
     todo.check();
 }
