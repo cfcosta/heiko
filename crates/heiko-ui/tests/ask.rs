@@ -298,8 +298,7 @@ fn stored_ask(host: &Host, run: &RunId) -> Value {
 
 /// A run whose model asks `lane` twice, started and folded until its
 /// first call waits.
-fn two_lanes() -> (Host, UnboundedReceiver<RunEvent>, RunView, ScriptedModel)
-{
+fn two_lanes() -> (Host, UnboundedReceiver<RunEvent>, RunView, ScriptedModel) {
     let llm = ScriptedModel::new()
         .turn(|t| t.tool_call("ask", lane()))
         .turn(|t| t.tool_call("ask", lane()))
@@ -383,8 +382,7 @@ fn an_enter_meant_for_the_first_call_does_nothing_to_the_second() {
     assert_eq!(stored_ask(&host, &run), asking);
     assert_eq!(llm.requests().len(), 2, "the second call still waits");
 
-    let (error, _) =
-        act(&host, &run, "key", json!({ "key": "2" }), &asking);
+    let (error, _) = act(&host, &run, "key", json!({ "key": "2" }), &asking);
     assert_eq!(error, None);
     fold_until(&mut view, &mut events, |_| false);
     llm.assert_exhausted();
