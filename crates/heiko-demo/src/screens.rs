@@ -16,13 +16,13 @@ pub type Screen = fn(&mut Workspace, &DemoHost, &mut Context<Workspace>);
 const OWN_PLUGINS: &str = "heiko-own-plugins";
 
 pub static SCREENS: &[(&str, Screen)] = &[
-    // The open project's inbox (ADR 0075), on each kind of item its
-    // boards draw: a run that asks the person a question, one
-    // that stopped with its goal not met, one ready to land in two
-    // repositories, a move it proposes once landed, changes not pushed,
-    // issues ready to pick up, a rule holding a final answer, a server
-    // asking to start; and Done, with the switcher's menu open. A phone
-    // shows the list alone for `inbox`, and each item opened.
+    // The open project's inbox (ADR 0075 & 0077), on each kind of item
+    // its boards draw: a run that asks the person a question, one that
+    // stopped with its goal not met, a fork ready to fold in two
+    // repositories, a move it proposes once landed, a pull request ready
+    // to merge, issues ready to pick up, a rule holding a final answer,
+    // a server asking to start; and Done, with the switcher's menu open.
+    // A phone shows the list alone for `inbox`, and each item opened.
     ("inbox", |ws, _, cx| ws.open_inbox(false, cx)),
     ("inbox-ask", |ws, _, cx| inbox_on(ws, "ask:plugin-docs", cx)),
     ("inbox-stopped", |ws, _, cx| inbox_on(ws, "stopped:lane-audit", cx)),
@@ -41,7 +41,7 @@ pub static SCREENS: &[(&str, Screen)] = &[
         })
         .detach();
     }),
-    ("inbox-push", |ws, _, cx| inbox_on(ws, "push:heiko-agent", cx)),
+    ("inbox-pr", |ws, _, cx| inbox_on(ws, "pr-merge:mutants-triage", cx)),
     ("inbox-issues", |ws, _, cx| inbox_on(ws, "issues", cx)),
     ("inbox-rule", |ws, _, cx| inbox_item_titled(ws, "Constitution", cx)),
     ("inbox-server", |ws, _, cx| inbox_item_titled(ws, "MCP servers", cx)),
@@ -150,6 +150,11 @@ pub static SCREENS: &[(&str, Screen)] = &[
         // Opened from the board, so its way back leads there.
         board(ws, cx);
         ws.navigate(Route::issue("is-3f2a"), cx)
+    }),
+    ("issue-pr", |ws, _, cx| {
+        issue_day(ws);
+        board(ws, cx);
+        ws.navigate(Route::issue("is-7a20"), cx)
     }),
     // More of a call's states, and the card a run the person stopped
     // ends on, as the board `tool-states` draws them: the demo run's
@@ -476,14 +481,10 @@ pub static SCREENS: &[(&str, Screen)] = &[
             cx,
         );
     }),
-    // A pull request from the demo run, written and opened.
+    // A pull request set from the demo run, written and opened.
     ("pr", |ws, _, cx| pull_request_at(ws, pull_request(), cx)),
     ("pr-opened", |ws, _, cx| {
-        let pr = PullRequest {
-            state: opened(),
-            ..pull_request()
-        };
-        pull_request_at(ws, pr, cx)
+        pull_request_at(ws, opened_pull_request(), cx)
     }),
     // The model picker's states.
     ("picker", |ws, _, cx| {

@@ -23,7 +23,14 @@ use heiko_ui_remote::{
         PairingUpdate,
         Progress,
     },
-    pull_request::{Checks, PrCommit, PrState, PullRequest},
+    pull_request::{
+        Checks,
+        PrCommit,
+        PrState,
+        PullRequest,
+        RepoPullRequest,
+        Review,
+    },
     setup::{CloneState, RepoChoice, RepoClone, Setup, SetupStep, SetupUpdate},
     update::HostUpdate,
     view::{
@@ -230,6 +237,8 @@ pub fn history() -> Vec<RunView> {
             };
             let (title, origin) = if title == main {
                 ("main", Origin::Root)
+            } else if title == "mutants-triage" {
+                (title, Origin::Root)
             } else {
                 (
                     title,
@@ -358,7 +367,7 @@ pub fn history() -> Vec<RunView> {
                 return view;
             };
             view.status = RunStatus::Finished(stop.clone());
-            // It met its goal, and its changes wait to land.
+            // It met its goal, and its PR is open and green on GitHub.
             if id == "mutants-triage" {
                 view.forecast = Some(heiko_ui_remote::attention::Forecast {
                     changes: 4,
@@ -1071,17 +1080,19 @@ pub fn pushed() -> heiko_ui_remote::push::Pushed {
 pub fn pull_request() -> PullRequest {
     PullRequest {
         repo: "cfcosta/heiko-agent".into(),
+        repo_name: "heiko-agent".into(),
         head: "heiko/retry-after-3f2a91".into(),
         base: "main".into(),
         mergeable: true,
-        summary: "3 files over 6 turns".into(),
+        summary: "4 files across 2 repositories".into(),
         tests: Some("14 tests passed, 4 new".into()),
         title: "Honor retry-after on 429 and 503".into(),
         body: "The retry loop ignored `retry-after`. It now overrides the \
                backoff on\n429 and 503, as seconds or an HTTP date, capped at \
                `max_delay`. A\nheader that does not parse falls back to the \
-               normal backoff.\n\nTests: cargo nextest run -p heiko-ai retry:: \
-               (14 passed, 4 new).\n\n---\nMade with heiko from run `retry-after`."
+               normal backoff.\n\nCloses cfcosta/heiko-agent#18\n\nTests: \
+               cargo nextest run -p heiko-ai retry:: (14 passed, 4 new).\n\n\
+               ---\nMade with heiko from run `retry-after`."
             .into(),
         commits: vec![
             PrCommit {
@@ -1096,7 +1107,27 @@ pub fn pull_request() -> PullRequest {
                 removed: 0,
             },
         ],
-        draft: false,
+        siblings: vec![RepoPullRequest {
+            repo: "cfcosta/heiko-plugins".into(),
+            repo_name: "heiko-plugins".into(),
+            head: "heiko/retry-after-3f2a91".into(),
+            base: "main".into(),
+            mergeable: true,
+            summary: "1 file across 2 turns".into(),
+            tests: None,
+            title: "Document retry-after hook semantics".into(),
+            body: "Updates the built-in HTTP and retry plugin guide for \
+                   Retry-After overrides."
+                .into(),
+            commits: vec![PrCommit {
+                title: "docs(plugins): document retry-after backoff override"
+                    .into(),
+                added: 18,
+                removed: 3,
+            }],
+            state: PrState::Draft,
+        }],
+        draft: true,
         keep_pushing: true,
         state: PrState::Draft,
         ..PullRequest::default()
@@ -1108,9 +1139,55 @@ pub fn opened() -> PrState {
     PrState::Opened {
         number: 142,
         url: "https://github.com/cfcosta/heiko-agent/pull/142".into(),
-        checks: Checks::Running,
-        review: heiko_ui_remote::pull_request::Review::Pending,
+        checks: Checks::Passed,
+        review: Review::Approved,
         mergeable: true,
+    }
+}
+
+/// The demo's multi-repository pull request set once opened on GitHub.
+pub fn opened_pull_request() -> PullRequest {
+    let mut pr = pull_request();
+    pr.draft = false;
+    pr.state = opened();
+    if let Some(sibling) = pr.siblings.first_mut() {
+        sibling.state = PrState::Opened {
+            number: 38,
+            url: "https://github.com/cfcosta/heiko-plugins/pull/38".into(),
+            checks: Checks::Passed,
+            review: Review::Approved,
+            mergeable: true,
+        };
+    }
+    pr
+}
+
+/// The open pull request of `mutants-triage` (`is-b3e9`), ready to merge.
+pub fn mutants_pull_request() -> PullRequest {
+    PullRequest {
+        repo: "cfcosta/heiko-agent".into(),
+        repo_name: "heiko-agent".into(),
+        head: "heiko/is-b3e9".into(),
+        base: "main".into(),
+        mergeable: true,
+        summary: "4 files over 20 turns".into(),
+        tests: Some("64 tests passed, 9 new".into()),
+        title: "Add tests for every surviving mutant in heiko-ai".into(),
+        body: "Covers surviving boundary mutants in retry and backoff.".into(),
+        commits: vec![PrCommit {
+            title: "test(heiko-ai): kill surviving retry mutants".into(),
+            added: 142,
+            removed: 6,
+        }],
+        keep_pushing: true,
+        state: PrState::Opened {
+            number: 143,
+            url: "https://github.com/cfcosta/heiko-agent/pull/143".into(),
+            checks: Checks::Passed,
+            review: Review::Approved,
+            mergeable: true,
+        },
+        ..PullRequest::default()
     }
 }
 
@@ -1124,6 +1201,13 @@ pub fn start(workspace: &Entity<Workspace>, cx: &mut App) -> Arc<DemoHost> {
     workspace.update(cx, |ws, cx| {
         let catalog = host.catalog(ws.catalog().clone());
         ws.apply(HostUpdate::catalog(catalog), cx);
+        ws.apply(
+            HostUpdate::PullRequest {
+                run: RunId(Arc::from("mutants-triage")),
+                pr: Box::new(mutants_pull_request()),
+            },
+            cx,
+        );
         // Signed in to GitHub and ChatGPT, as the demo's catalog says.
         github_sign_in(ws, &host, signed_in(), cx);
         chatgpt_data(ws, &host, chatgpt(connected()), cx);
@@ -1387,11 +1471,18 @@ fn respond(workspace: &Entity<Workspace>, host: Arc<DemoHost>, cx: &mut App) {
                 later(vec![(1200, Answer::Host(pushed))], cx)
             }
             WorkspaceEvent::CreatePullRequest { run, .. } => {
-                let opened = HostUpdate::PullRequestState {
+                let opened = HostUpdate::PullRequest {
                     run: run.clone(),
-                    state: opened(),
+                    pr: Box::new(opened_pull_request()),
                 };
                 later(vec![(1200, Answer::Host(opened))], cx)
+            }
+            WorkspaceEvent::MergePullRequest { run } => {
+                let merged = HostUpdate::PullRequestMerged {
+                    run: run.clone(),
+                    prs: 2,
+                };
+                later(vec![(900, Answer::Host(merged))], cx)
             }
             WorkspaceEvent::Fork {
                 run,
@@ -1732,36 +1823,26 @@ pub fn catalog() -> Catalog {
         // The demo's person, whose mark the boards show: C.
         person: "cfcosta".into(),
         repos: vec![
-            // Its main chat has changes GitHub does not have yet.
+            // Its open pull requests wait for review and merge on GitHub.
             Repo {
                 main: Some(run_id()),
-                unpushed: 3,
-                ahead: vec![
-                    "feat(heiko-ai): cap backoff at 30 s, honor retry-after \
-                     when present"
-                        .into(),
-                    "feat(heiko-ai): jittered exponential backoff".into(),
-                    "feat(host): load AGENTS.md into the system prompt".into(),
-                ],
+                open_prs: 2,
                 trunk: Some("main".into()),
                 forge: Some("cfcosta/heiko-agent".into()),
                 ..Repo::new("heiko-agent", "~/Code/cfcosta/heiko-agent")
             },
-            // The project's second repository: a run that is ready to
-            // land changed it too.
+            // The project's second repository: a companion PR is open here.
             Repo {
+                open_prs: 1,
                 trunk: Some("main".into()),
                 forge: Some("cfcosta/heiko-plugins".into()),
                 ..Repo::new("heiko-plugins", "~/Code/cfcosta/heiko-plugins")
                     .in_project("heiko-agent")
             },
-            // Two things wait in it: what was imported to look at,
-            // and a change not pushed.
             Repo {
                 main: Some(RunId(Arc::from("docbert-main"))),
-                unpushed: 1,
+                open_prs: 1,
                 trunk: Some("main".into()),
-                ahead: vec!["fix(index): keep CJK runs whole".into()],
                 forge: Some("cfcosta/docbert".into()),
                 ..Repo::new("docbert", "~/Code/cfcosta/docbert")
             },

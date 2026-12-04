@@ -3427,7 +3427,8 @@ fn the_main_chat_pushes_and_offers_fetch_and_push(cx: &mut TestAppContext) {
         ws.navigate(Route::Run(main.clone()), cx);
         assert_eq!(ws.main_repo(&main), Some(repo));
         assert_eq!(ws.main_repo(&demo::fork_id()), None);
-        assert_eq!(ws.unpushed(repo), Some((3, "main")));
+        assert_eq!(ws.unpushed(repo), None);
+        assert_eq!(ws.catalog().repo(repo).unwrap().open_prs, 2);
         ws.push(repo, false, cx);
         ws.push(repo, false, cx);
         assert_eq!(
