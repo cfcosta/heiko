@@ -1,8 +1,10 @@
 //! The landing queue through the real host and the workspace (ADR
-//! 0024): a chat landed while main works lands after main's turn; a
-//! queued chat that meets new conflicts waits for the person; heiko's
-//! resolving turn that leaves conflicts is held once, then marks main,
-//! which refuses new chats until Resolve again clears it.
+//! 0024): chats land on trunk (ADR 0076) through the run a repository's
+//! landings go on, "main" here, made on demand. A chat landed while main
+//! works lands after main's turn; a queued chat that meets new conflicts
+//! waits for the person; heiko's resolving turn that leaves conflicts is
+//! held once, then marks main, which refuses new chats until Resolve
+//! again clears it.
 
 #![allow(
     clippy::disallowed_methods,
@@ -136,13 +138,15 @@ fn setup(cx: &mut TestAppContext, llm: ScriptedModel) -> Setup {
             )),
         )
         .on_conflicts_on_main(hook);
+    // The run landings on trunk go on, made the first time it is asked
+    // for (ADR 0076): these tests talk to it.
+    let main = host.block_on(host.main_of("hello")).unwrap();
     vcx.update(|_, cx| host.attach(&workspace, events, cx));
     // The host builds its catalog on its runtime, a moment after.
-    until(&mut vcx, "the repository's main chat", |cx| {
-        workspace.read_with(cx, |ws, _| !ws.catalog().repos.is_empty())
-    });
-    let main = workspace.read_with(&vcx, |ws, _| {
-        ws.catalog().repos[0].main.clone().expect("a main chat")
+    until(&mut vcx, "the repository and its main", |cx| {
+        workspace.read_with(cx, |ws, _| {
+            !ws.catalog().repos.is_empty() && ws.run(&main).is_some()
+        })
     });
     Setup {
         workspace,
@@ -161,8 +165,7 @@ impl Setup {
             ws.runs().iter().map(|run| run.id.clone()).collect()
         });
         self.workspace.update(&mut self.cx, |ws, cx| {
-            // A chat forked from main, as "New run" asks for once main
-            // was talked to; on an untouched main the composer goes to main.
+            // A chat of its own, as "New run" starts one (ADR 0076).
             cx.emit(WorkspaceEvent::NewRun {
                 prompt: prompt.to_owned(),
                 model: ws.next_model().clone(),
@@ -289,6 +292,12 @@ fn write(path: &str, text: &str) -> serde_json::Value {
     json!({ "path": path, "content": text })
 }
 
+/// What a chat writes at `path`: its repository is mounted in its
+/// workspace as `hello/` (ADR 0076). Main works in the repository itself.
+fn mounted(path: &str) -> String {
+    format!("hello/{path}")
+}
+
 fn commit(message: &str) -> serde_json::Value {
     json!({ "message": message })
 }
@@ -302,10 +311,10 @@ fn a_queued_chat_with_new_conflicts_waits_for_confirmation(
     cx: &mut TestAppContext,
 ) {
     let llm = ScriptedModel::new()
-        .turn(|t| t.tool_call("write", write("a.txt", "a\n")))
+        .turn(|t| t.tool_call("write", write(&mounted("a.txt"), "a\n")))
         .turn(|t| t.tool_call("vcs_commit", commit("docs: a")))
         .turn(|t| t.text("a is done"))
-        .turn(|t| t.tool_call("write", write("README.md", "b\n")))
+        .turn(|t| t.tool_call("write", write(&mounted("README.md"), "b\n")))
         .turn(|t| t.tool_call("vcs_commit", commit("docs: b")))
         .turn(|t| t.text("b is done"))
         // Main changes what b changed, after both chats queued.
@@ -395,7 +404,7 @@ fn a_queued_chat_with_new_conflicts_waits_for_confirmation(
 #[gpui::test]
 fn conflicts_left_on_main_hold_landings_and_new_chats(cx: &mut TestAppContext) {
     let llm = ScriptedModel::new()
-        .turn(|t| t.tool_call("write", write("README.md", "c\n")))
+        .turn(|t| t.tool_call("write", write(&mounted("README.md"), "c\n")))
         .turn(|t| t.tool_call("vcs_commit", commit("docs: c")))
         .turn(|t| t.text("c is done"))
         // Main changes the same line, and commits.

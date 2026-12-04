@@ -855,8 +855,8 @@ fn read_by(llm: &ScriptedModel) -> Vec<(String, bool)> {
 /// A run enters `docs` and writes `b.txt` there and at home. A
 /// `vcs_commit` with `repository` commits in `docs` and leaves the
 /// home's file in `@`; the other tools read `docs` by the same name;
-/// one that names `lib`, which the run has not entered, is refused with
-/// the tool to ask with, and changes nothing. The run is then held for
+/// one that names `lib`, which the run does not have mounted, is
+/// refused, and changes nothing. The run is then held for
 /// the home's file alone.
 #[test]
 fn a_commit_with_a_repository_commits_there_and_not_at_home() {

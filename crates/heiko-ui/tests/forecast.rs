@@ -1,8 +1,7 @@
-//! Landing forecasts through the real host and the workspace: a fork
-//! that finishes gets one in the background, and it follows its
-//! parent's head. Every chat forks its repository's main chat, so a
-//! chat that lands moves main, and the other chat's forecast changes
-//! with it.
+//! Landing forecasts through the real host and the workspace: a chat
+//! that finishes gets one in the background, and it follows the head it
+//! lands on. A chat lands on trunk (ADR 0076), so a chat that lands
+//! moves main, and the other chat's forecast changes with it.
 
 #![allow(
     clippy::disallowed_methods,
@@ -22,6 +21,7 @@ use heiko_ui_remote::{
     Workspace,
     attention::{Attention, Forecast},
     catalog::Catalog,
+    view::Item,
     workspace::WorkspaceEvent,
 };
 use heiko_vcs_host::{Identity, Checkout};
@@ -56,10 +56,11 @@ fn start(
     cx: &mut VisualTestContext,
     prompt: &str,
 ) -> RunId {
-    let before = workspace.read_with(cx, |ws, _| ws.runs().len());
+    let before: Vec<RunId> = workspace.read_with(cx, |ws, _| {
+        ws.runs().iter().map(|run| run.id.clone()).collect()
+    });
     workspace.update(cx, |ws, cx| {
-        // A chat forked from main, as "New run" asks for once main
-        // was talked to; on an untouched main the composer goes to main.
+        // A chat of its own, as "New run" starts one (ADR 0076).
         cx.emit(WorkspaceEvent::NewRun {
             prompt: prompt.to_owned(),
             model: ws.next_model().clone(),
@@ -68,10 +69,22 @@ fn start(
             issue: None,
         });
     });
+    // Not by counting: the run landings go on may reach the list too.
+    let started = |ws: &Workspace| {
+        ws.runs()
+            .iter()
+            .filter(|run| !before.contains(&run.id))
+            .find(|run| {
+                run.items.iter().any(
+                    |item| matches!(item, Item::User(text) if text == prompt),
+                )
+            })
+            .map(|run| run.id.clone())
+    };
     until(cx, "the run to start", |cx| {
-        workspace.read_with(cx, |ws, _| ws.runs().len() > before)
+        workspace.read_with(cx, |ws, _| started(ws).is_some())
     });
-    workspace.read_with(cx, |ws, _| ws.runs()[0].id.clone())
+    workspace.read_with(cx, |ws, _| started(ws).expect("it started"))
 }
 
 fn forecast(
@@ -83,7 +96,7 @@ fn forecast(
 }
 
 #[gpui::test]
-fn a_finished_fork_is_forecast_again_when_main_moves(cx: &mut TestAppContext) {
+fn a_finished_chat_is_forecast_again_when_main_moves(cx: &mut TestAppContext) {
     cx.executor().allow_parking();
     let src = tempfile::tempdir().unwrap();
     git(src.path(), &["init", "--quiet"]);
@@ -99,7 +112,9 @@ fn a_finished_fork_is_forecast_again_when_main_moves(cx: &mut TestAppContext) {
     .map(Checkout::from)
     .unwrap();
 
-    let readme = |text: &str| json!({ "path": "README.md", "content": text });
+    // A chat's repository is mounted in its workspace as `hello/`.
+    let readme =
+        |text: &str| json!({ "path": "hello/README.md", "content": text });
     let commit = |message: &str| json!({ "message": message });
     // Two chats change the same line.
     let llm = ScriptedModel::new()
@@ -149,13 +164,11 @@ fn a_finished_fork_is_forecast_again_when_main_moves(cx: &mut TestAppContext) {
             Identity::default(),
         )),
     );
-    cx.update(|_, cx| host.attach(&workspace, events, cx));
+    let host = cx.update(|_, cx| host.attach(&workspace, events, cx));
     // The host shows its catalog and history from its runtime, a moment
     // after.
-    until(&mut cx, "the host's catalog and history", |cx| {
-        workspace.read_with(cx, |ws, _| {
-            !ws.catalog().repos.is_empty() && !ws.runs().is_empty()
-        })
+    until(&mut cx, "the host's catalog", |cx| {
+        workspace.read_with(cx, |ws, _| !ws.catalog().repos.is_empty())
     });
 
     // The first chat finishes: in the background, it is ready to land
@@ -175,6 +188,9 @@ fn a_finished_fork_is_forecast_again_when_main_moves(cx: &mut TestAppContext) {
         let view = ws.run(&one).unwrap().clone();
         assert_eq!(ws.attention(&view), Attention::ReadyToLand { changes: 1 });
     });
+    // A forecast writes nothing: nothing landed, so the repository has
+    // no run for landings yet.
+    assert_eq!(host.block_on(host.catalog()).repos[0].main, None);
 
     // The second changes the same line, and lands first: main moves,
     // and the first chat would now conflict.

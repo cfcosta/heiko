@@ -472,6 +472,131 @@ fn queued_chats_and_conflicts_on_main_say_so(cx: &mut TestAppContext) {
     });
 }
 
+/// A chat has every repository of its project mounted (ADR 0076): one it
+/// never changed the host says it is landed in, with nothing, and once
+/// it lands where it worked it ends and closes, whichever word comes
+/// first (found by `offline_model`: it stayed open).
+#[gpui::test]
+fn a_chat_landed_where_it_worked_ends_past_untouched_repositories(
+    cx: &mut TestAppContext,
+) {
+    use heiko_ui_plugin::{RepoId, vcs::Landing};
+    install_plugins();
+    cx.update(heiko_ui_remote::init);
+    let nothing = || Landing {
+        changes: Vec::new(),
+        conflicts: Vec::new(),
+        head: String::new(),
+    };
+    let chat = |name: &str| {
+        let mut view =
+            RunView::new(id(name), name, "coder", "gpt-5.5").in_repo(REPO);
+        view.repos.push(RepoId("other".into()));
+        view.finish_stored(StopReason::Stop, 0.0, 0.0);
+        view
+    };
+    let main = runs().remove(0);
+    let window = cx.add_window(|window, cx| {
+        Workspace::new(
+            "heiko",
+            vec![main, chat("first"), chat("last")],
+            catalog(),
+            window,
+            cx,
+        )
+    });
+    let workspace = window.root(cx).unwrap();
+    let mut cx = VisualTestContext::from_window(window.into(), cx);
+    cx.run_until_parked();
+    workspace.update(&mut cx, |ws, cx| {
+        // The untouched repository's word first, then its home's.
+        ws.apply(
+            HostUpdate::LandedIn {
+                run: id("first"),
+                repo: RepoId("other".into()),
+                landing: Ok(nothing()),
+            },
+            cx,
+        );
+        assert!(ws.run(&id("first")).unwrap().ending.is_none());
+        ws.apply(
+            HostUpdate::Landed {
+                run: id("first"),
+                landing: Ok(nothing()),
+            },
+            cx,
+        );
+        assert!(ws.run(&id("first")).unwrap().ending.is_some());
+        assert!(ws.is_closed(&id("first")));
+        // Its home's first, then the untouched repository's.
+        ws.apply(
+            HostUpdate::Landed {
+                run: id("last"),
+                landing: Ok(nothing()),
+            },
+            cx,
+        );
+        assert!(ws.run(&id("last")).unwrap().ending.is_none());
+        ws.apply(
+            HostUpdate::LandedIn {
+                run: id("last"),
+                repo: RepoId("other".into()),
+                landing: Ok(nothing()),
+            },
+            cx,
+        );
+        assert!(ws.run(&id("last")).unwrap().ending.is_some());
+        assert!(ws.is_closed(&id("last")));
+    });
+}
+
+/// A top-level chat (ADR 0076) lands on trunk, through the queue of the
+/// run its repository's landings go on: queued there, it says its place,
+/// as a fork says its place in its parent's.
+#[gpui::test]
+fn a_top_level_chat_queued_for_trunk_says_its_place(cx: &mut TestAppContext) {
+    use heiko_ui_remote::{attention::Queued, queue::Waiting};
+    install_plugins();
+    cx.update(heiko_ui_remote::init);
+    let main = runs().remove(0);
+    let mut top =
+        RunView::new(id("top"), "top", "coder", "gpt-5.5").in_repo(REPO);
+    top.turn = 7;
+    top.finish_stored(StopReason::Stop, 0.0, 0.0);
+    let window = cx.add_window(|window, cx| {
+        Workspace::new("heiko", vec![main, top], catalog(), window, cx)
+    });
+    let workspace = window.root(cx).unwrap();
+    let mut cx = VisualTestContext::from_window(window.into(), cx);
+    cx.run_until_parked();
+    workspace.update(&mut cx, |ws, cx| {
+        ws.apply(
+            HostUpdate::LandingQueue {
+                main: id("main"),
+                queue: vec![Waiting {
+                    run: "top".into(),
+                    title: "top".into(),
+                    changes: 1,
+                    conflicts: Vec::new(),
+                    confirmed: Vec::new(),
+                    sub_agent: None,
+                }],
+                conflicts: None,
+            },
+            cx,
+        );
+        assert_eq!(ws.queued(&id("top")).map(|(at, _)| at), Some(1));
+        let view = ws.run(&id("top")).unwrap().clone();
+        assert_eq!(
+            ws.attention(&view),
+            Attention::Queued(Queued {
+                position: 1,
+                needs_confirmation: false
+            })
+        );
+    });
+}
+
 /// A run with forks folds them away, and shows them again; a run with
 /// none has nothing to fold. A sub-agent closed with no ending is not
 /// listed.

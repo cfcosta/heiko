@@ -612,6 +612,39 @@ fn wait_until_done(host: &Host, run: &heiko_agent::tool::RunId) {
     assert!(!host.is_running(run));
 }
 
+/// A chat of a project with no repository (ADR 0076) goes on: a message
+/// after its first turn is a turn of its own, in its plain workspace
+/// (found by `sync_model`: the chat refused it, as working in no listed
+/// repository).
+#[test]
+fn a_chat_of_a_project_with_no_repository_goes_on() {
+    let llm = ScriptedModel::new()
+        .turn(|t| t.text("hi"))
+        .turn(|t| t.text("again"));
+    let (host, mut events) = host(llm.clone());
+    let project = host.block_on(host.create_project("notes")).unwrap();
+    let view = host
+        .block_on(host.start_in_project(
+            "hello",
+            &ModelChoice::default(),
+            &project,
+            None,
+        ))
+        .unwrap();
+    until_end(&mut events);
+    wait_until_done(&host, &view.id);
+    host.block_on(host.resume(&view.id, "and more", &ModelChoice::default()))
+        .unwrap();
+    until_end(&mut events);
+    wait_until_done(&host, &view.id);
+    llm.assert_exhausted();
+    let history = host.block_on(host.history()).unwrap();
+    let stored = history.iter().find(|run| run.id == view.id).unwrap();
+    assert_eq!(stored.project, project);
+    assert!(stored.repos.is_empty());
+    assert!(stored.items.contains(&Item::User("and more".into())));
+}
+
 #[test]
 fn forks_start_from_a_turn_and_come_back_in_history() {
     let src = tempfile::tempdir().unwrap();

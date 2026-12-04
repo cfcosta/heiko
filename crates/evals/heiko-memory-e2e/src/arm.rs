@@ -214,10 +214,14 @@ pub async fn agent(setup: RunSetup<'_>) -> Agent {
     agent
 }
 
-/// Where heiko-memory keeps the notes of the repository whose heiko
-/// directory is `dir`.
+/// Where heiko-memory keeps the notes of the project of the repository
+/// whose heiko directory is `dir`: one store for the project, under
+/// heiko's data folder (ADR 0076).
 pub fn notes_dir(dir: &Path) -> PathBuf {
-    dir.join(heiko_luau_plugins::names::MEMORY)
+    dir.join("data")
+        .join(heiko_luau_plugins::names::MEMORY)
+        .join("projects")
+        .join("repo")
 }
 
 /// The notes heiko-memory keeps for the repository whose heiko directory is
@@ -260,12 +264,16 @@ pub async fn mark_changed(dir: &Path, paths: &[&str]) -> Result<(), E2eError> {
         .with_repository(Some(dir.to_owned()))
         .with_data(dir.join("data"));
     let now = heiko_luau_plugins_host::agent::now();
+    let repos = json!([{ "id": "repo", "name": "repo", "path": "" }]);
     let context = Context {
         run: json!({
             "kind": "main",
             "project": "repo",
-            "repos": [{ "id": "repo", "name": "repo", "path": "" }],
+            "repos": repos.clone(),
         }),
+        // The project, as the host gives a run's hooks: its notes are
+        // the project's (ADR 0076).
+        project: json!({ "id": "repo", "name": "repo", "repos": repos }),
         now: now.clone(),
         settings: active.settings.clone(),
         // The turn began now: every note there is was written before it.

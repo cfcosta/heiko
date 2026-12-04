@@ -319,8 +319,13 @@ fn a_failed_load_runs_without_it_until_tried_again() {
     let output = exec_output(&host, &run.id, &mut events);
     assert!(output.contains("probe=none"), "{output}");
 
+    // The repository is mounted in the run's workspace (ADR 0076).
     let workspace = host.block_on(host.workspace(&run.id)).unwrap();
-    std::fs::write(workspace.join(".envrc"), "export HEIKO_PROBE=1\n").unwrap();
+    std::fs::write(
+        workspace.join(REPO).join(".envrc"),
+        "export HEIKO_PROBE=1\n",
+    )
+    .unwrap();
     act(
         &host,
         Act::Reload {

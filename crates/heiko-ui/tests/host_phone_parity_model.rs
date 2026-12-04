@@ -1543,6 +1543,53 @@ fn host_and_pluginless_phones_stay_in_parity(tc: TestCase) {
         .run(tc);
 }
 
+/// The case the model found: the host lists the computer's project
+/// again (a `Repo` update, its project not hidden), and a phone hides
+/// that project before the update reaches it. Only the computer shows a
+/// project the host lists again, as a change phones join: the phone
+/// keeps its hiding, which the host takes after, and every device ends
+/// the same.
+#[test]
+fn a_phone_s_hiding_outlives_an_older_listing_from_the_host() {
+    let other = Repo::new("other", "");
+    let world = World {
+        catalog: Catalog {
+            projects: vec![heiko_ui_remote::catalog::Project::new(
+                "other",
+                "other",
+                [other.id.clone()],
+            )],
+            repos: vec![other],
+            ..Default::default()
+        },
+        runs: Vec::new(),
+    };
+    let mut m = HostPhoneParity::in_world(Some(world));
+    let (repo, project) = m.computer.read(|ws| {
+        let catalog = ws.catalog();
+        let repo = catalog.repo(REPO).expect("listed").clone();
+        let project = catalog.project(&repo.project).cloned();
+        (repo, project.expect("its project is listed"))
+    });
+    let id = project.id.clone();
+    m.computer.update(|ws, cx| {
+        ws.apply(
+            HostUpdate::Repo {
+                project,
+                repo: Box::new(repo),
+                main: None,
+            },
+            cx,
+        )
+    });
+    m.refresh_computer_views();
+    m.phones[0].update(|ws, cx| ws.remove_project(&id, cx));
+    m.phones[0].cx.run_until_parked();
+    m.quiesce();
+    m.assert_full_parity();
+    assert!(m.computer.read(|ws| !ws.catalog().is_listed_project(&id)));
+}
+
 #[ignore]
 #[hegel::test(
     test_cases = 100,

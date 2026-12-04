@@ -289,8 +289,8 @@ impl Heiko {
             landable: Vec::new(),
             next: 0,
         };
-        // Main has a turn, which chats start from; two chats of the
-        // person's have finished one each.
+        // Main, the run landings go on (ADR 0076), has a turn; two chats
+        // of the person's, each a run of its own, have finished one each.
         heiko.main = heiko.main_of(HOME);
         let main = heiko.main.clone();
         heiko.say_to(Who::Computer, &main, "the first turn".into());
@@ -311,7 +311,13 @@ impl Heiko {
             .computer
             .runs()
             .into_iter()
-            .filter(|run| matches!(run.origin, Origin::Fork { .. }))
+            .filter(|run| {
+                ["chat a", "chat b"].iter().any(|chat| {
+                    run.items.contains(&heiko_ui_remote::view::Item::User(
+                        (*chat).to_owned(),
+                    ))
+                })
+            })
             .map(|run| run.id)
             .collect();
         assert_eq!(heiko.chats.len(), 2, "the two chats started");
@@ -822,8 +828,9 @@ impl Heiko {
         // heiko-vcs holds its stop once to have it commit.
         let file = format!("c{}.txt", self.next());
         for reply in [
+            // The fork has its repository mounted (ADR 0076).
             Reply::Write {
-                path: file,
+                path: format!("{HOME}/{file}"),
                 content: format!("{text}\n"),
             },
             Reply::Text,

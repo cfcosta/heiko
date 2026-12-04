@@ -1,8 +1,10 @@
 //! Landing through the real host and the workspace (ADR 0014): a run
 //! proposes its landing with `vcs_land` and its card opens once it
-//! stops. Every chat forks its repository's main chat, which commits on
-//! trunk, so landing on it moves main; a landing that conflicts starts
-//! the main chat's turn to resolve it, and its commit moves main too.
+//! stops. A chat starts on trunk and lands there (ADR 0076), on the run
+//! the repository's landings go on, made the first time one is asked
+//! for, which commits on trunk: landing moves main; a landing that
+//! conflicts starts that run's turn to resolve it, and its commit moves
+//! main too.
 
 #![allow(
     clippy::disallowed_methods,
@@ -56,10 +58,11 @@ fn start(
     cx: &mut VisualTestContext,
     prompt: &str,
 ) -> RunId {
-    let before = workspace.read_with(cx, |ws, _| ws.runs().len());
+    let before: Vec<RunId> = workspace.read_with(cx, |ws, _| {
+        ws.runs().iter().map(|run| run.id.clone()).collect()
+    });
     workspace.update(cx, |ws, cx| {
-        // A chat forked from main, as "New run" asks for once main
-        // was talked to; on an untouched main the composer goes to main.
+        // A chat of its own, as "New run" starts one (ADR 0076).
         cx.emit(WorkspaceEvent::NewRun {
             prompt: prompt.to_owned(),
             model: ws.next_model().clone(),
@@ -68,10 +71,22 @@ fn start(
             issue: None,
         });
     });
+    // Not by counting: the run landings go on may reach the list too.
+    let started = |ws: &Workspace| {
+        ws.runs()
+            .iter()
+            .filter(|run| !before.contains(&run.id))
+            .find(|run| {
+                run.items.iter().any(
+                    |item| matches!(item, Item::User(text) if text == prompt),
+                )
+            })
+            .map(|run| run.id.clone())
+    };
     until(cx, "the run to start", |cx| {
-        workspace.read_with(cx, |ws, _| ws.runs().len() > before)
+        workspace.read_with(cx, |ws, _| started(ws).is_some())
     });
-    workspace.read_with(cx, |ws, _| ws.runs()[0].id.clone())
+    workspace.read_with(cx, |ws, _| started(ws).expect("it started"))
 }
 
 fn finished(
@@ -95,7 +110,7 @@ fn landing(
 }
 
 #[gpui::test]
-fn runs_land_on_the_main_chat_and_move_main(cx: &mut TestAppContext) {
+fn runs_land_on_trunk_and_move_main(cx: &mut TestAppContext) {
     cx.executor().allow_parking();
     let src = tempfile::tempdir().unwrap();
     git(src.path(), &["init", "--quiet"]);
@@ -111,7 +126,12 @@ fn runs_land_on_the_main_chat_and_move_main(cx: &mut TestAppContext) {
     .map(Checkout::from)
     .unwrap();
 
-    let readme = |text: &str| json!({ "path": "README.md", "content": text });
+    // A chat's repository is mounted in its workspace as `hello/`; the
+    // run landings go on works in the repository itself.
+    let readme =
+        |text: &str| json!({ "path": "hello/README.md", "content": text });
+    let main_readme =
+        |text: &str| json!({ "path": "README.md", "content": text });
     let commit = |message: &str| json!({ "message": message });
     let llm = ScriptedModel::new()
         // The first run commits, and proposes its landing.
@@ -124,7 +144,7 @@ fn runs_land_on_the_main_chat_and_move_main(cx: &mut TestAppContext) {
         .turn(|t| t.tool_call("vcs_commit", commit("docs: two")))
         .turn(|t| t.text("two is done"))
         // The first run's resolving turn.
-        .turn(|t| t.tool_call("write", readme("one and two\n")))
+        .turn(|t| t.tool_call("write", main_readme("one and two\n")))
         .turn(|t| t.tool_call("vcs_commit", commit("docs: keep both")))
         .turn(|t| t.text("resolved"));
 
@@ -167,17 +187,16 @@ fn runs_land_on_the_main_chat_and_move_main(cx: &mut TestAppContext) {
             Identity::default(),
         )),
     );
-    cx.update(|_, cx| host.attach(&workspace, events, cx));
-    // The host shows its catalog and history from its runtime, a moment
-    // after.
-    until(&mut cx, "the host's catalog and history", |cx| {
-        workspace.read_with(cx, |ws, _| {
-            !ws.catalog().repos.is_empty() && !ws.runs().is_empty()
-        })
+    let host = cx.update(|_, cx| host.attach(&workspace, events, cx));
+    // The host shows its catalog from its runtime, a moment after. A
+    // project starts with no runs (ADR 0076).
+    until(&mut cx, "the host's catalog", |cx| {
+        workspace.read_with(cx, |ws, _| !ws.catalog().repos.is_empty())
     });
+    workspace.read_with(&cx, |ws, _| assert!(ws.runs().is_empty()));
 
     // The first run proposed its landing: once it stops, the card opens
-    // with what landing on the main chat would do.
+    // with what landing on trunk would do.
     let one = start(&workspace, &mut cx, "write one");
     finished(&workspace, &mut cx, &one);
     until(&mut cx, "the proposed landing's preview", |cx| {
@@ -194,26 +213,42 @@ fn runs_land_on_the_main_chat_and_move_main(cx: &mut TestAppContext) {
     assert_eq!(preview.changes.len(), 1);
     assert!(preview.conflicts.is_empty());
 
-    // Every chat forks the main chat, which commits on trunk: landing
-    // on it moves main.
-    let main = workspace.read_with(&cx, |ws, _| {
-        ws.catalog().repos[0].main.clone().expect("a main chat")
+    // Landings go on a run of the repository's, which commits on trunk:
+    // landing on it moves main. Asking for the preview made it.
+    until(&mut cx, "the run landings go on", |cx| {
+        workspace.read_with(cx, |ws, _| ws.catalog().repos[0].main.is_some())
     });
+    let main = workspace.read_with(&cx, |ws, _| {
+        ws.catalog().repos[0]
+            .main
+            .clone()
+            .expect("the run landings go on")
+    });
+    // It is no chat of the sidebar's: the host's history has it.
+    let main_items = || {
+        host.block_on(host.history())
+            .unwrap()
+            .into_iter()
+            .find(|view| view.id == main)
+            .expect("the run landings go on is in history")
+            .items
+    };
 
-    // The second run lands on the main chat first, cleanly: main moves.
+    // The second run lands on trunk first, cleanly: main moves.
     let two = start(&workspace, &mut cx, "write two");
     finished(&workspace, &mut cx, &two);
     workspace.update(&mut cx, |ws, cx| ws.land(&two, cx));
     until(&mut cx, "the second run to land", |cx| {
         workspace.read_with(cx, |ws, _| ws.is_closed(&two))
     });
-    workspace.read_with(&cx, |ws, _| {
-        let items = &ws.run(&main).unwrap().items;
-        assert!(
-            matches!(items.last(), Some(Item::Landed(card)) if card.from == two),
-            "{items:?}"
-        );
+    // Its newest card is the landing's (history closes a stored run's
+    // items with its stop).
+    let items = main_items();
+    let card = items.iter().rev().find_map(|item| match item {
+        Item::Landed(card) => Some(card),
+        _ => None,
     });
+    assert!(card.is_some_and(|card| card.from == two), "{items:?}");
     let trunk = checkout.blocking().trunk().unwrap();
     assert_eq!(
         checkout
@@ -225,8 +260,8 @@ fn runs_land_on_the_main_chat_and_move_main(cx: &mut TestAppContext) {
         b"two\n"
     );
 
-    // Now the first run's landing conflicts: the main chat resolves it
-    // in a turn heiko starts, and its commit moves main.
+    // Now the first run's landing conflicts: the run landings go on
+    // resolves it in a turn heiko starts, and its commit moves main.
     workspace.update(&mut cx, |ws, cx| ws.preview_landing(&one, cx));
     until(&mut cx, "the new preview", |cx| {
         matches!(
@@ -241,26 +276,21 @@ fn runs_land_on_the_main_chat_and_move_main(cx: &mut TestAppContext) {
     };
     assert_eq!(preview.conflicts, ["README.md"]);
     workspace.update(&mut cx, |ws, cx| ws.land(&one, cx));
-    until(&mut cx, "the main chat to resolve", |cx| {
+    until(&mut cx, "the run landings go on to resolve", |cx| {
         checkout
             .blocking()
             .file_at(&checkout.blocking().trunk().unwrap(), "README.md")
             .unwrap()
             .is_some_and(|(bytes, _)| bytes == b"one and two\n")
-            && workspace.read_with(cx, |ws, _| {
-                ws.is_closed(&one)
-                    && ws.run(&main).is_some_and(|view| !view.status.is_live())
-            })
+            && workspace.read_with(cx, |ws, _| ws.is_closed(&one))
+            && !host.is_running(&main)
     });
-    workspace.read_with(&cx, |ws, _| {
-        let items = &ws.run(&main).unwrap().items;
-        let heiko = items.iter().find_map(|item| match item {
-            Item::Heiko(text) => Some(text.clone()),
-            _ => None,
-        });
-        let heiko = heiko.expect("heiko's resolving turn");
-        assert!(heiko.contains("`README.md`"), "{heiko}");
+    let heiko = main_items().into_iter().find_map(|item| match item {
+        Item::Heiko(text) => Some(text),
+        _ => None,
     });
+    let heiko = heiko.expect("heiko's resolving turn");
+    assert!(heiko.contains("`README.md`"), "{heiko}");
     llm.assert_exhausted();
     let trunk = checkout.blocking().trunk().unwrap();
     assert_eq!(

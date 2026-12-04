@@ -157,8 +157,11 @@ fn chat(
     view.id
 }
 
+/// A chat's script: it writes `file` in the repository, mounted in its
+/// project workspace as `repo/` (ADR 0076), and commits it.
 fn writes(llm: ScriptedModel, file: &str) -> ScriptedModel {
-    let write = serde_json::json!({ "path": file, "content": "x\n" });
+    let path = format!("{REPO}/{file}");
+    let write = serde_json::json!({ "path": path, "content": "x\n" });
     let commit = serde_json::json!({ "message": format!("feat: {file}") });
     llm.turn(|t| t.tool_call("write", write))
         .turn(|t| t.tool_call("vcs_commit", commit))
@@ -207,7 +210,7 @@ fn a_restart_sweeps_what_no_open_chat_owns() {
     let workspaces = checkout.blocking().workspaces().unwrap();
     let kept_name = kept_dir.file_name().unwrap().to_str().unwrap();
     assert_eq!(workspaces, [kept_name]);
-    assert!(kept_dir.join("kept.txt").exists());
+    assert!(kept_dir.join(REPO).join("kept.txt").exists());
     assert!(!cut_dir.exists());
     assert!(!checkout.workspace_dir("stray-1").exists());
     assert!(checkout.main_dir().to_owned().exists());
@@ -275,7 +278,8 @@ fn a_run_cut_off_by_a_restart_is_interrupted_and_resumes() {
     let dir = host.block_on(host.workspace(&run)).unwrap();
     drop(host);
     disk.leave_running(&run);
-    std::fs::write(dir.join("half.txt"), "the cut-off turn's\n").unwrap();
+    std::fs::write(dir.join(REPO).join("half.txt"), "the cut-off turn's\n")
+        .unwrap();
 
     let commit = serde_json::json!({ "message": "feat: the cut-off turn" });
     let llm = ScriptedModel::new()
@@ -294,7 +298,7 @@ fn a_run_cut_off_by_a_restart_is_interrupted_and_resumes() {
     assert!(!view.status.is_live());
     host.block_on(host.recover()).unwrap();
     assert!(
-        dir.join("half.txt").exists(),
+        dir.join(REPO).join("half.txt").exists(),
         "an open chat keeps its files"
     );
 

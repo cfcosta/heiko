@@ -254,8 +254,10 @@ pub fn assert_one_project_each(catalog: &Catalog) {
 }
 
 /// A project's runs in `ws` are exactly the runs of its repositories,
-/// History lists every run, and the sidebar lists no run of a hidden
-/// project or a removed repository.
+/// removed ones too, and those of no repository it names its own (ADR
+/// 0076: a project of none has runs too), History lists every run, and
+/// the sidebar lists no run of a hidden project or a removed
+/// repository.
 pub fn assert_projects_hold(ws: &Workspace) {
     let catalog = ws.catalog();
     assert_one_project_each(catalog);
@@ -265,10 +267,16 @@ pub fn assert_projects_hold(ws: &Workspace) {
         let of_repos: BTreeSet<&str> = ws
             .runs()
             .iter()
-            .filter(|run| {
-                run.repos
-                    .first()
-                    .is_some_and(|home| project.repos.contains(home))
+            .filter(|run| match run.repos.first() {
+                // A repository removed from it, its last one too, is
+                // still the project's (ADR 0076).
+                Some(home) => {
+                    project.repos.contains(home)
+                        || catalog
+                            .repo_by_id(home)
+                            .is_some_and(|repo| repo.project == project.id)
+                }
+                None => run.project == project.id,
             })
             .map(|run| &*run.id.0)
             .collect();

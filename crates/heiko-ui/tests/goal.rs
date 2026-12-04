@@ -222,31 +222,43 @@ fn click(host: &Host, run: &RunId, what: &str, state: Value) {
     }
 }
 
-/// A new chat forks the main chat, and with it the goal set there: the
-/// chat shows it from the start, and without a key nothing checks it.
+/// A fork of a chat carries the goal set there (ADR 0076: any chat
+/// forks): the fork shows it from the start, and without a key nothing
+/// checks it.
 #[test]
-fn a_new_chat_shows_the_goal_it_inherits() {
+fn a_fork_shows_the_goal_it_inherits() {
     let llm = ScriptedModel::new()
         .turn(|t| t.text("hi"))
-        .turn(|t| t.text("ok"));
+        .turn(|t| t.text("ok"))
+        .turn(|t| t.text("looked"));
     let (host, mut events) = host_on(&llm, None);
-    let main = host.block_on(host.main_of(REPO)).unwrap();
+    let chat = host
+        .block_on(host.start("hello", &ModelChoice::default(), REPO))
+        .unwrap()
+        .id;
+    until_end(&mut events);
+    wait_until_done(&host, &chat);
     store_state(
         &host,
-        &main,
+        &chat,
         json!({ "goal": {
             "condition": "the docs build", "max_continuations": 4,
             "budget": 1.0, "status": "active", "continuations": 0,
             "spent": 0, "checks": [],
         } }),
     );
-    // A turn after it: new chats fork from there, the goal before.
-    host.block_on(host.resume(&main, "hello", &ModelChoice::default()))
+    // A turn after it: forks start from there, the goal before.
+    host.block_on(host.resume(&chat, "again", &ModelChoice::default()))
         .unwrap();
     until_end(&mut events);
-    wait_until_done(&host, &main);
+    wait_until_done(&host, &chat);
     let mut view = host
-        .block_on(host.start("look around", &ModelChoice::default(), REPO))
+        .block_on(host.fork(
+            &chat,
+            None,
+            "look around",
+            &ModelChoice::default(),
+        ))
         .unwrap();
     for event in until_end(&mut events) {
         view.apply(&event);

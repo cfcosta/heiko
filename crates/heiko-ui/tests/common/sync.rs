@@ -953,9 +953,12 @@ impl Net {
 /// What the person and the host do with projects (ADR 0075), on any
 /// device, and what must hold of them everywhere.
 impl Net {
-    /// The main chat of the repository `repo`.
-    pub fn main_of(&self, repo: &str) -> RunId {
-        self.host.block_on(self.host.main_of(repo)).unwrap()
+    /// The run the repository `repo`'s landings go on, made the first
+    /// time it is asked for (ADR 0076), once every device has it.
+    pub fn main_of(&mut self, repo: &str) -> RunId {
+        let main = self.host.block_on(self.host.main_of(repo)).unwrap();
+        self.settle();
+        main
     }
 
     /// The catalog `who` shows.

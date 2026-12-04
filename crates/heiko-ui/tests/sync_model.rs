@@ -785,8 +785,9 @@ impl Heiko {
         // heiko-vcs holds its stop once to have it commit; something else
         // may have taken the turn first.
         for reply in [
+            // The fork has its repository mounted (ADR 0076).
             Reply::Write {
-                path: "c.txt".into(),
+                path: "repo/c.txt".into(),
                 content: format!("{text}\n"),
             },
             Reply::Text,

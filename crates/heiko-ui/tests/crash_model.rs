@@ -642,13 +642,16 @@ impl Repository for FusedRepository {
 }
 
 /// What the model answers, read from the turn's message: `«write f»`
-/// writes and commits `f`, `«spawn f»` hands writing `f` to a
-/// sub-agent; anything else, heiko's own messages included, is answered
-/// in words.
+/// writes and commits `f` in [`REPO`], `«write f in r»` in `r`, `«spawn
+/// f»` hands writing `f` to a sub-agent; anything else, heiko's own
+/// messages included, is answered in words. A file is written by its
+/// repository's name (`@r/f`): a chat has every repository of its
+/// project mounted (ADR 0076), main and sub-agents work in theirs.
 #[derive(Debug, Clone, PartialEq)]
 enum Reply {
     Text,
-    Write(String),
+    /// The file, and the repository it goes in.
+    Write(String, String),
     Commit(String),
     Spawn(String),
 }
@@ -689,8 +692,14 @@ fn reply(transcript: &[Message]) -> Reply {
         };
     }
     match (marker(&text), step) {
-        (Some(("write", file)), 0) => Reply::Write(file.to_owned()),
-        (Some(("write", file)), 1) => Reply::Commit(file.to_owned()),
+        (Some(("write", file)), 0) => {
+            let (file, repo) = file.split_once(" in ").unwrap_or((file, REPO));
+            Reply::Write(file.to_owned(), repo.to_owned())
+        }
+        (Some(("write", file)), 1) => {
+            let (file, _) = file.split_once(" in ").unwrap_or((file, REPO));
+            Reply::Commit(file.to_owned())
+        }
         (Some(("spawn", file)), 0) => Reply::Spawn(file.to_owned()),
         _ => Reply::Text,
     }
@@ -752,9 +761,12 @@ impl LlmSession for Session {
         let _drawing = self.coder.drawing.lock().unwrap();
         let _ = self.coder.model.clone().turn(|turn| match reply {
             Reply::Text => turn.text("Done."),
-            Reply::Write(file) => turn.tool_call(
+            Reply::Write(file, repo) => turn.tool_call(
                 "write",
-                serde_json::json!({ "path": file, "content": format!("{file}\n") }),
+                serde_json::json!({
+                    "path": format!("@{repo}/{file}"),
+                    "content": format!("{file}\n"),
+                }),
             ),
             Reply::Commit(file) => turn.tool_call(
                 "vcs_commit",
@@ -1448,7 +1460,7 @@ impl Machine {
     /// land in, writes a file there and ends.
     fn start_elsewhere(&mut self, repo: &str) {
         let file = self.file("e");
-        let text = format!("«write {file}»");
+        let text = format!("«write {file} in {repo}»");
         let life = self.life();
         life.mark();
         let view = life
@@ -2288,14 +2300,15 @@ fn a_sub_agent_that_finished_as_heiko_closed_lands_at_start() {
     check(&mut machine);
 }
 
-/// heiko closed as a chat started, before the chat recorded where it
-/// works (found by `every_write_is_a_place_to_close` once a run had a
-/// project and a home: the chat came back with neither, and the
-/// interface lists such a run under whichever project comes first).
-/// Started again, it is at home where its main chat is, and of that
-/// repository's project.
+/// heiko closed as a chat started, before it recorded its issue (found
+/// by `every_write_is_a_place_to_close` once a run had a project and a
+/// home: the chat came back with neither, and the interface lists such
+/// a run under whichever project comes first). Where a chat works goes
+/// in the same write as its message (ADR 0076: a top-level chat has no
+/// parent to say it), so started again it is at home where it started,
+/// works in its project's other repository too, and is of that project.
 #[test]
-fn a_chat_cut_off_before_it_recorded_its_home_is_in_its_main_chats() {
+fn a_chat_cut_off_before_it_recorded_its_issue_is_at_home() {
     let mut machine = Machine::in_layout(vec![
         vec![REPO.to_owned(), "repo-b".to_owned()],
         vec!["other".to_owned()],
@@ -2310,19 +2323,34 @@ fn a_chat_cut_off_before_it_recorded_its_home_is_in_its_main_chats() {
     ));
     let chat = started.expect("the chat and its message were stored").id;
     life.wait(&chat);
-    assert!(machine.blown(), "its record of where it works was cut off");
+    assert!(machine.blown(), "its record of its issue was cut off");
     machine.reopen();
     let host = &machine.life.as_ref().unwrap().host;
     let views = host.block_on(host.history()).unwrap();
     let view = views.iter().find(|view| view.id == chat).unwrap();
     let catalog = host.block_on(host.catalog());
     let home = catalog.repo(REPO).unwrap();
+    let other = catalog.repo("repo-b").unwrap();
     assert_eq!(
         view.repos,
-        std::slice::from_ref(&home.id),
-        "at home in its main chat's"
+        [home.id.clone(), other.id.clone()],
+        "at home where it started, and in its project's other repository"
     );
     assert_eq!(view.project, home.project, "and of its project");
+}
+
+/// A chat in a project of two repositories lands where it worked, and
+/// that ends it: the other repository, mounted (ADR 0076) and never
+/// touched, has nothing to land (found by
+/// `a_crash_anywhere_loses_nothing`: the chat stayed open).
+#[test]
+fn a_chat_that_changed_one_of_two_repositories_ends_once_landed_there() {
+    let mut machine =
+        Machine::in_layout(vec![vec![REPO.to_owned(), "repo-b".to_owned()]]);
+    machine.start_chat();
+    let chat = machine.chats[0].id.clone();
+    machine.land_now(&chat);
+    check(&mut machine);
 }
 
 /// The host answers a new chat, or a message to one, only once the
@@ -2380,14 +2408,18 @@ fn a_chat_heiko_showed_outlives_heiko_closing() {
     }
 }
 
-/// heiko closed as a chat started, before its first turn recorded where
-/// it works (found by `a_crash_anywhere_loses_nothing`). Started again,
-/// the chat took no message: every one failed, as it worked in no
-/// listed repository. It works in its main chat's.
+/// heiko closed as a chat started, before its first turn recorded more
+/// than its message (found by `a_crash_anywhere_loses_nothing`: cut
+/// before the chat recorded where it works, it took no message after,
+/// as it worked in no listed repository). Its place is stored with its
+/// message (ADR 0076), so started again it takes a message whole.
 #[test]
 fn a_chat_cut_off_before_its_first_turn_takes_a_message() {
     let mut machine = Machine::new();
-    machine.life().fuse.arm_at("record heiko-host", 0);
+    machine
+        .life()
+        .fuse
+        .arm_at(&format!("record {}", heiko_ui_plugin::HOST_RECORD), 0);
     machine.start_chat();
     assert!(machine.blown());
     machine.reopen();

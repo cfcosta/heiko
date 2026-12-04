@@ -161,6 +161,28 @@ fn go_on(
     wait_until_done(host, run);
 }
 
+/// Runs a chat in `repo` on `prompt` to its end and lands it on trunk:
+/// what it committed is trunk's, and GitHub does not have it yet.
+fn land_chat(
+    host: &Host,
+    events: &mut UnboundedReceiver<RunEvent>,
+    repo: &str,
+    prompt: &str,
+) {
+    let chat = host
+        .block_on(host.start(prompt, &ModelChoice::default(), repo))
+        .unwrap();
+    until_end(events);
+    wait_until_done(host, &chat.id);
+    host.block_on(host.land(&chat.id)).unwrap();
+}
+
+/// What a chat writes at `path` in the repository, mounted in its
+/// project workspace as `hello/` (ADR 0076).
+fn mounted(path: &str) -> String {
+    format!("hello/{path}")
+}
+
 fn write(path: &str, text: &str) -> serde_json::Value {
     serde_json::json!({ "path": path, "content": text })
 }
@@ -239,31 +261,31 @@ fn main_pushes_and_a_moved_main_fetches_first() {
     assert!(checkout.blocking().unpushed().unwrap().is_empty());
 }
 
-/// A chat forked after the main chat committed what GitHub does not
-/// have: its pull request carries the chat's commits alone, replayed on
-/// GitHub's `main`, pushed with `git` to the pull request's branch. The
-/// chat's later commits go to the same branch, on top. The main chat
-/// opens none: it pushes.
+/// A chat started after trunk took a landing GitHub does not have: its
+/// pull request carries the chat's commits alone, replayed on GitHub's
+/// `main`, pushed with `git` to the pull request's branch. The chat's
+/// later commits go to the same branch, on top. The run trunk's
+/// landings went on opens none: trunk pushes.
 #[test]
 fn a_chat_pull_request_carries_only_its_commits_after_main_committed() {
     let github = GitHub::new();
     let data = tempfile::tempdir().unwrap();
     let llm = ScriptedModel::new()
-        .turn(|t| t.tool_call("write", write("m.txt", "main\n")))
+        .turn(|t| t.tool_call("write", write(&mounted("m.txt"), "main\n")))
         .turn(|t| t.tool_call("vcs_commit", commit("feat: add m")))
         .turn(|t| t.text("done"))
-        .turn(|t| t.tool_call("write", write("c.txt", "chat\n")))
+        .turn(|t| t.tool_call("write", write(&mounted("c.txt"), "chat\n")))
         .turn(|t| t.tool_call("vcs_commit", commit("feat: add c")))
         .turn(|t| t.text("Wrote c.txt. cargo test: 3 passed."))
-        .turn(|t| t.tool_call("write", write("d.txt", "chat\n")))
+        .turn(|t| t.tool_call("write", write(&mounted("d.txt"), "chat\n")))
         .turn(|t| t.tool_call("vcs_commit", commit("feat: add d")))
         .turn(|t| t.text("Added d.txt."));
     let forge = github.forge();
     let (host, mut events) = host(llm, forge.clone(), data.path());
     let repo = host.block_on(host.clone_from_forge(FULL_NAME)).unwrap();
     let checkout = common::checkout(&host, &repo.name);
+    land_chat(&host, &mut events, &repo.name, "write m");
     let main = host.block_on(host.main_of(&repo.name)).unwrap();
-    go_on(&host, &mut events, &main, "write m");
     let mains = checkout.blocking().trunk().unwrap();
     let origin = github.branch("main");
 
@@ -358,23 +380,22 @@ fn a_chat_pull_request_carries_only_its_commits_after_main_committed() {
     );
 }
 
-/// A chat that changes what the main chat has not pushed cannot go on
-/// GitHub's `main` alone: the pull request is refused, naming the file.
+/// A chat that changes what trunk has not pushed cannot go on GitHub's
+/// `main` alone: the pull request is refused, naming the file.
 #[test]
 fn a_chat_on_mains_unpushed_file_would_conflict() {
     let github = GitHub::new();
     let data = tempfile::tempdir().unwrap();
     let llm = ScriptedModel::new()
-        .turn(|t| t.tool_call("write", write("m.txt", "main\n")))
+        .turn(|t| t.tool_call("write", write(&mounted("m.txt"), "main\n")))
         .turn(|t| t.tool_call("vcs_commit", commit("feat: add m")))
         .turn(|t| t.text("done"))
-        .turn(|t| t.tool_call("write", write("m.txt", "chat\n")))
+        .turn(|t| t.tool_call("write", write(&mounted("m.txt"), "chat\n")))
         .turn(|t| t.tool_call("vcs_commit", commit("fix: change m")))
         .turn(|t| t.text("done"));
     let (host, mut events) = host(llm, github.forge(), data.path());
     let repo = host.block_on(host.clone_from_forge(FULL_NAME)).unwrap();
-    let main = host.block_on(host.main_of(&repo.name)).unwrap();
-    go_on(&host, &mut events, &main, "write m");
+    land_chat(&host, &mut events, &repo.name, "write m");
     let chat = host
         .block_on(host.start("change m", &ModelChoice::default(), &repo.name))
         .unwrap();

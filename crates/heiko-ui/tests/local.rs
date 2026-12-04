@@ -402,9 +402,10 @@ fn wait_until_done(host: &Host, run: &RunId) {
     assert!(!host.is_running(run));
 }
 
-/// A chat's script: it writes `file` and commits it.
+/// A chat's script: it writes `file` in `hello`, mounted in its project
+/// workspace as `hello/` (ADR 0076), and commits it.
 fn writes(llm: ScriptedModel, file: &str) -> ScriptedModel {
-    let write = json!({ "path": file, "content": "x\n" });
+    let write = json!({ "path": format!("hello/{file}"), "content": "x\n" });
     let commit = json!({ "message": format!("feat: {file}") });
     llm.turn(|t| t.tool_call("write", write))
         .turn(|t| t.tool_call("vcs_commit", commit))
@@ -436,10 +437,10 @@ fn rev(dir: &Path, rev: &str) -> String {
     git(dir, &["rev-parse", rev])
 }
 
-/// Adding a folder lists it with its trunk and where its pushes go, puts
-/// the main chat's workspace on trunk, and leaves the person's Git as it
-/// was; a chat in it works in a Git worktree under the runs' directory,
-/// and leaves the folder as it was too.
+/// Adding a folder lists it with its trunk and where its pushes go, and
+/// leaves the person's Git as it was; a chat in it mounts a Git worktree
+/// under the runs' directory (ADR 0076), and leaves the folder as it was
+/// too.
 #[hegel::test(
     test_cases = 10,
     suppress_health_check = [hegel::HealthCheck::TooSlow]
@@ -474,23 +475,20 @@ fn adding_a_folder_lists_it_on_trunk_beside_the_persons_work(tc: TestCase) {
     assert_eq!(state.runs_dir, "hello");
     assert_eq!(state.trunk.as_deref(), Some(world.trunk()));
 
-    // The main chat's workspace is on trunk: its `HEAD` is `@-`.
+    // Its trunk is the folder's.
     let trunk = rev(&disk.folder, world.trunk());
     let checkout = disk.checkout();
     assert_eq!(checkout.blocking().trunk_name().unwrap(), world.trunk());
     assert_eq!(checkout.blocking().trunk().unwrap(), trunk);
-    assert_eq!(rev(&main_dir, "HEAD"), trunk);
-    assert_eq!(
-        std::fs::read(main_dir.join("README.md")).unwrap(),
-        b"hello\n"
-    );
 
-    // A chat works in a worktree of the folder's Git under the runs'
+    // A chat mounts a worktree of the folder's Git under the runs'
     // directory, and what it writes stays there.
     let (_, workspace) = chat(&host, &mut events, "hello", "chat.txt");
-    assert_eq!(workspace.parent(), Some(runs_dir.as_path()));
-    assert!(workspace.join("chat.txt").is_file());
-    let common = git(&workspace, &["rev-parse", "--git-common-dir"]);
+    let worktree = std::fs::canonicalize(workspace.join("hello")).unwrap();
+    let runs_dir = std::fs::canonicalize(&runs_dir).unwrap();
+    assert_eq!(worktree.parent(), Some(runs_dir.as_path()));
+    assert!(worktree.join("chat.txt").is_file());
+    let common = git(&worktree, &["rev-parse", "--git-common-dir"]);
     assert_eq!(
         std::fs::canonicalize(&common).unwrap(),
         disk.folder.join(".git")
@@ -660,7 +658,7 @@ fn a_restart_keeps_a_local_repository_and_fetches_nothing(
     assert_eq!(checkout.blocking().trunk_name().unwrap(), "main");
     assert_eq!(checkout.root(), disk.folder);
     // The open chat keeps its workspace, and nothing was fetched.
-    assert!(kept_dir.join("kept.txt").is_file());
+    assert!(kept_dir.join("hello").join("kept.txt").is_file());
     let name = kept_dir.file_name().unwrap().to_str().unwrap().to_owned();
     assert!(checkout.blocking().workspaces().unwrap().contains(&name));
     assert_eq!(git_view(&disk.folder), before);
@@ -678,7 +676,8 @@ fn relisting_a_local_repo_of_a_hidden_project_clears_crdt_hidden_projects() {
     let disk = Disk::new(&world);
     let (host, _events) = disk.start(ScriptedModel::new());
     let added = host.block_on(host.add_local(&disk.folder, go_on)).unwrap();
-    let main = added.main.clone().expect("main chat");
+    // No chat is made with it (ADR 0076).
+    assert_eq!(added.main, None);
 
     // Hide its project through both CRDT and list (as HideProject
     // does).
@@ -687,15 +686,9 @@ fn relisting_a_local_repo_of_a_hidden_project_clears_crdt_hidden_projects() {
     host.block_on(host.save_crdt()).unwrap();
     host.block_on(host.hide_project(&project)).unwrap();
     assert!(host.crdt_state().hidden_projects.contains(&project.0));
-    assert!(
-        host.mark_closed(&main, true).is_ok(),
-        "a hidden project's main chat may be closed"
-    );
-    host.mark_closed(&main, false).unwrap();
 
     // Re-listing via `add_local` -> `list_again` must remove its project
-    // from `crdt.hidden_projects`, persist `crdt.cbor`, and protect its
-    // main chat again.
+    // from `crdt.hidden_projects` and persist `crdt.cbor`.
     let relisted = host.block_on(host.add_local(&disk.folder, go_on)).unwrap();
     assert_eq!(relisted.name, added.name);
     assert_eq!(relisted.project, project, "in the project it was in");
@@ -703,14 +696,9 @@ fn relisting_a_local_repo_of_a_hidden_project_clears_crdt_hidden_projects() {
         !host.crdt_state().hidden_projects.contains(&project.0),
         "list_again must clear hidden_projects in CRDT"
     );
-    assert!(
-        host.mark_closed(&main, true).is_err(),
-        "re-listed repo's main chat must stay open"
-    );
 
     // Persists across restart.
     drop(host);
     let (restarted, _events) = disk.start(ScriptedModel::new());
     assert!(!restarted.crdt_state().hidden_projects.contains(&project.0));
-    assert!(restarted.mark_closed(&main, true).is_err());
 }

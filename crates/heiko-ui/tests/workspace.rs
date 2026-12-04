@@ -808,12 +808,20 @@ fn projects_and_repositories_are_added_and_removed(cx: &mut TestAppContext) {
             ws.search_hits("docbert")
         );
 
-        // A repository leaves its project, which keeps its last one.
+        // A repository leaves its project; its last one too, and the
+        // project stays, with none (ADR 0076).
+        let project = ws
+            .catalog()
+            .project_of_repo("heiko-agent")
+            .unwrap()
+            .id
+            .clone();
         ws.remove_repo("heiko-plugins", cx);
         assert!(ws.catalog().repo("heiko-plugins").unwrap().hidden);
         assert!(!ws.catalog().is_listed("heiko-plugins"));
         ws.remove_repo("heiko-agent", cx);
-        assert!(ws.catalog().is_listed("heiko-agent"));
+        assert!(!ws.catalog().is_listed("heiko-agent"));
+        assert!(ws.catalog().is_listed_project(&project));
         crate::common::projects::assert_projects_hold(ws);
     });
     let events = events.borrow();
@@ -828,7 +836,7 @@ fn projects_and_repositories_are_added_and_removed(cx: &mut TestAppContext) {
             _ => None,
         })
         .collect();
-    assert_eq!(removed, ["heiko-plugins"], "the last one is not removed");
+    assert_eq!(removed, ["heiko-plugins", "heiko-agent"]);
 }
 
 /// The Models screen's accounts are heiko-chatgpt's: switching and signing
@@ -1537,7 +1545,7 @@ fn a_slash_lists_the_commands_that_work_here(cx: &mut TestAppContext) {
     expected.extend(skills);
     expected.extend(["/model", "/attach"].map(String::from));
     assert_eq!(names(composer_slash(&workspace, &mut cx, "/")), expected);
-    // Only the main chat forks (ADR 0016).
+    // Any chat but a sub-agent forks (ADR 0076).
     workspace.update(&mut cx, |ws, cx| {
         ws.navigate(Route::Run(demo::run_id()), cx)
     });
@@ -1546,9 +1554,9 @@ fn a_slash_lists_the_commands_that_work_here(cx: &mut TestAppContext) {
         .update(&mut cx, |ws, cx| ws.navigate(Route::Run(done.clone()), cx));
     assert_eq!(
         names(composer_slash(&workspace, &mut cx, "/")).len(),
-        7 + listed
+        8 + listed
     );
-    assert!(names(composer_slash(&workspace, &mut cx, "/fo")).is_empty());
+    assert_eq!(names(composer_slash(&workspace, &mut cx, "/fo")), ["/fork"]);
     // Not a command: a message.
     assert_eq!(
         composer_slash(&workspace, &mut cx, "/usr/bin is slow"),
@@ -2730,10 +2738,10 @@ fn a_picked_effort_stays_after_sending(cx: &mut TestAppContext) {
     });
 }
 
-/// Runs nest one level: a fork (a chat under the main chat) offers no
-/// fork of its own, neither from the header nor with `/fork`.
+/// Forks stack (ADR 0076): a fork offers a fork of its own. A sub-agent
+/// offers none, neither from the header nor with `/fork`.
 #[gpui::test]
-fn a_chat_under_main_offers_no_fork(cx: &mut TestAppContext) {
+fn a_fork_forks_and_a_sub_agent_does_not(cx: &mut TestAppContext) {
     use heiko_agent::tool::RunId;
     use heiko_ui_remote::view::{Origin, RunStatus, RunView};
 
@@ -2745,13 +2753,21 @@ fn a_chat_under_main_offers_no_fork(cx: &mut TestAppContext) {
             turn: 1,
         });
     view.status = RunStatus::Finished(StopReason::Stop);
+    let sub = RunId("sub".into());
+    let mut sub_view = RunView::new(sub.clone(), "sub", "coder", "gpt-5.5")
+        .with_origin(Origin::SubAgent {
+            parent: chat.clone(),
+        });
+    sub_view.status = RunStatus::Finished(StopReason::Stop);
     workspace.update(&mut cx, |ws, cx| {
-        ws.add_history(vec![view], cx);
+        ws.add_history(vec![view, sub_view], cx);
         ws.navigate(Route::Run(chat.clone()), cx);
-        let run = ws.run(&chat).unwrap();
+        assert!(ws.can_fork(ws.run(&chat).unwrap()), "a fork forks");
+        ws.navigate(Route::Run(sub.clone()), cx);
+        let run = ws.run(&sub).unwrap();
         assert!(!ws.can_fork(run));
         assert!(!ws.can_fork_at(run, 1));
-        assert!(!ws.start_fork_at(&chat, 1, cx), "no fork mode");
+        assert!(!ws.start_fork_at(&sub, 1, cx), "no fork mode");
         assert!(matches!(
             ws.slash("/fo"),
             heiko_ui_remote::slash::Slash::None
