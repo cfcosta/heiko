@@ -33,6 +33,7 @@
 //! repository in over HTTPS, and [`CheckoutRepo::push_trunk`]
 //! and [`CheckoutRepo::push_branch`] push through jj-lib, which runs `git`.
 
+pub mod checkout;
 mod clone;
 mod colocate;
 mod config;
@@ -46,7 +47,6 @@ mod lock;
 mod operations;
 mod ops;
 pub mod plugin;
-pub mod checkout;
 mod reflink;
 mod repository;
 mod revsets;
@@ -60,6 +60,15 @@ mod vcs;
 mod workspace_init;
 mod worktree;
 
+pub use checkout::{
+    Checkout,
+    CheckoutRepo,
+    Layout,
+    MAIN_WORKSPACE,
+    REMOTE,
+    UpdateFrom,
+    main_workspace_name,
+};
 pub use clone::{CloneError, TransferError};
 pub use config::{JjEnv, settings as jj_settings};
 pub use diff::MAX_DIFF_BYTES;
@@ -78,15 +87,6 @@ pub use ops::{
     WorkingCopy,
 };
 pub use plugin::VcsPlugin;
-pub use checkout::{
-    Layout,
-    MAIN_WORKSPACE,
-    Checkout,
-    CheckoutRepo,
-    REMOTE,
-    UpdateFrom,
-    main_workspace_name,
-};
 pub use repository::{JjRepository, JjVcs};
 pub use run_workspace::{
     COMMIT_THERE,

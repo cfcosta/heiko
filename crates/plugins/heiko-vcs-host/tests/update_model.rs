@@ -29,7 +29,7 @@ use hegel::{Generator as _, TestCase, generators as gs};
 use heiko_agent::tool::RunId;
 use heiko_testing::{block_on, git::git};
 use heiko_ui_plugin::vcs::Link;
-use heiko_vcs_host::{Head, Identity, CheckoutRepo, UpdateFrom, Vcs};
+use heiko_vcs_host::{CheckoutRepo, Head, Identity, UpdateFrom, Vcs};
 
 const BRANCHES: [&str; 5] = ["main", "master", "trunk", "feature", "feat/x"];
 const TAGS: [&str; 2] = ["v1", "v2"];
@@ -701,7 +701,8 @@ impl Machine {
                     snapshot: false,
                     repo: None,
                 };
-                *id = self.checkout.current([link]).unwrap().remove(0).commit_id;
+                *id =
+                    self.checkout.current([link]).unwrap().remove(0).commit_id;
             }
         }
         let head = moved.head.clone();

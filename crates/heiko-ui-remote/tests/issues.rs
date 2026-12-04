@@ -143,9 +143,7 @@ impl UiPlugin for Tracker {
 
 fn install(cx: &mut TestAppContext) {
     static ONCE: Once = Once::new();
-    ONCE.call_once(|| {
-        plugins::install(heiko_plugins::plugins().with(Tracker))
-    });
+    ONCE.call_once(|| plugins::install(heiko_plugins::plugins().with(Tracker)));
     cx.update(|cx| {
         heiko_ui_remote::init(cx);
         probe::install(cx);
@@ -457,10 +455,7 @@ fn settle(cx: &mut VisualTestContext) {
 }
 
 /// Where the element `selector` names was drawn, if it was.
-fn at(
-    cx: &mut VisualTestContext,
-    selector: String,
-) -> Option<Bounds<Pixels>> {
+fn at(cx: &mut VisualTestContext, selector: String) -> Option<Bounds<Pixels>> {
     cx.debug_bounds(selector.leak())
 }
 
@@ -827,9 +822,11 @@ fn check_board_and_list(
             );
         }
     }
-    let hidden = world.book.issues.iter().filter(|issue| {
-        !World::shows(issue, filter)
-    });
+    let hidden = world
+        .book
+        .issues
+        .iter()
+        .filter(|issue| !World::shows(issue, filter));
     for issue in hidden {
         assert!(
             at(cx, format!("issue-card:{}", issue.id)).is_none(),
@@ -929,7 +926,8 @@ fn pressing_a_filter_narrows_the_board_and_pressing_it_again_widens_it(
     };
     assert_eq!(cards(&mut cx), [true, true, false]);
     let press = |filter: &str, cx: &mut VisualTestContext| {
-        let pill = at(cx, format!("issue-filter:{filter}")).expect("the filter");
+        let pill =
+            at(cx, format!("issue-filter:{filter}")).expect("the filter");
         cx.simulate_click(pill.center(), Modifiers::none());
         settle(cx);
     };
@@ -939,7 +937,10 @@ fn pressing_a_filter_narrows_the_board_and_pressing_it_again_widens_it(
     assert_eq!(cards(&mut cx), [false, false, true]);
     press("old", &mut cx);
     assert_eq!(cards(&mut cx), [true, true, false]);
-    assert_eq!(ws.read_with(&cx, |ws, _| ws.route().clone()), Route::board());
+    assert_eq!(
+        ws.read_with(&cx, |ws, _| ws.route().clone()),
+        Route::board()
+    );
 }
 
 /// The moves the end of `run`'s chat shows: those of its issue that go
@@ -985,10 +986,9 @@ fn a_proposed_move_is_answered_with_the_plugins_action_once(tc: TestCase) {
             );
         }
         for proposed in shown {
-            for (which, answer) in [
-                ("confirm", &proposed.confirm),
-                ("refuse", &proposed.refuse),
-            ] {
+            for (which, answer) in
+                [("confirm", &proposed.confirm), ("refuse", &proposed.refuse)]
+            {
                 events.borrow_mut().clear();
                 let button =
                     at(&mut cx, format!("move-{which}:{}", proposed.id))
@@ -1093,7 +1093,10 @@ fn the_sidebar_counts_the_issues_that_are_ready(tc: TestCase) {
     }
     cx.simulate_click(row.center(), Modifiers::none());
     settle(&mut cx);
-    assert_eq!(ws.read_with(&cx, |ws, _| ws.route().clone()), Route::board());
+    assert_eq!(
+        ws.read_with(&cx, |ws, _| ws.route().clone()),
+        Route::board()
+    );
 }
 
 /// With no plugin keeping issues, every screen still draws: a run shows
@@ -1201,9 +1204,7 @@ fn a_phone_draws_the_board_and_the_head_the_computer_built(tc: TestCase) {
     let (computer, mut computer_cx, _) = open(&world, 1440., &mut app);
     let (phone, mut cx, events) = phone(&computer, &mut app);
     let ids: Vec<&str> = COLUMNS.iter().map(|(id, _)| *id).collect();
-    let more = tc.draw(
-        gs::vecs(gs::sampled_from(ids.clone())).max_size(6),
-    );
+    let more = tc.draw(gs::vecs(gs::sampled_from(ids.clone())).max_size(6));
     for column in ids.into_iter().chain(more) {
         phone.update(&mut cx, |ws, cx| {
             ws.show_issues(IssuesView::Board, Some(column.into()), None, cx)
@@ -1255,9 +1256,7 @@ fn a_phone_draws_the_board_and_the_head_the_computer_built(tc: TestCase) {
 /// for later" asks the plugin to keep what is written, and starts no
 /// run.
 #[hegel::test(test_cases = 30)]
-fn start_names_the_picked_issue_and_save_for_later_starts_no_run(
-    tc: TestCase,
-) {
+fn start_names_the_picked_issue_and_save_for_later_starts_no_run(tc: TestCase) {
     let world = world(&tc);
     let ready: Vec<String> = world
         .shown_in(COLUMNS[0].0, None)
@@ -1345,8 +1344,9 @@ fn start_names_the_picked_issue_and_save_for_later_starts_no_run(
 #[hegel::test(test_cases = 40)]
 fn the_screens_of_issues_draw_at_any_width(tc: TestCase) {
     let world = world(&tc);
-    let width =
-        f32::from(tc.draw(gs::integers::<u16>().min_value(320).max_value(1440)));
+    let width = f32::from(
+        tc.draw(gs::integers::<u16>().min_value(320).max_value(1440)),
+    );
     let mut app = TestAppContext::single();
     let (ws, mut cx, _) = open(&world, width, &mut app);
     check_widths(&world, &ws, width, &mut cx);
@@ -1715,7 +1715,10 @@ fn an_issues_panel_shows_what_the_board_does_and_details_hold_the_rest(
     assert_eq!(this_run.bottom(), context.bottom());
     let bar = buttons(&mut cx);
     assert!(!bar.iter().any(|label| label == "Details"), "{bar:?}");
-    assert!(!bar.iter().any(|label| label.starts_with("Push")), "{bar:?}");
+    assert!(
+        !bar.iter().any(|label| label.starts_with("Push")),
+        "{bar:?}"
+    );
     assert!(
         bar.iter().any(|label| label == "New run on this issue"),
         "{bar:?}"
@@ -1765,7 +1768,10 @@ fn a_run_with_no_kept_issue_keeps_its_one_panel_and_its_bar(
     );
     let bar = buttons(&mut cx);
     assert!(bar.iter().any(|label| label == "Details"), "{bar:?}");
-    assert!(!bar.iter().any(|label| label.starts_with("Push")), "{bar:?}");
+    assert!(
+        !bar.iter().any(|label| label.starts_with("Push")),
+        "{bar:?}"
+    );
 }
 
 /// The groups plugins add to a run's panel, and its plugins, as the
@@ -1798,8 +1804,7 @@ fn a_main_chats_panel_keeps_what_plugins_add_behind_details(tc: TestCase) {
     *PANEL_NOTE.lock().unwrap() = note;
     let width = tc.draw(gs::sampled_from(vec![1440., 1100.]));
     let mut app = TestAppContext::single();
-    let (ws, mut cx, _) =
-        open_in(world.runs.clone(), ahead(), width, &mut app);
+    let (ws, mut cx, _) = open_in(world.runs.clone(), ahead(), width, &mut app);
     go(&ws, Route::Run(id("run-0")), &mut cx);
     let first = shown(&mut cx, &PANEL);
     let added_first = shown(&mut cx, &ADDED);
@@ -1876,8 +1881,8 @@ fn investigating() -> World {
     let on = RunView::new(id("run-1"), "retry-after", "coder", "gpt-5.5")
         .in_repo(PROJECT)
         .on_issue("is-0");
-    let mut main = RunView::new(id("main"), "main", "coder", "gpt-5.5")
-        .in_repo(PROJECT);
+    let mut main =
+        RunView::new(id("main"), "main", "coder", "gpt-5.5").in_repo(PROJECT);
     main.push_user(asked);
     World {
         book: IssueBook {

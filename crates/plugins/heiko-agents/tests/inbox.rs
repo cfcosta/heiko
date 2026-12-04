@@ -196,8 +196,7 @@ fn an_agents_inbox_holds_its_missing_keys_once(tc: hegel::TestCase) {
                 assert_eq!((&item.run, &item.issue), (&None, &None));
                 crossed(item);
             }
-            if let Some(keys) = items.iter().find(|item| item.id == KEYS_ITEM)
-            {
+            if let Some(keys) = items.iter().find(|item| item.id == KEYS_ITEM) {
                 assert_eq!(
                     keys.line,
                     match missing.len() {
@@ -223,8 +222,7 @@ fn an_agents_inbox_holds_its_missing_keys_once(tc: hegel::TestCase) {
             }
             // One of its missing keys saved: one less, or none.
             if let Some(saved) = missing.first() {
-                let at =
-                    KEY_NAMES.iter().position(|key| key == saved).unwrap();
+                let at = KEY_NAMES.iter().position(|key| key == saved).unwrap();
                 let mut next = look.clone();
                 next.keys[at] = Some(true);
                 let after = ui::inbox_items(&shown(name, &next), project);
@@ -250,8 +248,7 @@ fn mono(node: &Node) -> Vec<String> {
     fn walk(value: &serde_json::Value, out: &mut Vec<String>) {
         match value {
             serde_json::Value::Object(piece) => {
-                if piece.get("piece").and_then(|p| p.as_str()) == Some("mono")
-                {
+                if piece.get("piece").and_then(|p| p.as_str()) == Some("mono") {
                     out.extend(
                         piece
                             .get("text")

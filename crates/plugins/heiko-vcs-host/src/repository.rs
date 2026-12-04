@@ -41,12 +41,12 @@ use heiko_ui_plugin::{
 };
 
 use crate::{
+    Checkout,
+    CheckoutRepo,
     Head,
     Identity,
     JjRunWorkspace,
     Layout,
-    Checkout,
-    CheckoutRepo,
     UpdateFrom,
     Vcs,
     error::VcsError,
@@ -211,7 +211,8 @@ impl JjRepository {
 
     /// The workspace `name`, which must exist.
     async fn open(&self, name: &str) -> Result<Vcs, VcsError> {
-        Vcs::open(self.checkout.workspace_dir(name), self.identity.clone()).await
+        Vcs::open(self.checkout.workspace_dir(name), self.identity.clone())
+            .await
     }
 
     /// The head `onto` names: trunk's branch, or the run's own.
@@ -282,8 +283,9 @@ impl vcs::Repository for JjRepository {
     ) -> HostFuture<'a, anyhow::Result<Vec<FileDiff>>> {
         Box::pin(async move {
             let (from, to) = (from.to_owned(), to.to_owned());
-            let diff =
-                self.checkout.read(move |checkout| checkout.diff(&from, &to));
+            let diff = self
+                .checkout
+                .read(move |checkout| checkout.diff(&from, &to));
             Ok(diff.await?)
         })
     }
@@ -401,7 +403,9 @@ impl vcs::Repository for JjRepository {
             )?;
             let workspace = match kind {
                 RunKind::Main => workspace.commits_to(
-                    self.checkout.read(|checkout| checkout.trunk_name()).await?,
+                    self.checkout
+                        .read(|checkout| checkout.trunk_name())
+                        .await?,
                 ),
                 RunKind::Chat | RunKind::SubAgent => workspace,
             };
@@ -498,8 +502,9 @@ impl vcs::Repository for JjRepository {
     ) -> HostFuture<'a, anyhow::Result<()>> {
         Box::pin(async move {
             let head = Head::Run(run.clone());
-            let removed =
-                self.checkout.run(move |checkout| checkout.remove_head(&head));
+            let removed = self
+                .checkout
+                .run(move |checkout| checkout.remove_head(&head));
             Ok(removed.await?)
         })
     }

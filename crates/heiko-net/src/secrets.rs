@@ -268,8 +268,8 @@ impl Scrub {
                     // of its ends.
                     let from =
                         whole.start + copy.start().saturating_sub(starts[at]);
-                    let to = (whole.start + copy.end() - starts[at])
-                        .min(whole.end);
+                    let to =
+                        (whole.start + copy.end() - starts[at]).min(whole.end);
                     if from == whole.start {
                         left.start = left.start.max(to);
                     } else {

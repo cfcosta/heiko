@@ -792,7 +792,8 @@ pub(super) fn start_plugin_chat(
     }
     // Its project's id is given by the host, never made from its name.
     let Some(project) = view.data.own_project.clone() else {
-        view.handle.note("The plugins repository is not listed yet.");
+        view.handle
+            .note("The plugins repository is not listed yet.");
         return;
     };
     view.handle

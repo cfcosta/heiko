@@ -25,7 +25,9 @@ pub static SCREENS: &[(&str, Screen)] = &[
     // A phone shows the list alone for `inbox`, and each item opened.
     ("inbox", |ws, _, cx| ws.open_inbox(false, cx)),
     ("inbox-ask", |ws, _, cx| inbox_on(ws, "ask:plugin-docs", cx)),
-    ("inbox-stopped", |ws, _, cx| inbox_on(ws, "stopped:lane-audit", cx)),
+    ("inbox-stopped", |ws, _, cx| {
+        inbox_on(ws, "stopped:lane-audit", cx)
+    }),
     ("inbox-land", |ws, _, cx| {
         inbox_on(ws, "land:rotation-jitter", cx);
         // Its edit open, as the board has it.
@@ -41,10 +43,16 @@ pub static SCREENS: &[(&str, Screen)] = &[
         })
         .detach();
     }),
-    ("inbox-pr", |ws, _, cx| inbox_on(ws, "pr-merge:mutants-triage", cx)),
+    ("inbox-pr", |ws, _, cx| {
+        inbox_on(ws, "pr-merge:mutants-triage", cx)
+    }),
     ("inbox-issues", |ws, _, cx| inbox_on(ws, "issues", cx)),
-    ("inbox-rule", |ws, _, cx| inbox_item_titled(ws, "Constitution", cx)),
-    ("inbox-server", |ws, _, cx| inbox_item_titled(ws, "MCP servers", cx)),
+    ("inbox-rule", |ws, _, cx| {
+        inbox_item_titled(ws, "Constitution", cx)
+    }),
+    ("inbox-server", |ws, _, cx| {
+        inbox_item_titled(ws, "MCP servers", cx)
+    }),
     ("inbox-done", |ws, _, cx| {
         ws.open_inbox(false, cx);
         ws.land_everywhere(&RunId(Arc::from("rotation-jitter")), cx);
@@ -260,9 +268,8 @@ pub static SCREENS: &[(&str, Screen)] = &[
         ws.land_everywhere(&run, cx);
         // Landed, its chat is closed: the move waits at its end.
         cx.spawn(async move |this, cx| {
-            let _ = this.update(cx, |ws, cx| {
-                ws.navigate(Route::Run(run.clone()), cx)
-            });
+            let _ = this
+                .update(cx, |ws, cx| ws.navigate(Route::Run(run.clone()), cx));
         })
         .detach();
     }),
@@ -1426,11 +1433,8 @@ fn yours(
         catalog.repos.push(heiko_ui_remote::catalog::Repo {
             main: Some(chat.clone()),
             kind: Some(heiko_luau_plugins::KIND.to_owned()),
-            ..heiko_ui_remote::catalog::Repo::new(
-                heiko_luau_plugins::REPO,
-                "",
-            )
-            .in_project(OWN_PLUGINS)
+            ..heiko_ui_remote::catalog::Repo::new(heiko_luau_plugins::REPO, "")
+                .in_project(OWN_PLUGINS)
         });
     }
     ws.set_catalog(catalog, cx);

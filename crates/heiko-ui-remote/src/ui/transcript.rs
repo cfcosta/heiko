@@ -152,9 +152,10 @@ fn on_line(
             .child(drawn)
             .child(content)
     } else {
-        div().w_full().pt(above).child(
-            div().relative().w_full().child(drawn).child(content),
-        )
+        div()
+            .w_full()
+            .pt(above)
+            .child(div().relative().w_full().child(drawn).child(content))
     }
 }
 
@@ -424,10 +425,8 @@ impl Ending {
     ) -> Self {
         let hang = hang(compact);
         // The model asked and nothing back yet: it reasons.
-        let open = matches!(
-            run.items.last(),
-            Some(Item::Thinking { secs: None, .. })
-        );
+        let open =
+            matches!(run.items.last(), Some(Item::Thinking { secs: None, .. }));
         let waited = ws.reasoning_for(&run.id).filter(|_| !open);
         // A run that ended says where its work went; one that stopped
         // short says so, and a fork has its landing under that, unless
@@ -1354,8 +1353,7 @@ fn body_lines(
             let look = |at: usize| {
                 if quiet.contains(&at) {
                     OutputLook::Dim
-                } else if bad.as_ref().map_or(failed, |bad| bad.contains(&at))
-                {
+                } else if bad.as_ref().map_or(failed, |bad| bad.contains(&at)) {
                     OutputLook::Bad
                 } else {
                     OutputLook::Plain
@@ -1689,10 +1687,7 @@ fn tool(
     let (said, copy) = match step.body.as_ref().filter(|_| open) {
         Some(Body::Output {
             lines, foot, copy, ..
-        }) => (
-            Some(foot.clone()),
-            copy.then(|| lines.join("\n")),
-        ),
+        }) => (Some(foot.clone()), copy.then(|| lines.join("\n"))),
         _ => (None, None),
     };
     // A closed body's foot closes with it.
@@ -1705,10 +1700,7 @@ fn tool(
             (
                 num(cut.label(), t).into_any_element(),
                 div()
-                    .id(SharedString::from(format!(
-                        "archive-{}",
-                        card.call_id
-                    )))
+                    .id(SharedString::from(format!("archive-{}", card.call_id)))
                     .child(btn(
                         "Read the full output",
                         BtnKind::Plain,

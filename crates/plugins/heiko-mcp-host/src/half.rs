@@ -366,11 +366,7 @@ impl Host {
 
     /// Reads `place`'s servers (or the user's alone), and the shared
     /// ones, now.
-    async fn load(
-        &self,
-        place: Option<&Place>,
-        settings: &Settings,
-    ) -> Loaded {
+    async fn load(&self, place: Option<&Place>, settings: &Settings) -> Loaded {
         let user = read_user_async(self.user_dir.as_deref()).await;
         let mut repos = Vec::new();
         for (_, checkout) in place.iter().flat_map(|place| &place.repos) {
@@ -545,10 +541,7 @@ impl Host {
             None if !build => return None,
             _ => {}
         }
-        let home = loaded
-            .place
-            .as_ref()
-            .and_then(|place| place.home.clone());
+        let home = loaded.place.as_ref().and_then(|place| place.home.clone());
         // Every pool the project's scopes use, each with all it runs
         // whichever scope asks: a pool is one repository's, not one
         // scope's.
@@ -576,8 +569,7 @@ impl Host {
             let shares = Self::shares_in(&shared_connections, *origin, server);
             for (dir, servers) in &mut own {
                 let isolated = self.unattended(dir.as_deref()).is_some();
-                if (shares && !isolated)
-                    || (dir.is_none() && server.per_repo())
+                if (shares && !isolated) || (dir.is_none() && server.per_repo())
                 {
                     continue;
                 }
@@ -1497,8 +1489,11 @@ async fn catalog(host: &Host, cx: &HostCx, settings: &Settings) -> PluginInfo {
     let mut sign_in = BTreeSet::new();
     let mut started = false;
     let mut pending = 0;
-    let places = std::iter::once(None)
-        .chain(cx.projects.iter().map(|project| Some(Place::of_project(project))));
+    let places = std::iter::once(None).chain(
+        cx.projects
+            .iter()
+            .map(|project| Some(Place::of_project(project))),
+    );
     for place in places {
         let servers = host.servers(place.as_ref(), settings).await;
         started |= servers.started;

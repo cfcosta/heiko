@@ -142,8 +142,7 @@ pub fn issue_card(
                     .child(maker)
                     // An issue with no priority has no pill.
                     .children(
-                        (!priority.is_empty())
-                            .then(|| small_pill(priority, t)),
+                        (!priority.is_empty()).then(|| small_pill(priority, t)),
                     )
                     .into_any_element(),
                 issue_title(title.clone(), t).into_any_element(),

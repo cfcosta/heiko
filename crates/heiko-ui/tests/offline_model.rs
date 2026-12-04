@@ -44,8 +44,8 @@ use hegel::{
     generators::{self as gs, Generator as _},
 };
 use heiko_agent::tool::RunId;
-use heiko_ui_plugin::ProjectId;
 use heiko_remote::Up;
+use heiko_ui_plugin::ProjectId;
 use heiko_ui_remote::{
     WorkspaceEvent,
     models::{Effort, ModelChoice},
@@ -216,9 +216,9 @@ fn shown(synced: &Synced, reg: &Reg) -> Value {
         Reg::Queued(run) => json!(waits(synced, run)),
         Reg::Gone(project) => json!(!synced.catalog.is_listed_project(project)),
         Reg::Name(project) => json!(synced.catalog.project_name(project)),
-        Reg::Removed(repo) => json!(
-            synced.catalog.repo(repo).is_none_or(|repo| repo.hidden)
-        ),
+        Reg::Removed(repo) => {
+            json!(synced.catalog.repo(repo).is_none_or(|repo| repo.hidden))
+        }
     }
 }
 

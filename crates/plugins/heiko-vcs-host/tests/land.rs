@@ -62,7 +62,11 @@ fn run<'a>(
     base: &str,
 ) -> Run<'a> {
     let vcs = checkout.add_workspace(name, base).unwrap();
-    Run { checkout, name, vcs }
+    Run {
+        checkout,
+        name,
+        vcs,
+    }
 }
 
 /// What a confirmed landing left in conflict stays on the parent's

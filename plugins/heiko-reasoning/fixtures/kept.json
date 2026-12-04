@@ -303,9 +303,7 @@
                 },
                 {
                   "lit": 18,
-                  "marks": [
-                    14
-                  ],
+                  "marks": [14],
                   "piece": "bars",
                   "total": 20
                 },
@@ -317,12 +315,7 @@
               "piece": "row"
             },
             {
-              "head": [
-                "Effort",
-                "",
-                "p",
-                "Suits"
-              ],
+              "head": ["Effort", "", "p", "Suits"],
               "piece": "table",
               "rows": [
                 [
@@ -426,12 +419,7 @@
                   }
                 ]
               ],
-              "widths": [
-                1,
-                2,
-                1,
-                5
-              ]
+              "widths": [1, 2, 1, 5]
             }
           ],
           "piece": "stack"
@@ -513,9 +501,7 @@
                 },
                 {
                   "lit": 16,
-                  "marks": [
-                    14
-                  ],
+                  "marks": [14],
                   "piece": "bars",
                   "total": 20
                 },
@@ -527,12 +513,7 @@
               "piece": "row"
             },
             {
-              "head": [
-                "Effort",
-                "",
-                "p",
-                "Suits"
-              ],
+              "head": ["Effort", "", "p", "Suits"],
               "piece": "table",
               "rows": [
                 [
@@ -636,12 +617,7 @@
                   }
                 ]
               ],
-              "widths": [
-                1,
-                2,
-                1,
-                5
-              ]
+              "widths": [1, 2, 1, 5]
             }
           ],
           "piece": "stack"
@@ -730,9 +706,7 @@
             },
             {
               "lit": 16,
-              "marks": [
-                14
-              ],
+              "marks": [14],
               "piece": "bars",
               "total": 20
             },
@@ -744,12 +718,7 @@
           "piece": "row"
         },
         {
-          "head": [
-            "Effort",
-            "",
-            "p",
-            "Suits"
-          ],
+          "head": ["Effort", "", "p", "Suits"],
           "piece": "table",
           "rows": [
             [
@@ -853,12 +822,7 @@
               }
             ]
           ],
-          "widths": [
-            1,
-            2,
-            1,
-            5
-          ]
+          "widths": [1, 2, 1, 5]
         }
       ],
       "piece": "stack"

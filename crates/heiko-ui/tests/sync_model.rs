@@ -98,9 +98,7 @@ impl Asked {
     fn arrived(&mut self, event: &WorkspaceEvent) {
         match event {
             WorkspaceEvent::NewRun {
-                prompt,
-                project,
-                ..
+                prompt, project, ..
             } => {
                 self.said_once(prompt);
                 let refused = project.as_str().is_empty()

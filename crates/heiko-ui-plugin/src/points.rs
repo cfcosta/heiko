@@ -496,7 +496,9 @@ impl IssueBook {
         &'a self,
         column: &'a str,
     ) -> impl Iterator<Item = &'a IssueHead> + 'a {
-        self.issues.iter().filter(move |issue| issue.column == column)
+        self.issues
+            .iter()
+            .filter(move |issue| issue.column == column)
     }
 
     /// The moves of the issue with the id `issue` that wait for the
@@ -505,7 +507,9 @@ impl IssueBook {
         &'a self,
         issue: &'a str,
     ) -> impl Iterator<Item = &'a ProposedMove> + 'a {
-        self.moves.iter().filter(move |proposed| proposed.issue == issue)
+        self.moves
+            .iter()
+            .filter(move |proposed| proposed.issue == issue)
     }
 }
 
@@ -706,7 +710,8 @@ pub const REPO_KIND: Point<AtApp, RepoKind> = Point::new("heiko.sidebar.kind");
 pub const KIND_ROW_END: Point<AtProject> = Point::new("heiko.sidebar.kind.end");
 /// Under a repository's row in its kind's section while the row is
 /// open, and under its name on the phone: its last word.
-pub const KIND_ROW_LINE: Point<AtProject> = Point::new("heiko.sidebar.kind.line");
+pub const KIND_ROW_LINE: Point<AtProject> =
+    Point::new("heiko.sidebar.kind.line");
 /// What waits on the person among the plugin's things: each new one is
 /// a notice while they are away, on the computer and on the phone.
 pub const WAITING: Point<AtApp, Waiting> = Point::new("heiko.app.waiting");
@@ -786,11 +791,13 @@ pub const ISSUES: Point<AtProject, IssueBook> =
     Point::new("heiko.project.issues");
 /// Entries in a repository's menu in the sidebar, after heiko's own: a
 /// setting the plugin keeps per repository.
-pub const PROJECT_MENU: Point<AtProject> = Point::new("heiko.sidebar.project.menu");
+pub const PROJECT_MENU: Point<AtProject> =
+    Point::new("heiko.sidebar.project.menu");
 /// Buttons in a repository page's header, before its New run: what the
 /// plugin does for the whole repository. Every contribution is drawn, in
 /// order.
-pub const PROJECT_ACTIONS: Point<AtProject> = Point::new("heiko.project.actions");
+pub const PROJECT_ACTIONS: Point<AtProject> =
+    Point::new("heiko.project.actions");
 
 /// An item in the status bar under the desktop, after heiko's own news and
 /// the jobs going on: what the plugin has to say that is not a job,

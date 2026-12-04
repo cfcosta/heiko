@@ -1212,15 +1212,16 @@ mod tests {
         let r0 = Repo::new("p-r0", "/home/p/p-r0").in_project("p");
         let mut catalog = Catalog::default();
         catalog.repos.push(r0.clone());
-        catalog.projects.push(Project::new("p", "p", [r0.id.clone()]));
+        catalog
+            .projects
+            .push(Project::new("p", "p", [r0.id.clone()]));
         headless.apply(&HostUpdate::catalog(catalog));
         let hide = ClassAState::new()
             .hide_project("p", ReplicaId::from_bytes([2; 16]));
         headless.apply(&HostUpdate::ClassADelta(Box::new(hide)));
         assert!(headless.synced.catalog.projects[0].hidden);
         let added = Repo::new("p-r1", "/home/p/p-r1").in_project("p");
-        let project =
-            Project::new("p", "p", [r0.id.clone(), added.id.clone()]);
+        let project = Project::new("p", "p", [r0.id.clone(), added.id.clone()]);
         headless.apply(&HostUpdate::Repo {
             project,
             repo: Box::new(added),

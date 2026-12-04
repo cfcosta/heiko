@@ -236,8 +236,7 @@ impl Workspace {
 
     /// Goes back to the screen an onboarding step was opened from.
     pub fn leave_setup(&mut self, cx: &mut Context<Self>) {
-        let mut route =
-            self.back_stack.pop().unwrap_or_else(Route::inbox);
+        let mut route = self.back_stack.pop().unwrap_or_else(Route::inbox);
         while let Route::Setup(_) = route {
             route = self.back_stack.pop().unwrap_or_else(Route::inbox);
         }

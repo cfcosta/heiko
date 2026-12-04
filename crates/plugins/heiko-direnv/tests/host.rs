@@ -24,9 +24,7 @@ use heiko_direnv::{
     host::Host,
     launch::{Direnv, Status},
 };
-use heiko_ui_plugin::{
-    HostCx, ProjectCtx, RepoCtx, SavedSettings, Services,
-};
+use heiko_ui_plugin::{HostCx, ProjectCtx, RepoCtx, SavedSettings, Services};
 use serde_json::json;
 
 const FAKE: &str = include_str!("fixtures/fake-direnv.sh");

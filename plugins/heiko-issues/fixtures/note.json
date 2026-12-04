@@ -2,15 +2,9 @@
   "state": {
     "notes": [
       {
-        "calls": [
-          "call_todo_1",
-          "call_todo_2"
-        ],
+        "calls": ["call_todo_1", "call_todo_2"],
         "id": "is-4974",
-        "said": [
-          "filed",
-          "asked to move to Blocked"
-        ],
+        "said": ["filed", "asked to move to Blocked"],
         "title": "Log malformed headers once per run",
         "undo": {
           "forget": "is-4974"

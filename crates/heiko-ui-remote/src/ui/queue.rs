@@ -170,9 +170,9 @@ fn conflicts_card(
                 hang.button(),
                 t,
             ))
-            .on_click(cx.listener(move |ws, _, _, cx| {
-                ws.resolve_again(&resolve, cx)
-            }))
+            .on_click(
+                cx.listener(move |ws, _, _, cx| ws.resolve_again(&resolve, cx)),
+            )
             .into_any_element();
         let show = shown.map(|path| {
             div()
@@ -214,12 +214,7 @@ pub fn queued(
     if waiting.needs_confirmation() {
         let confirm = div()
             .id(SharedString::from(format!("reconfirm-{}", run.id)))
-            .child(btn(
-                "Land and resolve",
-                BtnKind::Primary,
-                hang.button(),
-                t,
-            ))
+            .child(btn("Land and resolve", BtnKind::Primary, hang.button(), t))
             .on_click(cx.listener(move |ws, _, _, cx| ws.land(&land, cx)))
             .into_any_element();
         return end_card(

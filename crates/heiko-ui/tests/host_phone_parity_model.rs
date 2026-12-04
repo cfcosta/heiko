@@ -1207,7 +1207,9 @@ impl HostPhoneParity {
         // computer's own request.
         type Change = Box<dyn Fn(&mut Catalog)>;
         type Act = Box<dyn FnOnce(&mut Workspace, &mut Context<Workspace>)>;
-        let (act, host): (Act, Change) = match tc.draw(gs::integers::<u8>().max_value(2)) {
+        let (act, host): (Act, Change) = match tc
+            .draw(gs::integers::<u8>().max_value(2))
+        {
             0 => {
                 // Another project stays listed, as the sidebar asks.
                 tc.assume(catalog.listed_projects().count() > 1);
@@ -1492,7 +1494,8 @@ impl HostPhoneParity {
     /// of its repositories, and what is hidden is History's alone.
     #[invariant(always_run)]
     fn projects_hold_on_every_device(&self, _tc: TestCase) {
-        self.computer.read(|ws| assert_one_project_each(ws.catalog()));
+        self.computer
+            .read(|ws| assert_one_project_each(ws.catalog()));
         self.computer.read(assert_projects_hold);
         for phone in &self.phones {
             phone.read(assert_projects_hold);

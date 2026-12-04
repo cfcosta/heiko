@@ -174,9 +174,7 @@ fn key_card(data: &Data) -> Vec<Node> {
         Node::Status {
             state: if data.keyed { State::Met } else { State::Idle },
             count: None,
-            label: Some(
-                if data.keyed { "Key saved" } else { "No key" }.into(),
-            ),
+            label: Some(if data.keyed { "Key saved" } else { "No key" }.into()),
         },
         Node::Rich {
             text: "**TypeSafe**".into(),

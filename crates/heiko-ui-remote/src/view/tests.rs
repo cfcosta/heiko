@@ -918,7 +918,8 @@ mod cases {
         let mut view = view();
         let order: Vec<bool> = tc.draw(gs::vecs(gs::booleans()).max_size(8));
         for ours in &order {
-            view.items.push(unnamed(if *ours { "ours" } else { "theirs" }));
+            view.items
+                .push(unnamed(if *ours { "ours" } else { "theirs" }));
         }
         let rewrites = order.iter().filter(|ours| **ours).count();
         let names: usize = tc.draw(gs::integers().max_value(rewrites + 2));
@@ -941,7 +942,8 @@ mod cases {
             "another plugin's rewrites keep no name"
         );
         let pending = view.pending_rewrites.get("ours").cloned();
-        let expected = (names > rewrites).then(|| format!("rewrite-{}", names - 1));
+        let expected =
+            (names > rewrites).then(|| format!("rewrite-{}", names - 1));
         assert_eq!(pending, expected);
     }
 
@@ -1002,11 +1004,7 @@ mod cases {
     /// the call that started it, its process id and its command.
     fn build(n: usize) -> (String, i64, String) {
         let process = [3, 5, 7, 9][n];
-        (
-            format!("bg{n}"),
-            process,
-            format!("nix build .#target{n}"),
-        )
+        (format!("bg{n}"), process, format!("nix build .#target{n}"))
     }
 
     /// The note heiko wakes the run with as `process` ends: the model's.
@@ -1143,10 +1141,16 @@ mod cases {
             });
             timeline.push(said(&text));
         }
-        timeline.push(assistant(json!([{"type": "text", "text": "ok"}]), "stop"));
+        timeline
+            .push(assistant(json!([{"type": "text", "text": "ok"}]), "stop"));
         live.end_turn();
-        let stored =
-            RunView::from_timeline(run(), "retry-after", "coder", "gpt-5.5", &timeline);
+        let stored = RunView::from_timeline(
+            run(),
+            "retry-after",
+            "coder",
+            "gpt-5.5",
+            &timeline,
+        );
         (live, stored)
     }
 
@@ -1197,8 +1201,12 @@ mod cases {
             .map(|&n| {
                 let code = tc.draw(gs::sampled_from(vec![0_i64, 1, 101]));
                 let told = tc.draw(
-                    gs::sampled_from(vec![Told::Turn, Told::Steered, Told::Read])
-                        .print_as_debug(),
+                    gs::sampled_from(vec![
+                        Told::Turn,
+                        Told::Steered,
+                        Told::Read,
+                    ])
+                    .print_as_debug(),
                 );
                 (n, code, told)
             })

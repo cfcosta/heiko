@@ -2,7 +2,12 @@
 
 use heiko_agent::plugin::Plugin;
 use heiko_ui_plugin::{
-    HostCx, HostHalf, PluginInfo, ProjectCtx, RepoCtx, RunCtx,
+    HostCx,
+    HostHalf,
+    PluginInfo,
+    ProjectCtx,
+    RepoCtx,
+    RunCtx,
 };
 use serde_json::Value;
 

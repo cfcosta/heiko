@@ -255,9 +255,8 @@ pub fn servers_of<'a>(
         .param("project")
         .or_else(|| view.scope())
         .filter(|project| !project.is_empty())
-        .and_then(|project| {
-            Some((project.to_owned(), view.project(project)?))
-        }) {
+        .and_then(|project| Some((project.to_owned(), view.project(project)?)))
+    {
         Some((project, servers)) => (Some(project), servers),
         None => (None, view.data),
     }

@@ -439,9 +439,10 @@ fn section(_: &AtApp, view: &mut ViewCx<'_, ChatGptUi>) -> Option<Node> {
             "Plan use isn't enabled. Enable it to run tasks.",
             status(State::Ask, "Plan use off"),
         ),
-        (_, Some(AccountState::SignedOut)) => {
-            ("Sign in again to run tasks.", status(State::Idle, "Signed out"))
-        }
+        (_, Some(AccountState::SignedOut)) => (
+            "Sign in again to run tasks.",
+            status(State::Idle, "Signed out"),
+        ),
         _ => (
             "Sign in to run on your ChatGPT plan.",
             status(State::Idle, "Not signed in"),

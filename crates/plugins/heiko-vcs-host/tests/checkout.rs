@@ -12,7 +12,7 @@ use std::path::Path;
 use hegel::{Generator as _, TestCase, generators as gs};
 use heiko_testing::{block_on, git::git};
 use heiko_ui_plugin::vcs::Link;
-use heiko_vcs_host::{Identity, CheckoutRepo, UpdateFrom};
+use heiko_vcs_host::{CheckoutRepo, Identity, UpdateFrom};
 
 /// A Git repository with one commit on `main`, and that commit's id.
 fn source(dir: &Path) -> String {

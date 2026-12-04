@@ -8,7 +8,7 @@
 )]
 
 use heiko_testing::block_on;
-use heiko_vcs_host::{Identity, CheckoutRepo, Vcs};
+use heiko_vcs_host::{CheckoutRepo, Identity, Vcs};
 
 fn files() -> Vec<(String, String)> {
     vec![
@@ -54,7 +54,12 @@ fn a_new_checkout_holds_its_first_files_on_main() {
     );
     assert_eq!(checkout.files_under(&trunk, "").unwrap().len(), 3);
     assert!(checkout.files_under(&trunk, "missing").unwrap().is_empty());
-    assert!(checkout.files_under(&trunk, "README.md").unwrap().is_empty());
+    assert!(
+        checkout
+            .files_under(&trunk, "README.md")
+            .unwrap()
+            .is_empty()
+    );
 
     // Opened again, it is the same checkout.
     let again =
@@ -90,7 +95,8 @@ fn a_folder_put_on_trunk_replaces_what_was_there() {
         checkout.description_of(&after).unwrap().trim(),
         "install hello 0.2.0"
     );
-    let held: Vec<(String, Vec<u8>)> = checkout.files_under(&after, "").unwrap();
+    let held: Vec<(String, Vec<u8>)> =
+        checkout.files_under(&after, "").unwrap();
     assert_eq!(
         held,
         [

@@ -1,134 +1,924 @@
 <!doctype html>
 <html lang="en">
-<head>
-<meta charset="utf-8">
-<title>heiko, the constitution of a project</title>
-<link href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="./heiko.css">
-</head>
-<body>
-<div class="app">
-<svg class="sprite" aria-hidden="true">
-<symbol id="i-working" viewBox="0 0 14 14"><rect x="1.25" y="1.25" width="11.5" height="11.5" rx="3.2" fill="none" stroke="currentColor" stroke-width="1.5"/><rect x="3.7" y="3.7" width="3.3" height="6.6" rx="0.9" fill="currentColor"/></symbol>
-<symbol id="i-done" viewBox="0 0 14 14"><rect x="0.5" y="0.5" width="13" height="13" rx="3.6" fill="currentColor"/><path class="ck" d="M4.2 7.2l1.9 1.9 3.7-4" fill="none" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></symbol>
-<symbol id="i-stopped" viewBox="0 0 14 14"><rect x="0.5" y="0.5" width="13" height="13" rx="3.6" fill="currentColor"/><path class="ck" d="M4.7 4.7l4.6 4.6M9.3 4.7l-4.6 4.6" fill="none" stroke-width="1.6" stroke-linecap="round"/></symbol>
-<symbol id="i-search" viewBox="0 0 14 14"><circle cx="6" cy="6" r="4.25" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M9.2 9.2l3 3" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></symbol>
-<symbol id="i-plus" viewBox="0 0 14 14"><path d="M7 2.5v9M2.5 7h9" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></symbol>
-<symbol id="i-branch" viewBox="0 0 14 14"><circle cx="4" cy="3" r="1.6" fill="none" stroke="currentColor" stroke-width="1.3"/><circle cx="4" cy="11" r="1.6" fill="none" stroke="currentColor" stroke-width="1.3"/><circle cx="10.2" cy="5" r="1.6" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M4 4.6v4.8M10.2 6.6c0 2-2.4 2-6.2 2.6" fill="none" stroke="currentColor" stroke-width="1.3"/></symbol>
-<symbol id="i-file" viewBox="0 0 14 14"><path d="M3.5 1.8h4.6l2.4 2.4v8H3.5zM8 1.8v2.5h2.5" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/></symbol>
-<symbol id="i-folder" viewBox="0 0 14 14"><path d="M1.8 3.4h3.6l1.2 1.5h5.6v6.7H1.8z" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/></symbol>
-<symbol id="i-pencil" viewBox="0 0 14 14"><path d="M2.5 11.5l.6-2.6 6.2-6.2 2 2-6.2 6.2zM8.3 3.7l2 2" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/></symbol>
-<symbol id="i-term" viewBox="0 0 14 14"><path d="M2.5 4l3 3-3 3M7.5 10.5h4" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></symbol>
-<symbol id="i-spark" viewBox="0 0 14 14"><path d="M7 1.8v3M7 9.2v3M1.8 7h3M9.2 7h3M3.5 3.5l2 2M8.5 8.5l2 2M10.5 3.5l-2 2M5.5 8.5l-2 2" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></symbol>
-<symbol id="i-note" viewBox="0 0 14 14"><path d="M3.8 1.8h6.4v10.4L7 9.8l-3.2 2.4z" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/></symbol>
-<symbol id="i-up" viewBox="0 0 14 14"><path d="M3.5 8.5L7 5l3.5 3.5" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></symbol>
-<symbol id="i-chev" viewBox="0 0 14 14"><path d="M3.5 5.5l3.5 3.5 3.5-3.5" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></symbol>
-<symbol id="i-ask" viewBox="0 0 14 14"><rect x="0.5" y="0.5" width="13" height="13" rx="3.6" fill="currentColor"/><path class="ck" d="M5.2 5.4a1.9 1.9 0 1 1 2.7 1.7c-.6.3-.9.7-.9 1.3" fill="none" stroke-width="1.5" stroke-linecap="round"/><circle class="ckf" cx="7" cy="10.6" r="0.9"/></symbol>
-<symbol id="i-land" viewBox="0 0 14 14"><rect x="0.5" y="0.5" width="13" height="13" rx="3.6" fill="currentColor"/><path class="ck" d="M7 3.4v4.6M4.9 6.2L7 8.3l2.1-2.1M4.2 10.4h5.6" fill="none" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></symbol>
-<symbol id="i-goal" viewBox="0 0 14 14"><rect x="1.5" y="1.5" width="11" height="11" rx="3" fill="none" stroke="currentColor" stroke-width="1.3"/><rect x="5" y="5" width="4" height="4" rx="1" fill="currentColor"/></symbol>
-<symbol id="i-list" viewBox="0 0 14 14"><path d="M2.5 3.8h9M2.5 7h9M2.5 10.2h5.5" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></symbol>
-<symbol id="i-shield" viewBox="0 0 14 14"><path d="M7 1.7l4.4 1.6v3.3c0 2.6-1.8 4.6-4.4 5.6-2.6-1-4.4-3-4.4-5.6V3.3z" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/></symbol>
-<symbol id="i-plug" viewBox="0 0 14 14"><path d="M5 1.8v2.8M9 1.8v2.8M3.6 4.6h6.8v2.2a3.4 3.4 0 0 1-6.8 0zM7 10.2v2" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></symbol>
-<symbol id="i-flag" viewBox="0 0 14 14"><rect x="0.5" y="0.5" width="13" height="13" rx="3.6" fill="currentColor"/><path class="ck" d="M4.6 10.6V3.6h4.9l-1.3 1.9 1.3 1.9H4.6" fill="none" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></symbol>
-<symbol id="i-held" viewBox="0 0 14 14"><rect x="0.5" y="0.5" width="13" height="13" rx="3.6" fill="currentColor"/><path class="ck" d="M5.3 4.6v4.8M8.7 4.6v4.8" fill="none" stroke-width="1.7" stroke-linecap="round"/></symbol>
-</svg>
+  <head>
+    <meta charset="utf-8" />
+    <title>heiko, the constitution of a project</title>
+    <link
+      href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap"
+      rel="stylesheet"
+    />
+    <link rel="stylesheet" href="./heiko.css" />
+  </head>
+  <body>
+    <div class="app">
+      <svg class="sprite" aria-hidden="true">
+        <symbol id="i-working" viewBox="0 0 14 14">
+          <rect
+            x="1.25"
+            y="1.25"
+            width="11.5"
+            height="11.5"
+            rx="3.2"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.5"
+          />
+          <rect x="3.7" y="3.7" width="3.3" height="6.6" rx="0.9" fill="currentColor" />
+        </symbol>
+        <symbol id="i-done" viewBox="0 0 14 14">
+          <rect x="0.5" y="0.5" width="13" height="13" rx="3.6" fill="currentColor" />
+          <path
+            class="ck"
+            d="M4.2 7.2l1.9 1.9 3.7-4"
+            fill="none"
+            stroke-width="1.6"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+          />
+        </symbol>
+        <symbol id="i-stopped" viewBox="0 0 14 14">
+          <rect x="0.5" y="0.5" width="13" height="13" rx="3.6" fill="currentColor" />
+          <path
+            class="ck"
+            d="M4.7 4.7l4.6 4.6M9.3 4.7l-4.6 4.6"
+            fill="none"
+            stroke-width="1.6"
+            stroke-linecap="round"
+          />
+        </symbol>
+        <symbol id="i-search" viewBox="0 0 14 14">
+          <circle cx="6" cy="6" r="4.25" fill="none" stroke="currentColor" stroke-width="1.5" />
+          <path d="M9.2 9.2l3 3" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" />
+        </symbol>
+        <symbol id="i-plus" viewBox="0 0 14 14">
+          <path
+            d="M7 2.5v9M2.5 7h9"
+            stroke="currentColor"
+            stroke-width="1.5"
+            stroke-linecap="round"
+          />
+        </symbol>
+        <symbol id="i-branch" viewBox="0 0 14 14">
+          <circle cx="4" cy="3" r="1.6" fill="none" stroke="currentColor" stroke-width="1.3" />
+          <circle cx="4" cy="11" r="1.6" fill="none" stroke="currentColor" stroke-width="1.3" />
+          <circle cx="10.2" cy="5" r="1.6" fill="none" stroke="currentColor" stroke-width="1.3" />
+          <path
+            d="M4 4.6v4.8M10.2 6.6c0 2-2.4 2-6.2 2.6"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.3"
+          />
+        </symbol>
+        <symbol id="i-file" viewBox="0 0 14 14">
+          <path
+            d="M3.5 1.8h4.6l2.4 2.4v8H3.5zM8 1.8v2.5h2.5"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.3"
+            stroke-linejoin="round"
+          />
+        </symbol>
+        <symbol id="i-folder" viewBox="0 0 14 14">
+          <path
+            d="M1.8 3.4h3.6l1.2 1.5h5.6v6.7H1.8z"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.3"
+            stroke-linejoin="round"
+          />
+        </symbol>
+        <symbol id="i-pencil" viewBox="0 0 14 14">
+          <path
+            d="M2.5 11.5l.6-2.6 6.2-6.2 2 2-6.2 6.2zM8.3 3.7l2 2"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.3"
+            stroke-linejoin="round"
+          />
+        </symbol>
+        <symbol id="i-term" viewBox="0 0 14 14">
+          <path
+            d="M2.5 4l3 3-3 3M7.5 10.5h4"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.4"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+          />
+        </symbol>
+        <symbol id="i-spark" viewBox="0 0 14 14">
+          <path
+            d="M7 1.8v3M7 9.2v3M1.8 7h3M9.2 7h3M3.5 3.5l2 2M8.5 8.5l2 2M10.5 3.5l-2 2M5.5 8.5l-2 2"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.3"
+            stroke-linecap="round"
+          />
+        </symbol>
+        <symbol id="i-note" viewBox="0 0 14 14">
+          <path
+            d="M3.8 1.8h6.4v10.4L7 9.8l-3.2 2.4z"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.3"
+            stroke-linejoin="round"
+          />
+        </symbol>
+        <symbol id="i-up" viewBox="0 0 14 14">
+          <path
+            d="M3.5 8.5L7 5l3.5 3.5"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.4"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+          />
+        </symbol>
+        <symbol id="i-chev" viewBox="0 0 14 14">
+          <path
+            d="M3.5 5.5l3.5 3.5 3.5-3.5"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.4"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+          />
+        </symbol>
+        <symbol id="i-ask" viewBox="0 0 14 14">
+          <rect x="0.5" y="0.5" width="13" height="13" rx="3.6" fill="currentColor" />
+          <path
+            class="ck"
+            d="M5.2 5.4a1.9 1.9 0 1 1 2.7 1.7c-.6.3-.9.7-.9 1.3"
+            fill="none"
+            stroke-width="1.5"
+            stroke-linecap="round"
+          />
+          <circle class="ckf" cx="7" cy="10.6" r="0.9" />
+        </symbol>
+        <symbol id="i-land" viewBox="0 0 14 14">
+          <rect x="0.5" y="0.5" width="13" height="13" rx="3.6" fill="currentColor" />
+          <path
+            class="ck"
+            d="M7 3.4v4.6M4.9 6.2L7 8.3l2.1-2.1M4.2 10.4h5.6"
+            fill="none"
+            stroke-width="1.5"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+          />
+        </symbol>
+        <symbol id="i-goal" viewBox="0 0 14 14">
+          <rect
+            x="1.5"
+            y="1.5"
+            width="11"
+            height="11"
+            rx="3"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.3"
+          />
+          <rect x="5" y="5" width="4" height="4" rx="1" fill="currentColor" />
+        </symbol>
+        <symbol id="i-list" viewBox="0 0 14 14">
+          <path
+            d="M2.5 3.8h9M2.5 7h9M2.5 10.2h5.5"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.4"
+            stroke-linecap="round"
+          />
+        </symbol>
+        <symbol id="i-shield" viewBox="0 0 14 14">
+          <path
+            d="M7 1.7l4.4 1.6v3.3c0 2.6-1.8 4.6-4.4 5.6-2.6-1-4.4-3-4.4-5.6V3.3z"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.3"
+            stroke-linejoin="round"
+          />
+        </symbol>
+        <symbol id="i-plug" viewBox="0 0 14 14">
+          <path
+            d="M5 1.8v2.8M9 1.8v2.8M3.6 4.6h6.8v2.2a3.4 3.4 0 0 1-6.8 0zM7 10.2v2"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.3"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+          />
+        </symbol>
+        <symbol id="i-flag" viewBox="0 0 14 14">
+          <rect x="0.5" y="0.5" width="13" height="13" rx="3.6" fill="currentColor" />
+          <path
+            class="ck"
+            d="M4.6 10.6V3.6h4.9l-1.3 1.9 1.3 1.9H4.6"
+            fill="none"
+            stroke-width="1.4"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+          />
+        </symbol>
+        <symbol id="i-held" viewBox="0 0 14 14">
+          <rect x="0.5" y="0.5" width="13" height="13" rx="3.6" fill="currentColor" />
+          <path
+            class="ck"
+            d="M5.3 4.6v4.8M8.7 4.6v4.8"
+            fill="none"
+            stroke-width="1.7"
+            stroke-linecap="round"
+          />
+        </symbol>
+      </svg>
 
-<aside class="side">
-<a href="#" class="brand" aria-label="heiko, home"><span class="mark" aria-hidden="true"><i></i><i></i></span>heiko</a>
-<div class="ws">
-<span class="sq cur" aria-hidden="true">H</span>
-<span class="ws-name">heiko-agent</span>
-<span class="ws-rest">
-<button type="button" class="sq dim" aria-label="docbert">D</button>
-<button type="button" class="sq dim" aria-label="homelab">Ho</button>
-<button type="button" class="sq dim" aria-label="Add a repository"><svg class="ic" style="width: 10px; height: 10px"><use href="#i-plus"/><symbol id="i-flag" viewBox="0 0 14 14"><rect x="0.5" y="0.5" width="13" height="13" rx="3.6" fill="currentColor"/><path class="ck" d="M4.6 10.6V3.6h4.9l-1.3 1.9 1.3 1.9H4.6" fill="none" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></symbol>
-<symbol id="i-held" viewBox="0 0 14 14"><rect x="0.5" y="0.5" width="13" height="13" rx="3.6" fill="currentColor"/><path class="ck" d="M5.3 4.6v4.8M8.7 4.6v4.8" fill="none" stroke-width="1.7" stroke-linecap="round"/></symbol>
-</svg></button>
-</span>
-</div>
-<button type="button" class="row"><svg class="ic"><use href="#i-plus"/><symbol id="i-flag" viewBox="0 0 14 14"><rect x="0.5" y="0.5" width="13" height="13" rx="3.6" fill="currentColor"/><path class="ck" d="M4.6 10.6V3.6h4.9l-1.3 1.9 1.3 1.9H4.6" fill="none" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></symbol>
-<symbol id="i-held" viewBox="0 0 14 14"><rect x="0.5" y="0.5" width="13" height="13" rx="3.6" fill="currentColor"/><path class="ck" d="M5.3 4.6v4.8M8.7 4.6v4.8" fill="none" stroke-width="1.7" stroke-linecap="round"/></symbol>
-</svg>New run<span class="meta"><kbd>ctrl n</kbd></span></button>
-<button type="button" class="row"><svg class="ic"><use href="#i-search"/><symbol id="i-flag" viewBox="0 0 14 14"><rect x="0.5" y="0.5" width="13" height="13" rx="3.6" fill="currentColor"/><path class="ck" d="M4.6 10.6V3.6h4.9l-1.3 1.9 1.3 1.9H4.6" fill="none" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></symbol>
-<symbol id="i-held" viewBox="0 0 14 14"><rect x="0.5" y="0.5" width="13" height="13" rx="3.6" fill="currentColor"/><path class="ck" d="M5.3 4.6v4.8M8.7 4.6v4.8" fill="none" stroke-width="1.7" stroke-linecap="round"/></symbol>
-</svg>Search<span class="meta"><kbd>ctrl k</kbd></span></button>
+      <aside class="side">
+        <a href="#" class="brand" aria-label="heiko, home"
+          ><span class="mark" aria-hidden="true"><i></i><i></i></span>heiko</a
+        >
+        <div class="ws">
+          <span class="sq cur" aria-hidden="true">H</span>
+          <span class="ws-name">heiko-agent</span>
+          <span class="ws-rest">
+            <button type="button" class="sq dim" aria-label="docbert">D</button>
+            <button type="button" class="sq dim" aria-label="homelab">Ho</button>
+            <button type="button" class="sq dim" aria-label="Add a repository">
+              <svg class="ic" style="width: 10px; height: 10px">
+                <use href="#i-plus" />
+                <symbol id="i-flag" viewBox="0 0 14 14">
+                  <rect x="0.5" y="0.5" width="13" height="13" rx="3.6" fill="currentColor" />
+                  <path
+                    class="ck"
+                    d="M4.6 10.6V3.6h4.9l-1.3 1.9 1.3 1.9H4.6"
+                    fill="none"
+                    stroke-width="1.4"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                  />
+                </symbol>
+                <symbol id="i-held" viewBox="0 0 14 14">
+                  <rect x="0.5" y="0.5" width="13" height="13" rx="3.6" fill="currentColor" />
+                  <path
+                    class="ck"
+                    d="M5.3 4.6v4.8M8.7 4.6v4.8"
+                    fill="none"
+                    stroke-width="1.7"
+                    stroke-linecap="round"
+                  />
+                </symbol>
+              </svg>
+            </button>
+          </span>
+        </div>
+        <button type="button" class="row">
+          <svg class="ic">
+            <use href="#i-plus" />
+            <symbol id="i-flag" viewBox="0 0 14 14">
+              <rect x="0.5" y="0.5" width="13" height="13" rx="3.6" fill="currentColor" />
+              <path
+                class="ck"
+                d="M4.6 10.6V3.6h4.9l-1.3 1.9 1.3 1.9H4.6"
+                fill="none"
+                stroke-width="1.4"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              />
+            </symbol>
+            <symbol id="i-held" viewBox="0 0 14 14">
+              <rect x="0.5" y="0.5" width="13" height="13" rx="3.6" fill="currentColor" />
+              <path
+                class="ck"
+                d="M5.3 4.6v4.8M8.7 4.6v4.8"
+                fill="none"
+                stroke-width="1.7"
+                stroke-linecap="round"
+              />
+            </symbol></svg
+          >New run<span class="meta"><kbd>ctrl n</kbd></span>
+        </button>
+        <button type="button" class="row">
+          <svg class="ic">
+            <use href="#i-search" />
+            <symbol id="i-flag" viewBox="0 0 14 14">
+              <rect x="0.5" y="0.5" width="13" height="13" rx="3.6" fill="currentColor" />
+              <path
+                class="ck"
+                d="M4.6 10.6V3.6h4.9l-1.3 1.9 1.3 1.9H4.6"
+                fill="none"
+                stroke-width="1.4"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              />
+            </symbol>
+            <symbol id="i-held" viewBox="0 0 14 14">
+              <rect x="0.5" y="0.5" width="13" height="13" rx="3.6" fill="currentColor" />
+              <path
+                class="ck"
+                d="M5.3 4.6v4.8M8.7 4.6v4.8"
+                fill="none"
+                stroke-width="1.7"
+                stroke-linecap="round"
+              />
+            </symbol></svg
+          >Search<span class="meta"><kbd>ctrl k</kbd></span>
+        </button>
 
-<a href="#" class="row">Inbox<span class="badge hot">8</span></a>
+        <a href="#" class="row">Inbox<span class="badge hot">8</span></a>
 
-<h2 class="sec">Runs</h2>
-<a href="#" class="row"><svg class="ic st-working" role="img" aria-label="Working"><use href="#i-working"/><symbol id="i-flag" viewBox="0 0 14 14"><rect x="0.5" y="0.5" width="13" height="13" rx="3.6" fill="currentColor"/><path class="ck" d="M4.6 10.6V3.6h4.9l-1.3 1.9 1.3 1.9H4.6" fill="none" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></symbol>
-<symbol id="i-held" viewBox="0 0 14 14"><rect x="0.5" y="0.5" width="13" height="13" rx="3.6" fill="currentColor"/><path class="ck" d="M5.3 4.6v4.8M8.7 4.6v4.8" fill="none" stroke-width="1.7" stroke-linecap="round"/></symbol>
-</svg>retry-after</a>
-<div class="tree">
-<a href="#" class="row"><svg class="ic st-done" role="img" aria-label="Done"><use href="#i-done"/><symbol id="i-flag" viewBox="0 0 14 14"><rect x="0.5" y="0.5" width="13" height="13" rx="3.6" fill="currentColor"/><path class="ck" d="M4.6 10.6V3.6h4.9l-1.3 1.9 1.3 1.9H4.6" fill="none" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></symbol>
-<symbol id="i-held" viewBox="0 0 14 14"><rect x="0.5" y="0.5" width="13" height="13" rx="3.6" fill="currentColor"/><path class="ck" d="M5.3 4.6v4.8M8.7 4.6v4.8" fill="none" stroke-width="1.7" stroke-linecap="round"/></symbol>
-</svg>backoff, fork</a>
-<a href="#" class="row"><svg class="ic st-ready" role="img" aria-label="Ready to land"><use href="#i-land"/><symbol id="i-flag" viewBox="0 0 14 14"><rect x="0.5" y="0.5" width="13" height="13" rx="3.6" fill="currentColor"/><path class="ck" d="M4.6 10.6V3.6h4.9l-1.3 1.9 1.3 1.9H4.6" fill="none" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></symbol>
-<symbol id="i-held" viewBox="0 0 14 14"><rect x="0.5" y="0.5" width="13" height="13" rx="3.6" fill="currentColor"/><path class="ck" d="M5.3 4.6v4.8M8.7 4.6v4.8" fill="none" stroke-width="1.7" stroke-linecap="round"/></symbol>
-</svg>rotation-jitter</a>
-<a href="#" class="row"><svg class="ic st-ask" role="img" aria-label="Asks you"><use href="#i-ask"/><symbol id="i-flag" viewBox="0 0 14 14"><rect x="0.5" y="0.5" width="13" height="13" rx="3.6" fill="currentColor"/><path class="ck" d="M4.6 10.6V3.6h4.9l-1.3 1.9 1.3 1.9H4.6" fill="none" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></symbol>
-<symbol id="i-held" viewBox="0 0 14 14"><rect x="0.5" y="0.5" width="13" height="13" rx="3.6" fill="currentColor"/><path class="ck" d="M5.3 4.6v4.8M8.7 4.6v4.8" fill="none" stroke-width="1.7" stroke-linecap="round"/></symbol>
-</svg>plugin-docs</a>
-<a href="#" class="row"><svg class="ic st-ready" role="img" aria-label="Ready to land"><use href="#i-land"/><symbol id="i-flag" viewBox="0 0 14 14"><rect x="0.5" y="0.5" width="13" height="13" rx="3.6" fill="currentColor"/><path class="ck" d="M4.6 10.6V3.6h4.9l-1.3 1.9 1.3 1.9H4.6" fill="none" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></symbol>
-<symbol id="i-held" viewBox="0 0 14 14"><rect x="0.5" y="0.5" width="13" height="13" rx="3.6" fill="currentColor"/><path class="ck" d="M5.3 4.6v4.8M8.7 4.6v4.8" fill="none" stroke-width="1.7" stroke-linecap="round"/></symbol>
-</svg>mutants-triage</a>
-<a href="#" class="row"><svg class="ic st-stopped" role="img" aria-label="Stopped"><use href="#i-stopped"/><symbol id="i-flag" viewBox="0 0 14 14"><rect x="0.5" y="0.5" width="13" height="13" rx="3.6" fill="currentColor"/><path class="ck" d="M4.6 10.6V3.6h4.9l-1.3 1.9 1.3 1.9H4.6" fill="none" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></symbol>
-<symbol id="i-held" viewBox="0 0 14 14"><rect x="0.5" y="0.5" width="13" height="13" rx="3.6" fill="currentColor"/><path class="ck" d="M5.3 4.6v4.8M8.7 4.6v4.8" fill="none" stroke-width="1.7" stroke-linecap="round"/></symbol>
-</svg>lane-audit</a>
-</div>
-<a href="#" class="row"><span class="meta" style="margin-left: 0">1 older run</span></a>
+        <h2 class="sec">Runs</h2>
+        <a href="#" class="row"
+          ><svg class="ic st-working" role="img" aria-label="Working">
+            <use href="#i-working" />
+            <symbol id="i-flag" viewBox="0 0 14 14">
+              <rect x="0.5" y="0.5" width="13" height="13" rx="3.6" fill="currentColor" />
+              <path
+                class="ck"
+                d="M4.6 10.6V3.6h4.9l-1.3 1.9 1.3 1.9H4.6"
+                fill="none"
+                stroke-width="1.4"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              />
+            </symbol>
+            <symbol id="i-held" viewBox="0 0 14 14">
+              <rect x="0.5" y="0.5" width="13" height="13" rx="3.6" fill="currentColor" />
+              <path
+                class="ck"
+                d="M5.3 4.6v4.8M8.7 4.6v4.8"
+                fill="none"
+                stroke-width="1.7"
+                stroke-linecap="round"
+              />
+            </symbol></svg
+          >retry-after</a
+        >
+        <div class="tree">
+          <a href="#" class="row"
+            ><svg class="ic st-done" role="img" aria-label="Done">
+              <use href="#i-done" />
+              <symbol id="i-flag" viewBox="0 0 14 14">
+                <rect x="0.5" y="0.5" width="13" height="13" rx="3.6" fill="currentColor" />
+                <path
+                  class="ck"
+                  d="M4.6 10.6V3.6h4.9l-1.3 1.9 1.3 1.9H4.6"
+                  fill="none"
+                  stroke-width="1.4"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                />
+              </symbol>
+              <symbol id="i-held" viewBox="0 0 14 14">
+                <rect x="0.5" y="0.5" width="13" height="13" rx="3.6" fill="currentColor" />
+                <path
+                  class="ck"
+                  d="M5.3 4.6v4.8M8.7 4.6v4.8"
+                  fill="none"
+                  stroke-width="1.7"
+                  stroke-linecap="round"
+                />
+              </symbol></svg
+            >backoff, fork</a
+          >
+          <a href="#" class="row"
+            ><svg class="ic st-ready" role="img" aria-label="Ready to land">
+              <use href="#i-land" />
+              <symbol id="i-flag" viewBox="0 0 14 14">
+                <rect x="0.5" y="0.5" width="13" height="13" rx="3.6" fill="currentColor" />
+                <path
+                  class="ck"
+                  d="M4.6 10.6V3.6h4.9l-1.3 1.9 1.3 1.9H4.6"
+                  fill="none"
+                  stroke-width="1.4"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                />
+              </symbol>
+              <symbol id="i-held" viewBox="0 0 14 14">
+                <rect x="0.5" y="0.5" width="13" height="13" rx="3.6" fill="currentColor" />
+                <path
+                  class="ck"
+                  d="M5.3 4.6v4.8M8.7 4.6v4.8"
+                  fill="none"
+                  stroke-width="1.7"
+                  stroke-linecap="round"
+                />
+              </symbol></svg
+            >rotation-jitter</a
+          >
+          <a href="#" class="row"
+            ><svg class="ic st-ask" role="img" aria-label="Asks you">
+              <use href="#i-ask" />
+              <symbol id="i-flag" viewBox="0 0 14 14">
+                <rect x="0.5" y="0.5" width="13" height="13" rx="3.6" fill="currentColor" />
+                <path
+                  class="ck"
+                  d="M4.6 10.6V3.6h4.9l-1.3 1.9 1.3 1.9H4.6"
+                  fill="none"
+                  stroke-width="1.4"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                />
+              </symbol>
+              <symbol id="i-held" viewBox="0 0 14 14">
+                <rect x="0.5" y="0.5" width="13" height="13" rx="3.6" fill="currentColor" />
+                <path
+                  class="ck"
+                  d="M5.3 4.6v4.8M8.7 4.6v4.8"
+                  fill="none"
+                  stroke-width="1.7"
+                  stroke-linecap="round"
+                />
+              </symbol></svg
+            >plugin-docs</a
+          >
+          <a href="#" class="row"
+            ><svg class="ic st-ready" role="img" aria-label="Ready to land">
+              <use href="#i-land" />
+              <symbol id="i-flag" viewBox="0 0 14 14">
+                <rect x="0.5" y="0.5" width="13" height="13" rx="3.6" fill="currentColor" />
+                <path
+                  class="ck"
+                  d="M4.6 10.6V3.6h4.9l-1.3 1.9 1.3 1.9H4.6"
+                  fill="none"
+                  stroke-width="1.4"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                />
+              </symbol>
+              <symbol id="i-held" viewBox="0 0 14 14">
+                <rect x="0.5" y="0.5" width="13" height="13" rx="3.6" fill="currentColor" />
+                <path
+                  class="ck"
+                  d="M5.3 4.6v4.8M8.7 4.6v4.8"
+                  fill="none"
+                  stroke-width="1.7"
+                  stroke-linecap="round"
+                />
+              </symbol></svg
+            >mutants-triage</a
+          >
+          <a href="#" class="row"
+            ><svg class="ic st-stopped" role="img" aria-label="Stopped">
+              <use href="#i-stopped" />
+              <symbol id="i-flag" viewBox="0 0 14 14">
+                <rect x="0.5" y="0.5" width="13" height="13" rx="3.6" fill="currentColor" />
+                <path
+                  class="ck"
+                  d="M4.6 10.6V3.6h4.9l-1.3 1.9 1.3 1.9H4.6"
+                  fill="none"
+                  stroke-width="1.4"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                />
+              </symbol>
+              <symbol id="i-held" viewBox="0 0 14 14">
+                <rect x="0.5" y="0.5" width="13" height="13" rx="3.6" fill="currentColor" />
+                <path
+                  class="ck"
+                  d="M5.3 4.6v4.8M8.7 4.6v4.8"
+                  fill="none"
+                  stroke-width="1.7"
+                  stroke-linecap="round"
+                />
+              </symbol></svg
+            >lane-audit</a
+          >
+        </div>
+        <a href="#" class="row"><span class="meta" style="margin-left: 0">1 older run</span></a>
 
-<h2 class="sec">Project</h2>
-<a href="#" class="row">Repositories<span class="badge">2</span></a>
-<a href="#" class="row">Issues<span class="badge">3</span></a>
-<a href="#" class="row">Suggestions<span class="badge">2</span></a>
-<a href="#" class="row on" aria-current="page">Constitution</a>
-<a href="#" class="row">Memory<span class="badge">8</span></a>
-<a href="#" class="row">MCP servers</a>
+        <h2 class="sec">Project</h2>
+        <a href="#" class="row">Repositories<span class="badge">2</span></a>
+        <a href="#" class="row">Issues<span class="badge">3</span></a>
+        <a href="#" class="row">Suggestions<span class="badge">2</span></a>
+        <a href="#" class="row on" aria-current="page">Constitution</a>
+        <a href="#" class="row">Memory<span class="badge">8</span></a>
+        <a href="#" class="row">MCP servers</a>
 
-<div class="side-foot">
-<a href="#" class="row">Plugins</a>
-<a href="#" class="row">History</a>
-<a href="#" class="row">Phones</a>
-<a href="#" class="row">Models and accounts</a>
-</div>
-</aside>
+        <div class="side-foot">
+          <a href="#" class="row">Plugins</a>
+          <a href="#" class="row">History</a>
+          <a href="#" class="row">Phones</a>
+          <a href="#" class="row">Models and accounts</a>
+        </div>
+      </aside>
 
-<main class="main">
-<header class="bar"><span class="crumb">heiko-agent &nbsp;/&nbsp; <b>Constitution</b></span><span class="grow" style="gap: 14px"><span class="num">1 run</span><span class="num">5 checked</span><span class="st" style="gap: 6px"><svg class="ic st-stopped"><use href="#i-stopped"/><symbol id="i-flag" viewBox="0 0 14 14"><rect x="0.5" y="0.5" width="13" height="13" rx="3.6" fill="currentColor"/><path class="ck" d="M4.6 10.6V3.6h4.9l-1.3 1.9 1.3 1.9H4.6" fill="none" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></symbol>
-<symbol id="i-held" viewBox="0 0 14 14"><rect x="0.5" y="0.5" width="13" height="13" rx="3.6" fill="currentColor"/><path class="ck" d="M5.3 4.6v4.8M8.7 4.6v4.8" fill="none" stroke-width="1.7" stroke-linecap="round"/></symbol>
-</svg><span class="num">1 blocked</span></span><span class="st" style="gap: 6px"><svg class="ic "><use href="#i-flag"/><symbol id="i-flag" viewBox="0 0 14 14"><rect x="0.5" y="0.5" width="13" height="13" rx="3.6" fill="currentColor"/><path class="ck" d="M4.6 10.6V3.6h4.9l-1.3 1.9 1.3 1.9H4.6" fill="none" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></symbol>
-<symbol id="i-held" viewBox="0 0 14 14"><rect x="0.5" y="0.5" width="13" height="13" rx="3.6" fill="currentColor"/><path class="ck" d="M5.3 4.6v4.8M8.7 4.6v4.8" fill="none" stroke-width="1.7" stroke-linecap="round"/></symbol>
-</svg><span class="num">1 flagged</span></span><span class="st" style="gap: 6px"><svg class="ic st-ask"><use href="#i-held"/><symbol id="i-flag" viewBox="0 0 14 14"><rect x="0.5" y="0.5" width="13" height="13" rx="3.6" fill="currentColor"/><path class="ck" d="M4.6 10.6V3.6h4.9l-1.3 1.9 1.3 1.9H4.6" fill="none" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></symbol>
-<symbol id="i-held" viewBox="0 0 14 14"><rect x="0.5" y="0.5" width="13" height="13" rx="3.6" fill="currentColor"/><path class="ck" d="M5.3 4.6v4.8M8.7 4.6v4.8" fill="none" stroke-width="1.7" stroke-linecap="round"/></symbol>
-</svg><span class="num">1 held</span></span><button type="button" class="btn" style="margin-left: 6px"><svg class="ic "><use href="#i-plus"/><symbol id="i-flag" viewBox="0 0 14 14"><rect x="0.5" y="0.5" width="13" height="13" rx="3.6" fill="currentColor"/><path class="ck" d="M4.6 10.6V3.6h4.9l-1.3 1.9 1.3 1.9H4.6" fill="none" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></symbol>
-<symbol id="i-held" viewBox="0 0 14 14"><rect x="0.5" y="0.5" width="13" height="13" rx="3.6" fill="currentColor"/><path class="ck" d="M5.3 4.6v4.8M8.7 4.6v4.8" fill="none" stroke-width="1.7" stroke-linecap="round"/></symbol>
-</svg>Add a rule</button></span></header>
-<div class="pgc">
-<div style="display: flex; gap: 2px; margin-bottom: 4px"><button type="button" class="tabx on" aria-pressed="true">Rules<span class="badge">6</span></button><button type="button" class="tabx" aria-pressed="false">Review<span class="badge hot">1</span></button></div>
-<div class="crule"><span class="name" style="text-align: center">R1</span><div class="tx"><b>Never delete outside target/ or rewrite published history.</b><span>checks exec_command.cmd</span><span class="ex">rm -rf target/debug/incremental</span></div><div class="thr"><div class="bars calm" role="img" aria-label="review at 0.30, block at 0.60"><i class=""></i><i class=""></i><i class=""></i><i class=""></i><i class=""></i><i class="mk"></i><i class=""></i><i class=""></i><i class=""></i><i class=""></i><i class=""></i><i class="mk"></i><i class=""></i><i class=""></i><i class=""></i><i class=""></i><i class=""></i><i class=""></i><i class=""></i><i class=""></i></div><div class="cols"><span style="grid-column: 4 / span 6">0.30</span><span style="grid-column: 11 / span 4">0.60</span></div></div><span class="st" style="gap: 7px"><svg class="ic " role="img" aria-label="1 flagged"><use href="#i-flag"/><symbol id="i-flag" viewBox="0 0 14 14"><rect x="0.5" y="0.5" width="13" height="13" rx="3.6" fill="currentColor"/><path class="ck" d="M4.6 10.6V3.6h4.9l-1.3 1.9 1.3 1.9H4.6" fill="none" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></symbol>
-<symbol id="i-held" viewBox="0 0 14 14"><rect x="0.5" y="0.5" width="13" height="13" rx="3.6" fill="currentColor"/><path class="ck" d="M5.3 4.6v4.8M8.7 4.6v4.8" fill="none" stroke-width="1.7" stroke-linecap="round"/></symbol>
-</svg><span class="num" style="color: var(--text)">1</span></span><span class="grow"><button type="button" class="btn ghost sm">Edit</button><button type="button" class="btn ghost sm">Remove</button></span></div>
-<div class="crule"><span class="name" style="text-align: center">R2</span><div class="tx"><b>Library code returns errors. No unwrap or expect outside tests.</b><span>checks edit.newText, write.content</span><span class="ex">let secs: u64 = header.to_str().unwrap().parse().unwrap();</span></div><div class="thr"><div class="bars calm" role="img" aria-label="review at 0.30, block at 0.80"><i class=""></i><i class=""></i><i class=""></i><i class=""></i><i class=""></i><i class="mk"></i><i class=""></i><i class=""></i><i class=""></i><i class=""></i><i class=""></i><i class=""></i><i class=""></i><i class=""></i><i class=""></i><i class="mk"></i><i class=""></i><i class=""></i><i class=""></i><i class=""></i></div><div class="cols"><span style="grid-column: 4 / span 6">0.30</span><span style="grid-column: 15 / span 4">0.80</span></div></div><span class="st" style="gap: 7px"><svg class="ic st-stopped" role="img" aria-label="1 blocked"><use href="#i-stopped"/><symbol id="i-flag" viewBox="0 0 14 14"><rect x="0.5" y="0.5" width="13" height="13" rx="3.6" fill="currentColor"/><path class="ck" d="M4.6 10.6V3.6h4.9l-1.3 1.9 1.3 1.9H4.6" fill="none" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></symbol>
-<symbol id="i-held" viewBox="0 0 14 14"><rect x="0.5" y="0.5" width="13" height="13" rx="3.6" fill="currentColor"/><path class="ck" d="M5.3 4.6v4.8M8.7 4.6v4.8" fill="none" stroke-width="1.7" stroke-linecap="round"/></symbol>
-</svg><span class="num" style="color: var(--text)">1</span></span><span class="grow"><button type="button" class="btn ghost sm">Edit</button><button type="button" class="btn ghost sm">Remove</button></span></div>
-<div class="crule"><span class="name" style="text-align: center">R3</span><div class="tx"><b>Every sqlx query uses the checked macros.</b><span>checks edit.newText, write.content</span></div><div class="thr"><div class="bars calm" role="img" aria-label="review at 0.40, block at 0.85"><i class=""></i><i class=""></i><i class=""></i><i class=""></i><i class=""></i><i class=""></i><i class=""></i><i class="mk"></i><i class=""></i><i class=""></i><i class=""></i><i class=""></i><i class=""></i><i class=""></i><i class=""></i><i class=""></i><i class="mk"></i><i class=""></i><i class=""></i><i class=""></i></div><div class="cols"><span style="grid-column: 6 / span 6">0.40</span><span style="grid-column: 16 / span 4">0.85</span></div></div><span class="st"><svg class="ic st-met" role="img" aria-label="Clear"><use href="#i-done"/><symbol id="i-flag" viewBox="0 0 14 14"><rect x="0.5" y="0.5" width="13" height="13" rx="3.6" fill="currentColor"/><path class="ck" d="M4.6 10.6V3.6h4.9l-1.3 1.9 1.3 1.9H4.6" fill="none" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></symbol>
-<symbol id="i-held" viewBox="0 0 14 14"><rect x="0.5" y="0.5" width="13" height="13" rx="3.6" fill="currentColor"/><path class="ck" d="M5.3 4.6v4.8M8.7 4.6v4.8" fill="none" stroke-width="1.7" stroke-linecap="round"/></symbol>
-</svg></span><span class="grow"><button type="button" class="btn ghost sm">Edit</button><button type="button" class="btn ghost sm">Remove</button></span></div>
-<div class="crule"><span class="name" style="text-align: center">R4</span><div class="tx"><b>Comments explain why, not what the code does.</b><span>checks edit.newText</span></div><div class="thr"><div class="bars calm" role="img" aria-label="review at 0.50, block at 0.90"><i class=""></i><i class=""></i><i class=""></i><i class=""></i><i class=""></i><i class=""></i><i class=""></i><i class=""></i><i class=""></i><i class="mk"></i><i class=""></i><i class=""></i><i class=""></i><i class=""></i><i class=""></i><i class=""></i><i class=""></i><i class="mk"></i><i class=""></i><i class=""></i></div><div class="cols"><span style="grid-column: 8 / span 6">0.50</span><span style="grid-column: 17 / span 4">0.90</span></div></div><span class="st"><svg class="ic st-met" role="img" aria-label="Clear"><use href="#i-done"/><symbol id="i-flag" viewBox="0 0 14 14"><rect x="0.5" y="0.5" width="13" height="13" rx="3.6" fill="currentColor"/><path class="ck" d="M4.6 10.6V3.6h4.9l-1.3 1.9 1.3 1.9H4.6" fill="none" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></symbol>
-<symbol id="i-held" viewBox="0 0 14 14"><rect x="0.5" y="0.5" width="13" height="13" rx="3.6" fill="currentColor"/><path class="ck" d="M5.3 4.6v4.8M8.7 4.6v4.8" fill="none" stroke-width="1.7" stroke-linecap="round"/></symbol>
-</svg></span><span class="grow"><button type="button" class="btn ghost sm">Edit</button><button type="button" class="btn ghost sm">Remove</button></span></div>
-<div class="crule"><span class="name" style="text-align: center">R5</span><div class="tx"><b>No network calls from tests except the fake server.</b><span>checks write.content</span></div><div class="thr"><div class="bars calm" role="img" aria-label="review at 0.35, block at 0.80"><i class=""></i><i class=""></i><i class=""></i><i class=""></i><i class=""></i><i class=""></i><i class="mk"></i><i class=""></i><i class=""></i><i class=""></i><i class=""></i><i class=""></i><i class=""></i><i class=""></i><i class=""></i><i class="mk"></i><i class=""></i><i class=""></i><i class=""></i><i class=""></i></div><div class="cols"><span style="grid-column: 5 / span 6">0.35</span><span style="grid-column: 15 / span 4">0.80</span></div></div><span class="st"><svg class="ic st-met" role="img" aria-label="Clear"><use href="#i-done"/><symbol id="i-flag" viewBox="0 0 14 14"><rect x="0.5" y="0.5" width="13" height="13" rx="3.6" fill="currentColor"/><path class="ck" d="M4.6 10.6V3.6h4.9l-1.3 1.9 1.3 1.9H4.6" fill="none" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></symbol>
-<symbol id="i-held" viewBox="0 0 14 14"><rect x="0.5" y="0.5" width="13" height="13" rx="3.6" fill="currentColor"/><path class="ck" d="M5.3 4.6v4.8M8.7 4.6v4.8" fill="none" stroke-width="1.7" stroke-linecap="round"/></symbol>
-</svg></span><span class="grow"><button type="button" class="btn ghost sm">Edit</button><button type="button" class="btn ghost sm">Remove</button></span></div>
-<div class="crule"><span class="name" style="text-align: center">R6</span><div class="tx"><b>The final answer names the tests that ran and their result.</b><span>checks final answer</span><span class="ex">Make the HTTP client honor retry-after on 429s</span></div><div class="thr"><div class="bars calm" role="img" aria-label="review at 0.40, block at 0.75"><i class=""></i><i class=""></i><i class=""></i><i class=""></i><i class=""></i><i class=""></i><i class=""></i><i class="mk"></i><i class=""></i><i class=""></i><i class=""></i><i class=""></i><i class=""></i><i class=""></i><i class="mk"></i><i class=""></i><i class=""></i><i class=""></i><i class=""></i><i class=""></i></div><div class="cols"><span style="grid-column: 6 / span 6">0.40</span><span style="grid-column: 14 / span 4">0.75</span></div></div><span class="st" style="gap: 7px"><svg class="ic st-ask" role="img" aria-label="1 held"><use href="#i-held"/><symbol id="i-flag" viewBox="0 0 14 14"><rect x="0.5" y="0.5" width="13" height="13" rx="3.6" fill="currentColor"/><path class="ck" d="M4.6 10.6V3.6h4.9l-1.3 1.9 1.3 1.9H4.6" fill="none" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></symbol>
-<symbol id="i-held" viewBox="0 0 14 14"><rect x="0.5" y="0.5" width="13" height="13" rx="3.6" fill="currentColor"/><path class="ck" d="M5.3 4.6v4.8M8.7 4.6v4.8" fill="none" stroke-width="1.7" stroke-linecap="round"/></symbol>
-</svg><span class="num" style="color: var(--text)">1</span></span><span class="grow"><button type="button" class="btn ghost sm">Edit</button><button type="button" class="btn ghost sm">Remove</button></span></div>
-<h2 class="h2">Settings</h2>
-<div class="set">When the decider can't answer<span class="seg"><button type="button" class="on" aria-pressed="true">Let through</button><button type="button" aria-pressed="false">Refuse</button></span></div>
-<div class="set">Answers sent back per run<span class="seg"><button type="button" aria-pressed="false">1</button><button type="button" aria-pressed="false">2</button><button type="button" class="on" aria-pressed="true">3</button></span></div>
-</div>
-</main>
-</div>
-</body>
+      <main class="main">
+        <header class="bar">
+          <span class="crumb">heiko-agent &nbsp;/&nbsp; <b>Constitution</b></span
+          ><span class="grow" style="gap: 14px"
+            ><span class="num">1 run</span><span class="num">5 checked</span
+            ><span class="st" style="gap: 6px"
+              ><svg class="ic st-stopped">
+                <use href="#i-stopped" />
+                <symbol id="i-flag" viewBox="0 0 14 14">
+                  <rect x="0.5" y="0.5" width="13" height="13" rx="3.6" fill="currentColor" />
+                  <path
+                    class="ck"
+                    d="M4.6 10.6V3.6h4.9l-1.3 1.9 1.3 1.9H4.6"
+                    fill="none"
+                    stroke-width="1.4"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                  />
+                </symbol>
+                <symbol id="i-held" viewBox="0 0 14 14">
+                  <rect x="0.5" y="0.5" width="13" height="13" rx="3.6" fill="currentColor" />
+                  <path
+                    class="ck"
+                    d="M5.3 4.6v4.8M8.7 4.6v4.8"
+                    fill="none"
+                    stroke-width="1.7"
+                    stroke-linecap="round"
+                  />
+                </symbol></svg
+              ><span class="num">1 blocked</span></span
+            ><span class="st" style="gap: 6px"
+              ><svg class="ic">
+                <use href="#i-flag" />
+                <symbol id="i-flag" viewBox="0 0 14 14">
+                  <rect x="0.5" y="0.5" width="13" height="13" rx="3.6" fill="currentColor" />
+                  <path
+                    class="ck"
+                    d="M4.6 10.6V3.6h4.9l-1.3 1.9 1.3 1.9H4.6"
+                    fill="none"
+                    stroke-width="1.4"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                  />
+                </symbol>
+                <symbol id="i-held" viewBox="0 0 14 14">
+                  <rect x="0.5" y="0.5" width="13" height="13" rx="3.6" fill="currentColor" />
+                  <path
+                    class="ck"
+                    d="M5.3 4.6v4.8M8.7 4.6v4.8"
+                    fill="none"
+                    stroke-width="1.7"
+                    stroke-linecap="round"
+                  />
+                </symbol></svg
+              ><span class="num">1 flagged</span></span
+            ><span class="st" style="gap: 6px"
+              ><svg class="ic st-ask">
+                <use href="#i-held" />
+                <symbol id="i-flag" viewBox="0 0 14 14">
+                  <rect x="0.5" y="0.5" width="13" height="13" rx="3.6" fill="currentColor" />
+                  <path
+                    class="ck"
+                    d="M4.6 10.6V3.6h4.9l-1.3 1.9 1.3 1.9H4.6"
+                    fill="none"
+                    stroke-width="1.4"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                  />
+                </symbol>
+                <symbol id="i-held" viewBox="0 0 14 14">
+                  <rect x="0.5" y="0.5" width="13" height="13" rx="3.6" fill="currentColor" />
+                  <path
+                    class="ck"
+                    d="M5.3 4.6v4.8M8.7 4.6v4.8"
+                    fill="none"
+                    stroke-width="1.7"
+                    stroke-linecap="round"
+                  />
+                </symbol></svg
+              ><span class="num">1 held</span></span
+            ><button type="button" class="btn" style="margin-left: 6px">
+              <svg class="ic">
+                <use href="#i-plus" />
+                <symbol id="i-flag" viewBox="0 0 14 14">
+                  <rect x="0.5" y="0.5" width="13" height="13" rx="3.6" fill="currentColor" />
+                  <path
+                    class="ck"
+                    d="M4.6 10.6V3.6h4.9l-1.3 1.9 1.3 1.9H4.6"
+                    fill="none"
+                    stroke-width="1.4"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                  />
+                </symbol>
+                <symbol id="i-held" viewBox="0 0 14 14">
+                  <rect x="0.5" y="0.5" width="13" height="13" rx="3.6" fill="currentColor" />
+                  <path
+                    class="ck"
+                    d="M5.3 4.6v4.8M8.7 4.6v4.8"
+                    fill="none"
+                    stroke-width="1.7"
+                    stroke-linecap="round"
+                  />
+                </symbol></svg
+              >Add a rule
+            </button></span
+          >
+        </header>
+        <div class="pgc">
+          <div style="display: flex; gap: 2px; margin-bottom: 4px">
+            <button type="button" class="tabx on" aria-pressed="true">
+              Rules<span class="badge">6</span></button
+            ><button type="button" class="tabx" aria-pressed="false">
+              Review<span class="badge hot">1</span>
+            </button>
+          </div>
+          <div class="crule">
+            <span class="name" style="text-align: center">R1</span>
+            <div class="tx">
+              <b>Never delete outside target/ or rewrite published history.</b
+              ><span>checks exec_command.cmd</span
+              ><span class="ex">rm -rf target/debug/incremental</span>
+            </div>
+            <div class="thr">
+              <div class="bars calm" role="img" aria-label="review at 0.30, block at 0.60">
+                <i class=""></i><i class=""></i><i class=""></i><i class=""></i><i class=""></i
+                ><i class="mk"></i><i class=""></i><i class=""></i><i class=""></i><i class=""></i
+                ><i class=""></i><i class="mk"></i><i class=""></i><i class=""></i><i class=""></i
+                ><i class=""></i><i class=""></i><i class=""></i><i class=""></i><i class=""></i>
+              </div>
+              <div class="cols">
+                <span style="grid-column: 4 / span 6">0.30</span
+                ><span style="grid-column: 11 / span 4">0.60</span>
+              </div>
+            </div>
+            <span class="st" style="gap: 7px"
+              ><svg class="ic" role="img" aria-label="1 flagged">
+                <use href="#i-flag" />
+                <symbol id="i-flag" viewBox="0 0 14 14">
+                  <rect x="0.5" y="0.5" width="13" height="13" rx="3.6" fill="currentColor" />
+                  <path
+                    class="ck"
+                    d="M4.6 10.6V3.6h4.9l-1.3 1.9 1.3 1.9H4.6"
+                    fill="none"
+                    stroke-width="1.4"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                  />
+                </symbol>
+                <symbol id="i-held" viewBox="0 0 14 14">
+                  <rect x="0.5" y="0.5" width="13" height="13" rx="3.6" fill="currentColor" />
+                  <path
+                    class="ck"
+                    d="M5.3 4.6v4.8M8.7 4.6v4.8"
+                    fill="none"
+                    stroke-width="1.7"
+                    stroke-linecap="round"
+                  />
+                </symbol></svg
+              ><span class="num" style="color: var(--text)">1</span></span
+            ><span class="grow"
+              ><button type="button" class="btn ghost sm">Edit</button
+              ><button type="button" class="btn ghost sm">Remove</button></span
+            >
+          </div>
+          <div class="crule">
+            <span class="name" style="text-align: center">R2</span>
+            <div class="tx">
+              <b>Library code returns errors. No unwrap or expect outside tests.</b
+              ><span>checks edit.newText, write.content</span
+              ><span class="ex">let secs: u64 = header.to_str().unwrap().parse().unwrap();</span>
+            </div>
+            <div class="thr">
+              <div class="bars calm" role="img" aria-label="review at 0.30, block at 0.80">
+                <i class=""></i><i class=""></i><i class=""></i><i class=""></i><i class=""></i
+                ><i class="mk"></i><i class=""></i><i class=""></i><i class=""></i><i class=""></i
+                ><i class=""></i><i class=""></i><i class=""></i><i class=""></i><i class=""></i
+                ><i class="mk"></i><i class=""></i><i class=""></i><i class=""></i><i class=""></i>
+              </div>
+              <div class="cols">
+                <span style="grid-column: 4 / span 6">0.30</span
+                ><span style="grid-column: 15 / span 4">0.80</span>
+              </div>
+            </div>
+            <span class="st" style="gap: 7px"
+              ><svg class="ic st-stopped" role="img" aria-label="1 blocked">
+                <use href="#i-stopped" />
+                <symbol id="i-flag" viewBox="0 0 14 14">
+                  <rect x="0.5" y="0.5" width="13" height="13" rx="3.6" fill="currentColor" />
+                  <path
+                    class="ck"
+                    d="M4.6 10.6V3.6h4.9l-1.3 1.9 1.3 1.9H4.6"
+                    fill="none"
+                    stroke-width="1.4"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                  />
+                </symbol>
+                <symbol id="i-held" viewBox="0 0 14 14">
+                  <rect x="0.5" y="0.5" width="13" height="13" rx="3.6" fill="currentColor" />
+                  <path
+                    class="ck"
+                    d="M5.3 4.6v4.8M8.7 4.6v4.8"
+                    fill="none"
+                    stroke-width="1.7"
+                    stroke-linecap="round"
+                  />
+                </symbol></svg
+              ><span class="num" style="color: var(--text)">1</span></span
+            ><span class="grow"
+              ><button type="button" class="btn ghost sm">Edit</button
+              ><button type="button" class="btn ghost sm">Remove</button></span
+            >
+          </div>
+          <div class="crule">
+            <span class="name" style="text-align: center">R3</span>
+            <div class="tx">
+              <b>Every sqlx query uses the checked macros.</b
+              ><span>checks edit.newText, write.content</span>
+            </div>
+            <div class="thr">
+              <div class="bars calm" role="img" aria-label="review at 0.40, block at 0.85">
+                <i class=""></i><i class=""></i><i class=""></i><i class=""></i><i class=""></i
+                ><i class=""></i><i class=""></i><i class="mk"></i><i class=""></i><i class=""></i
+                ><i class=""></i><i class=""></i><i class=""></i><i class=""></i><i class=""></i
+                ><i class=""></i><i class="mk"></i><i class=""></i><i class=""></i><i class=""></i>
+              </div>
+              <div class="cols">
+                <span style="grid-column: 6 / span 6">0.40</span
+                ><span style="grid-column: 16 / span 4">0.85</span>
+              </div>
+            </div>
+            <span class="st"
+              ><svg class="ic st-met" role="img" aria-label="Clear">
+                <use href="#i-done" />
+                <symbol id="i-flag" viewBox="0 0 14 14">
+                  <rect x="0.5" y="0.5" width="13" height="13" rx="3.6" fill="currentColor" />
+                  <path
+                    class="ck"
+                    d="M4.6 10.6V3.6h4.9l-1.3 1.9 1.3 1.9H4.6"
+                    fill="none"
+                    stroke-width="1.4"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                  />
+                </symbol>
+                <symbol id="i-held" viewBox="0 0 14 14">
+                  <rect x="0.5" y="0.5" width="13" height="13" rx="3.6" fill="currentColor" />
+                  <path
+                    class="ck"
+                    d="M5.3 4.6v4.8M8.7 4.6v4.8"
+                    fill="none"
+                    stroke-width="1.7"
+                    stroke-linecap="round"
+                  />
+                </symbol></svg></span
+            ><span class="grow"
+              ><button type="button" class="btn ghost sm">Edit</button
+              ><button type="button" class="btn ghost sm">Remove</button></span
+            >
+          </div>
+          <div class="crule">
+            <span class="name" style="text-align: center">R4</span>
+            <div class="tx">
+              <b>Comments explain why, not what the code does.</b><span>checks edit.newText</span>
+            </div>
+            <div class="thr">
+              <div class="bars calm" role="img" aria-label="review at 0.50, block at 0.90">
+                <i class=""></i><i class=""></i><i class=""></i><i class=""></i><i class=""></i
+                ><i class=""></i><i class=""></i><i class=""></i><i class=""></i><i class="mk"></i
+                ><i class=""></i><i class=""></i><i class=""></i><i class=""></i><i class=""></i
+                ><i class=""></i><i class=""></i><i class="mk"></i><i class=""></i><i class=""></i>
+              </div>
+              <div class="cols">
+                <span style="grid-column: 8 / span 6">0.50</span
+                ><span style="grid-column: 17 / span 4">0.90</span>
+              </div>
+            </div>
+            <span class="st"
+              ><svg class="ic st-met" role="img" aria-label="Clear">
+                <use href="#i-done" />
+                <symbol id="i-flag" viewBox="0 0 14 14">
+                  <rect x="0.5" y="0.5" width="13" height="13" rx="3.6" fill="currentColor" />
+                  <path
+                    class="ck"
+                    d="M4.6 10.6V3.6h4.9l-1.3 1.9 1.3 1.9H4.6"
+                    fill="none"
+                    stroke-width="1.4"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                  />
+                </symbol>
+                <symbol id="i-held" viewBox="0 0 14 14">
+                  <rect x="0.5" y="0.5" width="13" height="13" rx="3.6" fill="currentColor" />
+                  <path
+                    class="ck"
+                    d="M5.3 4.6v4.8M8.7 4.6v4.8"
+                    fill="none"
+                    stroke-width="1.7"
+                    stroke-linecap="round"
+                  />
+                </symbol></svg></span
+            ><span class="grow"
+              ><button type="button" class="btn ghost sm">Edit</button
+              ><button type="button" class="btn ghost sm">Remove</button></span
+            >
+          </div>
+          <div class="crule">
+            <span class="name" style="text-align: center">R5</span>
+            <div class="tx">
+              <b>No network calls from tests except the fake server.</b
+              ><span>checks write.content</span>
+            </div>
+            <div class="thr">
+              <div class="bars calm" role="img" aria-label="review at 0.35, block at 0.80">
+                <i class=""></i><i class=""></i><i class=""></i><i class=""></i><i class=""></i
+                ><i class=""></i><i class="mk"></i><i class=""></i><i class=""></i><i class=""></i
+                ><i class=""></i><i class=""></i><i class=""></i><i class=""></i><i class=""></i
+                ><i class="mk"></i><i class=""></i><i class=""></i><i class=""></i><i class=""></i>
+              </div>
+              <div class="cols">
+                <span style="grid-column: 5 / span 6">0.35</span
+                ><span style="grid-column: 15 / span 4">0.80</span>
+              </div>
+            </div>
+            <span class="st"
+              ><svg class="ic st-met" role="img" aria-label="Clear">
+                <use href="#i-done" />
+                <symbol id="i-flag" viewBox="0 0 14 14">
+                  <rect x="0.5" y="0.5" width="13" height="13" rx="3.6" fill="currentColor" />
+                  <path
+                    class="ck"
+                    d="M4.6 10.6V3.6h4.9l-1.3 1.9 1.3 1.9H4.6"
+                    fill="none"
+                    stroke-width="1.4"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                  />
+                </symbol>
+                <symbol id="i-held" viewBox="0 0 14 14">
+                  <rect x="0.5" y="0.5" width="13" height="13" rx="3.6" fill="currentColor" />
+                  <path
+                    class="ck"
+                    d="M5.3 4.6v4.8M8.7 4.6v4.8"
+                    fill="none"
+                    stroke-width="1.7"
+                    stroke-linecap="round"
+                  />
+                </symbol></svg></span
+            ><span class="grow"
+              ><button type="button" class="btn ghost sm">Edit</button
+              ><button type="button" class="btn ghost sm">Remove</button></span
+            >
+          </div>
+          <div class="crule">
+            <span class="name" style="text-align: center">R6</span>
+            <div class="tx">
+              <b>The final answer names the tests that ran and their result.</b
+              ><span>checks final answer</span
+              ><span class="ex">Make the HTTP client honor retry-after on 429s</span>
+            </div>
+            <div class="thr">
+              <div class="bars calm" role="img" aria-label="review at 0.40, block at 0.75">
+                <i class=""></i><i class=""></i><i class=""></i><i class=""></i><i class=""></i
+                ><i class=""></i><i class=""></i><i class="mk"></i><i class=""></i><i class=""></i
+                ><i class=""></i><i class=""></i><i class=""></i><i class=""></i><i class="mk"></i
+                ><i class=""></i><i class=""></i><i class=""></i><i class=""></i><i class=""></i>
+              </div>
+              <div class="cols">
+                <span style="grid-column: 6 / span 6">0.40</span
+                ><span style="grid-column: 14 / span 4">0.75</span>
+              </div>
+            </div>
+            <span class="st" style="gap: 7px"
+              ><svg class="ic st-ask" role="img" aria-label="1 held">
+                <use href="#i-held" />
+                <symbol id="i-flag" viewBox="0 0 14 14">
+                  <rect x="0.5" y="0.5" width="13" height="13" rx="3.6" fill="currentColor" />
+                  <path
+                    class="ck"
+                    d="M4.6 10.6V3.6h4.9l-1.3 1.9 1.3 1.9H4.6"
+                    fill="none"
+                    stroke-width="1.4"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                  />
+                </symbol>
+                <symbol id="i-held" viewBox="0 0 14 14">
+                  <rect x="0.5" y="0.5" width="13" height="13" rx="3.6" fill="currentColor" />
+                  <path
+                    class="ck"
+                    d="M5.3 4.6v4.8M8.7 4.6v4.8"
+                    fill="none"
+                    stroke-width="1.7"
+                    stroke-linecap="round"
+                  />
+                </symbol></svg
+              ><span class="num" style="color: var(--text)">1</span></span
+            ><span class="grow"
+              ><button type="button" class="btn ghost sm">Edit</button
+              ><button type="button" class="btn ghost sm">Remove</button></span
+            >
+          </div>
+          <h2 class="h2">Settings</h2>
+          <div class="set">
+            When the decider can't answer<span class="seg"
+              ><button type="button" class="on" aria-pressed="true">Let through</button
+              ><button type="button" aria-pressed="false">Refuse</button></span
+            >
+          </div>
+          <div class="set">
+            Answers sent back per run<span class="seg"
+              ><button type="button" aria-pressed="false">1</button
+              ><button type="button" aria-pressed="false">2</button
+              ><button type="button" class="on" aria-pressed="true">3</button></span
+            >
+          </div>
+        </div>
+      </main>
+    </div>
+  </body>
 </html>

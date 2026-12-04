@@ -389,9 +389,7 @@ mod tests {
                 &[Entry::Plugin {
                     plugin: HOST_RECORD.into(),
                     body: json!(HostRecord {
-                        project: heiko_ui_plugin::ProjectId(
-                            "project".into()
-                        ),
+                        project: heiko_ui_plugin::ProjectId("project".into()),
                         repos: vec![RepoId(repo.into())],
                         ..HostRecord::default()
                     })
@@ -594,8 +592,7 @@ mod tests {
     /// a run of the same project homed in its other repository keeps
     /// nothing here.
     #[tokio::test]
-    async fn a_run_homed_in_the_projects_other_repository_keeps_nothing_here()
-    {
+    async fn a_run_homed_in_the_projects_other_repository_keeps_nothing_here() {
         let directory = tempfile::tempdir().unwrap();
         let store = heiko_store_sqlite::memory().await.unwrap();
         let bytes =
@@ -631,9 +628,8 @@ mod tests {
                 .unwrap();
         }
         for repo in ["repo", "other"] {
-            let roots = retained_roots(&store, &RepoId(repo.into()))
-                .await
-                .unwrap();
+            let roots =
+                retained_roots(&store, &RepoId(repo.into())).await.unwrap();
             assert!(!roots.is_empty(), "{repo}");
             for root in roots {
                 assert_eq!(json!(root), published[repo], "{repo}");

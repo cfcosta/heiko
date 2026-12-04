@@ -40,30 +40,21 @@
     },
     "notes": {
       "g0": {
-        "checks": [
-          false
-        ],
+        "checks": [false],
         "detail": "check 1 · turn 8 · p 0.03 · continuing 1 of 10",
         "kind": "not_met",
         "text": "the goal is not met yet",
         "tone": "warn"
       },
       "g1": {
-        "checks": [
-          false,
-          false
-        ],
+        "checks": [false, false],
         "detail": "check 2 · turn 10 · p 0.08 · continuing 2 of 10",
         "kind": "not_met",
         "text": "the goal is not met yet",
         "tone": "warn"
       },
       "g2": {
-        "checks": [
-          false,
-          false,
-          true
-        ],
+        "checks": [false, false, true],
         "detail": "check 3 · turn 11 · p 0.96 · the run stops",
         "kind": "met",
         "text": "the goal is met",
@@ -294,12 +285,7 @@
               }
             ]
           ],
-          "widths": [
-            0.6,
-            4,
-            1.5,
-            1.5
-          ]
+          "widths": [0.6, 4, 1.5, 1.5]
         }
       ],
       "piece": "stack"

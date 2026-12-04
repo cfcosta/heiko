@@ -9,21 +9,21 @@ sweeping what old runs left, and pushing.
 
 ## What it provides
 
-| Item                                       | What it is                                                                                       |
-| ------------------------------------------ | ------------------------------------------------------------------------------------------------ |
-| `Vcs`                                      | A handle on one jj workspace: `Vcs::open`, `Vcs::init` (internal Git store), `Vcs::lazy`         |
-| `Identity`, `JjEnv`                        | Who commits, under the person's jj config, which `JjEnv` finds as the jj CLI does                |
-| `VcsPlugin`                                | The tools on one `Vcs`, as a `Plugin` for `Agent::plugin`                                        |
-| `tools`                                    | One `TypedTool` per tool (`Status`, `Diff`, `Commit`, `Land`, ...)                               |
-| `CheckoutRepo`, `Checkout`                   | A repository heiko owns, with a workspace per run; `Checkout` runs its jobs off the async runtime |
-| `RunWorkspace`, `Link`                     | A run's own workspace, snapshotted after each turn so forks start from that turn's code          |
-| `Spawn`, `SubAgents`                       | The `spawn` tool, and the sub-agents running beside their caller                                 |
-| `RefusingSpawn`, `RefusingWait`            | The same tools on runs below the main chat: declared so caches match, refusing every call        |
+| Item                                       | What it is                                                                                        |
+| ------------------------------------------ | ------------------------------------------------------------------------------------------------- |
+| `Vcs`                                      | A handle on one jj workspace: `Vcs::open`, `Vcs::init` (internal Git store), `Vcs::lazy`          |
+| `Identity`, `JjEnv`                        | Who commits, under the person's jj config, which `JjEnv` finds as the jj CLI does                 |
+| `VcsPlugin`                                | The tools on one `Vcs`, as a `Plugin` for `Agent::plugin`                                         |
+| `tools`                                    | One `TypedTool` per tool (`Status`, `Diff`, `Commit`, `Land`, ...)                                |
+| `CheckoutRepo`, `Checkout`                 | A repository heiko owns, with a workspace per run; `Checkout` runs its jobs off the async runtime |
+| `RunWorkspace`, `Link`                     | A run's own workspace, snapshotted after each turn so forks start from that turn's code           |
+| `Spawn`, `SubAgents`                       | The `spawn` tool, and the sub-agents running beside their caller                                  |
+| `RefusingSpawn`, `RefusingWait`            | The same tools on runs below the main chat: declared so caches match, refusing every call         |
 | `sweep`                                    | Which workspaces and bookmarks of finished runs go (`plan`, `CheckoutRepo::sweep`)                |
 | `Remote`, `Pushed`                         | Where `CheckoutRepo::push_trunk` and `push_branch` push, and what they pushed                     |
-| `VcsError`, `CloneError`, `TransferError`  | What goes wrong; `VcsError` is what the tools hand the model                                     |
-| `VcsHost`                                  | heiko-vcs's `HostHalf`, for heiko's plugin registry                                              |
-| `ChangeInfo`, `FileChange`, `Landing`, ... | The result shapes, re-exported from `heiko-vcs`                                                  |
+| `VcsError`, `CloneError`, `TransferError`  | What goes wrong; `VcsError` is what the tools hand the model                                      |
+| `VcsHost`                                  | heiko-vcs's `HostHalf`, for heiko's plugin registry                                               |
+| `ChangeInfo`, `FileChange`, `Landing`, ... | The result shapes, re-exported from `heiko-vcs`                                                   |
 
 `VcsPlugin::new(vcs)` adds ten tools:
 

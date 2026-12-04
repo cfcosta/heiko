@@ -162,9 +162,9 @@ impl Builds {
             .runs()
             .into_iter()
             .find(|view| {
-                view.items
-                    .iter()
-                    .any(|item| matches!(item, Item::User(text) if text == MARK))
+                view.items.iter().any(
+                    |item| matches!(item, Item::User(text) if text == MARK),
+                )
             })
             .expect("the chat shows")
     }
@@ -262,7 +262,13 @@ impl Builds {
         let mut ends = 0;
         for (tag, stands) in self.commands.clone() {
             let card = Self::card_of(&chat, self.flags.path(), &tag);
-            let process = card.data.result.as_ref().unwrap().details.as_ref()
+            let process = card
+                .data
+                .result
+                .as_ref()
+                .unwrap()
+                .details
+                .as_ref()
                 .unwrap()["term"]["process"]
                 .as_i64()
                 .unwrap();
@@ -314,7 +320,12 @@ impl Builds {
             .filter(|item| match item {
                 Item::Tool(card) => {
                     card.tool != "exec_command"
-                        && card.data.later.as_ref().and_then(Later::ended).is_some()
+                        && card
+                            .data
+                            .later
+                            .as_ref()
+                            .and_then(Later::ended)
+                            .is_some()
                 }
                 _ => false,
             })

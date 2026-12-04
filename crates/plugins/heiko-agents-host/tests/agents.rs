@@ -23,7 +23,7 @@ use heiko_agents_host::{Agents, clock::FakeClock, env::Env};
 use heiko_net::secrets::SecretStore;
 use heiko_testing::block_on_io;
 use heiko_ui_plugin::{By, Conversations, Turn, registry::HostFuture};
-use heiko_vcs_host::{Identity, CheckoutRepo};
+use heiko_vcs_host::{CheckoutRepo, Identity};
 use serde_json::{Value, json};
 
 /// 2026-10-12T08:00:00Z, a Monday, in UTC.
@@ -1659,18 +1659,14 @@ return heiko.agent { triggers = {
 #[test]
 fn an_agent_with_events_waiting_is_counted_on_every_tick() {
     let f = Fixture::with(COMMAND_ONLY);
-    f.host
-        .settings
-        .lock()
-        .unwrap()
-        .insert(
-            "greet".into(),
-            Settings {
-                daily_cap: 1_000,
-                window_secs: 10,
-                ..Settings::default()
-            },
-        );
+    f.host.settings.lock().unwrap().insert(
+        "greet".into(),
+        Settings {
+            daily_cap: 1_000,
+            window_secs: 10,
+            ..Settings::default()
+        },
+    );
     f.command("cmd-1");
     f.tick();
     assert_eq!(f.agent().status, Status::Waiting);

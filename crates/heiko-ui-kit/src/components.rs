@@ -31,6 +31,7 @@ use gpui::{
     svg,
 };
 
+pub use crate::{assets::State, pieces::*};
 use crate::{
     assets::{Brand, Icon},
     input::TextInput,
@@ -48,7 +49,6 @@ use crate::{
         weight,
     },
 };
-pub use crate::{assets::State, pieces::*};
 
 // Surfaces.
 

@@ -44,10 +44,10 @@ use std::{
 use hegel::{TestCase, generators as gs};
 use heiko_testing::block_on_io;
 use heiko_vcs_host::{
+    CheckoutRepo,
     Identity,
     JjEnv,
     Layout,
-    CheckoutRepo,
     Vcs,
     VcsError,
     local::{self, Found, Kind, State, Step},
@@ -886,8 +886,13 @@ fn failed_setup_leaves_the_folder(
     // Nothing is left that would stop a setup again.
     if matches!(cut, Cut::Before(_)) {
         let found = self::found(&person, &folder);
-        CheckoutRepo::setup_local(&found, layout, person.identity(), &mut go_on)
-            .unwrap();
+        CheckoutRepo::setup_local(
+            &found,
+            layout,
+            person.identity(),
+            &mut go_on,
+        )
+        .unwrap();
     }
 }
 
@@ -1298,8 +1303,9 @@ impl Machine {
             &mut go_on,
         )
         .unwrap();
-        let vcs = block_on_io(Vcs::open(checkout.main_dir(), person.identity()))
-            .unwrap();
+        let vcs =
+            block_on_io(Vcs::open(checkout.main_dir(), person.identity()))
+                .unwrap();
         Self {
             jj: jj_cli::matching_jj(),
             person,

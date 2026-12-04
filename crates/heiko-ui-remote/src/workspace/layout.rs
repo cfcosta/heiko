@@ -813,8 +813,9 @@ impl Workspace {
                 // soon as its view does, and stops once it no longer does.
                 let placeholder = self.placeholder_now();
                 if self.composer.read(cx).placeholder() != placeholder {
-                    self.composer
-                        .update(cx, |input, _| input.set_placeholder(placeholder));
+                    self.composer.update(cx, |input, _| {
+                        input.set_placeholder(placeholder)
+                    });
                 }
                 self.composer(compact, t, cx).into_any_element()
             }
@@ -912,17 +913,17 @@ impl Workspace {
                     .pt(sp(if compact { 4. } else { 24. }))
                     .pb(sp(8.))
                     .child(
-                    ui::thread_column()
-                        .flex_none()
-                        .gap(sp(if compact { 5. } else { 7. }))
-                        .child(ui::page_title(
-                            "What should this run do?",
-                            compact,
-                            t,
-                        ))
-                        .child(self.new_run_composer(None, t, cx))
-                        .children(ready),
-                ),
+                        ui::thread_column()
+                            .flex_none()
+                            .gap(sp(if compact { 5. } else { 7. }))
+                            .child(ui::page_title(
+                                "What should this run do?",
+                                compact,
+                                t,
+                            ))
+                            .child(self.new_run_composer(None, t, cx))
+                            .children(ready),
+                    ),
             )
             .into_any_element()
     }
@@ -1061,8 +1062,9 @@ impl Workspace {
         let rows = ready.into_iter().enumerate().map(|(n, issue)| {
             let id = issue.id.clone();
             let selector = format!("ready-row:{id}");
-            let priority = (!issue.priority.is_empty())
-                .then(|| ui::pill(issue.priority.clone(), t).into_any_element());
+            let priority = (!issue.priority.is_empty()).then(|| {
+                ui::pill(issue.priority.clone(), t).into_any_element()
+            });
             div()
                 .id(("ready-row", n))
                 .debug_selector(move || selector.clone())
@@ -1075,7 +1077,9 @@ impl Workspace {
                     false,
                     t,
                 ))
-                .on_click(cx.listener(move |ws, _, _, cx| ws.open_issue(&id, cx)))
+                .on_click(
+                    cx.listener(move |ws, _, _, cx| ws.open_issue(&id, cx)),
+                )
         });
         Some(
             div()
@@ -1122,7 +1126,9 @@ impl Workspace {
                 }
             }));
         let saves = !on_issue
-            && self.issue_book().is_some_and(|(_, book)| book.save.is_some());
+            && self
+                .issue_book()
+                .is_some_and(|(_, book)| book.save.is_some());
         let save = saves.then(|| {
             div()
                 .id("save-for-later")
@@ -1189,9 +1195,7 @@ impl Workspace {
                 .children(screens::inbox::detail(self, true, t, cx))
                 .into_any_element(),
             Route::NewRun => self.new_run_screen(compact, t, cx),
-            Route::Run(_) => {
-                self.run_screen(compact, t, cx).into_any_element()
-            }
+            Route::Run(_) => self.run_screen(compact, t, cx).into_any_element(),
             Route::Runs => {
                 chrome::phone_run_list(self, compact, t, cx).into_any_element()
             }
@@ -1347,12 +1351,10 @@ impl Workspace {
             .children(self.issues_tabs(t, cx))
             .children(self.history_tabs(t, cx))
             .child(match (&self.route, self.open_project()) {
-                (Route::History, _) => {
-                    ui::bar_actions(self.history_actions(t))
+                (Route::History, _) => ui::bar_actions(self.history_actions(t)),
+                (Route::Repositories, Some(project)) => {
+                    ui::bar_actions(self.repositories_actions(&project, t, cx))
                 }
-                (Route::Repositories, Some(project)) => ui::bar_actions(
-                    self.repositories_actions(&project, t, cx),
-                ),
                 (Route::Issues { .. }, _) => {
                     ui::bar_actions(self.issues_actions(t, cx)).gap(sp(1.5))
                 }

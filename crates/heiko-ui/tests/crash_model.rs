@@ -113,7 +113,7 @@ use heiko_ui_remote::{
     models::ModelChoice,
     view::{Ending, LANDING_RECORD},
 };
-use heiko_vcs_host::{Head, Identity, JjRepository, Checkout, CheckoutRepo};
+use heiko_vcs_host::{Checkout, CheckoutRepo, Head, Identity, JjRepository};
 use tokio::sync::mpsc::UnboundedReceiver;
 
 use crate::common::{
@@ -827,7 +827,10 @@ fn seed_other() -> &'static Path {
             let clone = root.path().join("clone");
             std::fs::create_dir_all(&clone).unwrap();
             git(&clone, &["init", "--quiet"]);
-            git(&clone, &["commit", "--quiet", "--allow-empty", "-m", "first"]);
+            git(
+                &clone,
+                &["commit", "--quiet", "--allow-empty", "-m", "first"],
+            );
             CheckoutRepo::import(
                 clone.to_str().unwrap(),
                 root.path().join("checkout"),
@@ -2042,7 +2045,8 @@ fn main_line(
     base: &str,
 ) -> (Vec<String>, Vec<StackChange>) {
     let mut tips = vec![checkout.trunk().unwrap()];
-    if let Some(wc) = checkout.workspace_head(checkout.main_workspace()).unwrap()
+    if let Some(wc) =
+        checkout.workspace_head(checkout.main_workspace()).unwrap()
     {
         tips.push(wc);
     }

@@ -25,7 +25,7 @@ use std::{
 use hegel::{Generator as _, TestCase, generators as gs};
 use heiko_testing::{block_on, git::git};
 use heiko_ui_plugin::vcs::{Link, Remote};
-use heiko_vcs_host::{Identity, CheckoutRepo, UpdateFrom, Vcs, VcsError};
+use heiko_vcs_host::{CheckoutRepo, Identity, UpdateFrom, Vcs, VcsError};
 
 use crate::common::ops;
 

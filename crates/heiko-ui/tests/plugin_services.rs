@@ -35,7 +35,7 @@ use heiko_ui_plugin::{
     UiPlugin,
     points::{SetupClone, SetupRepo},
 };
-use heiko_vcs_host::{Identity, Checkout};
+use heiko_vcs_host::{Checkout, Identity};
 use tokio::sync::mpsc::UnboundedReceiver;
 use tokio_util::sync::CancellationToken;
 

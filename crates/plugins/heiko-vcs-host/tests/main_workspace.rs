@@ -41,7 +41,14 @@ use hegel::{
 use heiko_agent::tool::RunId;
 use heiko_testing::{block_on_io, git::git};
 use heiko_ui_plugin::vcs::{Keep, Owner, Standing};
-use heiko_vcs_host::{Head, Identity, JjEnv, MAIN_WORKSPACE, CheckoutRepo, Vcs};
+use heiko_vcs_host::{
+    CheckoutRepo,
+    Head,
+    Identity,
+    JjEnv,
+    MAIN_WORKSPACE,
+    Vcs,
+};
 use jj_lib::{
     default_backend_factories::{
         default_backend_factories,
@@ -112,8 +119,12 @@ impl World {
         .unwrap();
         let main = self.vcs(checkout.main_dir());
         let trunk = checkout.trunk().unwrap();
-        block_on_io(main.move_onto(trunk, checkout.trunk_name().unwrap(), true))
-            .unwrap();
+        block_on_io(main.move_onto(
+            trunk,
+            checkout.trunk_name().unwrap(),
+            true,
+        ))
+        .unwrap();
         checkout
     }
 

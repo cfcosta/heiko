@@ -36,12 +36,12 @@ use hegel::{HealthCheck, TestCase, generators as gs};
 use heiko_agent::tool::RunId;
 use heiko_luau_plugins_host::store::{Fuse, Kv};
 use heiko_testing::block_on_io;
+use heiko_ui_plugin::ProjectId;
 use heiko_ui_remote::{
     WorkspaceEvent,
     view::{Item, ToolState},
 };
 use serde_json::{Value, json};
-use heiko_ui_plugin::ProjectId;
 use sync::{Keep, Layout, Net, Reply, Who};
 
 use crate::sync;
@@ -59,10 +59,7 @@ const MAIN: &str = "«main»";
 /// The projects heiko lists: the issues' own, of two repositories, and
 /// another, which keeps none (ADR 0075).
 fn layout() -> Layout {
-    Layout(vec![
-        vec![REPO.into(), SIBLING.into()],
-        vec![OTHER.into()],
-    ])
+    Layout(vec![vec![REPO.into(), SIBLING.into()], vec![OTHER.into()]])
 }
 
 /// Where heiko-issues keeps the project `id`'s store: its own database,
@@ -86,8 +83,10 @@ fn assert_other_keeps_none(net: &Net) {
     }
     let store = block_on_io(Kv::open(&path, Fuse::never())).unwrap();
     let kept = block_on_io(store.everything()).unwrap();
-    let issues: Vec<&String> =
-        kept.keys().filter(|key| key.starts_with("issue/")).collect();
+    let issues: Vec<&String> = kept
+        .keys()
+        .filter(|key| key.starts_with("issue/"))
+        .collect();
     assert!(issues.is_empty(), "the other project keeps {issues:?}");
 }
 
@@ -599,7 +598,8 @@ impl Todo {
             return;
         };
         let id = self.pick_issue(&tc);
-        let to = tc.draw(gs::sampled_from(vec!["in_review", "done", "blocked"]));
+        let to =
+            tc.draw(gs::sampled_from(vec!["in_review", "done", "blocked"]));
         self.answer(
             &chat,
             Reply::Tool {

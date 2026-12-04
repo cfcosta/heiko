@@ -31,22 +31,22 @@ sub-agent can be forked, and the new-run sentence names no
 repository or bookmark, since a run has every repository of its
 project.
 
-| Board | What it shows |
-|---|---|
-| `inbox-ask` | The inbox; a run asks a question |
-| `inbox-stopped` | A run that stopped with its goal not met |
-| `inbox-land` | A run ready to land in two repositories |
-| `inbox-move` | After landing, the run proposes moving its issue |
-| `inbox-push` | Changes that are not pushed |
-| `inbox-issues` | Issues ready to pick up |
-| `inbox-rule` | A rule holds a final answer |
-| `inbox-server` | An MCP server asks to start |
-| `inbox-done` | The Done tab, with the project switcher open |
-| `new-run` | The new-run composer |
-| `issues-board`, `issues-list` | The project's issues |
-| `issue-empty` | An issue with no run yet |
-| `issue` | An issue open on its newest run |
-| `tool-states` | More tool states and the end cards |
-| `repositories` | The project's repositories |
-| `constitution`, `memory`, `mcp` | The project's own screens |
-| `phone-inbox`, `phone-ask`, `phone-issue`, `phone-board` | The phone |
+| Board                                                    | What it shows                                    |
+| -------------------------------------------------------- | ------------------------------------------------ |
+| `inbox-ask`                                              | The inbox; a run asks a question                 |
+| `inbox-stopped`                                          | A run that stopped with its goal not met         |
+| `inbox-land`                                             | A run ready to land in two repositories          |
+| `inbox-move`                                             | After landing, the run proposes moving its issue |
+| `inbox-push`                                             | Changes that are not pushed                      |
+| `inbox-issues`                                           | Issues ready to pick up                          |
+| `inbox-rule`                                             | A rule holds a final answer                      |
+| `inbox-server`                                           | An MCP server asks to start                      |
+| `inbox-done`                                             | The Done tab, with the project switcher open     |
+| `new-run`                                                | The new-run composer                             |
+| `issues-board`, `issues-list`                            | The project's issues                             |
+| `issue-empty`                                            | An issue with no run yet                         |
+| `issue`                                                  | An issue open on its newest run                  |
+| `tool-states`                                            | More tool states and the end cards               |
+| `repositories`                                           | The project's repositories                       |
+| `constitution`, `memory`, `mcp`                          | The project's own screens                        |
+| `phone-inbox`, `phone-ask`, `phone-issue`, `phone-board` | The phone                                        |

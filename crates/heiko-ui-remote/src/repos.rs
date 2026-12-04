@@ -108,10 +108,9 @@ impl Workspace {
     /// open project's first when the host did not say.
     pub fn repo_of<'a>(&'a self, run: &'a RunView) -> &'a str {
         match run.repos.first() {
-            Some(home) => self
-                .catalog
-                .repo_by_id(home)
-                .map_or("", |repo| &repo.name),
+            Some(home) => {
+                self.catalog.repo_by_id(home).map_or("", |repo| &repo.name)
+            }
             None => self.catalog.listed().next().map_or("", |repo| &repo.name),
         }
     }
@@ -166,7 +165,10 @@ impl Workspace {
             .as_ref()
             .filter(|id| self.catalog.is_listed_project(id))
             .or_else(|| {
-                self.catalog.listed_projects().next().map(|project| &project.id)
+                self.catalog
+                    .listed_projects()
+                    .next()
+                    .map(|project| &project.id)
             })
     }
 
@@ -520,10 +522,7 @@ impl Workspace {
     ) -> Option<ProjectRows<'a>> {
         let id = &project.id;
         let all: Vec<&RunView> = self.root_runs(id).collect();
-        let live = self
-            .runs_of(id)
-            .filter(|run| run.status.is_live())
-            .count();
+        let live = self.runs_of(id).filter(|run| run.status.is_live()).count();
         let everything = self.all_runs.contains(id);
         // With a main chat, the chats under it are what gets long.
         let mains = self.mains_of(id);
@@ -704,7 +703,11 @@ impl Workspace {
     }
 
     /// Opens the project's Repositories screen.
-    pub fn open_repositories(&mut self, id: &ProjectId, cx: &mut Context<Self>) {
+    pub fn open_repositories(
+        &mut self,
+        id: &ProjectId,
+        cx: &mut Context<Self>,
+    ) {
         if self.open_projects.insert(id.clone()) {
             self.emit_open_projects(cx);
         }

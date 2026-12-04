@@ -138,10 +138,8 @@ impl FakeForge {
         let Some(bare) = self.bare_path(full_name) else {
             return String::new();
         };
-        let out = git::output(
-            &bare,
-            &["rev-parse", &format!("refs/heads/{branch}")],
-        );
+        let out =
+            git::output(&bare, &["rev-parse", &format!("refs/heads/{branch}")]);
         if out.status.success() {
             String::from_utf8_lossy(&out.stdout).trim().to_owned()
         } else {

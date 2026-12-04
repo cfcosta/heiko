@@ -11,15 +11,15 @@ package, with the tests and the fixtures the demo shows of it.
 
 ## What it provides
 
-| File                | What it is                                                                |
-| ------------------- | ------------------------------------------------------------------------- |
-| `src/plugin.luau`   | The tools, `start`, the cancel action, the `wake` job and the view        |
-| `src/wake.luau`     | The limits, names, the message a chat wakes on and that message read back |
-| `tests/plugin.luau` | The tools, the job, `start` and the view, as cases                        |
-| `tests/wake.luau`   | Names and the message, as properties                                      |
-| `tests/wakes.luau`  | Waking against a model, with heiko closing as it wakes chats              |
-| `tests/projects.luau` | Several projects against a model: each keeps only its own wake-ups      |
-| `fixtures/`         | What the demo shows of it, and what it declares                           |
+| File                  | What it is                                                                |
+| --------------------- | ------------------------------------------------------------------------- |
+| `src/plugin.luau`     | The tools, `start`, the cancel action, the `wake` job and the view        |
+| `src/wake.luau`       | The limits, names, the message a chat wakes on and that message read back |
+| `tests/plugin.luau`   | The tools, the job, `start` and the view, as cases                        |
+| `tests/wake.luau`     | Names and the message, as properties                                      |
+| `tests/wakes.luau`    | Waking against a model, with heiko closing as it wakes chats              |
+| `tests/projects.luau` | Several projects against a model: each keeps only its own wake-ups        |
+| `fixtures/`           | What the demo shows of it, and what it declares                           |
 
 ## How it fits
 

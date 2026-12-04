@@ -18,10 +18,10 @@ use async_trait::async_trait;
 use common::{
     Workspace,
     caller_in,
+    checkout_with,
     coder_in,
     heard_sub_agents,
     notes,
-    checkout_with,
     ready_child,
 };
 use hegel::generators as gs;
@@ -44,7 +44,7 @@ use heiko_sub_agents::{
 };
 use heiko_testing::scripted::{ScriptedModel, TurnBuilder};
 use heiko_ui_plugin::vcs::{Link, WORKSPACE_PLUGIN};
-use heiko_vcs_host::{Head, CheckoutRepo};
+use heiko_vcs_host::{CheckoutRepo, Head};
 use serde_json::{Value, json};
 
 use crate::common;

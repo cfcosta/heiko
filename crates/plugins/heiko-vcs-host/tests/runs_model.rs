@@ -58,10 +58,10 @@ use heiko_agent::tool::RunId;
 use heiko_testing::{block_on, git::git};
 use heiko_ui_plugin::vcs::Link;
 use heiko_vcs_host::{
+    CheckoutRepo,
     Head,
     Identity,
     MAIN_WORKSPACE,
-    CheckoutRepo,
     UpdateFrom,
     Vcs,
 };
@@ -784,7 +784,10 @@ impl Machine {
             // `RunWorkspace` counts a fork's first turn from its `@` as
             // it started.
             since: Some((
-                self.checkout.workspace_head(&name_of_fork).unwrap().unwrap(),
+                self.checkout
+                    .workspace_head(&name_of_fork)
+                    .unwrap()
+                    .unwrap(),
                 self.fork_tree(&linked),
             )),
             turns: link.turn,

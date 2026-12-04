@@ -69,9 +69,9 @@ pub fn groups(
     // A run of an issue a plugin keeps: the issue first, then the
     // run (ADR 0075).
     let book = ws.book_of_run(run);
-    let issue = book.as_ref().and_then(|(_, book)| {
-        Some((book, book.issue(run.issue.as_deref()?)?))
-    });
+    let issue = book
+        .as_ref()
+        .and_then(|(_, book)| Some((book, book.issue(run.issue.as_deref()?)?)));
     match issue {
         // What the board shows of an issue, and no more.
         Some((book, head)) if !ws.panel_details() => {
@@ -451,10 +451,7 @@ fn repositories(
         .collect();
     if forge && ws.is_main(&run.id) {
         let listed = ws.repo_named(&name);
-        let branch = listed
-            .trunk
-            .clone()
-            .unwrap_or_else(|| "main".to_owned());
+        let branch = listed.trunk.clone().unwrap_or_else(|| "main".to_owned());
         rows.push(row("Branch", pill(branch, t), t));
         if listed.open_prs > 0 {
             rows.push(row("Open PRs", num(listed.open_prs.to_string(), t), t));

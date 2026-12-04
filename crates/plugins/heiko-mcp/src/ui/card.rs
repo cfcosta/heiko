@@ -77,9 +77,7 @@ pub fn card(at: &AtCard, view: &mut ViewCx<'_, McpUi>) -> Option<Step> {
     if !at.tool.starts_with("mcp__") {
         return None;
     }
-    let servers = view
-        .project(at.run.project.as_str())
-        .unwrap_or(view.data);
+    let servers = view.project(at.run.project.as_str()).unwrap_or(view.data);
     let listed = servers.tool(&at.tool).map(|(server, tool)| {
         (server.name.clone(), tool.tool.clone(), tool.annotations)
     });

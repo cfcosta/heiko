@@ -253,8 +253,10 @@ impl Disk {
     /// The same, with its runs' events, for a window to attach to.
     fn start_with_events(
         &self,
-    ) -> (Host, tokio::sync::mpsc::UnboundedReceiver<heiko_agent::event::RunEvent>)
-    {
+    ) -> (
+        Host,
+        tokio::sync::mpsc::UnboundedReceiver<heiko_agent::event::RunEvent>,
+    ) {
         let runtime = tokio::runtime::Builder::new_multi_thread()
             .worker_threads(2)
             .enable_all()
@@ -751,10 +753,13 @@ fn a_hidden_project_cloned_again_stays_shown_on_the_interface(
             into: AddTo::Own,
         })
     });
-    until(&mut cx, "the project to be listed again", |cx| listed(cx, &id));
+    until(&mut cx, "the project to be listed again", |cx| {
+        listed(cx, &id)
+    });
     // The host sends another catalog, as it does whenever anything it
     // lists changes: the project is still shown.
-    host.block_on(host.rename_project(&other, "renamed")).unwrap();
+    host.block_on(host.rename_project(&other, "renamed"))
+        .unwrap();
     host.catalog_changed();
     until(&mut cx, "the next catalog", |cx| {
         workspace.read_with(cx, |ws, _| {

@@ -265,9 +265,12 @@ fn a_repository_folder_is_reached_in_each_of_the_projects() {
     // Beside the folder in a sibling, nothing; and nothing of another
     // project's repository, though its directory is known by name.
     let beside = docs.join("rules.md").display().to_string();
-    let error =
-        call(&files, "files_write", json!({ "path": beside, "text": "x" }))
-            .unwrap_err();
+    let error = call(
+        &files,
+        "files_write",
+        json!({ "path": beside, "text": "x" }),
+    )
+    .unwrap_err();
     assert!(error.contains("does not write"), "{error}");
     std::fs::create_dir_all(other.join("p")).unwrap();
     std::fs::write(other.join("p/note.md"), "theirs").unwrap();
@@ -276,9 +279,12 @@ fn a_repository_folder_is_reached_in_each_of_the_projects() {
         call(&files, "files_read", json!({ "path": theirs })).is_err(),
         "another project's repository is not reached"
     );
-    let error =
-        call(&files, "files_write", json!({ "path": theirs, "text": "x" }))
-            .unwrap_err();
+    let error = call(
+        &files,
+        "files_write",
+        json!({ "path": theirs, "text": "x" }),
+    )
+    .unwrap_err();
     assert!(error.contains("does not write"), "{error}");
     assert_eq!(
         std::fs::read_to_string(other.join("p/note.md")).unwrap(),

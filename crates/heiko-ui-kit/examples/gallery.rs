@@ -36,16 +36,7 @@ use heiko_ui_kit::{
     components::*,
     input::TextInput,
     markdown::Align,
-    theme::{
-        Design as _,
-        IconSize,
-        SANS,
-        Theme,
-        Type,
-        sp,
-        theme,
-        weight,
-    },
+    theme::{Design as _, IconSize, SANS, Theme, Type, sp, theme, weight},
 };
 
 const SCENES: [&str; 17] = [

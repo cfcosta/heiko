@@ -255,7 +255,9 @@ pub(super) async fn stored_landings(
         .plugin_entries_everywhere(LANDING_RECORD)
         .await?
         .iter()
-        .filter_map(|(_, body)| serde_json::from_str::<LandingRecord>(body).ok())
+        .filter_map(|(_, body)| {
+            serde_json::from_str::<LandingRecord>(body).ok()
+        })
         .filter(|record| record.from == run && !record.kept)
         .map(|record| (record.repo, record.landing.changes.len()))
         .collect())
@@ -562,7 +564,10 @@ impl Host {
                 .iter()
                 .filter(|view| !view.repos.is_empty())
                 .map(|view| {
-                    (view.id.clone(), (view.project.clone(), view.repos.clone()))
+                    (
+                        view.id.clone(),
+                        (view.project.clone(), view.repos.clone()),
+                    )
                 })
                 .collect();
             for view in views.iter_mut().filter(|view| view.repos.is_empty()) {

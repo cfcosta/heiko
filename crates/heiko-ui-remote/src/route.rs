@@ -327,14 +327,7 @@ mod tests {
                 true,
             ),
             (Route::Models, None, None, Tab::More, false, false),
-            (
-                Route::Repositories,
-                None,
-                None,
-                Tab::Runs,
-                false,
-                false,
-            ),
+            (Route::Repositories, None, None, Tab::Runs, false, false),
             (Route::board(), None, None, Tab::Issues, true, false),
             (
                 Route::Issues {

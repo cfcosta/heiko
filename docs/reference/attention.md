@@ -83,13 +83,13 @@ A run is in the inbox at most once, as the one thing it waits for. The
 order that decides it is `inbox::Rank`; of a run's items the first
 stays (`inbox::one_per_run`):
 
-| Rank      | The run                                                                 |
-| --------- | ----------------------------------------------------------------------- |
-| `Ask`     | asks a question, or waits in the landing queue for conflicts to be confirmed |
-| `Held`    | is named by a plugin's item (`InboxItem::run`): a rule holds its final answer |
+| Rank      | The run                                                                                                     |
+| --------- | ----------------------------------------------------------------------------------------------------------- |
+| `Ask`     | asks a question, or waits in the landing queue for conflicts to be confirmed                                |
+| `Held`    | is named by a plugin's item (`InboxItem::run`): a rule holds its final answer                               |
 | `Stopped` | was stopped, failed, reached a limit, was cut off by heiko closing, left its goal not met, or has conflicts |
-| `Land`    | is ready to land                                                        |
-| `Move`    | proposed a move of its issue                                            |
+| `Land`    | is ready to land                                                                                            |
+| `Move`    | proposed a move of its issue                                                                                |
 
 A run at work that needs nothing is not there, nor one that waits its
 turn in the landing queue, landed, was dropped or was closed. A

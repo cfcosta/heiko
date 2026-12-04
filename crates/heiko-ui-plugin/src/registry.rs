@@ -790,9 +790,8 @@ impl<P: UiPlugin, H: HostHalf<Plugin = P>> ErasedPlugin for Typed<P, H> {
             popover: command.has_popover(),
         });
         let listed = self.manifest.listed.as_ref().map(|listed| {
-            let project = at
-                .project
-                .map(|(_, value)| value.get::<P::ProjectData>());
+            let project =
+                at.project.map(|(_, value)| value.get::<P::ProjectData>());
             (listed.list)(at.data.get::<P::Data>(), project)
         });
         let mut commands: Vec<CommandInfo> = own.collect();

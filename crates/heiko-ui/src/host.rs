@@ -64,7 +64,7 @@ use tokio::{runtime::Runtime, sync::mpsc};
 
 use crate::{
     accounts::Credentials,
-    catalog::{Catalog, PluginInfo, CheckoutStatus, Repo, Seam, StoreInfo},
+    catalog::{Catalog, CheckoutStatus, PluginInfo, Repo, Seam, StoreInfo},
     models::{AccessInfo, Effort, ModelChoice, ModelSettings, Models},
     pull_request::{PrState, PullRequest},
     setup::{CloneState, RepoClone, SetupUpdate},
@@ -1234,7 +1234,9 @@ impl Host {
                 .instructions(registered.instructions(kind));
             let models = self.models();
             let mut record = self.record_for(&repo.name);
-            record.repos.extend(others.iter().map(|other| other.id.clone()));
+            record
+                .repos
+                .extend(others.iter().map(|other| other.id.clone()));
             move |choice: &ModelChoice,
                   workspace: &dyn RunWorkspace,
                   finding: Option<issues::Finding>| {
@@ -1399,11 +1401,8 @@ impl Host {
                             .await?;
                         let agent = registered.with_context(agent, kind, None);
                         let agent = match child_project_note {
-                            Some(note) => {
-                                agent.plugin(instructions::ExtraInstructions(
-                                    note,
-                                ))
-                            }
+                            Some(note) => agent
+                                .plugin(instructions::ExtraInstructions(note)),
                             None => agent,
                         };
                         registered.agent_plugins(agent, &run).await
@@ -2844,7 +2843,10 @@ mod tests {
         assert!(list.remove_repo("b"));
         assert_eq!(list.repos_of(&a).len(), 1);
         assert!(!list.shows("b") && list.shows("a"));
-        assert!(list.remove_repo("a"), "a project's last repo can be removed");
+        assert!(
+            list.remove_repo("a"),
+            "a project's last repo can be removed"
+        );
         assert!(list.repos_of(&a).is_empty() && list.lists(&a));
         assert_one_project_each(&list);
     }
@@ -3084,11 +3086,9 @@ mod tests {
                     tc.draw(gs::sampled_from(vec!["work", "play", " "]))
                         .to_owned(),
                 ),
-                2 if !projects.is_empty() => {
-                    AddTo::Project(
-                        tc.draw(gs::sampled_from(projects).print_as_debug()),
-                    )
-                }
+                2 if !projects.is_empty() => AddTo::Project(
+                    tc.draw(gs::sampled_from(projects).print_as_debug()),
+                ),
                 _ => AddTo::Project(ProjectId("nowhere".into())),
             };
             let name = if tc.draw(gs::booleans()) {

@@ -87,9 +87,7 @@
             "maker": "person",
             "priority": "P2",
             "runs": [],
-            "tags": [
-              "done"
-            ],
+            "tags": ["done"],
             "title": "Jitter on top of the hint",
             "waits_on": []
           },
@@ -102,9 +100,7 @@
             "maker": "person",
             "priority": "P2",
             "runs": [],
-            "tags": [
-              "done"
-            ],
+            "tags": ["done"],
             "title": "Retry budget per request",
             "waits_on": []
           },
@@ -123,9 +119,7 @@
             "maker": "agent",
             "priority": "P3",
             "runs": [],
-            "tags": [
-              "done"
-            ],
+            "tags": ["done"],
             "title": "Log malformed headers once per run",
             "waits_on": []
           },
@@ -137,12 +131,8 @@
             "id": "is-3f2a",
             "maker": "person",
             "priority": "P1",
-            "runs": [
-              "backoff"
-            ],
-            "tags": [
-              "done"
-            ],
+            "runs": ["backoff"],
+            "tags": ["done"],
             "title": "Honor Retry-After on 429 and 503",
             "waits_on": []
           },
@@ -154,12 +144,8 @@
             "id": "is-5d07",
             "maker": "person",
             "priority": "P1",
-            "runs": [
-              "lane-audit"
-            ],
-            "tags": [
-              "done"
-            ],
+            "runs": ["lane-audit"],
+            "tags": ["done"],
             "title": "Audit WebSocket lane transitions for leaked continuations",
             "waits_on": []
           },
@@ -171,12 +157,8 @@
             "id": "is-8c41",
             "maker": "person",
             "priority": "P2",
-            "runs": [
-              "plugin-docs"
-            ],
-            "tags": [
-              "done"
-            ],
+            "runs": ["plugin-docs"],
+            "tags": ["done"],
             "title": "Document the Luau plugin hooks and manifest schema",
             "waits_on": []
           },
@@ -214,12 +196,8 @@
                 "url": "https://github.com/heiko/heiko-plugins/pull/38"
               }
             ],
-            "runs": [
-              "rotation-jitter"
-            ],
-            "tags": [
-              "done"
-            ],
+            "runs": ["rotation-jitter"],
+            "tags": ["done"],
             "title": "Spread out connection rotations with jitter",
             "waits_on": []
           },
@@ -241,12 +219,8 @@
                 "url": "https://github.com/heiko/heiko-agent/pull/143"
               }
             ],
-            "runs": [
-              "mutants-triage"
-            ],
-            "tags": [
-              "done"
-            ],
+            "runs": ["mutants-triage"],
+            "tags": ["done"],
             "title": "Add tests for every surviving mutant in heiko-ai",
             "waits_on": []
           },
@@ -260,9 +234,7 @@
             "maker": "agent",
             "priority": "P1",
             "runs": [],
-            "tags": [
-              "done"
-            ],
+            "tags": ["done"],
             "title": "Document the header's log line",
             "waits_on": [
               {

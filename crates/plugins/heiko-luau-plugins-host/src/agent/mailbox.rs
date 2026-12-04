@@ -79,13 +79,9 @@ impl Inner {
             return None;
         }
         let name = &active.loaded.declaration.name;
-        let blobs = self
-            .blobs
-            .as_ref()
-            .zip(self.project_id())
-            .map(|(root, project)| {
-                crate::files::blobs_dir(root, name, project)
-            });
+        let blobs = self.blobs.as_ref().zip(self.project_id()).map(
+            |(root, project)| crate::files::blobs_dir(root, name, project),
+        );
         // The project's repositories: all the host listed of it.
         let repos = self
             .project
@@ -262,10 +258,7 @@ impl Inner {
         match stores.of(&declaration.name, project).await {
             Ok(store) => Some(crate::runtime::StoreRef(store)),
             Err(error) => {
-                eprintln!(
-                    "{}'s store in {project}: {error}",
-                    declaration.name
-                );
+                eprintln!("{}'s store in {project}: {error}", declaration.name);
                 None
             }
         }

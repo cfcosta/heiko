@@ -1807,9 +1807,9 @@ impl Heiko {
                 let id = tc.draw(gs::sampled_from(projects).print_as_debug());
                 tc.event("a project is hidden");
                 let device = self.device(who);
-                device
-                    .workspace
-                    .update(&mut device.cx, |ws, cx| ws.remove_project(&id, cx));
+                device.workspace.update(&mut device.cx, |ws, cx| {
+                    ws.remove_project(&id, cx)
+                });
             }
             1 => {
                 tc.assume(!projects.is_empty());
@@ -1838,9 +1838,9 @@ impl Heiko {
                 let probe = tc.draw(gs::sampled_from(PROBES.to_vec()));
                 self.news += 1;
                 // They name the project they are kept for, or go.
-                let settings = tc.draw(gs::booleans()).then(|| {
-                    json!({ "project": id.as_str(), "n": self.news })
-                });
+                let settings = tc
+                    .draw(gs::booleans())
+                    .then(|| json!({ "project": id.as_str(), "n": self.news }));
                 tc.event("a project's own settings are kept");
                 let device = self.device(who);
                 device.workspace.update(&mut device.cx, |ws, cx| {
@@ -2199,11 +2199,7 @@ impl Heiko {
         assert_eq!(shown.ui_state, saved, "the computer's UI state");
         assert_eq!(
             shown.runs,
-            runs_from(
-                &self.host.records,
-                &self.host.others,
-                &self.host.added
-            ),
+            runs_from(&self.host.records, &self.host.others, &self.host.added),
             "the run, folded again from what was stored"
         );
         let bytes = heiko_crdt::canonical::encode_wire(&shown).unwrap();
@@ -2292,7 +2288,8 @@ impl Heiko {
                 } else {
                     kept
                 };
-                let drawn = Self::drawn_alone(&mut self.computer, &place, probe);
+                let drawn =
+                    Self::drawn_alone(&mut self.computer, &place, probe);
                 let drawn = serde_json::to_string(&drawn).unwrap();
                 assert!(
                     drawn.contains(&note_line(probe, &note)),

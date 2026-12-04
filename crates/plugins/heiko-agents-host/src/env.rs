@@ -232,9 +232,8 @@ impl Env for HostEnv {
         let project = self.project_of(agent);
         let agent = agent.to_owned();
         Box::pin(async move {
-            let project = project.ok_or_else(|| {
-                anyhow::anyhow!("{agent} has no project yet")
-            })?;
+            let project = project
+                .ok_or_else(|| anyhow::anyhow!("{agent} has no project yet"))?;
             self.cx
                 .save_settings_in(NAME, project.as_str(), &settings)
                 .await

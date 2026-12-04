@@ -145,19 +145,23 @@ struct Project {
 impl Project {
     /// New checkouts under `root`, each with `a.txt`, `one`, on trunk.
     fn new(root: &Path) -> Self {
-        Self::of((0..=OTHERS.len())
-            .map(|n| checkout(&root.join(n.to_string())))
-            .collect())
+        Self::of(
+            (0..=OTHERS.len())
+                .map(|n| checkout(&root.join(n.to_string())))
+                .collect(),
+        )
     }
 
     /// The same checkouts opened again, as heiko does after a restart.
     fn reopened(root: &Path) -> Self {
-        Self::of((0..=OTHERS.len())
-            .map(|n| {
-                let dir = root.join(n.to_string()).join("p");
-                CheckoutRepo::open(dir, Identity::default()).unwrap()
-            })
-            .collect())
+        Self::of(
+            (0..=OTHERS.len())
+                .map(|n| {
+                    let dir = root.join(n.to_string()).join("p");
+                    CheckoutRepo::open(dir, Identity::default()).unwrap()
+                })
+                .collect(),
+        )
     }
 
     fn of(checkouts: Vec<CheckoutRepo>) -> Self {
@@ -185,7 +189,11 @@ impl Project {
     }
 
     /// Lets `home` into the other repository `other`, as the host does.
-    async fn enter(&self, home: &Workspace, other: usize) -> anyhow::Result<()> {
+    async fn enter(
+        &self,
+        home: &Workspace,
+        other: usize,
+    ) -> anyhow::Result<()> {
         let (name, id) = OTHERS[other];
         home.enter(id, name, self.workspace(other + 1).await).await
     }
@@ -369,7 +377,11 @@ fn action(tc: &TestCase) -> Action {
 
 #[hegel::composite]
 fn turns(tc: &TestCase) -> Vec<Vec<Action>> {
-    tc.draw(gs::vecs(gs::vecs(action()).max_size(4)).min_size(1).max_size(3))
+    tc.draw(
+        gs::vecs(gs::vecs(action()).max_size(4))
+            .min_size(1)
+            .max_size(3),
+    )
 }
 
 /// One repository's changes above trunk, oldest first, and `@`.
@@ -861,9 +873,7 @@ fn read_by(llm: &ScriptedModel) -> Vec<(String, bool)> {
 #[test]
 fn a_commit_with_a_repository_commits_there_and_not_at_home() {
     let root = tempfile::tempdir().unwrap();
-    let put = |repository: Option<&str>| {
-        json!({ "repository": repository, "path": "b.txt", "content": "two\n" })
-    };
+    let put = |repository: Option<&str>| json!({ "repository": repository, "path": "b.txt", "content": "two\n" });
     let llm = ScriptedModel::new()
         .turn(|t| {
             t.tool_call(ENTER_REPOSITORY, json!({ "name": "docs" }))
@@ -995,9 +1005,7 @@ fn entering_twice_is_entering_once() {
 fn a_failed_commit_at_home_does_not_skip_an_entered_repository() {
     let root = tempfile::tempdir().unwrap();
     let project = Arc::new(Project::new(root.path()));
-    let put = |repository: Option<&str>, path: &str| {
-        json!({ "repository": repository, "path": path, "content": "two\n" })
-    };
+    let put = |repository: Option<&str>, path: &str| json!({ "repository": repository, "path": path, "content": "two\n" });
     let llm = ScriptedModel::new()
         .turn(|t| {
             t.tool_call(ENTER_REPOSITORY, json!({ "name": "docs" }))
@@ -1029,7 +1037,10 @@ fn a_failed_commit_at_home_does_not_skip_an_entered_repository() {
             "{:#?}",
             read_by(&llm)
         );
-        assert!(home.unlandable().await.is_some(), "the home's commit failed");
+        assert!(
+            home.unlandable().await.is_some(),
+            "the home's commit failed"
+        );
         assert_eq!(docs.unlandable().await, None);
         let head = Head::Run(outcome.run.clone());
         let newest = project.checkouts[1].head(&head).unwrap().unwrap();
@@ -1037,11 +1048,17 @@ fn a_failed_commit_at_home_does_not_skip_an_entered_repository() {
         assert_eq!(stack.len(), 1);
         assert_eq!(stack[0].description.trim(), "docs: c");
         assert_eq!(
-            project.repositories[1].newest(&outcome.run, RUN).await.unwrap(),
+            project.repositories[1]
+                .newest(&outcome.run, RUN)
+                .await
+                .unwrap(),
             Newest::Commit(newest)
         );
         assert_eq!(
-            project.repositories[0].newest(&outcome.run, RUN).await.unwrap(),
+            project.repositories[0]
+                .newest(&outcome.run, RUN)
+                .await
+                .unwrap(),
             Newest::Uncommitted
         );
     });
@@ -1054,9 +1071,7 @@ fn a_failed_commit_at_home_does_not_skip_an_entered_repository() {
 fn a_failed_commit_in_an_entered_repository_is_its_own() {
     let root = tempfile::tempdir().unwrap();
     let project = Arc::new(Project::new(root.path()));
-    let put = |repository: Option<&str>| {
-        json!({ "repository": repository, "path": "b.txt", "content": "two\n" })
-    };
+    let put = |repository: Option<&str>| json!({ "repository": repository, "path": "b.txt", "content": "two\n" });
     let llm = ScriptedModel::new()
         .turn(|t| {
             t.tool_call(ENTER_REPOSITORY, json!({ "name": "docs" }))
@@ -1163,9 +1178,7 @@ fn a_restart_keeps_an_entered_workspace_and_its_edits() {
 fn a_fork_starts_on_the_homes_link_not_an_entered_repositorys() {
     let root = tempfile::tempdir().unwrap();
     let project = Arc::new(Project::new(root.path()));
-    let put = |repository: Option<&str>, content: &str| {
-        json!({ "repository": repository, "path": "b.txt", "content": content })
-    };
+    let put = |repository: Option<&str>, content: &str| json!({ "repository": repository, "path": "b.txt", "content": content });
     let llm = ScriptedModel::new()
         .turn(|t| {
             t.tool_call(ENTER_REPOSITORY, json!({ "name": "docs" }))
@@ -1317,11 +1330,8 @@ fn a_workspace_that_is_not_the_runs_in_another_checkout_is_refused() {
             "docs is the repository the run started in"
         );
         let llm = ScriptedModel::new().turn(|t| t.text("done"));
-        let outcome = project
-            .agent(llm, &home)
-            .run("work", &store)
-            .await
-            .unwrap();
+        let outcome =
+            project.agent(llm, &home).run("work", &store).await.unwrap();
         let entries = store
             .plugin_entries(&outcome.run.0, WORKSPACE_PLUGIN)
             .await

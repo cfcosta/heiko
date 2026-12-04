@@ -259,7 +259,11 @@ enum Foot<'a> {
     Nothing,
 }
 
-fn foot<'a>(ws: &'a Workspace, book: &IssueBook, issue: &IssueHead) -> Foot<'a> {
+fn foot<'a>(
+    ws: &'a Workspace,
+    book: &IssueBook,
+    issue: &IssueHead,
+) -> Foot<'a> {
     let runs = ws.runs_on(issue);
     let ready = book
         .columns
@@ -288,13 +292,19 @@ fn run_link(
     let selector = format!("issue-run:{}:{}", issue.id, run.id);
     let route = Route::Run(run.id.clone());
     div()
-        .id(SharedString::from(format!("issue-run-{}-{}", issue.id, run.id)))
+        .id(SharedString::from(format!(
+            "issue-run-{}-{}",
+            issue.id, run.id
+        )))
         .debug_selector(move || selector.clone())
         .min_w(size::NONE)
         .cursor_pointer()
         .child(
-            ui::issue_run(ui::status_icon(ws.run_state(run), t), run.title.clone())
-                .gap(sp(gap)),
+            ui::issue_run(
+                ui::status_icon(ws.run_state(run), t),
+                run.title.clone(),
+            )
+            .gap(sp(gap)),
         )
         .on_click(cx.listener(move |ws, _, _, cx| {
             cx.stop_propagation();
@@ -634,7 +644,8 @@ fn list(
     cx: &mut Context<Workspace>,
 ) -> AnyElement {
     // A table needs room for its five columns.
-    let narrow = compact || ws.screen_width() < size::THREAD.to_pixels(ws.rem());
+    let narrow =
+        compact || ws.screen_width() < size::THREAD.to_pixels(ws.rem());
     let mut rows: Vec<AnyElement> = Vec::new();
     if !narrow {
         rows.push(

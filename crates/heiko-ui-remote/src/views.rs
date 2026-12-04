@@ -839,8 +839,11 @@ impl Workspace {
             if card.data.result.is_none() {
                 continue;
             }
-            let steps =
-                self.card_contributions(heiko_ui_plugin::points::CARD, run, card);
+            let steps = self.card_contributions(
+                heiko_ui_plugin::points::CARD,
+                run,
+                card,
+            );
             for (_, step) in steps.into_iter().take(1) {
                 for part in step.receipt {
                     if let heiko_ui_plugin::step::Receipt::Diff {

@@ -55,7 +55,15 @@ pub const PHONE_TAIL: usize = 1;
 /// What a run's one item is, in the order that decides it: a run with
 /// several things to wait for shows the first.
 #[derive(
-    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize,
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    PartialOrd,
+    Ord,
+    Hash,
+    Serialize,
     Deserialize,
 )]
 #[serde(rename_all = "snake_case")]
@@ -344,7 +352,10 @@ impl Workspace {
     fn work_out_waiting(&self, project: &ProjectId) -> Vec<Item> {
         // A project the person removed has no inbox: History names its
         // runs, and nothing of it waits.
-        if self.catalog.project(project).is_some_and(|project| project.hidden)
+        if self
+            .catalog
+            .project(project)
+            .is_some_and(|project| project.hidden)
         {
             return Vec::new();
         }
@@ -532,7 +543,10 @@ impl Workspace {
         // Conflicts the person said they will resolve themselves wait
         // on nobody.
         if matches!(attention, Attention::ConflictsOnMain { .. })
-            && run.main_conflicts.as_ref().is_some_and(|left| left.dismissed)
+            && run
+                .main_conflicts
+                .as_ref()
+                .is_some_and(|left| left.dismissed)
         {
             return None;
         }
@@ -820,9 +834,7 @@ impl Workspace {
         if matches!(self.route, Route::Inbox { done: true, .. }) {
             return None;
         }
-        self.inbox_waiting()
-            .into_iter()
-            .nth(self.inbox_selected()?)
+        self.inbox_waiting().into_iter().nth(self.inbox_selected()?)
     }
 
     /// The answered item that is selected.
@@ -1061,8 +1073,8 @@ impl Workspace {
             .waiting_in(&project)
             .into_iter()
             .find(|item| matches!(&item.run, Some((of, _)) if of == run));
-        let Some((id, rank)) = item
-            .and_then(|item| Some((item.id, item.run?.1)))
+        let Some((id, rank)) =
+            item.and_then(|item| Some((item.id, item.run?.1)))
         else {
             return;
         };
@@ -1215,9 +1227,10 @@ impl Workspace {
             return;
         };
         let plugin = self
-            .contributions_by(points::RUN_ROW, &points::AtRun {
-                run: view.info(),
-            })
+            .contributions_by(
+                points::RUN_ROW,
+                &points::AtRun { run: view.info() },
+            )
             .into_iter()
             .next()
             .map(|(plugin, _)| plugin);
@@ -1281,8 +1294,11 @@ impl Workspace {
         };
         let origin = crate::plugins::Origin {
             run: None,
-            params: [(crate::route::PROJECT_PARAM.to_owned(), project.0.clone())]
-                .into(),
+            params: [(
+                crate::route::PROJECT_PARAM.to_owned(),
+                project.0.clone(),
+            )]
+            .into(),
         };
         // Said before the plugin acts: its item may be gone at once.
         self.answering(project, id, Answer::Said(said), cx);
@@ -1310,9 +1326,7 @@ pub fn stopped_line(status: &RunStatus) -> String {
 
 /// The issues of `book` that are ready to pick up: those of its first
 /// column that show with no filter on.
-pub fn ready_issues(
-    book: &points::IssueBook,
-) -> Vec<&points::IssueHead> {
+pub fn ready_issues(book: &points::IssueBook) -> Vec<&points::IssueHead> {
     book.columns
         .first()
         .map(|first| {
@@ -1421,8 +1435,14 @@ mod tests {
         let asks = Attention::Asks {
             question: "Which one?".into(),
         };
-        assert_eq!(waits(&asks, &RunStatus::Running, None, false), Some(Rank::Ask));
-        assert_eq!(waits(&asks, &RunStatus::Running, None, true), Some(Rank::Ask));
+        assert_eq!(
+            waits(&asks, &RunStatus::Running, None, false),
+            Some(Rank::Ask)
+        );
+        assert_eq!(
+            waits(&asks, &RunStatus::Running, None, true),
+            Some(Rank::Ask)
+        );
         let ready = Attention::ReadyToLand { changes: 2 };
         assert_eq!(waits(&ready, &done, None, false), Some(Rank::Land));
         assert_eq!(waits(&ready, &done, None, true), None);
@@ -1430,7 +1450,10 @@ mod tests {
             waits(&Attention::Idle, &done, Some(Tone::Danger), false),
             Some(Rank::Stopped)
         );
-        assert_eq!(waits(&Attention::Idle, &done, Some(Tone::Good), false), None);
+        assert_eq!(
+            waits(&Attention::Idle, &done, Some(Tone::Good), false),
+            None
+        );
         assert_eq!(
             waits(
                 &Attention::Idle,
@@ -1465,7 +1488,12 @@ mod tests {
     #[test]
     fn names_are_listed_as_a_sentence_says_them() {
         let names = |names: &[&str]| {
-            listed(&names.iter().map(|name| (*name).to_owned()).collect::<Vec<_>>())
+            listed(
+                &names
+                    .iter()
+                    .map(|name| (*name).to_owned())
+                    .collect::<Vec<_>>(),
+            )
         };
         assert_eq!(names(&[]), "");
         assert_eq!(names(&["a"]), "a");

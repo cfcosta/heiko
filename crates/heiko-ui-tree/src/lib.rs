@@ -895,7 +895,9 @@ impl<'a> Draw<'a> {
                                 .min_w(size::NONE)
                                 // The first thing drawn has no room
                                 // over it.
-                                .when(place.first, |title| title.mt(size::NONE)),
+                                .when(place.first, |title| {
+                                    title.mt(size::NONE)
+                                }),
                         )
                         .children(self.beside(side)),
                     title.clone(),
@@ -1044,18 +1046,17 @@ impl<'a> Draw<'a> {
                     .max(rows.iter().map(Vec::len).max().unwrap_or(0))
                     .min(MAX_CHILDREN);
                 let first_non_empty = rows.iter().find(|row| !row.is_empty());
-                let align: &[Align] = match first_non_empty
-                    .and_then(|row| row.last())
-                {
-                    Some(
-                        Node::Text { .. }
-                        | Node::Rich { .. }
-                        | Node::Markdown { .. }
-                        | Node::Code { .. }
-                        | Node::Stack { .. },
-                    ) => [Align::Left; MAX_CHILDREN].as_slice(),
-                    _ => &[],
-                };
+                let align: &[Align] =
+                    match first_non_empty.and_then(|row| row.last()) {
+                        Some(
+                            Node::Text { .. }
+                            | Node::Rich { .. }
+                            | Node::Markdown { .. }
+                            | Node::Code { .. }
+                            | Node::Stack { .. },
+                        ) => [Align::Left; MAX_CHILDREN].as_slice(),
+                        _ => &[],
+                    };
                 div()
                     .flex()
                     .flex_col()
@@ -1383,7 +1384,9 @@ impl<'a> Draw<'a> {
                 )
                 .into_any_element()
             }
-            Node::Tool { name } => tool_chip(name.clone(), t).into_any_element(),
+            Node::Tool { name } => {
+                tool_chip(name.clone(), t).into_any_element()
+            }
             Node::Note {
                 title,
                 pill,
@@ -1562,7 +1565,8 @@ impl<'a> Draw<'a> {
                     .gap(sp(3.))
                     .child(head)
                     .when(open, |column| {
-                        column.children(self.children(children, depth, path, cx))
+                        column
+                            .children(self.children(children, depth, path, cx))
                     })
                     .into_any_element()
             }
@@ -1619,7 +1623,10 @@ impl<'a> Draw<'a> {
                             )
                             .into_iter()
                             .map(|piece| {
-                                div().min_w(size::NONE).max_w_full().child(piece)
+                                div()
+                                    .min_w(size::NONE)
+                                    .max_w_full()
+                                    .child(piece)
                             }),
                         )
                         .child(bar.ml_auto().min_w(size::NONE).max_w_full())
@@ -1782,15 +1789,14 @@ impl<'a> Draw<'a> {
                 ),
                 None => kept("an image", t),
             },
-            Node::Qr { text, size } => {
-                printed_qr_code(text, *size, t).map_or_else(
+            Node::Qr { text, size } => printed_qr_code(text, *size, t)
+                .map_or_else(
                     || {
                         error_line("text too long for a QR code", t)
                             .into_any_element()
                     },
                     IntoElement::into_any_element,
-                )
-            }
+                ),
             Node::Fetched { key, fetch } => match self.fetches {
                 Some(fetches) => match fetches(key, fetch, cx) {
                     Some(Ok(tree)) => {
@@ -2080,9 +2086,9 @@ impl<'a> Draw<'a> {
                     Kind::Ghost => (BtnKind::Ghost, t.text_soft),
                 };
                 let leading = match glyph.as_deref().map(Icon::named) {
-                    Some(Some(glyph)) => {
-                        Some(icon(glyph, IconSize::BASE, ink).into_any_element())
-                    }
+                    Some(Some(glyph)) => Some(
+                        icon(glyph, IconSize::BASE, ink).into_any_element(),
+                    ),
                     Some(None) => {
                         return error_line(
                             format!(
@@ -2225,24 +2231,22 @@ impl<'a> Draw<'a> {
                 receipt,
                 state,
                 icon,
-            } => {
-                feed_row(
-                    step_glyph(*kind, icon.as_deref(), *state, t),
-                    tool.clone(),
-                    subject.clone(),
-                    true,
-                    (!receipt.is_empty()).then(|| {
-                        div()
-                            .max_w(size::RECEIPT)
-                            .truncate()
-                            .child(receipt.clone())
-                            .into_any_element()
-                    }),
-                    t,
-                )
-                .max_w_full()
-                .into_any_element()
-            }
+            } => feed_row(
+                step_glyph(*kind, icon.as_deref(), *state, t),
+                tool.clone(),
+                subject.clone(),
+                true,
+                (!receipt.is_empty()).then(|| {
+                    div()
+                        .max_w(size::RECEIPT)
+                        .truncate()
+                        .child(receipt.clone())
+                        .into_any_element()
+                }),
+                t,
+            )
+            .max_w_full()
+            .into_any_element(),
             Node::Figure { text } => figure(text.clone(), t).into_any_element(),
             Node::Invalid { why } => {
                 error_line(why.clone(), t).into_any_element()

@@ -329,7 +329,11 @@ impl Workspace {
                 .flex()
                 .items_center()
                 .gap(sp(2.5))
-                .h(if compact { size::BUTTON_TOUCH } else { size::MENU_ROW })
+                .h(if compact {
+                    size::BUTTON_TOUCH
+                } else {
+                    size::MENU_ROW
+                })
                 .px(sp(2.))
                 .rounded(radius::SELECTED)
                 .cursor_pointer()
@@ -434,7 +438,10 @@ mod tests {
         assert_eq!(to - from, count.min(MENU_ROWS));
         if count > 0 {
             let selected = selected.min(count - 1);
-            assert!((from..to).contains(&selected), "{selected} in {from}..{to}");
+            assert!(
+                (from..to).contains(&selected),
+                "{selected} in {from}..{to}"
+            );
         }
     }
 
@@ -442,7 +449,8 @@ mod tests {
     /// so the rows do not jump.
     #[hegel::test(test_cases = 300)]
     fn the_menu_window_moves_a_row_at_a_time(tc: hegel::TestCase) {
-        let count = tc.draw(gs::integers::<usize>().min_value(1).max_value(200));
+        let count =
+            tc.draw(gs::integers::<usize>().min_value(1).max_value(200));
         let selected = tc.draw(gs::integers::<usize>().max_value(count - 1));
         let next = (selected + 1).min(count - 1);
         let (from, _) = menu_window(count, selected);

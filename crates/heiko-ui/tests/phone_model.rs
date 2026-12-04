@@ -119,14 +119,14 @@ use heiko_ui_remote::{
     update::HostUpdate,
 };
 use serde_json::json;
-
-use crate::common::projects::{self, World, assert_projects_hold};
 use tokio::{
     net::{TcpListener, TcpStream},
     runtime::Runtime,
     sync::mpsc::UnboundedReceiver,
     task::AbortHandle,
 };
+
+use crate::common::projects::{self, World, assert_projects_hold};
 
 /// How many times the test looks before it gives up on the phone.
 const LOOKS: usize = 300;
@@ -336,8 +336,8 @@ impl Computer {
         };
         // Its projects, their repositories and their runs, after its
         // own.
-        let world = world
-            .map(|world| world.after(Catalog::default(), runs.clone()));
+        let world =
+            world.map(|world| world.after(Catalog::default(), runs.clone()));
         let (listed, runs) = match world {
             Some(world) => (world.catalog, world.runs),
             None => (Catalog::default(), runs),
@@ -383,31 +383,39 @@ impl Computer {
             // at the computer or the phone's once it arrives: the hiding
             // joins what every interface shares, its list changes, and
             // the catalog it has then goes out.
-            cx.subscribe(&workspace, |workspace, event: &WorkspaceEvent, cx| {
-                let change: Box<dyn FnOnce(&mut Catalog)> = match event.clone()
-                {
-                    WorkspaceEvent::HideProject { project, .. } => {
-                        Box::new(move |catalog| {
-                            projects::host::hide(catalog, &project)
-                        })
-                    }
-                    WorkspaceEvent::RenameProject { project, name } => {
-                        Box::new(move |catalog| {
-                            projects::host::rename(catalog, &project, &name)
-                        })
-                    }
-                    _ => return,
-                };
-                let delta = event.class_a_stamp().and_then(|(_, delta)| delta);
-                workspace.update(cx, |ws, cx| {
-                    if let Some(delta) = delta {
-                        ws.apply(HostUpdate::ClassADelta(Box::new(delta)), cx);
-                    }
-                    let mut catalog = ws.catalog().clone();
-                    change(&mut catalog);
-                    ws.apply(HostUpdate::catalog(catalog), cx);
-                });
-            })
+            cx.subscribe(
+                &workspace,
+                |workspace, event: &WorkspaceEvent, cx| {
+                    let change: Box<dyn FnOnce(&mut Catalog)> = match event
+                        .clone()
+                    {
+                        WorkspaceEvent::HideProject { project, .. } => {
+                            Box::new(move |catalog| {
+                                projects::host::hide(catalog, &project)
+                            })
+                        }
+                        WorkspaceEvent::RenameProject { project, name } => {
+                            Box::new(move |catalog| {
+                                projects::host::rename(catalog, &project, &name)
+                            })
+                        }
+                        _ => return,
+                    };
+                    let delta =
+                        event.class_a_stamp().and_then(|(_, delta)| delta);
+                    workspace.update(cx, |ws, cx| {
+                        if let Some(delta) = delta {
+                            ws.apply(
+                                HostUpdate::ClassADelta(Box::new(delta)),
+                                cx,
+                            );
+                        }
+                        let mut catalog = ws.catalog().clone();
+                        change(&mut catalog);
+                        ws.apply(HostUpdate::catalog(catalog), cx);
+                    });
+                },
+            )
             .detach();
             mirror::app(&workspace, cx)
         });
@@ -1060,7 +1068,11 @@ impl Machine {
     }
 
     /// The phone hides, or renames, one of its computer's projects.
-    fn change_project(&mut self, project: &heiko_ui_plugin::ProjectId, hide: bool) {
+    fn change_project(
+        &mut self,
+        project: &heiko_ui_plugin::ProjectId,
+        hide: bool,
+    ) {
         self.changes += 1;
         let n = self.changes;
         let phone = self.phone();
@@ -1576,8 +1588,11 @@ fn two_projects(prefix: &str) -> Option<World> {
         let main = format!("{name}-main");
         catalog.repos.push(heiko_ui_remote::catalog::Repo {
             main: Some(RunId(main.as_str().into())),
-            ..heiko_ui_remote::catalog::Repo::new(&*name, format!("/home/p/{name}"))
-                .in_project(&*project)
+            ..heiko_ui_remote::catalog::Repo::new(
+                &*name,
+                format!("/home/p/{name}"),
+            )
+            .in_project(&*project)
         });
         runs.push(projects::run_in(&main, "main", &project, &name));
     }
@@ -1591,7 +1606,8 @@ fn two_projects(prefix: &str) -> Option<World> {
 /// state, so it settles on what that computer shows.
 #[test]
 fn a_phone_that_closed_mid_pairing_keeps_nothing_of_the_other_computer() {
-    let mut m = Machine::with_worlds(vec![two_projects("a"), two_projects("b")]);
+    let mut m =
+        Machine::with_worlds(vec![two_projects("a"), two_projects("b")]);
     m.pair_with(1);
     m.settle();
     m.change_project(&heiko_ui_plugin::ProjectId::from("b0"), true);
@@ -1634,7 +1650,8 @@ fn a_phone_that_switches_shows_the_new_computers_views() {
 /// interface shared of the hiding.
 #[test]
 fn a_project_listed_again_by_a_new_repository_stays_listed_on_the_phone() {
-    let mut m = Machine::with_worlds(vec![two_projects("a"), two_projects("b")]);
+    let mut m =
+        Machine::with_worlds(vec![two_projects("a"), two_projects("b")]);
     m.pair_by_typing_with(1);
     m.settle();
     let b0 = heiko_ui_plugin::ProjectId::from("b0");
@@ -1649,9 +1666,11 @@ fn a_project_listed_again_by_a_new_repository_stays_listed_on_the_phone() {
     m.network(true);
     m.settle();
     let computer = &mut m.computers[1];
-    let mut catalog =
-        computer.workspace.read_with(&computer.cx, |ws, _| ws.catalog().clone());
-    let (repo, main) = projects::host::add_repo(&mut catalog, &b0, "b0-added-2");
+    let mut catalog = computer
+        .workspace
+        .read_with(&computer.cx, |ws, _| ws.catalog().clone());
+    let (repo, main) =
+        projects::host::add_repo(&mut catalog, &b0, "b0-added-2");
     let project = catalog.project(&b0).unwrap().clone();
     computer.workspace.update(&mut computer.cx, |ws, cx| {
         ws.apply(

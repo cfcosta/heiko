@@ -30,15 +30,7 @@ use heiko_ui_plugin::{
     SlashCommand,
     UiPlugin,
     ViewCx,
-    points::{
-        self,
-        AtApp,
-        AtProject,
-        AtRun,
-        InboxItem,
-        InboxMark,
-        InboxOpen,
-    },
+    points::{self, AtApp, AtProject, AtRun, InboxItem, InboxMark, InboxOpen},
     tree::{self, Node, draft_key},
 };
 use serde_json::{Value, json};
@@ -422,8 +414,7 @@ pub(crate) fn on_action(
             else {
                 return;
             };
-            if let Some(settings) = with_setting(view.settings, &field, value)
-            {
+            if let Some(settings) = with_setting(view.settings, &field, value) {
                 view.save_settings(&settings);
             }
         }

@@ -62,7 +62,7 @@ use heiko_ui_remote::{
     view::RunView,
     workspace::Synced,
 };
-use heiko_vcs_host::{Identity, Checkout, CheckoutRepo};
+use heiko_vcs_host::{Checkout, CheckoutRepo, Identity};
 use serde_json::Value;
 use tokio::sync::{mpsc::UnboundedReceiver, oneshot};
 
@@ -115,8 +115,7 @@ pub fn layout(tc: &TestCase) -> Layout {
     let layout = HOMES[..projects]
         .iter()
         .map(|home| {
-            let more =
-                tc.draw(gs::integers::<usize>().max_value(left.min(2)));
+            let more = tc.draw(gs::integers::<usize>().max_value(left.min(2)));
             left -= more;
             std::iter::once((*home).to_owned())
                 .chain(["b", "c"][..more].iter().map(|n| format!("{home}-{n}")))

@@ -29,10 +29,10 @@ use heiko_agent::{
 };
 use heiko_testing::block_on_io as block_on;
 use heiko_vcs_host::{
+    CheckoutRepo,
     DESCRIPTION_PREFIX,
     Identity,
     JjEnv,
-    CheckoutRepo,
     Vcs,
     VcsPlugin,
     is_heikos,

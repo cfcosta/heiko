@@ -37,11 +37,11 @@ use heiko_ui::{
 use heiko_ui_plugin::vcs::SetupStep;
 use heiko_ui_remote::{Workspace, catalog::Catalog, models::ModelChoice};
 use heiko_vcs_host::{
+    Checkout,
+    CheckoutRepo,
     Identity,
     JjEnv,
     Layout,
-    Checkout,
-    CheckoutRepo,
     local::{Refusal, State, Step},
 };
 use serde_json::json;

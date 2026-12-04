@@ -101,11 +101,7 @@ pub fn phone_back(label: impl Into<SharedString>, t: &Theme) -> Div {
 /// tab at its own width (`.ph .tabx`), which scrolls sideways when the
 /// tabs do not fit. The probe knows it as a sideways scroller, so a
 /// tab past the screen's side breaks no layout law.
-pub fn phone_tabs(
-    id: &'static str,
-    tabs: Vec<AnyElement>,
-    t: &Theme,
-) -> Div {
+pub fn phone_tabs(id: &'static str, tabs: Vec<AnyElement>, t: &Theme) -> Div {
     crate::probe::scroller(tab_row(id, tabs, t), id)
 }
 

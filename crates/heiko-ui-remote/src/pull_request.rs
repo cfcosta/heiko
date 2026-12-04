@@ -17,7 +17,9 @@ pub struct PrCommit {
     pub removed: u32,
 }
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(
+    Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize,
+)]
 pub enum Checks {
     Running,
     Passed,
@@ -28,7 +30,9 @@ pub enum Checks {
 }
 
 /// Aggregate code-review standing on an open pull request (ADR 0077).
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(
+    Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize,
+)]
 #[serde(rename_all = "snake_case")]
 pub enum Review {
     #[default]
@@ -287,8 +291,7 @@ impl PullRequest {
                 PrState::Merged { .. } => {}
                 PrState::Opened {
                     checks: Checks::Passed | Checks::None,
-                    review:
-                        Review::Approved | Review::None | Review::Pending,
+                    review: Review::Approved | Review::None | Review::Pending,
                     mergeable: true,
                     ..
                 } => {

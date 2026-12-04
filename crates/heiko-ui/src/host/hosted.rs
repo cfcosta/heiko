@@ -45,7 +45,8 @@ impl Host {
         list: &Arc<Mutex<ProjectList>>,
         pushes: &mpsc::UnboundedSender<Push>,
     ) -> heiko_ui_plugin::Jobs {
-        let (live, list, config) = (repos.clone(), list.clone(), config.clone());
+        let (live, list, config) =
+            (repos.clone(), list.clone(), config.clone());
         let pushes = pushes.clone();
         heiko_ui_plugin::Jobs::new(
             runtime.handle().clone(),
@@ -400,8 +401,8 @@ impl Host {
             if only.is_some_and(|plugin| hosted.plugin.name() != plugin) {
                 continue;
             }
-            let settings =
-                self.plugin_settings(hosted.plugin.as_ref(), Some(&ctx.project.0));
+            let settings = self
+                .plugin_settings(hosted.plugin.as_ref(), Some(&ctx.project.0));
             launchers.extend(
                 hosted.plugin.launcher(&hosted.state, &ctx, &settings).await,
             );
@@ -506,8 +507,10 @@ impl Host {
     pub(super) async fn starting(&self, run: &RunCtx) -> Vec<(String, Value)> {
         let mut said = Vec::new();
         for hosted in &self.hosted {
-            let settings = self
-                .plugin_settings(hosted.plugin.as_ref(), Some(&run.project.id.0));
+            let settings = self.plugin_settings(
+                hosted.plugin.as_ref(),
+                Some(&run.project.id.0),
+            );
             said.extend(
                 hosted
                     .plugin
@@ -697,10 +700,7 @@ impl Registered {
         RunCtx {
             kind,
             project: self.project.clone(),
-            repos: std::iter::once(&self.repo)
-                .chain(others)
-                .cloned()
-                .collect(),
+            repos: std::iter::once(&self.repo).chain(others).cloned().collect(),
             model: choice.model.clone(),
             effort: choice
                 .effort

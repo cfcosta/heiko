@@ -21,7 +21,7 @@ use heiko_agents_host::{
     registry::{Registry, VERSION_TRIGGER},
 };
 use heiko_testing::block_on_io;
-use heiko_vcs_host::{Identity, JjRepository, JjVcs, Checkout, CheckoutRepo};
+use heiko_vcs_host::{Checkout, CheckoutRepo, Identity, JjRepository, JjVcs};
 
 const EVENING: &str = r#"
 local heiko = require("heiko")

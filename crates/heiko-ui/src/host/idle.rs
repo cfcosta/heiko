@@ -259,13 +259,7 @@ impl Host {
                 .base
                 .clone()
                 .instructions(registered.instructions(kind));
-            for_model(
-                base,
-                &choice,
-                window,
-                self.record_for(&repo.name),
-                None,
-            )
+            for_model(base, &choice, window, self.record_for(&repo.name), None)
         };
         let ctx = registered.run(kind, &choice, Services::default(), &[]);
         let agent = registered.agent_plugins(agent, &ctx).await?;

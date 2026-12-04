@@ -90,7 +90,11 @@ pub mod host {
 
     /// The repository moves to the project `to`; a project it leaves
     /// empty stays listed (ADR 0076). Says whether it moved.
-    pub fn move_repo(catalog: &mut Catalog, name: &str, to: &ProjectId) -> bool {
+    pub fn move_repo(
+        catalog: &mut Catalog,
+        name: &str,
+        to: &ProjectId,
+    ) -> bool {
         let Some(repo) = catalog.repo(name) else {
             return false;
         };
@@ -145,7 +149,12 @@ pub fn listing(catalog: &Catalog) -> Listing {
                 .filter_map(|id| catalog.repo_by_id(id))
                 .map(|repo| (repo.name.clone(), repo.hidden))
                 .collect();
-            (project.id.clone(), project.name.clone(), project.hidden, repos)
+            (
+                project.id.clone(),
+                project.name.clone(),
+                project.hidden,
+                repos,
+            )
         })
         .collect()
 }
@@ -197,7 +206,8 @@ pub fn world_of(
     projects: usize,
     chats: usize,
 ) -> World {
-    let count = tc.draw(gs::integers::<usize>().min_value(1).max_value(projects));
+    let count =
+        tc.draw(gs::integers::<usize>().min_value(1).max_value(projects));
     let mut catalog = Catalog::default();
     let mut runs = Vec::new();
     for p in 0..count {

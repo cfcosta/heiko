@@ -34,7 +34,7 @@ Where it keeps its files (`HostConfig`):
 | `$XDG_DATA_HOME/heiko/runs.db`          | The run store                                         |
 | `$XDG_DATA_HOME/heiko/uploads`          | The images the person sent, by key, for interfaces    |
 | `$XDG_DATA_HOME/heiko/repos`            | The checkouts                                         |
-| `$XDG_DATA_HOME/heiko/projects.json`       | The repositories heiko lists                          |
+| `$XDG_DATA_HOME/heiko/projects.json`    | The repositories heiko lists                          |
 | `$XDG_CONFIG_HOME/heiko/models.json`    | The person's model choices                            |
 | `$XDG_CONFIG_HOME/heiko/interface.json` | Interface settings (`reduce_motion`, `notifications`) |
 | `~/.agents/skills`                      | The person's skills (heiko-skills, a Luau package)    |

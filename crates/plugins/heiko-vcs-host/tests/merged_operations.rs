@@ -13,7 +13,7 @@
 use std::sync::Arc;
 
 use hegel::{TestCase, generators as gs};
-use heiko_vcs_host::{HEIKO_OP_ATTRIBUTE, Identity, CheckoutRepo, is_heikos};
+use heiko_vcs_host::{CheckoutRepo, HEIKO_OP_ATTRIBUTE, Identity, is_heikos};
 use jj_lib::{
     backend::CommitId,
     repo::{ReadonlyRepo, Repo as _},

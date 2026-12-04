@@ -514,10 +514,8 @@ fn rotation_jitter() -> RunView {
         }),
         ..Default::default()
     };
-    for (landing, counts) in view
-        .landings
-        .iter_mut()
-        .zip([ready(3, 1), ready(12, 0)])
+    for (landing, counts) in
+        view.landings.iter_mut().zip([ready(3, 1), ready(12, 0)])
     {
         *landing = heiko_ui_remote::view::RepoLanding {
             repo: landing.repo.clone(),

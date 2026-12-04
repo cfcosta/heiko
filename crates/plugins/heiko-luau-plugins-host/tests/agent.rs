@@ -47,7 +47,6 @@ fn run_of(kind: &str, project: &str, model: &str) -> serde_json::Value {
     })
 }
 
-
 const EVERY_DAY: &str = r#"
 local heiko = require("heiko")
 local ui = heiko.ui
@@ -2588,11 +2587,8 @@ return heiko.plugin {{
             .turn(|t| t.text("ok"))
     };
     let store = block_on_io(heiko_store_sqlite::memory()).unwrap();
-    let plugins = LuauPlugins::new(
-        plugins_vec,
-        run_of("main", "r", &model_id),
-        None,
-    );
+    let plugins =
+        LuauPlugins::new(plugins_vec, run_of("main", "r", &model_id), None);
     let agent = Agent::new(llm.clone())
         .model(&model_id)
         .tool(ExecCommand)

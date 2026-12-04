@@ -486,9 +486,11 @@ impl Host {
         let workspace = intent.child_workspace.clone();
         self.workspace_closed(&child, &repository.workspace_dir(&workspace))
             .await;
-        repository.forget_workspaces(vec![workspace.clone()]).await?;
-        let _ = tokio::fs::remove_dir_all(self.runs_dir().join(&workspace))
-            .await;
+        repository
+            .forget_workspaces(vec![workspace.clone()])
+            .await?;
+        let _ =
+            tokio::fs::remove_dir_all(self.runs_dir().join(&workspace)).await;
         self.cut(LandingStep::Workspace)?;
         repository.forget_run(&child).await?;
         // Its workspace has the same name in each repository: the name
@@ -577,16 +579,14 @@ impl Host {
                 continue;
             };
             let repository = slot.repository().await?;
-            let child_head = match repository
-                .newest(child, &child_workspace)
-                .await?
-            {
-                Newest::Commit(head) => head,
-                Newest::Uncommitted => anyhow::bail!(
-                    "{name} has uncommitted or oversized untracked files; \
+            let child_head =
+                match repository.newest(child, &child_workspace).await? {
+                    Newest::Commit(head) => head,
+                    Newest::Uncommitted => anyhow::bail!(
+                        "{name} has uncommitted or oversized untracked files; \
                      commit or recover before landing"
-                ),
-            };
+                    ),
+                };
             let (parent_workspace, onto) = match &stacked_parent {
                 Some(parent) => (
                     self.workspace_of(parent).await?,
@@ -1319,7 +1319,8 @@ impl Host {
             .filter(|id| *id != kept && !running.contains(id))
             .collect();
         for other in family {
-            let entries = store.plugin_entries(&other, WORKSPACE_PLUGIN).await?;
+            let entries =
+                store.plugin_entries(&other, WORKSPACE_PLUGIN).await?;
             let names: Vec<String> = entries
                 .iter()
                 .filter_map(|(_, body)| home_link(body))

@@ -385,8 +385,7 @@ fn toggles_round_trip_through_the_settings(tc: TestCase) {
             name: name.to_owned(),
             enabled: toggle.enabled,
         };
-        settings =
-            heiko_mcp_host::apply(&settings, &none, &[], &act).unwrap();
+        settings = heiko_mcp_host::apply(&settings, &none, &[], &act).unwrap();
         model.insert((project, name), !toggle.enabled);
         let saved = serde_json::to_value(&settings).unwrap();
         assert_eq!(
@@ -410,8 +409,7 @@ fn toggles_round_trip_through_the_settings(tc: TestCase) {
             name: name.to_owned(),
             enabled: true,
         };
-        settings =
-            heiko_mcp_host::apply(&settings, &none, &[], &act).unwrap();
+        settings = heiko_mcp_host::apply(&settings, &none, &[], &act).unwrap();
     }
     assert_eq!(serde_json::to_value(&settings).unwrap(), json!({}));
 }
@@ -1093,12 +1091,7 @@ impl Window_ {
     /// project `project`, or the user's page of them without one: finds
     /// it in the page's tree, and carries out its action as the
     /// interface would.
-    fn click(
-        &mut self,
-        project: Option<&str>,
-        servers: &Servers,
-        label: &str,
-    ) {
+    fn click(&mut self, project: Option<&str>, servers: &Servers, label: &str) {
         let (repos, params, data) = match project {
             Some(project) => (
                 BTreeMap::from([(project.to_owned(), servers.clone())]),
@@ -2363,7 +2356,10 @@ fn a_server_that_asks_is_the_boards_item() {
     }
     // Left for later: no item, and the page still has it beside Approve.
     let later = Servers {
-        pending: vec![heiko_mcp::ui::PendingRow { later: true, ..demo }],
+        pending: vec![heiko_mcp::ui::PendingRow {
+            later: true,
+            ..demo
+        }],
         ..Servers::default()
     };
     assert!(ui::inbox_items("p", &later).is_empty());

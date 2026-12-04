@@ -342,10 +342,9 @@ fn listen_on(phones: &PhonesData) -> Vec<Node> {
         header(
             "Listen on",
             match &phones.listening {
-                Some(address) => vec![
-                    status(State::Met, "Listening"),
-                    num(address.clone()),
-                ],
+                Some(address) => {
+                    vec![status(State::Met, "Listening"), num(address.clone())]
+                }
                 None => vec![status(State::Idle, "Not listening")],
             },
             vec![],

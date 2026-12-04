@@ -44,6 +44,8 @@ pub mod model;
 pub mod notify;
 pub mod points;
 pub mod pr_draft;
+#[cfg(test)]
+mod project_tests;
 pub mod provider;
 pub mod registry;
 pub mod run;
@@ -52,8 +54,6 @@ pub mod slots;
 pub mod step;
 pub mod store;
 pub mod sub_agent_policy;
-#[cfg(test)]
-mod project_tests;
 #[cfg(any(test, feature = "testing"))]
 pub mod testing;
 pub mod title;
@@ -83,11 +83,11 @@ pub use host::{
     OutsideResources,
     OutsideTools,
     Place,
+    ProjectCtx,
+    ProjectId,
     Prompt,
     Push,
     RepoCtx,
-    ProjectCtx,
-    ProjectId,
     RepoId,
     RepoLauncher,
     ResourceSource,
@@ -100,7 +100,6 @@ pub use host::{
     RunRepos,
     RunStarted,
     RunWake,
-    Wake,
     SHIPPED_SKILLS,
     SavedSettings,
     SkillsDir,
@@ -111,6 +110,7 @@ pub use host::{
     Unattended,
     UnattendedRepo,
     UnattendedSource,
+    Wake,
     Waking,
     WatchError,
     WorkspaceDir,
@@ -637,7 +637,8 @@ pub trait HostHalf: Send + Sync + 'static {
         _host: &Self::Host,
         _project: &ProjectCtx,
         _cx: &HostCx,
-    ) -> impl Future<Output = <Self::Plugin as UiPlugin>::ProjectData> + Send {
+    ) -> impl Future<Output = <Self::Plugin as UiPlugin>::ProjectData> + Send
+    {
         std::future::ready(Default::default())
     }
 

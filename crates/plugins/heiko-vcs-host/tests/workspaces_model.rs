@@ -55,9 +55,9 @@ use heiko_agent::{
 use heiko_ai::message::InputBlock;
 use heiko_testing::{block_on, git::git};
 use heiko_vcs_host::{
+    CheckoutRepo,
     Identity,
     MAIN_WORKSPACE,
-    CheckoutRepo,
     UpdateFrom,
     Vcs,
     VcsPlugin,
@@ -401,7 +401,8 @@ impl Machine {
             .to_owned();
         let trunk_name = checkout.trunk_name().unwrap();
         let turn = block_on(main.vcs.end_turn(trunk_name, None)).unwrap();
-        let chat = Workspace::new(checkout.add_workspace("chat", head).unwrap());
+        let chat =
+            Workspace::new(checkout.add_workspace("chat", head).unwrap());
         let (_, status) = chat.ok("vcs_status", json!({}));
         let wc_id = status["working_copy"]["change_id"]
             .as_str()
@@ -1402,7 +1403,8 @@ fn a_chat_on_main() -> (
 ) {
     let (home, checkout, main) = checkout();
     let name = checkout.trunk_name().unwrap();
-    std::fs::write(checkout.main_dir().to_owned().join("b.txt"), "b\n").unwrap();
+    std::fs::write(checkout.main_dir().to_owned().join("b.txt"), "b\n")
+        .unwrap();
     let (_, committed) = main.ok("vcs_commit", json!({ "message": "Add b" }));
     block_on(main.vcs.end_turn(name, None)).unwrap();
     let head = committed["committed"]["commit_id"].as_str().unwrap();

@@ -56,10 +56,7 @@
                         "type": "string"
                       }
                     },
-                    "required": [
-                      "label",
-                      "description"
-                    ],
+                    "required": ["label", "description"],
                     "type": "object"
                   },
                   "maxItems": 4,
@@ -71,11 +68,7 @@
                   "type": "string"
                 }
               },
-              "required": [
-                "question",
-                "header",
-                "options"
-              ],
+              "required": ["question", "header", "options"],
               "type": "object"
             },
             "maxItems": 4,
@@ -83,9 +76,7 @@
             "type": "array"
           }
         },
-        "required": [
-          "questions"
-        ],
+        "required": ["questions"],
         "type": "object"
       },
       "step": true,
@@ -115,17 +106,7 @@
     "setup": false,
     "models": false
   },
-  "actions": [
-    "choose",
-    "decline",
-    "go",
-    "key",
-    "next",
-    "note-done",
-    "note-open",
-    "own",
-    "send"
-  ],
+  "actions": ["choose", "decline", "go", "key", "next", "note-done", "note-open", "own", "send"],
   "events": [],
   "fills": [],
   "compaction": null,

@@ -1121,10 +1121,7 @@ impl heiko_ui_plugin::forge::Forge for LuauForge {
                 number: num,
                 title: answer["title"].as_str().unwrap_or_default().to_owned(),
                 body: answer["body"].as_str().unwrap_or_default().to_owned(),
-                state: answer["state"]
-                    .as_str()
-                    .unwrap_or("open")
-                    .to_owned(),
+                state: answer["state"].as_str().unwrap_or("open").to_owned(),
                 url: answer["url"].as_str().unwrap_or_default().to_owned(),
             })
         })

@@ -11,10 +11,10 @@ use std::collections::BTreeMap;
 use async_trait::async_trait;
 use common::{
     caller_in,
+    checkout_with,
     coder_in,
     heard_sub_agents,
     notes,
-    checkout_with,
     ready_child,
 };
 use hegel::{TestCase, generators as gs};
@@ -122,7 +122,8 @@ fn finalization_commits_exact_bytes_or_keeps_the_child_workspace(tc: TestCase) {
     let limited: bool = tc.draw(gs::booleans());
     for mode in 0..5 {
         let home = tempfile::tempdir().unwrap();
-        let checkout = checkout_with(home.path(), &[("existing.txt", "base\n")]);
+        let checkout =
+            checkout_with(home.path(), &[("existing.txt", "base\n")]);
         let runtime = tokio::runtime::Builder::new_multi_thread()
             .enable_all()
             .build()
@@ -316,7 +317,8 @@ fn finalization_commits_exact_bytes_or_keeps_the_child_workspace(tc: TestCase) {
 fn oversized_untracked_child_files_are_not_discarded() {
     for extra in [1, 32] {
         let home = tempfile::tempdir().unwrap();
-        let checkout = checkout_with(home.path(), &[("existing.txt", "base\n")]);
+        let checkout =
+            checkout_with(home.path(), &[("existing.txt", "base\n")]);
         let runtime = tokio::runtime::Builder::new_multi_thread()
             .enable_all()
             .build()

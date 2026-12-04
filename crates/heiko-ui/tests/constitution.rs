@@ -27,7 +27,7 @@ use heiko_ui_remote::{
     models::ModelChoice,
     view::{Item, RunView, ToolState},
 };
-use heiko_vcs_host::{Identity, Checkout};
+use heiko_vcs_host::{Checkout, Identity};
 use serde_json::{Value, json};
 use tokio::sync::mpsc::UnboundedReceiver;
 

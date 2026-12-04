@@ -77,7 +77,10 @@ impl Workspace {
                 .child(ui::tab_with(
                     None,
                     label,
-                    Some(ui::badge(count.to_string(), false, t).into_any_element()),
+                    Some(
+                        ui::badge(count.to_string(), false, t)
+                            .into_any_element(),
+                    ),
                     on,
                     false,
                     t,
@@ -108,9 +111,15 @@ pub fn render(
         let project = ws.catalog.project_name(ws.project_of(run));
         only.as_ref().is_none_or(|only| ws.project_of(run) == only)
             && (filter.is_empty()
-                || [&*run.title, &*run.agent, &*run.model, project, ws.repo_of(run)]
-                    .iter()
-                    .any(|field| field.to_lowercase().contains(&filter))
+                || [
+                    &*run.title,
+                    &*run.agent,
+                    &*run.model,
+                    project,
+                    ws.repo_of(run),
+                ]
+                .iter()
+                .any(|field| field.to_lowercase().contains(&filter))
                 || status_look(&run.status, t)
                     .1
                     .to_lowercase()
@@ -294,7 +303,9 @@ fn history_row(
                 div()
                     .truncate()
                     .text_color(t.text_soft)
-                    .child(ws.catalog.project_name(ws.project_of(run)).to_owned())
+                    .child(
+                        ws.catalog.project_name(ws.project_of(run)).to_owned(),
+                    )
                     .into_any_element(),
                 div()
                     .truncate()
@@ -318,10 +329,7 @@ fn history_row(
 }
 
 /// What the query returned: a table, or SQLite's reason.
-fn query_result(
-    result: &Result<heiko_store::Table, String>,
-    t: &Theme,
-) -> Div {
+fn query_result(result: &Result<heiko_store::Table, String>, t: &Theme) -> Div {
     let table = match result {
         Err(error) => {
             return div().py(sp(3.)).child(ui::error_line(error.clone(), t));
@@ -333,9 +341,7 @@ fn query_result(
     let cells = |cells: &[String]| -> Vec<AnyElement> {
         cells
             .iter()
-            .map(|cell| {
-                ui::num(cell.clone(), t).truncate().into_any_element()
-            })
+            .map(|cell| ui::num(cell.clone(), t).truncate().into_any_element())
             .collect()
     };
     div()

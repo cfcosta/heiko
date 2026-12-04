@@ -1216,8 +1216,7 @@ pub fn promotion_item_id(run: &RunId, request_id: &str) -> String {
 }
 
 fn inbox_item(request: &promotion::Request, run: &RunId) -> InboxItem {
-    let module =
-        format!("{}@{}", request.root.name(), request.root.version());
+    let module = format!("{}@{}", request.root.name(), request.root.version());
     let answer = |label: &str, decision, primary, said: String| InboxAction {
         label: label.into(),
         action: ACT.into(),

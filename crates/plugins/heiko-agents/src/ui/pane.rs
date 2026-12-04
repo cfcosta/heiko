@@ -153,10 +153,8 @@ mod tests {
                     panic!("a card");
                 };
                 assert!(
-                    format!("{children:?}").contains(&format!(
-                        "picked: {:?}",
-                        choice.value
-                    )),
+                    format!("{children:?}")
+                        .contains(&format!("picked: {:?}", choice.value)),
                     "{field} shows {:?}",
                     choice.value
                 );

@@ -412,11 +412,12 @@ pub(super) fn show_drain(host: &Arc<Host>, report: DrainReport, out: &OutTx) {
     // A chat allowed into this repository from another landed here
     // only: its own card says so, and it ends once it landed in each.
     let came = host.slot(&repo).map(|slot| slot.id);
-    let shown = |run: RunId, landing: Result<Landing, String>| {
-        match came.clone().filter(|_| elsewhere.contains(&run)) {
-            Some(repo) => HostUpdate::LandedIn { run, repo, landing },
-            None => HostUpdate::Landed { run, landing },
-        }
+    let shown = |run: RunId, landing: Result<Landing, String>| match came
+        .clone()
+        .filter(|_| elsewhere.contains(&run))
+    {
+        Some(repo) => HostUpdate::LandedIn { run, repo, landing },
+        None => HostUpdate::Landed { run, landing },
     };
     for (run, landing) in landed {
         send_update(out, shown(run, Ok(landing)));

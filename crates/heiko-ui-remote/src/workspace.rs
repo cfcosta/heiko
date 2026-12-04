@@ -654,9 +654,7 @@ pub struct Workspace {
     /// drawn: a frame asks for it many times, and nothing changes
     /// while it draws. None between frames.
     pub(crate) inbox_frame: std::cell::RefCell<
-        Option<
-            HashMap<heiko_ui_plugin::ProjectId, Vec<crate::inbox::Item>>,
-        >,
+        Option<HashMap<heiko_ui_plugin::ProjectId, Vec<crate::inbox::Item>>>,
     >,
     /// What the person answered in the inbox here, until each item
     /// leaves Waiting and Done says how ([`crate::inbox`]).
@@ -800,7 +798,10 @@ impl Workspace {
                 .takes_images()
         });
         let history_filter = cx.new(|cx| {
-            TextInput::new("Filter by run, project, repository, model or stop", cx)
+            TextInput::new(
+                "Filter by run, project, repository, model or stop",
+                cx,
+            )
         });
         let search = cx.new(|cx| {
             TextInput::new("Search runs, projects, actions", cx)

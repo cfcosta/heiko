@@ -138,7 +138,11 @@ pub fn render(
         .flex_col()
         .bg(t.bg)
         .text_color(t.text_soft)
-        .typeset(if compact { Type::BASE_PHONE } else { Type::BASE })
+        .typeset(if compact {
+            Type::BASE_PHONE
+        } else {
+            Type::BASE
+        })
         .child(bar)
         .child(
             div()
@@ -217,7 +221,8 @@ fn phone_bar(
     } else {
         ui::brand_mark(t).into_any_element()
     };
-    let title = at.map_or_else(|| "Setup".to_owned(), |at| stages[at].name.clone());
+    let title =
+        at.map_or_else(|| "Setup".to_owned(), |at| stages[at].name.clone());
     let place = at.map(|at| {
         ui::num(format!("{}/{}", at + 1, stages.len()), t)
             .text_color(t.dim)
@@ -265,17 +270,20 @@ fn link_card(
             .text_color(color)
             .children(text)
     };
-    let wire = if dashed {
-        // Dashes, cut where the line ends.
-        div()
-            .h(size::LINE)
-            .flex()
-            .gap(sp(1.))
-            .overflow_hidden()
-            .children((0..80).map(|_| div().w(px(5.)).h_full().flex_shrink_0().bg(color)))
-    } else {
-        div().h(size::LINE).bg(color)
-    };
+    let wire =
+        if dashed {
+            // Dashes, cut where the line ends.
+            div()
+                .h(size::LINE)
+                .flex()
+                .gap(sp(1.))
+                .overflow_hidden()
+                .children((0..80).map(|_| {
+                    div().w(px(5.)).h_full().flex_shrink_0().bg(color)
+                }))
+        } else {
+            div().h(size::LINE).bg(color)
+        };
     // The line, on the middle of an icon's height, and the icon over it.
     let line = div()
         .relative()
@@ -291,9 +299,15 @@ fn link_card(
     let service = service.into();
     // The service's mark in its square when the kit has one for its name,
     // else its first letter.
-    let mark = match Brand::named(&service).filter(|brand| brand.svg().is_some()) {
+    let mark = match Brand::named(&service)
+        .filter(|brand| brand.svg().is_some())
+    {
         Some(brand) => ui::brand_icon(brand, 11., t.text).into_any_element(),
-        None => service.chars().take(1).collect::<String>().into_any_element(),
+        None => service
+            .chars()
+            .take(1)
+            .collect::<String>()
+            .into_any_element(),
     };
     let end = |mark: AnyElement, name: SharedString| {
         div()
@@ -328,7 +342,10 @@ fn link_card(
                 .gap(sp(1.))
                 .child(word(words.0, t.dim))
                 .child(line)
-                .child(word(words.1, state.map_or(t.dim, |s| ui::status_color(s, t)))),
+                .child(word(
+                    words.1,
+                    state.map_or(t.dim, |s| ui::status_color(s, t)),
+                )),
         )
         .child(end(
             ui::project_square(mark, SquareLook::Dim, t).into_any_element(),
@@ -412,7 +429,12 @@ fn headline(
         .flex()
         .flex_col()
         .gap(sp(2.5))
-        .child(rise(motion, "title", 0, ui::page_title(title.to_owned(), compact, t)))
+        .child(rise(
+            motion,
+            "title",
+            0,
+            ui::page_title(title.to_owned(), compact, t),
+        ))
         .child(rise(motion, "sub", 40, ui::description(sub.to_owned(), t)))
 }
 
@@ -441,14 +463,21 @@ fn main_action(
     compact: bool,
     t: &Theme,
 ) -> gpui::Stateful<Div> {
-    div().id(id).flex().flex_col().when(compact, |action| action.w_full()).child(
-        ui::btn(
+    div()
+        .id(id)
+        .flex()
+        .flex_col()
+        .when(compact, |action| action.w_full())
+        .child(ui::btn(
             label,
             BtnKind::Primary,
-            if compact { BtnSize::Touch } else { BtnSize::Medium },
+            if compact {
+                BtnSize::Touch
+            } else {
+                BtnSize::Medium
+            },
             t,
-        ),
-    )
+        ))
 }
 
 /// A way past a screen: a ghost button.
@@ -468,7 +497,11 @@ fn way_on(
             ui::btn(
                 label,
                 BtnKind::Ghost,
-                if compact { BtnSize::Touch } else { BtnSize::Medium },
+                if compact {
+                    BtnSize::Touch
+                } else {
+                    BtnSize::Medium
+                },
                 t,
             )
             .when(compact, |button| button.justify_center()),
@@ -477,11 +510,7 @@ fn way_on(
 
 /// A group of rows under a quiet heading, with something at the
 /// heading's right.
-fn group(
-    heading: &'static str,
-    meta: Option<SharedString>,
-    t: &Theme,
-) -> Div {
+fn group(heading: &'static str, meta: Option<SharedString>, t: &Theme) -> Div {
     div().flex().flex_col().child(
         div()
             .flex()
@@ -584,8 +613,9 @@ fn welcome(
             "actions",
             120,
             actions(compact).mt(sp(7.)).child(
-                main_action("get-started", "Get started", compact, t)
-                    .on_click(cx.listener(|ws, _, _, cx| ws.start_setup_steps(cx))),
+                main_action("get-started", "Get started", compact, t).on_click(
+                    cx.listener(|ws, _, _, cx| ws.start_setup_steps(cx)),
+                ),
             ),
         ))
         .child(rise(
@@ -740,7 +770,11 @@ fn repos(
                             .items_center()
                             .gap(sp(2.))
                             .w_full()
-                            .child(ui::icon(Icon::Search, IconSize::BASE, t.dim))
+                            .child(ui::icon(
+                                Icon::Search,
+                                IconSize::BASE,
+                                t.dim,
+                            ))
                             .child(
                                 div()
                                     .flex_1()
@@ -765,14 +799,20 @@ fn repos(
                 div().flex().py(sp(2.)).child(
                     div()
                         .id("repos-more")
-                        .child(ui::btn(label, BtnKind::Ghost, BtnSize::Small, t))
+                        .child(ui::btn(
+                            label,
+                            BtnKind::Ghost,
+                            BtnSize::Small,
+                            t,
+                        ))
                         .on_click(cx.listener(|ws, _, _, cx| {
                             ws.toggle_repos_expanded(cx)
                         })),
                 ),
             )
         });
-    let can_create_empty = matches!(ws.adding_into(cx), crate::workspace::AddTo::New(_));
+    let can_create_empty =
+        matches!(ws.adding_into(cx), crate::workspace::AddTo::New(_));
     let can_submit = count > 0 || can_create_empty;
     div()
         .flex()
@@ -822,8 +862,9 @@ fn repos(
                     )),
                 )
                 .child(
-                    way_on("repos-skip", "Skip for now", compact, t)
-                        .on_click(cx.listener(|ws, _, _, cx| ws.skip_repos(cx))),
+                    way_on("repos-skip", "Skip for now", compact, t).on_click(
+                        cx.listener(|ws, _, _, cx| ws.skip_repos(cx)),
+                    ),
                 ),
         ))
         .child(
@@ -854,13 +895,17 @@ fn plugin_step(
     let motion = &ws.setup_motion;
     let skip = way_on(
         "setup-skip",
-        if view.is_some() { "Skip for now" } else { "Continue" },
+        if view.is_some() {
+            "Skip for now"
+        } else {
+            "Continue"
+        },
         compact,
         t,
     )
-    .on_click(cx.listener(move |ws, _, _, cx| {
-        ws.skip_plugin_setup_step(plugin, cx)
-    }));
+    .on_click(
+        cx.listener(move |ws, _, _, cx| ws.skip_plugin_setup_step(plugin, cx)),
+    );
     let Some(view) = view else {
         // The step has nothing to ask any more: only the way on.
         return div().flex().flex_col().child(skip);
@@ -885,7 +930,9 @@ fn plugin_step(
                         ..
                     } = other
                     else {
-                        unreachable!("model_steps come from plugin_setup_steps");
+                        unreachable!(
+                            "model_steps come from plugin_setup_steps"
+                        );
                     };
                     let selector = format!("setup-provider-{other_plugin}");
                     div()
@@ -932,8 +979,9 @@ fn plugin_step(
         .children(provider_tabs)
         .child(headline(motion, (&view.heading, &view.detail), compact, t))
         .children(
-            link(ws, SetupStep::Plugin { plugin, step }, Some(view), t)
-                .map(|card| rise(motion, "link", 60, div().mt(sp(7.)).child(card))),
+            link(ws, SetupStep::Plugin { plugin, step }, Some(view), t).map(
+                |card| rise(motion, "link", 60, div().mt(sp(7.)).child(card)),
+            ),
         )
         .child(
             div()
@@ -956,7 +1004,12 @@ fn plugin_step(
                 ))
                 .children(reach.map(|reach| rise(motion, "reach", 120, reach)))
                 .when(!view.required, |body| {
-                    body.child(rise(motion, "skip", 160, div().flex().child(skip)))
+                    body.child(rise(
+                        motion,
+                        "skip",
+                        160,
+                        div().flex().child(skip),
+                    ))
                 }),
         )
 }
@@ -1066,8 +1119,11 @@ fn ready(
                 ui::Phrase::Word(ui::word(repo, t).into_any_element()),
                 ui::Phrase::Said("with".into()),
                 ui::Phrase::Word(
-                    ui::word(model.unwrap_or_else(|| "no model yet".to_owned()), t)
-                        .into_any_element(),
+                    ui::word(
+                        model.unwrap_or_else(|| "no model yet".to_owned()),
+                        t,
+                    )
+                    .into_any_element(),
                 ),
             ],
             t,
@@ -1077,8 +1133,9 @@ fn ready(
             div()
                 .ml_auto()
                 .child(
-                    main_action("first-run", "Start run", false, t)
-                        .on_click(cx.listener(|ws, _, _, cx| ws.start_first_run(cx))),
+                    main_action("first-run", "Start run", false, t).on_click(
+                        cx.listener(|ws, _, _, cx| ws.start_first_run(cx)),
+                    ),
                 )
                 .into_any_element(),
         ],
@@ -1106,7 +1163,12 @@ fn ready(
                 group("Cloning", None, t).mt(sp(8.)).children(clones),
             ))
         })
-        .child(rise(motion, "composer", 120, div().mt(sp(7.)).child(composer)))
+        .child(rise(
+            motion,
+            "composer",
+            120,
+            div().mt(sp(7.)).child(composer),
+        ))
         .child(rise(
             motion,
             "note",
@@ -1129,7 +1191,9 @@ fn ready(
                 )
                 .child(
                     way_on("setup-ready-skip", "Skip to app", false, t)
-                        .on_click(cx.listener(|ws, _, _, cx| ws.finish_setup(cx))),
+                        .on_click(
+                            cx.listener(|ws, _, _, cx| ws.finish_setup(cx)),
+                        ),
                 ),
         ))
 }

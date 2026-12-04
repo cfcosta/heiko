@@ -549,7 +549,8 @@ fn unsafe_name(safe: &str) -> Option<String> {
 /// The project id `project` as a file's name: what is not a letter, a
 /// digit, `-`, `_` or `.` written as `%xx`.
 fn safe(project: &str) -> String {
-    project.bytes()
+    project
+        .bytes()
         .map(|byte| match byte {
             b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' | b'-' | b'_' | b'.' => {
                 (byte as char).to_string()

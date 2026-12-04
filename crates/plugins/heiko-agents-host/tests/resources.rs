@@ -30,7 +30,7 @@ use heiko_ui_plugin::{
     WatchError,
     registry::HostFuture,
 };
-use heiko_vcs_host::{Identity, Checkout, CheckoutRepo};
+use heiko_vcs_host::{Checkout, CheckoutRepo, Identity};
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
 

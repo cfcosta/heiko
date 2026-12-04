@@ -5,12 +5,7 @@
 //! its two answers.
 
 use gpui::{AnyElement, Context, Div, SharedString, div, prelude::*};
-use heiko_ui_plugin::points::{
-    IssueBook,
-    IssueHead,
-    IssueMaker,
-    ProposedMove,
-};
+use heiko_ui_plugin::points::{IssueBook, IssueHead, IssueMaker, ProposedMove};
 
 use crate::{
     route::Route,
@@ -188,11 +183,9 @@ pub fn standing(
                 t,
             ));
         }
-        (None, Some(created)) => rows.push(row(
-            "Created",
-            created_label(created, ws.now_secs()),
-            t,
-        )),
+        (None, Some(created)) => {
+            rows.push(row("Created", created_label(created, ws.now_secs()), t))
+        }
         (None, None) => {}
     }
     ui::prop_group(None, rows, t).into_any_element()
@@ -274,10 +267,7 @@ pub fn pull_requests(head: &IssueHead, t: &Theme) -> Option<AnyElement> {
                 format!("issue-pr-row:{}:{}#{}", head.id, pr.repo, pr.number);
             let url = pr.url.clone();
             div()
-                .id(SharedString::from(format!(
-                    "issue-pr-row-{}-{n}",
-                    head.id
-                )))
+                .id(SharedString::from(format!("issue-pr-row-{}-{n}", head.id)))
                 .debug_selector(move || selector.clone())
                 .flex()
                 .items_center()
@@ -304,7 +294,8 @@ pub fn pull_requests(head: &IssueHead, t: &Theme) -> Option<AnyElement> {
         })
         .collect();
     Some(
-        ui::prop_group(Some("Pull requests".into()), rows, t).into_any_element(),
+        ui::prop_group(Some("Pull requests".into()), rows, t)
+            .into_any_element(),
     )
 }
 
@@ -325,10 +316,8 @@ pub fn github_issues(
         .iter()
         .enumerate()
         .map(|(n, gh)| {
-            let selector = format!(
-                "github-issue:{}:{}#{}",
-                head.id, gh.repo, gh.number
-            );
+            let selector =
+                format!("github-issue:{}:{}#{}", head.id, gh.repo, gh.number);
             let url = gh.url.clone();
             let slug = format!("{}#{}", gh.repo, gh.number);
             let unlink = book.link_github.is_some().then(|| {
@@ -421,7 +410,8 @@ pub fn github_issues(
         );
     }
     Some(
-        ui::prop_group(Some("GitHub issues".into()), rows, t).into_any_element(),
+        ui::prop_group(Some("GitHub issues".into()), rows, t)
+            .into_any_element(),
     )
 }
 
@@ -532,9 +522,10 @@ pub fn empty_page(
     cx: &mut Context<Workspace>,
 ) -> AnyElement {
     let book = ws.issue_book();
-    let Some((plugin, book, head)) = book.as_ref().and_then(|(plugin, book)| {
-        Some((*plugin, book, book.issue(issue)?))
-    }) else {
+    let Some((plugin, book, head)) = book
+        .as_ref()
+        .and_then(|(plugin, book)| Some((*plugin, book, book.issue(issue)?)))
+    else {
         return ui::screen(
             "issue",
             compact,
@@ -574,8 +565,8 @@ pub fn empty_page(
                 .border_t_1()
                 .border_color(t.border)
         });
-    let thread = ui::thread_row(column, compact)
-        .pt(sp(if compact { 4. } else { 7. }));
+    let thread =
+        ui::thread_row(column, compact).pt(sp(if compact { 4. } else { 7. }));
     if beside {
         return div()
             .flex_1()
@@ -612,5 +603,9 @@ pub fn empty_page(
 
 /// A card's buttons on a page that is no feed: a phone's for a finger.
 pub fn touch(compact: bool) -> BtnSize {
-    if compact { BtnSize::Touch } else { BtnSize::Medium }
+    if compact {
+        BtnSize::Touch
+    } else {
+        BtnSize::Medium
+    }
 }

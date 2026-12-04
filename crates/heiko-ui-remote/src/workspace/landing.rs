@@ -158,9 +158,9 @@ impl Workspace {
         }
         // One that works in several repositories ends once it landed
         // in each: until then its card says where it stands.
-        if let Some(home) = home.filter(|_| {
-            self.run(run).is_some_and(|view| view.repos.len() > 1)
-        }) {
+        if let Some(home) = home
+            .filter(|_| self.run(run).is_some_and(|view| view.repos.len() > 1))
+        {
             self.repo_landings.remove(&(run.clone(), home.clone()));
             if !self.landed_there(run, &home, changes) {
                 cx.notify();

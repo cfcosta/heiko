@@ -364,7 +364,11 @@ fn a_project_with_no_repository_left_stays_listed(cx: &mut TestAppContext) {
         // The host moved the last one to another project.
         let mut moved = ws.catalog().clone();
         let id = moved.repo("p2-r2").unwrap().id.clone();
-        moved.project_mut(&p2).unwrap().repos.retain(|repo| repo != &id);
+        moved
+            .project_mut(&p2)
+            .unwrap()
+            .repos
+            .retain(|repo| repo != &id);
         moved.project_mut(&p0).unwrap().repos.push(id);
         moved.repo_mut("p2-r2").unwrap().project = p0.clone();
         ws.apply(HostUpdate::catalog(moved), cx);

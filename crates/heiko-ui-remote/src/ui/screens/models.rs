@@ -82,7 +82,10 @@ pub fn render(
         .rounded(crate::theme::radius::CARD)
         .overflow_hidden()
         .child(ui::table_head(
-            titles.iter().map(|title| title.into_any_element()).collect(),
+            titles
+                .iter()
+                .map(|title| title.into_any_element())
+                .collect(),
             &[],
             weights,
             t,

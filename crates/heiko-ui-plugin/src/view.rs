@@ -106,7 +106,6 @@ impl NavEntry {
         self.detail = Some(detail.into());
         self
     }
-
 }
 
 /// A plugin's line in a run's plugin list: what it is doing.

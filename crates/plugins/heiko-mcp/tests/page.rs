@@ -460,9 +460,7 @@ fn the_inbox_detail_is_the_command_and_the_entry() {
 /// An entry as the page shows it reads back as the entry, and a list of
 /// plain values stays on its key's line, as the boards write `args`.
 #[hegel::test(test_cases = 200)]
-fn an_entry_reads_back_and_keeps_plain_lists_on_one_line(
-    tc: hegel::TestCase,
-) {
+fn an_entry_reads_back_and_keeps_plain_lists_on_one_line(tc: hegel::TestCase) {
     use hegel::generators as gs;
     let args: Vec<String> =
         tc.draw(gs::vecs(gs::text().max_size(12)).max_size(4));
@@ -485,7 +483,8 @@ fn an_entry_reads_back_and_keeps_plain_lists_on_one_line(
         args.iter().map(|arg| json!(arg).to_string()).collect();
     let args_line = format!("  \"args\": [{}]", listed.join(", "));
     assert!(
-        text.lines().any(|line| line.trim_end_matches(',') == args_line),
+        text.lines()
+            .any(|line| line.trim_end_matches(',') == args_line),
         "{text}"
     );
 }

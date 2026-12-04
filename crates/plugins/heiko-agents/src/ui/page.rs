@@ -42,7 +42,6 @@ use super::{
 };
 use crate::{Act, Agent, Overview, Status};
 
-
 /// Every agent: those that need the person first, then a column each.
 pub(super) fn overview(view: &mut ViewCx<'_, AgentsUi>) -> Node {
     if let Some(section) = section(view) {
@@ -107,7 +106,10 @@ pub fn section_tree(agent: &Agent, section: &str) -> Option<Node> {
     };
     let mut page = vec![Node::Header {
         title: format!("{} / {title}", agent.name),
-        meta: (count > 0).then(|| num(count.to_string())).into_iter().collect(),
+        meta: (count > 0)
+            .then(|| num(count.to_string()))
+            .into_iter()
+            .collect(),
         actions: vec![],
     }];
     page.extend(rows);
@@ -383,7 +385,8 @@ fn agent_cells(agent: &Agent, run: Option<String>) -> Vec<Node> {
             mono: false,
         },
     };
-    let today = Node::stack([num(allowance_share(agent)), allowance_bars(agent)]);
+    let today =
+        Node::stack([num(allowance_share(agent)), allowance_bars(agent)]);
     let open = match run {
         Some(run) => {
             small(button("Open", Kind::Ghost, OPEN, json!({ "run": run })))

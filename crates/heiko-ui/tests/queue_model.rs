@@ -462,8 +462,8 @@ impl Machine {
         if self.aside.is_empty() {
             tc.reject();
         }
-        let n = tc
-            .draw(gs::integers::<usize>().max_value(self.aside.len() - 1));
+        let n =
+            tc.draw(gs::integers::<usize>().max_value(self.aside.len() - 1));
         let aside = &mut self.aside[n];
         std::mem::swap(&mut self.lane, &mut aside.lane);
         std::mem::swap(&mut self.world, &mut aside.world);

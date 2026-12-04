@@ -225,13 +225,18 @@ fn the_sidebar_says_what_each_chat_needs(cx: &mut TestAppContext) {
         assert!(ranks.contains(&("asks", Rank::Ask)), "{waiting:?}");
         assert!(ranks.contains(&("ready", Rank::Land)), "{waiting:?}");
         assert!(ranks.contains(&("conflict", Rank::Stopped)), "{waiting:?}");
-        assert!(ranks.contains(&("interrupted", Rank::Stopped)), "{waiting:?}");
+        assert!(
+            ranks.contains(&("interrupted", Rank::Stopped)),
+            "{waiting:?}"
+        );
         // What asks is first; nothing is said of the run at work, nor
         // of main at rest.
         assert_eq!(waiting[0].title, "asks");
-        assert!(waiting.iter().all(|item| {
-            item.title != "main" && item.title != "working"
-        }));
+        assert!(
+            waiting.iter().all(|item| {
+                item.title != "main" && item.title != "working"
+            })
+        );
     });
 
     // A phone takes the computer's snapshot and says the same.
@@ -853,7 +858,11 @@ fn a_spawned_sub_agent_has_no_row_of_its_own(cx: &mut TestAppContext) {
         assert_eq!(said("lands"), Attention::Landed);
         for run in ["lands", "fails", "works"] {
             let view = ws.run(&id(run)).unwrap();
-            assert_eq!(ws.listed_as(view), &id("main"), "main stands for {run}");
+            assert_eq!(
+                ws.listed_as(view),
+                &id("main"),
+                "main stands for {run}"
+            );
         }
         // Its row opens its chat.
         ws.navigate(Route::Run(id("lands")), cx);
@@ -1001,11 +1010,7 @@ fn the_project_menu_entries_do_what_they_say(cx: &mut TestAppContext) {
     );
     click(&mut cx, "link:Memory");
     workspace.update(&mut cx, |ws, _| {
-        assert_eq!(
-            ws.selected_project(),
-            Some(&REPO.into()),
-            "its project's"
-        );
+        assert_eq!(ws.selected_project(), Some(&REPO.into()), "its project's");
         assert!(
             matches!(
                 ws.route(),

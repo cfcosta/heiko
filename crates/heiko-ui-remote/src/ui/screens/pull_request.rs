@@ -722,7 +722,9 @@ fn opened_repo_row(
                                 .text_color(t.text)
                                 .child(title.to_owned()),
                         )
-                        .when(draft_flag, |row| row.child(ui::pill("Draft", t))),
+                        .when(draft_flag, |row| {
+                            row.child(ui::pill("Draft", t))
+                        }),
                 )
                 .children(url_opt.map(|url| {
                     let id = SharedString::from(format!("view-pr-{repo}"));

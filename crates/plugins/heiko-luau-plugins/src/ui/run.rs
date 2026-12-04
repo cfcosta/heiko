@@ -8,7 +8,10 @@ use heiko_ui_plugin::{
 };
 use serde_json::Value;
 
-use super::{State, embed::{LUAU, embed}};
+use super::{
+    State,
+    embed::{LUAU, embed},
+};
 use crate::{Overview, ToolSpec};
 
 /// What every plugin on in the run drew as `key` of its view, each in

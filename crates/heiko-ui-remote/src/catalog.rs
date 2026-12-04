@@ -248,9 +248,9 @@ impl Catalog {
             let mut seen = std::collections::BTreeSet::new();
             project.repos.retain(|id| {
                 seen.insert(id.clone())
-                    && repos
-                        .iter()
-                        .any(|repo| &repo.id == id && repo.project == project.id)
+                    && repos.iter().any(|repo| {
+                        &repo.id == id && repo.project == project.id
+                    })
             });
         }
     }

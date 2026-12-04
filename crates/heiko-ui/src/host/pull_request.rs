@@ -147,9 +147,7 @@ impl ShippedRecord {
                     ("merged", "passed", "approved")
                 } else {
                     match &pr.state {
-                        PrState::Opened {
-                            checks, review, ..
-                        } => (
+                        PrState::Opened { checks, review, .. } => (
                             if pr.draft { "draft" } else { "open" },
                             checks.as_issue_str(),
                             review.as_issue_str(),
@@ -212,11 +210,7 @@ fn sanitize_branch_tail(raw: &str) -> String {
     while out.ends_with('-') {
         out.pop();
     }
-    if out.is_empty() {
-        "work".into()
-    } else {
-        out
-    }
+    if out.is_empty() { "work".into() } else { out }
 }
 
 impl Host {
@@ -397,17 +391,15 @@ impl Host {
             .expect("not poisoned")
             .get(&PR_DRAFT)
             .ok_or_else(|| {
-                anyhow::anyhow!(
-                    "no plugin fills {}; enable `heiko-pr-draft` to compose \
+            anyhow::anyhow!(
+                "no plugin fills {}; enable `heiko-pr-draft` to compose \
                      pull request drafts",
-                    PR_DRAFT.name()
-                )
-            })?;
+                PR_DRAFT.name()
+            )
+        })?;
 
-        let all_forge_names: Vec<String> = touched_forge
-            .iter()
-            .map(|t| t.forge_repo.clone())
-            .collect();
+        let all_forge_names: Vec<String> =
+            touched_forge.iter().map(|t| t.forge_repo.clone()).collect();
 
         let mut drafted_repos: Vec<RepoPullRequest> =
             Vec::with_capacity(touched_forge.len());
@@ -578,7 +570,9 @@ impl Host {
         // Phase 1: replay and conflict-check every forge repo before pushing!
         let mut planned: Vec<PlannedPush> = Vec::with_capacity(targets.len());
         for target in targets {
-            let slot = self.resolve_pr_slot(run, &target.repo_name, &target.repo).await?;
+            let slot = self
+                .resolve_pr_slot(run, &target.repo_name, &target.repo)
+                .await?;
             let repository = slot.repository().await?;
             let remote = self.forge_remote(&slot.name).await?;
             let replayed = repository.replay_run(run, None).await?;
@@ -610,9 +604,7 @@ impl Host {
         for local in &draft.local_bookmarks {
             if let Some(slot) = self.slot(&local.repo) {
                 let repository = slot.repository().await?;
-                repository
-                    .keep_local_bookmark(run, &local.bookmark)
-                    .await?;
+                repository.keep_local_bookmark(run, &local.bookmark).await?;
                 touched_repo_names.push(local.repo.clone());
             }
         }
@@ -628,9 +620,8 @@ impl Host {
             self.cleanup_shipped_workspaces(run).await;
             self.notify_pr_stage(run, touched_repo_names, Vec::new(), "merged")
                 .await;
-            let shipped = record
-                .to_pull_request()
-                .unwrap_or_else(|| draft.clone());
+            let shipped =
+                record.to_pull_request().unwrap_or_else(|| draft.clone());
             return Ok((shipped, None));
         }
 
@@ -642,12 +633,7 @@ impl Host {
         for (idx, item) in planned.into_iter().enumerate() {
             let head = item
                 .repository
-                .push_branch(
-                    item.remote,
-                    item.branch.clone(),
-                    None,
-                    item.copy,
-                )
+                .push_branch(item.remote, item.branch.clone(), None, item.copy)
                 .await?;
             let opened = forge
                 .open_pull(OpenPull {
@@ -741,9 +727,8 @@ impl Host {
         self.notify_pr_stage(run, touched_repo_names, issue_prs, "shipped")
             .await;
 
-        let shipped = record
-            .to_pull_request()
-            .expect("opened_prs is non-empty");
+        let shipped =
+            record.to_pull_request().expect("opened_prs is non-empty");
         Ok((shipped, first_opened))
     }
 
@@ -854,7 +839,8 @@ impl Host {
             .expect("not poisoned")
             .get(run)
             .is_some_and(|list| {
-                list.iter().any(|open| open.keep_pushing && open.state.is_live())
+                list.iter()
+                    .any(|open| open.keep_pushing && open.state.is_live())
             })
     }
 
@@ -912,49 +898,49 @@ impl Host {
         let mut changed = false;
 
         for pr in &mut list {
-            if matches!(pr.state, PrState::Merged { .. } | PrState::Closed { .. })
-            {
+            if matches!(
+                pr.state,
+                PrState::Merged { .. } | PrState::Closed { .. }
+            ) {
                 continue;
             }
-            let next_state = match forge
-                .pull_status(&pr.forge_repo, pr.number)
-                .await
-            {
-                Ok(status) => match status.state {
-                    PullState::Merged => PrState::Merged {
-                        number: pr.number,
-                        url: pr.url.clone(),
-                    },
-                    PullState::Closed => PrState::Closed {
-                        number: pr.number,
-                        url: pr.url.clone(),
-                    },
-                    PullState::Open | PullState::Draft => {
-                        pr.draft = status.state == PullState::Draft;
-                        if !status.head_sha.is_empty() {
-                            pr.head = status.head_sha;
+            let next_state =
+                match forge.pull_status(&pr.forge_repo, pr.number).await {
+                    Ok(status) => match status.state {
+                        PullState::Merged => PrState::Merged {
+                            number: pr.number,
+                            url: pr.url.clone(),
+                        },
+                        PullState::Closed => PrState::Closed {
+                            number: pr.number,
+                            url: pr.url.clone(),
+                        },
+                        PullState::Open | PullState::Draft => {
+                            pr.draft = status.state == PullState::Draft;
+                            if !status.head_sha.is_empty() {
+                                pr.head = status.head_sha;
+                            }
+                            PrState::Opened {
+                                number: pr.number,
+                                url: pr.url.clone(),
+                                checks: map_checks(status.checks),
+                                review: map_review(status.review),
+                                mergeable: status.mergeable.unwrap_or(true),
+                            }
                         }
+                    },
+                    Err(_) => {
+                        let checks =
+                            forge.checks(&pr.forge_repo, &pr.head).await?;
                         PrState::Opened {
                             number: pr.number,
                             url: pr.url.clone(),
-                            checks: map_checks(status.checks),
-                            review: map_review(status.review),
-                            mergeable: status.mergeable.unwrap_or(true),
+                            checks: map_checks(checks),
+                            review: Review::None,
+                            mergeable: true,
                         }
                     }
-                },
-                Err(_) => {
-                    let checks =
-                        forge.checks(&pr.forge_repo, &pr.head).await?;
-                    PrState::Opened {
-                        number: pr.number,
-                        url: pr.url.clone(),
-                        checks: map_checks(checks),
-                        review: Review::None,
-                        mergeable: true,
-                    }
-                }
-            };
+                };
             if pr.state != next_state {
                 pr.state = next_state;
                 changed = true;
@@ -1090,13 +1076,8 @@ impl Host {
         }
 
         self.cleanup_shipped_workspaces(run).await;
-        self.notify_pr_stage(
-            run,
-            repo_names,
-            record.to_issue_prs(),
-            "merged",
-        )
-        .await;
+        self.notify_pr_stage(run, repo_names, record.to_issue_prs(), "merged")
+            .await;
         Ok(prs_count)
     }
 
@@ -1234,12 +1215,10 @@ pub(super) async fn watch_checks(
         };
         if let Some(pr) = &maybe_pr
             && out
-                .send(super::driver::HostOut::Update(
-                    HostUpdate::PullRequest {
-                        run: run.clone(),
-                        pr: Box::new(pr.clone()),
-                    },
-                ))
+                .send(super::driver::HostOut::Update(HostUpdate::PullRequest {
+                    run: run.clone(),
+                    pr: Box::new(pr.clone()),
+                }))
                 .is_err()
         {
             return;

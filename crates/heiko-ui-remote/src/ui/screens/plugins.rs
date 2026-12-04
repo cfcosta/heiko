@@ -199,7 +199,12 @@ pub fn render(
                 .flex_1()
                 .min_h(size::NONE)
                 .overflow_y_scroll()
-                .child(div().px(sp(2.)).py(sp(2.)).child(list(ws, &selection, t, cx)))
+                .child(
+                    div()
+                        .px(sp(2.))
+                        .py(sp(2.))
+                        .child(list(ws, &selection, t, cx)),
+                )
                 .into_any_element()
         };
     }
@@ -225,7 +230,9 @@ pub fn render(
                 .flex_1()
                 .min_w(size::NONE)
                 .overflow_y_scroll()
-                .child(ui::page_column().child(pane(ws, &selection, false, t, cx))),
+                .child(
+                    ui::page_column().child(pane(ws, &selection, false, t, cx)),
+                ),
         )
         .into_any_element()
 }
@@ -452,11 +459,21 @@ fn pane(
             .filter(|tab| has(*tab))
             .map(|tab| {
                 div()
-                    .id(SharedString::from(format!("plugin-tab-{}", tab.label())))
-                    .child(ui::tab_with(None, tab.label(), None, tab == shown, compact, t))
-                    .on_click(
-                        cx.listener(move |ws, _, _, cx| ws.set_plugin_tab(tab, cx)),
-                    )
+                    .id(SharedString::from(format!(
+                        "plugin-tab-{}",
+                        tab.label()
+                    )))
+                    .child(ui::tab_with(
+                        None,
+                        tab.label(),
+                        None,
+                        tab == shown,
+                        compact,
+                        t,
+                    ))
+                    .on_click(cx.listener(move |ws, _, _, cx| {
+                        ws.set_plugin_tab(tab, cx)
+                    }))
                     .into_any_element()
             })
             .collect(),
@@ -668,7 +685,12 @@ fn about(row: &Row<'_>, t: &Theme) -> AnyElement {
             .child(ui::status_icon(State::Idle, t))
             .child("Only in the interface")
     } else {
-        pills(seams.iter().map(|seam| seam_label(*seam).to_owned()).collect())
+        pills(
+            seams
+                .iter()
+                .map(|seam| seam_label(*seam).to_owned())
+                .collect(),
+        )
     };
     let mut groups = vec![
         ui::prop_group(

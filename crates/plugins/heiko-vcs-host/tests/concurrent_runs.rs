@@ -53,10 +53,10 @@ use heiko_agent::tool::RunId;
 use heiko_testing::{block_on, git::git};
 use heiko_ui_plugin::vcs::Link;
 use heiko_vcs_host::{
+    CheckoutRepo,
     Head,
     Identity,
     MAIN_WORKSPACE,
-    CheckoutRepo,
     UpdateFrom,
     Vcs,
 };

@@ -24,7 +24,7 @@ use heiko_ui_remote::{
     models::{Effort, ModelChoice},
     view::{DiffKind, FileStat, Item, Origin, RunStatus, ToolState},
 };
-use heiko_vcs_host::{Identity, Checkout};
+use heiko_vcs_host::{Checkout, Identity};
 use tokio::sync::mpsc::UnboundedReceiver;
 
 use crate::common::{self, LuauSettings as _, forge::FakeForge};
@@ -1742,10 +1742,7 @@ fn runs_come_back_under_their_repository() {
 }
 
 /// The name of the repository `view` is at home in, as `host` lists it.
-fn home_of(
-    host: &Host,
-    view: &heiko_ui_remote::view::RunView,
-) -> String {
+fn home_of(host: &Host, view: &heiko_ui_remote::view::RunView) -> String {
     let catalog = host.block_on(host.catalog());
     let home = view.repos.first().expect("a run has a home");
     catalog.repo_by_id(home).expect("listed").name.clone()

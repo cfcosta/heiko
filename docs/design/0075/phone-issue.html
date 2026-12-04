@@ -1,57 +1,280 @@
 <!doctype html>
 <html lang="en">
-<head>
-<meta charset="utf-8">
-<title>heiko on the phone: an issue and its run</title>
-<link href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="./heiko.css">
-</head>
-<body>
-<div class="app ph">
-<svg class="sprite" aria-hidden="true">
-<symbol id="i-working" viewBox="0 0 14 14"><rect x="1.25" y="1.25" width="11.5" height="11.5" rx="3.2" fill="none" stroke="currentColor" stroke-width="1.5"/><rect x="3.7" y="3.7" width="3.3" height="6.6" rx="0.9" fill="currentColor"/></symbol>
-<symbol id="i-done" viewBox="0 0 14 14"><rect x="0.5" y="0.5" width="13" height="13" rx="3.6" fill="currentColor"/><path class="ck" d="M4.2 7.2l1.9 1.9 3.7-4" fill="none" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></symbol>
-<symbol id="i-stopped" viewBox="0 0 14 14"><rect x="0.5" y="0.5" width="13" height="13" rx="3.6" fill="currentColor"/><path class="ck" d="M4.7 4.7l4.6 4.6M9.3 4.7l-4.6 4.6" fill="none" stroke-width="1.6" stroke-linecap="round"/></symbol>
-<symbol id="i-search" viewBox="0 0 14 14"><circle cx="6" cy="6" r="4.25" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M9.2 9.2l3 3" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></symbol>
-<symbol id="i-plus" viewBox="0 0 14 14"><path d="M7 2.5v9M2.5 7h9" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></symbol>
-<symbol id="i-branch" viewBox="0 0 14 14"><circle cx="4" cy="3" r="1.6" fill="none" stroke="currentColor" stroke-width="1.3"/><circle cx="4" cy="11" r="1.6" fill="none" stroke="currentColor" stroke-width="1.3"/><circle cx="10.2" cy="5" r="1.6" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M4 4.6v4.8M10.2 6.6c0 2-2.4 2-6.2 2.6" fill="none" stroke="currentColor" stroke-width="1.3"/></symbol>
-<symbol id="i-file" viewBox="0 0 14 14"><path d="M3.5 1.8h4.6l2.4 2.4v8H3.5zM8 1.8v2.5h2.5" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/></symbol>
-<symbol id="i-folder" viewBox="0 0 14 14"><path d="M1.8 3.4h3.6l1.2 1.5h5.6v6.7H1.8z" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/></symbol>
-<symbol id="i-pencil" viewBox="0 0 14 14"><path d="M2.5 11.5l.6-2.6 6.2-6.2 2 2-6.2 6.2zM8.3 3.7l2 2" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/></symbol>
-<symbol id="i-term" viewBox="0 0 14 14"><path d="M2.5 4l3 3-3 3M7.5 10.5h4" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></symbol>
-<symbol id="i-spark" viewBox="0 0 14 14"><path d="M7 1.8v3M7 9.2v3M1.8 7h3M9.2 7h3M3.5 3.5l2 2M8.5 8.5l2 2M10.5 3.5l-2 2M5.5 8.5l-2 2" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></symbol>
-<symbol id="i-note" viewBox="0 0 14 14"><path d="M3.8 1.8h6.4v10.4L7 9.8l-3.2 2.4z" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/></symbol>
-<symbol id="i-up" viewBox="0 0 14 14"><path d="M3.5 8.5L7 5l3.5 3.5" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></symbol>
-<symbol id="i-chev" viewBox="0 0 14 14"><path d="M3.5 5.5l3.5 3.5 3.5-3.5" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></symbol>
-<symbol id="i-ask" viewBox="0 0 14 14"><rect x="0.5" y="0.5" width="13" height="13" rx="3.6" fill="currentColor"/><path class="ck" d="M5.2 5.4a1.9 1.9 0 1 1 2.7 1.7c-.6.3-.9.7-.9 1.3" fill="none" stroke-width="1.5" stroke-linecap="round"/><circle class="ckf" cx="7" cy="10.6" r="0.9"/></symbol>
-<symbol id="i-land" viewBox="0 0 14 14"><rect x="0.5" y="0.5" width="13" height="13" rx="3.6" fill="currentColor"/><path class="ck" d="M7 3.4v4.6M4.9 6.2L7 8.3l2.1-2.1M4.2 10.4h5.6" fill="none" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></symbol>
-<symbol id="i-goal" viewBox="0 0 14 14"><rect x="1.5" y="1.5" width="11" height="11" rx="3" fill="none" stroke="currentColor" stroke-width="1.3"/><rect x="5" y="5" width="4" height="4" rx="1" fill="currentColor"/></symbol>
-<symbol id="i-list" viewBox="0 0 14 14"><path d="M2.5 3.8h9M2.5 7h9M2.5 10.2h5.5" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></symbol>
-<symbol id="i-shield" viewBox="0 0 14 14"><path d="M7 1.7l4.4 1.6v3.3c0 2.6-1.8 4.6-4.4 5.6-2.6-1-4.4-3-4.4-5.6V3.3z" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/></symbol>
-<symbol id="i-plug" viewBox="0 0 14 14"><path d="M5 1.8v2.8M9 1.8v2.8M3.6 4.6h6.8v2.2a3.4 3.4 0 0 1-6.8 0zM7 10.2v2" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></symbol>
-</svg>
+  <head>
+    <meta charset="utf-8" />
+    <title>heiko on the phone: an issue and its run</title>
+    <link
+      href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap"
+      rel="stylesheet"
+    />
+    <link rel="stylesheet" href="./heiko.css" />
+  </head>
+  <body>
+    <div class="app ph">
+      <svg class="sprite" aria-hidden="true">
+        <symbol id="i-working" viewBox="0 0 14 14">
+          <rect
+            x="1.25"
+            y="1.25"
+            width="11.5"
+            height="11.5"
+            rx="3.2"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.5"
+          />
+          <rect x="3.7" y="3.7" width="3.3" height="6.6" rx="0.9" fill="currentColor" />
+        </symbol>
+        <symbol id="i-done" viewBox="0 0 14 14">
+          <rect x="0.5" y="0.5" width="13" height="13" rx="3.6" fill="currentColor" />
+          <path
+            class="ck"
+            d="M4.2 7.2l1.9 1.9 3.7-4"
+            fill="none"
+            stroke-width="1.6"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+          />
+        </symbol>
+        <symbol id="i-stopped" viewBox="0 0 14 14">
+          <rect x="0.5" y="0.5" width="13" height="13" rx="3.6" fill="currentColor" />
+          <path
+            class="ck"
+            d="M4.7 4.7l4.6 4.6M9.3 4.7l-4.6 4.6"
+            fill="none"
+            stroke-width="1.6"
+            stroke-linecap="round"
+          />
+        </symbol>
+        <symbol id="i-search" viewBox="0 0 14 14">
+          <circle cx="6" cy="6" r="4.25" fill="none" stroke="currentColor" stroke-width="1.5" />
+          <path d="M9.2 9.2l3 3" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" />
+        </symbol>
+        <symbol id="i-plus" viewBox="0 0 14 14">
+          <path
+            d="M7 2.5v9M2.5 7h9"
+            stroke="currentColor"
+            stroke-width="1.5"
+            stroke-linecap="round"
+          />
+        </symbol>
+        <symbol id="i-branch" viewBox="0 0 14 14">
+          <circle cx="4" cy="3" r="1.6" fill="none" stroke="currentColor" stroke-width="1.3" />
+          <circle cx="4" cy="11" r="1.6" fill="none" stroke="currentColor" stroke-width="1.3" />
+          <circle cx="10.2" cy="5" r="1.6" fill="none" stroke="currentColor" stroke-width="1.3" />
+          <path
+            d="M4 4.6v4.8M10.2 6.6c0 2-2.4 2-6.2 2.6"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.3"
+          />
+        </symbol>
+        <symbol id="i-file" viewBox="0 0 14 14">
+          <path
+            d="M3.5 1.8h4.6l2.4 2.4v8H3.5zM8 1.8v2.5h2.5"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.3"
+            stroke-linejoin="round"
+          />
+        </symbol>
+        <symbol id="i-folder" viewBox="0 0 14 14">
+          <path
+            d="M1.8 3.4h3.6l1.2 1.5h5.6v6.7H1.8z"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.3"
+            stroke-linejoin="round"
+          />
+        </symbol>
+        <symbol id="i-pencil" viewBox="0 0 14 14">
+          <path
+            d="M2.5 11.5l.6-2.6 6.2-6.2 2 2-6.2 6.2zM8.3 3.7l2 2"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.3"
+            stroke-linejoin="round"
+          />
+        </symbol>
+        <symbol id="i-term" viewBox="0 0 14 14">
+          <path
+            d="M2.5 4l3 3-3 3M7.5 10.5h4"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.4"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+          />
+        </symbol>
+        <symbol id="i-spark" viewBox="0 0 14 14">
+          <path
+            d="M7 1.8v3M7 9.2v3M1.8 7h3M9.2 7h3M3.5 3.5l2 2M8.5 8.5l2 2M10.5 3.5l-2 2M5.5 8.5l-2 2"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.3"
+            stroke-linecap="round"
+          />
+        </symbol>
+        <symbol id="i-note" viewBox="0 0 14 14">
+          <path
+            d="M3.8 1.8h6.4v10.4L7 9.8l-3.2 2.4z"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.3"
+            stroke-linejoin="round"
+          />
+        </symbol>
+        <symbol id="i-up" viewBox="0 0 14 14">
+          <path
+            d="M3.5 8.5L7 5l3.5 3.5"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.4"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+          />
+        </symbol>
+        <symbol id="i-chev" viewBox="0 0 14 14">
+          <path
+            d="M3.5 5.5l3.5 3.5 3.5-3.5"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.4"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+          />
+        </symbol>
+        <symbol id="i-ask" viewBox="0 0 14 14">
+          <rect x="0.5" y="0.5" width="13" height="13" rx="3.6" fill="currentColor" />
+          <path
+            class="ck"
+            d="M5.2 5.4a1.9 1.9 0 1 1 2.7 1.7c-.6.3-.9.7-.9 1.3"
+            fill="none"
+            stroke-width="1.5"
+            stroke-linecap="round"
+          />
+          <circle class="ckf" cx="7" cy="10.6" r="0.9" />
+        </symbol>
+        <symbol id="i-land" viewBox="0 0 14 14">
+          <rect x="0.5" y="0.5" width="13" height="13" rx="3.6" fill="currentColor" />
+          <path
+            class="ck"
+            d="M7 3.4v4.6M4.9 6.2L7 8.3l2.1-2.1M4.2 10.4h5.6"
+            fill="none"
+            stroke-width="1.5"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+          />
+        </symbol>
+        <symbol id="i-goal" viewBox="0 0 14 14">
+          <rect
+            x="1.5"
+            y="1.5"
+            width="11"
+            height="11"
+            rx="3"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.3"
+          />
+          <rect x="5" y="5" width="4" height="4" rx="1" fill="currentColor" />
+        </symbol>
+        <symbol id="i-list" viewBox="0 0 14 14">
+          <path
+            d="M2.5 3.8h9M2.5 7h9M2.5 10.2h5.5"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.4"
+            stroke-linecap="round"
+          />
+        </symbol>
+        <symbol id="i-shield" viewBox="0 0 14 14">
+          <path
+            d="M7 1.7l4.4 1.6v3.3c0 2.6-1.8 4.6-4.4 5.6-2.6-1-4.4-3-4.4-5.6V3.3z"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.3"
+            stroke-linejoin="round"
+          />
+        </symbol>
+        <symbol id="i-plug" viewBox="0 0 14 14">
+          <path
+            d="M5 1.8v2.8M9 1.8v2.8M3.6 4.6h6.8v2.2a3.4 3.4 0 0 1-6.8 0zM7 10.2v2"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.3"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+          />
+        </symbol>
+      </svg>
 
-<header class="ptop"><a href="#" class="pback"><svg class="ic " style="transform: rotate(90deg)"><use href="#i-chev"/></svg>Issues</a><span class="pt" style="margin-left: 6px"><span class="name" style="align-self: center">is-3f2a</span></span><span class="grow"><button type="button" class="ib" aria-label="Details"><svg class="ic "><use href="#i-list"/></svg></button></span></header>
-<div class="pbody pad">
-<h1 class="title">Honor Retry-After on 429 and 503</h1>
-<div class="runtabs" role="tablist"><button type="button" class="tabx on" role="tab" aria-selected="true"><svg class="ic st-done" role="img" aria-label="Done"><use href="#i-done"/></svg>backoff, fork</button></div>
-<div class="cm"><span class="av" aria-hidden="true">C</span><p class="you">Try exponential backoff instead.</p></div>
-<div class="feed">
-<div class="evs">
-<div class="ev"><span class="i"><svg class="ic "><use href="#i-pencil"/></svg></span><span class="w"><b>edit</b><span class="s path">crates/heiko-ai/src/ws/io/driver.rs</span></span><span class="r"><span class="plus">+4</span><span class="minus">−1</span></span></div>
-<div class="ev"><span class="i"><svg class="ic st-stopped" role="img" aria-label="Stopped"><use href="#i-stopped"/></svg></span><span class="w"><b>exec_command</b><span class="s path">cargo nextest run -p heiko-ai ws::</span></span><span class="r"><span class="red">2 failed</span></span></div>
-</div>
-<p class="say in">Backs off exponentially after each failed reconnect. It also moves the rotation into the driver, and two continuation tests fail: a lane can resume on a socket that already rotated.</p>
-</div>
-<div style="margin-top: auto"><form class="composer">
-<label for="steer-m3" class="sr">Reply to go on with this run</label>
-<textarea id="steer-m3" name="steer" rows="1" placeholder="Reply to go on with this run"></textarea>
-<div class="tools">
-<span class="with">with <button type="button" class="word">gpt-6.2-sol</button> <button type="button" class="word">auto</button></span>
-<button type="submit" class="btn primary" style="margin-left: auto">Send</button>
-</div>
-</form></div>
-</div>
-</div>
-</body>
+      <header class="ptop">
+        <a href="#" class="pback"
+          ><svg class="ic" style="transform: rotate(90deg)"><use href="#i-chev" /></svg>Issues</a
+        ><span class="pt" style="margin-left: 6px"
+          ><span class="name" style="align-self: center">is-3f2a</span></span
+        ><span class="grow"
+          ><button type="button" class="ib" aria-label="Details">
+            <svg class="ic"><use href="#i-list" /></svg></button
+        ></span>
+      </header>
+      <div class="pbody pad">
+        <h1 class="title">Honor Retry-After on 429 and 503</h1>
+        <div class="runtabs" role="tablist">
+          <button type="button" class="tabx on" role="tab" aria-selected="true">
+            <svg class="ic st-done" role="img" aria-label="Done"><use href="#i-done" /></svg
+            >backoff, fork
+          </button>
+        </div>
+        <div class="cm">
+          <span class="av" aria-hidden="true">C</span>
+          <p class="you">Try exponential backoff instead.</p>
+        </div>
+        <div class="feed">
+          <div class="evs">
+            <div class="ev">
+              <span class="i"
+                ><svg class="ic"><use href="#i-pencil" /></svg></span
+              ><span class="w"
+                ><b>edit</b><span class="s path">crates/heiko-ai/src/ws/io/driver.rs</span></span
+              ><span class="r"><span class="plus">+4</span><span class="minus">−1</span></span>
+            </div>
+            <div class="ev">
+              <span class="i"
+                ><svg class="ic st-stopped" role="img" aria-label="Stopped">
+                  <use href="#i-stopped" /></svg></span
+              ><span class="w"
+                ><b>exec_command</b
+                ><span class="s path">cargo nextest run -p heiko-ai ws::</span></span
+              ><span class="r"><span class="red">2 failed</span></span>
+            </div>
+          </div>
+          <p class="say in">
+            Backs off exponentially after each failed reconnect. It also moves the rotation into the
+            driver, and two continuation tests fail: a lane can resume on a socket that already
+            rotated.
+          </p>
+        </div>
+        <div style="margin-top: auto">
+          <form class="composer">
+            <label for="steer-m3" class="sr">Reply to go on with this run</label>
+            <textarea
+              id="steer-m3"
+              name="steer"
+              rows="1"
+              placeholder="Reply to go on with this run"
+            ></textarea>
+            <div class="tools">
+              <span class="with"
+                >with <button type="button" class="word">gpt-6.2-sol</button>
+                <button type="button" class="word">auto</button></span
+              >
+              <button type="submit" class="btn primary" style="margin-left: auto">Send</button>
+            </div>
+          </form>
+        </div>
+      </div>
+    </div>
+  </body>
 </html>

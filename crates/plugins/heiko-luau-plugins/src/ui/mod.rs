@@ -67,8 +67,8 @@ use actions::{
 use chrome::setup_step;
 use chrome::{
     composer_hint,
-    issue_book,
     inbox_items,
+    issue_book,
     models_section,
     nav_entries,
     project_menu,
@@ -626,9 +626,13 @@ impl UiPlugin for LuauPluginsUi {
             })
             // In each project's menu, the plugins' entries for it, and
             // what their `app` adds there (ADR 0050, gap L).
-            .contribute_many_at(points::PROJECT_MENU, -10, |at: &AtProject, view| {
-                project_menu(view.data, at.project.as_str()).collect()
-            })
+            .contribute_many_at(
+                points::PROJECT_MENU,
+                -10,
+                |at: &AtProject, view| {
+                    project_menu(view.data, at.project.as_str()).collect()
+                },
+            )
             // Dynamic manifest-declared keys from active Luau plugins,
             // resolved in active plugin order (first claimant wins, ADR 0068).
             .listed_keys(
@@ -668,8 +672,7 @@ impl UiPlugin for LuauPluginsUi {
             // What each plugin puts in the project's inbox (ADR 0075).
             .contribute_many(points::INBOX, |at: &AtProject, view| {
                 let project = at.project.as_str();
-                inbox_items(view.data, view.project(project), project)
-                    .collect()
+                inbox_items(view.data, view.project(project), project).collect()
             })
             // The new run's composer: the first plugin's suggestion for the
             // project (ADR 0063).

@@ -303,8 +303,11 @@ pub fn menu_tree(repos: &[(String, bool)], direnv: bool) -> Option<Node> {
         return Some(setting(LABEL, None, repo, *on));
     }
     let mut children = vec![Node::text(LABEL)];
-    children
-        .extend(repos.iter().map(|(repo, on)| setting(repo, None, repo, *on)));
+    children.extend(
+        repos
+            .iter()
+            .map(|(repo, on)| setting(repo, None, repo, *on)),
+    );
     Some(Node::Stack { children })
 }
 

@@ -58,16 +58,14 @@ fn beads_finds_the_same_ready_and_blocked(tc: TestCase) {
     let luau = Luau::new();
     let input = json!({ "issues": model.luau() });
     let text = luau.call("return beads.export(input.issues)", &input);
-    let ready: BTreeSet<String> = texts(
-        &luau.call("return graph.ready(input.issues)", &input),
-    )
-    .into_iter()
-    .collect();
-    let blocked: BTreeSet<String> = texts(
-        &luau.call("return graph.blocked(input.issues)", &input),
-    )
-    .into_iter()
-    .collect();
+    let ready: BTreeSet<String> =
+        texts(&luau.call("return graph.ready(input.issues)", &input))
+            .into_iter()
+            .collect();
+    let blocked: BTreeSet<String> =
+        texts(&luau.call("return graph.blocked(input.issues)", &input))
+            .into_iter()
+            .collect();
     let dir = tempfile::tempdir().unwrap();
     br(dir.path(), &["init", "--prefix", "is"]);
     let file = dir.path().join("issues.jsonl");

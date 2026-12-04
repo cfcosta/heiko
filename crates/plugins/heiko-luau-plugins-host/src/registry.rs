@@ -481,10 +481,7 @@ impl Registry {
     }
 
     /// The project with the id `id`, as the registry was last told of it.
-    pub fn project_ctx(
-        &self,
-        id: &str,
-    ) -> Option<heiko_ui_plugin::ProjectCtx> {
+    pub fn project_ctx(&self, id: &str) -> Option<heiko_ui_plugin::ProjectCtx> {
         self.0
             .repos
             .read()
@@ -541,9 +538,9 @@ impl Registry {
             })
             .map(|project| project.repos.iter().collect())
             .unwrap_or_default();
-        if let Some(at) = home.and_then(|home| {
-            repos.iter().position(|repo| &*repo.id.0 == home)
-        }) {
+        if let Some(at) = home
+            .and_then(|home| repos.iter().position(|repo| &*repo.id.0 == home))
+        {
             let home = repos.remove(at);
             repos.insert(0, home);
         }
@@ -713,8 +710,7 @@ impl Registry {
             return None;
         }
         let project = project.unwrap_or(crate::store::APP);
-        let store =
-            self.0.stores.of(&declaration.name, project).await.ok()?;
+        let store = self.0.stores.of(&declaration.name, project).await.ok()?;
         Some(crate::runtime::StoreRef(store))
     }
 

@@ -35,9 +35,7 @@ pub(super) struct Naming(tokio::sync::watch::Sender<Option<Option<String>>>);
 
 /// A run's end of a [`Naming`]: its issue, once the host said it.
 #[derive(Clone)]
-pub(super) struct Named(
-    tokio::sync::watch::Receiver<Option<Option<String>>>,
-);
+pub(super) struct Named(tokio::sync::watch::Receiver<Option<Option<String>>>);
 
 impl Naming {
     pub(super) fn new() -> (Self, Named) {
@@ -214,9 +212,8 @@ impl Host {
         if self.landed_held.load(std::sync::atomic::Ordering::SeqCst) > 0 {
             return;
         }
-        let landed = std::mem::take(
-            &mut *self.landed.lock().expect("not poisoned"),
-        );
+        let landed =
+            std::mem::take(&mut *self.landed.lock().expect("not poisoned"));
         if landed.is_empty() {
             return;
         }
@@ -311,16 +308,14 @@ fn find_issue_in_project_data(
 ) -> Option<heiko_ui_plugin::points::IssueHead> {
     let normalize = |mut raw: serde_json::Value| -> serde_json::Value {
         if let Some(obj) = raw.as_object_mut() {
-            for key in [
-                "runs",
-                "waits_on",
-                "blocks",
-                "tags",
-                "prs",
-                "github_issues",
-            ] {
+            for key in
+                ["runs", "waits_on", "blocks", "tags", "prs", "github_issues"]
+            {
                 if obj.get(key).is_some_and(serde_json::Value::is_object) {
-                    obj.insert(key.to_owned(), serde_json::Value::Array(vec![]));
+                    obj.insert(
+                        key.to_owned(),
+                        serde_json::Value::Array(vec![]),
+                    );
                 }
             }
         }

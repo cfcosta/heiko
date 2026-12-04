@@ -18,7 +18,7 @@ use heiko_luau_plugins_host::{
     registry::{ActionCall, Registry},
 };
 use heiko_testing::{block_on_io, scripted::ScriptedModel};
-use heiko_vcs_host::{Identity, Checkout, CheckoutRepo};
+use heiko_vcs_host::{Checkout, CheckoutRepo, Identity};
 use serde_json::{Value, json};
 
 /// `env.run` as a run's host gives it: a run of `kind` on `model` in the
@@ -36,7 +36,6 @@ fn run_of(kind: &str, project: &str, model: &str) -> serde_json::Value {
         "model": model,
     })
 }
-
 
 const QUIZ: &str = r#"
 local heiko = require("heiko")
@@ -214,7 +213,7 @@ fn ask(tool: &str, clicks: &[Click], cancel: bool) -> Asked {
                         args: &click.args,
                         run: &id.0,
                         project: None,
-                repos: &[],
+                        repos: &[],
                         state: &state,
                         settings: None,
                         chats: None,

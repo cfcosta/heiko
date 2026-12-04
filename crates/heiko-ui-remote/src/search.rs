@@ -299,7 +299,9 @@ impl Workspace {
                         ui::menu_row(
                             Some(lead),
                             hit.label,
-                            Some(ui::row_meta(hit.detail, t).into_any_element()),
+                            Some(
+                                ui::row_meta(hit.detail, t).into_any_element(),
+                            ),
                             first,
                             t,
                         )
@@ -338,7 +340,11 @@ impl Workspace {
                             .px(sp(3.5))
                             .border_b_1()
                             .border_color(t.border_strong)
-                            .child(ui::icon(Icon::Search, IconSize::BASE, t.dim))
+                            .child(ui::icon(
+                                Icon::Search,
+                                IconSize::BASE,
+                                t.dim,
+                            ))
                             .child(
                                 div()
                                     .flex_1()
@@ -347,17 +353,21 @@ impl Workspace {
                                     .text_color(t.text)
                                     .child(self.search.clone()),
                             )
-                            .child(div().flex().flex_shrink_0().gap(sp(1.)).children(
-                                ["↑↓", "↵", "esc"].map(|key| ui::kbd(key, t)),
-                            )),
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_shrink_0()
+                                    .gap(sp(1.))
+                                    .children(
+                                        ["↑↓", "↵", "esc"]
+                                            .map(|key| ui::kbd(key, t)),
+                                    ),
+                            ),
                     )
                     .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .p(sp(1.5))
-                            .children(rows)
-                            .when(empty, |list| {
+                        div().flex().flex_col().p(sp(1.5)).children(rows).when(
+                            empty,
+                            |list| {
                                 list.child(
                                     div()
                                         .px(sp(2.))
@@ -365,7 +375,8 @@ impl Workspace {
                                         .text_color(t.dim)
                                         .child("Nothing matches."),
                                 )
-                            }),
+                            },
+                        ),
                     )
                     .on_mouse_down_out(
                         cx.listener(|ws, _, _, cx| ws.close_search(cx)),

@@ -24,7 +24,7 @@ use std::{
 
 use heiko_agent::{plugin::Plugin as _, tool::ToolCtx};
 use heiko_testing::block_on_io as block_on;
-use heiko_vcs_host::{Identity, CheckoutRepo, Vcs, VcsPlugin};
+use heiko_vcs_host::{CheckoutRepo, Identity, Vcs, VcsPlugin};
 use jj_lib::lock::FileLock;
 use serde_json::json;
 
@@ -91,7 +91,9 @@ fn heiko_waits_while_the_jj_cli_holds_its_git_lock() {
     let trunk = checkout.trunk().unwrap();
     let adding = {
         let checkout = checkout.clone();
-        std::thread::spawn(move || checkout.add_workspace("r", &trunk).map(drop))
+        std::thread::spawn(move || {
+            checkout.add_workspace("r", &trunk).map(drop)
+        })
     };
     wait_blocked(std::process::id(), &git_lock(&main));
     assert_eq!(log.head().id(), before.id(), "heiko wrote under jj's lock");

@@ -55,7 +55,9 @@ impl Model {
     pub fn open_blockers(&self, id: &str) -> Vec<String> {
         self.issues
             .values()
-            .filter(|other| other.column != "done" && self.blocks(&other.id, id))
+            .filter(|other| {
+                other.column != "done" && self.blocks(&other.id, id)
+            })
             .map(|other| other.id.clone())
             .collect()
     }

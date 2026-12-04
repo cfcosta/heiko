@@ -215,11 +215,7 @@ fn welcome(t: &Theme, cx: &mut Context<Workspace>) -> Div {
                 .flex_col()
                 .child(group("On your computer", t))
                 .children(steps.into_iter().enumerate().map(|(n, step)| {
-                    row(
-                        number(n, t),
-                        div().text_color(t.text).child(step),
-                        t,
-                    )
+                    row(number(n, t), div().text_color(t.text).child(step), t)
                 })),
         )
         .child(spacer())
@@ -415,10 +411,9 @@ fn address(ws: &Workspace, t: &Theme, cx: &mut Context<Workspace>) -> Div {
             .child(
                 // Two columns of four, as the computer shows it.
                 div().flex().flex_wrap().gap_y(sp(1.)).children(
-                    fingerprint
-                        .lines()
-                        .into_iter()
-                        .map(|line| ui::num(line, t).text_color(t.text).w_1_2()),
+                    fingerprint.lines().into_iter().map(|line| {
+                        ui::num(line, t).text_color(t.text).w_1_2()
+                    }),
                 ),
             )
             .child(
@@ -490,7 +485,9 @@ fn paired(ws: &Workspace, t: &Theme, cx: &mut Context<Workspace>) -> Div {
         ));
         ui::prop_group(
             Some("Computer".into()),
-            rows.into_iter().map(IntoElement::into_any_element).collect(),
+            rows.into_iter()
+                .map(IntoElement::into_any_element)
+                .collect(),
             t,
         )
     });
@@ -558,13 +555,11 @@ fn unreachable(ws: &Workspace, t: &Theme, cx: &mut Context<Workspace>) -> Div {
                 .flex()
                 .flex_col()
                 .gap(sp(2.))
-                .child(
-                    ui::page_title(
-                        format!("Can't reach {}", computer_name(computer)),
-                        true,
-                        t,
-                    ),
-                )
+                .child(ui::page_title(
+                    format!("Can't reach {}", computer_name(computer)),
+                    true,
+                    t,
+                ))
                 .children(computer.map(|c| {
                     div()
                         .flex()
@@ -576,28 +571,20 @@ fn unreachable(ws: &Workspace, t: &Theme, cx: &mut Context<Workspace>) -> Div {
                         .child(format!("didn't answer after {tries}."))
                 })),
         )
-        .child(
-            div()
-                .flex()
-                .flex_col()
-                .child(group("Check", t))
-                .children(checks.into_iter().enumerate().map(
-                    |(n, (ask, hint))| {
-                        row(
-                            number(n, t),
-                            div()
-                                .child(div().text_color(t.text).child(ask))
-                                .child(
-                                    div()
-                                        .typeset(Type::CAPTION)
-                                        .text_color(t.dim)
-                                        .child(hint),
-                                ),
-                            t,
-                        )
-                    },
-                )),
-        )
+        .child(div().flex().flex_col().child(group("Check", t)).children(
+            checks.into_iter().enumerate().map(|(n, (ask, hint))| {
+                row(
+                    number(n, t),
+                    div().child(div().text_color(t.text).child(ask)).child(
+                        div()
+                            .typeset(Type::CAPTION)
+                            .text_color(t.dim)
+                            .child(hint),
+                    ),
+                    t,
+                )
+            }),
+        ))
         .child(
             div()
                 .typeset(Type::SMALL.leading(1.55))

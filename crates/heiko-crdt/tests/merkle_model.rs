@@ -463,7 +463,9 @@ impl OfflineCrdtSyncMachine {
                 }
                 2 => {
                     if bool_val {
-                        self.host_crdt.hidden_projects.insert(key, self.host_id);
+                        self.host_crdt
+                            .hidden_projects
+                            .insert(key, self.host_id);
                     } else {
                         self.host_crdt.hidden_projects.remove(&key);
                     }

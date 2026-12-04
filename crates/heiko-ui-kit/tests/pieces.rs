@@ -1870,7 +1870,11 @@ fn only_what_is_inside_a_sideways_scroller_may_run_out() {
     assert!(probe::runs_out(&above, &all, 390.));
     assert!(!probe::runs_out(&scroller, &all, 390.));
     // With no scroller, the same tab runs out.
-    assert!(probe::runs_out(&inside, std::slice::from_ref(&inside), 390.));
+    assert!(probe::runs_out(
+        &inside,
+        std::slice::from_ref(&inside),
+        390.
+    ));
     // A scroller wider than the screen runs out itself, and excuses
     // itself of nothing.
     let wide = probed_at(probe::SCROLLER, 0., 100., 500.);
@@ -1964,7 +1968,8 @@ fn a_left_cell_holds_its_words_at_its_width() {
     let mut harness = Harness::new();
     hegel::hegel(|tc| {
         let words = any_text(&tc);
-        let width = WIDTHS[tc.draw(gs::integers::<usize>().min_value(2).max_value(3))];
+        let width =
+            WIDTHS[tc.draw(gs::integers::<usize>().min_value(2).max_value(3))];
         harness.show(shrinking_cell(words.clone()), width);
         let elements = harness.cx.update(|_, cx| probe::snapshot(cx));
         let cell = elements
@@ -2016,9 +2021,9 @@ fn a_tab_brought_into_view_moves_the_row_as_little_as_it_must(
     let max = int(&tc, 0, 2000);
     let room = int(&tc, 0, 16);
     // The tab and its room are on the row: from 0 to `max + view`.
-    let start = int(&tc, room as u32, (max + view - room - 1.).max(room) as u32);
-    let end = start
-        + int(&tc, 1, (max + view - room - start).max(1.) as u32);
+    let start =
+        int(&tc, room as u32, (max + view - room - 1.).max(room) as u32);
+    let end = start + int(&tc, 1, (max + view - room - start).max(1.) as u32);
     let offset = int(&tc, 0, max as u32);
     let scrolled = reveal(offset, view, start, end, room, max);
     assert!((0. ..=max).contains(&scrolled), "{scrolled} of {max}");

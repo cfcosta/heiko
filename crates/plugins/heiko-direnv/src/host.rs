@@ -33,8 +33,8 @@ use tokio::sync::watch;
 
 use crate::{
     NAME,
-    Record,
     ProjectData,
+    Record,
     Settings,
     launch::{Direnv, Status, launch_for},
 };

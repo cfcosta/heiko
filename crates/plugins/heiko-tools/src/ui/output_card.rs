@@ -207,7 +207,11 @@ impl LaterEnd {
     /// carries none.
     pub fn card(self) -> Card {
         let failed = (self.code != 0).then(|| format!("exit {}", self.code));
-        let tone = if failed.is_some() { Tone::Bad } else { Tone::Good };
+        let tone = if failed.is_some() {
+            Tone::Bad
+        } else {
+            Tone::Good
+        };
         let receipt = std::iter::once(Receipt::stamp(
             format!("exit {}", self.code),
             tone,

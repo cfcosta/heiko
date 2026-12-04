@@ -180,8 +180,9 @@ pub(super) fn canonical(path: &Path) -> PathBuf {
 
 /// A directory's last component, or `checkout`.
 pub(super) fn dir_name(path: &Path) -> String {
-    path.file_name()
-        .map_or("checkout".into(), |name| name.to_string_lossy().into_owned())
+    path.file_name().map_or("checkout".into(), |name| {
+        name.to_string_lossy().into_owned()
+    })
 }
 
 /// The projects heiko lists and their repositories, as `projects.json`
@@ -380,7 +381,10 @@ impl ProjectList {
     }
 
     /// The project of the repository listed as `name`.
-    pub(super) fn project_of_named(&self, name: &str) -> Option<&ListedProject> {
+    pub(super) fn project_of_named(
+        &self,
+        name: &str,
+    ) -> Option<&ListedProject> {
         self.project_of(&self.repo(name)?.id)
     }
 
@@ -415,7 +419,12 @@ impl ProjectList {
     /// a new one under the name given (which the repositories added
     /// with that name share), or one there already. A project that is
     /// not there stands for one of its own.
-    fn put_into(&mut self, repo: RepoId, name: &str, into: &AddTo) -> ProjectId {
+    fn put_into(
+        &mut self,
+        repo: RepoId,
+        name: &str,
+        into: &AddTo,
+    ) -> ProjectId {
         let found = match into {
             AddTo::Own => None,
             AddTo::New(named) => {
@@ -553,7 +562,11 @@ impl ProjectList {
 
     /// Removes the project from the switcher, or lists it again. Says
     /// whether there is such a project.
-    pub(super) fn hide_project(&mut self, id: &ProjectId, hidden: bool) -> bool {
+    pub(super) fn hide_project(
+        &mut self,
+        id: &ProjectId,
+        hidden: bool,
+    ) -> bool {
         let Some(project) = self.project_mut(id) else {
             return false;
         };
@@ -695,15 +708,14 @@ mod tests {
     #[test]
     fn put_into_trims_new_name_and_does_not_revive_unlisted_project() {
         let mut list = ProjectList::default();
-        let a = list.list(Path::new("/tmp/repo-a"), &AddTo::New("Alpha".into()));
+        let a =
+            list.list(Path::new("/tmp/repo-a"), &AddTo::New("Alpha".into()));
         assert_eq!(a, "repo-a");
         let first_project = list.projects[0].id.clone();
 
         // Untrimmed matching name joins the existing listed project.
-        let b = list.list(
-            Path::new("/tmp/repo-b"),
-            &AddTo::New("  Alpha  ".into()),
-        );
+        let b = list
+            .list(Path::new("/tmp/repo-b"), &AddTo::New("  Alpha  ".into()));
         assert_eq!(b, "repo-b");
         assert_eq!(list.projects.len(), 1);
         assert_eq!(list.projects[0].repos.len(), 2);
@@ -714,7 +726,8 @@ mod tests {
         assert!(list.hide_project(&first_project, true));
         assert!(!list.lists(&first_project));
 
-        let c = list.list(Path::new("/tmp/repo-c"), &AddTo::New("Alpha".into()));
+        let c =
+            list.list(Path::new("/tmp/repo-c"), &AddTo::New("Alpha".into()));
         assert_eq!(c, "repo-c");
         assert_eq!(list.projects.len(), 2);
         assert_ne!(list.projects[1].id, first_project);

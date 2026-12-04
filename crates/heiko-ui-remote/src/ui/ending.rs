@@ -48,7 +48,14 @@ pub fn landed_card(
                 1 => "Merged 1 pull request".to_owned(),
                 n => format!("Merged {n} pull requests"),
             };
-            return Some(end_card(line, Vec::new(), Vec::new(), false, hang, t));
+            return Some(end_card(
+                line,
+                Vec::new(),
+                Vec::new(),
+                false,
+                hang,
+                t,
+            ));
         }
         _ => return None,
     };
@@ -194,15 +201,10 @@ pub fn pull_request_card(
                 let id = id.clone();
                 move || format!("open-pr:{id}")
             })
-            .child(btn(
-                "Open pull request",
-                BtnKind::Primary,
-                hang.button(),
-                t,
-            ))
-            .on_click(cx.listener(move |ws, _, _, cx| {
-                ws.open_pull_request(&id, cx)
-            }));
+            .child(btn("Open pull request", BtnKind::Primary, hang.button(), t))
+            .on_click(
+                cx.listener(move |ws, _, _, cx| ws.open_pull_request(&id, cx)),
+            );
         return Some(end_card(
             "Ready to open a pull request".to_owned(),
             vec![open.into_any_element()],
@@ -316,7 +318,11 @@ pub fn note(
         .child(btn(
             "New run",
             BtnKind::Primary,
-            if compact { BtnSize::Touch } else { BtnSize::Medium },
+            if compact {
+                BtnSize::Touch
+            } else {
+                BtnSize::Medium
+            },
             t,
         ))
         .on_click(cx.listener(move |ws, _, window, cx| {

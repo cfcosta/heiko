@@ -36,11 +36,11 @@ use async_trait::async_trait;
 use common::{
     RunOf,
     Workspace,
+    checkout,
     coder_in,
     heard_sub_agents,
     merge::*,
     notes,
-    checkout,
     ready_child,
 };
 use hegel::{TestCase, generators as gs};

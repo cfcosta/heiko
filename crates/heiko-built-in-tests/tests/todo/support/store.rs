@@ -739,7 +739,8 @@ impl Store {
                 }
             }
             Op::Propose { id, to, reason } => {
-                let id = id.clone().or_else(|| self.of_run(&step.run)).ok_or(())?;
+                let id =
+                    id.clone().or_else(|| self.of_run(&step.run)).ok_or(())?;
                 self.get(&id)?;
                 let line = format!("Move {id} to {}?", title_of(to));
                 let (title, kept, on, blocked) = match to.as_str() {
@@ -748,10 +749,15 @@ impl Store {
                     }
                     "in_review" => (reason.clone(), None, None, None),
                     _ if reason.is_empty() => return Err(()),
-                    "done" => (reason.clone(), Some(reason.clone()), None, None),
+                    "done" => {
+                        (reason.clone(), Some(reason.clone()), None, None)
+                    }
                     _ => match self.issues.get(reason) {
                         Some(on) => (
-                            format!("Waits on {reason}: {}", text(&on["title"])),
+                            format!(
+                                "Waits on {reason}: {}",
+                                text(&on["title"])
+                            ),
                             None,
                             Some(reason.as_str()),
                             None,
@@ -835,10 +841,12 @@ impl Store {
                 };
                 let mv = self.moves.remove(&id).unwrap();
                 let mut issue = self.get(&id)?;
-                let mut declined =
-                    json!({ "run": mv["run"], "to": mv["to"] });
-                let what =
-                    if mv["on"].is_null() { &mv["blocked"] } else { &mv["on"] };
+                let mut declined = json!({ "run": mv["run"], "to": mv["to"] });
+                let what = if mv["on"].is_null() {
+                    &mv["blocked"]
+                } else {
+                    &mv["on"]
+                };
                 if !what.is_null() {
                     declined["what"] = what.clone();
                 }

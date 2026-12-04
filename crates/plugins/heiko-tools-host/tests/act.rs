@@ -64,7 +64,9 @@ fn restarted_inspector_preview_reads_only_its_runs_grant() {
                     &[Entry::Plugin {
                         plugin: HOST_RECORD.into(),
                         body: json!(HostRecord {
-                            project: heiko_ui_plugin::ProjectId("project".into()),
+                            project: heiko_ui_plugin::ProjectId(
+                                "project".into()
+                            ),
                             repos: vec![heiko_ui_plugin::RepoId("repo".into())],
                             ..HostRecord::default()
                         })

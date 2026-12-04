@@ -26,7 +26,7 @@ use std::path::{Path, PathBuf};
 use hegel::{TestCase, generators as gs};
 use heiko_testing::{block_on_io as block_on, git::git};
 use heiko_ui_plugin::vcs::Remote;
-use heiko_vcs_host::{Identity, JjEnv, CheckoutRepo, Vcs, VcsError};
+use heiko_vcs_host::{CheckoutRepo, Identity, JjEnv, Vcs, VcsError};
 
 const PERSON: &str = "person@example.com";
 const OTHER: &str = "other@example.com";

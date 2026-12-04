@@ -11,7 +11,7 @@
 use heiko_luau_plugins::Standing;
 use heiko_luau_plugins_host::{packages, registry::Registry, scaffold};
 use heiko_testing::block_on_io;
-use heiko_vcs_host::{Identity, JjRepository, JjVcs, Checkout};
+use heiko_vcs_host::{Checkout, Identity, JjRepository, JjVcs};
 
 #[test]
 fn an_installed_package_is_a_version_on_trunk() {

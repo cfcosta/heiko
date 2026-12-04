@@ -5,7 +5,7 @@
 
 use gpui::{Entity, TestAppContext, VisualTestContext};
 use heiko_demo as demo;
-use heiko_direnv::{NAME, Record, ProjectData};
+use heiko_direnv::{NAME, ProjectData, Record};
 use heiko_ui_plugin::{
     PluginValue,
     points::{self, AtProject, AtRun},

@@ -1389,29 +1389,30 @@ fn the_rules_page_keeps_the_layout_laws_on_a_phone_and_a_desktop() {
         count: Some(count),
         label: Some(label.to_owned()),
     };
-    let rule = |name: &str, text: &str, state, count: Option<u32>| Node::RuleRow {
-        name: name.to_owned(),
-        text: text.to_owned(),
-        checks: "checks edit.newText, write.content".to_owned(),
-        example: count
-            .is_some()
-            .then(|| "let secs: u64 = header.to_str().unwrap();".to_owned()),
-        total: 20,
-        marks: vec![5, 15],
-        labels: vec![
-            BarLabel {
-                at: 3,
-                text: "0.30".to_owned(),
-            },
-            BarLabel {
-                at: 14,
-                text: "0.80".to_owned(),
-            },
-        ],
-        state,
-        count,
-        actions: vec![small_button("Edit"), small_button("Remove")],
-    };
+    let rule =
+        |name: &str, text: &str, state, count: Option<u32>| Node::RuleRow {
+            name: name.to_owned(),
+            text: text.to_owned(),
+            checks: "checks edit.newText, write.content".to_owned(),
+            example: count.is_some().then(|| {
+                "let secs: u64 = header.to_str().unwrap();".to_owned()
+            }),
+            total: 20,
+            marks: vec![5, 15],
+            labels: vec![
+                BarLabel {
+                    at: 3,
+                    text: "0.30".to_owned(),
+                },
+                BarLabel {
+                    at: 14,
+                    text: "0.80".to_owned(),
+                },
+            ],
+            state,
+            count,
+            actions: vec![small_button("Edit"), small_button("Remove")],
+        };
     let segments = |labels: &[&str], picked: usize| Node::Segments {
         choices: labels
             .iter()
@@ -1454,9 +1455,19 @@ fn the_rules_page_keeps_the_layout_laws_on_a_phone_and_a_desktop() {
                     badge: Some("6".to_owned()),
                     hot: false,
                     children: vec![
-                        rule("R1", "Never delete outside target/.", State::Flagged, Some(1)),
+                        rule(
+                            "R1",
+                            "Never delete outside target/.",
+                            State::Flagged,
+                            Some(1),
+                        ),
                         rule("R2", ENDLESS, State::Stopped, Some(120)),
-                        rule("R3", "Every sqlx query uses the checked macros.", State::Met, None),
+                        rule(
+                            "R3",
+                            "Every sqlx query uses the checked macros.",
+                            State::Met,
+                            None,
+                        ),
                     ],
                 },
                 Tab {
@@ -1506,8 +1517,8 @@ fn the_rules_page_keeps_the_layout_laws_on_a_phone_and_a_desktop() {
 /// tools, an entry and an error), at a phone's and a desktop's widths.
 #[test]
 fn notes_and_servers_keep_the_layout_laws_on_a_phone_and_a_desktop() {
-    let note = |title: &str, pill: Option<&str>, links: Option<&str>| {
-        Node::Note {
+    let note =
+        |title: &str, pill: Option<&str>, links: Option<&str>| Node::Note {
             title: title.to_owned(),
             pill: pill.map(str::to_owned),
             links: links.map(str::to_owned),
@@ -1517,8 +1528,7 @@ fn notes_and_servers_keep_the_layout_laws_on_a_phone_and_a_desktop() {
             to: Some(link()),
             action: None,
             args: serde_json::Value::Null,
-        }
-    };
+        };
     let tools = |names: &[&str]| -> Vec<Node> {
         names
             .iter()
@@ -1543,12 +1553,17 @@ fn notes_and_servers_keep_the_layout_laws_on_a_phone_and_a_desktop() {
                 },
             ],
         },
-        note("429 vs 503 in the Responses API", Some("fact"), Some("1 link")),
+        note(
+            "429 vs 503 in the Responses API",
+            Some("fact"),
+            Some("1 link"),
+        ),
         note(ENDLESS, Some("convention"), None),
         note("Tests use the fake OpenAI server", None, None),
         Node::Num {
-            text: "~/.config/heiko/mcp.json, ~/Code/heiko-agent/.heiko/mcp.json"
-                .to_owned(),
+            text:
+                "~/.config/heiko/mcp.json, ~/Code/heiko-agent/.heiko/mcp.json"
+                    .to_owned(),
         },
         Node::Server {
             state: State::Ask,
@@ -1558,7 +1573,8 @@ fn notes_and_servers_keep_the_layout_laws_on_a_phone_and_a_desktop() {
             children: vec![
                 Node::Code {
                     lang: Some("json".to_owned()),
-                    text: "{\n  \"command\": \"./scripts/db-mcp\"\n}".to_owned(),
+                    text: "{\n  \"command\": \"./scripts/db-mcp\"\n}"
+                        .to_owned(),
                     first_line: None,
                 },
                 Node::Row {
@@ -1620,8 +1636,9 @@ fn notes_and_servers_keep_the_layout_laws_on_a_phone_and_a_desktop() {
             command: "npx @playwright/mcp".to_owned(),
             actions: vec![small_button("Reconnect")],
             children: vec![Node::Toned {
-                text: "the environment variable 'PLAYWRIGHT_BROWSERS' is not set"
-                    .to_owned(),
+                text:
+                    "the environment variable 'PLAYWRIGHT_BROWSERS' is not set"
+                        .to_owned(),
                 tone: Tone::Bad,
                 mono: true,
             }],
@@ -1868,9 +1885,11 @@ fn a_button_is_as_tall_as_its_size_says() {
         wide: false,
     };
     let mut cases = Vec::new();
-    for (kind, name) in
-        [(Kind::Primary, "primary"), (Kind::Plain, "plain"), (Kind::Ghost, "ghost")]
-    {
+    for (kind, name) in [
+        (Kind::Primary, "primary"),
+        (Kind::Plain, "plain"),
+        (Kind::Ghost, "ghost"),
+    ] {
         for (size, tall) in [
             (ButtonSize::Small, 24.),
             (
@@ -2116,12 +2135,10 @@ fn segment_tops(
 fn a_phones_segments_stay_on_one_line() {
     let mut harness = Harness::new(320.);
     hegel::hegel(|tc| {
-        let width = tc
-            .draw(gs::integers::<u16>().min_value(320).max_value(767))
-            as f32;
+        let width =
+            tc.draw(gs::integers::<u16>().min_value(320).max_value(767)) as f32;
         let count = tc.draw(gs::integers::<usize>().min_value(1).max_value(8));
-        let labels: Vec<String> =
-            (0..count).map(|_| draw_word(&tc)).collect();
+        let labels: Vec<String> = (0..count).map(|_| draw_word(&tc)).collect();
         let labels: Vec<&str> = labels.iter().map(String::as_str).collect();
         let tops = segment_tops(&mut harness, &labels, width);
         assert_eq!(tops.len(), count);
@@ -2134,8 +2151,12 @@ fn a_phones_segments_stay_on_one_line() {
 #[test]
 fn the_new_agents_models_are_one_line_on_a_phone() {
     let mut harness = Harness::new(358.);
-    let models =
-        ["gpt-6.2-sol", "gpt-6-luna", "gpt-6.2-astra", "gpt-6.1-terra"];
+    let models = [
+        "gpt-6.2-sol",
+        "gpt-6-luna",
+        "gpt-6.2-astra",
+        "gpt-6.1-terra",
+    ];
     let tops = segment_tops(&mut harness, &models, 358.);
     assert_eq!(tops.len(), 4);
     assert!(tops.iter().all(|top| *top == tops[0]), "{tops:?}");

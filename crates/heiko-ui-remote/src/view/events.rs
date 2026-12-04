@@ -219,9 +219,9 @@ impl RunView {
             RunEvent::PluginReport { plugin, body, .. }
                 if &**plugin == heiko_ui_plugin::HOST_RECORD =>
             {
-                if let Some(issue) = heiko_ui_plugin::IssueRecord::of(
-                    &body.to_string(),
-                ) {
+                if let Some(issue) =
+                    heiko_ui_plugin::IssueRecord::of(&body.to_string())
+                {
                     self.issue = Some(issue);
                 }
             }

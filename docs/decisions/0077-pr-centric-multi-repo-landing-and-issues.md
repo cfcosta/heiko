@@ -103,7 +103,7 @@ closing it immediately:
 
 ## Consequences
 
-- **One way to land:** shipping pull requests *is* landing for
+- **One way to land:** shipping pull requests _is_ landing for
   GitHub-backed repositories; local `main` stays clean and always
   matches `origin/main`.
 - **Multi-repo native:** a single issue and run can span backend,

@@ -103,8 +103,7 @@ fn a_plugin_s_action_is_drawn_on_the_repository_page_and_does_its_work(
     cx.simulate_resize(size(gpui::px(1200.), gpui::px(800.)));
     assert!(cx.debug_bounds("button:Tidy").is_none(), "not on Home");
 
-    workspace
-        .update(&mut cx, |ws, cx| ws.navigate(Route::Repositories, cx));
+    workspace.update(&mut cx, |ws, cx| ws.navigate(Route::Repositories, cx));
     cx.run_until_parked();
     let action = cx.debug_bounds("button:Tidy").expect("in the header");
     cx.simulate_click(action.center(), Modifiers::none());

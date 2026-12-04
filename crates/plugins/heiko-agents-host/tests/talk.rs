@@ -43,7 +43,7 @@ use heiko_ui_plugin::{
     Turn,
     registry::HostFuture,
 };
-use heiko_vcs_host::{Identity, CheckoutRepo};
+use heiko_vcs_host::{CheckoutRepo, Identity};
 use serde_json::{Value, json};
 
 /// 2026-10-12T08:00:00Z.

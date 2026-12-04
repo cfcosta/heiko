@@ -311,8 +311,7 @@ impl Host {
     pub async fn queue_landing_all(
         &self,
         child: &RunId,
-    ) -> anyhow::Result<Vec<(LandingTarget, anyhow::Result<DrainReport>)>>
-    {
+    ) -> anyhow::Result<Vec<(LandingTarget, anyhow::Result<DrainReport>)>> {
         // The plugins hear of them all at once.
         self.holding_landed(async {
             let mut reports = Vec::new();
@@ -583,7 +582,11 @@ impl Host {
             .map(|(run, _)| run.clone())
             .chain(failed.iter().map(|(run, _)| RunId(run.as_str().into())));
         for run in runs {
-            if self.parent_of(&run).await.is_ok_and(|parent| &parent != main) {
+            if self
+                .parent_of(&run)
+                .await
+                .is_ok_and(|parent| &parent != main)
+            {
                 elsewhere.push(run);
             }
         }

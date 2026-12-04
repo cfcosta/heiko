@@ -38,7 +38,7 @@ use heiko_ui_remote::{
     update::HostUpdate,
     view::RunView,
 };
-use heiko_vcs_host::{Identity, Checkout};
+use heiko_vcs_host::{Checkout, Identity};
 use serde_json::{Value, json};
 use tokio::sync::mpsc::UnboundedReceiver;
 use tokio_util::sync::CancellationToken;
@@ -794,10 +794,13 @@ fn the_persons_own_answer_counts(cx: &mut TestAppContext) {
     assert_eq!(answers[0]["picked"], json!([]));
     assert_eq!(answers[1]["picked"], json!(["Notification"]));
     // Nothing went to the run as a message.
-    assert!(!serving.events.borrow().iter().any(|event| matches!(
-        event,
-        WorkspaceEvent::Say { .. }
-    )));
+    assert!(
+        !serving
+            .events
+            .borrow()
+            .iter()
+            .any(|event| matches!(event, WorkspaceEvent::Say { .. }))
+    );
 }
 
 /// Away to a chat with no question and back: the ask has the keys again.
@@ -905,5 +908,9 @@ fn two_waiting_runs_keep_their_own_answers(cx: &mut TestAppContext) {
 /// The repository the runs work in, by id, as an action names it.
 fn home_of(host: &Host) -> Vec<String> {
     let catalog = host.block_on(host.catalog());
-    catalog.repo(REPO).map(|repo| repo.id.0.clone()).into_iter().collect()
+    catalog
+        .repo(REPO)
+        .map(|repo| repo.id.0.clone())
+        .into_iter()
+        .collect()
 }

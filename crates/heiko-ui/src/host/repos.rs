@@ -682,11 +682,9 @@ impl Host {
 
     /// Whether a repository is still being imported.
     pub fn is_importing(&self) -> bool {
-        self.repos
-            .lock()
-            .expect("not poisoned")
-            .iter()
-            .any(|slot| matches!(slot.checkout.peek(), CheckoutState::Importing))
+        self.repos.lock().expect("not poisoned").iter().any(|slot| {
+            matches!(slot.checkout.peek(), CheckoutState::Importing)
+        })
     }
 
     /// Lists the clone of `full_name` at `dir`, in the project `into`
@@ -757,7 +755,8 @@ impl Host {
         &self,
         id: &ProjectId,
     ) -> crate::catalog::Project {
-        let listed = self.list.lock().expect("not poisoned").project(id).cloned();
+        let listed =
+            self.list.lock().expect("not poisoned").project(id).cloned();
         let Some(listed) = listed else {
             return crate::catalog::Project::default();
         };
@@ -938,11 +937,11 @@ impl Host {
             push,
             links: Vec::new(),
         };
-        let name = self
-            .list
-            .lock()
-            .expect("not poisoned")
-            .list_local(id.clone(), local.clone(), &into);
+        let name = self.list.lock().expect("not poisoned").list_local(
+            id.clone(),
+            local.clone(),
+            &into,
+        );
         let checkout_dir = self.config.local_dir(&id);
         let slot = RepoSlot {
             id: id.clone(),
@@ -951,7 +950,9 @@ impl Host {
             path: folder.clone(),
             checkout_dir,
             local: Some(local),
-            checkout: CheckoutSlot::new(CheckoutState::Ready(repository.clone())),
+            checkout: CheckoutSlot::new(CheckoutState::Ready(
+                repository.clone(),
+            )),
         };
         self.repos.lock().expect("not poisoned").push(slot);
         // Kept, or not listed at all: the next start lists what this
@@ -1314,12 +1315,11 @@ impl Host {
     }
 
     /// Creates a new project with 0 repositories under `name` (ADR 0076).
-    pub async fn create_project(&self, name: &str) -> anyhow::Result<ProjectId> {
-        let id = self
-            .list
-            .lock()
-            .expect("not poisoned")
-            .create_project(name);
+    pub async fn create_project(
+        &self,
+        name: &str,
+    ) -> anyhow::Result<ProjectId> {
+        let id = self.list.lock().expect("not poisoned").create_project(name);
         let id = id.ok_or_else(|| anyhow::anyhow!("Project name is empty"))?;
         self.save_list().await?;
         Ok(id)
@@ -1328,8 +1328,7 @@ impl Host {
     /// Removes the repository `name` from its project. Its checkout and
     /// runs stay, and the project remains listed even with 0 repositories.
     pub async fn remove_repo(&self, name: &str) -> anyhow::Result<()> {
-        let removed =
-            self.list.lock().expect("not poisoned").remove_repo(name);
+        let removed = self.list.lock().expect("not poisoned").remove_repo(name);
         anyhow::ensure!(removed, "No repository {name} to remove");
         self.save_list().await
     }
@@ -1342,11 +1341,7 @@ impl Host {
         name: &str,
         to: &ProjectId,
     ) -> anyhow::Result<()> {
-        let moved = self
-            .list
-            .lock()
-            .expect("not poisoned")
-            .move_repo(name, to);
+        let moved = self.list.lock().expect("not poisoned").move_repo(name, to);
         anyhow::ensure!(moved, "{name} cannot move there");
         self.save_list().await
     }

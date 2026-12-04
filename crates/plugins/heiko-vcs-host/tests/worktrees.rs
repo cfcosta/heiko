@@ -55,9 +55,9 @@ use heiko_agent::{
 use heiko_ai::message::InputBlock;
 use heiko_testing::{block_on_io, git::git};
 use heiko_vcs_host::{
+    CheckoutRepo,
     Identity,
     JjEnv,
-    CheckoutRepo,
     UpdateFrom,
     Vcs,
     VcsPlugin,

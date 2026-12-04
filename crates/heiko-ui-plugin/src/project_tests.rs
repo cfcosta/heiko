@@ -159,7 +159,10 @@ fn draw_repos(tc: &TestCase) -> (RunRepos, Vec<&'static str>) {
     let raw: Vec<&str> =
         tc.draw(gs::vecs(gs::sampled_from(NAMES.to_vec())).max_size(5));
     let repos = RunRepos::mounted(raw.iter().map(|name| {
-        (repo_ctx("project", name), PathBuf::from(format!("/ws/{name}")))
+        (
+            repo_ctx("project", name),
+            PathBuf::from(format!("/ws/{name}")),
+        )
     }));
     (repos, raw)
 }

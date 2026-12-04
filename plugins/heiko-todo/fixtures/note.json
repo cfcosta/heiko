@@ -1,8 +1,6 @@
 {
   "state": {
-    "step_calls": [
-      "call_todo_3"
-    ],
+    "step_calls": ["call_todo_3"],
     "steps": [
       {
         "status": "done",

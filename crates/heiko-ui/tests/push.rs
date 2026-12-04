@@ -431,7 +431,9 @@ fn multi_repo_project_ships_prs_and_local_bookmarks_tracks_issues_and_merges_wit
 
     let remote_root = tempfile::tempdir().unwrap();
     let make_bare = |full: &str, init_file: &str| -> PathBuf {
-        let src = remote_root.path().join(format!("src-{}", full.replace('/', "-")));
+        let src = remote_root
+            .path()
+            .join(format!("src-{}", full.replace('/', "-")));
         std::fs::create_dir_all(&src).unwrap();
         git(&src, &["init", "--quiet"]);
         std::fs::write(src.join(init_file), "v0\n").unwrap();
@@ -462,7 +464,8 @@ fn multi_repo_project_ships_prs_and_local_bookmarks_tracks_issues_and_merges_wit
     git(&local_folder, &["commit", "--quiet", "-m", "initial notes"]);
 
     let web_url = format!("file://{}", remote_root.path().display());
-    let forge = std::sync::Arc::new(FakeForge::at(web_url).signed_in("cfcosta"));
+    let forge =
+        std::sync::Arc::new(FakeForge::at(web_url).signed_in("cfcosta"));
 
     let llm = ScriptedModel::new()
         // Root run turn 1: open issue, link GitHub issue, write & commit across all 3 repos.
@@ -644,11 +647,17 @@ fn multi_repo_project_ships_prs_and_local_bookmarks_tracks_issues_and_merges_wit
     assert_eq!(host.block_on(host.ending_of(&run.id)).unwrap(), None);
     go_on(&host, &mut events, &run.id, "add token refresh");
     assert!(host.block_on(host.push_later_commits(&run.id)).unwrap());
-    let api_pr_head = git(&api_bare, &["rev-parse", &format!("refs/heads/{}", draft.head)]);
+    let api_pr_head = git(
+        &api_bare,
+        &["rev-parse", &format!("refs/heads/{}", draft.head)],
+    );
     assert!(
-        git::output(&api_bare, &["cat-file", "-e", &format!("{api_pr_head}:refresh.rs")])
-            .status
-            .success()
+        git::output(
+            &api_bare,
+            &["cat-file", "-e", &format!("{api_pr_head}:refresh.rs")]
+        )
+        .status
+        .success()
     );
 
     // Stacked fork folds into `run` across repos AND pushes to `web`'s open PR!
@@ -675,9 +684,12 @@ fn multi_repo_project_ships_prs_and_local_bookmarks_tracks_issues_and_merges_wit
         ],
     );
     assert!(
-        git::output(&web_bare, &["cat-file", "-e", &format!("{web_pr_head}:logout.ts")])
-            .status
-            .success()
+        git::output(
+            &web_bare,
+            &["cat-file", "-e", &format!("{web_pr_head}:logout.ts")]
+        )
+        .status
+        .success()
     );
     // Local `main` STILL untouched before merge!
     assert_eq!(api_checkout.blocking().trunk().unwrap(), api_main_0);

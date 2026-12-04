@@ -188,7 +188,9 @@ fn list_bar(ws: &Workspace, t: &Theme, cx: &mut Context<Workspace>) -> Div {
             BtnSize::Small,
             t,
         ))
-        .on_click(cx.listener(|ws, _, window, cx| ws.start_new_run(window, cx)));
+        .on_click(
+            cx.listener(|ws, _, window, cx| ws.start_new_run(window, cx)),
+        );
     top_bar(t)
         .pl(sp(4.))
         .child(
@@ -307,7 +309,9 @@ fn head(ws: &Workspace, t: &Theme) -> Option<Head> {
         return Some(Head {
             // A run is as it stands now.
             mark: match run {
-                Some(run) => status_icon(ws.run_state(run), t).into_any_element(),
+                Some(run) => {
+                    status_icon(ws.run_state(run), t).into_any_element()
+                }
                 None => mark(done.mark(), true, t),
             },
             name: done.title.clone(),
@@ -483,9 +487,7 @@ fn body(
             compact,
         )],
         About::Left { body, .. } => vec![page(
-            vec![
-                ui::feed_prose(body, compact, t).into_any_element(),
-            ],
+            vec![ui::feed_prose(body, compact, t).into_any_element()],
             compact,
         )],
     }
@@ -558,36 +560,39 @@ fn issues(
     let Some((_, book)) = ws.issue_book() else {
         return Vec::new();
     };
-    let rows = ready_issues(&book).into_iter().enumerate().map(|(n, issue)| {
-        let id = issue.id.clone();
-        let selector = format!("inbox-start:{id}");
-        let start = div()
-            .id(SharedString::from(format!("inbox-start-{n}")))
-            .debug_selector(move || selector.clone())
-            .cursor_pointer()
-            .child(btn("Start a run", BtnKind::Plain, BtnSize::Small, t))
-            .on_click(cx.listener(move |ws, _, window, cx| {
-                ws.start_a_run(&id, window, cx)
-            }));
-        let trailing = div()
-            .flex()
-            .items_center()
-            .gap(sp(3.))
-            .children(
-                (!issue.priority.is_empty())
-                    .then(|| pill(issue.priority.clone(), t)),
+    let rows = ready_issues(&book)
+        .into_iter()
+        .enumerate()
+        .map(|(n, issue)| {
+            let id = issue.id.clone();
+            let selector = format!("inbox-start:{id}");
+            let start = div()
+                .id(SharedString::from(format!("inbox-start-{n}")))
+                .debug_selector(move || selector.clone())
+                .cursor_pointer()
+                .child(btn("Start a run", BtnKind::Plain, BtnSize::Small, t))
+                .on_click(cx.listener(move |ws, _, window, cx| {
+                    ws.start_a_run(&id, window, cx)
+                }));
+            let trailing = div()
+                .flex()
+                .items_center()
+                .gap(sp(3.))
+                .children(
+                    (!issue.priority.is_empty())
+                        .then(|| pill(issue.priority.clone(), t)),
+                )
+                .child(start);
+            change_row(
+                issue.id.clone(),
+                issue.title.clone(),
+                Some(trailing.into_any_element()),
+                n == 0,
+                false,
+                false,
+                t,
             )
-            .child(start);
-        change_row(
-            issue.id.clone(),
-            issue.title.clone(),
-            Some(trailing.into_any_element()),
-            n == 0,
-            false,
-            false,
-            t,
-        )
-    });
+        });
     vec![
         feed_card(false, Hang::Flush, t)
             .children(rows)

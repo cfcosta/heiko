@@ -64,32 +64,12 @@
         },
         "call": "call_ask",
         "draft": {
-          "cursor": [
-            0,
-            0,
-            0
-          ],
+          "cursor": [0, 0, 0],
           "note_open": false,
-          "notes": [
-            "",
-            "",
-            ""
-          ],
-          "other": [
-            "",
-            "",
-            ""
-          ],
-          "other_on": [
-            false,
-            false,
-            false
-          ],
-          "picked": [
-            [],
-            [],
-            []
-          ],
+          "notes": ["", "", ""],
+          "other": ["", "", ""],
+          "other_on": [false, false, false],
+          "picked": [[], [], []],
           "tab": 0
         },
         "focus": {
@@ -223,9 +203,7 @@
             "escape"
           ],
           "piece": "keys",
-          "through": [
-            "escape"
-          ]
+          "through": ["escape"]
         },
         "subject": "",
         "waits": true

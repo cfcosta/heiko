@@ -1258,6 +1258,7 @@ names it (`heiko-luau-plugins-host`'s `tests/projects.rs` unless said).
   Core lists the ready issues and each proposed move in the inbox from
   this book: the plugin gives no item of its own for them, and its
   `nav.detail` is the count of ready issues.
+
 - **The inbox.** What of a plugin waits on the person's decision in a
   project is its `project_data`'s `inbox`, a list that feeds the point
   `heiko.project.inbox` (`points::INBOX`,
@@ -1316,6 +1317,7 @@ names it (`heiko-luau-plugins-host`'s `tests/projects.rs` unless said).
   check 2`; `The goal is not met, 2 of 2 continuations used`, with
   `Continue, 2 more`). Each has the item's lifecycle as a machine or a
   property in its own `tests/inbox.luau`.
+
 - **Tests.** A fake run (`t.run`) takes `project` (`test` by default),
   `project_name`, `run_repos` (`env.run.repos`; one repository `test` at
   `/test` by default) and `project_repos` (`env.project.repos`; the

@@ -137,7 +137,9 @@ impl Workspace {
             self.answering(
                 &project,
                 &format!("pr-merge:{run}"),
-                crate::inbox::Answer::Said("You merged the pull requests".into()),
+                crate::inbox::Answer::Said(
+                    "You merged the pull requests".into(),
+                ),
                 cx,
             );
         }

@@ -581,10 +581,7 @@ impl Workspace {
             }
             Request::Composer(text) => {
                 // From a page with no composer, to a new run's.
-                if !matches!(
-                    self.route,
-                    Route::Run(_) | Route::NewRun
-                ) {
+                if !matches!(self.route, Route::Run(_) | Route::NewRun) {
                     self.navigate(Route::NewRun, cx);
                 }
                 self.composer

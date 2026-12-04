@@ -34,12 +34,12 @@ use std::{
     sync::{Arc, Mutex},
 };
 
-use common::{coder, links, checkout};
+use common::{checkout, coder, links};
 use hegel::{TestCase, generators as gs};
 use heiko_agent::{agent::Checkpoint, limits::Limits};
 use heiko_testing::scripted::ScriptedModel;
 use heiko_ui_plugin::vcs::{Link, WORKSPACE_PLUGIN};
-use heiko_vcs_host::{Head, Identity, CheckoutRepo, RunWorkspace};
+use heiko_vcs_host::{CheckoutRepo, Head, Identity, RunWorkspace};
 use serde_json::json;
 
 use crate::common;

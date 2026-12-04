@@ -63,7 +63,9 @@ pub fn render(
         rows.push(
             ui::feed_row_of(
                 ui::status_icon(State::Idle, t),
-                div().text_color(t.dim).child("No plugin changed this run's plan."),
+                div()
+                    .text_color(t.dim)
+                    .child("No plugin changed this run's plan."),
                 None,
                 t,
             )
@@ -86,7 +88,8 @@ pub fn render(
     let mut feed: Vec<AnyElement> = Vec::new();
     if let Some(prompt) = prompt {
         feed.push(
-            ui::you_message(ws.catalog.person_initial(), prompt, t).into_any_element(),
+            ui::you_message(ws.catalog.person_initial(), prompt, t)
+                .into_any_element(),
         );
     }
     feed.push(ui::feed_rows(rows).into_any_element());
@@ -94,16 +97,11 @@ pub fn render(
         ui::thread_column()
             .child(ui::sub_heading("Preparing the run", t))
             .child(ui::feed(feed, t))
-            .child(
-                div()
-                    .typeset(Type::SMALL)
-                    .text_color(t.dim)
-                    .child(
-                        "The effort holds until the run stops. Your next \
+            .child(div().typeset(Type::SMALL).text_color(t.dim).child(
+                "The effort holds until the run stops. Your next \
                          message is scored again, on whatever model it goes \
                          to.",
-                    ),
-            ),
+            )),
     );
     let props = ui::prop_group(
         Some("Plan after start".into()),

@@ -57,10 +57,10 @@ use heiko_ui_plugin::{
 
 use crate::{
     TurnSnapshot,
+    checkout::Checkout,
     error::VcsError,
     heads::Head,
     plugin::VcsPlugin,
-    checkout::Checkout,
     vcs::{Identity, Vcs},
 };
 
@@ -156,11 +156,7 @@ impl EnteredRepos {
 
     /// Whether `name` is the home repository's listed name.
     pub(crate) fn is_home(&self, name: &str) -> bool {
-        self.home_name
-            .lock()
-            .expect("not poisoned")
-            .as_deref()
-            == Some(name)
+        self.home_name.lock().expect("not poisoned").as_deref() == Some(name)
     }
 
     /// The repository listed as `name`, if the run entered it.
@@ -385,7 +381,8 @@ impl Plugin for RunWorkspace {
                         .map(|_| ())?,
                     // The change may have been restacked since.
                     (Some(link), _) => {
-                        let base = checkout.current([link])?.remove(0).commit_id;
+                        let base =
+                            checkout.current([link])?.remove(0).commit_id;
                         checkout.add_workspace(&name, &base).map(|_| ())?
                     }
                     (None, Some(base)) => {

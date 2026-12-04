@@ -16,7 +16,7 @@ use std::collections::BTreeMap;
 use hegel::{Generator as _, TestCase, generators as gs};
 use heiko_agent::tool::RunId;
 use heiko_testing::{block_on, git::git};
-use heiko_vcs_host::{Head, Identity, CheckoutRepo, UpdateFrom};
+use heiko_vcs_host::{CheckoutRepo, Head, Identity, UpdateFrom};
 
 /// The head of the run that works beside the updates.
 fn run_head() -> Head {

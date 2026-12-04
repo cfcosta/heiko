@@ -5,6 +5,7 @@
 mod common;
 
 mod bookmarks;
+mod checkout;
 mod clone_trunk_config;
 mod concurrent_runs;
 mod conflict_snapshots;
@@ -26,7 +27,6 @@ mod main_workspace;
 mod merged_operations;
 mod model;
 mod operations_jj_cli;
-mod checkout;
 mod push_config;
 mod push_model;
 mod run_heads;

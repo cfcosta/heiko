@@ -167,16 +167,12 @@ fn checkpoints(
         .children((1..=fork_turns).map(|n| node(at + n, FORK_Y, fork_color)))
         .children(turn_labels(main_turns, at, compact, x).into_iter().map(
             |(turn, text)| {
-                mono(
-                    text,
-                    Type::MICRO,
-                    if turn == at { t.text } else { t.dim },
-                )
-                .absolute()
-                .left(relative(x(turn)))
-                .top_0()
-                .ml(rems(-SQUARE / 2.))
-                .whitespace_nowrap()
+                mono(text, Type::MICRO, if turn == at { t.text } else { t.dim })
+                    .absolute()
+                    .left(relative(x(turn)))
+                    .top_0()
+                    .ml(rems(-SQUARE / 2.))
+                    .whitespace_nowrap()
             },
         ))
         .child(label(main_turns, MAIN_Y, main.title.clone(), main_color))
@@ -261,14 +257,18 @@ fn code(
     let section = div().flex().flex_col().gap(sp(4.));
     let code = match ws.branch_code(&main.id, &fork.id) {
         None | Some(CodeState::Loading) => {
-            return section.child(ui::sub_heading("Code", t)).child(
-                ui::text("Reading both branches' code…", Type::SMALL, t.dim),
-            );
+            return section.child(ui::sub_heading("Code", t)).child(ui::text(
+                "Reading both branches' code…",
+                Type::SMALL,
+                t.dim,
+            ));
         }
         Some(CodeState::Unavailable(why)) => {
-            return section
-                .child(ui::sub_heading("Code", t))
-                .child(ui::text(why.clone(), Type::SMALL, t.dim));
+            return section.child(ui::sub_heading("Code", t)).child(ui::text(
+                why.clone(),
+                Type::SMALL,
+                t.dim,
+            ));
         }
         Some(CodeState::Ready(code)) => code,
     };
@@ -548,8 +548,7 @@ fn branch(
                 .border_y_1()
                 .border_color(t.border)
                 .child(
-                    stat("Turns", t)
-                        .child(ui::figure(run.turn.to_string(), t)),
+                    stat("Turns", t).child(ui::figure(run.turn.to_string(), t)),
                 )
                 .child(
                     stat("Tokens", t)
@@ -700,8 +699,8 @@ mod tests {
         for pair in shown.windows(2) {
             let ((a, text), (b, _)) = (&pair[0], &pair[1]);
             assert!(a < b, "{shown:?}");
-            let end = x(*a)
-                + (text.chars().count() as f32 + 1.) * LABEL_CHAR / width;
+            let end =
+                x(*a) + (text.chars().count() as f32 + 1.) * LABEL_CHAR / width;
             assert!(end <= x(*b) + f32::EPSILON, "{shown:?}");
         }
     }

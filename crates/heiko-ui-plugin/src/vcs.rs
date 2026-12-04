@@ -764,7 +764,9 @@ pub trait Repository: Send + Sync {
     ) -> HostFuture<'a, anyhow::Result<Option<String>>> {
         let _ = (run, bookmark);
         Box::pin(async {
-            anyhow::bail!("this repository does not support `keep_local_bookmark`")
+            anyhow::bail!(
+                "this repository does not support `keep_local_bookmark`"
+            )
         })
     }
 }

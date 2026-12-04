@@ -17,7 +17,7 @@ use heiko_ui::{
     host::{Host, HostConfig},
 };
 use heiko_ui_remote::models::ModelChoice;
-use heiko_vcs_host::{Identity, Checkout};
+use heiko_vcs_host::{Checkout, Identity};
 use tokio::sync::mpsc::UnboundedReceiver;
 
 use crate::common::LuauSettings as _;

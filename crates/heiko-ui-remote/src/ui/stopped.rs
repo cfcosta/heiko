@@ -26,10 +26,11 @@ pub fn stopped(ws: &Workspace, run: &RunView) -> bool {
         | RunStatus::Finished(
             StopReason::Cancelled | StopReason::Limit(_) | StopReason::Error(_),
         ) => true,
-        RunStatus::Finished(StopReason::Stop) => ws
-            .run_rows(run)
-            .first()
-            .is_some_and(|note| note.tone == Tone::Danger && note.waits.is_some()),
+        RunStatus::Finished(StopReason::Stop) => {
+            ws.run_rows(run).first().is_some_and(|note| {
+                note.tone == Tone::Danger && note.waits.is_some()
+            })
+        }
         _ => false,
     }
 }
@@ -80,10 +81,13 @@ pub fn card(
     // knows (the board `tool-states`).
     let spent = run.items.iter().rev().find_map(|item| match item {
         Item::Stop {
-            stop, turns, tokens: used, ..
-        } if !matches!(stop, StopReason::Stop | StopReason::Cancelled) => {
-            Some(format!("{turns} turns, {} tokens", crate::view::tokens(*used)))
-        }
+            stop,
+            turns,
+            tokens: used,
+            ..
+        } if !matches!(stop, StopReason::Stop | StopReason::Cancelled) => Some(
+            format!("{turns} turns, {} tokens", crate::view::tokens(*used)),
+        ),
         _ => None,
     });
     details.extend(spent.map(SharedString::from));
@@ -143,9 +147,7 @@ pub fn card(
             let waiting = ws
                 .waiting_in(ws.project_of(run))
                 .into_iter()
-                .find(|item| {
-                    item.run == Some((run.id.clone(), Rank::Stopped))
-                })
+                .find(|item| item.run == Some((run.id.clone(), Rank::Stopped)))
                 .map(|item| item.id);
             if let Some(item) = waiting {
                 let project = ws.project_of(run).clone();

@@ -317,17 +317,16 @@ impl World {
             }
         }
         let here = |run: &str| {
-            self.runs.iter().any(|(of, name, _)| of == project && name == run)
+            self.runs
+                .iter()
+                .any(|(of, name, _)| of == project && name == run)
         };
         for (of, id, _, run) in &kept.moves {
             if of != project {
                 continue;
             }
             let run = run.clone().filter(|run| here(run));
-            all.push((
-                format!("move:{id}"),
-                run.map(|run| (run, Rank::Move)),
-            ));
+            all.push((format!("move:{id}"), run.map(|run| (run, Rank::Move))));
         }
         if kept.ready.iter().any(|(of, _)| of == project) {
             all.push(("issues".to_owned(), None));
@@ -354,14 +353,14 @@ impl World {
         for (at, (id, run)) in all.iter().enumerate() {
             let first = match run {
                 None => true,
-                Some((run, rank)) => !all.iter().enumerate().any(
-                    |(other, (_, of))| match of {
+                Some((run, rank)) => {
+                    !all.iter().enumerate().any(|(other, (_, of))| match of {
                         Some((of, has)) if of == run => {
                             has < rank || (has == rank && other < at)
                         }
                         _ => false,
-                    },
-                ),
+                    })
+                }
             };
             if first {
                 waiting.insert(id.clone());
@@ -399,7 +398,10 @@ fn view_of(project: &str, name: &str, stands: Stands) -> RunView {
     view
 }
 
-fn pr_of(project: &str, stands: Stands) -> Option<heiko_ui_remote::pull_request::PullRequest> {
+fn pr_of(
+    project: &str,
+    stands: Stands,
+) -> Option<heiko_ui_remote::pull_request::PullRequest> {
     use heiko_ui_remote::pull_request::{Checks, PrState, PullRequest, Review};
     let state = match stands {
         Stands::PrReady => PrState::Opened {
@@ -607,9 +609,9 @@ fn serve(world: &mut World, computer: &mut Device, phone: Option<&mut Device>) {
             };
             if let Some(update) = update {
                 heard = true;
-                computer.ws.update(&mut computer.cx, |ws, cx| {
-                    ws.apply(update, cx)
-                });
+                computer
+                    .ws
+                    .update(&mut computer.cx, |ws, cx| ws.apply(update, cx));
             }
         }
         if let Some(phone) = phone.as_deref_mut() {
@@ -623,9 +625,9 @@ fn serve(world: &mut World, computer: &mut Device, phone: Option<&mut Device>) {
                 });
             }
             if !views.is_empty() {
-                let built = computer
-                    .ws
-                    .update(&mut computer.cx, |ws, _| ws.ask_views("phone", views));
+                let built = computer.ws.update(&mut computer.cx, |ws, _| {
+                    ws.ask_views("phone", views)
+                });
                 phone.ws.update(&mut phone.cx, |ws, cx| ws.apply(built, cx));
             }
             // The views the phone holds, built again where they changed.
@@ -634,7 +636,9 @@ fn serve(world: &mut World, computer: &mut Device, phone: Option<&mut Device>) {
                 .update(&mut computer.cx, |ws, _| ws.refresh_views());
             if let Some(changed) = changed {
                 heard = true;
-                phone.ws.update(&mut phone.cx, |ws, cx| ws.apply(changed, cx));
+                phone
+                    .ws
+                    .update(&mut phone.cx, |ws, cx| ws.apply(changed, cx));
             }
         }
         if !heard {
@@ -651,9 +655,9 @@ fn ids(items: &[heiko_ui_remote::inbox::Item]) -> BTreeSet<String> {
 fn check(world: &World, device: &mut Device, who: &str) {
     for (n, project) in PROJECTS.into_iter().enumerate() {
         let id = ProjectId::from(project);
-        let (waiting, done) = device
-            .ws
-            .read_with(&device.cx, |ws, _| (ws.waiting_in(&id), ws.done_in(&id)));
+        let (waiting, done) = device.ws.read_with(&device.cx, |ws, _| {
+            (ws.waiting_in(&id), ws.done_in(&id))
+        });
         // A run at most once.
         let mut runs: Vec<&RunId> = waiting
             .iter()
@@ -672,12 +676,14 @@ fn check(world: &World, device: &mut Device, who: &str) {
             if of != project {
                 assert!(!there, "{who}: {name} of {of} is in {project}");
             }
-            let held = kept().items.iter().any(|(_, _, run)| {
-                run.as_deref() == Some(name.as_str())
-            });
-            let moved = kept().moves.iter().any(|(_, _, _, run)| {
-                run.as_deref() == Some(name.as_str())
-            });
+            let held = kept()
+                .items
+                .iter()
+                .any(|(_, _, run)| run.as_deref() == Some(name.as_str()));
+            let moved = kept()
+                .moves
+                .iter()
+                .any(|(_, _, _, run)| run.as_deref() == Some(name.as_str()));
             if *stands == Stands::Working && !held && !moved {
                 assert!(!there, "{who}: {name} works and needs nothing");
             }
@@ -714,7 +720,11 @@ fn check(world: &World, device: &mut Device, who: &str) {
             )
         });
     let open = open.expect("a project is open");
-    assert_eq!(count, world.waiting(open.as_str()).len(), "{who}: the count");
+    assert_eq!(
+        count,
+        world.waiting(open.as_str()).len(),
+        "{who}: the count"
+    );
     if let Some(selected) = selected {
         assert!(selected < rows, "{who}: row {selected} of {rows}");
     }
@@ -778,14 +788,14 @@ fn world(tc: &TestCase) -> World {
                 run_of(tc),
             ));
         }
-            for n in 0..tc.draw(gs::integers::<usize>().max_value(2)) {
-                kept.ready
-                    .push((project.into(), format!("{project}-ready-{n}")));
-            }
+        for n in 0..tc.draw(gs::integers::<usize>().max_value(2)) {
+            kept.ready
+                .push((project.into(), format!("{project}-ready-{n}")));
         }
-        *KEPT.lock().unwrap() = kept;
-        world
     }
+    *KEPT.lock().unwrap() = kept;
+    world
+}
 
 /// One thing the person does, on the computer or the phone.
 fn act(
@@ -823,15 +833,17 @@ fn act(
                 "land" => {
                     let run = run.unwrap();
                     let device = at(on_phone, computer, phone);
-                    device.ws.update(&mut device.cx, |ws, cx| ws.land(&run, cx));
+                    device
+                        .ws
+                        .update(&mut device.cx, |ws, cx| ws.land(&run, cx));
                     true
                 }
                 "stopped" | "pr-attention" => {
                     let run = run.unwrap();
                     let device = at(on_phone, computer, phone);
-                    device
-                        .ws
-                        .update(&mut device.cx, |ws, cx| ws.close_run(&run, cx));
+                    device.ws.update(&mut device.cx, |ws, cx| {
+                        ws.close_run(&run, cx)
+                    });
                     true
                 }
                 "pr-merge" => {
@@ -845,16 +857,19 @@ fn act(
                 // A plugin's are answered on the computer, which has
                 // the plugin.
                 "plugin" => {
-                    let heiko_ui_remote::inbox::About::Plugin { item: of, .. } =
-                        &item.about
+                    let heiko_ui_remote::inbox::About::Plugin {
+                        item: of, ..
+                    } = &item.about
                     else {
                         unreachable!("a plugin's item is about it")
                     };
-                    let action =
-                        of.actions[tc.draw(gs::integers::<usize>().max_value(1))]
-                            .clone();
+                    let action = of.actions
+                        [tc.draw(gs::integers::<usize>().max_value(1))]
+                    .clone();
                     computer.ws.update(&mut computer.cx, |ws, cx| {
-                        ws.answer_inbox_item(&id, &item.id, TRACKER, &action, cx)
+                        ws.answer_inbox_item(
+                            &id, &item.id, TRACKER, &action, cx,
+                        )
                     });
                     true
                 }
@@ -891,7 +906,8 @@ fn act(
         // down, and into an item and back.
         5 | 6 => {
             let done = tc.draw(gs::booleans());
-            let by = tc.draw(gs::integers::<isize>().min_value(-3).max_value(3));
+            let by =
+                tc.draw(gs::integers::<isize>().min_value(-3).max_value(3));
             let device = at(on_phone, computer, phone);
             device.ws.update(&mut device.cx, |ws, cx| {
                 ws.choose_project(&id, cx);
@@ -905,7 +921,8 @@ fn act(
                 ws.open_inbox(false, cx);
                 ws.select_inbox(row, cx);
                 let before = ws.inbox_selected();
-                let row = before.and_then(|at| ws.inbox_rows().get(at).cloned());
+                let row =
+                    before.and_then(|at| ws.inbox_rows().get(at).cloned());
                 if ws.open_inbox_item(cx) {
                     assert!(
                         !matches!(ws.route(), Route::Inbox { .. }),
@@ -978,11 +995,15 @@ fn base() -> World {
 #[gpui::test]
 fn done_says_how_and_keeps_the_newest(cx: &mut TestAppContext) {
     let mut world = base();
-    world.runs.push((ALPHA.into(), "ready".into(), Stands::Ready));
+    world
+        .runs
+        .push((ALPHA.into(), "ready".into(), Stands::Ready));
     world
         .runs
         .push((ALPHA.into(), "pr-ready".into(), Stands::PrReady));
-    world.runs.push((ALPHA.into(), "stopped".into(), Stands::Cancelled));
+    world
+        .runs
+        .push((ALPHA.into(), "stopped".into(), Stands::Cancelled));
     *KEPT.lock().unwrap() = Kept {
         items: vec![(ALPHA.into(), "held".into(), None)],
         moves: vec![(ALPHA.into(), "mv".into(), "is-1".into(), None)],
@@ -1003,7 +1024,8 @@ fn done_says_how_and_keeps_the_newest(cx: &mut TestAppContext) {
             .into_iter()
             .find(|item| item.id == "plugin:tracker:held")
             .unwrap();
-        let heiko_ui_remote::inbox::About::Plugin { item: of, .. } = &item.about
+        let heiko_ui_remote::inbox::About::Plugin { item: of, .. } =
+            &item.about
         else {
             unreachable!()
         };
@@ -1105,7 +1127,9 @@ fn a_stopped_run_ends_its_chat_on_its_card(cx: &mut TestAppContext) {
 #[gpui::test]
 fn a_landing_that_failed_is_not_done(cx: &mut TestAppContext) {
     let mut world = base();
-    world.runs.push((ALPHA.into(), "ready".into(), Stands::Ready));
+    world
+        .runs
+        .push((ALPHA.into(), "ready".into(), Stands::Ready));
     *KEPT.lock().unwrap() = Kept::default();
     let mut computer = computer(&world, cx);
     let alpha = ProjectId::from(ALPHA);
@@ -1133,7 +1157,9 @@ fn the_inbox_draws_its_list_and_what_the_item_is_about(
     cx: &mut TestAppContext,
 ) {
     let mut world = base();
-    world.runs.push((ALPHA.into(), "asks".into(), Stands::Asking));
+    world
+        .runs
+        .push((ALPHA.into(), "asks".into(), Stands::Asking));
     world
         .runs
         .push((ALPHA.into(), "pr-ready".into(), Stands::PrReady));
@@ -1146,7 +1172,9 @@ fn the_inbox_draws_its_list_and_what_the_item_is_about(
     serve(&mut world, &mut computer, None);
     let cx = &mut computer.cx;
     let ws = computer.ws.clone();
-    assert!(ws.read_with(cx, |ws, _| matches!(ws.route(), Route::Inbox { .. })));
+    assert!(
+        ws.read_with(cx, |ws, _| matches!(ws.route(), Route::Inbox { .. }))
+    );
     settle(cx);
     let list = cx.debug_bounds("inbox-list").expect("the list");
     let detail = cx.debug_bounds("inbox-detail").expect("the detail");
@@ -1200,7 +1228,9 @@ fn the_inbox_draws_its_list_and_what_the_item_is_about(
 #[gpui::test]
 fn a_phone_opens_an_item_to_its_answer(cx: &mut TestAppContext) {
     let mut world = base();
-    world.runs.push((ALPHA.into(), "asks".into(), Stands::Asking));
+    world
+        .runs
+        .push((ALPHA.into(), "asks".into(), Stands::Asking));
     *KEPT.lock().unwrap() = Kept::default();
     let mut computer = computer(&world, cx);
     let mut phone = replica(&mut computer, true, cx);

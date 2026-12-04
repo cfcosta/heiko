@@ -167,11 +167,7 @@ pub fn panel_tree(
     }
     if let Some(problem) = &agent.sandbox {
         panel.push(gap());
-        panel.push(section(
-            "Commands",
-            0,
-            vec![told(State::Flagged, problem)],
-        ));
+        panel.push(section("Commands", 0, vec![told(State::Flagged, problem)]));
     }
     if let Status::Broken { error } = &agent.status {
         panel.push(gap());

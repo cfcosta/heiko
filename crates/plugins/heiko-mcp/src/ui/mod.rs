@@ -549,10 +549,7 @@ pub fn run_prompt(
 /// The project's servers in the sidebar: the way to their page, and
 /// no more. One that waits for approval is an item of the project's
 /// inbox ([`inbox`]).
-pub fn sidebar(
-    at: &AtProject,
-    _: &mut ViewCx<'_, McpUi>,
-) -> Option<NavEntry> {
+pub fn sidebar(at: &AtProject, _: &mut ViewCx<'_, McpUi>) -> Option<NavEntry> {
     Some(NavEntry::new(
         "MCP servers",
         Icon::Plug,
@@ -590,15 +587,14 @@ pub fn inbox_items(project: &str, servers: &Servers) -> Vec<InboxItem> {
 /// page's own Approve; "Not now" leaves it for later ([`Act::Later`]),
 /// on the page, where it can still be approved.
 pub fn inbox_item(project: &str, row: &PendingRow) -> InboxItem {
-    let answer = |label: &str, act: Act, primary: bool, said: String| {
-        InboxAction {
+    let answer =
+        |label: &str, act: Act, primary: bool, said: String| InboxAction {
             label: label.into(),
             action: page::ACT.into(),
             args: serde_json::to_value(act).unwrap_or(Value::Null),
             primary,
             said,
-        }
-    };
+        };
     let (server, hash) = (row.name.clone(), row.hash.clone());
     InboxItem {
         id: row.item_id(),

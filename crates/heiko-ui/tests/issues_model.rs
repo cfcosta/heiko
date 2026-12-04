@@ -42,8 +42,8 @@ use std::{
 use hegel::{HealthCheck, TestCase, generators as gs};
 use heiko_agent::{
     agent::Agent,
-    event::RunEvent,
     error::ToolError,
+    event::RunEvent,
     tool::{AgentTool, RunId, ToolCtx, ToolOutput},
 };
 use heiko_testing::{git::git, scripted::ScriptedModel};
@@ -344,8 +344,7 @@ impl Disk {
             .join(heiko_luau_plugins::NAME)
             .join("disabled.json");
         std::fs::create_dir_all(disabled.parent().unwrap()).unwrap();
-        std::fs::write(disabled, serde_json::to_string(&off).unwrap())
-            .unwrap();
+        std::fs::write(disabled, serde_json::to_string(&off).unwrap()).unwrap();
         // heiko lists only repositories from GitHub, as this one stands
         // for: so the list keeps its main chat across starts.
         let list = root.join("projects.json");
@@ -441,8 +440,7 @@ impl Hosts {
         *book() = Book::default();
         let disk = Disk::new();
         let llm = ScriptedModel::new();
-        let (host, events) =
-            disk.start(Agent::new(llm.clone()).name("coder"));
+        let (host, events) = disk.start(Agent::new(llm.clone()).name("coder"));
         let main = host.block_on(host.main_of(REPO)).unwrap();
         Self {
             disk,
@@ -504,9 +502,7 @@ impl Hosts {
         let host = self.host();
         let choice = ModelChoice::default();
         match who {
-            Writer::Person => {
-                host.block_on(host.resume(&main, text, &choice))
-            }
+            Writer::Person => host.block_on(host.resume(&main, text, &choice)),
             Writer::Heiko => {
                 host.block_on(host.resume_by_heiko(&main, text, &choice))
             }
@@ -1009,8 +1005,11 @@ fn a_run_no_plugin_answers_for_keeps_the_issue_it_was_started_on() {
     hosts.start_run(Mode::Nothing, None, None);
     hosts.start_run(Mode::Nothing, Some("is-7a20".into()), None);
     hosts.fork_main(Mode::Nothing);
-    let issues: Vec<Option<&str>> =
-        hosts.chats.iter().map(|chat| chat.issue.as_deref()).collect();
+    let issues: Vec<Option<&str>> = hosts
+        .chats
+        .iter()
+        .map(|chat| chat.issue.as_deref())
+        .collect();
     assert_eq!(issues, [None, Some("is-7a20"), None]);
     hosts.check();
     hosts.restart();

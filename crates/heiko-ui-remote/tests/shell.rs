@@ -424,8 +424,10 @@ fn a_stopped_run_draws_its_end_card_in_the_transcript(cx: &mut TestAppContext) {
     install(cx);
     let mut failed = fork("failed", None);
     failed.finish_stored(StopReason::Error("boom".into()), 0.0, 0.0);
-    let (workspace, mut cx) = open(vec![main_chat(), failed], catalog(), 1200., cx);
-    workspace.update(&mut cx, |ws, cx| ws.navigate(Route::Run(id("failed")), cx));
+    let (workspace, mut cx) =
+        open(vec![main_chat(), failed], catalog(), 1200., cx);
+    workspace
+        .update(&mut cx, |ws, cx| ws.navigate(Route::Run(id("failed")), cx));
     cx.run_until_parked();
     let drawn = cx.update(|_, cx| probe::snapshot(cx));
     for label in ["Continue", "Close run"] {
@@ -461,7 +463,11 @@ fn the_phones_places_open_and_fit_at_any_width() {
         for tab in taps {
             workspace.update(&mut cx, |ws, cx| ws.switch_tab(tab, cx));
             let found = problems(&mut cx, width);
-            assert!(found.is_empty(), "{tab:?} at {width}: {}", found.join("\n"));
+            assert!(
+                found.is_empty(),
+                "{tab:?} at {width}: {}",
+                found.join("\n")
+            );
             let route = workspace.read_with(&cx, |ws, _| ws.route().clone());
             assert_eq!(route, tab.route(), "at {width}");
         }
@@ -489,7 +495,12 @@ fn a_desktop_draws_runs_and_more_in_the_reading_column(
             let x: f32 = el.bounds.origin.x.into();
             let w: f32 = el.bounds.size.width.into();
             if x > 244. && matches!(el.kind, "row" | "item") {
-                assert!(w <= 721., "{route:?}: {} {:?} is {w:.1} wide", el.kind, el.text);
+                assert!(
+                    w <= 721.,
+                    "{route:?}: {} {:?} is {w:.1} wide",
+                    el.kind,
+                    el.text
+                );
             }
         }
     }

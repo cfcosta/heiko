@@ -37,7 +37,14 @@ use heiko_agent::{
     tool::{AgentTool, RunId, ToolCtx},
 };
 use heiko_testing::{block_on_io as block_on, git::git};
-use heiko_vcs_host::{Head, Identity, CheckoutRepo, UpdateFrom, Vcs, VcsPlugin};
+use heiko_vcs_host::{
+    CheckoutRepo,
+    Head,
+    Identity,
+    UpdateFrom,
+    Vcs,
+    VcsPlugin,
+};
 use serde_json::{Value, json};
 
 use crate::{common, common::jj_cli};
@@ -195,8 +202,9 @@ impl World {
             .collect();
         // The main chat on trunk, as the host has it before its first
         // turn, so `main/` has a branch checked out for `git branch`.
-        let main = block_on(Vcs::open(checkout.main_dir(), Identity::default()))
-            .unwrap();
+        let main =
+            block_on(Vcs::open(checkout.main_dir(), Identity::default()))
+                .unwrap();
         block_on(main.move_onto(
             trunk.clone(),
             checkout.trunk_name().unwrap(),
@@ -303,7 +311,8 @@ impl World {
             Step::Drop(run) if self.runs[run].state != State::Dropped => {
                 tc.event("a run dropped");
                 let name = run_name(run);
-                if let Some(head) = self.checkout.head(&run_head(&name)).unwrap()
+                if let Some(head) =
+                    self.checkout.head(&run_head(&name)).unwrap()
                 {
                     self.checkout.abandon_between(&self.trunk, &head).unwrap();
                 }
@@ -325,7 +334,9 @@ impl World {
             }
             Step::RemoveHead(run) if open(self, run) => {
                 tc.event("a live run's head removed");
-                self.checkout.remove_head(&run_head(&run_name(run))).unwrap();
+                self.checkout
+                    .remove_head(&run_head(&run_name(run)))
+                    .unwrap();
                 let r = &mut self.runs[run];
                 r.head = None;
                 r.behind = false;
@@ -761,7 +772,8 @@ fn a_ref_to_an_abandoned_commit_names_no_head() {
     let checkout = common::checkout(home.path());
     let trunk = checkout.trunk().unwrap();
     let vcs = checkout.add_workspace("r0", &trunk).unwrap();
-    std::fs::write(checkout.workspace_dir("r0").join("run.txt"), "x\n").unwrap();
+    std::fs::write(checkout.workspace_dir("r0").join("run.txt"), "x\n")
+        .unwrap();
     let committed =
         block_on(vcs.commit_all("feat: run", run_head("r0"))).unwrap();
     checkout.forget_workspace("r0").unwrap();
@@ -791,7 +803,8 @@ fn a_ref_left_behind_is_written_before_the_workspace_goes() {
     let checkout = common::checkout(home.path());
     let trunk = checkout.trunk().unwrap();
     let vcs = checkout.add_workspace("r0", &trunk).unwrap();
-    std::fs::write(checkout.workspace_dir("r0").join("run.txt"), "x\n").unwrap();
+    std::fs::write(checkout.workspace_dir("r0").join("run.txt"), "x\n")
+        .unwrap();
     let committed =
         block_on(vcs.commit_all("feat: run", run_head("r0"))).unwrap();
     let main = checkout.main_dir().to_owned();

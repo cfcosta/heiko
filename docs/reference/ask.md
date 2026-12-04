@@ -93,14 +93,14 @@ the view's `calls[call] = { waits, subject, body }`. The composer under
 the run stays, and takes the person's own answer (`composer_answer`):
 it says "Or answer in your own words". The ask takes the keys:
 
-| Key   | On a question                                                | On the review                         |
-| ----- | ------------------------------------------------------------ | ------------------------------------- |
-| ↑ ↓   | move between the choices                                     |                                       |
-| 1–9   | pick that choice (one answer: and go on)                     |                                       |
+| Key   | On a question                                                         | On the review                         |
+| ----- | --------------------------------------------------------------------- | ------------------------------------- |
+| ↑ ↓   | move between the choices                                              |                                       |
+| 1–9   | pick that choice (one answer: and go on)                              |                                       |
 | Enter | pick the choice in focus (one answer: and go on); a checklist goes on | send, once every question is answered |
-| Space | toggle the choice in focus                                   |                                       |
-| ← →   | the question before or after; after the last, the review     | back                                  |
-| n     | open the question's note                                     |                                       |
+| Space | toggle the choice in focus                                            |                                       |
+| ← →   | the question before or after; after the last, the review              | back                                  |
+| n     | open the question's note                                              |                                       |
 
 Each key and click is one of the plugin's actions on the run's state,
 so the draft is the same on every device, and a phone may answer what

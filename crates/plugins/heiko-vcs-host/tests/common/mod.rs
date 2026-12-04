@@ -30,10 +30,10 @@ use heiko_ui_plugin::{
     vcs::{self, Link, SpawnNotes, Vcs as _},
 };
 use heiko_vcs_host::{
+    CheckoutRepo,
     Identity,
     JjRunWorkspace,
     JjVcs,
-    CheckoutRepo,
     RunWorkspace,
     VcsPlugin,
 };

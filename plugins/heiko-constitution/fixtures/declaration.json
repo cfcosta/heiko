@@ -62,9 +62,7 @@
   "nav": null,
   "commands": [],
   "jobs": [],
-  "pages": [
-    "rules"
-  ],
+  "pages": ["rules"],
   "project_nav": {
     "label": "Constitution",
     "page": "rules",

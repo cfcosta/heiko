@@ -545,8 +545,7 @@ mod tests {
 
         let ic = icon(&tc);
         let entry = NavEntry::new(word(&tc), ic, Link::page(word(&tc)))
-            .detail(word(&tc))
-;
+            .detail(word(&tc));
         wired_back(&entry);
 
         let kind = RepoKind {
@@ -716,7 +715,8 @@ mod tests {
             action: word(tc),
             args: serde_json::json!({ "id": word(tc) }),
         };
-        let some = |tc: &TestCase| tc.draw(gs::integers::<usize>().max_value(2));
+        let some =
+            |tc: &TestCase| tc.draw(gs::integers::<usize>().max_value(2));
         let book = IssueBook {
             columns: (0..some(&tc))
                 .map(|_| IssueColumn {

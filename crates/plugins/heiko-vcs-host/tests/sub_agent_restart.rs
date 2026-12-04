@@ -9,10 +9,10 @@
 
 use common::{
     caller_in,
+    checkout_with,
     coder_in,
     heard_sub_agents,
     notes,
-    checkout_with,
     ready_child,
 };
 use heiko_sub_agents::{ChildModel, Ending, Spawn};

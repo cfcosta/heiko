@@ -4,7 +4,6 @@
 //! the end of the run's own chat share it.
 
 use gpui::{AnyElement, Context, Div, SharedString, div, prelude::*};
-
 use heiko_ui_kit::assets::State;
 
 use crate::{
@@ -87,9 +86,11 @@ fn several(
                     hang.button(),
                     t,
                 ))
-                .on_click(cx.listener(move |ws, _, _, cx| {
-                    ws.land_everywhere(&id, cx)
-                }))
+                .on_click(
+                    cx.listener(move |ws, _, _, cx| {
+                        ws.land_everywhere(&id, cx)
+                    }),
+                )
                 .into_any_element(),
         );
     }

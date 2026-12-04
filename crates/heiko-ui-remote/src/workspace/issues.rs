@@ -25,9 +25,8 @@ pub type KeptBook = (&'static str, IssueBook);
 pub fn shows(issue: &IssueHead, filter: Option<&str>) -> bool {
     match &issue.shown_by {
         Some(by) => filter == Some(by.as_str()),
-        None => filter.is_none_or(|filter| {
-            issue.tags.iter().any(|tag| tag == filter)
-        }),
+        None => filter
+            .is_none_or(|filter| issue.tags.iter().any(|tag| tag == filter)),
     }
 }
 
@@ -50,8 +49,7 @@ pub fn created_label(created: i64, now: i64) -> String {
             // `civil_from_days` works it out.
             let z = day + 719_468;
             let doe = z.rem_euclid(146_097);
-            let yoe =
-                (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+            let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
             let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
             let mp = (5 * doy + 2) / 153;
             let date = doy - (153 * mp + 2) / 5 + 1;
@@ -171,7 +169,9 @@ impl Workspace {
         let project = self.open_project()?;
         let listed = self
             .issue_book_of(&project)
-            .and_then(|(_, book)| book.issue(issue).map(|head| head.runs.clone()))
+            .and_then(|(_, book)| {
+                book.issue(issue).map(|head| head.runs.clone())
+            })
             .unwrap_or_default();
         self.issue_runs(&project, issue, &listed)
             .last()
@@ -255,7 +255,8 @@ impl Workspace {
         };
         let origin = crate::plugins::Origin {
             run: None,
-            params: [(crate::route::PROJECT_PARAM.to_owned(), project.0)].into(),
+            params: [(crate::route::PROJECT_PARAM.to_owned(), project.0)]
+                .into(),
         };
         self.plugin_action(plugin, action, args, &origin, cx);
     }
@@ -293,11 +294,7 @@ impl Workspace {
 
     /// Links the typed GitHub issue (`owner/repo#N` or `#N`) onto `issue`
     /// via the issue book's `link_github` action (ADR 0077).
-    pub fn link_github_issue(
-        &mut self,
-        issue: &str,
-        cx: &mut Context<Self>,
-    ) {
+    pub fn link_github_issue(&mut self, issue: &str, cx: &mut Context<Self>) {
         let raw = self.github_issue_ref.read(cx).text().trim().to_owned();
         let Some((plugin, action)) = self
             .issue_book()
@@ -305,21 +302,20 @@ impl Workspace {
         else {
             return;
         };
-        let default_repo = self
-            .open_project()
-            .and_then(|project| {
-                self.catalog
-                    .repos_of(&project)
-                    .into_iter()
-                    .find_map(|repo| repo.forge.clone())
-            });
+        let default_repo = self.open_project().and_then(|project| {
+            self.catalog
+                .repos_of(&project)
+                .into_iter()
+                .find_map(|repo| repo.forge.clone())
+        });
         let Some((repo, number)) =
             parse_github_issue_ref(&raw, default_repo.as_deref())
         else {
             return;
         };
         let url = format!("https://github.com/{repo}/issues/{number}");
-        self.github_issue_ref.update(cx, |input, cx| input.clear(cx));
+        self.github_issue_ref
+            .update(cx, |input, cx| input.clear(cx));
         self.act_in_project(
             plugin,
             &action,

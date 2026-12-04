@@ -25,7 +25,7 @@ use heiko_ui_remote::{
     models::ModelChoice,
     view::{Item, RunView},
 };
-use heiko_vcs_host::{Identity, Checkout};
+use heiko_vcs_host::{Checkout, Identity};
 use serde_json::{Value, json};
 use tokio::sync::mpsc::UnboundedReceiver;
 
@@ -478,5 +478,9 @@ fn a_goal_keeps_the_chat_going_until_it_holds() {
 /// The repository the runs work in, by id, as an action names it.
 fn home_of(host: &Host) -> Vec<String> {
     let catalog = host.block_on(host.catalog());
-    catalog.repo(REPO).map(|repo| repo.id.0.clone()).into_iter().collect()
+    catalog
+        .repo(REPO)
+        .map(|repo| repo.id.0.clone())
+        .into_iter()
+        .collect()
 }

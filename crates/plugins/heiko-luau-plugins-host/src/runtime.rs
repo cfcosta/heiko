@@ -2703,7 +2703,8 @@ impl PluginHost {
             _ => {}
         }
         if let Some(job) = &self.job
-            && (call.name.starts_with("project_store") || call.name == "chat_wake")
+            && (call.name.starts_with("project_store")
+                || call.name == "chat_wake")
         {
             return job.call(&call).await.map(ToolReply::success);
         }
@@ -3318,7 +3319,8 @@ mod tests {
             .enable_all()
             .build()
             .unwrap();
-        let projects = ["project-a", "project-b", "project-c", crate::store::APP];
+        let projects =
+            ["project-a", "project-b", "project-c", crate::store::APP];
         let worker_count =
             tc.draw(gs::integers::<usize>().min_value(2).max_value(4));
         let mut batches = Vec::with_capacity(worker_count);

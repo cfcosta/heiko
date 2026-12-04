@@ -256,7 +256,10 @@ fn inbox_item(
 ) -> Option<InboxItem> {
     let text = |value: &Value| value.as_str().unwrap_or_default().to_owned();
     let some = |value: &Value| {
-        value.as_str().filter(|text| !text.is_empty()).map(str::to_owned)
+        value
+            .as_str()
+            .filter(|text| !text.is_empty())
+            .map(str::to_owned)
     };
     let mark = match project {
         Some(_) => LUAU_PROJECT,
@@ -407,7 +410,10 @@ pub(super) fn issue_book(
 fn as_lists(table: &mut serde_json::Map<String, Value>, keys: &[&str]) {
     for key in keys {
         let value = table.entry(*key).or_insert(Value::Null);
-        if value.as_object().map_or(value.is_null(), |map| map.is_empty()) {
+        if value
+            .as_object()
+            .map_or(value.is_null(), |map| map.is_empty())
+        {
             *value = Value::Array(Vec::new());
         }
     }

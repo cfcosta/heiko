@@ -233,8 +233,10 @@ fn repositories_share_a_user_server() {
     let host = Host::new(runtime.handle().clone(), None);
     host.set_servers(vec![stream("srv", &fixture)]);
     let settings = Settings::default();
-    let first = runtime.block_on(host.plugin(Some(&common::alone(one.path())), &settings));
-    let second = runtime.block_on(host.plugin(Some(&common::alone(two.path())), &settings));
+    let first = runtime
+        .block_on(host.plugin(Some(&common::alone(one.path())), &settings));
+    let second = runtime
+        .block_on(host.plugin(Some(&common::alone(two.path())), &settings));
     let user = runtime.block_on(host.plugin(None, &settings));
     assert!(Arc::ptr_eq(
         &first.connections()[0],
@@ -244,7 +246,8 @@ fn repositories_share_a_user_server() {
     runtime.block_on(settle(first.connections()));
     runtime.block_on(eventually(|| second.tools().len() == 5));
     assert_eq!(fixture.dials(), 1);
-    let shown = runtime.block_on(host.servers(Some(&common::alone(two.path())), &settings));
+    let shown = runtime
+        .block_on(host.servers(Some(&common::alone(two.path())), &settings));
     assert!(shown.servers[0].shared);
     assert_eq!(shown.servers[0].state.as_deref(), Some("connected"));
 
@@ -276,13 +279,19 @@ fn a_repository_server_wins_over_a_shared_one() {
         &json!({ "mcpServers": { "srv": { "command": "/nonexistent/repo" } } }),
     );
     let host = Host::new(runtime.handle().clone(), Some(user.path().into()));
-    let pending = runtime
-        .block_on(host.servers(Some(&common::alone(two.path())), &Settings::default()))
-        .pending;
+    let pending =
+        runtime
+            .block_on(host.servers(
+                Some(&common::alone(two.path())),
+                &Settings::default(),
+            ))
+            .pending;
     let mut settings = Settings::default();
     settings.approve(&two.path().display().to_string(), &pending[0].hash);
-    let first = runtime.block_on(host.plugin(Some(&common::alone(one.path())), &settings));
-    let own = runtime.block_on(host.plugin(Some(&common::alone(two.path())), &settings));
+    let first = runtime
+        .block_on(host.plugin(Some(&common::alone(one.path())), &settings));
+    let own = runtime
+        .block_on(host.plugin(Some(&common::alone(two.path())), &settings));
     assert_eq!(first.connections()[0].origin(), Origin::User);
     assert_eq!(own.connections()[0].origin(), Origin::Repo);
     assert!(!Arc::ptr_eq(&own.connections()[0], &first.connections()[0]));
@@ -377,7 +386,9 @@ async fn an_agent_s_servers_need_no_approval_and_start_only_in_its_sandbox() {
     );
     // Building the plugin started its server: calling `connect` again
     // would start a second attempt whenever the first had already failed.
-    let plugin = host.plugin(Some(&common::alone(agent.path())), &settings).await;
+    let plugin = host
+        .plugin(Some(&common::alone(agent.path())), &settings)
+        .await;
     let own = plugin.connections()[0].clone();
     assert_eq!(own.origin(), Origin::Repo);
     own.settled(&CancellationToken::new()).await;
@@ -399,7 +410,9 @@ async fn an_agent_s_servers_need_no_approval_and_start_only_in_its_sandbox() {
     }));
     let host = Host::new(tokio::runtime::Handle::current(), None)
         .with_unattended(unattended);
-    let plugin = host.plugin(Some(&common::alone(sandboxed.path())), &settings).await;
+    let plugin = host
+        .plugin(Some(&common::alone(sandboxed.path())), &settings)
+        .await;
     let own = plugin.connections()[0].clone();
     own.settled(&CancellationToken::new()).await;
     assert_eq!(asked.load(std::sync::atomic::Ordering::SeqCst), 1);
@@ -438,7 +451,9 @@ async fn unattended_repo_does_not_attach_unsandboxed_shared_user_server() {
     )
     .with_unattended(unattended);
     let settings = Settings::default();
-    let plugin = host.plugin(Some(&common::alone(agent.path())), &settings).await;
+    let plugin = host
+        .plugin(Some(&common::alone(agent.path())), &settings)
+        .await;
     let conn = plugin
         .connections()
         .iter()
@@ -467,7 +482,9 @@ async fn unattended_repo_does_not_attach_unsandboxed_shared_user_server() {
         Some(user_dir.path().to_owned()),
     )
     .with_unattended(unattended);
-    let plugin = host.plugin(Some(&common::alone(agent.path())), &settings).await;
+    let plugin = host
+        .plugin(Some(&common::alone(agent.path())), &settings)
+        .await;
     let conn = plugin
         .connections()
         .iter()
@@ -541,8 +558,9 @@ fn unattended_repos_never_use_unsandboxed_shared_stdio_servers(
             Some(user_dir.path().to_owned()),
         )
         .with_unattended(unattended);
-        let plugin =
-            host.plugin(Some(&common::alone(agent.path())), &Settings::default()).await;
+        let plugin = host
+            .plugin(Some(&common::alone(agent.path())), &Settings::default())
+            .await;
         let expected = usize::from(has_user) + usize::from(has_repo);
         assert_eq!(plugin.connections().len(), expected);
         for conn in plugin.connections() {
@@ -659,10 +677,12 @@ fn a_per_repository_server_runs_in_each_repository_of_a_project() {
     let host = Host::new(runtime.handle().clone(), Some(user.path().into()));
     let checkouts = [app.path(), site.path()];
     let settings = Settings::default();
-    let first = runtime
-        .block_on(host.plugin(Some(&common::place("p", &checkouts, 0)), &settings));
-    let second = runtime
-        .block_on(host.plugin(Some(&common::place("p", &checkouts, 1)), &settings));
+    let first = runtime.block_on(
+        host.plugin(Some(&common::place("p", &checkouts, 0)), &settings),
+    );
+    let second = runtime.block_on(
+        host.plugin(Some(&common::place("p", &checkouts, 1)), &settings),
+    );
     let of = |plugin: &heiko_mcp_host::McpPlugin, name: &str| {
         plugin
             .connections()
@@ -734,7 +754,8 @@ fn a_project_has_its_repositories_servers_and_no_other_projects(
         .min_size(1)
         .max_size(3)
     };
-    let projects: [Vec<Vec<usize>>; 2] = [tc.draw(project()), tc.draw(project())];
+    let projects: [Vec<Vec<usize>>; 2] =
+        [tc.draw(project()), tc.draw(project())];
     heiko_testing::block_on_io(async {
         let host = Host::new(tokio::runtime::Handle::current(), None);
         let mut dirs = Vec::new();
@@ -758,7 +779,10 @@ fn a_project_has_its_repositories_servers_and_no_other_projects(
                         })
                         .collect();
                 if !entries.is_empty() {
-                    write_repo_file(dir.path(), &json!({ "mcpServers": entries }));
+                    write_repo_file(
+                        dir.path(),
+                        &json!({ "mcpServers": entries }),
+                    );
                 }
                 checkouts.push(dir.path().to_owned());
                 dirs.push(dir);

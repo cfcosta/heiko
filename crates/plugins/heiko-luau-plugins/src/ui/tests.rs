@@ -587,18 +587,10 @@ fn what_a_plugin_keeps_of_the_app_as_inbox_is_in_every_projects() {
     ]);
     let overview = Overview {
         plugins: vec![
-            entry(
-                "skills",
-                Standing::Active,
-                Some(json!({ "inbox": inbox })),
-            ),
+            entry("skills", Standing::Active, Some(json!({ "inbox": inbox }))),
             entry("quiet", Standing::Active, Some(json!({ "nav": {} }))),
             entry("none", Standing::Active, None),
-            entry(
-                "new",
-                Standing::Failing,
-                Some(json!({ "inbox": inbox })),
-            ),
+            entry("new", Standing::Failing, Some(json!({ "inbox": inbox }))),
         ],
         ..Overview::default()
     };
@@ -900,7 +892,11 @@ fn a_views_composer_answer_is_what_the_composer_answers() {
         ),
         &mut run,
     );
-    assert_eq!(run::composer_answer(&state), None, "blank words say nothing");
+    assert_eq!(
+        run::composer_answer(&state),
+        None,
+        "blank words say nothing"
+    );
     state.apply(
         view(
             "heiko-ask",
@@ -1149,8 +1145,11 @@ fn a_views_link_to_its_page_of_a_project_opens_it() {
         app_page_link("rules-plugin", "rules").param("note", "a")
     );
     assert_eq!(
-        to(link(json!({ "project": "p-docbert" }), json!("heiko-decide")))
-            .plugin,
+        to(link(
+            json!({ "project": "p-docbert" }),
+            json!("heiko-decide")
+        ))
+        .plugin,
         Some("heiko-decide".into())
     );
 }
@@ -2067,9 +2066,14 @@ fn the_host_names_the_projects_and_the_plugins_repositorys_own() {
     // A segment each, which shows that scope's settings when clicked.
     assert!(text.contains(r#""value":"p-1""#), "{text}");
     assert!(text.contains(r#""action":"scope-to""#), "{text}");
-    assert!(!text.contains("p-own"), "its own project is no scope: {text}");
+    assert!(
+        !text.contains("p-own"),
+        "its own project is no scope: {text}"
+    );
     assert!(!text.contains(crate::REPO), "{text}");
-    let listed = serde_json::to_value(pages::chats(&view)).unwrap().to_string();
+    let listed = serde_json::to_value(pages::chats(&view))
+        .unwrap()
+        .to_string();
     assert!(listed.contains("chat r2"), "{listed}");
     assert!(!listed.contains("chat r1"), "{listed}");
     pages::start_plugin_chat("a todo list", &mut view);

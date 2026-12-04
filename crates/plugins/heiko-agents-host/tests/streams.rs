@@ -24,7 +24,7 @@ use heiko_agents::{Settings, Trigger, event::Message};
 use heiko_agents_host::{Agents, clock::FakeClock, env::Env};
 use heiko_net::secrets::SecretStore;
 use heiko_ui_plugin::{Conversations, Turn, registry::HostFuture};
-use heiko_vcs_host::{Identity, Checkout, CheckoutRepo};
+use heiko_vcs_host::{Checkout, CheckoutRepo, Identity};
 use serde_json::Value;
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},

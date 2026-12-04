@@ -350,8 +350,7 @@ fn area(
         let (focus, last) = all
             .areas
             .get_or_insert_with(id, || (cx.focus_handle(), None));
-        let refocus =
-            spec.focus.is_some() && (spec.focus != *last || anew);
+        let refocus = spec.focus.is_some() && (spec.focus != *last || anew);
         *last = spec.focus;
         (focus.clone(), refocus)
     };

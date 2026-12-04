@@ -137,9 +137,10 @@ fn chats_of_two_projects_are_woken_on_their_own_notes_through_the_host() {
     let local = |at: i64| heiko_clock::local(&heiko_clock::SystemClock, at);
     let mut kept = Vec::new();
     for project in PROJECTS {
-        let kv =
-            block_on_io(stores.of(heiko_luau_plugins::names::SCHEDULE, project))
-                .unwrap();
+        let kv = block_on_io(
+            stores.of(heiko_luau_plugins::names::SCHEDULE, project),
+        )
+        .unwrap();
         // The same name in each project, with a note of its own.
         let answer = call(
             &loaded,
@@ -164,9 +165,8 @@ fn chats_of_two_projects_are_woken_on_their_own_notes_through_the_host() {
         );
         kept.push(kv);
     }
-    let mut listed = block_on_io(
-        stores.projects_of(heiko_luau_plugins::names::SCHEDULE),
-    );
+    let mut listed =
+        block_on_io(stores.projects_of(heiko_luau_plugins::names::SCHEDULE));
     listed.sort();
     assert_eq!(listed, PROJECTS);
     // Two hours on: both came due.

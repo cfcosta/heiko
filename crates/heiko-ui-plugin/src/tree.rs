@@ -1003,7 +1003,10 @@ impl Node {
     /// is. Every walk of a tree goes through here, so a piece that
     /// holds others is known in one place.
     pub fn map_children(self, f: &mut dyn FnMut(Node) -> Node) -> Node {
-        fn each(nodes: Vec<Node>, f: &mut dyn FnMut(Node) -> Node) -> Vec<Node> {
+        fn each(
+            nodes: Vec<Node>,
+            f: &mut dyn FnMut(Node) -> Node,
+        ) -> Vec<Node> {
             nodes.into_iter().map(&mut *f).collect()
         }
         match self {
@@ -1628,7 +1631,9 @@ mod tests {
         );
         // A rule with nothing said of its state is clear.
         assert_eq!(
-            Node::read(&json!({ "piece": "rule_row", "name": "R3", "text": "x" })),
+            Node::read(
+                &json!({ "piece": "rule_row", "name": "R3", "text": "x" })
+            ),
             Node::RuleRow {
                 name: "R3".into(),
                 text: "x".into(),
@@ -2043,7 +2048,10 @@ mod tests {
                     ("focus", Count),
                 ],
             ),
-            ("keys", &[("id", Text), ("action", Text), ("children", Children)]),
+            (
+                "keys",
+                &[("id", Text), ("action", Text), ("children", Children)],
+            ),
             (
                 "modal",
                 &[
@@ -2098,10 +2106,7 @@ mod tests {
             ("toggle", &[("key", Text), ("label", MaybeText)]),
             ("choice", &[("key", Text), ("args", Any)]),
             ("field", &[("key", Text)]),
-            (
-                "bars",
-                &[("lit", Count), ("total", Count), ("look", Look)],
-            ),
+            ("bars", &[("lit", Count), ("total", Count), ("look", Look)]),
             (
                 "step",
                 &[

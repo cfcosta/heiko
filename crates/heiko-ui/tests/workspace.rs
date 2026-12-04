@@ -1325,9 +1325,8 @@ fn search_finds_runs_projects_and_actions(cx: &mut TestAppContext) {
         assert!(!ws.search_hits("").is_empty());
     });
     // Ctrl K, a query, Enter: the conversation opens.
-    workspace.update(&mut cx, |ws, cx| {
-        ws.choose_project(&"homelab".into(), cx)
-    });
+    workspace
+        .update(&mut cx, |ws, cx| ws.choose_project(&"homelab".into(), cx));
     cx.simulate_keystrokes("ctrl-k");
     workspace.read_with(&cx, |ws, _| assert!(ws.is_searching()));
     cx.simulate_input("backup");
@@ -1530,14 +1529,18 @@ fn a_slash_lists_the_commands_that_work_here(cx: &mut TestAppContext) {
     // A new run has no conversation to fork, close or open a PR from.
     // The demo's skills and those heiko ships come with the plugins'
     // commands, by name, but not the principles.
-    let mut skills: Vec<String> =
-        ["code-review", "release-notes", "deploy-staging", "heiko-plugins"]
-            .into_iter()
-            .map(str::to_owned)
-            .chain(shipped_skills())
-            .filter(|name| !name.starts_with("principle-"))
-            .map(|name| format!("/{name}"))
-            .collect();
+    let mut skills: Vec<String> = [
+        "code-review",
+        "release-notes",
+        "deploy-staging",
+        "heiko-plugins",
+    ]
+    .into_iter()
+    .map(str::to_owned)
+    .chain(shipped_skills())
+    .filter(|name| !name.starts_with("principle-"))
+    .map(|name| format!("/{name}"))
+    .collect();
     skills.sort();
     let listed = skills.len();
     let mut expected: Vec<String> =
@@ -1939,9 +1942,8 @@ fn ctrl_k_opens_search_after_a_question_leaves_the_screen(
     let (workspace, mut cx, _) = open_demo(cx);
     cx.run_until_parked();
     cx.update(|window, cx| window.draw(cx).clear(cx));
-    workspace.update(&mut cx, |ws, cx| {
-        ws.choose_project(&"homelab".into(), cx)
-    });
+    workspace
+        .update(&mut cx, |ws, cx| ws.choose_project(&"homelab".into(), cx));
     cx.run_until_parked();
     cx.simulate_keystrokes("ctrl-k");
     workspace.read_with(&cx, |ws, _| assert!(ws.is_searching()));
@@ -4031,7 +4033,9 @@ fn home_starts_a_run_and_steers_none(cx: &mut TestAppContext) {
 /// project chosen in the switcher; choosing one leaves a screen about
 /// another for Home, and keeps a screen about none.
 #[gpui::test]
-fn the_sidebar_s_tree_follows_the_screen_and_the_switcher(cx: &mut TestAppContext) {
+fn the_sidebar_s_tree_follows_the_screen_and_the_switcher(
+    cx: &mut TestAppContext,
+) {
     use heiko_ui_remote::repos::TreeOf;
 
     let (workspace, mut cx, _) = open_demo(cx);

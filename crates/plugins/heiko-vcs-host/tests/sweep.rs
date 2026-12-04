@@ -12,7 +12,7 @@
 use heiko_agent::tool::RunId;
 use heiko_testing::block_on_io as block_on;
 use heiko_ui_plugin::vcs::{Keep, Owner, Standing};
-use heiko_vcs_host::{Head, MAIN_WORKSPACE, CheckoutRepo, Vcs};
+use heiko_vcs_host::{CheckoutRepo, Head, MAIN_WORKSPACE, Vcs};
 use jj_lib::{
     backend::ChangeId,
     default_backend_factories::{

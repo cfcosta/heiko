@@ -212,13 +212,7 @@ fn every_write_is_a_place_to_close() {
                 remove: false,
             },
         ),
-        at(
-            37,
-            "r1",
-            Op::Refuse {
-                mv: "mv-1".into(),
-            },
-        ),
+        at(37, "r1", Op::Refuse { mv: "mv-1".into() }),
         at(
             40,
             "r1",

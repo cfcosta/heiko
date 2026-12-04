@@ -63,13 +63,14 @@ pub(super) fn kernel_action(
         "send" => handle.send(run, text("text")),
         "composer" => handle.composer(text("text")),
         // In the project's repository `repo` names, or its first.
-        "start" => match args["repo"].as_str().filter(|repo| !repo.is_empty())
-        {
-            Some(repo) => {
-                handle.start_in(text("project"), repo, text("text"));
+        "start" => {
+            match args["repo"].as_str().filter(|repo| !repo.is_empty()) {
+                Some(repo) => {
+                    handle.start_in(text("project"), repo, text("text"));
+                }
+                None => handle.start(text("project"), text("text")),
             }
-            None => handle.start(text("project"), text("text")),
-        },
+        }
         "alert" => handle.alert(text("title"), text("message")),
         "details" => handle.run_details(),
         "pane" => handle.open_pane(),

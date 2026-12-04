@@ -24,10 +24,10 @@ use gpui::{
     prelude::*,
 };
 use heiko_ui_plugin::{
-    ProjectId,
     KindPlace,
     Link,
     NavEntry,
+    ProjectId,
     RepoKind,
     points::{self, AtApp, AtProject},
 };
@@ -52,7 +52,6 @@ use super::{
     phone_project,
     phone_tabs,
     phone_top_bar,
-    touch_row,
     project_square,
     project_switcher,
     row_meta,
@@ -66,6 +65,7 @@ use super::{
     switcher_menu,
     tab_with,
     touch_icon_button,
+    touch_row,
 };
 use crate::{
     assets::{Icon, State},
@@ -316,9 +316,8 @@ fn switcher(
             .into_any_element();
     };
     let letters = letters(ws, Some(open));
-    let of = |id: &ProjectId| {
-        letters.get(id).cloned().unwrap_or_else(|| "?".into())
-    };
+    let of =
+        |id: &ProjectId| letters.get(id).cloned().unwrap_or_else(|| "?".into());
     let name = ws.catalog.project_name(open).to_owned();
     let head = if phone {
         phone_project(of(open), name, t)
@@ -732,7 +731,14 @@ fn nav_row(
 ) -> Stateful<Div> {
     pressed(
         id,
-        place_row(touch, None, entry.label.clone(), nav_trailing(entry, t), on, t),
+        place_row(
+            touch,
+            None,
+            entry.label.clone(),
+            nav_trailing(entry, t),
+            on,
+            t,
+        ),
     )
 }
 
@@ -804,13 +810,7 @@ fn project_pages(
             }
             let route = project_link(ws, &entry.to, project)?;
             Some(to(
-                nav_row(
-                    format!("nav-{n}"),
-                    entry,
-                    ws.route == route,
-                    touch,
-                    t,
-                ),
+                nav_row(format!("nav-{n}"), entry, ws.route == route, touch, t),
                 route,
                 cx,
             ))
@@ -877,7 +877,9 @@ fn project_rows(
                 ),
             )
             .on_click(
-                cx.listener(move |ws, _, _, cx| ws.open_repositories(&open, cx)),
+                cx.listener(move |ws, _, _, cx| {
+                    ws.open_repositories(&open, cx)
+                }),
             )
             .into_any_element(),
         );
@@ -1495,11 +1497,9 @@ pub fn phone_run_list(
                 .id("phone-project")
                 .flex_shrink_0()
                 .child(tab_with(None, "Project", None, false, true, t))
-                .on_click(
-                    cx.listener(move |ws, _, _, cx| {
-                        ws.open_repositories(&page, cx)
-                    }),
-                )
+                .on_click(cx.listener(move |ws, _, _, cx| {
+                    ws.open_repositories(&page, cx)
+                }))
                 .into_any_element(),
         );
         if let Some(chats) = ws.rows_of_project(name) {
@@ -1540,16 +1540,12 @@ pub fn phone_run_list(
         }
     }
     let empty = ws.catalog.listed().next().is_none();
-    let list = div()
-        .flex()
-        .flex_col()
-        .children(rows)
-        .when(empty, |list| {
-            list.child(div().px(sp(4.)).child(super::empty(
-                "No projects yet. Add one to start runs in it.",
-                t,
-            )))
-        });
+    let list = div().flex().flex_col().children(rows).when(empty, |list| {
+        list.child(div().px(sp(4.)).child(super::empty(
+            "No projects yet. Add one to start runs in it.",
+            t,
+        )))
+    });
     div()
         .flex_1()
         .min_h(size::NONE)
@@ -1557,7 +1553,9 @@ pub fn phone_run_list(
         .flex_col()
         // A desktop's sidebar holds the project: the list alone, in the
         // reading column.
-        .when(compact, |page| page.child(phone_tabs("phone-pages", tabs, t)))
+        .when(compact, |page| {
+            page.child(phone_tabs("phone-pages", tabs, t))
+        })
         .child(
             div()
                 .id("phone-runs")

@@ -326,21 +326,19 @@ pub fn note_row(
                             )
                             .children(links.map(num))
                             .children(
-                                Some(age).filter(|age| !age.is_empty()).map(num),
+                                Some(age)
+                                    .filter(|age| !age.is_empty())
+                                    .map(num),
                             ),
                     ),
             )
-            .children(
-                Some(line)
-                    .filter(|line| !line.is_empty())
-                    .map(|line| {
-                        div()
-                            .min_w(size::NONE)
-                            .overflow_hidden()
-                            .text_color(t.text_soft)
-                            .child(line)
-                    }),
-            ),
+            .children(Some(line).filter(|line| !line.is_empty()).map(|line| {
+                div()
+                    .min_w(size::NONE)
+                    .overflow_hidden()
+                    .text_color(t.text_soft)
+                    .child(line)
+            })),
         "note",
         &title,
     )

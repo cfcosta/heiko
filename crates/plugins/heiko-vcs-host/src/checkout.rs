@@ -230,8 +230,10 @@ impl Checkout {
         identity: Identity,
     ) -> Result<Self, VcsError> {
         let (source, root) = (source.into(), root.into());
-        Self::make(move || CheckoutRepo::open_or_import(&source, root, identity))
-            .await
+        Self::make(move || {
+            CheckoutRepo::open_or_import(&source, root, identity)
+        })
+        .await
     }
 
     /// Opens the checkout at `root`, or makes an empty one there. See

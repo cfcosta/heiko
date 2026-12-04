@@ -38,9 +38,7 @@
       "starting": "watching 6 rules",
       "stats": {
         "answers": 0,
-        "blocked": [
-          "R2"
-        ],
+        "blocked": ["R2"],
         "calls": 1,
         "cost": 0.000050022,
         "failed": 0,
@@ -112,10 +110,7 @@
                     ],
                     "lit": 19,
                     "look": "hot",
-                    "marks": [
-                      6,
-                      16
-                    ],
+                    "marks": [6, 16],
                     "piece": "bars",
                     "total": 20
                   }
@@ -232,9 +227,7 @@
       "starting": "watching 6 rules",
       "stats": {
         "answers": 0,
-        "blocked": [
-          "R2"
-        ],
+        "blocked": ["R2"],
         "calls": 2,
         "cost": 0.00010000200000000001,
         "failed": 0,
@@ -306,10 +299,7 @@
                     ],
                     "lit": 19,
                     "look": "hot",
-                    "marks": [
-                      6,
-                      16
-                    ],
+                    "marks": [6, 16],
                     "piece": "bars",
                     "total": 20
                   }
@@ -451,15 +441,11 @@
       "starting": "watching 6 rules",
       "stats": {
         "answers": 0,
-        "blocked": [
-          "R2"
-        ],
+        "blocked": ["R2"],
         "calls": 3,
         "cost": 0.00012003600000000001,
         "failed": 0,
-        "flagged": [
-          "R1"
-        ],
+        "flagged": ["R1"],
         "flagged_answers": [],
         "held": [],
         "questions": 7
@@ -527,10 +513,7 @@
                     ],
                     "lit": 19,
                     "look": "hot",
-                    "marks": [
-                      6,
-                      16
-                    ],
+                    "marks": [6, 16],
                     "piece": "bars",
                     "total": 20
                   }
@@ -711,19 +694,13 @@
       "starting": "watching 6 rules",
       "stats": {
         "answers": 1,
-        "blocked": [
-          "R2"
-        ],
+        "blocked": ["R2"],
         "calls": 3,
         "cost": 0.000137004,
         "failed": 0,
-        "flagged": [
-          "R1"
-        ],
+        "flagged": ["R1"],
         "flagged_answers": [],
-        "held": [
-          "R6"
-        ],
+        "held": ["R6"],
         "max_holds": 3,
         "questions": 8
       },
@@ -790,10 +767,7 @@
                     ],
                     "lit": 19,
                     "look": "hot",
-                    "marks": [
-                      6,
-                      16
-                    ],
+                    "marks": [6, 16],
                     "piece": "bars",
                     "total": 20
                   }
@@ -988,19 +962,13 @@
       "starting": "watching 6 rules",
       "stats": {
         "answers": 2,
-        "blocked": [
-          "R2"
-        ],
+        "blocked": ["R2"],
         "calls": 3,
         "cost": 0.00015447600000000002,
         "failed": 0,
-        "flagged": [
-          "R1"
-        ],
+        "flagged": ["R1"],
         "flagged_answers": [],
-        "held": [
-          "R6"
-        ],
+        "held": ["R6"],
         "max_holds": 3,
         "questions": 9
       },
@@ -1067,10 +1035,7 @@
                     ],
                     "lit": 19,
                     "look": "hot",
-                    "marks": [
-                      6,
-                      16
-                    ],
+                    "marks": [6, 16],
                     "piece": "bars",
                     "total": 20
                   }

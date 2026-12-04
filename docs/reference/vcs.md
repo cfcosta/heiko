@@ -228,15 +228,15 @@ person's own `jj` commands from its own in the operation log:
   | `heiko: import git head`                | a local setup, as `jj git init` imports `HEAD`         |
   | `heiko: checkpoint`                     | a turn's end (`end_turn`, `commit_all`)                |
   | `heiko: move onto`                      | a catch-up (`Vcs::move_onto`)                          |
-  | `heiko: make the repository`            | `Checkout::init`, `Vcs::init`                           |
+  | `heiko: make the repository`            | `Checkout::init`, `Vcs::init`                          |
   | `heiko: import`                         | a clone or an import                                   |
   | `heiko: update`                         | `update`                                               |
   | `heiko: add workspace <name>`           | `add_workspace`, a fork's, a local setup               |
-  | `heiko: name the main chat's workspace` | opening a checkout made before it had one               |
+  | `heiko: name the main chat's workspace` | opening a checkout made before it had one              |
   | `heiko: forget workspace <name>`        | a sweep, a landing, a dropped child, a sub-agent's end |
   | `heiko: abandon <n> changes`            | a sweep, a dropped child, a sub-agent's end            |
   | `heiko: remove bookmark <name>`         | `remove_head` of a branch                              |
-  | `heiko: move run heads to refs/heiko`   | opening a checkout whose runs' heads were bookmarks     |
+  | `heiko: move run heads to refs/heiko`   | opening a checkout whose runs' heads were bookmarks    |
   | `heiko: push <branch>`                  | `push_trunk`                                           |
   | `heiko: sign commits before pushing`    | `push_trunk` with `git.sign-on-push`                   |
 
@@ -542,26 +542,26 @@ unmarked.
 In these messages, `<rev>` and `<path>` stand for the argument as the
 model gave it, and the real message puts it in backquotes.
 
-| Tool            | Condition                          | Message                                                                                                                                                |
-| --------------- | ---------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| all             | cancelled before starting          | `Operation aborted`                                                                                                                                    |
-| all             | jj-lib panicked                    | `jj-lib panicked: <message>`                                                                                                                           |
-| all but land    | `repository` the run has not entered | ``This run does not work in the repository `<name>`. Ask to work in it with `enter_repository` first, or leave `repository` out ...``                |
-| all             | stale working copy                 | `The working copy is stale: another process changed this workspace's commit. ...`                                                                      |
-| ids             | not an id                          | `<rev> is not a change id or a commit id. ... revsets are not accepted.`                                                                               |
-| ids             | unknown change or commit           | `No change matches <rev>`, `No commit matches <rev>`                                                                                                   |
-| ids             | ambiguous prefix                   | `Change id prefix <rev> is ambiguous; give more of it` (or `Commit id prefix`)                                                                         |
-| ids             | divergent change                   | `Change <rev> is divergent; pass a commit id instead`                                                                                                  |
-| ids             | abandoned change                   | `Change <rev> is hidden (abandoned)`                                                                                                                   |
-| paths           | absolute, outside the workspace    | `<path> is outside the repository`                                                                                                                     |
-| paths           | `..` or not a valid path           | `<path> is not a path inside the repository`                                                                                                           |
-| write tools     | `@` is immutable                   | `The working-copy commit <id> is immutable`                                                                                                            |
-| `vcs_commit`    | empty message                      | `The description must not be empty`                                                                                                                    |
-| `vcs_commit`    | `paths` that `@` does not change   | `The working copy changes none of <paths>. It changes: <paths, or nothing>`                                                                            |
-| restore/resolve | no paths                           | `Name at least one path ("." matches everything)`                                                                                                      |
-| `vcs_resolve`   | marked or non-file conflict        | `<path> has markers or a non-file conflict. Edit it or use vcs_restore to select a committed side; vcs_resolve accepts only markerless file contents.` |
-| `vcs_undo`      | newest operation is not the tools' | `The last operation was not made by the vcs tools in this workspace ("<description>"); ...`                                                            |
-| `vcs_undo`      | concurrent operations              | `The operation log has concurrent operations here; ask the user to undo from the operation log`                                                        |
+| Tool            | Condition                            | Message                                                                                                                                                |
+| --------------- | ------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| all             | cancelled before starting            | `Operation aborted`                                                                                                                                    |
+| all             | jj-lib panicked                      | `jj-lib panicked: <message>`                                                                                                                           |
+| all but land    | `repository` the run has not entered | ``This run does not work in the repository `<name>`. Ask to work in it with `enter_repository` first, or leave `repository` out ...``                  |
+| all             | stale working copy                   | `The working copy is stale: another process changed this workspace's commit. ...`                                                                      |
+| ids             | not an id                            | `<rev> is not a change id or a commit id. ... revsets are not accepted.`                                                                               |
+| ids             | unknown change or commit             | `No change matches <rev>`, `No commit matches <rev>`                                                                                                   |
+| ids             | ambiguous prefix                     | `Change id prefix <rev> is ambiguous; give more of it` (or `Commit id prefix`)                                                                         |
+| ids             | divergent change                     | `Change <rev> is divergent; pass a commit id instead`                                                                                                  |
+| ids             | abandoned change                     | `Change <rev> is hidden (abandoned)`                                                                                                                   |
+| paths           | absolute, outside the workspace      | `<path> is outside the repository`                                                                                                                     |
+| paths           | `..` or not a valid path             | `<path> is not a path inside the repository`                                                                                                           |
+| write tools     | `@` is immutable                     | `The working-copy commit <id> is immutable`                                                                                                            |
+| `vcs_commit`    | empty message                        | `The description must not be empty`                                                                                                                    |
+| `vcs_commit`    | `paths` that `@` does not change     | `The working copy changes none of <paths>. It changes: <paths, or nothing>`                                                                            |
+| restore/resolve | no paths                             | `Name at least one path ("." matches everything)`                                                                                                      |
+| `vcs_resolve`   | marked or non-file conflict          | `<path> has markers or a non-file conflict. Edit it or use vcs_restore to select a committed side; vcs_resolve accepts only markerless file contents.` |
+| `vcs_undo`      | newest operation is not the tools'   | `The last operation was not made by the vcs tools in this workspace ("<description>"); ...`                                                            |
+| `vcs_undo`      | concurrent operations                | `The operation log has concurrent operations here; ask the user to undo from the operation log`                                                        |
 
 ## Checkouts
 
