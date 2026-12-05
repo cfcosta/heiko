@@ -309,7 +309,40 @@ pub struct Host {
     /// Kept last so Rust drops `hosted` and other runtime-dependent fields
     /// before shutting down the Tokio runtime (field drop order is
     /// declaration order).
-    runtime: Runtime,
+    runtime: OwnedRuntime,
+}
+
+/// A Tokio runtime owned by [`Host`] that shuts down in the background if
+/// dropped from inside an async context (such as one of its own worker
+/// threads holding the last `Arc<Host>`, or `heiko serve`'s outer
+/// `runtime.block_on`), avoiding Tokio's blocking-in-async drop panic.
+struct OwnedRuntime(Option<Runtime>);
+
+impl OwnedRuntime {
+    fn new(runtime: Runtime) -> Self {
+        Self(Some(runtime))
+    }
+}
+
+impl std::ops::Deref for OwnedRuntime {
+    type Target = Runtime;
+
+    fn deref(&self) -> &Runtime {
+        self.0.as_ref().expect("runtime alive until Host drops")
+    }
+}
+
+impl Drop for OwnedRuntime {
+    fn drop(&mut self) {
+        let Some(runtime) = self.0.take() else {
+            return;
+        };
+        if tokio::runtime::Handle::try_current().is_ok() {
+            runtime.shutdown_background();
+        } else {
+            drop(runtime);
+        }
+    }
 }
 
 mod attach;
@@ -603,7 +636,7 @@ impl Host {
         let plugin_jobs =
             Self::plugin_jobs(&runtime, &config, &catalog_state, &pushes);
         let host = Self {
-            runtime,
+            runtime: OwnedRuntime::new(runtime),
             base: agent,
             given_llm: true,
             provider_override: Arc::default(),
@@ -3312,6 +3345,60 @@ mod tests {
             .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
             .collect();
         assert_eq!(entries, vec!["settings.json".to_owned()]);
+    }
+
+    #[test]
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "a test is a synchronous entry point (ADR 0028)"
+    )]
+    fn owned_runtime_drops_cleanly_from_its_own_worker_thread() {
+        let rt = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .enable_all()
+            .build()
+            .unwrap();
+        let owned = Arc::new(OwnedRuntime::new(rt));
+        let (main_dropped_tx, main_dropped_rx) =
+            tokio::sync::oneshot::channel::<()>();
+        let (done_tx, done_rx) = std::sync::mpsc::channel::<()>();
+
+        let worker_owned = Arc::clone(&owned);
+        owned.spawn(async move {
+            let _ = main_dropped_rx.await;
+            // Drop the last Arc<OwnedRuntime> on its own tokio-rt-worker thread.
+            drop(worker_owned);
+            let _ = done_tx.send(());
+        });
+
+        drop(owned);
+        let _ = main_dropped_tx.send(());
+        done_rx
+            .recv_timeout(std::time::Duration::from_secs(5))
+            .expect("worker thread must drop OwnedRuntime without panicking");
+    }
+
+    #[test]
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "a test is a synchronous entry point (ADR 0028)"
+    )]
+    fn owned_runtime_drops_cleanly_inside_outer_block_on() {
+        let outer = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(1)
+            .enable_all()
+            .build()
+            .unwrap();
+        let inner = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(1)
+            .enable_all()
+            .build()
+            .unwrap();
+        let owned = OwnedRuntime::new(inner);
+        outer.block_on(async move {
+            // Mirrors `heiko serve` dropping `Host` inside `runtime.block_on`.
+            drop(owned);
+        });
     }
 }
 
