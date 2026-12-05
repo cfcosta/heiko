@@ -1545,3 +1545,187 @@ fn multi_repo_replay_and_local_bookmark_never_touch_main() {
         );
     });
 }
+
+/// Across random multi-repo edits, empty turns, and write-then-revert
+/// cycles:
+/// - `has_run_commits(run)` matches `!replay_run(run, None).commits.is_empty()`,
+/// - `keep_local_bookmark(run, "main")` is refused whenever the repo has
+///   commits and never mutates local `trunk()`,
+/// - `keep_local_bookmark(run, "ship/feat")` creates a bookmark iff the
+///   repo has commits, and that bookmark survives `sweep` with its
+///   colocated Git ref intact.
+#[hegel::test(test_cases = 20)]
+fn non_main_bookmarks_and_has_run_commits_oracle(tc: hegel::TestCase) {
+    use hegel::generators as gs;
+    use heiko_ui_plugin::vcs::{Keep, Owner, Standing};
+
+    let root = tempfile::tempdir().unwrap();
+    let project = Arc::new(Project::new(root.path()));
+    let repo_names = ["core", "docs", "lib"];
+    let steps = tc.draw(gs::integers::<usize>().min_value(1).max_value(5));
+
+    let mut llm = ScriptedModel::new();
+    for s in 0..steps {
+        let repo_idx = tc.draw(gs::integers::<usize>().max_value(2));
+        let repo_name = repo_names[repo_idx];
+        let action = tc.draw(gs::integers::<u8>().max_value(2));
+        match action {
+            0 => {
+                // Write a file and commit in `repo_name`.
+                let path = if tc.draw(gs::booleans()) {
+                    "a.txt"
+                } else {
+                    "b.txt"
+                };
+                let content = match tc.draw(gs::integers::<u8>().max_value(2)) {
+                    0 => "",
+                    1 => "one\n",
+                    _ => "two\n",
+                };
+                let mut put_args = json!({
+                    "path": path,
+                    "content": content,
+                });
+                if repo_idx > 0 {
+                    put_args["repository"] = json!(repo_name);
+                }
+                llm = llm.turn(move |t| t.tool_call("put", put_args));
+                let msg = format!("step {s} in {repo_name}");
+                llm = llm.turn(move |t| {
+                    t.tool_call(
+                        "vcs_commit",
+                        json!({ "message": msg, "repository": repo_name }),
+                    )
+                });
+            }
+            1 => {
+                // Write `a.txt` to `"two\n"`, then revert it back to `"one\n"`,
+                // then commit (tests net-empty / no-op commit behavior).
+                let mut put1 = json!({ "path": "a.txt", "content": "two\n" });
+                let mut put2 = json!({ "path": "a.txt", "content": "one\n" });
+                if repo_idx > 0 {
+                    put1["repository"] = json!(repo_name);
+                    put2["repository"] = json!(repo_name);
+                }
+                llm = llm
+                    .turn(move |t| t.tool_call("put", put1))
+                    .turn(move |t| t.tool_call("put", put2))
+                    .turn(move |t| {
+                        t.tool_call(
+                            "vcs_commit",
+                            json!({
+                                "message": format!("revert {s} in {repo_name}"),
+                                "repository": repo_name,
+                            }),
+                        )
+                    });
+            }
+            _ => {
+                // No-op read-only VCS inspection turn.
+                llm = llm.turn(move |t| {
+                    t.tool_call("vcs_status", json!({ "repository": repo_name }))
+                });
+            }
+        }
+    }
+    llm = llm.turn(|t| t.text("done"));
+
+    runtime().block_on(async {
+        let store = heiko_store_sqlite::memory().await.unwrap();
+        let home = project.workspace(0).await;
+        home.set_home_name("core");
+        project.enter(&home, 0).await.unwrap();
+        project.enter(&home, 1).await.unwrap();
+
+        let trunks_before: Vec<String> = vec![
+            project.repositories[0].trunk().await.unwrap(),
+            project.repositories[1].trunk().await.unwrap(),
+            project.repositories[2].trunk().await.unwrap(),
+        ];
+
+        let outcome = project
+            .agent(llm, &home)
+            .run("multi-repo edits", &store)
+            .await
+            .unwrap();
+        let run = &outcome.run;
+
+        for (i, repo) in project.repositories.iter().enumerate() {
+            let has = repo.has_run_commits(run).await.unwrap();
+            let replayed = repo.replay_run(run, None).await;
+            if has {
+                let replayed = replayed.unwrap_or_else(|err| {
+                    panic!(
+                        "repo {i}: has_run_commits=true but replay_run failed: {err:#}"
+                    )
+                });
+                assert!(
+                    !replayed.commits.is_empty(),
+                    "repo {i}: has_run_commits=true but replay_run returned 0 commits"
+                );
+            } else {
+                assert!(
+                    replayed.is_err(),
+                    "repo {i}: has_run_commits=false but replay_run succeeded"
+                );
+            }
+
+            // `keep_local_bookmark(..., "main")` refuses whenever commits exist
+            // and never moves local trunk.
+            let main_res = repo.keep_local_bookmark(run, "main").await;
+            if has {
+                assert!(
+                    main_res.is_err(),
+                    "repo {i}: keep_local_bookmark must refuse `main`"
+                );
+            } else {
+                assert_eq!(main_res.unwrap(), None);
+            }
+
+            // `ship/feat` bookmark is created iff `has` is true.
+            let saved = repo
+                .keep_local_bookmark(run, "ship/feat")
+                .await
+                .unwrap();
+            assert_eq!(saved.is_some(), has);
+
+            // Sweep the finished run's workspace & run-head, then verify
+            // local `trunk()` never moved and `ship/feat` survived as a
+            // colocated Git ref.
+            let held = repo.held().await.unwrap();
+            repo.sweep(
+                vec![Owner {
+                    run: run.to_string(),
+                    workspaces: vec![RUN.into()],
+                    standing: Standing::Landed,
+                    keep: Keep::Workspace("default".into()),
+                }],
+                held,
+            )
+            .await
+            .unwrap();
+
+            assert_eq!(
+                repo.trunk().await.unwrap(),
+                trunks_before[i],
+                "repo {i}: local main must never move"
+            );
+            if let Some(commit_hex) = saved {
+                let kept = project.checkouts[i]
+                    .bookmark("ship/feat")
+                    .unwrap();
+                assert_eq!(
+                    kept.as_deref(),
+                    Some(commit_hex.as_str()),
+                    "repo {i}: ship/feat bookmark must survive sweep"
+                );
+            } else {
+                assert_eq!(
+                    project.checkouts[i].bookmark("ship/feat").unwrap(),
+                    None,
+                    "repo {i}: untouched repo must not get a ship/feat bookmark"
+                );
+            }
+        }
+    });
+}
