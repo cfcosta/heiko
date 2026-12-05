@@ -8,26 +8,220 @@
 use heiko_agent::agent::Compacted;
 use heiko_ai::{responses::request::Settings, ws::io::driver::CacheLapse};
 use heiko_ui_plugin::compaction::{COMPACTION, IdlePolicy};
+use statig::{
+    Outcome::{self, Handled, Transition},
+    blocking::{IntoStateMachineExt as _, StateMachine},
+    state_machine,
+};
 use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
 
 use super::*;
 
+enum IdleInput {
+    RecordTokens(u64),
+    RecordRequest(Box<Settings>),
+    BumpGeneration,
+    TryStartCompacting {
+        expected_generation: Option<u64>,
+        cancel: CancellationToken,
+        done: CancellationToken,
+    },
+    FinishCompacting,
+}
+
+#[derive(Default)]
+struct IdleMachine {
+    /// Set by `TryStartCompacting` when the transition to `Compacting`
+    /// succeeded, consumed immediately by [`Idle::try_start_compacting`].
+    started: Option<Settings>,
+}
+
+#[state_machine(initial = "State::dormant(0, 0)")]
+impl IdleMachine {
+    #[state]
+    fn dormant(
+        &mut self,
+        generation: &mut u64,
+        tokens: &mut u64,
+        event: &IdleInput,
+    ) -> Outcome<State> {
+        self.started = None;
+        match event {
+            IdleInput::RecordTokens(t) => {
+                *tokens = *t;
+                Handled
+            }
+            IdleInput::RecordRequest(request) => {
+                Transition(State::armed(*generation, *tokens, request.clone()))
+            }
+            IdleInput::BumpGeneration => {
+                *generation += 1;
+                Handled
+            }
+            IdleInput::TryStartCompacting { .. }
+            | IdleInput::FinishCompacting => Handled,
+        }
+    }
+
+    #[state]
+    fn armed(
+        &mut self,
+        generation: &mut u64,
+        tokens: &mut u64,
+        request: &mut Box<Settings>,
+        event: &IdleInput,
+    ) -> Outcome<State> {
+        self.started = None;
+        match event {
+            IdleInput::RecordTokens(t) => {
+                *tokens = *t;
+                Handled
+            }
+            IdleInput::RecordRequest(next) => {
+                *request = next.clone();
+                Handled
+            }
+            IdleInput::BumpGeneration => {
+                *generation += 1;
+                Handled
+            }
+            IdleInput::TryStartCompacting {
+                expected_generation,
+                cancel,
+                done,
+            } => {
+                if expected_generation.is_some_and(|at| at != *generation) {
+                    return Handled;
+                }
+                self.started = Some((**request).clone());
+                Transition(State::compacting(
+                    *generation,
+                    *tokens,
+                    request.clone(),
+                    cancel.clone(),
+                    done.clone(),
+                ))
+            }
+            IdleInput::FinishCompacting => Handled,
+        }
+    }
+
+    #[state]
+    fn compacting(
+        &mut self,
+        generation: &mut u64,
+        tokens: &mut u64,
+        request: &mut Box<Settings>,
+        _cancel: &mut CancellationToken,
+        _done: &mut CancellationToken,
+        event: &IdleInput,
+    ) -> Outcome<State> {
+        self.started = None;
+        match event {
+            IdleInput::RecordTokens(t) => {
+                *tokens = *t;
+                Handled
+            }
+            IdleInput::RecordRequest(next) => {
+                *request = next.clone();
+                Handled
+            }
+            IdleInput::BumpGeneration => {
+                *generation += 1;
+                Handled
+            }
+            IdleInput::FinishCompacting => {
+                Transition(State::armed(*generation, *tokens, request.clone()))
+            }
+            // Re-entrant compaction is ignored while already compacting.
+            IdleInput::TryStartCompacting { .. } => Handled,
+        }
+    }
+}
+
 /// What the host knows of a chat between its turns, to compact it while
-/// it is idle.
-#[derive(Debug, Default)]
-pub(super) struct Idle {
-    /// Counts the chat's turn ends: a timer set at an earlier one is
-    /// stale.
-    generation: u64,
-    /// The settings its last request went with, which the compaction
-    /// sends with to read its cache.
-    request: Option<Settings>,
-    /// The context its last request held, with what it answered.
-    tokens: u64,
-    /// The compaction going on: how to stop it, and a token cancelled when
-    /// it finishes.
-    compacting: Option<(CancellationToken, CancellationToken)>,
+/// it is idle: `Dormant` → `Armed` ↔ `Compacting`.
+pub(super) struct Idle(StateMachine<IdleMachine>);
+
+impl Default for Idle {
+    fn default() -> Self {
+        Self(IdleMachine::default().state_machine())
+    }
+}
+
+impl Idle {
+    pub(super) fn is_compacting(&self) -> bool {
+        matches!(self.0.state(), State::Compacting { .. })
+    }
+
+    pub(super) fn generation(&self) -> u64 {
+        match self.0.state() {
+            State::Dormant { generation, .. }
+            | State::Armed { generation, .. }
+            | State::Compacting { generation, .. } => *generation,
+        }
+    }
+
+    pub(super) fn tokens(&self) -> u64 {
+        match self.0.state() {
+            State::Dormant { tokens, .. }
+            | State::Armed { tokens, .. }
+            | State::Compacting { tokens, .. } => *tokens,
+        }
+    }
+
+    pub(super) fn model(&self) -> Option<&str> {
+        match self.0.state() {
+            State::Armed { request, .. }
+            | State::Compacting { request, .. } => Some(request.model.as_str()),
+            State::Dormant { .. } => None,
+        }
+    }
+
+    pub(super) fn record_tokens(&mut self, tokens: u64) {
+        self.0.handle(&IdleInput::RecordTokens(tokens));
+    }
+
+    pub(super) fn record_request(&mut self, request: Settings) {
+        self.0
+            .handle(&IdleInput::RecordRequest(Box::new(request)));
+    }
+
+    pub(super) fn bump_generation(&mut self) -> u64 {
+        self.0.handle(&IdleInput::BumpGeneration);
+        self.generation()
+    }
+
+    pub(super) fn try_start_compacting(
+        &mut self,
+        expected_generation: Option<u64>,
+        cancel: CancellationToken,
+        done: CancellationToken,
+    ) -> Option<Settings> {
+        self.0.handle(&IdleInput::TryStartCompacting {
+            expected_generation,
+            cancel,
+            done,
+        });
+        self.0.started.clone()
+    }
+
+    pub(super) fn finish_compacting(&mut self) {
+        self.0.handle(&IdleInput::FinishCompacting);
+    }
+
+    pub(super) fn stop_compacting(
+        &mut self,
+    ) -> Option<(CancellationToken, CancellationToken)> {
+        self.0.handle(&IdleInput::BumpGeneration);
+        match self.0.state() {
+            State::Compacting { _cancel, _done, .. } => {
+                Some((_cancel.clone(), _done.clone()))
+            }
+            _ => None,
+        }
+    }
 }
 
 /// When to compact an idle chat whose cache lapses as `lapse` says,
@@ -68,7 +262,7 @@ fn evict_idle_if_full(rt: &mut super::RunTable, keep: &RunId) {
                 && entry
                     .idle
                     .as_ref()
-                    .is_some_and(|idle| idle.compacting.is_none())
+                    .is_some_and(|idle| !idle.is_compacting())
         })
         .map(|(id, _)| id.clone());
     if let Some(evict) = evict
@@ -88,8 +282,15 @@ impl Host {
     ) {
         let mut rt = run_table.lock().expect("not poisoned");
         evict_idle_if_full(&mut rt, run);
-        rt.entry(run).idle.get_or_insert_with(Idle::default).tokens =
-            usage.input + usage.cache_read + usage.cache_write + usage.output;
+        rt.entry(run)
+            .idle
+            .get_or_insert_with(Idle::default)
+            .record_tokens(
+                usage.input
+                    + usage.cache_read
+                    + usage.cache_write
+                    + usage.output,
+            );
     }
 
     /// Notes the settings `run`'s last request went with.
@@ -100,8 +301,10 @@ impl Host {
     ) {
         let mut rt = run_table.lock().expect("not poisoned");
         evict_idle_if_full(&mut rt, run);
-        rt.entry(run).idle.get_or_insert_with(Idle::default).request =
-            Some(request);
+        rt.entry(run)
+            .idle
+            .get_or_insert_with(Idle::default)
+            .record_request(request);
     }
 
     /// Watches `run`, a chat whose turn just ended, while it is idle: if
@@ -115,9 +318,10 @@ impl Host {
         let generation = {
             let mut rt = self.run_table();
             evict_idle_if_full(&mut rt, run);
-            let entry = rt.entry(run).idle.get_or_insert_with(Idle::default);
-            entry.generation += 1;
-            entry.generation
+            rt.entry(run)
+                .idle
+                .get_or_insert_with(Idle::default)
+                .bump_generation()
         };
         let (host, run) = (Arc::downgrade(self), run.clone());
         self.runtime.spawn(async move {
@@ -176,14 +380,14 @@ impl Host {
         let (model_id, worth) = {
             let rt = self.run_table();
             let entry = rt.get(run)?.idle.as_ref()?;
-            let model_id = entry.request.as_ref()?.model.clone();
+            let model_id = entry.model()?.to_owned();
             let window = self
                 .models()
                 .find(&model_id)
                 .map(|m| m.context)
                 .or_else(|| find(&model_id).map(|m| m.context_window))?;
-            let worth = entry.generation == generation
-                && policy.worth_compacting(entry.tokens, window);
+            let worth = entry.generation() == generation
+                && policy.worth_compacting(entry.tokens(), window);
             (model_id, worth)
         };
         if !worth
@@ -224,17 +428,13 @@ impl Host {
             else {
                 return Ok(None);
             };
-            let Some(request) = entry.request.clone() else {
+            let Some(request) = entry.try_start_compacting(
+                generation,
+                cancel.clone(),
+                done.clone(),
+            ) else {
                 return Ok(None);
             };
-            // A message that came since stops it before it starts: it
-            // moved the generation on under this lock.
-            if entry.compacting.is_some()
-                || generation.is_some_and(|at| at != entry.generation)
-            {
-                return Ok(None);
-            }
-            entry.compacting = Some((cancel.clone(), done.clone()));
             request
         };
         let _done = done.drop_guard();
@@ -244,7 +444,7 @@ impl Host {
             .get_mut(run)
             .and_then(|entry| entry.idle.as_mut())
         {
-            idle.compacting = None;
+            idle.finish_compacting();
         }
         compacted
     }
@@ -307,13 +507,186 @@ impl Host {
     pub(super) async fn stop_compacting(&self, run: &RunId) {
         let compacting = {
             let mut rt = self.run_table();
-            let entry = rt.entry(run).idle.get_or_insert_with(Idle::default);
-            entry.generation += 1;
-            entry.compacting.clone()
+            rt.entry(run)
+                .idle
+                .get_or_insert_with(Idle::default)
+                .stop_compacting()
         };
         if let Some((cancel, done)) = compacting {
             cancel.cancel();
             done.cancelled().await;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use hegel::{TestCase, generators as gs};
+
+    use super::*;
+
+    fn sample_settings(model: &str) -> Settings {
+        Settings {
+            model: model.to_owned(),
+            instructions: None,
+            tools: Vec::new(),
+            reasoning: None,
+            text_format: None,
+            max_output_tokens: None,
+            lineage: None,
+        }
+    }
+
+    struct IdleModel {
+        idle: Idle,
+        generation: u64,
+        tokens: u64,
+        model: Option<String>,
+        compacting: bool,
+    }
+
+    impl IdleModel {
+        fn new() -> Self {
+            Self {
+                idle: Idle::default(),
+                generation: 0,
+                tokens: 0,
+                model: None,
+                compacting: false,
+            }
+        }
+
+        fn check(&self) {
+            assert_eq!(self.idle.generation(), self.generation);
+            assert_eq!(self.idle.tokens(), self.tokens);
+            assert_eq!(self.idle.model(), self.model.as_deref());
+            assert_eq!(self.idle.is_compacting(), self.compacting);
+            // Compaction is impossible without a recorded request.
+            if self.model.is_none() {
+                assert!(!self.idle.is_compacting());
+            }
+        }
+    }
+
+    #[hegel::state_machine]
+    impl IdleModel {
+        #[rule(weight = 3)]
+        fn record_tokens(&mut self, tc: TestCase) {
+            let tokens = tc.draw(gs::integers::<u64>().max_value(200_000));
+            self.idle.record_tokens(tokens);
+            self.tokens = tokens;
+            self.check();
+        }
+
+        #[rule(weight = 3)]
+        fn record_request(&mut self, tc: TestCase) {
+            let n = tc.draw(gs::integers::<u8>().max_value(4));
+            let model = format!("gpt-5.{n}");
+            self.idle.record_request(sample_settings(&model));
+            self.model = Some(model);
+            self.check();
+        }
+
+        #[rule(weight = 3)]
+        fn bump_generation(&mut self, _tc: TestCase) {
+            let g = self.idle.bump_generation();
+            self.generation += 1;
+            assert_eq!(g, self.generation);
+            self.check();
+        }
+
+        #[rule(weight = 4)]
+        fn try_start_compacting(&mut self, tc: TestCase) {
+            let expected = match tc.draw(gs::integers::<u8>().max_value(2)) {
+                0 => None,
+                1 => Some(self.generation),
+                _ => Some(self.generation.saturating_sub(1)),
+            };
+            let started = self.idle.try_start_compacting(
+                expected,
+                CancellationToken::new(),
+                CancellationToken::new(),
+            );
+            let should_start = self.model.is_some()
+                && !self.compacting
+                && expected.is_none_or(|at| at == self.generation);
+            assert_eq!(started.is_some(), should_start);
+            if should_start {
+                self.compacting = true;
+            }
+            self.check();
+        }
+
+        #[rule(weight = 3)]
+        fn finish_compacting(&mut self, _tc: TestCase) {
+            self.idle.finish_compacting();
+            self.compacting = false;
+            self.check();
+        }
+
+        #[rule(weight = 2)]
+        fn stop_compacting(&mut self, _tc: TestCase) {
+            let tokens = self.idle.stop_compacting();
+            self.generation += 1;
+            assert_eq!(tokens.is_some(), self.compacting);
+            self.check();
+        }
+    }
+
+    #[hegel::test(test_cases = 200)]
+    fn idle_state_machine_laws(tc: TestCase) {
+        hegel::stateful::machine(IdleModel::new())
+            .steps(25)
+            .run(tc);
+    }
+
+    #[test]
+    fn idle_compacting_guards_and_stale_generation() {
+        let mut idle = Idle::default();
+        // Cannot start compacting while Dormant (no request recorded).
+        assert!(
+            idle.try_start_compacting(
+                None,
+                CancellationToken::new(),
+                CancellationToken::new()
+            )
+            .is_none()
+        );
+        idle.record_request(sample_settings("gpt-5.4"));
+        let g1 = idle.bump_generation();
+        let g2 = idle.bump_generation();
+        // Stale generation is rejected.
+        assert!(
+            idle.try_start_compacting(
+                Some(g1),
+                CancellationToken::new(),
+                CancellationToken::new()
+            )
+            .is_none()
+        );
+        // Matching generation starts compaction; re-entrant call is ignored.
+        assert!(
+            idle.try_start_compacting(
+                Some(g2),
+                CancellationToken::new(),
+                CancellationToken::new()
+            )
+            .is_some()
+        );
+        assert!(idle.is_compacting());
+        assert!(
+            idle.try_start_compacting(
+                None,
+                CancellationToken::new(),
+                CancellationToken::new()
+            )
+            .is_none()
+        );
+        // Stop advances generation and returns cancel/done tokens; finish
+        // returns to Armed.
+        assert!(idle.stop_compacting().is_some());
+        assert_eq!(idle.generation(), g2 + 1);
+        idle.finish_compacting();
+        assert!(!idle.is_compacting());
     }
 }
