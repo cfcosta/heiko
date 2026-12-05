@@ -1377,3 +1377,221 @@ fn root_run_with_forecast_tracks_pr_lifecycle_instead_of_land(
         );
     });
 }
+
+/// Across arbitrary forecast, PR-set, and ending transitions on a finished
+/// `Origin::Root` run when `catalog.pull_requests` is enabled:
+/// - `land:{run}` is never emitted (even with a non-empty `forecast`),
+/// - Waiting matches the exact PR lifecycle oracle (`pr-open`, `pr-attention`,
+///   `pr-merge`, or empty while checks run / draft / merged), and
+/// - a phone replica and a freshly rehydrated window agree on Waiting.
+#[hegel::test(test_cases = 60)]
+fn root_run_pr_inbox_lifecycle_matches_oracle_across_devices(tc: TestCase) {
+    use heiko_ui_remote::pull_request::{
+        Checks,
+        PrState,
+        PullRequest,
+        RepoPullRequest,
+        Review,
+    };
+
+    let draw_checks = |tc: &TestCase| match tc
+        .draw(gs::integers::<u8>().min_value(0).max_value(3))
+    {
+        0 => Checks::Running,
+        1 => Checks::Passed,
+        2 => Checks::Failed,
+        _ => Checks::None,
+    };
+    let draw_review = |tc: &TestCase| match tc
+        .draw(gs::integers::<u8>().min_value(0).max_value(3))
+    {
+        0 => Review::None,
+        1 => Review::Pending,
+        2 => Review::Approved,
+        _ => Review::ChangesRequested,
+    };
+    let draw_state = |tc: &TestCase, number: u64| {
+        let url = format!("https://github.com/cfcosta/alpha/pull/{number}");
+        match tc.draw(gs::integers::<u8>().min_value(0).max_value(6)) {
+            0 => PrState::Draft,
+            1 => PrState::Creating,
+            2 => PrState::Opened {
+                number,
+                url,
+                checks: draw_checks(tc),
+                review: draw_review(tc),
+                mergeable: tc.draw(gs::booleans()),
+            },
+            3 => PrState::Merging { number, url },
+            4 => PrState::Merged { number, url },
+            5 => PrState::Closed { number, url },
+            _ => PrState::Failed("failed".into()),
+        }
+    };
+
+    let world = base();
+    *KEPT.lock().unwrap() = Kept::default();
+    let mut app = TestAppContext::single();
+    let mut computer = computer(&world, &mut app);
+    let mut phone = replica(&mut computer, true, &mut app);
+    let alpha = ProjectId::from(ALPHA);
+    let run = run_id("root-pr-prop");
+    let mut root_view =
+        RunView::new(run.clone(), "root-pr-prop", "coder", "gpt-5.5")
+            .in_project(ALPHA, ALPHA);
+    root_view.status = RunStatus::Finished(StopReason::Stop);
+
+    let apply_both = |computer: &mut Device,
+                      phone: &mut Device,
+                      update: HostUpdate| {
+        computer.ws.update(&mut computer.cx, |ws, cx| {
+            ws.apply(update.clone(), cx);
+        });
+        phone.ws.update(&mut phone.cx, |ws, cx| {
+            ws.apply(update, cx);
+        });
+    };
+
+    apply_both(
+        &mut computer,
+        &mut phone,
+        HostUpdate::Run(Box::new(root_view)),
+    );
+
+    let mut has_changes = false;
+    let mut has_conflicts = false;
+    let mut current_pr: Option<PullRequest> = None;
+    let mut ended = false;
+    let steps = tc.draw(gs::integers::<usize>().min_value(1).max_value(8));
+
+    for _ in 0..steps {
+        let action = tc.draw(gs::integers::<u8>().min_value(0).max_value(2));
+        match action {
+            0 => {
+                // Forecast update (0..=5 changes, optional conflicts).
+                let changes =
+                    tc.draw(gs::integers::<usize>().min_value(0).max_value(5));
+                let conflicts = if tc.draw(gs::booleans()) {
+                    vec!["src/lib.rs".into()]
+                } else {
+                    Vec::new()
+                };
+                has_changes = changes > 0;
+                has_conflicts = !conflicts.is_empty();
+                let forecast = if changes == 0 && conflicts.is_empty() {
+                    None
+                } else {
+                    Some(Forecast { changes, conflicts })
+                };
+                apply_both(
+                    &mut computer,
+                    &mut phone,
+                    HostUpdate::Forecast {
+                        run: run.clone(),
+                        forecast,
+                    },
+                );
+            }
+            1 => {
+                // Publish or update a multi-repo PullRequest set.
+                let draft = tc.draw(gs::booleans());
+                let sib_count =
+                    tc.draw(gs::integers::<usize>().min_value(0).max_value(2));
+                let siblings: Vec<RepoPullRequest> = (0..sib_count)
+                    .map(|i| RepoPullRequest {
+                        repo: format!("cfcosta/sib-{i}"),
+                        repo_name: format!("sib-{i}"),
+                        head: "heiko/root-pr-prop".into(),
+                        base: "main".into(),
+                        mergeable: true,
+                        title: format!("Sib {i}"),
+                        state: draw_state(&tc, 20 + i as u64),
+                        ..RepoPullRequest::default()
+                    })
+                    .collect();
+                let pr = PullRequest {
+                    repo: "cfcosta/alpha".into(),
+                    repo_name: ALPHA.into(),
+                    head: "heiko/root-pr-prop".into(),
+                    base: "main".into(),
+                    mergeable: true,
+                    title: "Ship feature".into(),
+                    draft,
+                    state: draw_state(&tc, 10),
+                    siblings,
+                    ..PullRequest::default()
+                };
+                current_pr = Some(pr.clone());
+                apply_both(
+                    &mut computer,
+                    &mut phone,
+                    HostUpdate::PullRequest {
+                        run: run.clone(),
+                        pr: Box::new(pr),
+                    },
+                );
+            }
+            _ => {
+                // End the run (Merged or Dropped).
+                let update = if tc.draw(gs::booleans()) {
+                    HostUpdate::PullRequestMerged {
+                        run: run.clone(),
+                        prs: 1,
+                    }
+                } else {
+                    HostUpdate::Dropped {
+                        run: run.clone(),
+                        result: Ok(()),
+                    }
+                };
+                ended = true;
+                apply_both(&mut computer, &mut phone, update);
+            }
+        }
+
+        let expected: BTreeSet<String> = if ended {
+            BTreeSet::new()
+        } else if has_conflicts {
+            BTreeSet::from(["stopped:root-pr-prop:0".to_owned()])
+        } else if let Some(pr) = &current_pr {
+            if pr.has_live_prs() {
+                if pr.needs_attention().is_some() {
+                    BTreeSet::from(["pr-attention:root-pr-prop:0".to_owned()])
+                } else if pr.ready_to_merge() {
+                    BTreeSet::from(["pr-merge:root-pr-prop".to_owned()])
+                } else {
+                    BTreeSet::new()
+                }
+            } else {
+                BTreeSet::new()
+            }
+        } else if has_changes {
+            BTreeSet::from(["pr-open:root-pr-prop".to_owned()])
+        } else {
+            BTreeSet::new()
+        };
+
+        let got_computer = computer
+            .ws
+            .read_with(&computer.cx, |ws, _| ids(&ws.waiting_in(&alpha)));
+        let got_phone = phone
+            .ws
+            .read_with(&phone.cx, |ws, _| ids(&ws.waiting_in(&alpha)));
+        assert!(
+            !got_computer.iter().any(|id| id.starts_with("land:")),
+            "root run must never emit land:* when pull_requests is on: {got_computer:?}"
+        );
+        assert_eq!(got_computer, expected, "computer inbox mismatch");
+        assert_eq!(got_phone, expected, "phone inbox mismatch");
+    }
+
+    // Rehydrated window from computer snapshot matches too.
+    let reopened = replica(&mut computer, false, &mut app);
+    let got_computer = computer
+        .ws
+        .read_with(&computer.cx, |ws, _| ids(&ws.waiting_in(&alpha)));
+    let got_reopened = reopened
+        .ws
+        .read_with(&reopened.cx, |ws, _| ids(&ws.waiting_in(&alpha)));
+    assert_eq!(got_reopened, got_computer, "rehydrated inbox mismatch");
+}

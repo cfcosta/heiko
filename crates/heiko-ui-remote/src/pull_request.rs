@@ -380,4 +380,166 @@ mod tests {
         assert_eq!(pr.needs_attention(), None);
         assert!(pr.ready_to_merge());
     }
+
+    fn draw_checks(tc: &hegel::TestCase) -> Checks {
+        use hegel::generators as gs;
+        match tc.draw(gs::integers::<u8>().min_value(0).max_value(3)) {
+            0 => Checks::Running,
+            1 => Checks::Passed,
+            2 => Checks::Failed,
+            _ => Checks::None,
+        }
+    }
+
+    fn draw_review(tc: &hegel::TestCase) -> Review {
+        use hegel::generators as gs;
+        match tc.draw(gs::integers::<u8>().min_value(0).max_value(3)) {
+            0 => Review::None,
+            1 => Review::Pending,
+            2 => Review::Approved,
+            _ => Review::ChangesRequested,
+        }
+    }
+
+    fn draw_state(tc: &hegel::TestCase, number: u64) -> PrState {
+        use hegel::generators as gs;
+        let url = format!("https://github.com/acme/r/pull/{number}");
+        match tc.draw(gs::integers::<u8>().min_value(0).max_value(6)) {
+            0 => PrState::Draft,
+            1 => PrState::Creating,
+            2 => PrState::Opened {
+                number,
+                url,
+                checks: draw_checks(tc),
+                review: draw_review(tc),
+                mergeable: tc.draw(gs::booleans()),
+            },
+            3 => PrState::Merging { number, url },
+            4 => PrState::Merged { number, url },
+            5 => PrState::Closed { number, url },
+            _ => PrState::Failed("boom".into()),
+        }
+    }
+
+    #[hegel::test(test_cases = 200)]
+    fn pull_request_state_aggregation_laws(tc: hegel::TestCase) {
+        use hegel::generators as gs;
+        let has_primary = tc.draw(gs::booleans());
+        let draft = tc.draw(gs::booleans());
+        let primary_state = draw_state(&tc, 10);
+        let sibling_count =
+            tc.draw(gs::integers::<usize>().min_value(0).max_value(4));
+        let siblings: Vec<RepoPullRequest> = (0..sibling_count)
+            .map(|i| RepoPullRequest {
+                repo: format!("acme/sib-{i}"),
+                repo_name: format!("sib-{i}"),
+                head: "heiko/feat".into(),
+                base: "main".into(),
+                mergeable: true,
+                title: format!("Sib {i}"),
+                state: draw_state(&tc, 20 + i as u64),
+                ..RepoPullRequest::default()
+            })
+            .collect();
+        let local_count =
+            tc.draw(gs::integers::<usize>().min_value(0).max_value(3));
+        let local_bookmarks: Vec<LocalBookmark> = (0..local_count)
+            .map(|i| LocalBookmark {
+                repo: format!("local-{i}"),
+                bookmark: "ship/feat".into(),
+            })
+            .collect();
+        let pr = PullRequest {
+            repo: if has_primary {
+                "acme/primary".into()
+            } else {
+                String::new()
+            },
+            repo_name: if has_primary {
+                "primary".into()
+            } else {
+                String::new()
+            },
+            head: "heiko/feat".into(),
+            base: "main".into(),
+            mergeable: true,
+            title: "Primary".into(),
+            draft,
+            state: primary_state,
+            siblings,
+            local_bookmarks,
+            ..PullRequest::default()
+        };
+
+        let states: Vec<&PrState> =
+            pr.all_states().map(|(_, _, _, _, _, s)| s).collect();
+        assert_eq!(pr.total_prs(), states.len());
+
+        // Mutual exclusion: needs_attention and ready_to_merge never coexist.
+        let attention = pr.needs_attention();
+        let ready = pr.ready_to_merge();
+        assert!(
+            !(attention.is_some() && ready),
+            "needs_attention ({attention:?}) and ready_to_merge cannot both hold"
+        );
+
+        if draft {
+            assert!(!ready, "draft PR sets are never ready_to_merge");
+        }
+
+        if pr.all_merged() {
+            assert!(pr.total_prs() > 0);
+            assert!(!pr.has_live_prs());
+            assert!(!ready);
+            assert_eq!(attention, None);
+        }
+
+        // Single-bad-PR dominance oracle.
+        let any_bad = states.iter().any(|s| {
+            matches!(
+                s,
+                PrState::Opened {
+                    checks: Checks::Failed,
+                    ..
+                } | PrState::Opened {
+                    review: Review::ChangesRequested,
+                    ..
+                } | PrState::Opened {
+                    mergeable: false,
+                    ..
+                }
+            )
+        });
+        assert_eq!(attention.is_some(), any_bad);
+        if any_bad {
+            assert!(!ready);
+        }
+
+        // Exact ready_to_merge oracle.
+        let any_opened =
+            states.iter().any(|s| matches!(s, PrState::Opened { .. }));
+        let all_clear = states.iter().all(|s| {
+            matches!(
+                s,
+                PrState::Merged { .. }
+                    | PrState::Opened {
+                        checks: Checks::Passed | Checks::None,
+                        review: Review::Approved
+                            | Review::None
+                            | Review::Pending,
+                        mergeable: true,
+                        ..
+                    }
+            )
+        });
+        assert_eq!(ready, !draft && any_opened && all_clear);
+
+        // Local-only sets with zero forge PRs never report forge states.
+        if !has_primary && pr.siblings.is_empty() {
+            assert!(!pr.has_live_prs());
+            assert!(!pr.all_merged());
+            assert!(!ready);
+            assert_eq!(attention, None);
+        }
+    }
 }
