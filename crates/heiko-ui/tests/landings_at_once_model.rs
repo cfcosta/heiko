@@ -186,3 +186,84 @@ fn landing_calls_at_once_leave_what_a_landing_may(tc: TestCase) {
         assert!(checkout.file_at(&head, "c.txt").unwrap().is_some());
     }
 }
+
+/// Pinned from `landing_calls_at_once_leave_what_a_landing_may`: racing
+/// `drop_child` and `land` on the same fork must serialize so at most one
+/// succeeds and the stored ending matches the winner.
+#[test]
+fn concurrent_land_and_drop_on_the_same_fork_never_both_succeed() {
+    let write = |path: &str| {
+        serde_json::json!({ "path": format!("repo/{path}"), "content": "x\n" })
+    };
+    let commit = |message: &str| serde_json::json!({ "message": message });
+    for round in 0..8 {
+        let llm = ScriptedModel::new()
+            .turn(|t| t.tool_call("write", write("m.txt")))
+            .turn(|t| t.tool_call("vcs_commit", commit("feat: m")))
+            .turn(|t| t.text("done"))
+            .turn(|t| t.tool_call("write", write("c.txt")))
+            .turn(|t| t.tool_call("vcs_commit", commit("feat: c")))
+            .turn(|t| t.text("done too"));
+        let (host, mut events) = host(llm);
+        let top = top_level(&host, "write m");
+        until_end(&mut events);
+        wait_until_done(&host, &top);
+        let fork = host
+            .block_on(host.fork(
+                &top,
+                None,
+                "write c",
+                &ModelChoice::default(),
+            ))
+            .unwrap()
+            .id;
+        until_end(&mut events);
+        wait_until_done(&host, &fork);
+
+        let calls = if round % 2 == 0 {
+            vec![
+                Call::Forecasts(Target::Top),
+                Call::Land(Target::Top),
+                Call::Drop(Target::Fork),
+                Call::Land(Target::Fork),
+            ]
+        } else {
+            vec![Call::Land(Target::Fork), Call::Drop(Target::Fork)]
+        };
+        let futures = calls.iter().map(|&call| {
+            let run = match call {
+                Call::Preview(t)
+                | Call::Targets(t)
+                | Call::Forecast(t)
+                | Call::Forecasts(t)
+                | Call::Untouched(t)
+                | Call::Land(t)
+                | Call::Drop(t) => match t {
+                    Target::Top => &top,
+                    Target::Fork => &fork,
+                },
+            };
+            run_call(&host, call, run)
+        });
+        let done: Vec<Done> =
+            host.block_on(futures_util::future::join_all(futures));
+        let went =
+            |wanted: Call| done.iter().any(|&(call, ok)| call == wanted && ok);
+        let landed = went(Call::Land(Target::Fork));
+        let dropped = went(Call::Drop(Target::Fork));
+        assert!(
+            !(landed && dropped),
+            "round {round}: the fork landed and was dropped"
+        );
+        assert!(
+            landed || dropped,
+            "round {round}: one of land or drop must succeed"
+        );
+        let fork_ending = host.block_on(host.ending_of(&fork)).unwrap();
+        if landed {
+            assert!(matches!(fork_ending, Some(Ending::Landed { .. })));
+        } else {
+            assert_eq!(fork_ending, Some(Ending::Dropped));
+        }
+    }
+}

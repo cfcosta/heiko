@@ -516,6 +516,17 @@ impl Host {
         }
         let child_workspace = self.workspace_of(child).await?;
         let parent = self.land_target(child).await?;
+        let state = self.repo_state_of(&parent).await?;
+        let _starting = state.starting.lock().await;
+        match self.ending_of(child).await? {
+            None => {}
+            Some(Ending::Landed { .. } | Ending::Merged { .. }) => {
+                anyhow::bail!("{} landed already", child.0)
+            }
+            Some(Ending::Dropped) => {
+                anyhow::bail!("{} was dropped; it cannot land", child.0)
+            }
+        }
         if self.ending_of(&parent).await?.is_some() {
             anyhow::bail!(
                 "{} ended, so {} has nothing to land on: ship it with a pull \
@@ -970,6 +981,10 @@ impl Host {
             }
         }
         let home = self.slot_of_run(child).await?;
+        // Serialize with `land_locked` and `land_all_atomic` so a run
+        // cannot be both landed and dropped concurrently.
+        let state = self.repo_state(&home.name);
+        let _starting = state.starting.lock().await;
         let landed = match &parent {
             Some(parent) => self.landed_on(child, parent).await?,
             None => false,
