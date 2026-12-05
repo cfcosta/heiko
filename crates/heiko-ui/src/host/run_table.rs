@@ -187,6 +187,176 @@ impl RunShipping {
     }
 }
 
+mod follow_up {
+    use std::collections::VecDeque;
+
+    use heiko_agent::agent::Prompt;
+    use heiko_ui_remote::models::ModelChoice;
+    use statig::{
+        Outcome::{self, Handled, Transition},
+        blocking::{IntoStateMachineExt as _, StateMachine},
+        state_machine,
+    };
+
+    /// Inputs to [`RunFollowUp`].
+    enum FollowUpInput {
+        BeginOrQueue {
+            is_running: bool,
+            item: (Prompt, ModelChoice),
+        },
+        FinishStarting,
+        TakeNext,
+        Clear,
+    }
+
+    #[derive(Default)]
+    struct FollowUp {
+        /// Whether the most recent `BeginOrQueue` should proceed immediately.
+        proceed: bool,
+        /// Item popped by the most recent `TakeNext`.
+        taken: Option<(Prompt, ModelChoice)>,
+    }
+
+    #[state_machine(initial = "State::idle()")]
+    impl FollowUp {
+        #[state]
+        fn idle(&mut self, event: &FollowUpInput) -> Outcome<State> {
+            self.proceed = false;
+            self.taken = None;
+            match event {
+                FollowUpInput::BeginOrQueue { is_running, .. } => {
+                    self.proceed = true;
+                    if *is_running {
+                        Handled
+                    } else {
+                        Transition(State::starting(VecDeque::new()))
+                    }
+                }
+                FollowUpInput::FinishStarting
+                | FollowUpInput::TakeNext
+                | FollowUpInput::Clear => Handled,
+            }
+        }
+
+        #[state]
+        fn starting(
+            &mut self,
+            queue: &mut VecDeque<(Prompt, ModelChoice)>,
+            event: &FollowUpInput,
+        ) -> Outcome<State> {
+            self.proceed = false;
+            self.taken = None;
+            match event {
+                FollowUpInput::BeginOrQueue { item, .. } => {
+                    queue.push_back(item.clone());
+                    Handled
+                }
+                FollowUpInput::FinishStarting => {
+                    if queue.is_empty() {
+                        Transition(State::idle())
+                    } else {
+                        let carried = std::mem::take(queue);
+                        Transition(State::queued(carried))
+                    }
+                }
+                FollowUpInput::TakeNext => {
+                    self.taken = queue.pop_front();
+                    if self.taken.is_some() {
+                        Handled
+                    } else {
+                        Transition(State::idle())
+                    }
+                }
+                FollowUpInput::Clear => Transition(State::idle()),
+            }
+        }
+
+        #[state]
+        fn queued(
+            &mut self,
+            queue: &mut VecDeque<(Prompt, ModelChoice)>,
+            event: &FollowUpInput,
+        ) -> Outcome<State> {
+            self.proceed = false;
+            self.taken = None;
+            match event {
+                FollowUpInput::BeginOrQueue { item, .. } => {
+                    queue.push_back(item.clone());
+                    Handled
+                }
+                FollowUpInput::TakeNext => {
+                    self.taken = queue.pop_front();
+                    if self.taken.is_some() {
+                        let carried = std::mem::take(queue);
+                        Transition(State::starting(carried))
+                    } else {
+                        Transition(State::idle())
+                    }
+                }
+                FollowUpInput::Clear => Transition(State::idle()),
+                FollowUpInput::FinishStarting => Handled,
+            }
+        }
+    }
+
+    /// Per-run sequential follow-up state machine for `Say` bursts on idle
+    /// chats: `Idle` ↔ `Starting { queue }` ↔ `Queued { queue }`.
+    pub(in super::super) struct RunFollowUp(StateMachine<FollowUp>);
+
+    impl Default for RunFollowUp {
+        fn default() -> Self {
+            Self(FollowUp::default().state_machine())
+        }
+    }
+
+    impl RunFollowUp {
+        pub(in super::super) fn begin_or_queue(
+            &mut self,
+            is_running: bool,
+            prompt: Prompt,
+            model: ModelChoice,
+        ) -> bool {
+            self.0.handle(&FollowUpInput::BeginOrQueue {
+                is_running,
+                item: (prompt, model),
+            });
+            self.0.proceed
+        }
+
+        pub(in super::super) fn finish_starting(&mut self) {
+            self.0.handle(&FollowUpInput::FinishStarting);
+        }
+
+        pub(in super::super) fn take_next(
+            &mut self,
+        ) -> Option<(Prompt, ModelChoice)> {
+            self.0.handle(&FollowUpInput::TakeNext);
+            self.0.taken.clone()
+        }
+
+        pub(in super::super) fn clear(&mut self) {
+            self.0.handle(&FollowUpInput::Clear);
+        }
+
+        #[cfg(test)]
+        pub(super) fn is_starting(&self) -> bool {
+            matches!(self.0.state(), State::Starting { .. })
+        }
+
+        #[cfg(test)]
+        pub(super) fn queued_len(&self) -> usize {
+            match self.0.state() {
+                State::Starting { queue } | State::Queued { queue } => {
+                    queue.len()
+                }
+                State::Idle {} => 0,
+            }
+        }
+    }
+}
+
+pub(super) use self::follow_up::RunFollowUp;
+
 /// All in-memory host state belonging to a single run.
 #[derive(Default)]
 pub(super) struct RunEntry {
@@ -196,6 +366,8 @@ pub(super) struct RunEntry {
     pub(super) going: Option<Going>,
     /// Pull request shipping `statig` state machine.
     pub(super) shipping: RunShipping,
+    /// Sequential follow-up `statig` state machine for `Say` bursts.
+    pub(super) follow_up: RunFollowUp,
     /// Steering messages queued for this run that it has not read yet.
     pub(super) unread: Vec<Prompt>,
     /// Events buffered before the interface has received this run's view.
@@ -242,6 +414,7 @@ impl RunTable {
         entry.session = SessionRun::default();
         entry.working = None;
         entry.shipping = RunShipping::default();
+        entry.follow_up.clear();
         entry.unread.clear();
         entry.unshown = None;
         entry.lane = None;
@@ -280,6 +453,8 @@ impl RunTable {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::VecDeque;
+
     use hegel::{TestCase, generators as gs};
 
     use super::*;
@@ -461,5 +636,118 @@ mod tests {
         table.entry(&idle_run).shipping.save_draft(sample_draft("d"));
         table.close_ui(&idle_run);
         assert!(table.get(&idle_run).is_none());
+    }
+
+    struct FollowUpModel {
+        machine: RunFollowUp,
+        starting: bool,
+        queue: VecDeque<String>,
+    }
+
+    impl FollowUpModel {
+        fn new() -> Self {
+            Self {
+                machine: RunFollowUp::default(),
+                starting: false,
+                queue: VecDeque::new(),
+            }
+        }
+
+        fn check(&self) {
+            assert_eq!(self.machine.is_starting(), self.starting);
+            assert_eq!(self.machine.queued_len(), self.queue.len());
+        }
+    }
+
+    #[hegel::state_machine]
+    impl FollowUpModel {
+        #[rule(weight = 4)]
+        fn begin_or_queue(&mut self, tc: TestCase) {
+            let is_running = tc.draw(gs::booleans());
+            let n = tc.draw(gs::integers::<u8>().max_value(20));
+            let text = format!("say-{n}");
+            let proceeded = self.machine.begin_or_queue(
+                is_running,
+                Prompt::from(text.clone()),
+                ModelChoice::default(),
+            );
+            if self.starting || !self.queue.is_empty() {
+                assert!(!proceeded);
+                self.queue.push_back(text);
+            } else {
+                assert!(proceeded);
+                if !is_running {
+                    self.starting = true;
+                }
+            }
+            self.check();
+        }
+
+        #[rule(weight = 3)]
+        fn finish_starting(&mut self, _tc: TestCase) {
+            self.machine.finish_starting();
+            self.starting = false;
+            self.check();
+        }
+
+        #[rule(weight = 3)]
+        fn take_next(&mut self, _tc: TestCase) {
+            let got = self.machine.take_next().map(|(p, _)| p.text);
+            let expected = self.queue.pop_front();
+            assert_eq!(got, expected);
+            self.starting = expected.is_some();
+            self.check();
+        }
+
+        #[rule(weight = 1)]
+        fn clear(&mut self, _tc: TestCase) {
+            self.machine.clear();
+            self.starting = false;
+            self.queue.clear();
+            self.check();
+        }
+    }
+
+    #[hegel::test(test_cases = 200)]
+    fn run_follow_up_state_machine_laws(tc: TestCase) {
+        hegel::stateful::machine(FollowUpModel::new())
+            .steps(25)
+            .run(tc);
+    }
+
+    #[test]
+    fn follow_up_burst_and_clear_edge_cases() {
+        let mut fu = RunFollowUp::default();
+        // First say on idle run proceeds and marks Starting.
+        assert!(fu.begin_or_queue(
+            false,
+            Prompt::from("one"),
+            ModelChoice::default()
+        ));
+        // Burst messages while Starting queue in FIFO order.
+        assert!(!fu.begin_or_queue(
+            false,
+            Prompt::from("two"),
+            ModelChoice::default()
+        ));
+        assert!(!fu.begin_or_queue(
+            true,
+            Prompt::from("three"),
+            ModelChoice::default()
+        ));
+        fu.finish_starting();
+        assert!(!fu.is_starting());
+        assert_eq!(fu.queued_len(), 2);
+
+        // Taking next pops "two" and re-enters Starting.
+        assert_eq!(fu.take_next().unwrap().0.text, "two");
+        assert!(fu.is_starting());
+        assert_eq!(fu.queued_len(), 1);
+
+        // Clearing drops both Starting and remaining queued items.
+        fu.clear();
+        assert!(!fu.is_starting());
+        assert_eq!(fu.queued_len(), 0);
+        assert!(fu.take_next().is_none());
     }
 }

@@ -16,7 +16,7 @@
 //! runs come back from the store under theirs.
 
 use std::{
-    collections::{HashMap, HashSet, VecDeque},
+    collections::{HashMap, HashSet},
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
 };
@@ -218,10 +218,6 @@ pub struct Host {
     /// Held while heiko wakes a run ([`heiko_ui_plugin::RunWake`]): one
     /// wake at a time, so a second waits for the turn the first starts.
     pub(crate) waking: tokio::sync::Mutex<()>,
-    /// Per-run sequential follow-up queue for bursts of `Say` events arriving
-    /// while an idle run is starting/resuming (such as an offline phone
-    /// replaying multiple queued messages on reconnect).
-    follow_ups: Mutex<FollowUpState>,
     /// Exact count of entries in `run_table.unshown`, updated under
     /// `run_table`'s lock so [`Host::hold_unshown`] skips the mutex on the
     /// hot streaming path whenever no new chat is awaiting its initial view.
@@ -628,7 +624,6 @@ impl Host {
             detach_token: tokio_util::sync::CancellationToken::new(),
             settled: Arc::default(),
             waking: tokio::sync::Mutex::new(()),
-            follow_ups: Mutex::default(),
             events,
             hosted: Vec::new(),
             slots: Arc::default(),
@@ -2328,30 +2323,17 @@ impl Host {
         prompt: Prompt,
         model: ModelChoice,
     ) -> bool {
-        let mut state = self.follow_ups.lock().expect("not poisoned");
-        if state.starting.contains(run)
-            || state.queues.get(run).is_some_and(|q| !q.is_empty())
-        {
-            state
-                .queues
-                .entry(run.clone())
-                .or_default()
-                .push_back((prompt, model));
-            return false;
-        }
-        if !self.is_running(run) {
-            state.starting.insert(run.clone());
-        }
-        true
+        let mut rt = self.run_table();
+        let entry = rt.entry(run);
+        let is_running = entry.going.is_some();
+        entry.follow_up.begin_or_queue(is_running, prompt, model)
     }
 
     /// Marks the startup phase of a `Say`-initiated resume as finished.
     pub(super) fn finish_starting_say(&self, run: &RunId) {
-        self.follow_ups
-            .lock()
-            .expect("not poisoned")
-            .starting
-            .remove(run);
+        if let Some(entry) = self.run_table().get_mut(run) {
+            entry.follow_up.finish_starting();
+        }
     }
 
     /// Pops the next queued sequential follow-up for `run`, marking `run` as
@@ -2360,25 +2342,15 @@ impl Host {
         &self,
         run: &RunId,
     ) -> Option<(Prompt, ModelChoice)> {
-        let mut state = self.follow_ups.lock().expect("not poisoned");
-        let next = state.queues.get_mut(run).and_then(VecDeque::pop_front);
-        if state.queues.get(run).is_some_and(VecDeque::is_empty) {
-            state.queues.remove(run);
-        }
-        if next.is_some() {
-            state.starting.insert(run.clone());
-        } else {
-            state.starting.remove(run);
-        }
-        next
+        self.run_table().get_mut(run)?.follow_up.take_next()
     }
 
     /// Drops any pending follow-ups for `run` (e.g., on user cancellation or
     /// resume failure).
     pub(super) fn clear_follow_ups(&self, run: &RunId) {
-        let mut state = self.follow_ups.lock().expect("not poisoned");
-        state.starting.remove(run);
-        state.queues.remove(run);
+        if let Some(entry) = self.run_table().get_mut(run) {
+            entry.follow_up.clear();
+        }
     }
 
     /// `run` read `text` it was steered with: the message, with its
@@ -3354,15 +3326,4 @@ enum Resumer {
     /// heiko's turn resolving what a landing left in conflict on a main
     /// chat, whose stop is held once while conflicts remain.
     Resolving,
-}
-
-/// Per-run sequential follow-up state for `Say` bursts on idle chats.
-#[derive(Default)]
-struct FollowUpState {
-    /// Runs currently in the middle of starting a `Say`-initiated resume
-    /// (between receiving `WorkspaceEvent::Say` and `Host::resume`
-    /// registering the run in `Host::runs`).
-    starting: HashSet<RunId>,
-    /// FIFO queue of follow-up messages waiting for the current turn to end.
-    queues: HashMap<RunId, VecDeque<(Prompt, ModelChoice)>>,
 }
