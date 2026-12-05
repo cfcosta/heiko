@@ -578,8 +578,10 @@ impl PrShippingMachine {
             ],
         );
         let work = scratch.path().join("work");
-        std::fs::write(work.join("external.txt"), "ext\n").unwrap();
-        git(&work, &["add", "external.txt"]);
+        self.seq += 1;
+        let ext_file = format!("external_{}.txt", self.seq);
+        std::fs::write(work.join(&ext_file), "ext\n").unwrap();
+        git(&work, &["add", &ext_file]);
         git(&work, &["commit", "--quiet", "-m", "external review commit"]);
         git(&work, &["push", "--quiet", "origin", &target.branch]);
 
@@ -631,4 +633,129 @@ fn multi_repo_pr_shipping_lifecycle_model(tc: TestCase) {
     hegel::stateful::machine(PrShippingMachine::new())
         .steps(8)
         .run(tc);
+}
+
+/// Pinned from `multi_repo_pr_shipping_lifecycle_model`: when an external
+/// commit is pushed to an open PR branch and `refresh_pull_requests` picks
+/// up its new head SHA, a subsequent `push_later_commits` fetches the
+/// remote PR branch before replaying instead of failing with a missing
+/// commit error.
+#[test]
+fn follow_up_push_after_external_pr_commit_and_refresh_fetches_before_replaying()
+ {
+    let mut m = PrShippingMachine::new();
+
+    // 1. Commit in `api` and ship its PR.
+    m.seq += 1;
+    let _ = m
+        .llm
+        .clone()
+        .turn(|t| {
+            t.tool_call(
+                "write",
+                serde_json::json!({ "path": "@api/first.txt", "content": "v1\n" }),
+            )
+        })
+        .turn(|t| {
+            t.tool_call(
+                "vcs_commit",
+                serde_json::json!({
+                    "repository": "api",
+                    "message": "feat(api): first",
+                }),
+            )
+        })
+        .turn(|t| t.text("committed"));
+    let run = m.run.clone();
+    m.host()
+        .block_on(m.host().resume(&run, "first", &ModelChoice::default()))
+        .unwrap();
+    until_end(&mut m.events);
+    wait_until_done(m.host(), &run);
+    m.touched[0] = true;
+    m.expected_files[0].insert("first.txt".into());
+
+    let draft = m
+        .host()
+        .block_on(m.host().prepare_pull_request(&run))
+        .unwrap();
+    let (shipped, _) = m
+        .host()
+        .block_on(m.host().ship_pull_requests(
+            &run,
+            &draft,
+            &draft.title,
+            &draft.body,
+            false,
+            true,
+            &[],
+            &[],
+        ))
+        .unwrap();
+    m.shipped = true;
+    let branch = shipped.head.clone();
+    m.open_prs.push(ShippedPr {
+        repo_idx: 0,
+        branch: branch.clone(),
+    });
+
+    // 2. Push an external commit to the remote PR branch and refresh status.
+    let scratch = tempfile::tempdir().unwrap();
+    git(
+        scratch.path(),
+        &[
+            "clone",
+            "--quiet",
+            "-b",
+            &branch,
+            m.bares[0].to_str().unwrap(),
+            "work",
+        ],
+    );
+    let work = scratch.path().join("work");
+    std::fs::write(work.join("review_suggestion.txt"), "ok\n").unwrap();
+    git(&work, &["add", "review_suggestion.txt"]);
+    git(&work, &["commit", "--quiet", "-m", "apply suggestion"]);
+    git(&work, &["push", "--quiet", "origin", &branch]);
+
+    let _ = m
+        .host()
+        .block_on(m.host().refresh_pull_requests(&run))
+        .unwrap();
+
+    // 3. Follow-up turn commits in `api` and pushes on top of the remote SHA.
+    let _ = m
+        .llm
+        .clone()
+        .turn(|t| {
+            t.tool_call(
+                "write",
+                serde_json::json!({ "path": "@api/second.txt", "content": "v2\n" }),
+            )
+        })
+        .turn(|t| {
+            t.tool_call(
+                "vcs_commit",
+                serde_json::json!({
+                    "repository": "api",
+                    "message": "feat(api): second",
+                }),
+            )
+        })
+        .turn(|t| t.text("committed second"));
+    m.host()
+        .block_on(m.host().resume(&run, "second", &ModelChoice::default()))
+        .unwrap();
+    until_end(&mut m.events);
+    wait_until_done(m.host(), &run);
+
+    assert!(
+        m.host()
+            .block_on(m.host().push_later_commits(&run))
+            .unwrap()
+    );
+    let head = git(&m.bares[0], &["rev-parse", &format!("refs/heads/{branch}")]);
+    assert!(bare_has(&m.bares[0], &head, "review_suggestion.txt"));
+    assert!(bare_has(&m.bares[0], &head, "second.txt"));
+    m.check_invariants();
 }

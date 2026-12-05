@@ -817,7 +817,19 @@ impl Host {
                 head: open.head.clone(),
                 change_id: open.change.clone(),
             };
-            let replayed = repository.replay_run(run, Some(after)).await?;
+            let replayed = match repository
+                .replay_run(run, Some(after.clone()))
+                .await
+            {
+                Ok(replayed) => replayed,
+                Err(_) => {
+                    // An external commit on the PR branch (picked up by
+                    // `refresh_pull_requests`) may not be in the local
+                    // checkout yet; fetch from the remote and retry once.
+                    let _ = self.update_repo(&slot.name).await;
+                    repository.replay_run(run, Some(after)).await?
+                }
+            };
             let Some(last) = replayed.commits.last() else {
                 continue;
             };
