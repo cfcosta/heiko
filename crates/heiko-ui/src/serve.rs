@@ -909,21 +909,26 @@ pub fn list_paired_devices(
     )?)
 }
 
-/// Entry point for CLI `heiko serve`: runs [`serve`] on a dedicated Tokio
-/// runtime without initializing GPUI or requiring a display server.
+/// Entry point for CLI `heiko serve`: runs [`serve`] directly on `host`'s own
+/// Tokio runtime without initializing GPUI or spinning up a second runtime.
 #[allow(
     clippy::disallowed_methods,
-    reason = "CLI entry point for `heiko serve` owns its top-level Tokio runtime"
+    reason = "CLI entry point for `heiko serve` drives `host`'s own runtime"
 )]
 pub fn run_serve_blocking(
     host: Host,
     events: mpsc::UnboundedReceiver<RunEvent>,
     config: ServeConfig,
 ) -> anyhow::Result<()> {
-    let runtime = tokio::runtime::Builder::new_multi_thread()
-        .enable_all()
-        .build()?;
-    runtime.block_on(serve(host, events, config))
+    let (host, channels) = host.drive(events);
+    let handle = host.runtime_handle();
+    let result = handle.block_on(serve_driven(
+        Arc::clone(&host),
+        channels,
+        config,
+    ));
+    drop(host);
+    result
 }
 
 /// Runs `host` headlessly until `Ctrl-C` / `SIGTERM`, listening for phones and
@@ -933,8 +938,16 @@ pub async fn serve(
     events: mpsc::UnboundedReceiver<RunEvent>,
     config: ServeConfig,
 ) -> anyhow::Result<()> {
-    let plugin = config.phones_plugin;
     let (host, channels) = host.drive(events);
+    serve_driven(host, channels, config).await
+}
+
+async fn serve_driven(
+    host: Arc<Host>,
+    channels: HostChannels,
+    config: ServeConfig,
+) -> anyhow::Result<()> {
+    let plugin = config.phones_plugin;
     let closed = channels.closed.clone();
     let mirror_task = run_headless_mirror(host.clone(), channels);
 
