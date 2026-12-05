@@ -106,6 +106,7 @@ mod fork;
 pub mod issues;
 mod keys;
 mod landing;
+mod landing_card;
 mod layout;
 mod navigation;
 mod onboarding;
@@ -566,8 +567,8 @@ pub struct Workspace {
     /// first call's id: whether each is folded (ADR 0060).
     stretch_folds: HashMap<RunId, HashMap<String, bool>>,
     pub(crate) kept_branch: Option<RunId>,
-    /// Child runs on their way to landing, by run.
-    landings: HashMap<RunId, LandingState>,
+    /// Child runs on their way to landing, by run (`statig` state machine).
+    landings: landing_card::LandingCards,
     /// Runs that proposed their landing with `vcs_land` in the turns
     /// since they last ended, and have not
     /// stopped yet.
@@ -925,7 +926,7 @@ impl Workspace {
             whole_cards: HashMap::new(),
             stretch_folds: HashMap::new(),
             kept_branch: None,
-            landings: HashMap::new(),
+            landings: landing_card::LandingCards::default(),
             proposed: HashSet::new(),
             setup: Setup::default(),
             pairing: Pairing::default(),

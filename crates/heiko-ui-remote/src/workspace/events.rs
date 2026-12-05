@@ -612,7 +612,7 @@ impl Workspace {
         self.open_cards.retain(|id, _| live.contains(id));
         self.whole_cards.retain(|id, _| live.contains(id));
         self.stretch_folds.retain(|id, _| live.contains(id));
-        self.landings.retain(|id, _| live.contains(id));
+        self.landings.retain_live(&live);
         self.pull_requests.retain(|id, _| live.contains(id));
         self.asked.retain(|id, _| live.contains(id));
         self.proposed.retain(|id| live.contains(id));

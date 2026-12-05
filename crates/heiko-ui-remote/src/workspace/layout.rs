@@ -519,7 +519,7 @@ impl Workspace {
             && !run.status.is_live()
             && run.ending.is_none()
             && ui::landing::target(self, run).is_some();
-        self.landings.contains_key(&run.id)
+        self.landings.contains(&run.id)
             || !self.moves_at(run).is_empty()
             || several
             || matches!(

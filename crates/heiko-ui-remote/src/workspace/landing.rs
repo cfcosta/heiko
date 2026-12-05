@@ -9,7 +9,7 @@ use crate::{
 impl Workspace {
     /// Asks what landing `run` on its parent would do (ADR 0014).
     pub fn preview_landing(&mut self, run: &RunId, cx: &mut Context<Self>) {
-        self.landings.insert(run.clone(), LandingState::Previewing);
+        self.landings.request_preview(run);
         cx.emit(WorkspaceEvent::PreviewLanding { run: run.clone() });
         cx.notify();
     }
@@ -74,21 +74,20 @@ impl Workspace {
         preview: Result<Landing, String>,
         cx: &mut Context<Self>,
     ) {
-        self.landings
-            .insert(run.clone(), LandingState::Preview(preview));
+        self.landings.preview_arrived(run, preview);
         cx.notify();
     }
 
     /// Puts a landing preview away without landing.
     pub fn cancel_landing(&mut self, run: &RunId, cx: &mut Context<Self>) {
-        self.landings.remove(run);
+        self.landings.cancel(run);
         cx.notify();
     }
 
     /// Lands `run` on its parent.
     pub fn land(&mut self, run: &RunId, cx: &mut Context<Self>) {
         self.answering_run(run, |_| Some(Answer::Landed), cx);
-        self.landings.insert(run.clone(), LandingState::Landing);
+        self.landings.start_landing(run);
         cx.emit(WorkspaceEvent::Land { run: run.clone() });
         cx.notify();
     }
@@ -115,10 +114,7 @@ impl Workspace {
                 match home {
                     Some(home) => self.landing_failed(run, &home, error),
                     None => {
-                        self.landings.insert(
-                            run.clone(),
-                            LandingState::Preview(Err(error)),
-                        );
+                        self.landings.finish_landing_err(run, error);
                     }
                 }
                 cx.notify();
@@ -127,8 +123,7 @@ impl Workspace {
         };
         // The person who just asked for it follows it to its parent; a
         // chat that waited in the queue lands while they are elsewhere.
-        let asked =
-            matches!(self.landings.remove(run), Some(LandingState::Landing));
+        let asked = self.landings.finish_landing_ok(run);
         let Some(child) = self.run(run) else {
             return;
         };
@@ -275,7 +270,7 @@ impl Workspace {
 
     /// Asks before dropping `run`, a child run.
     pub fn ask_drop(&mut self, run: &RunId, cx: &mut Context<Self>) {
-        self.landings.insert(run.clone(), LandingState::ConfirmDrop);
+        self.landings.ask_drop(run);
         cx.notify();
     }
 
@@ -286,7 +281,7 @@ impl Workspace {
             |_| Some(Answer::Said("You dropped it".into())),
             cx,
         );
-        self.landings.insert(run.clone(), LandingState::Dropping);
+        self.landings.start_dropping(run);
         cx.emit(WorkspaceEvent::DropChild { run: run.clone() });
         cx.notify();
     }
@@ -300,13 +295,11 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         if let Err(error) = result {
-            self.landings
-                .insert(run.clone(), LandingState::Preview(Err(error)));
+            self.landings.finish_dropping_err(run, error);
             cx.notify();
             return;
         }
-        let asked =
-            matches!(self.landings.remove(run), Some(LandingState::Dropping));
+        let asked = self.landings.finish_dropping_ok(run);
         let parent = self.run(run).and_then(|child| match &child.origin {
             Origin::Fork { from, .. } => Some(from.clone()),
             Origin::SubAgent { parent } => Some(parent.clone()),
@@ -365,7 +358,7 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         for waiting in &queue {
-            self.landings.remove(&RunId(waiting.run.as_str().into()));
+            self.landings.cancel(&RunId(waiting.run.as_str().into()));
         }
         if let Some(view) = self.runs.iter_mut().find(|view| &view.id == main) {
             view.landing_queue = queue;
