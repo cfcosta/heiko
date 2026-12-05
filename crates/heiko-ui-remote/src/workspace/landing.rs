@@ -38,7 +38,7 @@ impl Workspace {
         };
         let mut view = self.runs.remove(at);
         self.closed.remove(run);
-        self.resuming.insert(run.clone(), view.status.clone());
+        self.flows.start_resuming(run.clone(), view.status.clone());
         view.items.extend(prompt.map(Item::Heiko));
         view.status = RunStatus::Planning;
         self.runs.insert(0, view);

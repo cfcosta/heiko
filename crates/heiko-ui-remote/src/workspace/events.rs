@@ -461,7 +461,7 @@ impl Workspace {
                 {
                     self.bump_runs_shape();
                 }
-                self.queued.entry(run).or_default().push(text);
+                self.flows.steer(run, text);
                 cx.notify();
             }
             HostUpdate::Resumed {
@@ -798,23 +798,16 @@ impl Workspace {
         // What it did not read, the host sends again if the run stopped
         // on its own, as a message that resumes it.
         if let RunEvent::RunEnd { run, .. } = event {
-            self.queued.remove(run);
+            self.flows.run_ended(run);
         }
         match event {
             // The run read one message it was steered with: it is in the
             // transcript now.
             RunEvent::Steered { run, text } => {
-                if let Some(queued) = self.queued.get_mut(run)
-                    && let Some(at) = queued.iter().position(|q| q == text)
-                {
-                    queued.remove(at);
-                    if queued.is_empty() {
-                        self.queued.remove(run);
-                    }
-                }
+                self.flows.steered(run, text);
             }
             RunEvent::RunStart { run, .. } => {
-                self.resuming.remove(run);
+                self.flows.run_started(run);
             }
             // Top-level or nested, at any depth: a script's `vcs_land`
             // proposes as the model's does. A set, so a nested call and

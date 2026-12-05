@@ -131,7 +131,7 @@ impl Workspace {
     ) -> impl IntoElement {
         let queued = self
             .shown_run()
-            .and_then(|run| self.queued.get(&run.id))
+            .and_then(|run| self.flows.queued(&run.id))
             .map(|texts| texts.join(" · "));
         let label = if self.forking.is_some() {
             "Fork"

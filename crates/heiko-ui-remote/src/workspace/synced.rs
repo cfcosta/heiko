@@ -66,8 +66,7 @@ impl Workspace {
         }
         self.crdt.join(crdt);
         self.set_catalog(catalog, cx);
-        self.queued = queued;
-        self.resuming = resuming;
+        self.flows = super::flow::RunFlows::from_synced_maps(queued, resuming);
         self.closed = closed;
         self.kept_branch = kept_branch;
         self.proposed = proposed;
@@ -95,8 +94,7 @@ impl Workspace {
         let Self {
             runs,
             catalog,
-            queued,
-            resuming,
+            flows,
             closed,
             kept_branch,
             proposed,
@@ -231,11 +229,12 @@ impl Workspace {
             plugin_keys: _,
             github_issue_ref: _,
         } = self;
+        let (queued, resuming) = flows.to_synced_maps();
         Synced {
             runs: runs.clone(),
             catalog: catalog.clone(),
-            queued: queued.clone(),
-            resuming: resuming.clone(),
+            queued,
+            resuming,
             closed: closed.clone(),
             kept_branch: kept_branch.clone(),
             proposed: proposed.clone(),

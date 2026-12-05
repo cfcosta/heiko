@@ -230,7 +230,7 @@ impl Workspace {
         if self.crdt.is_closed(run) != Some(true) {
             self.closed.remove(run);
         }
-        self.resuming.insert(run.clone(), view.status.clone());
+        self.flows.start_resuming(run.clone(), view.status.clone());
         view.push_user(prompt);
         view.push_pictures(pictures);
         view.status = RunStatus::Planning;
@@ -261,7 +261,7 @@ impl Workspace {
     }
 
     pub fn resume_failed(&mut self, run: &RunId, cx: &mut Context<Self>) {
-        let Some(status) = self.resuming.remove(run) else {
+        let Some(status) = self.flows.resume_failed(run) else {
             return;
         };
         if let Some(view) = self.runs.iter_mut().find(|view| &view.id == run) {

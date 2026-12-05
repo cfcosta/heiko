@@ -101,6 +101,7 @@ actions!(
 mod cards;
 mod composer;
 pub(crate) mod events;
+mod flow;
 mod fork;
 pub mod issues;
 mod keys;
@@ -489,12 +490,9 @@ pub struct Workspace {
     /// Whether the side panel shows the event log open.
     events_open: bool,
     sheet_open: bool,
-    /// Steering messages the host took that the run has not read yet,
-    /// in order, per run.
-    queued: HashMap<RunId, Vec<String>>,
-    /// Finished runs asked to go on, with how they had ended, until they
-    /// start again.
-    resuming: HashMap<RunId, RunStatus>,
+    /// Per-run turn-flow state machine (`Idle` | `Resuming` | `Live`)
+    /// tracking resume rollback status and queued steering messages.
+    flows: flow::RunFlows,
     /// How many of each run's replies the user has seen: the rest are
     /// unread.
     seen: HashMap<RunId, usize>,
@@ -898,8 +896,7 @@ impl Workspace {
             attachments: Vec::new(),
             events_open: false,
             sheet_open: false,
-            queued: HashMap::new(),
-            resuming: HashMap::new(),
+            flows: flow::RunFlows::default(),
             seen: HashMap::new(),
             closed: HashSet::new(),
             hovered_run: None,
