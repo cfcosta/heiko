@@ -7,6 +7,7 @@ mod common;
 mod sync;
 
 mod ask;
+mod ask_model;
 mod compaction;
 mod constitution;
 mod crash_model;
