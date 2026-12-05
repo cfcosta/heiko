@@ -1189,3 +1189,143 @@ t.case("tracks multi-repo PR lifecycles and linked GitHub issues across shipped,
 	run:tool("issue_link_github", { repo = "acme/api", number = 12, remove = true })
 	t.equal(#listed(person, id).github_issues, 1)
 end)
+
+t.property("run_landed PR upserts never duplicate (repo, number), preserve siblings, and gate Done on criteria", function(draw)
+	local store = {}
+	local person = t.run({ id = "person", store = store, now = "2026-11-05T10:00:00Z" })
+	local run = t.run({ id = "r1", store = store, now = "2026-11-05T10:05:00Z" })
+	local id = run:tool("issue_open", { title = "Multi-repo PR property" }).issue.id
+	local total_criteria = draw(g.integers({ min = 0, max = 2 }))
+	local checked_count = draw(g.integers({ min = 0, max = total_criteria }))
+	if total_criteria > 0 then
+		local criteria = {}
+		for i = 1, total_criteria do
+			table.insert(criteria, "Criterion " .. tostring(i))
+		end
+		run:tool("issue_update", { id = id, criteria = criteria })
+		for i = 1, checked_count do
+			run:tool("issue_check", { id = id, criterion = i })
+		end
+	end
+	local all_met = checked_count == total_criteria
+
+	local pool = {
+		{ repo = "acme/api", number = 10 },
+		{ repo = "acme/web", number = 20 },
+		{ repo = "acme/cli", number = 30 },
+	}
+	local expected_keys = {}
+	local reached_done = false
+	local steps = draw(g.integers({ min = 1, max = 8 }))
+	for _ = 1, steps do
+		local stage = draw(g.sampled_from({ "shipped", "updated", "merged" }))
+		local count = draw(g.integers({ min = 1, max = #pool }))
+		local batch = {}
+		for _ = 1, count do
+			local pick = pool[draw(g.integers({ min = 1, max = #pool }))]
+			local state = stage == "merged" and "merged" or draw(g.sampled_from({ "open", "draft" }))
+			local checks = draw(g.sampled_from({ "none", "running", "passed", "failed" }))
+			local review = draw(g.sampled_from({ "none", "pending", "approved", "changes_requested" }))
+			table.insert(batch, {
+				repo = pick.repo,
+				number = pick.number,
+				url = "https://github.com/" .. pick.repo .. "/pull/" .. tostring(pick.number),
+				state = state,
+				checks = checks,
+				review = review,
+			})
+			expected_keys[pick.repo .. "#" .. tostring(pick.number)] = true
+		end
+		person:landed({
+			run = "r1",
+			repos = { "api", "web" },
+			stage = stage,
+			prs = batch,
+		})
+		local head = listed(person, id)
+		-- No duplicate (repo, number) entries, and every previously seen PR stays tracked.
+		local seen = {}
+		for _, pr in ipairs(head.prs or {}) do
+			local key = pr.repo .. "#" .. tostring(pr.number)
+			t.equal(seen[key], nil, "duplicate PR " .. key)
+			seen[key] = pr
+		end
+		for key in pairs(expected_keys) do
+			t.equal(seen[key] ~= nil, true, "lost previously tracked PR " .. key)
+		end
+		if stage == "merged" and all_met then
+			reached_done = true
+		end
+		if reached_done then
+			t.equal(head.column, "done", "once done, later shipped/updated events must not regress column")
+		elseif stage == "merged" then
+			t.equal(head.column ~= "done", true, "unchecked criteria must never auto-move merged issue to done")
+			t.equal(move_of(person, id) ~= nil, true, "unchecked criteria must propose Done on merge")
+		elseif stage == "shipped" then
+			t.equal(head.column, "in_review")
+		end
+	end
+end, { cases = 40 })
+
+t.property("issue_link_github and link_github actions maintain a unique (repo, number) set", function(draw)
+	local store = {}
+	local person = t.run({ id = "person", store = store, now = "2026-11-05T10:00:00Z" })
+	local run = t.run({ id = "r1", store = store, now = "2026-11-05T10:05:00Z" })
+	local id = run:tool("issue_open", { title = "Link GitHub issues property" }).issue.id
+	local refs = {
+		{ repo = "acme/api", number = 7 },
+		{ repo = "acme/api", number = 12 },
+		{ repo = "acme/web", number = 99 },
+	}
+	local model = {}
+	local steps = draw(g.integers({ min = 1, max = 10 }))
+	for _ = 1, steps do
+		local pick = refs[draw(g.integers({ min = 1, max = #refs }))]
+		local remove = draw(g.booleans())
+		local via_ui = draw(g.booleans())
+		local key = pick.repo .. "#" .. tostring(pick.number)
+		local ok
+		if via_ui then
+			local ref_str = draw(g.booleans()) and key
+				or ("https://github.com/" .. pick.repo .. "/issues/" .. tostring(pick.number))
+			ok = pcall(function()
+				person:action("link_github", {
+					issue = id,
+					ref = ref_str,
+					title = "Title " .. tostring(pick.number),
+					remove = remove,
+				})
+			end)
+		else
+			ok = pcall(function()
+				run:tool("issue_link_github", {
+					id = id,
+					repo = pick.repo,
+					number = pick.number,
+					title = "Title " .. tostring(pick.number),
+					remove = remove,
+				})
+			end)
+		end
+		if remove and not model[key] then
+			t.equal(ok, false, "unlinking an unlinked ref must error")
+		else
+			t.equal(ok, true, "linking or unlinking a linked ref must succeed")
+		end
+		model[key] = not remove or nil
+		local actual = {}
+		local count = 0
+		for _, gh in ipairs(listed(person, id).github_issues or {}) do
+			local k = gh.repo .. "#" .. tostring(gh.number)
+			t.equal(actual[k], nil, "duplicate github issue " .. k)
+			actual[k] = true
+			count += 1
+		end
+		local expected_count = 0
+		for k in pairs(model) do
+			t.equal(actual[k], true, "missing linked github issue " .. k)
+			expected_count += 1
+		end
+		t.equal(count, expected_count)
+	end
+end, { cases = 40 })
