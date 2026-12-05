@@ -239,7 +239,7 @@ impl Host {
         let slots = self.catalog_state().repos.clone();
         let states: Vec<Arc<RepoState>> = slots
             .iter()
-            .map(|slot| self.repo_state(&slot.name))
+            .map(|slot| self.repo_state(&slot.id))
             .collect();
         let mut _permits = Vec::with_capacity(states.len());
         for state in &states {

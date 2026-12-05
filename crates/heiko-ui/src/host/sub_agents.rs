@@ -33,7 +33,7 @@ impl Host {
     }
 
     /// The sub-agents of `repo`'s runs, made the first time.
-    pub(super) fn sub_agents_of(&self, repo: &str) -> SubAgents {
+    pub(super) fn sub_agents_of(&self, repo: &RepoId) -> SubAgents {
         let state = self.repo_state(repo);
         state
             .sub_agents
@@ -155,7 +155,7 @@ impl Host {
         unread: Vec<String>,
     ) -> anyhow::Result<DrainReport> {
         let main = self.parent_of(child).await?;
-        let repo = self.slot_of_run(&main).await?.name;
+        let repo = self.slot_of_run(&main).await?.id;
         let agents = self.sub_agents_of(&repo);
         if let Some(title) = agents.title(child) {
             let _ = self.store.set_title(&child.0, &title).await;

@@ -303,8 +303,9 @@ pub struct Host {
     /// Immutable replica identity for this host (mirrors `crdt.hlc.replica()`).
     replica_id: heiko_crdt::dot::ReplicaId,
     crdt_saving: Saving,
-    /// Each repository's own locks, by name (ADR 0028).
-    repo_states: Mutex<HashMap<String, Arc<RepoState>>>,
+    /// Each repository's own locks, forecast counter, and sub-agents, by id
+    /// (ADR 0028).
+    repo_states: Mutex<HashMap<RepoId, Arc<RepoState>>>,
     /// The runs that landed and the plugins have not heard of yet, each
     /// with the repositories it landed in ([`Host::tell_landed`]).
     landed: Mutex<Vec<(RunId, Vec<String>)>>,
@@ -1297,7 +1298,7 @@ impl Host {
         // Any non-sub-agent run (top-level or forked) can spawn sub-agents
         // (ADR 0076); sub-agents still get RefusingSpawn so they cannot nest.
         let sub_policy = self.sub_agent_policy();
-        let agents = self.sub_agents_of(&repo.name);
+        let agents = self.sub_agents_of(&repo.id);
         let child_services = services_of.clone();
         let registered_for_spawn = registered.clone();
         let caller = choice.clone();
@@ -1550,7 +1551,7 @@ impl Host {
             .slot(repo)
             .ok_or_else(|| anyhow::anyhow!("No repository {repo}"))?;
         self.keep_uploads(&prompt.images).await;
-        let state = self.repo_state(&repo.name);
+        let state = self.repo_state(&repo.id);
         let starting = state.lock_lifecycle().await;
         let choice = &self.models().fit(choice.clone());
         let name = workspace_name(&branch_slug(&prompt.text));
@@ -1676,7 +1677,7 @@ impl Host {
         on: issues::On,
     ) -> anyhow::Result<RunView> {
         self.keep_uploads(&prompt.images).await;
-        let state = self.repo_state(&repo.name);
+        let state = self.repo_state(&repo.id);
         let starting = state.lock_lifecycle().await;
         // No model named takes the default; an effort the model does not
         // take falls back to auto.
@@ -1931,7 +1932,7 @@ impl Host {
             return Ok(());
         }
         let repo = self.slot_of_run(run).await?;
-        let state = self.repo_state(&repo.name);
+        let state = self.repo_state(&repo.id);
         let starting = state.lock_lifecycle().await;
         // The workspace its last turn worked in, which still has its
         // files.

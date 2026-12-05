@@ -147,7 +147,7 @@ impl Host {
     /// Whether `generation` is still the latest forecast asked for in
     /// `repo`.
     fn forecast_current(&self, repo: &str, generation: u64) -> bool {
-        self.repo_state(repo)
+        self.repo_state_by_name(repo)
             .forecast_seq
             .load(std::sync::atomic::Ordering::Acquire)
             == generation
@@ -217,7 +217,7 @@ fn forecast_in_background(
     cx: &mut App,
 ) {
     let generation = host
-        .repo_state(&repo)
+        .repo_state_by_name(&repo)
         .forecast_seq
         .fetch_add(1, std::sync::atomic::Ordering::AcqRel)
         + 1;

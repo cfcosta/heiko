@@ -551,14 +551,24 @@ impl Host {
         Ok(view)
     }
 
-    /// The locks of the repository `name`, made the first time.
-    pub(super) fn repo_state(&self, name: &str) -> Arc<RepoState> {
+    /// The locks and per-repo state of repository `id`, made the first time.
+    pub(super) fn repo_state(&self, id: &RepoId) -> Arc<RepoState> {
         self.repo_states
             .lock()
             .expect("not poisoned")
-            .entry(name.to_owned())
+            .entry(id.clone())
             .or_default()
             .clone()
+    }
+
+    /// Resolves a repository's [`RepoState`] by listed name, falling back to a
+    /// synthetic `RepoId` if the name is not currently listed.
+    pub(super) fn repo_state_by_name(&self, name: &str) -> Arc<RepoState> {
+        let id = self
+            .slot(name)
+            .map(|slot| slot.id)
+            .unwrap_or_else(|| RepoId(name.to_owned()));
+        self.repo_state(&id)
     }
 
     /// The locks of the repository `run` works in.
@@ -566,7 +576,7 @@ impl Host {
         &self,
         run: &RunId,
     ) -> anyhow::Result<Arc<RepoState>> {
-        Ok(self.repo_state(&self.slot_of_run(run).await?.name))
+        Ok(self.repo_state(&self.slot_of_run(run).await?.id))
     }
 
     pub(super) fn slot(&self, name: &str) -> Option<RepoSlot> {

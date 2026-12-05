@@ -290,7 +290,7 @@ impl Host {
         if self.is_running(child) || self.is_running(&parent) {
             return Ok(None);
         }
-        let state = self.repo_state(&repo.name);
+        let state = self.repo_state(&repo.id);
         let _draining = state.draining.lock().await;
         let preview = self.land_dry(child, Reading::Forecast).await?;
         if preview.changes.is_empty() || !preview.conflicts.is_empty() {
@@ -986,7 +986,7 @@ impl Host {
         let home = self.slot_of_run(child).await?;
         // Serialize with `land_locked` and `land_all_atomic` so a run
         // cannot be both landed and dropped concurrently.
-        let state = self.repo_state(&home.name);
+        let state = self.repo_state(&home.id);
         let permit = state.lock_lifecycle().await;
         let landed = match &parent {
             Some(parent) => self.landed_on(child, parent).await?,
