@@ -41,23 +41,21 @@ impl Host {
     pub(super) fn plugin_jobs(
         runtime: &Runtime,
         config: &HostConfig,
-        repos: &Arc<Mutex<Vec<RepoSlot>>>,
-        list: &Arc<Mutex<ProjectList>>,
+        catalog_state: &Arc<Mutex<repos::CatalogState>>,
         pushes: &mpsc::UnboundedSender<Push>,
     ) -> heiko_ui_plugin::Jobs {
-        let (live, list, config) =
-            (repos.clone(), list.clone(), config.clone());
+        let (catalog_state, config) = (catalog_state.clone(), config.clone());
         let pushes = pushes.clone();
         heiko_ui_plugin::Jobs::new(
             runtime.handle().clone(),
             config.shared_dir(),
             heiko_ui_plugin::LiveRepos::new(move || {
-                let slots = live.lock().expect("not poisoned").clone();
-                let list = list.lock().expect("not poisoned");
-                slots
+                let cat = catalog_state.lock().expect("not poisoned");
+                cat.repos
                     .iter()
                     .map(|slot| {
-                        let project = list
+                        let project = cat
+                            .list
                             .project_of(&slot.id)
                             .map(|project| project.id.clone())
                             .unwrap_or_default();
@@ -198,7 +196,7 @@ impl Host {
         let conversations: Arc<dyn heiko_ui_plugin::Conversations> =
             Arc::new(super::conversations::HostConversations {
                 runs: self.runs.clone(),
-                list: self.list.clone(),
+                catalog_state: self.catalog_state.clone(),
                 asks: self.asks.clone(),
             });
         let app: Arc<dyn heiko_ui_plugin::app::App> = self.mirror.clone();
@@ -223,9 +221,8 @@ impl Host {
 
     pub(super) fn repo_ctx(&self, slot: &RepoSlot) -> RepoCtx {
         let project = self
+            .catalog_state()
             .list
-            .lock()
-            .expect("not poisoned")
             .project_of(&slot.id)
             .map(|project| project.id.clone())
             .unwrap_or_default();
@@ -236,19 +233,20 @@ impl Host {
     /// open here, as plugins see them: a removed project is left out,
     /// while a 0-repository project stays listed (ADR 0076).
     pub(super) fn project_ctxs(&self) -> Vec<heiko_ui_plugin::ProjectCtx> {
-        let slots = self.repos.lock().expect("not poisoned").clone();
-        let list = self.list.lock().expect("not poisoned");
-        list.projects
+        let cat = self.catalog_state();
+        cat.list
+            .projects
             .iter()
             .filter(|project| !project.hidden)
             .map(|project| heiko_ui_plugin::ProjectCtx {
                 id: project.id.clone(),
                 name: project.name.clone(),
-                repos: list
+                repos: cat
+                    .list
                     .repos_of(&project.id)
                     .into_iter()
                     .filter_map(|listed| {
-                        slots.iter().find(|slot| slot.id == listed.id)
+                        cat.repos.iter().find(|slot| slot.id == listed.id)
                     })
                     .map(|slot| {
                         repo_ctx_of(&self.config, slot, project.id.clone())
@@ -271,9 +269,8 @@ impl Host {
             .find(|project| project.id == repo.project)
             .unwrap_or_else(|| {
                 let name = self
+                    .catalog_state()
                     .list
-                    .lock()
-                    .expect("not poisoned")
                     .project(&repo.project)
                     .map_or_else(
                         || repo.name.clone(),

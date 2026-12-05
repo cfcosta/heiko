@@ -378,7 +378,8 @@ impl Host {
                 joined.project_model_settings(&mut settings);
             }
             {
-                let mut list = self.list.lock().expect("not poisoned");
+                let mut cat = self.catalog_state();
+                let list = &mut cat.list;
                 let mut closed: std::collections::HashSet<RunId> = list
                     .closed
                     .iter()

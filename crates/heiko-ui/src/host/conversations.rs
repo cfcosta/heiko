@@ -54,7 +54,7 @@ pub(super) enum Ask {
 /// [`Conversations`] on this host.
 pub(super) struct HostConversations {
     pub(super) runs: Arc<Mutex<HashMap<RunId, super::Going>>>,
-    pub(super) list: Arc<Mutex<ProjectList>>,
+    pub(super) catalog_state: Arc<Mutex<super::repos::CatalogState>>,
     pub(super) asks: mpsc::UnboundedSender<Ask>,
 }
 
@@ -87,9 +87,10 @@ impl Conversations for HostConversations {
     }
 
     fn project_of(&self, repo: &str) -> Option<heiko_ui_plugin::ProjectId> {
-        self.list
+        self.catalog_state
             .lock()
             .expect("not poisoned")
+            .list
             .project_of_named(repo)
             .map(|project| project.id.clone())
     }

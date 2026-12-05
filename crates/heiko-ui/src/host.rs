@@ -206,19 +206,14 @@ pub struct Host {
     unattended: heiko_ui_plugin::Unattended,
     store: Store,
     config: HostConfig,
-    /// The repositories of this session, in the list's order. Removed
-    /// ones stay here, unlisted, for their runs.
-    repos: Arc<Mutex<Vec<RepoSlot>>>,
-    list: Arc<Mutex<ProjectList>>,
+    /// Repository slots, project list, and in-flight update status under
+    /// one lock so catalog reads and repo mutations stay consistent.
+    catalog_state: Arc<Mutex<repos::CatalogState>>,
     /// What the host knows of each run of this session.
     sessions: Arc<Mutex<HashMap<RunId, SessionRun>>>,
     /// Each run built in this session: its workspace and the repositories
     /// its tools reach.
     working: Mutex<HashMap<RunId, entering::Working>>,
-    /// Repositories taking in new commits now.
-    updating: Arc<Mutex<Vec<String>>>,
-    /// What the latest update found.
-    last_update: Arc<Mutex<Option<String>>>,
     /// The latest landing forecast asked for in each repository: a pass
     /// an earlier ask started shows nothing once a later one comes.
     forecasts: Arc<Mutex<HashMap<String, u64>>>,
@@ -440,6 +435,13 @@ const LEAD: &str = "You are heiko, a coding agent working in the user's \
 const CLOSING: &str = "Be concise, and say which tests you ran.";
 
 impl Host {
+    /// Locks the host's repository/project catalog state.
+    fn catalog_state(
+        &self,
+    ) -> std::sync::MutexGuard<'_, repos::CatalogState> {
+        self.catalog_state.lock().expect("not poisoned")
+    }
+
     /// What the host knows of `run` this session.
     fn session_of(&self, run: &RunId) -> SessionRun {
         let sessions = self.sessions.lock().expect("not poisoned");
@@ -500,9 +502,8 @@ impl Host {
     pub fn with_listed_repos(self) -> anyhow::Result<Self> {
         // Importing clones can take a while; the window opens first.
         let listed: Vec<Listed> = self
+            .catalog_state()
             .list
-            .lock()
-            .expect("not poisoned")
             .repos
             .iter()
             .filter(|listed| !listed.hidden)
@@ -527,7 +528,7 @@ impl Host {
             self.spawn_import(&slot);
             slots.push(slot);
         }
-        *self.repos.lock().expect("not poisoned") = slots;
+        self.catalog_state().repos = slots;
         Ok(self)
     }
 
@@ -649,10 +650,12 @@ impl Host {
             closed_set.into_iter().map(|id| id.0.to_string()).collect();
         list.closed.sort();
         let replica_id = crdt.hlc.replica();
-        let repos = Arc::default();
-        let list = Arc::new(Mutex::new(list));
+        let catalog_state = Arc::new(Mutex::new(repos::CatalogState {
+            list,
+            ..repos::CatalogState::default()
+        }));
         let plugin_jobs =
-            Self::plugin_jobs(&runtime, &config, &repos, &list, &pushes);
+            Self::plugin_jobs(&runtime, &config, &catalog_state, &pushes);
         let host = Self {
             runtime,
             base: agent,
@@ -665,12 +668,9 @@ impl Host {
             store,
             settings: Arc::new(Mutex::new(settings)),
             config,
-            repos,
-            list,
+            catalog_state,
             sessions: Arc::default(),
             working: Mutex::default(),
-            updating: Arc::default(),
-            last_update: Arc::default(),
             forecasts: Arc::default(),
             drafts: Mutex::default(),
             prs: Arc::default(),
@@ -903,12 +903,13 @@ impl Host {
     /// Keeps `run` closed or open, at once; [`Host::set_closed`] saves
     /// it too.
     pub fn mark_closed(&self, run: &RunId, closed: bool) -> anyhow::Result<()> {
-        let mut list = self.list.lock().expect("not poisoned");
+        let mut cat = self.catalog_state();
+        let list = &mut cat.list;
         list.closed.retain(|id| **id != *run.0);
         if closed {
             list.closed.push(run.0.to_string());
         }
-        drop(list);
+        drop(cat);
         if closed {
             self.idle.lock().expect("not poisoned").remove(run);
             self.drafts.lock().expect("not poisoned").remove(run);
@@ -931,7 +932,7 @@ impl Host {
         let path = self.config.project_list.clone();
         self.list_saving
             .save(
-                || self.list.lock().expect("not poisoned").clone(),
+                || self.catalog_state().list.clone(),
                 async move |list| list.save(&path).await,
             )
             .await
@@ -1042,15 +1043,20 @@ impl Host {
             accent: None,
         }];
         let source = self.access_label();
-        let slots = self.repos.lock().expect("not poisoned").clone();
-        let list = self.list.lock().expect("not poisoned").clone();
+        let (slots, list, updating, last_update) = {
+            let cat = self.catalog_state();
+            (
+                cat.repos.clone(),
+                cat.list.clone(),
+                cat.updating.first().cloned(),
+                cat.last_update.clone(),
+            )
+        };
         // An import going on shows first, then an update, then a failed
         // import.
         let importing = slots.iter().find(|slot| {
             matches!(slot.checkout.peek(), CheckoutState::Importing)
         });
-        let updating =
-            self.updating.lock().expect("not poisoned").first().cloned();
         let failed = slots.iter().find(|slot| {
             matches!(slot.checkout.peek(), CheckoutState::Failed(_))
         });
@@ -1138,7 +1144,7 @@ impl Host {
             forge: self.forge().map(|forge| forge.name().to_owned()),
             slots: self.slot_infos(),
             checkout,
-            update: self.last_update.lock().expect("not poisoned").clone(),
+            update: last_update,
             models: self.models(),
             jobs: self.plugin_jobs.running(),
         }
@@ -1432,7 +1438,8 @@ impl Host {
     ) -> anyhow::Result<RunView> {
         let prompt = prompt.into();
         let first_repo = {
-            let list = self.list.lock().expect("not poisoned");
+            let cat = self.catalog_state();
+            let list = &cat.list;
             anyhow::ensure!(
                 list.lists(project),
                 "No project {}",

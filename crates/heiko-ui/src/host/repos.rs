@@ -202,6 +202,21 @@ impl CheckoutSlot {
     }
 }
 
+/// All repository/project catalog state guarded by one lock so `repos`,
+/// `list`, `updating`, and `last_update` never observe torn snapshots or
+/// lock-ordering conflicts.
+#[derive(Default)]
+pub(super) struct CatalogState {
+    /// The repositories of this session, in the list's order. Removed
+    /// ones stay here, unlisted, for their runs.
+    pub(super) repos: Vec<RepoSlot>,
+    pub(super) list: ProjectList,
+    /// Repositories taking in new commits now.
+    pub(super) updating: Vec<String>,
+    /// What the latest update found.
+    pub(super) last_update: Option<String>,
+}
+
 /// Proof that the caller holds a repository's lifecycle lock
 /// (`RepoState::starting`), serializing run starts, landings, drops, and
 /// sweeps on that repository.
@@ -434,7 +449,8 @@ impl Host {
     ) -> Self {
         let path = repository.root().to_owned();
         let id = {
-            let mut list = self.list.lock().expect("not poisoned");
+            let mut cat = self.catalog_state();
+            let list = &mut cat.list;
             let before = list.repos.iter().find(|listed| listed.name == name);
             let id = before.map_or_else(new_id, |listed| listed.id.clone());
             // Removed from its project before, it stays removed.
@@ -454,7 +470,8 @@ impl Host {
             id
         };
         let checkout_dir = self.config.checkout_dir_of(&path);
-        let mut repos = self.repos.lock().expect("not poisoned");
+        let mut cat = self.catalog_state();
+        let repos = &mut cat.repos;
         repos.retain(|slot| slot.name != name);
         repos.push(RepoSlot {
             id,
@@ -465,7 +482,7 @@ impl Host {
             local: None,
             checkout: CheckoutSlot::new(CheckoutState::Ready(repository)),
         });
-        drop(repos);
+        drop(cat);
         // Kept, so the next start lists it under the same id: its runs
         // and its project's records name it by that.
         if let Err(error) = self.setting_up(self.save_list()) {
@@ -549,27 +566,24 @@ impl Host {
     }
 
     pub(super) fn slot(&self, name: &str) -> Option<RepoSlot> {
-        self.repos
-            .lock()
-            .expect("not poisoned")
+        self.catalog_state()
+            .repos
             .iter()
             .find(|slot| slot.name == name)
             .cloned()
     }
 
     pub(super) fn slot_by_id(&self, id: &str) -> Option<RepoSlot> {
-        self.repos
-            .lock()
-            .expect("not poisoned")
+        self.catalog_state()
+            .repos
             .iter()
             .find(|slot| slot.id.0 == id)
             .cloned()
     }
 
     pub(super) fn listed_repo_ids(&self) -> std::collections::HashSet<String> {
-        self.repos
-            .lock()
-            .expect("not poisoned")
+        self.catalog_state()
+            .repos
             .iter()
             .map(|slot| slot.id.0.to_string())
             .collect()
@@ -609,18 +623,16 @@ impl Host {
 
     /// The id of the project the repository listed as `repo` is in.
     pub fn project_of(&self, repo: &str) -> Option<ProjectId> {
-        self.list
-            .lock()
-            .expect("not poisoned")
+        self.catalog_state()
+            .list
             .project_of_named(repo)
             .map(|project| project.id.clone())
     }
 
     /// The name of the repository listed with the id `id`.
     pub(super) fn name_of(&self, id: &RepoId) -> Option<String> {
-        self.list
-            .lock()
-            .expect("not poisoned")
+        self.catalog_state()
+            .list
             .repo_by_id(id)
             .map(|listed| listed.name.clone())
     }
@@ -629,7 +641,8 @@ impl Host {
     /// it works: the project the repository is in now, and the
     /// repository as its home.
     pub(super) fn record_for(&self, repo: &str) -> HostRecord {
-        let list = self.list.lock().expect("not poisoned");
+        let cat = self.catalog_state();
+        let list = &cat.list;
         let Some(listed) = list.repo(repo) else {
             return HostRecord::default();
         };
@@ -645,7 +658,7 @@ impl Host {
 
     /// Whether a repository is still being imported.
     pub fn is_importing(&self) -> bool {
-        self.repos.lock().expect("not poisoned").iter().any(|slot| {
+        self.catalog_state().repos.iter().any(|slot| {
             matches!(slot.checkout.peek(), CheckoutState::Importing)
         })
     }
@@ -662,7 +675,8 @@ impl Host {
             .await
             .unwrap_or_else(|_| dir.to_owned());
         let (name, id) = {
-            let mut list = self.list.lock().expect("not poisoned");
+            let mut cat = self.catalog_state();
+            let list = &mut cat.list;
             let name = list.list(&dir, into);
             if let Some(listed) = list.repo_mut(&name) {
                 listed.forge = Some(full_name.to_owned());
@@ -683,7 +697,7 @@ impl Host {
                 checkout: CheckoutSlot::new(CheckoutState::Importing),
             };
             self.spawn_import(&slot);
-            self.repos.lock().expect("not poisoned").push(slot);
+            self.catalog_state().repos.push(slot);
         }
         let _ = (dir, id);
         self.show_project_of_repo(&name).await;
@@ -694,7 +708,8 @@ impl Host {
     /// what is read from its checkout (its main chat, trunk, and what is
     /// not pushed).
     pub(super) fn repo_entry(&self, name: &str) -> anyhow::Result<Repo> {
-        let list = self.list.lock().expect("not poisoned");
+        let cat = self.catalog_state();
+        let list = &cat.list;
         let listed = list
             .repo(name)
             .ok_or_else(|| anyhow::anyhow!("No repository {name}"))?;
@@ -718,7 +733,7 @@ impl Host {
         id: &ProjectId,
     ) -> crate::catalog::Project {
         let listed =
-            self.list.lock().expect("not poisoned").project(id).cloned();
+            self.catalog_state().list.project(id).cloned();
         let Some(listed) = listed else {
             return crate::catalog::Project::default();
         };
@@ -739,7 +754,8 @@ impl Host {
     /// shares.
     async fn show_project_of_repo(&self, name: &str) {
         let project = {
-            let mut list = self.list.lock().expect("not poisoned");
+            let mut cat = self.catalog_state();
+            let list = &mut cat.list;
             let Some(id) = list.repo(name).map(|listed| listed.id.clone())
             else {
                 return;
@@ -850,7 +866,8 @@ impl Host {
         let vcs = vcs.map_err(NotAdded::Failed)?;
         let found = vcs.inspect(folder).await.map_err(NotAdded::Refused)?;
         let listed = {
-            let list = self.list.lock().expect("not poisoned");
+            let cat = self.catalog_state();
+        let list = &cat.list;
             list.repos
                 .iter()
                 .find(|listed| {
@@ -899,7 +916,7 @@ impl Host {
             push,
             links: Vec::new(),
         };
-        let name = self.list.lock().expect("not poisoned").list_local(
+        let name = self.catalog_state().list.list_local(
             id.clone(),
             local.clone(),
             &into,
@@ -916,7 +933,7 @@ impl Host {
                 repository.clone(),
             )),
         };
-        self.repos.lock().expect("not poisoned").push(slot);
+        self.catalog_state().repos.push(slot);
         // Kept, or not listed at all: the next start lists what this
         // one did.
         if let Err(error) = self.save_list().await {
@@ -935,7 +952,8 @@ impl Host {
     /// the list, as it was. Returns it as the sidebar shows it.
     async fn list_again(&self, name: &str) -> anyhow::Result<Repo> {
         let (id, path) = {
-            let mut list = self.list.lock().expect("not poisoned");
+            let mut cat = self.catalog_state();
+            let list = &mut cat.list;
             let listed = list
                 .repos
                 .iter_mut()
@@ -964,7 +982,7 @@ impl Host {
                 checkout: CheckoutSlot::new(CheckoutState::Importing),
             };
             self.spawn_import(&slot);
-            self.repos.lock().expect("not poisoned").push(slot);
+            self.catalog_state().repos.push(slot);
         }
         self.catalog_changed();
         let _ = path;
@@ -973,9 +991,8 @@ impl Host {
 
     /// The repository listed as `name`, as the list keeps it.
     pub(super) fn listed(&self, name: &str) -> Option<Listed> {
-        self.list
-            .lock()
-            .expect("not poisoned")
+        self.catalog_state()
+            .list
             .repos
             .iter()
             .find(|listed| listed.name == name)
@@ -986,13 +1003,13 @@ impl Host {
     /// that failed after listing it.
     async fn unlist(&self, name: &str) {
         {
-            let mut list = self.list.lock().expect("not poisoned");
+            let mut cat = self.catalog_state();
+            let list = &mut cat.list;
             list.repos.retain(|listed| listed.name != name);
             list.settle();
         }
-        self.repos
-            .lock()
-            .expect("not poisoned")
+        self.catalog_state()
+            .repos
             .retain(|slot| slot.name != name);
         if let Err(error) = self.save_list().await {
             eprintln!("heiko-ui: cannot unlist {name}: {error:#}");
@@ -1064,7 +1081,8 @@ impl Host {
             let dir = self.config.kind_dir(kind.root);
             match kind.list {
                 KindList::One { name } => {
-                    let mut list = self.list.lock().expect("not poisoned");
+                    let mut cat = self.catalog_state();
+            let list = &mut cat.list;
                     let listed = list.repos.iter().any(|listed| {
                         listed.kind.as_deref() == Some(kind.kind)
                             && listed.path == dir
@@ -1099,7 +1117,8 @@ impl Host {
                         }
                     }
                     found.sort();
-                    let mut list = self.list.lock().expect("not poisoned");
+                    let mut cat = self.catalog_state();
+            let list = &mut cat.list;
                     list.repos.retain(|listed| {
                         listed.kind.as_deref() != Some(kind.kind)
                             || found.contains(&listed.path)
@@ -1118,7 +1137,7 @@ impl Host {
             }
         }
         // Each of heiko's own repositories is a project of one.
-        self.list.lock().expect("not poisoned").settle();
+        self.catalog_state().list.settle();
         if let Err(error) = self.save_list().await {
             eprintln!(
                 "heiko-ui: cannot list heiko's own repositories: {error:#}"
@@ -1157,7 +1176,8 @@ impl Host {
         );
         tokio::fs::create_dir_all(&dir).await?;
         let (name, id) = {
-            let mut list = self.list.lock().expect("not poisoned");
+            let mut cat = self.catalog_state();
+            let list = &mut cat.list;
             let name = list.list_as(&dir, Some(kind.to_owned()), &AddTo::Own);
             let id = list.id_of(&name);
             (name, id)
@@ -1174,7 +1194,7 @@ impl Host {
             checkout: CheckoutSlot::new(CheckoutState::Importing),
         };
         self.spawn_import(&slot);
-        self.repos.lock().expect("not poisoned").push(slot);
+        self.catalog_state().repos.push(slot);
         let mut repo = Repo::new(&name, dir.display().to_string());
         repo.id = id;
         repo.kind = Some(kind.to_owned());
@@ -1201,9 +1221,8 @@ impl Host {
     /// Whether the listed repository `name` is a local one, worked in
     /// the person's folder (ADR 0043), and where its pushes go.
     pub(super) fn local_push_of(&self, name: &str) -> Option<PushTo> {
-        self.list
-            .lock()
-            .expect("not poisoned")
+        self.catalog_state()
+            .list
             .repos
             .iter()
             .find(|listed| listed.name == name)
@@ -1235,9 +1254,8 @@ impl Host {
     /// The full name (`owner/name`) a repository was cloned from, if it
     /// came from the forge.
     pub(super) fn forge_of(&self, name: &str) -> Option<String> {
-        self.list
-            .lock()
-            .expect("not poisoned")
+        self.catalog_state()
+            .list
             .repos
             .iter()
             .find(|listed| listed.name == name)
@@ -1247,9 +1265,8 @@ impl Host {
     /// Stops listing a project. Its repositories' checkouts and its runs
     /// stay, and History still names it.
     pub async fn hide_project(&self, id: &ProjectId) -> anyhow::Result<()> {
-        self.list
-            .lock()
-            .expect("not poisoned")
+        self.catalog_state()
+            .list
             .hide_project(id, true);
         self.save_list().await
     }
@@ -1262,9 +1279,8 @@ impl Host {
         name: &str,
     ) -> anyhow::Result<()> {
         let renamed = self
+            .catalog_state()
             .list
-            .lock()
-            .expect("not poisoned")
             .rename_project(id, name);
         anyhow::ensure!(renamed.is_some(), "No project to name {name}");
         self.save_list().await
@@ -1275,7 +1291,7 @@ impl Host {
         &self,
         name: &str,
     ) -> anyhow::Result<ProjectId> {
-        let id = self.list.lock().expect("not poisoned").create_project(name);
+        let id = self.catalog_state().list.create_project(name);
         let id = id.ok_or_else(|| anyhow::anyhow!("Project name is empty"))?;
         self.save_list().await?;
         Ok(id)
@@ -1284,7 +1300,7 @@ impl Host {
     /// Removes the repository `name` from its project. Its checkout and
     /// runs stay, and the project remains listed even with 0 repositories.
     pub async fn remove_repo(&self, name: &str) -> anyhow::Result<()> {
-        let removed = self.list.lock().expect("not poisoned").remove_repo(name);
+        let removed = self.catalog_state().list.remove_repo(name);
         anyhow::ensure!(removed, "No repository {name} to remove");
         self.save_list().await
     }
@@ -1297,7 +1313,7 @@ impl Host {
         name: &str,
         to: &ProjectId,
     ) -> anyhow::Result<()> {
-        let moved = self.list.lock().expect("not poisoned").move_repo(name, to);
+        let moved = self.catalog_state().list.move_repo(name, to);
         anyhow::ensure!(moved, "{name} cannot move there");
         self.save_list().await
     }
@@ -1307,7 +1323,7 @@ impl Host {
         &self,
         open: Vec<ProjectId>,
     ) -> anyhow::Result<()> {
-        self.list.lock().expect("not poisoned").open = open;
+        self.catalog_state().list.open = open;
         self.save_list().await
     }
 }

@@ -1176,7 +1176,7 @@ impl Host {
         {
             return Ok(slot);
         }
-        let slots = self.repos.lock().expect("not poisoned").clone();
+        let slots = self.catalog_state().repos.clone();
         for slot in slots {
             if self.forge_of(&slot.name).as_deref() == Some(forge_repo) {
                 return Ok(slot);

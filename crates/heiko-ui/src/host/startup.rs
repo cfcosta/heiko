@@ -236,7 +236,7 @@ impl Host {
     pub async fn sweep(&self) -> anyhow::Result<()> {
         // No run starts while the sweep reads what the checkouts hold and
         // who owns it: every repository's, taken in the list's order.
-        let slots = self.repos.lock().expect("not poisoned").clone();
+        let slots = self.catalog_state().repos.clone();
         let states: Vec<Arc<RepoState>> = slots
             .iter()
             .map(|slot| self.repo_state(&slot.name))

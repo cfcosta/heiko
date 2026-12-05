@@ -841,11 +841,11 @@ pub(super) fn update_in_background(
     out: &OutTx,
 ) {
     {
-        let mut updating = host.updating.lock().expect("not poisoned");
-        if updating.iter().any(|repo| repo == name) {
+        let mut cat = host.catalog_state();
+        if cat.updating.iter().any(|repo| repo == name) {
             return;
         }
-        updating.push(name.to_owned());
+        cat.updating.push(name.to_owned());
     }
     host.catalog_changed();
     let counted = host.job();
@@ -854,9 +854,8 @@ pub(super) fn update_in_background(
         host.spawn(async move |updater| {
             let result = updater.update_repo(&name).await;
             updater
+                .catalog_state()
                 .updating
-                .lock()
-                .expect("not poisoned")
                 .retain(|repo| *repo != name);
             let summary = match &result {
                 Ok(updated) if updated.changed() => format!(
@@ -866,7 +865,7 @@ pub(super) fn update_in_background(
                 Ok(_) => format!("{name} is up to date"),
                 Err(_) => format!("{name} was not updated"),
             };
-            *updater.last_update.lock().expect("not poisoned") = Some(summary);
+            updater.catalog_state().last_update = Some(summary);
             updater.catalog_changed();
             result.map(drop)
         })
@@ -1808,7 +1807,7 @@ impl Host {
         }
 
         // Recover unfinished work and update remote repos in the background.
-        let slots = host.repos.lock().expect("not poisoned").clone();
+        let slots = host.catalog_state().repos.clone();
         recover_in_background(&host, slots, &out_tx);
 
         // Incoming WorkspaceEvents (from desktop GPUI or headless mirror).
