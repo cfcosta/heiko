@@ -55,16 +55,26 @@ pub fn worth_compacting(tokens: u64, window: u64) -> bool {
 /// Maximum idle-compaction tracking entries retained in memory at once.
 const MAX_IDLE: usize = 256;
 
-fn evict_idle_if_full(map: &mut HashMap<RunId, Idle>, keep: &RunId) {
-    if map.len() < MAX_IDLE || map.contains_key(keep) {
+fn evict_idle_if_full(rt: &mut super::RunTable, keep: &RunId) {
+    if rt.idle_len() < MAX_IDLE
+        || rt.get(keep).is_some_and(|entry| entry.idle.is_some())
+    {
         return;
     }
-    if let Some(evict) = map
+    let evict = rt
         .iter()
-        .find(|(id, entry)| *id != keep && entry.compacting.is_none())
-        .map(|(id, _)| id.clone())
+        .find(|(id, entry)| {
+            *id != keep
+                && entry
+                    .idle
+                    .as_ref()
+                    .is_some_and(|idle| idle.compacting.is_none())
+        })
+        .map(|(id, _)| id.clone());
+    if let Some(evict) = evict
+        && let Some(entry) = rt.get_mut(&evict)
     {
-        map.remove(&evict);
+        entry.idle = None;
     }
 }
 
@@ -77,9 +87,8 @@ impl Host {
         usage: &heiko_ai::message::Usage,
     ) {
         let mut rt = run_table.lock().expect("not poisoned");
-        let idle = &mut rt.idle;
-        evict_idle_if_full(idle, run);
-        idle.entry(run.clone()).or_default().tokens =
+        evict_idle_if_full(&mut rt, run);
+        rt.entry(run).idle.get_or_insert_with(Idle::default).tokens =
             usage.input + usage.cache_read + usage.cache_write + usage.output;
     }
 
@@ -90,9 +99,9 @@ impl Host {
         request: Settings,
     ) {
         let mut rt = run_table.lock().expect("not poisoned");
-        let idle = &mut rt.idle;
-        evict_idle_if_full(idle, run);
-        idle.entry(run.clone()).or_default().request = Some(request);
+        evict_idle_if_full(&mut rt, run);
+        rt.entry(run).idle.get_or_insert_with(Idle::default).request =
+            Some(request);
     }
 
     /// Watches `run`, a chat whose turn just ended, while it is idle: if
@@ -105,9 +114,8 @@ impl Host {
         }
         let generation = {
             let mut rt = self.run_table();
-            let idle = &mut rt.idle;
-            evict_idle_if_full(idle, run);
-            let entry = idle.entry(run.clone()).or_default();
+            evict_idle_if_full(&mut rt, run);
+            let entry = rt.entry(run).idle.get_or_insert_with(Idle::default);
             entry.generation += 1;
             entry.generation
         };
@@ -167,8 +175,7 @@ impl Host {
     ) -> Option<CacheLapse> {
         let (model_id, worth) = {
             let rt = self.run_table();
-            let idle = &rt.idle;
-            let entry = idle.get(run)?;
+            let entry = rt.get(run)?.idle.as_ref()?;
             let model_id = entry.request.as_ref()?.model.clone();
             let window = self
                 .models()
@@ -212,8 +219,9 @@ impl Host {
         let done = CancellationToken::new();
         let request = {
             let mut rt = self.run_table();
-            let idle = &mut rt.idle;
-            let Some(entry) = idle.get_mut(run) else {
+            let Some(entry) =
+                rt.get_mut(run).and_then(|entry| entry.idle.as_mut())
+            else {
                 return Ok(None);
             };
             let Some(request) = entry.request.clone() else {
@@ -231,7 +239,10 @@ impl Host {
         };
         let _done = done.drop_guard();
         let compacted = self.compact_with(run, request, cancel).await;
-        if let Some(idle) = self.run_table().idle.get_mut(run)
+        if let Some(idle) = self
+            .run_table()
+            .get_mut(run)
+            .and_then(|entry| entry.idle.as_mut())
         {
             idle.compacting = None;
         }
@@ -296,8 +307,7 @@ impl Host {
     pub(super) async fn stop_compacting(&self, run: &RunId) {
         let compacting = {
             let mut rt = self.run_table();
-            let idle = &mut rt.idle;
-            let entry = idle.entry(run.clone()).or_default();
+            let entry = rt.entry(run).idle.get_or_insert_with(Idle::default);
             entry.generation += 1;
             entry.compacting.clone()
         };

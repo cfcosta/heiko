@@ -141,7 +141,9 @@ impl Host {
     /// Whether sub-agents ever waited to land on `run` this session: its
     /// turns then hold and drain its queue.
     pub(super) fn has_lane(&self, run: &RunId) -> bool {
-        self.run_table().lanes.contains_key(run)
+        self.run_table()
+            .get(run)
+            .is_some_and(|entry| entry.lane.is_some())
     }
 
     /// Does `f` with `main`'s lane, restored from the store the first
@@ -152,8 +154,10 @@ impl Host {
         f: impl FnOnce(&mut Lane) -> R,
     ) -> anyhow::Result<R> {
         let mut f = Some(f);
-        if let Some(lane) =
-            self.run_table().lanes.get_mut(main)
+        if let Some(lane) = self
+            .run_table()
+            .get_mut(main)
+            .and_then(|entry| entry.lane.as_mut())
         {
             return Ok(f.take().expect("once")(lane));
         }
@@ -166,10 +170,10 @@ impl Host {
             .collect();
         // Restored once: another call may have restored it meanwhile.
         let mut rt = self.run_table();
-        let lanes = &mut rt.lanes;
-        let lane = lanes
-            .entry(main.clone())
-            .or_insert_with(|| Lane::restore(&records));
+        let lane = rt
+            .entry(main)
+            .lane
+            .get_or_insert_with(|| Lane::restore(&records));
         Ok(f.take().expect("once")(lane))
     }
 
@@ -303,8 +307,8 @@ impl Host {
         // conflicts for it.
         let seen = self
             .run_table()
-            .previews
-            .get(&(child.clone(), parent.clone()))
+            .get(child)
+            .and_then(|entry| entry.previews.get(&parent))
             .cloned()
             .unwrap_or_default();
         let title = self.title_of(child).await?;

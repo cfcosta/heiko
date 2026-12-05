@@ -391,8 +391,9 @@ impl Host {
                     ..PullRequest::default()
                 };
                 self.run_table()
-                    .drafts
-                    .insert(run.clone(), draft.clone());
+                    .entry(run)
+                    .shipping
+                    .save_draft(draft.clone());
                 return Ok(draft);
             }
             if let Some(error) = self.local_has_no_remote(&home.name) {
@@ -510,14 +511,17 @@ impl Host {
             local_bookmarks,
         };
         self.run_table()
-            .drafts
-            .insert(run.clone(), draft.clone());
+            .entry(run)
+            .shipping
+            .save_draft(draft.clone());
         Ok(draft)
     }
 
     /// The draft written for `run`, if any.
     pub fn draft(&self, run: &RunId) -> Option<PullRequest> {
-        self.run_table().drafts.get(run).cloned()
+        self.run_table()
+            .get(run)
+            .and_then(|entry| entry.shipping.draft().cloned())
     }
 
     /// Ships all repositories in `draft` atomically (ADR 0077):
@@ -747,9 +751,9 @@ impl Host {
         };
         self.store_shipped(run, &record).await?;
         self.run_table()
-            .prs
-            .insert(run.clone(), opened_prs);
-        self.run_table().drafts.remove(run);
+            .entry(run)
+            .shipping
+            .open(opened_prs);
 
         let issue_prs = record.to_issue_prs();
         self.notify_pr_stage(run, touched_repo_names, issue_prs, "shipped")
@@ -795,8 +799,10 @@ impl Host {
         &self,
         run: &RunId,
     ) -> anyhow::Result<bool> {
-        let Some(mut open_list) =
-            self.run_table().prs.get(run).cloned()
+        let Some(mut open_list) = self
+            .run_table()
+            .get(run)
+            .and_then(|entry| entry.shipping.open_prs().map(ToOwned::to_owned))
         else {
             return Ok(false);
         };
@@ -852,8 +858,9 @@ impl Host {
         }
         if any_pushed {
             self.run_table()
-                .prs
-                .insert(run.clone(), open_list.clone());
+                .entry(run)
+                .shipping
+                .update_open(open_list.clone());
             let local_bookmarks = self
                 .latest_shipped(run)
                 .await
@@ -882,8 +889,8 @@ impl Host {
     /// Whether `run` has an open pull request set that takes its later turns.
     pub fn keeps_pushing(&self, run: &RunId) -> bool {
         self.run_table()
-            .prs
             .get(run)
+            .and_then(|entry| entry.shipping.open_prs())
             .is_some_and(|list| {
                 list.iter()
                     .any(|open| open.keep_pushing && open.state.is_live())
@@ -894,9 +901,11 @@ impl Host {
     pub fn open_pr_count(&self, repo_name: &str) -> u32 {
         let forge_name = self.forge_of(repo_name);
         let rt = self.run_table();
-        let prs = &rt.prs;
         let mut count = 0u32;
-        for list in prs.values() {
+        for (_, entry) in rt.iter() {
+            let Some(list) = entry.shipping.open_prs() else {
+                continue;
+            };
             for pr in list {
                 if pr.state.is_live()
                     && (pr.repo_name == repo_name
@@ -918,8 +927,8 @@ impl Host {
     ) -> anyhow::Result<Checks> {
         let open = self
             .run_table()
-            .prs
             .get(run)
+            .and_then(|entry| entry.shipping.open_prs())
             .and_then(|list| list.first().cloned())
             .ok_or_else(|| anyhow::anyhow!("No pull request for the run"))?;
         let forge = self.forge().ok_or_else(no_forge)?;
@@ -935,8 +944,10 @@ impl Host {
         &self,
         run: &RunId,
     ) -> anyhow::Result<(Option<PullRequest>, Option<usize>)> {
-        let Some(mut list) =
-            self.run_table().prs.get(run).cloned()
+        let Some(mut list) = self
+            .run_table()
+            .get(run)
+            .and_then(|entry| entry.shipping.open_prs().map(ToOwned::to_owned))
         else {
             return Ok((None, None));
         };
@@ -1008,8 +1019,9 @@ impl Host {
 
         if changed {
             self.run_table()
-                .prs
-                .insert(run.clone(), list.clone());
+                .entry(run)
+                .shipping
+                .update_open(list.clone());
             let local_bookmarks = self
                 .latest_shipped(run)
                 .await
@@ -1064,9 +1076,8 @@ impl Host {
         }
         let mut list = self
             .run_table()
-            .prs
             .get(run)
-            .cloned()
+            .and_then(|entry| entry.shipping.open_prs().map(ToOwned::to_owned))
             .ok_or_else(|| {
                 anyhow::anyhow!("No open pull requests for {}", run.0)
             })?;
@@ -1111,7 +1122,10 @@ impl Host {
             merged: true,
         };
         self.store_shipped(run, &record).await?;
-        self.run_table().prs.remove(run);
+        self.run_table()
+            .entry(run)
+            .shipping
+            .mark_merged(prs_count);
 
         // Fetch `origin/<default-branch>` in each merged repo so local
         // `main` advances cleanly from GitHub!
@@ -1230,12 +1244,12 @@ impl Host {
         let mut out = Vec::new();
         {
             let mut rt = self.run_table();
-            let prs = &mut rt.prs;
             for (run, record) in latest {
                 let run_id = RunId(run.into());
                 if !record.merged && !record.prs.is_empty() {
-                    prs.entry(run_id.clone())
-                        .or_insert_with(|| record.prs.clone());
+                    rt.entry(&run_id)
+                        .shipping
+                        .restore_open(record.prs.clone());
                 }
                 if let Some(pr) = record.to_pull_request() {
                     out.push((run_id, pr));

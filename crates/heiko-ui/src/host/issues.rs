@@ -122,9 +122,8 @@ impl Host {
         }
         let issue = stored_issue(&self.store, &run.0).await?;
         let mut rt = self.run_table();
-        let sessions = &mut rt.sessions;
-        if let Some(session) = sessions.get_mut(run) {
-            session.issue = Some(issue.clone());
+        if let Some(entry) = rt.get_mut(run) {
+            entry.session.issue = Some(issue.clone());
         }
         Some(issue)
     }

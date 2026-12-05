@@ -66,7 +66,7 @@ use crate::{
     accounts::Credentials,
     catalog::{Catalog, CheckoutStatus, PluginInfo, Repo, Seam, StoreInfo},
     models::{AccessInfo, Effort, ModelChoice, ModelSettings, Models},
-    pull_request::{PrState, PullRequest},
+    pull_request::PrState,
     setup::{CloneState, RepoClone, SetupUpdate},
     update::HostUpdate,
     view::{
@@ -181,37 +181,6 @@ fn child_choice(
         .into());
     }
     Ok(ModelChoice::new(model, effort))
-}
-
-/// All per-run in-memory state guarded by one lock so starting, tracking,
-/// steering, shipping, and closing a run stay atomic across its fields.
-#[derive(Default)]
-struct RunTable {
-    /// What the host knows of each run of this session.
-    sessions: HashMap<RunId, SessionRun>,
-    /// Each run built in this session: its workspace and the repositories
-    /// its tools reach.
-    working: HashMap<RunId, entering::Working>,
-    /// Pull request drafts written from runs, until they are opened.
-    drafts: HashMap<RunId, PullRequest>,
-    /// Pull requests opened from runs, for pushing their later turns.
-    prs: HashMap<RunId, Vec<OpenPr>>,
-    /// Each run going on: how to steer and cancel it, and whether its
-    /// end went by.
-    runs: HashMap<RunId, Going>,
-    /// What each run going on was steered with and has not read yet.
-    unread: HashMap<RunId, Vec<Prompt>>,
-    /// New chats the interface has no view of yet, with their events
-    /// that came before it.
-    unshown: HashMap<RunId, Vec<RunEvent>>,
-    /// Each main chat's landing queue, restored from the store the
-    /// first time it is asked for (ADR 0024).
-    lanes: HashMap<RunId, queue::Lane>,
-    /// What each chat's last landing preview found: what the person
-    /// confirms when they land it.
-    previews: HashMap<(RunId, RunId), queue::Preview>,
-    /// What each chat's last turn left, to compact it while it is idle.
-    idle: HashMap<RunId, idle::Idle>,
 }
 
 pub struct Host {
@@ -347,21 +316,6 @@ pub struct Host {
     runtime: Runtime,
 }
 
-/// What the host knows of one run of this session: the repository it
-/// started in, those it entered since, its workspace, which has the
-/// same name in each, and the model it runs on.
-#[derive(Debug, Clone, Default)]
-struct SessionRun {
-    repo: Option<String>,
-    /// The other repositories it works in, by name, in the order it
-    /// entered them.
-    others: Vec<String>,
-    workspace: Option<String>,
-    choice: Option<ModelChoice>,
-    /// The id of the issue it works on (ADR 0075), once known.
-    issue: Option<String>,
-}
-
 mod attach;
 mod compare;
 mod config;
@@ -382,6 +336,7 @@ mod onboarding;
 mod pull_request;
 pub mod queue;
 mod repos;
+mod run_table;
 mod startup;
 mod sub_agents;
 mod ui_state;
@@ -403,6 +358,7 @@ use self::{
     instructions::PluginContext,
     pull_request::*,
     repos::*,
+    run_table::{RunTable, SessionRun},
 };
 
 /// How many past runs history shows.
@@ -452,7 +408,7 @@ impl Host {
     /// What the host knows of `run` this session.
     fn session_of(&self, run: &RunId) -> SessionRun {
         let rt = self.run_table();
-        rt.sessions.get(run).cloned().unwrap_or_default()
+        rt.get(run).map(|e| e.session.clone()).unwrap_or_default()
     }
 
     /// Changes what the host knows of `run` this session.
@@ -461,7 +417,7 @@ impl Host {
         run: &RunId,
         f: impl FnOnce(&mut SessionRun) -> R,
     ) -> R {
-        f(self.run_table().sessions.entry(run.clone()).or_default())
+        f(&mut self.run_table().entry(run).session)
     }
 
     /// Opens the store and the checkout and builds the agent. Returns the
@@ -580,8 +536,12 @@ impl Host {
     /// Cancels every live run and sub-agent on this host so background run
     /// tasks and their plugin threads exit promptly during teardown.
     pub fn cancel_all(&self) {
-        let runs: Vec<RunId> =
-            self.run_table().runs.keys().cloned().collect();
+        let runs: Vec<RunId> = self
+            .run_table()
+            .iter()
+            .filter(|(_, e)| e.going.is_some())
+            .map(|(id, _)| id.clone())
+            .collect();
         for run in runs {
             self.cancel(&run);
         }
@@ -891,19 +851,11 @@ impl Host {
         drop(cat);
         if closed {
             let mut rt = self.run_table();
-            rt.idle.remove(run);
-            rt.drafts.remove(run);
-            rt.previews.retain(|(child, _), _| child != run);
-            rt.sessions.remove(run);
-            rt.working.remove(run);
-            rt.prs.remove(run);
-            rt.unread.remove(run);
-            rt.unshown.remove(run);
+            rt.close_ui(run);
             self.unshown_count.store(
-                rt.unshown.len(),
+                rt.unshown_len(),
                 std::sync::atomic::Ordering::Release,
             );
-            rt.lanes.remove(run);
         }
         Ok(())
     }
@@ -956,7 +908,9 @@ impl Host {
             // removal right after the check cannot miss the wakeup.
             let notified = self.settled.notified();
             let run_ending = matches!(
-                self.run_table().runs.get(run),
+                self.run_table()
+                    .get(run)
+                    .and_then(|entry| entry.going.as_ref()),
                 Some(going) if going.is_ending()
             );
             if run_ending {
@@ -983,7 +937,9 @@ impl Host {
     }
 
     pub fn is_running(&self, run: &RunId) -> bool {
-        self.run_table().runs.contains_key(run)
+        self.run_table()
+            .get(run)
+            .is_some_and(|entry| entry.going.is_some())
             || self.sub_agent_running(run)
     }
 
@@ -1457,10 +1413,9 @@ impl Host {
         );
         {
             let mut rt = self.run_table();
-            let unshown = &mut rt.unshown;
-            unshown.insert(running.id(), Vec::new());
+            rt.entry(&running.id()).unshown = Some(Vec::new());
             self.unshown_count
-                .store(unshown.len(), std::sync::atomic::Ordering::Release);
+                .store(rt.unshown_len(), std::sync::atomic::Ordering::Release);
         }
         let (id, mut started) = self.track(running, tracked, choice, "");
         if let Err(error) = started.stored().await {
@@ -1584,10 +1539,9 @@ impl Host {
         );
         {
             let mut rt = self.run_table();
-            let unshown = &mut rt.unshown;
-            unshown.insert(running.id(), Vec::new());
+            rt.entry(&running.id()).unshown = Some(Vec::new());
             self.unshown_count
-                .store(unshown.len(), std::sync::atomic::Ordering::Release);
+                .store(rt.unshown_len(), std::sync::atomic::Ordering::Release);
         }
         let (id, mut started) =
             self.track(running, built.tracked(), choice, &repo.name);
@@ -1722,10 +1676,9 @@ impl Host {
         // comes once the message is stored ([`Host::take_unshown`]).
         {
             let mut rt = self.run_table();
-            let unshown = &mut rt.unshown;
-            unshown.insert(forked.id(), Vec::new());
+            rt.entry(&forked.id()).unshown = Some(Vec::new());
             self.unshown_count
-                .store(unshown.len(), std::sync::atomic::Ordering::Release);
+                .store(rt.unshown_len(), std::sync::atomic::Ordering::Release);
         }
         let (id, mut started) =
             self.track(forked, built.tracked(), choice, &repo.name);
@@ -2160,20 +2113,18 @@ impl Host {
         let id = run.id();
         {
             let mut rt = self.run_table();
+            let entry = rt.entry(&id);
             // A run that goes on keeps the issue it has.
-            let before = rt.sessions.remove(&id).unwrap_or_default();
-            rt.sessions.insert(
-                id.clone(),
-                SessionRun {
-                    repo: Some(repo.to_owned()),
-                    others: built.others,
-                    workspace: Some(built.workspace),
-                    choice: Some(choice.clone()),
-                    issue: before.issue,
-                },
-            );
-            rt.working.insert(id.clone(), built.working);
-            rt.runs.insert(id.clone(), Going::live(run.control()));
+            let issue = entry.session.issue.take();
+            entry.session = SessionRun {
+                repo: Some(repo.to_owned()),
+                others: built.others,
+                workspace: Some(built.workspace),
+                choice: Some(choice.clone()),
+                issue,
+            };
+            entry.working = Some(built.working);
+            entry.going = Some(Going::live(run.control()));
         }
         let events = self.events.clone();
         let pushes = self.pushes.clone();
@@ -2202,8 +2153,8 @@ impl Host {
                             if let Some(going) = run_table
                                 .lock()
                                 .expect("not poisoned")
-                                .runs
                                 .get_mut(&id)
+                                .and_then(|e| e.going.as_mut())
                             {
                                 going.end();
                             }
@@ -2253,7 +2204,11 @@ impl Host {
                     }
                 }
             }
-            run_table.lock().expect("not poisoned").runs.remove(&id);
+            if let Some(entry) =
+                run_table.lock().expect("not poisoned").get_mut(&id)
+            {
+                entry.going = None;
+            }
             settled.notify_waiters();
         });
         (id, Started(Some(on_stored)))
@@ -2336,8 +2291,8 @@ impl Host {
         // Only a run still working reads what it is steered with.
         let control = self
             .run_table()
-            .runs
             .get(run)
+            .and_then(|e| e.going.as_ref())
             .and_then(Going::steerable)
             .cloned();
         let Some(control) = control.or_else(|| self.sub_agent_control(run))
@@ -2357,10 +2312,7 @@ impl Host {
         };
         self.keep_uploads(&prompt.images).await;
         control.steer(prompt.clone());
-        self.run_table().unread
-            .entry(run.clone())
-            .or_default()
-            .push(prompt);
+        self.run_table().entry(run).unread.push(prompt);
         Ok(Delivery::Steered)
     }
 
@@ -2433,26 +2385,26 @@ impl Host {
     /// images.
     pub fn steer_read(&self, run: &RunId, text: &str) -> Option<Prompt> {
         let mut rt = self.run_table();
-        let unread = &mut rt.unread;
-        let prompts = unread.get_mut(run)?;
+        let prompts = &mut rt.get_mut(run)?.unread;
         let at = prompts.iter().position(|unread| unread.text == text)?;
         Some(prompts.remove(at))
     }
 
     /// What `run`, which stopped, was steered with and never read.
     pub fn take_unread(&self, run: &RunId) -> Vec<Prompt> {
-        self.run_table().unread
-            .remove(run)
+        self.run_table()
+            .get_mut(run)
+            .map(|entry| std::mem::take(&mut entry.unread))
             .unwrap_or_default()
     }
 
     /// The model `run` last ran on.
     /// The run working in the workspace called `workspace`.
     pub fn run_in(&self, workspace: &str) -> Option<RunId> {
-        self.run_table().sessions
+        self.run_table()
             .iter()
-            .find(|(_, session)| {
-                session.workspace.as_deref() == Some(workspace)
+            .find(|(_, entry)| {
+                entry.session.workspace.as_deref() == Some(workspace)
             })
             .map(|(run, _)| run.clone())
     }
@@ -2535,8 +2487,7 @@ impl Host {
             return false;
         }
         let mut rt = self.run_table();
-        let unshown = &mut rt.unshown;
-        match unshown.get_mut(event.run()) {
+        match rt.get_mut(event.run()).and_then(|e| e.unshown.as_mut()) {
             Some(held) => {
                 held.push(event.clone());
                 true
@@ -2549,16 +2500,20 @@ impl Host {
     /// before, in order, and nothing is held for it any more.
     pub fn take_unshown(&self, run: &RunId) -> Vec<RunEvent> {
         let mut rt = self.run_table();
-        let unshown = &mut rt.unshown;
-        let events = unshown.remove(run).unwrap_or_default();
+        let events = rt
+            .get_mut(run)
+            .and_then(|e| e.unshown.take())
+            .unwrap_or_default();
         self.unshown_count
-            .store(unshown.len(), std::sync::atomic::Ordering::Release);
+            .store(rt.unshown_len(), std::sync::atomic::Ordering::Release);
         events
     }
 
     /// Stops `run`: one of the host's, or a sub-agent going on.
     pub fn cancel(&self, run: &RunId) {
-        if let Some(going) = self.run_table().runs.get(run) {
+        if let Some(going) =
+            self.run_table().get(run).and_then(|e| e.going.as_ref())
+        {
             going.control().cancel();
             return;
         }

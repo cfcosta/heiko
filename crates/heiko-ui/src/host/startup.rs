@@ -262,17 +262,20 @@ impl Host {
         // which the store may not name yet.
         let (live, live_workspaces): (HashSet<String>, Vec<String>) = {
             let rt = self.run_table();
-            let sessions = &rt.sessions;
-            let running = &rt.runs;
             (
-                sessions
-                    .keys()
-                    .chain(running.keys())
-                    .map(|run| run.0.to_string())
+                rt.iter()
+                    .filter(|(_, entry)| {
+                        entry.going.is_some()
+                            || entry.session.repo.is_some()
+                            || entry.session.workspace.is_some()
+                            || entry.session.choice.is_some()
+                            || entry.session.issue.is_some()
+                            || !entry.session.others.is_empty()
+                    })
+                    .map(|(run, _)| run.0.to_string())
                     .collect(),
-                sessions
-                    .values()
-                    .filter_map(|run| run.workspace.clone())
+                rt.iter()
+                    .filter_map(|(_, entry)| entry.session.workspace.clone())
                     .collect(),
             )
         };

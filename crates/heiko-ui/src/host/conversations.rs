@@ -99,8 +99,8 @@ impl Conversations for HostConversations {
         self.run_table
             .lock()
             .expect("not poisoned")
-            .runs
-            .contains_key(&RunId(run.into()))
+            .get(&RunId(run.into()))
+            .is_some_and(|entry| entry.going.is_some())
     }
 
     fn chat(
@@ -129,8 +129,8 @@ impl Conversations for HostConversations {
             .run_table
             .lock()
             .expect("not poisoned")
-            .runs
-            .contains_key(&run)
+            .get(&run)
+            .is_some_and(|entry| entry.going.is_some())
         {
             return Box::pin(async { Ok(Waking::Busy) });
         }

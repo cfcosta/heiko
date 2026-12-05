@@ -183,17 +183,20 @@ impl Host {
     ) -> anyhow::Result<Landing> {
         const MAX_PREVIEWS: usize = 128;
         let landing = self.land_dry_on(child, on, Reading::Preview).await?;
-        let key = (child.clone(), on.clone());
         let mut rt = self.run_table();
-        let previews = &mut rt.previews;
-        if previews.len() >= MAX_PREVIEWS
-            && !previews.contains_key(&key)
-            && let Some(evict) = previews.keys().next().cloned()
-        {
-            previews.remove(&evict);
+        let already_present = rt
+            .get(child)
+            .is_some_and(|entry| entry.previews.contains_key(on));
+        if rt.preview_count() >= MAX_PREVIEWS && !already_present {
+            for (_, entry) in rt.iter_mut() {
+                if let Some(evict) = entry.previews.keys().next().cloned() {
+                    entry.previews.remove(&evict);
+                    break;
+                }
+            }
         }
-        previews.insert(
-            key,
+        rt.entry(child).previews.insert(
+            on.clone(),
             Preview {
                 changes: landing.changes.len(),
                 conflicts: landing.conflicts.clone(),
@@ -1167,9 +1170,9 @@ impl Host {
         let kept = run.0.to_string();
         let running: Vec<String> = self
             .run_table()
-            .runs
-            .keys()
-            .map(|run| run.0.to_string())
+            .iter()
+            .filter(|(_, entry)| entry.going.is_some())
+            .map(|(run, _)| run.0.to_string())
             .collect();
         let record = store
             .run(&kept)
