@@ -939,6 +939,7 @@ impl Heiko {
         }
         self.asked.borrow().shown_by(&computer);
         self.assert_projects();
+        self.assert_no_run_nobody_asked_for();
     }
 }
 

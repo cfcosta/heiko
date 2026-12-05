@@ -375,6 +375,7 @@ impl Todo {
     fn check(&mut self) {
         // The phone hears all the computer did.
         self.net.settle();
+        self.net.assert_no_run_nobody_asked_for();
         assert_other_keeps_none(&self.net);
         let kept = self.kept();
         assert_eq!(

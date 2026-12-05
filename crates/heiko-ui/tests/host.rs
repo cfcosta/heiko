@@ -33,7 +33,7 @@ use crate::common::{self, LuauSettings as _, forge::FakeForge};
 /// is given, as a clone from GitHub would be.
 const REPO: &str = "repo";
 
-fn host(llm: ScriptedModel) -> (Host, UnboundedReceiver<RunEvent>) {
+pub(crate) fn host(llm: ScriptedModel) -> (Host, UnboundedReceiver<RunEvent>) {
     host_on(llm, &tempfile::tempdir().unwrap().keep())
 }
 
@@ -179,7 +179,9 @@ fn fresh_repo_list() -> std::path::PathBuf {
 /// with jj work, and the tests share the machine with every other test.
 const WAIT: Duration = Duration::from_secs(60);
 
-fn until_end(events: &mut UnboundedReceiver<RunEvent>) -> Vec<RunEvent> {
+pub(crate) fn until_end(
+    events: &mut UnboundedReceiver<RunEvent>,
+) -> Vec<RunEvent> {
     let deadline = std::time::Instant::now() + WAIT;
     let mut seen = Vec::new();
     while std::time::Instant::now() < deadline {
@@ -508,7 +510,7 @@ fn a_run_can_be_cancelled_from_the_ui() {
 
 /// Starts a top-level run in the repository with `prompt`, the run the
 /// others nest under (runs nest one level), and returns its id.
-fn top_level(host: &Host, prompt: &str) -> heiko_agent::tool::RunId {
+pub(crate) fn top_level(host: &Host, prompt: &str) -> heiko_agent::tool::RunId {
     host.block_on(host.start(prompt, &ModelChoice::default(), REPO))
         .unwrap()
         .id
@@ -552,7 +554,7 @@ fn heiko_s_message_is_heiko_s_in_a_stored_run() {
     assert_eq!(said, [(false, "hello"), (true, report), (false, report)]);
 }
 
-fn wait_until_done(host: &Host, run: &heiko_agent::tool::RunId) {
+pub(crate) fn wait_until_done(host: &Host, run: &heiko_agent::tool::RunId) {
     let deadline = std::time::Instant::now() + WAIT;
     while host.is_running(run) && std::time::Instant::now() < deadline {
         std::thread::sleep(Duration::from_millis(5));

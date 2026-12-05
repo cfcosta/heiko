@@ -403,6 +403,7 @@ impl Heiko {
     /// one that reached it last.
     fn check(&mut self) {
         self.net.assert_projects();
+        self.net.assert_no_run_nobody_asked_for();
         let computer = self.computer.synced();
         for (phone, device) in self.net.phones.iter_mut().enumerate() {
             let theirs = device.synced();

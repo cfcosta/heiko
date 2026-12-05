@@ -627,6 +627,10 @@ pub struct Net {
     pub restarts: u64,
     /// The top-level chat [`Net::main_of`] gave for each repository.
     mains: std::collections::HashMap<String, RunId>,
+    /// How many top-level runs were asked for: new runs that reached the
+    /// computer from any device, and chats [`Net::main_of`] made. heiko
+    /// makes none of its own ([`Net::assert_no_run_nobody_asked_for`]).
+    asked_top_level: Rc<std::cell::Cell<usize>>,
 }
 
 impl Drop for Net {
@@ -681,7 +685,9 @@ impl Net {
             links: (0..phones).map(|_| Link::new()).collect(),
             next_conn: 0,
         }));
-        let (host, computer) = computer(&app, &disk, &gate, &wire);
+        let asked_top_level = Rc::new(std::cell::Cell::new(0));
+        let (host, computer) =
+            computer(&app, &disk, &gate, &wire, &asked_top_level);
         let phones = (0..phones)
             .map(|phone| self::phone(&app, &wire, phone))
             .collect();
@@ -695,6 +701,7 @@ impl Net {
             disk,
             restarts: 0,
             mains: std::collections::HashMap::new(),
+            asked_top_level,
         };
         net.settle();
         net
@@ -955,8 +962,13 @@ impl Net {
             heard: self.gate.heard.clone(),
             ..Gate::default()
         };
-        let (host, computer) =
-            computer(&self.app, &self.disk, &self.gate, &self.wire);
+        let (host, computer) = computer(
+            &self.app,
+            &self.disk,
+            &self.gate,
+            &self.wire,
+            &self.asked_top_level,
+        );
         let old = std::mem::replace(&mut self.host, host);
         self.computer = computer;
         drop(old);
@@ -972,6 +984,25 @@ impl Net {
 /// What the person and the host do with projects (ADR 0075), on any
 /// device, and what must hold of them everywhere.
 impl Net {
+    /// heiko has no top-level run nobody asked for: no more than the new
+    /// runs that reached it and the chats a plugin asked for. A run heiko
+    /// made on its own (a repository's "main" run, ADR 0076), or made
+    /// twice by a race on first use, breaks it.
+    pub fn assert_no_run_nobody_asked_for(&mut self) {
+        let views = self.host.block_on(self.host.history()).unwrap();
+        let top_level: Vec<String> = views
+            .iter()
+            .filter(|view| view.origin == heiko_ui_remote::view::Origin::Root)
+            .map(|view| format!("{} {:?}", view.id.0, view.title))
+            .collect();
+        assert!(
+            top_level.len() <= self.asked_top_level.get(),
+            "{} top-level runs, {} asked for: {top_level:?}",
+            top_level.len(),
+            self.asked_top_level.get()
+        );
+    }
+
     /// A top-level chat of `repo`'s project, made the first time it is
     /// asked for, as a plugin asks for one
     /// ([`heiko_ui_plugin::Conversations::chat`]), once every device has
@@ -998,6 +1029,9 @@ impl Net {
             std::thread::sleep(Duration::from_millis(5));
         }
         let main = RunId(asked.join().unwrap().unwrap().as_str().into());
+        if self.mains.get(&repo) != Some(&main) {
+            self.asked_top_level.set(self.asked_top_level.get() + 1);
+        }
         self.mains.insert(repo, main.clone());
         self.settle();
         main
@@ -1122,6 +1156,7 @@ fn computer(
     disk: &Disk,
     gate: &Gate,
     wire: &Rc<RefCell<Wire>>,
+    asked_top_level: &Rc<std::cell::Cell<usize>>,
 ) -> (Arc<Host>, Device) {
     let (host, events) = disk.start(gate);
     let catalog = host.block_on(host.catalog());
@@ -1133,8 +1168,17 @@ fn computer(
     let mut computer_cx = VisualTestContext::from_window(window.into(), &cx);
     let host = computer_cx.update(|_, cx| host.attach(&workspace, events, cx));
     let out = wire.clone();
+    let asked = asked_top_level.clone();
     computer_cx.update(|_, cx| {
         workspace.update(cx, |ws, _| ws.set_mirrored(true));
+        // Every new run the host is asked for, from this window or a
+        // phone's, as it reaches the computer.
+        cx.subscribe(&workspace, move |_, event: &WorkspaceEvent, _| {
+            if matches!(event, WorkspaceEvent::NewRun { .. }) {
+                asked.set(asked.get() + 1);
+            }
+        })
+        .detach();
         cx.subscribe(&workspace, move |_, update, _| {
             if let Some(body) = mirror::to_phones(update) {
                 out.borrow_mut().broadcast(heiko_remote::Payload::new(body));
