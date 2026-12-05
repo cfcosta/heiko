@@ -8,7 +8,6 @@ mod composer_hint;
 mod core_names_no_plugin;
 mod design;
 mod feed_laws;
-mod fresh_main;
 mod inbox;
 mod issues;
 mod landed_itself;

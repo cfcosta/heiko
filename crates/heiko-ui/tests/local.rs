@@ -504,9 +504,6 @@ fn adding_a_folder_lists_it_on_trunk_beside_the_persons_work(tc: TestCase) {
         matches!(&again, Err(NotAdded::Listed { name, .. }) if name == "hello"),
         "{again:?}"
     );
-    // Its pushes go nowhere, or wait for pushing without `origin`.
-    let pushed = host.block_on(host.push_main("hello", false));
-    assert!(pushed.is_err(), "{pushed:?}");
 }
 
 /// Where an add is made to fail.
@@ -651,7 +648,6 @@ fn a_restart_keeps_a_local_repository_and_fetches_nothing(
     let catalog = host.block_on(host.catalog());
     assert_eq!(catalog.repos.len(), 1);
     assert_eq!(catalog.repos[0].id, added.id);
-    assert_eq!(catalog.repos[0].main, added.main);
     assert_eq!(catalog.update, None);
     let checkout = disk.checkout();
     assert!(checkout.blocking().layout().local);
@@ -677,7 +673,7 @@ fn relisting_a_local_repo_of_a_hidden_project_clears_crdt_hidden_projects() {
     let (host, _events) = disk.start(ScriptedModel::new());
     let added = host.block_on(host.add_local(&disk.folder, go_on)).unwrap();
     // No chat is made with it (ADR 0076).
-    assert_eq!(added.main, None);
+    assert!(host.block_on(host.history()).unwrap().is_empty());
 
     // Hide its project through both CRDT and list (as HideProject
     // does).

@@ -133,8 +133,8 @@ loading:
   so there heiko imports Git's refs as their jj does, with all three
   (ADR 0043, decision 4; see "Setting up a local repository");
   `snapshot.auto-update-stale` (heiko always moves a stale workspace's
-  files, as `jj workspace update-stale` does, since the main chat's
-  catch-up restacks its chats); `git.colocate` (a checkout's layout is
+  files, as `jj workspace update-stale` does, since a landing restacks
+  what stands on the run it lands on); `git.colocate` (a checkout's layout is
   heiko's; jj 0.46 also reads it in `jj workspace add`, which makes the
   new workspace a Git worktree when the current one is colocated, and
   heiko's run workspaces always are, see "Checkouts");
@@ -299,8 +299,8 @@ person's own `jj` commands from its own in the operation log:
   `snapshot.auto-track` does not match stays out too, as the person
   asked, and is not listed, as an ignored file is not.
 - **Stale working copies.** When an operation in another workspace
-  rewrote this workspace's commit, as the main chat's catch-up with
-  trunk does to the commits its chats stand on, the next tool or turn
+  rewrote this workspace's commit, as a landing on a parent can do to
+  the commits its forks stand on, the next tool or turn
   first moves the files to the rewritten commit, as jj's
   `workspace update-stale` does, with what was edited on disk since the
   last snapshot merged on top, as a rebase would: an edit to a file the
@@ -459,13 +459,13 @@ The `ls` marks are the home's only.
 
 ### vcs_land: `{}`
 
-- With `VcsPlugin::landing()`: for chats that land on their
-  repository's main chat when they finish. Main chats and sub-agents
-  have nothing to land (a main chat commits on trunk, a sub-agent lands
-  as it returns), but declare it all the same, through
-  `VcsPlugin::refusing_landing(why)`, so every run of a repository
-  sends the same tools and reads the same prompt cache (ADR 0022); a
-  call there fails with `why`.
+- With `VcsPlugin::landing()`: for chats (`RunKind::Chat`). A fork
+  lands on its parent; a top-level run ships a pull request instead,
+  and the host refuses to land it (ADR 0077). A sub-agent has nothing
+  to land (it lands as it returns), but declares it all the same,
+  through `VcsPlugin::refusing_landing(SUB_AGENTS_DO_NOT_LAND)`, so
+  every run of a repository sends the same tools and reads the same
+  prompt cache (ADR 0022); a call there fails with that message.
 - Proposes landing the run's commits. It moves nothing: it refuses
   while `@` holds changes (`Your working copy has uncommitted changes
   (…). Commit your work with vcs_commit first.`), and otherwise returns
@@ -570,28 +570,33 @@ A `Checkout` is a repository heiko owns, in a directory of its own
 clone from GitHub). Runs never work in
 the user's checkout.
 
-| Path           | What it is                                                                                           |
-| -------------- | ---------------------------------------------------------------------------------------------------- |
-| `main/`        | The jj repository, colocated with its Git store (`.jj` beside `.git`), and the main chat's workspace |
-| `runs/<name>/` | One jj workspace per run, named by the host, and a Git worktree of `main/.git`.                      |
+| Path           | What it is                                                                                    |
+| -------------- | --------------------------------------------------------------------------------------------- |
+| `main/`        | The jj repository, colocated with its Git store (`.jj` beside `.git`), and its main workspace |
+| `runs/<name>/` | One jj workspace per run, named by the host, and a Git worktree of `main/.git`.               |
 
 A `Layout` says where these are (`CheckoutRepo::layout`): the
-repository's directory, the runs' directory, and the main chat's
-workspace, its name and directory. A checkout heiko owns has the layout
-above (`Layout::of_clone`): the repository's directory is the main
-chat's. A local repository (`Layout::local`, `local` set) is the
-person's folder, with the main chat's workspace and the runs' in heiko's
+repository's directory, the runs' directory, and the main workspace,
+its name and directory. A checkout heiko owns has the layout above
+(`Layout::of_clone`): the repository's directory is the main
+workspace's. A local repository (`Layout::local`, `local` set) is the
+person's folder, with the main workspace and the runs' in heiko's
 data directory, where the caller says (see "Setting up a local
 repository").
 
-The main chat works in a workspace of its own, `heiko-main`
-(`MAIN_WORKSPACE`, `CheckoutRepo::main_workspace`, `main_dir`). jj's
+The main workspace is `heiko-main` (`MAIN_WORKSPACE`,
+`CheckoutRepo::main_workspace`, `main_dir`). No run works in it (ADR
+0076: a repository has no main run). In a clone heiko owns it mirrors
+trunk: the host catches it up with trunk each time it builds a run's
+`RepoLauncher` (`Host::registered`), so the repository's own commands,
+its MCP servers, start there through direnv on trunk's files. A local
+repository's main workspace, in heiko's directory, is not moved. jj's
 `default` workspace is never heiko's (ADR 0043): a new checkout has none.
 Where `heiko-main` is taken, `main_workspace_name` picks `heiko-main-<n>`,
 the smallest `n` from 2 that is free; a checkout then keeps the name its
 main directory's working copy has.
 
-A checkout made before had its main chat in `default`, in `main/`.
+A checkout made before had its main workspace in `default`, in `main/`.
 Opening it renames that workspace, as `jj workspace rename heiko-main`
 would in `main/` (jj-cli 0.46.0's `commands/workspace/rename.rs`):
 under heiko's lock, jj's Git import/export lock and the working copy's
@@ -621,9 +626,9 @@ one the workspace store gives `main/`.
   the index to it, with `@`'s new files added as intent to add, as the
   jj CLI does after each command in the workspace it runs in. Only
   that workspace's: an operation that rewrites another workspace's `@`
-  (a landing or a catch-up restacking the chats on the main chat's
-  commits) leaves that workspace's `HEAD` where its files are, and the
-  workspace's next tool, moving its stale files to the new commit,
+  (a landing restacking the forks on their parent's commits) leaves
+  that workspace's `HEAD` where its files are, and the workspace's next
+  tool, moving its stale files to the new commit,
   moves `HEAD` too, in an operation of its own (`heiko: reset git head`,
   a snapshot's kind, which `vcs_undo` passes over) when no snapshot
   goes with it, as `jj workspace update-stale` does. A workspace
@@ -659,7 +664,7 @@ one the workspace store gives `main/`.
   becomes the parent of the commit the workspace's files are at, and
   the index follows, in one `heiko: reset git head` operation when the
   view's record of that `HEAD` changes. The workspace in the Git
-  store's own working tree is never linked: a clone's main chat's, a
+  store's own working tree is never linked: a clone's main workspace, a
   local repository's `default`. `forget_workspace` removes the
   worktree folders that name that workspace, and its `.git`, never
   another's: unlike `git worktree prune`, which jj's `unlink_worktree`
@@ -668,7 +673,7 @@ one the workspace store gives `main/`.
 - A new run's workspace shares its files' blocks with heiko's other
   workspaces where the filesystem can (Btrfs, XFS with reflinks, APFS;
   ADR 0061). Before jj checks the commit out, each plain file of the
-  commit that the main chat's workspace or another run's holds
+  commit that the main workspace or another run's holds
   unchanged is cloned from it: the source's tree has the same file at
   that path, and the file on disk is a regular file with the size and
   modification time jj recorded at the source's last snapshot. A clone
@@ -727,8 +732,8 @@ one the workspace store gives `main/`.
   first (see "Setting up a local repository").
 - `add_workspace(name, base)` makes `runs/<name>` on a new empty commit
   on top of `base` and checks out its files. When `base` was rewritten
-  since the caller read it, as the main chat's catch-up rewrites its
-  commits, the workspace starts on the commit `base`'s change names
+  since the caller read it, as a landing rewrites a parent's commits,
+  the workspace starts on the commit `base`'s change names
   now, so the old commit does not come back beside the new one. It is
   one operation, `heiko: add workspace <name>`, after the workspace's
   Git worktree is made. `forget_workspace(name)` removes it as
@@ -739,9 +744,9 @@ one the workspace store gives `main/`.
   so there is nothing to point back at.)
 - A run's workspace is one heiko made: the workspace store has it in its
   directory under `runs/`. `workspaces()` lists those, and only those:
-  never the main chat's, and never one the person made with
+  never the main workspace, and never one the person made with
   `jj workspace add`, wherever they put it. `forget_workspace` leaves the
-  main chat's workspace and the person's alone, and never deletes a
+  main workspace and the person's alone, and never deletes a
   directory the store gives another workspace.
 - These calls block. Call them off the async executor.
 
@@ -818,12 +823,12 @@ breaking stops the setup (`SetupStopped`).
 In a Git repository the steps are `jj git init --colocate`'s there
 (jj-cli 0.46.0's `commands/git/init.rs`), each a `heiko: …` operation:
 
-| Step         | What it does                                                                                                                                                                                                                                                     |
-| ------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `ImportRefs` | jj's repository on the folder's `.git` (`init_external_git`), `.jj/.gitignore`, `default` on the root commit, and Git's branches and tags imported with nothing abandoned and the person's `auto-track-bookmarks` (`heiko: import git refs`).                    |
-| `Snapshot`   | Git's `HEAD` imported and `default`'s `@` made a new commit on it, its working copy reset with no file written (`heiko: import git head`); the files snapshotted with the person's snapshot settings; Git's refs imported again; the `trunk()` alias written.    |
-| `Workspace`  | The main chat's workspace, `main_workspace_name` over the names the repository has, made as a run's is: a Git worktree of the folder's `.git` at `main_dir`, then the jj workspace on a new commit on the root (`heiko: add workspace <name>`), after an import. |
-| `Record`     | heiko's state, `.jj/repo/heiko/state.json` (`local::State`): `repo_id` (a new UUID, kept when the file was there), `main_workspace`, `runs_dir`, the runs' directory's name, and `trunk`, trunk's branch (below).                                                |
+| Step         | What it does                                                                                                                                                                                                                                                  |
+| ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `ImportRefs` | jj's repository on the folder's `.git` (`init_external_git`), `.jj/.gitignore`, `default` on the root commit, and Git's branches and tags imported with nothing abandoned and the person's `auto-track-bookmarks` (`heiko: import git refs`).                 |
+| `Snapshot`   | Git's `HEAD` imported and `default`'s `@` made a new commit on it, its working copy reset with no file written (`heiko: import git head`); the files snapshotted with the person's snapshot settings; Git's refs imported again; the `trunk()` alias written. |
+| `Workspace`  | The main workspace, `main_workspace_name` over the names the repository has, made as a run's is: a Git worktree of the folder's `.git` at `main_dir`, then the jj workspace on a new commit on the root (`heiko: add workspace <name>`), after an import.     |
+| `Record`     | heiko's state, `.jj/repo/heiko/state.json` (`local::State`): `repo_id` (a new UUID, kept when the file was there), `main_workspace`, `runs_dir`, the runs' directory's name, and `trunk`, trunk's branch (below).                                             |
 
 - Unlike `jj git init`, heiko never moves Git's `HEAD` or index in the
   folder (ADR 0043, decision 1): the CLI resets the index after its
@@ -845,7 +850,7 @@ In a Git repository the steps are `jj git init --colocate`'s there
 - A folder that is a colocated jj repository already keeps its
   repository as it is: Git's refs are imported (with the person's
   settings, as their next `jj` command would), no snapshot of their
-  `default`, no alias, then the main chat's workspace and heiko's state.
+  `default`, no alias, then the main workspace and heiko's state.
 - After setup, each tool's snapshot in a local repository imports Git's
   refs after it, as the jj CLI does (`heiko: import git refs`, written in
   the tool's workspace, whose files move when the import rebased its
@@ -870,10 +875,9 @@ In a Git repository the steps are `jj git init --colocate`'s there
   commit or no bookmark is there, the checked-out branch; none with a
   detached `HEAD`. A local `CheckoutRepo`'s `trunk_name()` and `trunk()`
   take it before the default branch and `main`, `master` or `trunk`.
-  The main chat's workspace stays on the root commit until the host
-  moves it onto trunk (`Vcs::move_onto`, as before each of its turns).
+  The main workspace stays on the root commit: no run works in it.
 - `CheckoutRepo::open_local(layout, identity)` opens it again, with the
-  main chat's workspace `state.json` names (`NotSetUp` without one),
+  main workspace `state.json` names (`NotSetUp` without one),
   making heiko's workspaces whole worktrees where they are not.
 - A local `CheckoutRepo`'s `root()` is the person's folder: a caller
   that keeps files of its own per checkout keeps them elsewhere.
@@ -891,7 +895,7 @@ index, config and files are as before:
   its exports made for bookmarks an import created (the person's
   `auto-track-bookmarks`), while they are where the export put them;
   and the folders in `.git` it made for them;
-- the worktree's folder in `.git/worktrees/` and the main chat's
+- the worktree's folder in `.git/worktrees/` and the main workspace's
   directory, the runs' directory and the folders above them it made.
 
 Objects it wrote may stay in `.git/objects` as unreachable loose
@@ -928,19 +932,19 @@ refusal comes back as `NotAdded::Refused`, with what to add instead; a
 folder listed already as `NotAdded::Listed`; one the person removed
 from the list is listed again as it was), sets jj up in it with
 `Checkout::setup_local` under heiko's own directory for it
-(`HostConfig::local_dir`: `main/`, the main chat's workspace, and
-`runs/`, the runs'), lists it in `projects.json` with its `Local` entry
-(the folder, those two directories, the main chat's workspace's name,
-where pushes go, and the untracked paths linked into each run's
-workspace), makes its main chat, and moves the main chat's workspace
-onto trunk. Pushes go to GitHub only when `origin` is GitHub's and
-heiko's app can push to it; otherwise nowhere. When adding fails,
+(`HostConfig::local_dir`: `main/`, the main workspace, and `runs/`,
+the runs'), and lists it in `projects.json` with its `Local` entry (the
+folder, those two directories, the main workspace's name, where pushes
+go, and the untracked paths linked into each run's workspace). It makes
+no run (ADR 0076). A run's pull request branch goes to GitHub only when
+`origin` is GitHub's and heiko's app can push to it; otherwise a local
+bookmark is its shipping (ADR 0077). When adding fails,
 nothing is listed and the setup leaves the folder as it was.
 
 Started again, the host opens each listed local repository where it
 was set up (`Open::Local` through the `heiko.vcs` slot, never
 `Checkout::open`, which would take the person's `heiko/*` branches for
-run heads of heiko's), with its main chat and its trunk, and fetches
+run heads of heiko's), with its trunk, and fetches
 nothing for it. The checks are in heiko-ui's `tests/local.rs`.
 
 ## Runs and turns
@@ -997,8 +1001,8 @@ run's coding tools at `RunWorkspace::dir()`, and give `VcsPlugin` its
   (`heiko.vcs.caught_up`). The turn walks the operation log back to its
   snapshot, and for each tagged operation applies the change of the
   run's newest commit (its working copy's parent) from before to after
-  it, whichever workspace made it: a catch-up of the main chat moves
-  the chats standing on its commits too. The landing's own links record
+  it, whichever workspace made it: a landing on a parent moves the
+  forks standing on its commits too. The landing's own links record
   what landed.
 
 - **Before it stops** with changes in `@`, the run is held once, with
@@ -1079,8 +1083,8 @@ turns and its tools share the repositories entered (`EnteredRepos`).
 ## Run heads
 
 A run's newest commit is its head, a `heiko_vcs_host::Head`:
-`Head::Run(run id)` for a run's own, `Head::Branch(name)` for a branch
-a run moves instead, as the main chat moves trunk's. Everything that
+`Head::Run(run id)` for a run's own, `Head::Branch(name)` for a branch,
+such as trunk's, which a catch-up or an update moves. Everything that
 moves or reads a head goes through `heiko_vcs_host::heads`:
 
 - In a job: `commit_all`, `end_turn`, `move_onto` and `land` take the
@@ -1089,8 +1093,8 @@ moves or reads a head goes through `heiko_vcs_host::heads`:
 - On `CheckoutRepo`: `head(&Head)` (the commit it names), `remove_head`,
   and `run_heads()`, the names of the runs' heads the checkout has,
   which `Head::run_of` reads back as run ids, for the sweep.
-- `RunWorkspace::head_of(run)` is the head a run's commits move:
-  `commits_to`'s, else the run's own.
+- `RunWorkspace::head_of(run)` is the head a run's commits move: the
+  run's own. No run's commits move trunk (ADR 0077).
 
 A branch's head is its local bookmark. A run's is not a bookmark
 ([ADR 0043](../decisions/0043-local-repositories-in-place.md)): the jj
@@ -1160,8 +1164,8 @@ A child run (a fork, or a sub-agent) lands on its parent by restacking
 - A child that already sits on the parent's head (the parent has not
   moved since it started) is not rewritten.
 - A `child_head` that is no longer visible, because something rewrote
-  or abandoned it after the caller read it (the main chat's catch-up
-  restacks the chats on its commits), is refused with
+  or abandoned it after the caller read it (a landing on its parent
+  restacks the forks on the parent's commits), is refused with
   `VcsError::HiddenHead`, naming it: landing it would bring the old
   copies back beside the new ones. Read the child's head again.
   The head is checked as the landing finds the repository: when the
@@ -1192,71 +1196,79 @@ A child run (a fork, or a sub-agent) lands on its parent by restacking
   workspace and head, which the sweep takes. A host test cuts a
   landing off after each step (`Host::cut_landing_after`) and checks
   that the next start leaves what a whole landing leaves.
-- `Host::drop_child` closes a child without landing it: its own
-  changes (what its head has that its parent's lacks) are abandoned
-  with `Checkout::abandon_between`, and its workspace and head go.
-  A main chat catches up with trunk first, and what it keeps is what
-  its working copy stands on, not trunk's bookmark: an update may have
-  moved trunk past the main chat's own commits under the child.
-  `Host::land` catches a main chat up first too, and reads the child's
-  head after, since the catch-up restacks the child.
+- `Host::drop_child` closes a run without landing it: its own changes
+  (what its head has that its parent's lacks, or trunk's for a
+  top-level run) are abandoned with `Checkout::abandon_between`, in
+  every repository it works in, and its workspace and head go. A fork
+  whose changes landed on its parent already keeps them there.
   The operation log keeps what was abandoned. It stores a `dropped`
-  record on the child first, so a drop cut off by heiko closing still
+  record on the run first, so a drop cut off by heiko closing still
   counts.
 - A chat that landed (its parent holds a `landing` record from it, or
   links whose `from` names it) or was dropped (it holds a `dropped`
   record) ended for good (`Host::ending_of`, `RunView::ending`). The
   host refuses to resume or steer it, saying why, so no workspace or
   head comes back for it; it cannot land or be dropped
-  again. Its screen is read-only: the composer's place says why and
-  offers a new chat from main, on the desktop and on a phone. History
-  still loads it.
+  again. Its screen is read-only: the composer's place says why, on
+  the desktop and on a phone. History still loads it.
 - A child cannot land or be dropped while it has children still open:
   running, or holding changes it does not have. They land or are
   dropped first, one level at a time.
-- Land in the interface does not call `Host::land` directly: it puts
-  the chat in its main chat's landing queue
-  ([ADR 0024](../decisions/0024-landings-queue-while-the-parent-works.md)),
-  `Host::queue_landing`, which lands it at once when main is idle and
-  nothing waits before it. The queue is `host::queue::Lane`, a pure
-  state machine; the host carries out the `Action`s it returns. Each
-  change is a `landing-queue` record on the main chat (`Record`:
+- Only a child lands. `Host::land_target` is the run a child was forked
+  from or called by; a top-level run has none, and landing it is
+  refused (`… is a top-level run: it ships a pull request instead of
+  landing`, ADR 0077). Land in the interface lands a fork with
+  `Host::land_all_atomic`: on its parent, in every repository it
+  changed, all or none. Each touched repository is previewed first;
+  one with conflicts the person did not confirm stops the landing in
+  all (`Landing would conflict (…); no repository was advanced`). A
+  fork whose parent ended is refused too: it ships instead. A
+  repository it never changed gets an empty `landing` record, so the
+  fork ends landed once its landing is done.
+- Sub-agents land through the landing queue of the run that called
+  them ([ADR 0024](../decisions/0024-landings-queue-while-the-parent-works.md),
+  [0026](../decisions/0026-sub-agents-run-detached.md)): `Host::sub_agent_ended`
+  queues one as it ends, and a drain lands it at once when its caller
+  is idle and nothing waits before it. The queue is `host::queue::Lane`,
+  a pure state machine; the host carries out the `Action`s it returns.
+  Each change is a `landing-queue` record on the caller (`Record`:
   `queued`, `previewed`, `left`, `resolving`, `conflicted`,
   `dismissed`, `clean`), and `Lane::restore` folds them back, so a
-  restart keeps the queue. A queued chat (`queue::Waiting`) carries the
-  files its last preview found in conflict and the files the person
-  confirmed: those of the preview they saw before clicking Land
-  (`Host::preview_landing` keeps it), or, for a chat queued already,
-  what its last preview in the queue found.
-- `queue::drain` lands what may land: never while main runs, while
-  heiko's resolving turn is about to start, or while main is marked
-  conflicted. It reads main's stack first (`Host::main_conflicts`:
-  catch up, then `Vcs::conflicts`), then previews the first chat again.
-  Clean, or conflicting only in confirmed files, it lands through
-  `Host::land`; conflicts start main's resolving turn and stop the drain
-  until that turn ends. New conflicts stop the drain and leave the chat
-  first, needing confirmation. A chat that landed or was dropped
-  meanwhile leaves the queue; one that cannot land leaves it, and its
-  card says why. The host drains after Land, Unqueue and Drop, after each
-  turn of main (`Host::main_turn_ended`), and at start
-  (`Host::drain_all`), one drain at a time.
-- A preview works while main runs: it reads main as it is, without
-  catching it up or making workspaces. `Host::land` holds the start
-  lock, so no turn of main starts in the middle of a landing.
+  restart keeps the queue. A queued run (`queue::Waiting`) carries the
+  files its last preview found in conflict and the files confirmed.
+  A run has a lane once something was queued on it this session, or
+  once a start restored it (`Host::has_lane`).
+- `queue::drain` lands what may land: never while the caller runs,
+  while heiko's resolving turn is about to start, or while the caller
+  is marked conflicted. It reads the conflicts in the caller's own
+  workspace first (`Host::main_conflicts`, `Vcs::conflicts`), then
+  previews the first run again. Clean, or conflicting only in confirmed
+  files, it lands through `Host::land_on`; conflicts start the caller's
+  resolving turn and stop the drain until that turn ends. A run that
+  landed or was dropped meanwhile leaves the queue; one that cannot
+  land leaves it, and its card says why. The host drains after a
+  sub-agent ends, after Unqueue and Drop, after each turn of a run
+  with a lane (`Host::main_turn_ended`), and at start
+  (`Host::drain_all`, every run with stored queue records), one drain
+  at a time. At start, sub-agents that finished unheard join their
+  caller's queue (`Host::recover`).
+- A preview works while the parent runs: it reads the parent as it is,
+  without making workspaces. `Host::land` holds the start lock, so no
+  turn of the parent starts in the middle of a landing.
 - heiko's resolving turn (`Host::start_resolving`) gets a plugin that
-  holds its stop once while main's working copy still has conflicts:
-  `Conflicts remain in a.rs, b.rs. Resolve them and commit.` A main turn
-  that ends with conflicts marks main (`Record::Conflicted`), and the
-  host calls the hook given to `Host::on_conflicts_on_main`. While
-  marked, nothing lands on main, and `Host::start` and `Host::fork`
-  refuse with `main has conflicts in a.rs; resolve them first`. The mark
-  goes once main's stack is clean, checked at each turn end of main and
-  each drain. Resolve again starts heiko's turn again with the last
-  resolving message; "I'll write to main" stores `dismissed`, which
-  hides the card and keeps the mark.
-- The interface shows the queue and the mark on the main chat's view
+  holds its stop once while the run's working copy still has
+  conflicts: `Conflicts remain in a.rs, b.rs. Resolve them and commit.`
+  A turn of a run with a lane that ends with conflicts marks it
+  (`Record::Conflicted`), and the host calls the hook given to
+  `Host::on_conflicts_on_main`. While marked, nothing lands on it, and
+  `Host::fork` refuses to fork it. The mark goes once its working copy
+  is clean, checked at each of its turn ends and each drain. Resolve
+  again starts heiko's turn again with the last resolving message;
+  "I'll write to it" stores `dismissed`, which hides the card and keeps
+  the mark.
+- The interface shows the queue and the mark on the caller's view
   (`RunView::landing_queue`, `RunView::main_conflicts`), sent as
-  `HostUpdate::LandingQueue`; `Workspace::queued` gives a chat's place.
+  `HostUpdate::LandingQueue`; `Workspace::queued` gives a run's place.
   Preview, Land, Unqueue and Drop run on the host's blocking pool and
   answer with `HostUpdate`s.
 - With `confirm` off, nothing changes. The `Landing` it returns says
@@ -1267,10 +1279,11 @@ A child run (a fork, or a sub-agent) lands on its parent by restacking
   conflicts for the parent's next turn to resolve.
 - `Host::forecast_landing` reads a landing as the preview does
   (`Host::land_dry`, the same `LandingPlan` and `Vcs::land` with
-  `confirm` off), but with `Reading::Forecast`: it writes nothing,
-  neither catching the parent up nor making workspaces, so it can run
-  in the background, and it keeps nothing for Land to confirm. A
-  chat's ready-to-land and would-conflict marks come from it
+  `confirm` off), but with `Reading::Forecast`: it writes nothing, not
+  even a workspace, so it can run in the background, and it keeps
+  nothing for Land to confirm. A top-level run is read against trunk,
+  read-only, for what its pull request would carry. A fork's
+  ready-to-land and would-conflict marks come from it
   ([attention.md](attention.md)).
 
 ## Sweeping at start
@@ -1278,8 +1291,7 @@ A child run (a fork, or a sub-agent) lands on its parent by restacking
 Nothing cleans a run's workspace and head once the process that ran
 it is gone: a sub-agent cut off mid-call, a chat whose landing or drop
 heiko closed in the middle of, a workspace whose run never reached the
-store. Left there, they take disk space, and the main chat's catch-ups
-restack their commits every time.
+store. Left there, they take disk space.
 
 `heiko_vcs_host::sweep::plan(owners, workspaces, heads)` is the rule, a
 pure function. Each `Owner` is a run with the workspaces it worked in
@@ -1289,10 +1301,11 @@ and its `Standing`:
 - `Landed`: they go; its commits, on its parent now, stay.
 - `Discarded`: they go, and first its own commits, what its head
   and its workspaces' working copies have that its `Keep` (its parent's
-  head, or the main chat's working copy) lacks, as a drop does.
+  head at home, else the main workspace's working copy) lacks, as a
+  drop does.
 
 The workspaces it looks at are the runs' (`CheckoutRepo::workspaces`):
-the main chat's and the person's never go. A workspace goes unless a
+the main workspace and the person's never go. A workspace goes unless a
 kept run worked in it. A run's head (`CheckoutRepo::run_heads`) goes
 unless that run is kept; a name that is no run's head stays. What no
 owner names belongs to a run that is gone, and goes. `Checkout::sweep`
@@ -1330,43 +1343,38 @@ upstream drops them (a reset, an amend, a force-push), they stay
 dropped. Each change keeps its
 change id, and the run's files follow. With `confirm` off it changes
 nothing and returns what it would do, as a `Landing`; its `conflicts`
-include any in `@`. The main chat catches up with trunk this way (see
-below).
+include any in `@`. The checkout's main workspace catches up with
+trunk this way (see below).
 
-## A repository's main chat
+## Trunk and the main workspace
 
-Each repository has a main chat, a top-level run that every other chat
-forks from. It works in the main workspace, `heiko-main` in `main/`
-(`Checkout::main_workspace`, `main_dir`), never in one of a run's, and
-`forget_workspace` never removes it. It commits on trunk: its
-`RunWorkspace` is built with `commits_to(checkout.trunk_name())`, so its
-commits, its turns'
-snapshots, the chats that land on it and its sub-agents all move
-trunk's branch (`Head::Branch`), not a head of its own. It has nothing to land: its
-`vcs_land` refuses ("The main chat commits straight to trunk, so it has
-nothing to land: …"), and its bar offers no landing. It is the only
-top-level run (ADR 0016), so nothing merges into trunk: a chat lands on
-the main chat, which moves trunk.
+A repository has no main run ([ADR 0076](../decisions/0076-projects-own-runs-and-workspaces.md)).
+Every chat is a top-level run, a fork of one, or a sub-agent, each in a
+workspace of its own; none commits on trunk. `RunWorkspace::head_of`
+is always the run's own head, so a run's commits, its turns'
+snapshots, the forks that land on it and its sub-agents move its head
+(`Head::Run`), never trunk's branch. A top-level run ships its work as
+pull requests, or a local `heiko/<slug>` bookmark where the repository
+has no forge ([ADR 0077](../decisions/0077-pr-centric-multi-repo-landing-and-issues.md)):
+local trunk is a read-only mirror of the forge's default branch.
 
-Trunk can move without it, when an update brings commits from GitHub.
-When the main chat has moved trunk too, `Checkout::update` takes
-upstream's trunk. So it does for any bookmark of the source's that it
-leaves with two targets: one the main chat moved, then upstream moved,
-renamed or deleted, goes where upstream has it, or goes. Before each of its turns, and before a chat lands on
-it, the host moves its workspace onto trunk's head (`Vcs::move_onto`):
-its own commits go on top, keeping their change ids, and so does its
-work in `@`; commits upstream dropped do not come back. Its next commit moves trunk forward rather
-than aside.
+Trunk moves only when an update brings commits from GitHub
+(`Checkout::update`). The checkout's main workspace, `heiko-main` in
+`main/` (`Checkout::main_workspace`, `main_dir`), is no run's, and
+`forget_workspace` never removes it. In a clone heiko owns, the host
+moves it onto trunk's head (`Repository::catch_up`, through
+`Vcs::move_onto`) each time it builds a run's `RepoLauncher`, so the
+repository's own commands start there on trunk's files. A local
+repository's is left where it is.
 
-An update can also land while the main chat's turn runs. So when an
-update has moved the head a run moves (a branch's: it names upstream's
-commit, as `<branch>@origin` does, which a run's own commits never do,
-`heads::upstream`) to a commit
-the run's newest commit does not have, `commit_all`, `end_turn` and
-`Vcs::land` first move the run's changes, up to `@`, onto it, as a
-catch-up does, in the same operation: trunk moves forward, never aside.
-And `move_onto` goes onto that commit instead of the one it was given
-when the update came after the caller read trunk.
+When an update has moved the head a run moves while the run works (a
+branch's: it names upstream's commit, as `<branch>@origin` does, which
+a run's own commits never do, `heads::upstream`) to a commit the run's
+newest commit does not have, `commit_all`, `end_turn` and `Vcs::land`
+first move the run's changes, up to `@`, onto it, as a catch-up does,
+in the same operation, and `move_onto` goes onto that commit instead
+of the one it was given. Only a catch-up of the main workspace moves a
+branch now.
 
 ## Sub-agents: spawn
 
@@ -1384,13 +1392,13 @@ caller's conversation, unless it is `fresh`, and runs beside it
 [ADR 0015](../decisions/0015-delegates-fork-their-caller.md),
 [ADR 0026](../decisions/0026-sub-agents-run-detached.md),
 [ADR 0031](../decisions/0031-the-main-chat-orchestrates.md),
-[ADR 0042](../decisions/0042-sub-agents-can-start-fresh-and-keep-their-work-aside.md)). Main
-orchestrates: each of its runs starts with context that says to split
-the request into tasks, spawn a sub-agent for each, and end its turn
-while they work. Nothing waits for a sub-agent. A caller's
-sub-agents live in a `SubAgents`, which outlives the caller's turns:
-heiko-ui keeps one per repository's main chat, which sends the
-sub-agents' events on with the host's own. `Spawn` is built per run on
+[ADR 0042](../decisions/0042-sub-agents-can-start-fresh-and-keep-their-work-aside.md)). A run
+that leads its work starts with context that says to split the request
+into tasks, spawn a sub-agent for each, and end its turn while they
+work. Nothing waits for a sub-agent. A caller's sub-agents live in a
+`SubAgents`, which outlives the caller's turns: heiko-ui keeps one per
+repository (`Host::sub_agents_of`), which sends the sub-agents' events
+on with the host's own. `Spawn` is built per run on
 the run's `RunWorkspace` and the caller's `SubAgents`.
 `Spawn` also takes the model ids a call may pick from and a closure
 that builds the sub-agent's `Agent` around the sub-agent's own
@@ -1430,26 +1438,30 @@ effort the model does not take.
    `refs/heiko/runs/<run id>` now, and the ending lists its
    own changes (`CheckoutRepo::changes_between` its base and its head).
 4. heiko-ui takes each ended sub-agent (`SubAgents::take`) and queues it
-   on the main chat's landing queue (ADR 0024) with how it ended
+   on its caller's landing queue (ADR 0024) with how it ended
    (`Waiting::sub_agent`). It lands whatever it conflicts in. A drain
    lands queued sub-agents one after another, and reports one with
    nothing to land (`Waiting::reports_only`: it failed, or was kept).
    A kept one is recorded as dropped as it is queued, so the next
    start's sweep abandons its commits; until then its report names its
-   changes (`kept_note`), for main to read with `vcs_show` and take
-   files from with `vcs_restore` `from`; after the drain, heiko starts main's turn with each
+   changes (`kept_note`), for the caller to read with `vcs_show` and
+   take files from with `vcs_restore` `from`; after the drain, heiko
+   starts the caller's turn with each
    sub-agent's title, answer and landing note, which starts by saying
    which limit stopped it, if one did (`It stopped at its turn limit.`),
-   and the conflicts to resolve, if any. The turn tells main to check
-   what landed, resolve conflicts, and spawn what comes next. A
-   sub-agent the person stopped is not reported. A main turn the person
-   stopped drains nothing (`Host::main_turn_stopped`): what waits lands
-   after main's next turn, or when another sub-agent ends.
+   and the conflicts to resolve, if any. The turn tells the caller to
+   check what landed, resolve conflicts, and spawn what comes next. A
+   sub-agent the person stopped is not reported. A caller's turn the
+   person stopped drains nothing (`Host::main_turn_stopped`): what
+   waits lands after its next turn, or when another sub-agent ends.
+   A message the person sends a sub-agent that ended before reading it
+   goes to its caller (`Delivery::ToCaller`), quoted.
 
 Behavioral properties and replay instructions are in
 [VCS handoff and conflict properties](vcs-hardening-tests.md).
 
-A landed sub-agent records its links on main as a chat's landing does.
+A landed sub-agent records its links on its caller as a fork's landing
+does.
 A call a tool makes through the loop, such as a codemode script's, is
 a call like the model's: in heiko-ui a `spawn` it makes gets a chat on
 its task (`RunView::call` finds a nested call while the model's call
@@ -1477,8 +1489,10 @@ another, as for jj. `Remote { url, token }` says where:
 - `Checkout::upstream()` is GitHub's trunk as the last fetch or push
   left it: what `<trunk>@origin` names.
 - `Checkout::unpushed()` lists trunk's commits that `upstream()` lacks,
-  oldest first: the main chat's work waiting to go.
-- `Checkout::push_trunk(remote)` pushes trunk to the remote's branch of
+  oldest first. No run commits on trunk now (ADR 0077), so it is empty
+  but for what a person put there; the host no longer reads it.
+- `Checkout::push_trunk(remote)`, which the host no longer calls,
+  pushes trunk to the remote's branch of
   the same name, with a lease on `upstream()`: the commits themselves,
   so commit and change ids stay. Nothing to push returns an empty
   `Pushed`. A commit with conflicts refuses the push. A remote whose
@@ -1532,16 +1546,8 @@ another, as for jj. `Remote { url, token }` says where:
   - A revset in the config that does not parse or resolve fails the
     push with an error naming the setting (`VcsError::ConfigRevset`).
 
-The host's `Host::push_main(repo, fetch)` pushes a repository's trunk
-with the GitHub sign-in's token. With `fetch` it first updates from
-GitHub and moves the main chat onto trunk (`Vcs::move_onto`), which
-puts the main chat's commits on top of GitHub's new ones; the main chat
-must not be running then. The catalog's `Repo::unpushed` counts
-`unpushed()` for each repository from GitHub; the main chat's header
-shows it with Push, the repository's tree in the sidebar says how far
-ahead it is, Home lists it with push as its action, and its chat ends
-with a notice of the last push, or for GitHub's moved branch with Fetch and
-push (`WorkspaceEvent::Push`, `HostUpdate::Pushed`).
+The host pushes no trunk: local trunk mirrors GitHub's (ADR 0077), and
+the work goes as pull requests.
 
 ## Pull requests
 
@@ -1559,7 +1565,9 @@ A chat's pull request carries only the chat's commits:
    fast-forward. A chat whose last pushed change is gone from its
    stack replays all of it onto `upstream()` again.
 
-The main chat has no pull request: it pushes.
+A top-level run ships its whole set this way, one pull request per
+repository it changed, or a local bookmark in a repository with no
+forge (ADR 0077). A fork folds into its parent instead.
 
 ## Left to the host and the UI
 
@@ -1570,7 +1578,7 @@ away. The model does not get them. The host calls jj-lib (or later
 the UI"):
 
 - **Fetch and push.** Updating trunk (`Checkout::update`) and pushing
-  (see "Pushing"). These need credentials.
+  a pull request's branch (see "Pushing"). These need credentials.
 - **Pull requests.** Opening a PR after a push (see "Pull requests").
 - **Bookmarks, rebase, abandon and squash.** The study's
   `vcs_abandon`, `vcs_squash`, `vcs_cat` and named revisions (`trunk`,

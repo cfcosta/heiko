@@ -1,6 +1,6 @@
-//! Sending work to GitHub (ADR 0023): a repository's main chat pushes
-//! trunk with `git`, and a chat's pull request carries only the chat's
-//! commits, replayed onto GitHub's `main`. GitHub is a bare repository
+//! Sending work to GitHub (ADR 0023, 0077): a chat's pull request
+//! carries only the chat's commits, replayed onto GitHub's `main`, and
+//! local `main` is never pushed. GitHub is a bare repository
 //! reached through a `file://` URL, and the forge a fake that opens the
 //! pull requests and answers their checks.
 
@@ -23,7 +23,7 @@ use heiko_ui::{
     accounts::Credentials,
     host::{Host, HostConfig},
 };
-use heiko_ui_remote::{models::ModelChoice, push::PushFailure};
+use heiko_ui_remote::models::ModelChoice;
 use tokio::sync::mpsc::UnboundedReceiver;
 
 use crate::common::{self, LuauSettings as _, forge::FakeForge};
@@ -32,12 +32,10 @@ const FULL_NAME: &str = "cfcosta/hello";
 const WAIT: Duration = Duration::from_secs(60);
 
 /// GitHub as a bare repository at `<remote>/cfcosta/hello.git`, whose
-/// `main` has one commit with `README.md`, and a checkout that pushes to
-/// it as someone else would.
+/// `main` has one commit with `README.md`.
 struct GitHub {
     remote: tempfile::TempDir,
     bare: PathBuf,
-    work: PathBuf,
 }
 
 impl GitHub {
@@ -55,8 +53,7 @@ impl GitHub {
             remote.path(),
             &["clone", "--quiet", "--bare", "work", bare.to_str().unwrap()],
         );
-        git(&work, &["remote", "add", "github", bare.to_str().unwrap()]);
-        Self { remote, bare, work }
+        Self { remote, bare }
     }
 
     /// The forge, signed in, its clones and pushes going here.
@@ -78,18 +75,6 @@ impl GitHub {
         )
         .status
         .success()
-    }
-
-    /// Someone else pushes a commit writing `path` to GitHub's `main`.
-    fn push_upstream(&self, path: &str) {
-        git(
-            &self.work,
-            &["pull", "--quiet", "--ff-only", "github", "main"],
-        );
-        std::fs::write(self.work.join(path), "theirs\n").unwrap();
-        git(&self.work, &["add", path]);
-        git(&self.work, &["commit", "--quiet", "-m", "upstream"]);
-        git(&self.work, &["push", "--quiet", "github", "HEAD:main"]);
     }
 }
 
@@ -147,8 +132,7 @@ fn wait_until_done(host: &Host, run: &RunId) {
     assert!(!host.is_running(run));
 }
 
-/// Runs `run` on `prompt` to its end: the main chat goes on, as a
-/// message to it does.
+/// Runs `run` on `prompt` to its end, as a message to it does.
 fn go_on(
     host: &Host,
     events: &mut UnboundedReceiver<RunEvent>,
@@ -159,22 +143,6 @@ fn go_on(
         .unwrap();
     until_end(events);
     wait_until_done(host, run);
-}
-
-/// Runs a chat in `repo` on `prompt` to its end and lands it on trunk:
-/// what it committed is trunk's, and GitHub does not have it yet.
-fn land_chat(
-    host: &Host,
-    events: &mut UnboundedReceiver<RunEvent>,
-    repo: &str,
-    prompt: &str,
-) {
-    let chat = host
-        .block_on(host.start(prompt, &ModelChoice::default(), repo))
-        .unwrap();
-    until_end(events);
-    wait_until_done(host, &chat.id);
-    host.block_on(host.land(&chat.id)).unwrap();
 }
 
 /// What a chat writes at `path` in the repository, mounted in its
@@ -196,88 +164,15 @@ fn listed(host: &Host, name: &str) -> heiko_ui_remote::catalog::Repo {
     host.block_on(host.catalog()).repo(name).unwrap().clone()
 }
 
-/// The main chat's commits go to GitHub as they are, and the count
-/// ahead of GitHub follows. After someone else pushed, the push is
-/// refused as GitHub's `main` having moved and changes nothing; fetch
-/// and push puts the main chat's commit on top of theirs, with its
-/// change id, and pushes it.
+/// A chat's pull request carries the chat's commits alone, replayed on
+/// GitHub's `main`, pushed with `git` to the pull request's branch. The
+/// chat's later commits go to the same branch, on top; GitHub's `main`
+/// stays as it was.
 #[test]
-fn main_pushes_and_a_moved_main_fetches_first() {
+fn a_chat_pull_request_carries_only_its_commits() {
     let github = GitHub::new();
     let data = tempfile::tempdir().unwrap();
     let llm = ScriptedModel::new()
-        .turn(|t| t.tool_call("write", write("m.txt", "main\n")))
-        .turn(|t| t.tool_call("vcs_commit", commit("feat: add m")))
-        .turn(|t| t.text("done"))
-        .turn(|t| t.tool_call("write", write("n.txt", "main\n")))
-        .turn(|t| t.tool_call("vcs_commit", commit("feat: add n")))
-        .turn(|t| t.text("done"));
-    let (host, mut events) = host(llm, github.forge(), data.path());
-    let repo = host.block_on(host.clone_from_forge(FULL_NAME)).unwrap();
-    let checkout = common::checkout(&host, &repo.name);
-    let main = host.block_on(host.main_of(&repo.name)).unwrap();
-    assert_eq!(listed(&host, &repo.name).unpushed, 0);
-
-    go_on(&host, &mut events, &main, "write m");
-    let ahead = listed(&host, &repo.name);
-    assert_eq!(
-        ahead.unpushed, 0,
-        "Catalog never surfaces unpushed local main changes (ADR 0077)"
-    );
-    assert_eq!(checkout.blocking().unpushed().unwrap().len(), 1);
-    assert_eq!(ahead.trunk.as_deref(), Some("main"));
-
-    let pushed = host.block_on(host.push_main(&repo.name, false)).unwrap();
-    assert_eq!(pushed.branch, "main");
-    assert_eq!(pushed.changes.len(), 1);
-    assert_eq!(pushed.changes[0].title, "feat: add m");
-    assert_eq!(github.branch("main"), checkout.blocking().trunk().unwrap());
-    assert_eq!(pushed.to, checkout.blocking().trunk().unwrap());
-    assert!(github.has(&pushed.to, "m.txt"));
-    assert_eq!(listed(&host, &repo.name).unpushed, 0);
-
-    go_on(&host, &mut events, &main, "write n");
-    let waiting = checkout.blocking().unpushed().unwrap();
-    assert_eq!(waiting.len(), 1);
-    github.push_upstream("u.txt");
-    let before = github.branch("main");
-    let refused = host
-        .block_on(host.push_main(&repo.name, false))
-        .unwrap_err();
-    assert_eq!(
-        refused,
-        PushFailure::Moved {
-            branch: "main".into(),
-            ahead: 1
-        }
-    );
-    assert_eq!(github.branch("main"), before, "nothing was pushed");
-
-    let pushed = host.block_on(host.push_main(&repo.name, true)).unwrap();
-    assert_eq!(pushed.from.as_deref(), Some(before.as_str()));
-    assert_eq!(pushed.changes.len(), 1);
-    assert_eq!(pushed.changes[0].change_id, waiting[0].change_id);
-    let head = github.branch("main");
-    assert_eq!(head, checkout.blocking().trunk().unwrap());
-    for path in ["m.txt", "n.txt", "u.txt"] {
-        assert!(github.has(&head, path), "{path}");
-    }
-    assert!(checkout.blocking().unpushed().unwrap().is_empty());
-}
-
-/// A chat started after trunk took a landing GitHub does not have: its
-/// pull request carries the chat's commits alone, replayed on GitHub's
-/// `main`, pushed with `git` to the pull request's branch. The chat's
-/// later commits go to the same branch, on top. The run trunk's
-/// landings went on opens none: trunk pushes.
-#[test]
-fn a_chat_pull_request_carries_only_its_commits_after_main_committed() {
-    let github = GitHub::new();
-    let data = tempfile::tempdir().unwrap();
-    let llm = ScriptedModel::new()
-        .turn(|t| t.tool_call("write", write(&mounted("m.txt"), "main\n")))
-        .turn(|t| t.tool_call("vcs_commit", commit("feat: add m")))
-        .turn(|t| t.text("done"))
         .turn(|t| t.tool_call("write", write(&mounted("c.txt"), "chat\n")))
         .turn(|t| t.tool_call("vcs_commit", commit("feat: add c")))
         .turn(|t| t.text("Wrote c.txt. cargo test: 3 passed."))
@@ -287,10 +182,6 @@ fn a_chat_pull_request_carries_only_its_commits_after_main_committed() {
     let forge = github.forge();
     let (host, mut events) = host(llm, forge.clone(), data.path());
     let repo = host.block_on(host.clone_from_forge(FULL_NAME)).unwrap();
-    let checkout = common::checkout(&host, &repo.name);
-    land_chat(&host, &mut events, &repo.name, "write m");
-    let main = host.block_on(host.main_of(&repo.name)).unwrap();
-    let mains = checkout.blocking().trunk().unwrap();
     let origin = github.branch("main");
 
     let chat = host
@@ -302,9 +193,6 @@ fn a_chat_pull_request_carries_only_its_commits_after_main_committed() {
         .unwrap();
     until_end(&mut events);
     wait_until_done(&host, &chat.id);
-
-    let error = host.block_on(host.prepare_pull_request(&main)).unwrap_err();
-    assert!(error.to_string().contains("pushes to GitHub"), "{error}");
 
     let draft = host.block_on(host.prepare_pull_request(&chat.id)).unwrap();
     assert_eq!(draft.repo, FULL_NAME);
@@ -332,16 +220,10 @@ fn a_chat_pull_request_carries_only_its_commits_after_main_committed() {
         .unwrap();
     assert_eq!(opened.number, 7);
     assert_eq!(github.branch(&draft.head), head);
-    // On GitHub's main, with the chat's file and not the main chat's.
+    // On GitHub's main, with the chat's file.
     let parent = git(&github.bare, &["rev-parse", &format!("{head}^")]);
     assert_eq!(parent, origin);
     assert!(github.has(&head, "c.txt"));
-    assert!(!github.has(&head, "m.txt"));
-    let carries_main = git::output(
-        &github.bare,
-        &["merge-base", "--is-ancestor", &mains, &head],
-    );
-    assert!(!carries_main.status.success());
     assert_eq!(github.branch("main"), origin, "main was not pushed");
     // The forge is asked for the pull request alone, as drafted, with
     // its reviewers: the commits went with `git`.
@@ -377,38 +259,10 @@ fn a_chat_pull_request_carries_only_its_commits_after_main_committed() {
         head
     );
     assert!(github.has(&later, "d.txt"));
-    assert!(!github.has(&later, "m.txt"));
     assert!(
         !host.block_on(host.push_later_commits(&chat.id)).unwrap(),
         "nothing new"
     );
-}
-
-/// A chat that changes what trunk has not pushed cannot go on GitHub's
-/// `main` alone: the pull request is refused, naming the file.
-#[test]
-fn a_chat_on_mains_unpushed_file_would_conflict() {
-    let github = GitHub::new();
-    let data = tempfile::tempdir().unwrap();
-    let llm = ScriptedModel::new()
-        .turn(|t| t.tool_call("write", write(&mounted("m.txt"), "main\n")))
-        .turn(|t| t.tool_call("vcs_commit", commit("feat: add m")))
-        .turn(|t| t.text("done"))
-        .turn(|t| t.tool_call("write", write(&mounted("m.txt"), "chat\n")))
-        .turn(|t| t.tool_call("vcs_commit", commit("fix: change m")))
-        .turn(|t| t.text("done"));
-    let (host, mut events) = host(llm, github.forge(), data.path());
-    let repo = host.block_on(host.clone_from_forge(FULL_NAME)).unwrap();
-    land_chat(&host, &mut events, &repo.name, "write m");
-    let chat = host
-        .block_on(host.start("change m", &ModelChoice::default(), &repo.name))
-        .unwrap();
-    until_end(&mut events);
-    wait_until_done(&host, &chat.id);
-    let error = host
-        .block_on(host.prepare_pull_request(&chat.id))
-        .unwrap_err();
-    assert_eq!(error.to_string(), "would conflict on origin/main: m.txt");
 }
 
 /// Multi-repo project end-to-end (ADR 0077):

@@ -812,8 +812,8 @@ heiko-luau-plugins the plugins repository.
   `new` page its `+` opens, and the line it shows while there are none.
   `points::KIND_ROW_END` (`Point<AtProject>`) is drawn at a row's end
   (where an agent stands; such a repository is a project of that one
-  repository, so the context is its project), unless its main chat is going,
-  which reads `working`; `points::KIND_ROW_LINE` (`Point<AtProject>`)
+  repository, so the context is its project), unless the chat it talks in
+  is going, which reads `working`; `points::KIND_ROW_LINE` (`Point<AtProject>`)
   under an open row and under its name on the phone (its last word).
   heiko-agents fills all three
   ([0037](../decisions/0037-agents.md)).

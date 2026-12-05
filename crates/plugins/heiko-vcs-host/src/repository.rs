@@ -11,7 +11,6 @@ use heiko_agent::{event::LimitKind, tool::RunId};
 use heiko_ui_plugin::{
     HostCx,
     PluginHost,
-    RunKind,
     registry::HostFuture,
     vcs::{
         self,
@@ -387,8 +386,6 @@ impl vcs::Repository for JjRepository {
         })
     }
 
-    /// A main chat's commits move trunk's branch: a failure to read
-    /// trunk fails the run.
     fn run_workspace(
         &self,
         spec: RunSpec,
@@ -401,14 +398,6 @@ impl vcs::Repository for JjRepository {
                 kind,
                 self.identity.clone(),
             )?;
-            let workspace = match kind {
-                RunKind::Main => workspace.commits_to(
-                    self.checkout
-                        .read(|checkout| checkout.trunk_name())
-                        .await?,
-                ),
-                RunKind::Chat | RunKind::SubAgent => workspace,
-            };
             Ok(Arc::new(workspace) as Arc<dyn vcs::RunWorkspace>)
         })
     }

@@ -510,13 +510,9 @@ impl Workspace {
 
     /// Whether `run`'s chat ends on something past its items: an open
     /// landing's card, a landed chat's, a stopped one's, a queued
-    /// chat's, a main chat's queue, conflicts and push cards, or the
-    /// reasoning it waits on.
+    /// chat's, its queue, conflicts cards, or the reasoning it waits
+    /// on.
     pub fn ends_on_card(&self, run: &RunView) -> bool {
-        let pushed = self
-            .main_repo(&run.id)
-            .and_then(|repo| self.push_state(repo))
-            .is_some_and(|state| !matches!(state, PushState::Pushing { .. }));
         // A run asking to work in another repository, and one that
         // finished in several, show their card unasked (ADR 0075).
         let several = run.repos.len() > 1
@@ -537,7 +533,6 @@ impl Workspace {
             || self.queued(&run.id).is_some()
             || !run.landing_queue.is_empty()
             || run.main_conflicts.as_ref().is_some_and(|c| !c.dismissed)
-            || pushed
     }
 
     /// Tells the transcript list what changed in the open run since the
@@ -624,8 +619,7 @@ impl Workspace {
             );
         }
         let done = self.catalog.pull_requests
-            && run.status == RunStatus::Finished(StopReason::Stop)
-            && !self.is_main(&run.id);
+            && run.status == RunStatus::Finished(StopReason::Stop);
         if done {
             let id = run.id.clone();
             let label = match self.pull_request(&run.id) {
@@ -1468,7 +1462,6 @@ impl Workspace {
                 .child(chrome::phone_run_bar(
                     self,
                     run,
-                    self.is_main(&run.id),
                     self.pane_title.is_some(),
                     t,
                     cx,
@@ -1554,8 +1547,7 @@ impl Workspace {
     ) -> impl IntoElement {
         let live = run.status.is_live();
         let done = self.catalog.pull_requests
-            && run.status == RunStatus::Finished(StopReason::Stop)
-            && !self.is_main(&run.id);
+            && run.status == RunStatus::Finished(StopReason::Stop);
         let id = run.id.clone();
         let big = |label: String, kind: ui::BtnKind| {
             ui::btn(label, kind, ui::BtnSize::Touch, t).flex_1()
@@ -1592,7 +1584,7 @@ impl Workspace {
             );
         }
         // An issue's run closes here: its bar has no Close.
-        if !self.is_main(&run.id) && self.book_of_run(run).is_some() {
+        if self.book_of_run(run).is_some() {
             let id = run.id.clone();
             actions.push(
                 div()

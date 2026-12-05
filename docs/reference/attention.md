@@ -13,27 +13,28 @@ desktop while its window is not focused. Code:
 (`RunStatus::Interrupted` for a run heiko's closing cut off), what a
 plugin holds it for (`points::ASKS`), the landing forecast
 (`RunView::forecast`), how it ended for good (`RunView::ending`:
-landed or dropped), its place in its main chat's landing queue
+landed or dropped), its place in its parent's landing queue
 (`Workspace::queued`, from the parent's `RunView::landing_queue`), and,
-for a main chat, the files a turn left in conflict on it
+for a run its sub-agents land on, the files a turn left in conflict on
+it
 (`RunView::main_conflicts`, while marked; `dismissed` only hides the
 notice in the chat). Each state has a mark (`Attention::marks`, one of
 the kit's seven), a word for lists (`Attention::word`) and a line
 (`Attention::line`):
 
-| State             | Mark                | Word        | Line                                                             | When                                      |
-| ----------------- | ------------------- | ----------- | ---------------------------------------------------------------- | ----------------------------------------- |
-| `Landed`          | (none)              | landed      | (none)                                                           | it landed on its parent and closed        |
-| `Dropped`         | (none)              | dropped     | (none)                                                           | it was dropped and closed                 |
-| `Asks`            | asks                | asks you    | Asks you a question                                              | live, and a plugin waits on an answer     |
-| `Working`         | working             | running     | Working · turn N                                                 | live                                      |
-| `ConflictsOnMain` | failing, by N files | conflicts   | Conflicts on main · N files                                      | a main chat a turn left conflicts on      |
-| `Interrupted`     | (none)              | interrupted | Interrupted · heiko closed                                       | it was going when heiko closed            |
-| `Failed`          | failing             | failed      | (none)                                                           | it stopped with an error                  |
-| `Queued`          | asks, to confirm    | queued      | Queued · lands after main's turn, or Queued · needs confirmation | it waits in its main chat's landing queue |
-| `WouldConflict`   | failing, by N files | conflicts   | Would conflict in N files                                        | a stopped fork whose landing conflicts    |
-| `ReadyToLand`     | met                 | to land     | Ready to land · N changes                                        | a stopped fork with changes to land       |
-| `Idle`            | (none)              |             | (none)                                                           | anything else                             |
+| State             | Mark                | Word        | Line                                                             | When                                   |
+| ----------------- | ------------------- | ----------- | ---------------------------------------------------------------- | -------------------------------------- |
+| `Landed`          | (none)              | landed      | (none)                                                           | it landed on its parent and closed     |
+| `Dropped`         | (none)              | dropped     | (none)                                                           | it was dropped and closed              |
+| `Asks`            | asks                | asks you    | Asks you a question                                              | live, and a plugin waits on an answer  |
+| `Working`         | working             | running     | Working · turn N                                                 | live                                   |
+| `ConflictsOnMain` | failing, by N files | conflicts   | Conflicts on main · N files                                      | a run a turn left conflicts on         |
+| `Interrupted`     | (none)              | interrupted | Interrupted · heiko closed                                       | it was going when heiko closed         |
+| `Failed`          | failing             | failed      | (none)                                                           | it stopped with an error               |
+| `Queued`          | asks, to confirm    | queued      | Queued · lands after main's turn, or Queued · needs confirmation | it waits in its parent's landing queue |
+| `WouldConflict`   | failing, by N files | conflicts   | Would conflict in N files                                        | a stopped fork whose landing conflicts |
+| `ReadyToLand`     | met                 | to land     | Ready to land · N changes                                        | a stopped fork with changes to land    |
+| `Idle`            | (none)              |             | (none)                                                           | anything else                          |
 
 The first that holds, top to bottom, wins. A queued chat needs
 confirmation when it would conflict in a file the person did not
@@ -104,8 +105,7 @@ An item is answered where it is listed, with the cards a run's chat
 ends on: the ask's answers, the landing card, and for a run that
 stopped the card with Continue (the plugin's own answer, or Resume
 after heiko closed), Fork where the run can be forked, and Close run
-(`ui/stopped.rs`). A main chat, which stays open, has "Leave it" there
-instead: it takes the item out, and nothing else changes. Enter opens
+(`ui/stopped.rs`). Enter opens
 the selected item's run or issue in full, and Esc returns to the same
 row. Up and down move the selection.
 
@@ -116,7 +116,7 @@ phone shows it. The device the person answered on writes it once the
 item has left Waiting (`Workspace::settle_inbox`), with how it was
 answered: "You allowed heiko-plugins", "Landed in heiko-agent and
 heiko-plugins", an answer's own `said`. An answer nothing came of (a
-landing or a push that failed) is forgotten, and its item waits on.
+landing that failed) is forgotten, and its item waits on.
 Done keeps the newest 50 of a project. An item left as it is has a
 second key, `left/<project>/<item id>`.
 

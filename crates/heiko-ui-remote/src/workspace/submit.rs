@@ -194,15 +194,13 @@ impl Workspace {
         );
         self.follow = true;
         // Opening a run via `Say` is a Class A CRDT edit (symmetric with
-        // `CloseRun`), except on main chats which are never closed.
-        let class_a = if !self.is_main(run) {
+        // `CloseRun`).
+        let class_a = {
             let stamp = self.tick_hlc();
             let replica = self.hlc.replica();
             let delta = self.crdt.set_closed(run, false, replica, stamp);
             self.project_class_a();
             Some(super::ClassAStamp::new(stamp, Some(delta)))
-        } else {
-            None
         };
         cx.emit(WorkspaceEvent::Say {
             run: run.clone(),
@@ -338,10 +336,6 @@ impl Workspace {
     }
 
     pub fn close_run(&mut self, run: &RunId, cx: &mut Context<Self>) {
-        // A repository's main chat stays open.
-        if self.is_main(run) {
-            return;
-        }
         self.answering_run(
             run,
             |_| Some(crate::inbox::Answer::Said("You closed it".into())),

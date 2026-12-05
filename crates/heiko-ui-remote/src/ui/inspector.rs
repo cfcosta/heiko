@@ -87,10 +87,7 @@ pub fn groups(
             {
                 groups.push(group("github-issues", gh));
             }
-            groups.push(group(
-                "repositories",
-                repositories(ws, run, false, t, cx),
-            ));
+            groups.push(group("repositories", repositories(ws, run, t, cx)));
             groups.push(group("this-run", this_run(ws, run, t)));
             groups
         }
@@ -109,7 +106,7 @@ pub fn groups(
             }
             let mut groups = vec![
                 group("standing", standing(ws, run, t)),
-                group("repositories", repositories(ws, run, true, t, cx)),
+                group("repositories", repositories(ws, run, t, cx)),
                 group("context", context(ws, run, t, cx)),
             ];
             groups.extend(own(ws, run, t, cx));
@@ -388,13 +385,11 @@ fn this_run(ws: &Workspace, run: &RunView, t: &Theme) -> AnyElement {
 /// The repositories of the run's project, those it works in first, its
 /// home first, each with what the run changed in it once that is known
 /// (the boards `issue` and `tool-states`), and opening the project's
-/// Repositories screen. With `forge`, a main chat's also says its branch
-/// and what the forge lacks; an issue's page leaves those to the
-/// Repositories screen, which says both of each repository.
+/// Repositories screen, which says each repository's branch and what
+/// the forge lacks.
 fn repositories(
     ws: &Workspace,
     run: &RunView,
-    forge: bool,
     t: &Theme,
     cx: &mut Context<Workspace>,
 ) -> AnyElement {
@@ -415,7 +410,6 @@ fn repositories(
             names.push(repo.name.clone());
         }
     }
-    let name = names[0].clone();
     // What a run that works in several changed in each; one that works
     // in its home alone, what its calls changed.
     let changed = |name: &str| {
@@ -431,7 +425,7 @@ fn repositories(
             .filter(|landing| landing.added + landing.removed > 0)
             .map(|landing| (landing.added, landing.removed))
     };
-    let mut rows: Vec<AnyElement> = names
+    let rows: Vec<AnyElement> = names
         .iter()
         .map(|name| {
             let open = name.clone();
@@ -449,14 +443,6 @@ fn repositories(
                 .into_any_element()
         })
         .collect();
-    if forge && ws.is_main(&run.id) {
-        let listed = ws.repo_named(&name);
-        let branch = listed.trunk.clone().unwrap_or_else(|| "main".to_owned());
-        rows.push(row("Branch", pill(branch, t), t));
-        if listed.open_prs > 0 {
-            rows.push(row("Open PRs", num(listed.open_prs.to_string(), t), t));
-        }
-    }
     prop_group(Some("Repositories".into()), rows, t).into_any_element()
 }
 

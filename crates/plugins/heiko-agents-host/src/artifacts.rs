@@ -1,6 +1,6 @@
 //! An event's data too large for its message (ADR 0037): kept whole as
-//! a codemode artifact of the agent's repository, granted to its main
-//! chat, and named in the message in its place. Its runs read it with
+//! a codemode artifact of the agent's repository, granted to the chat
+//! it talks in, and named in the message in its place. Its runs read it with
 //! `artifact_read`, a page at a time, from a script.
 
 use std::{io::Cursor, path::Path};

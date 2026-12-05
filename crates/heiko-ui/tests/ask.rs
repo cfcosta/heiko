@@ -401,17 +401,12 @@ fn an_agents_runs_have_no_ask_and_the_persons_do() {
         .turn(|t| t.text("done"))
         .turn(|t| t.text("done"));
     let (host, mut events) = host_on(&llm);
-    let repo = host
-        .block_on(host.make_repo(heiko_agents::KIND, "triage"))
+    host.block_on(host.make_repo(heiko_agents::KIND, "triage"))
         .unwrap();
-    let main = repo.main.clone().expect("a main chat");
-    host.block_on(host.resume(&main, "hello", &ModelChoice::default()))
+    let mut agents = host
+        .block_on(host.start("hello", &ModelChoice::default(), "triage"))
         .unwrap();
-    fold_until(
-        &mut RunView::new(main.clone(), "", "", ""),
-        &mut events,
-        |_| false,
-    );
+    fold_until(&mut agents, &mut events, |_| false);
     let mut view = host
         .block_on(host.start("hello", &ModelChoice::default(), REPO))
         .unwrap();
@@ -694,7 +689,6 @@ fn open(
         let catalog = Catalog {
             repos: vec![heiko_ui_remote::catalog::Repo {
                 name: "heiko-agent".into(),
-                main: Some(demo::run_id()),
                 ..Default::default()
             }],
             ..Default::default()

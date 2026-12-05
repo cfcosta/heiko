@@ -4,7 +4,7 @@ heiko is a coding agent that runs on your Linux desktop and that you can
 also steer from an Android phone. It works in your GitHub repositories,
 grouped into projects: each run gets its own jj workspace with every
 repository of its project, the model commits its own work, and that work
-lands as stacked changes you can push to GitHub. It runs on your ChatGPT
+goes to GitHub as pull requests. It runs on your ChatGPT
 plan through Sign in with ChatGPT, so there are no API keys and the
 interface shows no dollar amounts.
 
@@ -98,12 +98,12 @@ tools, whose calls you can open in the run.
 
 ### GitHub
 
-Pushes go to GitHub per repository, and a run can open a pull request,
-with a description written from the run.
+A run ships its work as a pull request per repository it changed, with
+a description written from the run. heiko never pushes `main`: local
+`main` follows GitHub's.
 
 <p>
   <img src="docs/screenshots/pull-request.png" alt="Opening a pull request from a run" width="49%">
-  <img src="docs/screenshots/pushed.png" alt="A push to origin/main, in its run" width="49%">
 </p>
 
 ### Talking with the agent

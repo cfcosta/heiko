@@ -2,7 +2,7 @@
 //! waiting for its next turn, when its schedules and polls are due,
 //! what it scheduled for itself,
 //! what each poll saw, where each stream was, what each watched resource
-//! read last, and what its day's use is counted from.
+//! read last, what its day's use is counted from, and the chat it talks in.
 //!
 //! Each agent's is a JSON file of its own in heiko-agents' directory,
 //! written whole each time it changes. An agent's queue is short: a
@@ -45,6 +45,9 @@ pub struct Kept {
     pub resources: BTreeMap<String, crate::resource::Watched>,
     /// What it scheduled for itself from its conversation, by name.
     pub scheduled: BTreeMap<String, Scheduled>,
+    /// The id of the chat it talks in, once its first turn made it: each
+    /// turn after goes there while it takes messages.
+    pub chat: Option<String>,
 }
 
 /// When a schedule is due next, and what it was when that was worked

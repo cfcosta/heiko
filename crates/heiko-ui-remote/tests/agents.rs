@@ -40,7 +40,7 @@ fn agent(name: &str, status: Status, triggers: Vec<Trigger>) -> Agent {
         last: None,
         model: "gpt-6-luna".into(),
         effort: "low".into(),
-        main: None,
+        chat: None,
         secrets: Vec::new(),
         sandbox: None,
         notices: Vec::new(),
@@ -53,7 +53,7 @@ fn overview() -> Overview {
         agents: vec![
             agent(NEW, Status::Waiting, Vec::new()),
             Agent {
-                main: Some("agent-main".into()),
+                chat: Some("agent-main".into()),
                 ..agent(
                     AGENT,
                     Status::Working,
@@ -81,11 +81,9 @@ fn catalog() -> Catalog {
     let mut catalog = Catalog {
         repos: vec![
             Repo {
-                main: Some(id("main")),
                 ..Repo::new(REPO, "")
             },
             Repo {
-                main: Some(id("agent-main")),
                 kind: Some(heiko_agents::KIND.to_owned()),
                 ..Repo::new(AGENT, "")
             },

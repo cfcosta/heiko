@@ -358,8 +358,8 @@ pub struct SlotInfo {
     pub candidates: Vec<String>,
 }
 
-/// A repository runs work in: its path, trunk, main chat and what is
-/// not pushed are its own; everything else is its project's.
+/// A repository runs work in: its path and trunk are its own;
+/// everything else is its project's.
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 pub struct Repo {
     /// Its own id, which a move or a new name keeps.
@@ -372,10 +372,6 @@ pub struct Repo {
     pub name: String,
     /// Where its clone is.
     pub path: String,
-    /// Its main chat, which every other chat in it forks from and which
-    /// cannot be closed.
-    #[serde(default)]
-    pub main: Option<heiko_agent::tool::RunId>,
     /// Where it came from on the forge, as its full name
     /// (`owner/name`), when it did.
     #[serde(default)]
@@ -384,15 +380,6 @@ pub struct Repo {
     /// still lists them.
     #[serde(default)]
     pub hidden: bool,
-    /// How many of trunk's changes the forge does not have yet: what the
-    /// main chat would push (ADR 0023). Zero for a repository that did
-    /// not come from the forge.
-    #[serde(default)]
-    pub unpushed: u32,
-    /// The titles of those changes, the newest first, when the host
-    /// read them: what the inbox lists over Push.
-    #[serde(default)]
-    pub ahead: Vec<String>,
     /// Trunk's branch, which `origin/<trunk>` names on the forge.
     #[serde(default)]
     pub trunk: Option<String>,

@@ -1,7 +1,8 @@
-//! Landing forecasts through the real host and the workspace: a chat
+//! Landing forecasts through the real host and the workspace: a fork
 //! that finishes gets one in the background, and it follows the head it
-//! lands on. A chat lands on trunk (ADR 0076), so a chat that lands
-//! moves main, and the other chat's forecast changes with it.
+//! lands on. A fork lands on its parent (ADR 0076), so a sibling that
+//! lands moves the parent's head, and the other fork's forecast changes
+//! with it.
 
 #![allow(
     clippy::disallowed_methods,
@@ -87,6 +88,39 @@ fn start(
     workspace.read_with(cx, |ws, _| started(ws).expect("it started"))
 }
 
+/// Forks `parent` at its latest turn with `prompt`, as the person does
+/// from its chat, and returns the fork once the window lists it.
+fn fork(
+    workspace: &Entity<Workspace>,
+    cx: &mut VisualTestContext,
+    parent: &RunId,
+    prompt: &str,
+) -> RunId {
+    let before: Vec<RunId> = workspace.read_with(cx, |ws, _| {
+        ws.runs().iter().map(|run| run.id.clone()).collect()
+    });
+    workspace.update(cx, |ws, cx| {
+        cx.emit(WorkspaceEvent::Fork {
+            run: parent.clone(),
+            turn: None,
+            prompt: prompt.to_owned(),
+            model: ws.next_model().clone(),
+            images: Vec::new(),
+        });
+    });
+    let forked = |ws: &Workspace| {
+        ws.runs()
+            .iter()
+            .filter(|run| !before.contains(&run.id))
+            .find(|run| run.origin.parent() == Some(parent))
+            .map(|run| run.id.clone())
+    };
+    until(cx, "the fork to start", |cx| {
+        workspace.read_with(cx, |ws, _| forked(ws).is_some())
+    });
+    workspace.read_with(cx, |ws, _| forked(ws).expect("it forked"))
+}
+
 fn forecast(
     workspace: &Entity<Workspace>,
     cx: &mut VisualTestContext,
@@ -96,7 +130,9 @@ fn forecast(
 }
 
 #[gpui::test]
-fn a_finished_chat_is_forecast_again_when_main_moves(cx: &mut TestAppContext) {
+fn a_finished_fork_is_forecast_again_when_its_parent_moves(
+    cx: &mut TestAppContext,
+) {
     cx.executor().allow_parking();
     let src = tempfile::tempdir().unwrap();
     git(src.path(), &["init", "--quiet"]);
@@ -116,8 +152,9 @@ fn a_finished_chat_is_forecast_again_when_main_moves(cx: &mut TestAppContext) {
     let readme =
         |text: &str| json!({ "path": "hello/README.md", "content": text });
     let commit = |message: &str| json!({ "message": message });
-    // Two chats change the same line.
+    // A top-level run, then two forks of it that change the same line.
     let llm = ScriptedModel::new()
+        .turn(|t| t.text("started"))
         .turn(|t| t.tool_call("write", readme("one\n")))
         .turn(|t| t.tool_call("vcs_commit", commit("docs: one")))
         .turn(|t| t.text("one is done"))
@@ -171,9 +208,24 @@ fn a_finished_chat_is_forecast_again_when_main_moves(cx: &mut TestAppContext) {
         workspace.read_with(cx, |ws, _| !ws.catalog().repos.is_empty())
     });
 
-    // The first chat finishes: in the background, it is ready to land
+    let main = start(&workspace, &mut cx, "start");
+    until(&mut cx, "the parent to finish", |cx| {
+        workspace.read_with(cx, |ws, _| {
+            ws.run(&main).is_some_and(|view| !view.status.is_live())
+        })
+    });
+    let main_head = || {
+        checkout
+            .blocking()
+            .head(&heiko_vcs_host::Head::Run(main.clone()))
+            .unwrap()
+            .expect("main's head")
+    };
+    let before = main_head();
+
+    // The first fork finishes: in the background, it is ready to land
     // its one change.
-    let one = start(&workspace, &mut cx, "write one");
+    let one = fork(&workspace, &mut cx, &main, "write one");
     until(&mut cx, "the first chat's forecast", |cx| {
         forecast(&workspace, cx, &one).is_some()
     });
@@ -188,13 +240,10 @@ fn a_finished_chat_is_forecast_again_when_main_moves(cx: &mut TestAppContext) {
         let view = ws.run(&one).unwrap().clone();
         assert_eq!(ws.attention(&view), Attention::ReadyToLand { changes: 1 });
     });
-    // A forecast writes nothing: nothing landed, so the repository has
-    // no run for landings yet.
-    assert_eq!(host.block_on(host.catalog()).repos[0].main, None);
 
-    // The second changes the same line, and lands first: main moves,
-    // and the first chat would now conflict.
-    let two = start(&workspace, &mut cx, "write two");
+    // The second changes the same line, and lands first: its parent's
+    // head moves, and the first fork would now conflict.
+    let two = fork(&workspace, &mut cx, &main, "write two");
     until(&mut cx, "the second chat's forecast", |cx| {
         forecast(&workspace, cx, &two).is_some()
     });
@@ -204,7 +253,7 @@ fn a_finished_chat_is_forecast_again_when_main_moves(cx: &mut TestAppContext) {
     });
     until(
         &mut cx,
-        "the first chat's forecast after main moved",
+        "the first fork's forecast after its parent moved",
         |cx| {
             forecast(&workspace, cx, &one)
                 .is_some_and(|forecast| !forecast.conflicts.is_empty())
@@ -225,32 +274,34 @@ fn a_finished_chat_is_forecast_again_when_main_moves(cx: &mut TestAppContext) {
                 files: vec!["README.md".into()]
             }
         );
-        // The project's inbox has the one chat that needs the person.
+        // The project's inbox has the one fork that needs the person; the
+        // parent, finished, waits there for what it is for its own part.
         let project = ws.catalog().project_of_repo("hello").unwrap();
-        let chats: Vec<String> = ws
+        let forks: Vec<String> = ws
             .waiting_in(&project.id)
             .into_iter()
-            // The chat that landed proposed its issue's move: that
-            // is the issue's to answer.
+            // The fork that landed proposed its issue's move: that is
+            // the issue's to answer.
             .filter(|item| {
-                item.run.as_ref().is_some_and(|(_, rank)| {
-                    *rank != heiko_ui_remote::inbox::Rank::Move
+                item.run.as_ref().is_some_and(|(run, rank)| {
+                    *run != main && *rank != heiko_ui_remote::inbox::Rank::Move
                 })
             })
             .map(|item| item.id)
             .collect();
-        assert_eq!(chats.len(), 1, "{chats:?}");
+        assert_eq!(forks.len(), 1, "{forks:?}");
     });
-    // Forecasting changed nothing: main has the second chat's line.
-    let trunk = checkout.blocking().trunk().unwrap();
+    // Forecasting changed nothing: the parent has the second fork's line.
+    assert_ne!(main_head(), before);
     assert_eq!(
         checkout
             .blocking()
-            .file_at(&trunk, "README.md")
+            .file_at(&main_head(), "README.md")
             .unwrap()
             .unwrap()
             .0,
         b"two\n"
     );
+    drop(host);
     llm.assert_exhausted();
 }

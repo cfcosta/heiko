@@ -1,11 +1,11 @@
 //! What a plugin's host half drives of this host's conversations (ADR
-//! 0037): an agent's repository, made and listed, turns of its main
-//! chat that the agent's events start, and any chat a plugin wakes
+//! 0037): an agent's repository, made and listed, turns of the chat it
+//! talks in that the agent's events start, and any chat a plugin wakes
 //! later (ADR 0039).
 //!
-//! Whether a main chat is going is read here. Making an agent and
-//! starting a turn go to the interface, which shows the turn as it
-//! starts, then has the host start it ([`Host::attach`] answers them).
+//! Whether a chat is going is read here. Making an agent and starting a
+//! turn go to the interface, which shows the turn as it starts, then
+//! has the host start it ([`Host::attach`] answers them).
 
 use heiko_ui_plugin::{Conversations, Turn, Waking, registry::HostFuture};
 use tokio::sync::oneshot;
@@ -18,6 +18,13 @@ pub(super) enum Ask {
         kind: String,
         name: String,
         done: oneshot::Sender<anyhow::Result<()>>,
+    },
+    /// The chat `run` while it takes messages, else a new one in
+    /// `repo`'s project; its id answers.
+    Chat {
+        repo: String,
+        run: Option<String>,
+        done: oneshot::Sender<anyhow::Result<RunId>>,
     },
     Turn {
         turn: Turn,
@@ -79,16 +86,6 @@ impl Conversations for HostConversations {
         self.ask(move |done| Ask::MakeRepo { kind, name, done })
     }
 
-    fn main_of(&self, repo: &str) -> Option<String> {
-        self.list
-            .lock()
-            .expect("not poisoned")
-            .repos
-            .iter()
-            .find(|listed| listed.name == repo)
-            .and_then(|listed| listed.main.clone())
-    }
-
     fn project_of(&self, repo: &str) -> Option<heiko_ui_plugin::ProjectId> {
         self.list
             .lock()
@@ -97,13 +94,21 @@ impl Conversations for HostConversations {
             .map(|project| project.id.clone())
     }
 
-    fn running(&self, repo: &str) -> bool {
-        self.main_of(repo).is_some_and(|main| {
-            self.runs
-                .lock()
-                .expect("not poisoned")
-                .contains_key(&RunId(main.into()))
-        })
+    fn running(&self, run: &str) -> bool {
+        self.runs
+            .lock()
+            .expect("not poisoned")
+            .contains_key(&RunId(run.into()))
+    }
+
+    fn chat(
+        &self,
+        repo: &str,
+        run: Option<&str>,
+    ) -> HostFuture<'_, anyhow::Result<String>> {
+        let (repo, run) = (repo.to_owned(), run.map(str::to_owned));
+        let asked = self.ask(move |done| Ask::Chat { repo, run, done });
+        Box::pin(async move { Ok(asked.await?.0.to_string()) })
     }
 
     fn turn(&self, turn: Turn) -> HostFuture<'_, anyhow::Result<()>> {

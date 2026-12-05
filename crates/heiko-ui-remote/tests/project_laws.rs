@@ -56,7 +56,6 @@ fn world(tc: &hegel::TestCase) -> (Catalog, Vec<RunView>) {
             let name = format!("{project}-r{r}");
             let main = RunId(format!("{name}-main").into());
             catalog.repos.push(Repo {
-                main: Some(main.clone()),
                 ..Repo::new(&*name, format!("/home/p/{name}"))
                     .in_project(&*project)
             });
@@ -262,7 +261,6 @@ fn a_hidden_projects_runs_are_in_history_alone(cx: &mut TestAppContext) {
     let mut catalog = Catalog {
         repos: vec![
             Repo {
-                main: Some(RunId("a-main".into())),
                 ..Repo::new("a", "/a")
             },
             Repo::new("b", "/b"),
@@ -342,7 +340,6 @@ fn a_project_with_no_repository_left_stays_listed(cx: &mut TestAppContext) {
             let name = format!("{project}-r{r}");
             let main = RunId(format!("{name}-main").into());
             catalog.repos.push(Repo {
-                main: Some(main.clone()),
                 ..Repo::new(&*name, format!("/home/p/{name}"))
                     .in_project(project)
             });

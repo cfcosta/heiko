@@ -30,11 +30,9 @@ fn catalog() -> Catalog {
     Catalog {
         repos: vec![
             Repo {
-                main: Some(id("main")),
                 ..Repo::new(REPO, "")
             },
             Repo {
-                main: Some(id("agent-main")),
                 kind: Some(heiko_agents::KIND.to_owned()),
                 model: Some(agents_model()),
                 ..Repo::new(AGENT, "")

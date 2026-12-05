@@ -72,12 +72,10 @@ fn catalog() -> Catalog {
         ],
         repos: vec![
             Repo {
-                main: Some(id("plugins-main")),
                 kind: Some(heiko_luau_plugins::KIND.to_owned()),
                 ..Repo::new(OWN, "")
             },
             Repo {
-                main: Some(id("main")),
                 ..Repo::new(REPO, "")
             },
         ],

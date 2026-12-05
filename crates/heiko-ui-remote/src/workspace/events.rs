@@ -22,7 +22,6 @@ use super::{
 use crate::{
     catalog::Catalog,
     class_a::{ClassAState, PersistedClassA, now_nanos},
-    push::PushState,
     route::Route,
     setup::SetupStep,
     theme::PHONE_MAX,
@@ -399,9 +398,6 @@ impl Workspace {
             HostUpdate::PullRequestMerged { run, prs } => {
                 self.set_pull_request_merged(&run, prs, cx)
             }
-            HostUpdate::Pushed { repo, result } => {
-                self.pushed(&repo, result, cx)
-            }
             HostUpdate::LandingPreview { run, preview } => {
                 self.set_landing_preview(&run, preview, cx)
             }
@@ -415,9 +411,6 @@ impl Workspace {
             }
             HostUpdate::Landed { run, landing } => {
                 self.landed(&run, landing, cx)
-            }
-            HostUpdate::LandedIn { run, repo, landing } => {
-                self.landed_in(&run, &repo, landing, cx)
             }
             HostUpdate::RepoForecast {
                 run,
@@ -547,24 +540,8 @@ impl Workspace {
                 self.plugin_reply(&plugin, reply, asker, cx);
             }
             HostUpdate::Titled { run, title } => self.retitle(&run, title, cx),
-            HostUpdate::Repo {
-                project,
-                repo,
-                main,
-            } => {
-                let main = main.map(|main| {
-                    let id = main.id.clone();
-                    self.add_history(vec![*main], cx);
-                    id
-                });
+            HostUpdate::Repo { project, repo } => {
                 self.add_repo(project, *repo, cx);
-                // Waiting on a new run with no chat open, the person
-                // talks to the repository's main next, not to a chat
-                // forked from it.
-                let waiting = self.route == Route::NewRun;
-                if let Some(main) = main.filter(|_| waiting) {
-                    self.navigate(Route::Run(main), cx);
-                }
             }
             HostUpdate::Setup(update) => self.update_setup(update, cx),
             HostUpdate::Snapshot(synced) => {
@@ -786,14 +763,6 @@ impl Workspace {
                     effects,
                 });
             }
-        }
-        // A main chat's new run puts away the card of its last push.
-        if let RunEvent::RunStart { run, .. } = event
-            && let Some(repo) = self.main_repo(run).map(str::to_owned)
-        {
-            self.pushes.retain(|pushing, state| {
-                *pushing != repo || matches!(state, PushState::Pushing { .. })
-            });
         }
         // A fork that finishes waits in its parent's chat, to land or
         // be dropped.

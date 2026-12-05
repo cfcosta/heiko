@@ -236,10 +236,10 @@ pub struct Agent {
     pub last: Option<Last>,
     pub model: String,
     pub effort: String,
-    /// The id of its main chat, which is the agent's conversation, once
-    /// made: what its row and its card open.
+    /// The id of the chat it talks in, once its first turn made it:
+    /// what its row and its card open.
     #[serde(default)]
-    pub main: Option<String>,
+    pub chat: Option<String>,
     /// The secrets its live version's triggers name, and whether heiko's
     /// secret store holds each: its page asks the person for the rest.
     #[serde(default)]
@@ -364,11 +364,11 @@ impl Overview {
         self.agents.iter().find(|agent| agent.name == name)
     }
 
-    /// The agent named `name` whose conversation the run `run` is: its
-    /// main chat, not a chat or sub-agent beside it.
-    pub fn agent_of_main(&self, name: &str, run: &str) -> Option<&Agent> {
+    /// The agent named `name` whose conversation the run `run` is: the
+    /// chat it talks in, not a chat or sub-agent beside it.
+    pub fn agent_of_chat(&self, name: &str, run: &str) -> Option<&Agent> {
         self.agent(name)
-            .filter(|agent| agent.main.as_deref() == Some(run))
+            .filter(|agent| agent.chat.as_deref() == Some(run))
     }
 }
 

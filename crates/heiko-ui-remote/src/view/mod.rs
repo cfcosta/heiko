@@ -227,14 +227,20 @@ impl RunView {
         })
     }
 
-    /// Whether a run that works in several repositories landed in each.
-    pub fn landed_everywhere(&self) -> bool {
-        self.repos.len() > 1
-            && self.repos.iter().all(|repo| {
-                self.landings.iter().any(|landing| {
-                    &landing.repo == repo && landing.landed.is_some()
-                })
-            })
+    /// Marks it landed in every repository it works in, as a fork's
+    /// landing lands it in all at once (ADR 0076): each with the changes
+    /// its forecast there counted.
+    pub fn landed_everywhere_now(&mut self) {
+        self.settle_landings();
+        for landing in &mut self.landings {
+            landing.landed = Some(
+                landing
+                    .forecast
+                    .take()
+                    .map_or(0, |forecast| forecast.changes),
+            );
+            landing.failed = None;
+        }
     }
 
     /// Removes pending context-rewrite keys for plugins matching `drop`.

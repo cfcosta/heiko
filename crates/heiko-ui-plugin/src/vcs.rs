@@ -642,10 +642,9 @@ pub trait Repository: Send + Sync {
     /// The names of the workspaces runs have ([`Held::workspaces`]).
     fn workspaces(&self) -> HostFuture<'_, anyhow::Result<Vec<String>>>;
 
-    /// Brings the main chat's workspace `workspace` up to trunk, which
-    /// moves without it on an update: its work goes onto trunk's head,
-    /// so its next commit moves trunk forward, not aside. A workspace
-    /// that is not there is left be.
+    /// Brings the workspace `workspace` up to trunk, which moves without
+    /// it on an update: the checkout's default workspace mirrors trunk
+    /// this way (ADR 0077). A workspace that is not there is left be.
     fn catch_up<'a>(
         &'a self,
         workspace: &'a str,

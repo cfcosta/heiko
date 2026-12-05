@@ -397,8 +397,8 @@ impl Heiko {
             asked,
             prompts: 0,
         };
-        // The first repository's main chat has a turn, which new chats
-        // can start from.
+        // A top-level chat of the first repository has a turn, which new
+        // chats can start from.
         let main = heiko.main_of("repo");
         heiko.say_to(Who::Computer, &main, "the first turn".into());
         heiko.host_settles();
@@ -633,7 +633,7 @@ impl Heiko {
             device.workspace.read_with(&device.cx, |ws, _| {
                 ws.runs()
                     .iter()
-                    .filter(|run| ws.is_main(&run.id))
+                    .filter(|run| run.origin == Origin::Root)
                     .map(|run| {
                         (run.id.clone(), Workspace::last_fork_turn_of(run))
                     })
@@ -718,7 +718,7 @@ impl Heiko {
                     ws.runs()
                         .iter()
                         .filter(|run| {
-                            ws.is_main(&run.id) && !run.status.is_live()
+                            run.origin == Origin::Root && !run.status.is_live()
                         })
                         .cloned()
                         .collect()
@@ -728,6 +728,9 @@ impl Heiko {
         let waiting = self.gate.waiting();
         let text = self.prompt();
         self.say_to(who, &main, text);
+        // Class A LWW: writing reopens a closed chat in creation order, a
+        // top-level one too (no run stays open for good, ADR 0076).
+        self.asked.borrow_mut().closed.remove(&main);
         // A phone's message goes up first.
         if let Who::Phone(phone) = who {
             while self.deliver(phone, false) {}
@@ -761,7 +764,7 @@ impl Heiko {
                     ws.runs()
                         .iter()
                         .find(|run| {
-                            ws.is_main(&run.id)
+                            run.origin == Origin::Root
                                 && Workspace::last_fork_turn_of(run) >= 1
                         })
                         .map(|run| run.id.clone())
@@ -1018,10 +1021,9 @@ fn a_sub_agent_closed_on_a_phone_before_cancel_is_still_marked_dropped() {
 fn saying_to_a_hidden_project_s_main_from_a_phone_converges_crdt() {
     let mut heiko = Heiko::new(1);
     let other = heiko.host.project_of("other").expect("listed");
-    let other_main = heiko.host.block_on(heiko.host.main_of("other")).unwrap();
+    let other_main = heiko.main_of("other");
 
-    // Phone hides "other"'s project locally (so
-    // `phone.is_main(other_main)` becomes false) and then sends a message
+    // Phone hides "other"'s project locally and then sends a message
     // to `other_main`, stamping `closed(other_main) = false` in its Class
     // A CRDT before the computer has processed `HideProject`.
     let phone = heiko.device(Who::Phone(0));
@@ -1117,7 +1119,7 @@ fn a_sub_agent_cancelled_before_phone_say_converges_closed() {
 fn closing_a_hidden_project_s_main_from_a_phone_converges_closed() {
     let mut heiko = Heiko::new(1);
     let other = heiko.host.project_of("other").expect("listed");
-    let other_main = heiko.host.block_on(heiko.host.main_of("other")).unwrap();
+    let other_main = heiko.main_of("other");
 
     // Computer hides "other"'s project, then phone closes `other_main`
     // (which is no longer a listed project's main chat). Host must accept

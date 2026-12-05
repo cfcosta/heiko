@@ -20,7 +20,7 @@ use heiko_ui_plugin::{
 use crate::{
     catalog::{Project, Repo},
     route::Route,
-    view::{ChildKind, ChildRun, Item, Origin, RunView},
+    view::{ChildKind, ChildRun, Origin, RunView},
     workspace::{Workspace, WorkspaceEvent},
 };
 
@@ -32,15 +32,9 @@ pub const RUNS_SHOWN: usize = 5;
 pub struct ProjectRows<'a> {
     pub project: &'a Project,
     pub open: bool,
-    /// The runs listed: each repository's main chat first, in the
-    /// project's order, then others newest first; forks and sub-agents
-    /// go under them.
+    /// The runs listed: active chats newest first, then finished
+    /// chats; forks and sub-agents go under them.
     pub runs: Vec<&'a RunView>,
-    /// How many of [`Self::runs`] are main chats, at its start.
-    pub mains: usize,
-    /// How many of a main chat's chats are listed under it, newest
-    /// first; `None` when there is no main chat or all are.
-    pub main_children: Option<usize>,
     /// The runs are a filter's matches, listed without what is under
     /// them.
     pub flat: bool,
@@ -270,41 +264,9 @@ impl Workspace {
         self.rows_of(self.catalog.project_of_repo(name)?, true, "")
     }
 
-    /// `repo`'s main chat while nothing was said in it: a new run there
-    /// goes to main, since a chat forked from it would start from
-    /// nothing.
-    pub fn fresh_main(&self, repo: &str) -> Option<RunId> {
-        let main = self.catalog.repo(repo)?.main.as_ref()?;
-        self.run(main)
-            .filter(|view| {
-                !view.status.is_live()
-                    && view.ending.is_none()
-                    && !view
-                        .items
-                        .iter()
-                        .any(|item| matches!(item, Item::User(_)))
-            })
-            .map(|view| view.id.clone())
-    }
-
     /// A repository by name, or an empty one when it is not listed.
     pub fn repo_named(&self, name: &str) -> &Repo {
         self.catalog.repo(name).unwrap_or(&NO_REPO)
-    }
-
-    /// Whether `run` is a listed repository's main chat, which every
-    /// other chat in the repository forks from and which cannot be
-    /// closed. The main chat of a removed repository, or of a hidden
-    /// project's, is a chat like any other: it can be closed.
-    pub fn is_main(&self, run: &RunId) -> bool {
-        self.catalog.repos.iter().any(|repo| {
-            repo.main.as_ref() == Some(run)
-                && !repo.hidden
-                && self
-                    .catalog
-                    .project(&repo.project)
-                    .is_none_or(|project| !project.hidden)
-        })
     }
 
     /// `run`'s forks and sub-agents, newest first, as every board of ADR
@@ -362,22 +324,16 @@ impl Workspace {
     }
 
     /// A project's listed runs as its tree has them: each run, then its
-    /// listed conversations newest first (a main chat's, at most
-    /// `rows.main_children`), each with what is under it, then its
-    /// children with no conversation here. A filter's matches are listed
-    /// alone.
+    /// listed conversations newest first, each with what is under it,
+    /// then its children with no conversation here. A filter's matches
+    /// are listed alone.
     pub fn project_tree<'a>(
         &'a self,
         rows: &ProjectRows<'a>,
     ) -> Vec<TreeRow<'a>> {
         let mut tree = Vec::new();
-        for (n, run) in rows.runs.iter().enumerate() {
-            let limit = if n < rows.mains {
-                rows.main_children
-            } else {
-                None
-            };
-            self.tree_rows(&mut tree, run, 0, limit, rows.flat);
+        for run in &rows.runs {
+            self.tree_rows(&mut tree, run, 0, rows.flat);
         }
         tree
     }
@@ -387,7 +343,6 @@ impl Workspace {
         tree: &mut Vec<TreeRow<'a>>,
         run: &'a RunView,
         depth: usize,
-        limit: Option<usize>,
         flat: bool,
     ) {
         // A fork is a conversation of its own: it opens like one.
@@ -411,9 +366,8 @@ impl Workspace {
         if !has || folded {
             return;
         }
-        let shown = limit.unwrap_or(usize::MAX);
-        for child in children.into_iter().take(shown) {
-            self.tree_rows(tree, child, depth + 1, None, false);
+        for child in children {
+            self.tree_rows(tree, child, depth + 1, false);
         }
         for child in others {
             tree.push(TreeRow::Child {
@@ -428,35 +382,22 @@ impl Workspace {
         self.open_projects.contains(id)
     }
 
-    /// The main chats of `project`'s repositories, in the project's
-    /// order.
-    pub fn mains_of<'a>(&'a self, project: &'a ProjectId) -> Vec<&'a RunView> {
-        self.catalog
-            .repos_of(project)
-            .into_iter()
-            .filter_map(|repo| self.run(repo.main.as_ref()?))
-            .collect()
-    }
-
     /// Runs of `project` that are not a fork or sub-agent of another:
-    /// its repositories' main chats first, then active chats newest
-    /// first, then finished chats.
+    /// active chats newest first, then finished chats.
     pub fn root_runs<'a>(
         &'a self,
         project: &'a ProjectId,
     ) -> impl Iterator<Item = &'a RunView> {
-        let mains = self.mains_of(project);
-        let mut others: Vec<&'a RunView> = self
+        let mut roots: Vec<&'a RunView> = self
             .runs_of(project)
             .filter(|run| {
                 run.origin == Origin::Root
-                    && !self.is_main(&run.id)
                     && !self.closed.contains(&run.id)
                     && !self.in_removed_repo(run)
             })
             .collect();
-        others.sort_by_key(|view| self.tree_tier(view));
-        mains.into_iter().chain(others)
+        roots.sort_by_key(|view| self.tree_tier(view));
+        roots.into_iter()
     }
 
     /// Whether `run`'s project is hidden: the sidebar, search and Home
@@ -524,37 +465,9 @@ impl Workspace {
         let all: Vec<&RunView> = self.root_runs(id).collect();
         let live = self.runs_of(id).filter(|run| run.status.is_live()).count();
         let everything = self.all_runs.contains(id);
-        // With a main chat, the chats under it are what gets long.
-        let mains = self.mains_of(id);
-        let chats_of = |main: &RunView| self.sidebar_children(main).count();
-        let chats: usize = mains.iter().map(|main| chats_of(main)).sum();
-        let total = all.len() + chats;
+        let total = all.len();
         let named = project.name.to_lowercase().contains(filter);
         if filter.is_empty() || named {
-            if !mains.is_empty() {
-                let shown: usize = mains
-                    .iter()
-                    .map(|main| {
-                        let chats = chats_of(main);
-                        if everything {
-                            chats
-                        } else {
-                            chats.min(RUNS_SHOWN)
-                        }
-                    })
-                    .sum();
-                return Some(ProjectRows {
-                    project,
-                    open,
-                    runs: all,
-                    mains: mains.len(),
-                    main_children: (shown < chats).then_some(RUNS_SHOWN),
-                    flat: false,
-                    older: chats - shown,
-                    total,
-                    live,
-                });
-            }
             let shown = if everything {
                 total
             } else {
@@ -564,8 +477,6 @@ impl Workspace {
                 project,
                 open,
                 runs: all[..shown].to_vec(),
-                mains: 0,
-                main_children: None,
                 flat: false,
                 older: total - shown,
                 total,
@@ -586,8 +497,6 @@ impl Workspace {
             project,
             open: true,
             runs,
-            mains: 0,
-            main_children: None,
             flat: true,
             older: 0,
             total,
@@ -643,17 +552,26 @@ impl Workspace {
         cx.emit(WorkspaceEvent::OpenProjects(open));
     }
 
-    /// Opens an agent's conversation: its repository's main chat, with
-    /// the inspector beside it, where the agent's panel is (ADR 0037).
+    /// The chat the agent `name` talks in, once the window knows it: the
+    /// oldest chat of its project that is not a fork or sub-agent (run
+    /// ids sort by when they were made).
+    pub fn agent_chat(&self, name: &str) -> Option<&RunView> {
+        let project = &self.catalog.repo(name)?.project;
+        self.runs_of(project)
+            .filter(|run| run.origin == Origin::Root)
+            .min_by(|a, b| a.id.0.cmp(&b.id.0))
+    }
+
+    /// Opens an agent's conversation: the chat it talks in, with the
+    /// inspector beside it, where the agent's panel is (ADR 0037).
     pub fn open_agent(&mut self, name: &str, cx: &mut Context<Self>) {
-        let repo = self.catalog.repo(name);
-        let main = repo.and_then(|repo| repo.main.clone());
+        let chat = self.agent_chat(name).map(|chat| chat.id.clone());
         // Without a conversation yet, its kind's page.
-        let own = repo.and_then(|repo| repo.kind.clone());
-        match main {
-            Some(main) => {
+        let own = self.catalog.repo(name).and_then(|repo| repo.kind.clone());
+        match chat {
+            Some(chat) => {
                 self.details_open = true;
-                self.navigate(Route::Run(main), cx)
+                self.navigate(Route::Run(chat), cx)
             }
             None => {
                 let page =
@@ -677,10 +595,7 @@ impl Workspace {
         name: &str,
         cx: &mut Context<Self>,
     ) -> bool {
-        let known = self
-            .catalog
-            .repo(name)
-            .is_some_and(|repo| repo.main.is_some());
+        let known = self.agent_chat(name).is_some();
         if known {
             self.open_agent(name, cx);
         }

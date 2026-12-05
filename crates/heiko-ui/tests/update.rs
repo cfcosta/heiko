@@ -61,17 +61,6 @@ fn updates_round_trip() {
             result: Err("it has children".into()),
         },
         HostUpdate::ResumeFailed(run.clone()),
-        HostUpdate::Pushed {
-            repo: "heiko-agent".into(),
-            result: Ok(demo::pushed()),
-        },
-        HostUpdate::Pushed {
-            repo: "heiko-agent".into(),
-            result: Err(heiko_ui_remote::push::PushFailure::Moved {
-                branch: "main".into(),
-                ahead: 3,
-            }),
-        },
         HostUpdate::Titled {
             run,
             title: "Fix the retry loop".into(),

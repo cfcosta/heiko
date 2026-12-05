@@ -124,26 +124,20 @@ first its home. Every repository belongs to exactly one project.
 - A project is the scope of every plugin's data, settings copy, pages
   and store (`points::AtProject`, `HostHalf::project_data`, one database
   per plugin and project). The page parameter `project` carries its id.
-- A repository keeps what is its own: its checkout, trunk, main chat,
-  land queue, and what is not pushed. Cloning, updating, landing and
-  pushing work on one repository.
+- A repository keeps what is its own: its checkout and trunk, which
+  mirrors the forge's default branch (ADR 0077). It has no main run
+  (ADR 0076). Cloning and updating work on one repository.
 - A run belongs to a project and records the repositories it works in,
   its home first (`HostRecord { project, repos }`). The interface takes a
   run's project from where its home repository is now, so a repository
   that moves to another project takes its runs along.
-- A run starts in one repository and asks before it works in another
-  of its project: its `enter_repository` tool waits for the person
-  (`host/entering.rs`, `Host::repository_asks`,
-  `Host::answer_repository_ask`). Allowed, it gets a workspace of the
-  same name in that repository (`Host::enter_repository`), the store
-  keeps an `EnteredRecord`, and its tools reach the files as
-  `@<repository>/<path>` (`docs/reference/tools.md`). A main chat and a
-  sub-agent keep to their repository.
-- Such a run lands once in each repository, on that repository's main
-  chat and through its queue (`Host::queue_landing_in`,
-  `Host::queue_landing_all`). One that cannot land leaves the others as
-  they are. The run ends once it landed in each; until then it takes no
-  more messages.
+- A run has every repository of its project mounted in its workspace,
+  as `<run-ws>/<repo-name>/` (ADR 0076), and reaches each one's files
+  there. A sub-agent works in its caller's repository.
+- A fork lands on its parent in every repository it changed at once
+  (`Host::land_all_atomic`); one that would conflict lands in none. A
+  top-level run lands nowhere: it ships a pull request per repository
+  it changed (ADR 0077).
 - The catalog (`heiko-ui-remote/src/catalog.rs`) carries the projects
   and the repositories to every interface, the phone's too. A removed
   project or repository stays in it, marked hidden: its runs leave the

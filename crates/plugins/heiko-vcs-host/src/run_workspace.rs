@@ -179,9 +179,6 @@ pub struct RunWorkspace {
     base: Option<String>,
     /// The run the workspace serves, once it has started.
     run: Arc<Mutex<Option<RunId>>>,
-    /// The head the run's commits move, instead of its own: a main
-    /// chat's, which commits on trunk.
-    commits_to: Option<Head>,
     /// A failed end-of-run commit, shared with the caller that spawned it.
     finalization_error: Arc<Mutex<Option<String>>>,
     /// The other repositories the run works in, when this is its home.
@@ -214,25 +211,14 @@ impl RunWorkspace {
             observers: Vec::new(),
             base: None,
             run: Arc::default(),
-            commits_to: None,
             finalization_error: Arc::default(),
             entered: EnteredRepos::default(),
         })
     }
 
-    /// Moves `head` with the run's commits instead of the run's own: a
-    /// repository's main chat commits on trunk's branch.
-    pub fn commits_to(mut self, head: impl Into<Head>) -> Self {
-        self.commits_to = Some(head.into());
-        self
-    }
-
-    /// The head `run`'s commits move: [`Self::commits_to`]'s, else the
-    /// run's own.
+    /// The head `run`'s commits move: its own.
     pub fn head_of(&self, run: &RunId) -> Head {
-        self.commits_to
-            .clone()
-            .unwrap_or_else(|| Head::Run(run.clone()))
+        Head::Run(run.clone())
     }
 
     /// Starts a new run's workspace on `commit` (a full commit id in
@@ -649,11 +635,6 @@ impl PluginRun for Turns {
     }
 }
 
-/// What `vcs_land` answers on a main chat, which commits on trunk.
-pub const MAIN_DOES_NOT_LAND: &str = "The main chat commits straight to \
-    trunk, so it has nothing to land: commit with `vcs_commit` and you \
-    are done.";
-
 /// What `vcs_land` answers on a sub-agent, which lands as it ends.
 pub const SUB_AGENTS_DO_NOT_LAND: &str = "A sub-agent's commits land on its \
     caller when it ends, so it has nothing to propose: commit with \
@@ -708,12 +689,6 @@ impl JjRunWorkspace {
         })
     }
 
-    /// Moves `head` with the run's commits ([`RunWorkspace::commits_to`]).
-    pub fn commits_to(mut self, head: impl Into<Head>) -> Self {
-        self.workspace = self.workspace.commits_to(head);
-        self
-    }
-
     /// Starts the run on `commit` ([`RunWorkspace::with_base`]).
     pub fn with_base(mut self, commit: impl Into<String>) -> Self {
         self.workspace = self.workspace.with_base(commit);
@@ -739,15 +714,14 @@ impl kernel::RunWorkspace for JjRunWorkspace {
         self.turns.clone()
     }
 
-    /// A chat proposes its landing with `vcs_land`; a main chat and a
-    /// sub-agent declare it all the same, refusing, so every run's tools
-    /// match and read each other's prompt cache (ADR 0022).
+    /// A chat proposes its landing with `vcs_land`; a sub-agent declares
+    /// it all the same, refusing, so every run's tools match and read
+    /// each other's prompt cache (ADR 0022).
     fn agent_plugins(&self) -> Vec<Box<dyn Plugin>> {
         let tools = VcsPlugin::new(self.workspace.vcs().clone())
             .reaching(self.workspace.entered().clone());
         let tools = match self.kind {
             RunKind::Chat => tools.landing(),
-            RunKind::Main => tools.refusing_landing(MAIN_DOES_NOT_LAND),
             RunKind::SubAgent => tools.refusing_landing(SUB_AGENTS_DO_NOT_LAND),
         };
         vec![Box::new(tools), Box::new(self.workspace.clone())]

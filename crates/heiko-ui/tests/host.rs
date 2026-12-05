@@ -197,14 +197,12 @@ fn until_end(events: &mut UnboundedReceiver<RunEvent>) -> Vec<RunEvent> {
     panic!("no RunEnd within {WAIT:?}: {seen:?}");
 }
 
-/// Each repository has a main chat from the start: finished, empty and
-/// open for good. A new chat forks it, at its start while it has no
-/// turn, then at its latest. The main chat commits on trunk: a chat that
-/// lands on it moves trunk, so do its own commits, and it has nothing
-/// to merge.
+/// A repository has no main chat (ADR 0076): a new chat is a top-level
+/// run of its own, a fork forks the run chosen and sees its
+/// conversation, and a top-level run lands nowhere: it ships a pull
+/// request instead (ADR 0077), and trunk stays where it was.
 #[test]
-fn new_chats_fork_the_repository_main_chat() {
-    let write = |path: &str| serde_json::json!({ "path": path, "content": format!("{path}\n") });
+fn chats_are_top_level_and_forks_fork_the_run_chosen() {
     let commit = |message: &str| serde_json::json!({ "message": message });
     let llm = ScriptedModel::new()
         .turn(|t| t.text("first"))
@@ -217,46 +215,8 @@ fn new_chats_fork_the_repository_main_chat() {
             )
         })
         .turn(|t| t.tool_call("vcs_commit", commit("feat: a")))
-        .turn(|t| t.text("wrote a"))
-        .turn(|t| t.tool_call("write", write("b.txt")))
-        .turn(|t| t.tool_call("vcs_commit", commit("feat: b")))
-        .turn(|t| t.text("wrote b"));
+        .turn(|t| t.text("wrote a"));
     let (host, mut events) = host(llm.clone());
-    let main = host.block_on(host.main_of(REPO)).unwrap();
-    assert_eq!(
-        host.block_on(host.main_of(REPO)).unwrap(),
-        main,
-        "made once"
-    );
-    let listed = host.block_on(host.history()).unwrap();
-    let view = listed.iter().find(|view| view.id == main).unwrap();
-    assert_eq!((view.title.as_str(), &view.origin), ("main", &Origin::Root));
-    assert_eq!(view.status, RunStatus::Finished(StopReason::Stop));
-    assert_eq!(home_of(&host, view), REPO);
-    assert_eq!(Some(&view.project), host.project_of(REPO).as_ref());
-    assert!(
-        host.block_on(host.set_closed(&main, true)).is_err(),
-        "main stays open"
-    );
-    let repo = host.block_on(host.catalog()).repos[0].clone();
-    assert_eq!(repo.main.as_ref(), Some(&main), "the sidebar knows it");
-    // It has a view to send with the repository when it is added.
-    let sent = host
-        .block_on(host.main_view(&repo))
-        .unwrap()
-        .expect("the chat is stored");
-    assert_eq!(
-        (
-            &sent.id,
-            sent.title.as_str(),
-            home_of(&host, &sent).as_str(),
-            &sent.origin
-        ),
-        (&main, "main", REPO, &Origin::Root)
-    );
-
-    // Under ADR 0076 a new chat starts as an independent Root run, not
-    // a fork of any pre-created main chat.
     let first = host
         .block_on(host.start("one", &ModelChoice::default(), REPO))
         .unwrap();
@@ -264,58 +224,47 @@ fn new_chats_fork_the_repository_main_chat() {
     until_end(&mut events);
     wait_until_done(&host, &first.id);
 
-    // Explicit forking still forks from the chosen run and inherits its
-    // conversation.
-    host.block_on(host.resume(&main, "hello main", &ModelChoice::default()))
-        .unwrap();
+    // Forking forks from the chosen run and inherits its conversation.
+    host.block_on(host.resume(
+        &first.id,
+        "hello first",
+        &ModelChoice::default(),
+    ))
+    .unwrap();
     until_end(&mut events);
-    wait_until_done(&host, &main);
+    wait_until_done(&host, &first.id);
     let second = host
-        .block_on(host.fork(&main, None, "two", &ModelChoice::default()))
+        .block_on(host.fork(&first.id, None, "two", &ModelChoice::default()))
         .unwrap();
     assert_eq!(
         second.origin,
         Origin::Fork {
-            from: main.clone(),
-            turn: 1
+            from: first.id.clone(),
+            turn: 2
         }
     );
     until_end(&mut events);
     wait_until_done(&host, &second.id);
     let asked = llm.requests().pop().unwrap();
     assert!(
-        format!("{:?}", asked.transcript).contains("hello main"),
-        "the chat saw main's conversation"
+        format!("{:?}", asked.transcript).contains("hello first"),
+        "the fork saw its parent's conversation"
     );
 
-    // A chat's work lands on main, which takes its workspace then.
+    // A top-level chat's work does not land: trunk stays as it was.
     let third = host
         .block_on(host.start("three", &ModelChoice::default(), REPO))
         .unwrap();
     until_end(&mut events);
     wait_until_done(&host, &third.id);
-    host.block_on(host.land(&third.id)).unwrap();
-    let dir = host.block_on(host.workspace(&main)).unwrap();
-    assert_eq!(
-        std::fs::read_to_string(dir.join("a.txt")).unwrap(),
-        "a.txt\n"
-    );
+    let refused = host.block_on(host.land(&third.id)).unwrap_err();
+    assert!(format!("{refused:#}").contains("top-level"), "{refused:#}");
     let checkout = common::checkout(&host, REPO);
-    let on_trunk = |path: &str| {
-        checkout
-            .blocking()
-            .file_at(&checkout.blocking().trunk().unwrap(), path)
-            .unwrap()
-            .map(|(bytes, _)| bytes)
-    };
-    assert_eq!(on_trunk("a.txt").as_deref(), Some(&b"a.txt\n"[..]));
-
-    // The main chat's own commit moves trunk too.
-    host.block_on(host.resume(&main, "write b", &ModelChoice::default()))
-        .unwrap();
-    until_end(&mut events);
-    wait_until_done(&host, &main);
-    assert_eq!(on_trunk("b.txt").as_deref(), Some(&b"b.txt\n"[..]));
+    let trunk = checkout.blocking().trunk().unwrap();
+    assert_eq!(checkout.blocking().file_at(&trunk, "a.txt").unwrap(), None);
+    // Nothing made a run of its own for the repository.
+    let listed = host.block_on(host.history()).unwrap();
+    assert_eq!(listed.len(), 3, "{listed:?}");
     llm.assert_exhausted();
 }
 
@@ -557,13 +506,12 @@ fn a_run_can_be_cancelled_from_the_ui() {
     assert_eq!(ends, [StopReason::Cancelled]);
 }
 
-/// Sends `prompt` to the repository's main chat, the top-level run the
+/// Starts a top-level run in the repository with `prompt`, the run the
 /// others nest under (runs nest one level), and returns its id.
-fn on_main(host: &Host, prompt: &str) -> heiko_agent::tool::RunId {
-    let main = host.block_on(host.main_of(REPO)).unwrap();
-    host.block_on(host.resume(&main, prompt, &ModelChoice::default()))
-        .unwrap();
-    main
+fn top_level(host: &Host, prompt: &str) -> heiko_agent::tool::RunId {
+    host.block_on(host.start(prompt, &ModelChoice::default(), REPO))
+        .unwrap()
+        .id
 }
 
 /// A message heiko started a turn with (a report, an agent's events) is
@@ -576,7 +524,7 @@ fn heiko_s_message_is_heiko_s_in_a_stored_run() {
         .turn(|t| t.text("noted"))
         .turn(|t| t.text("again"));
     let (host, mut events) = host(llm);
-    let main = on_main(&host, "hello");
+    let main = top_level(&host, "hello");
     until_end(&mut events);
     wait_until_done(&host, &main);
     let report = "Two chats landed on main.";
@@ -661,7 +609,7 @@ fn forks_start_from_a_turn_and_come_back_in_history() {
     .map(Checkout::from)
     .unwrap();
 
-    let write = |content: &str| serde_json::json!({ "path": "a.txt", "content": content });
+    let write = |content: &str| serde_json::json!({ "path": format!("{REPO}/a.txt"), "content": content });
     let commit = |message: &str| serde_json::json!({ "message": message });
     let llm = ScriptedModel::new()
         .turn(|t| t.tool_call("write", write("one\n")))
@@ -680,12 +628,12 @@ fn forks_start_from_a_turn_and_come_back_in_history() {
         )),
     );
 
-    let main = on_main(&host, "write a.txt twice");
+    let main = top_level(&host, "write a.txt twice");
     until_end(&mut events);
     wait_until_done(&host, &main);
     let main_dir = host.block_on(host.workspace(&main)).unwrap();
     assert_eq!(
-        std::fs::read_to_string(main_dir.join("a.txt")).unwrap(),
+        std::fs::read_to_string(main_dir.join(REPO).join("a.txt")).unwrap(),
         "two\n"
     );
     // The user's clone is untouched.
@@ -811,8 +759,8 @@ fn a_fork_lands_on_its_parent_and_closes() {
         |path: &str| serde_json::json!({ "path": path, "content": "x\n" });
     let commit = |message: &str| serde_json::json!({ "message": message });
     let llm = ScriptedModel::new()
-        .turn(|t| t.tool_call("write", write("a.txt")))
-        .turn(|t| t.tool_call("write", write("b.txt")))
+        .turn(|t| t.tool_call("write", write("repo/a.txt")))
+        .turn(|t| t.tool_call("write", write("repo/b.txt")))
         .turn(|t| t.tool_call("vcs_commit", commit("feat: a and b")))
         .turn(|t| t.text("done"))
         .turn(|t| t.tool_call("write", write("repo/c.txt")))
@@ -827,7 +775,7 @@ fn a_fork_lands_on_its_parent_and_closes() {
         )),
     );
 
-    let main = on_main(&host, "write two files");
+    let main = top_level(&host, "write two files");
     until_end(&mut events);
     wait_until_done(&host, &main);
     let main_dir = host.block_on(host.workspace(&main)).unwrap();
@@ -848,11 +796,8 @@ fn a_fork_lands_on_its_parent_and_closes() {
         "forked before turn 2"
     );
 
-    // A repository's main chat has nothing to land on.
-    assert!(
-        host.block_on(host.land(&host.block_on(host.main_of(REPO)).unwrap()))
-            .is_err()
-    );
+    // A top-level run has nothing to land on.
+    assert!(host.block_on(host.land(&main)).is_err());
     // From history, the finished fork waits in the main run's chat.
     let waiting = |host: &Host| {
         host.block_on(host.history())
@@ -870,7 +815,7 @@ fn a_fork_lands_on_its_parent_and_closes() {
     assert_eq!(preview.changes.len(), 1);
     assert!(preview.conflicts.is_empty());
     assert!(
-        !main_dir.join("c.txt").exists(),
+        !main_dir.join(REPO).join("c.txt").exists(),
         "a preview changes nothing"
     );
 
@@ -878,15 +823,23 @@ fn a_fork_lands_on_its_parent_and_closes() {
     assert_eq!(landed.changes.len(), 1);
     // The main run has both its own files and the fork's.
     for file in ["a.txt", "b.txt", "c.txt"] {
-        assert!(main_dir.join(file).exists(), "{file}");
+        assert!(main_dir.join(REPO).join(file).exists(), "{file}");
     }
     // The fork is closed: no workspace, no head.
     assert!(!fork_dir.exists());
     let fork_head = heiko_vcs_host::Head::Run(fork.id.clone());
     assert_eq!(checkout.blocking().head(&fork_head).unwrap(), None);
-    assert!(checkout.blocking().run_heads().unwrap().is_empty());
-    // The main chat commits on trunk: landing on it moves main.
-    assert_eq!(checkout.blocking().trunk().unwrap(), landed.head);
+    // Landing moved the parent's head, and only it: trunk stays.
+    let main_head = heiko_vcs_host::Head::Run(main.clone());
+    assert_eq!(
+        checkout.blocking().head(&main_head).unwrap(),
+        Some(landed.head.clone())
+    );
+    assert_eq!(
+        checkout.blocking().run_heads().unwrap(),
+        [main_head.to_string()]
+    );
+    assert_ne!(checkout.blocking().trunk().unwrap(), landed.head);
     // Landing again finds nothing to land.
     assert!(host.block_on(host.land(&fork.id)).is_err());
 
@@ -909,13 +862,13 @@ fn a_fork_lands_on_its_parent_and_closes() {
     assert_eq!(card.changes.len(), 1);
 }
 
-/// A main chat that committed `a.txt`, a chat forked from it that
-/// committed `c.txt`, and an update that moved trunk to upstream's commit
-/// beside the main chat's, which the chat stands on: the main chat has
-/// not caught up yet.
+/// A top-level run that committed `a.txt`, a chat forked from it that
+/// committed `c.txt`, and an update that moved trunk to upstream's
+/// commit, which neither stands on.
 struct AfterUpdate {
     host: Host,
     checkout: Checkout,
+    main: heiko_agent::tool::RunId,
     main_dir: std::path::PathBuf,
     chat: heiko_agent::tool::RunId,
     _dirs: (tempfile::TempDir, tempfile::TempDir),
@@ -940,7 +893,7 @@ fn a_chat_after_an_update() -> AfterUpdate {
         |path: &str| serde_json::json!({ "path": path, "content": "x\n" });
     let commit = |message: &str| serde_json::json!({ "message": message });
     let llm = ScriptedModel::new()
-        .turn(|t| t.tool_call("write", write("a.txt")))
+        .turn(|t| t.tool_call("write", write("repo/a.txt")))
         .turn(|t| t.tool_call("vcs_commit", commit("feat: a")))
         .turn(|t| t.text("done"))
         .turn(|t| t.tool_call("write", write("repo/c.txt")))
@@ -955,7 +908,7 @@ fn a_chat_after_an_update() -> AfterUpdate {
         )),
     );
 
-    let main = on_main(&host, "write a");
+    let main = top_level(&host, "write a");
     until_end(&mut events);
     wait_until_done(&host, &main);
     let main_dir = host.block_on(host.workspace(&main)).unwrap();
@@ -975,32 +928,147 @@ fn a_chat_after_an_update() -> AfterUpdate {
     AfterUpdate {
         host,
         checkout,
+        main,
         main_dir,
         chat: chat.id,
         _dirs: (src, repos),
     }
 }
 
-/// A chat lands after an update, before the main chat caught up.
-/// `Host::land` used to read the chat's head before the catch-up that
-/// restacks it, and so failed every time (`DivergentAfterLanding`).
+/// A chat lands on its parent after an update moved trunk: its change
+/// goes on the parent's head, which keeps the parent's own, and trunk
+/// stays upstream's alone (ADR 0077).
 #[test]
 fn a_chat_lands_after_an_update() {
     let after = a_chat_after_an_update();
     let landed = after.host.block_on(after.host.land(&after.chat)).unwrap();
     assert_eq!(landed.changes.len(), 1);
-    let trunk = after.checkout.blocking().trunk().unwrap();
-    assert_eq!(trunk, landed.head);
-    for file in ["README.md", "NEW.md", "a.txt", "c.txt"] {
-        let at = after.checkout.blocking().file_at(&trunk, file).unwrap();
-        assert!(at.is_some(), "{file}");
+    let checkout = after.checkout.blocking();
+    let head = checkout
+        .head(&heiko_vcs_host::Head::Run(after.main.clone()))
+        .unwrap()
+        .expect("the parent's head");
+    assert_eq!(head, landed.head);
+    for file in ["README.md", "a.txt", "c.txt"] {
+        assert!(checkout.file_at(&head, file).unwrap().is_some(), "{file}");
+    }
+    let trunk = checkout.trunk().unwrap();
+    assert!(checkout.file_at(&trunk, "NEW.md").unwrap().is_some());
+    for file in ["a.txt", "c.txt"] {
+        let at = checkout.file_at(&trunk, file).unwrap();
+        assert!(at.is_none(), "{file} on trunk");
     }
 }
 
-/// A chat dropped after an update, before the main chat caught up,
-/// takes only its own commits. `Host::drop_child` used to keep only what
-/// trunk's bookmark had, upstream's commit, and so abandoned the main
-/// chat's commit too, and its files left the main chat's workspace.
+/// Asking where a top-level run lands, many times at once, makes no
+/// run. Landing checks used to make the repository's "main" run the
+/// first time one asked, with nothing to keep two from making it, and
+/// nine raced into being at once in a live session (ADR 0076: there are
+/// no "main" runs). A top-level run lands nowhere: it ships a pull
+/// request instead (ADR 0077).
+#[test]
+fn asking_where_a_top_level_run_lands_makes_no_run() {
+    let write =
+        |path: &str| serde_json::json!({ "path": path, "content": "x\n" });
+    let commit = |message: &str| serde_json::json!({ "message": message });
+    let llm = ScriptedModel::new()
+        .turn(|t| t.tool_call("write", write("repo/a.txt")))
+        .turn(|t| t.tool_call("vcs_commit", commit("feat: a")))
+        .turn(|t| t.text("done"));
+    let (host, mut events) = host(llm.clone());
+    let run = top_level(&host, "write a");
+    until_end(&mut events);
+    wait_until_done(&host, &run);
+    let rounds = (0..9).map(|_| async {
+        tokio::join!(
+            host.preview_landing(&run),
+            host.landing_targets(&run),
+            host.forecast_landing(&run),
+            host.forecast_landings(&run),
+            host.land(&run),
+        )
+    });
+    for (preview, targets, _, _, landed) in
+        host.block_on(futures_util::future::join_all(rounds))
+    {
+        for refused in [preview.err(), targets.err(), landed.err()] {
+            let refused = refused.expect("refused");
+            assert!(
+                format!("{refused:#}").contains("top-level"),
+                "{refused:#}"
+            );
+        }
+    }
+    let history = host.block_on(host.history()).unwrap();
+    assert_eq!(
+        history.iter().map(|view| &view.id).collect::<Vec<_>>(),
+        [&run],
+        "no run was made"
+    );
+    llm.assert_exhausted();
+}
+
+/// A fork landed while its parent runs waits in the parent's queue, and
+/// lands once the parent's turn ends (ADR 0076: queuing while the parent
+/// runs). Only main took a queued landing before there were no "main"
+/// runs; a fork of any other run was refused while it ran.
+#[test]
+fn a_fork_landed_while_its_parent_runs_waits_and_lands_after() {
+    let write =
+        |path: &str| serde_json::json!({ "path": path, "content": "x\n" });
+    let commit = |message: &str| serde_json::json!({ "message": message });
+    let llm = ScriptedModel::new()
+        .turn(|t| t.text("started"))
+        .turn(|t| t.tool_call("write", write("repo/c.txt")))
+        .turn(|t| t.tool_call("vcs_commit", commit("feat: c")))
+        .turn(|t| t.text("done"))
+        // The parent goes on, slowly, so the landing finds it going.
+        .turn(|t| t.text("still at it").delay(Duration::from_millis(800)));
+    let (host, mut events) = host(llm.clone());
+    let main = top_level(&host, "start");
+    until_end(&mut events);
+    wait_until_done(&host, &main);
+    let fork = host
+        .block_on(host.fork(&main, None, "write c", &ModelChoice::default()))
+        .unwrap()
+        .id;
+    until_end(&mut events);
+    wait_until_done(&host, &fork);
+    assert!(!host.block_on(host.lands_by_queue(&fork)).unwrap(), "idle");
+
+    host.block_on(host.resume(&main, "go on", &ModelChoice::default()))
+        .unwrap();
+    assert!(host.is_running(&main));
+    assert!(host.block_on(host.lands_by_queue(&fork)).unwrap());
+    let queued = host.block_on(host.queue_landing(&fork)).unwrap();
+    assert!(queued.landed.is_empty(), "{queued:?}");
+    assert_eq!(
+        queued.queue.iter().map(|w| &*w.run).collect::<Vec<_>>(),
+        [&*fork.0]
+    );
+    assert_eq!(host.block_on(host.ending_of(&fork)).unwrap(), None);
+
+    until_end(&mut events);
+    wait_until_done(&host, &main);
+    let drained = host.block_on(host.main_turn_ended(&main)).unwrap();
+    assert_eq!(
+        drained
+            .landed
+            .iter()
+            .map(|(run, _)| run)
+            .collect::<Vec<_>>(),
+        [&fork]
+    );
+    assert!(drained.queue.is_empty(), "{:?}", drained.queue);
+    assert!(matches!(
+        host.block_on(host.ending_of(&fork)).unwrap(),
+        Some(heiko_ui_remote::view::Ending::Landed { .. })
+    ));
+    llm.assert_exhausted();
+}
+
+/// A chat dropped after an update takes only its own commits: its
+/// parent keeps its own, and trunk upstream's.
 #[test]
 fn a_chat_drops_after_an_update() {
     let after = a_chat_after_an_update();
@@ -1008,15 +1076,19 @@ fn a_chat_drops_after_an_update() {
         .host
         .block_on(after.host.drop_child(&after.chat))
         .unwrap();
-    for file in ["a.txt", "NEW.md"] {
-        assert!(after.main_dir.join(file).exists(), "{file}");
-    }
-    assert!(!after.main_dir.join("c.txt").exists());
-    let trunk = after.checkout.blocking().trunk().unwrap();
-    for file in ["NEW.md", "a.txt"] {
-        let at = after.checkout.blocking().file_at(&trunk, file).unwrap();
-        assert!(at.is_some(), "{file} on trunk");
-    }
+    let mounted = after.main_dir.join(REPO);
+    assert!(mounted.join("a.txt").exists());
+    assert!(!mounted.join("c.txt").exists());
+    let checkout = after.checkout.blocking();
+    let head = checkout
+        .head(&heiko_vcs_host::Head::Run(after.main.clone()))
+        .unwrap()
+        .expect("the parent's head");
+    assert!(checkout.file_at(&head, "a.txt").unwrap().is_some());
+    assert!(checkout.file_at(&head, "c.txt").unwrap().is_none());
+    let trunk = checkout.trunk().unwrap();
+    assert!(checkout.file_at(&trunk, "NEW.md").unwrap().is_some());
+    assert!(checkout.file_at(&trunk, "a.txt").unwrap().is_none());
 }
 
 /// A sub-agent's chat stops on its own: it is dropped, nothing reports
@@ -1030,7 +1102,7 @@ fn a_sub_agent_stops_and_its_main_chat_goes_on() {
     let child_llm = ScriptedModel::new()
         .turn(|t| t.text("too late").delay(Duration::from_secs(60)));
     let (host, mut events) = routed_host(&main_llm, &child_llm);
-    let main = on_main(&host, "hand it off");
+    let main = top_level(&host, "hand it off");
     // Main may end before the sub-agent starts: what comes first is kept.
     let mut seen = Vec::new();
     let deadline = std::time::Instant::now() + WAIT;
@@ -1195,7 +1267,7 @@ fn a_sub_agent_nobody_waits_for_lands_and_is_reported() {
             Identity::default(),
         )),
     );
-    let main = on_main(&host, "hand c.txt off");
+    let main = top_level(&host, "hand c.txt off");
     // Both end: main without waiting, the sub-agent once it is done.
     let mut ended = Vec::new();
     while ended.len() < 2 {
@@ -1219,10 +1291,11 @@ fn a_sub_agent_nobody_waits_for_lands_and_is_reported() {
         .unwrap();
     assert_eq!(report.landed.len(), 1, "{report:?}");
     assert_eq!(report.landed[0].0, child);
-    assert_eq!(std::fs::read_to_string(dir.join("c.txt")).unwrap(), "c\n");
+    assert_eq!(
+        std::fs::read_to_string(dir.join(REPO).join("c.txt")).unwrap(),
+        "c\n"
+    );
     assert!(report.queue.is_empty(), "{:?}", report.queue);
-    // The main chat works in the main workspace, in `main/`.
-    assert_eq!(dir, checkout.main_dir().to_owned());
     // From history, the sub-agent's chat comes back under main.
     let history = host.block_on(host.history()).unwrap();
     let main_view = history.iter().find(|view| view.id == main).unwrap();
@@ -1255,9 +1328,14 @@ fn a_sub_agent_nobody_waits_for_lands_and_is_reported() {
         prompt.contains("Its 1 change landed on top of yours."),
         "{prompt}"
     );
-    // The sub-agent is closed, landed on main.
-    assert!(checkout.blocking().workspaces().unwrap().is_empty());
-    assert!(checkout.blocking().run_heads().unwrap().is_empty());
+    // The sub-agent is closed, landed on main: only main's workspace and
+    // head are left.
+    let main_workspace = dir.file_name().unwrap().to_str().unwrap().to_owned();
+    assert_eq!(checkout.blocking().workspaces().unwrap(), [main_workspace]);
+    assert_eq!(
+        checkout.blocking().run_heads().unwrap(),
+        [heiko_vcs_host::Head::Run(main.clone()).to_string()]
+    );
     assert!(checkout.blocking().bookmarks("heiko/").unwrap().is_empty());
     assert!(matches!(
         host.block_on(host.ending_of(&child)).unwrap(),
@@ -1318,7 +1396,7 @@ fn detached_sub_agent(
             Identity::default(),
         )),
     );
-    let main = on_main(&host, "hand c.txt off");
+    let main = top_level(&host, "hand c.txt off");
     let mut ended = Vec::new();
     while ended.len() < 2 {
         for event in until_end(&mut events) {
@@ -1446,8 +1524,8 @@ fn a_message_for_a_sub_agent_that_ended_goes_to_main() {
     let (host, mut events, main, child, _dirs) =
         detached_sub_agent(&main_llm, &child_llm);
     let delivery = host.block_on(host.steer(&child, "and d.txt")).unwrap();
-    let Delivery::ToMain {
-        main: to,
+    let Delivery::ToCaller {
+        caller: to,
         text,
         steered: false,
     } = delivery
@@ -1462,8 +1540,8 @@ fn a_message_for_a_sub_agent_that_ended_goes_to_main() {
     host.block_on(host.resume(&main, "go on", &ModelChoice::default()))
         .unwrap();
     let delivery = host.block_on(host.steer(&child, "and e.txt")).unwrap();
-    let Delivery::ToMain {
-        main: to,
+    let Delivery::ToCaller {
+        caller: to,
         text,
         steered: true,
     } = delivery
@@ -1631,7 +1709,7 @@ fn what_waits_lands_after_a_main_turn_that_finishes_slowly() {
             Identity::default(),
         )),
     );
-    let main = on_main(&host, "read both");
+    let main = top_level(&host, "read both");
     let mut ended = Vec::new();
     while ended.len() < 3 {
         for event in until_end(&mut events) {
@@ -2328,6 +2406,7 @@ fn memory_notes_are_kept_shown_and_marked_stale_by_commits() {
 #[test]
 fn landing_keeps_a_chat_whose_final_commit_failed() {
     let llm = ScriptedModel::new()
+        .turn(|t| t.text("started"))
         .turn(|t| t.tool_call("write", serde_json::json!({"path": "repo/committed.txt", "content": "committed\n"})))
         .turn(|t| t.tool_call("vcs_commit", serde_json::json!({"message": "feat: committed"})))
         .turn(|t| t.tool_call("write", serde_json::json!({"path": "repo/pending.txt", "content": "pending\n"})))
@@ -2335,8 +2414,16 @@ fn landing_keeps_a_chat_whose_final_commit_failed() {
         .turn(|t| t.text("still done"))
         .turn(|t| t.text(""));
     let (host, mut events) = host(llm.clone());
+    let main = top_level(&host, "start");
+    until_end(&mut events);
+    wait_until_done(&host, &main);
     let chat = host
-        .block_on(host.start("write both files", &ModelChoice::default(), REPO))
+        .block_on(host.fork(
+            &main,
+            None,
+            "write both files",
+            &ModelChoice::default(),
+        ))
         .unwrap();
     until_end(&mut events);
     wait_until_done(&host, &chat.id);
@@ -2379,7 +2466,7 @@ fn only_the_main_chat_spawns() {
         .turn(|t| t.tool_call("spawn", serde_json::json!({ "task": "nest" })))
         .turn(|t| t.text("chat"));
     let (host, mut events) = host(llm.clone());
-    let main = on_main(&host, "hello main");
+    let main = top_level(&host, "hello main");
     until_end(&mut events);
     wait_until_done(&host, &main);
     let chat = host
@@ -2444,7 +2531,7 @@ fn a_run_reads_the_repository_s_agents_file() {
         .turn(|t| t.text("hello again"));
     let (host, mut events) = host_on(llm.clone(), src.path());
 
-    let main = on_main(&host, "hi");
+    let main = top_level(&host, "hi");
     until_end(&mut events);
     wait_until_done(&host, &main);
     let chat = host
@@ -2487,7 +2574,7 @@ fn a_run_reads_the_repository_s_agents_file() {
 fn a_repository_without_an_agents_file_adds_nothing() {
     let llm = ScriptedModel::new().turn(|t| t.text("hello"));
     let (host, mut events) = host(llm.clone());
-    let main = on_main(&host, "hi");
+    let main = top_level(&host, "hi");
     until_end(&mut events);
     wait_until_done(&host, &main);
     let asked = llm.requests();
@@ -2497,10 +2584,10 @@ fn a_repository_without_an_agents_file_adds_nothing() {
     );
 }
 
-/// A chat can land and go on (ADR 0034): its work joins main, and it
-/// keeps its workspace and head and takes messages as before; its
+/// A fork can land and go on (ADR 0034): its work joins its parent, and
+/// it keeps its workspace and head and takes messages as before; its
 /// next landing brings only what it did since. Each landing's card is in
-/// main and in the chat, and none ends it. A landing heiko closed in the
+/// the parent and in the fork, and none ends it. A landing heiko closed in the
 /// middle of is finished at start without closing the chat, once.
 #[test]
 fn a_chat_lands_and_goes_on() {
@@ -2509,6 +2596,7 @@ fn a_chat_lands_and_goes_on() {
         |path: &str| serde_json::json!({ "path": path, "content": "x\n" });
     let commit = |message: &str| serde_json::json!({ "message": message });
     let llm = ScriptedModel::new()
+        .turn(|t| t.text("started"))
         .turn(|t| t.tool_call("write", write("repo/a.txt")))
         .turn(|t| t.tool_call("vcs_commit", commit("feat: a")))
         .turn(|t| t.text("wrote a"))
@@ -2521,18 +2609,26 @@ fn a_chat_lands_and_goes_on() {
     let src = tempfile::tempdir().unwrap();
     let (host, mut events) = host_on(llm.clone(), src.path());
     let checkout = common::checkout(&host, REPO);
-    let main = host.block_on(host.main_of(REPO)).unwrap();
+    let main = top_level(&host, "main");
+    until_end(&mut events);
+    wait_until_done(&host, &main);
     let chat = host
-        .block_on(host.start("write a", &ModelChoice::default(), REPO))
+        .block_on(host.fork(&main, None, "write a", &ModelChoice::default()))
         .unwrap()
         .id;
     until_end(&mut events);
     wait_until_done(&host, &chat);
-    let on_trunk = |file: &str| {
-        let checkout = checkout.blocking();
-        let trunk = checkout.trunk().unwrap();
+    let main_head = || {
         checkout
-            .files_under(&trunk, "")
+            .blocking()
+            .head(&heiko_vcs_host::Head::Run(main.clone()))
+            .unwrap()
+            .expect("main's head")
+    };
+    let on_main = |file: &str| {
+        let checkout = checkout.blocking();
+        checkout
+            .files_under(&main_head(), "")
             .unwrap()
             .iter()
             .any(|(path, _)| path == file)
@@ -2549,8 +2645,8 @@ fn a_chat_lands_and_goes_on() {
 
     let landed = host.block_on(host.land_and_go_on(&chat)).unwrap();
     assert_eq!(landed.changes.len(), 1);
-    assert_eq!(checkout.blocking().trunk().unwrap(), landed.head);
-    assert!(on_trunk("a.txt"));
+    assert_eq!(main_head(), landed.head);
+    assert!(on_main("a.txt"));
     // It goes on: no ending, its head and workspace stay.
     let head = heiko_vcs_host::Head::Run(chat.clone());
     assert_eq!(host.block_on(host.ending_of(&chat)).unwrap(), None);
@@ -2566,7 +2662,7 @@ fn a_chat_lands_and_goes_on() {
     );
     let landed = host.block_on(host.land_and_go_on(&chat)).unwrap();
     assert_eq!(landed.changes.len(), 1, "only b");
-    assert!(on_trunk("b.txt"));
+    assert!(on_main("b.txt"));
     assert_eq!(host.block_on(host.ending_of(&chat)).unwrap(), None);
 
     // Cut off after its restack, the landing finishes at start, and the
@@ -2578,7 +2674,7 @@ fn a_chat_lands_and_goes_on() {
     let finished = host.block_on(host.finish_landings()).unwrap();
     assert_eq!(finished.len(), 1);
     assert!(finished[0].kept && finished[0].recovered);
-    assert!(on_trunk("c.txt"));
+    assert!(on_main("c.txt"));
     assert!(host.block_on(host.finish_landings()).unwrap().is_empty());
     assert_eq!(host.block_on(host.ending_of(&chat)).unwrap(), None);
     assert!(checkout.blocking().head(&head).unwrap().is_some());
@@ -2613,6 +2709,7 @@ fn a_landed_or_dropped_chat_takes_no_more_messages() {
         |path: &str| serde_json::json!({ "path": path, "content": "x\n" });
     let commit = |message: &str| serde_json::json!({ "message": message });
     let llm = ScriptedModel::new()
+        .turn(|t| t.text("started"))
         .turn(|t| t.tool_call("write", write("repo/a.txt")))
         .turn(|t| t.tool_call("vcs_commit", commit("feat: a")))
         .turn(|t| t.text("wrote a"))
@@ -2622,10 +2719,12 @@ fn a_landed_or_dropped_chat_takes_no_more_messages() {
     let src = tempfile::tempdir().unwrap();
     let (host, mut events) = host_on(llm.clone(), src.path());
     let checkout = common::checkout(&host, REPO);
-    let main = host.block_on(host.main_of(REPO)).unwrap();
+    let main = top_level(&host, "main");
+    until_end(&mut events);
+    wait_until_done(&host, &main);
     let mut chat = |prompt: &str| {
         let view = host
-            .block_on(host.start(prompt, &ModelChoice::default(), REPO))
+            .block_on(host.fork(&main, None, prompt, &ModelChoice::default()))
             .unwrap();
         until_end(&mut events);
         wait_until_done(&host, &view.id);
@@ -2718,7 +2817,7 @@ fn main_chats_and_sub_agents_send_the_same_prefix() {
         .turn(|t| t.text("chat done"));
     let child_llm = ScriptedModel::new().turn(|t| t.text("looked"));
     let (host, mut events) = routed_host(&main_llm, &child_llm);
-    let main = on_main(&host, "hand something off");
+    let main = top_level(&host, "hand something off");
     let mut ended = 0;
     while ended < 2 {
         ended += until_end(&mut events)
@@ -2794,7 +2893,7 @@ fn conversations_go_back_to_their_connections() {
     let root = tempfile::tempdir().unwrap().keep();
     let (host, mut events) = host_of(runtime, store, agent, &root);
 
-    let main = on_main(&host, "hi");
+    let main = top_level(&host, "hi");
     until_end(&mut events);
     wait_until_done(&host, &main);
     host.block_on(host.resume(&main, "and again", &ModelChoice::default()))
@@ -2852,7 +2951,7 @@ fn memory_saves_after_each_run_on_luna_by_default() {
         heiko_luau_plugins::names::MEMORY,
         serde_json::json!({}),
     );
-    let main = on_main(&host, "hi");
+    let main = top_level(&host, "hi");
     until_end(&mut events);
     wait_until_done(&host, &main);
     let deadline = std::time::Instant::now() + WAIT;
@@ -2963,17 +3062,16 @@ fn agents_live_in_a_repository_each_beside_the_plugins_repository() {
 }
 
 /// A new agent gets a repository of heiko's own, opened as a checkout with
-/// what an agent starts with, and a main chat: the agent's
-/// conversation. Its name must name a directory, once.
+/// what an agent starts with, and no chat yet: its first turn makes the
+/// one it talks in. Its name must name a directory, once.
 #[test]
-fn a_new_agent_is_a_repository_of_heiko_s_own_with_a_main_chat() {
+fn a_new_agent_is_a_repository_of_heiko_s_own() {
     let (host, _events) = host(ScriptedModel::new());
     let repo = host
         .block_on(host.make_repo(heiko_agents::KIND, "triage"))
         .unwrap();
     assert_eq!(repo.name, "triage");
     assert_eq!(repo.kind, Some(heiko_agents::KIND.to_owned()));
-    let main = repo.main.clone().expect("a main chat");
 
     let checkout = common::checkout(&host, "triage");
     let dir = checkout.root().to_owned();
@@ -2991,7 +3089,10 @@ fn a_new_agent_is_a_repository_of_heiko_s_own_with_a_main_chat() {
     let catalog = host.block_on(host.catalog());
     let listed = catalog.repo("triage").expect("listed");
     assert_eq!(listed.kind, Some(heiko_agents::KIND.to_owned()));
-    assert_eq!(listed.main.as_ref(), Some(&main));
+    assert!(
+        host.block_on(host.history()).unwrap().is_empty(),
+        "no chat yet"
+    );
     assert!(
         catalog
             .of_kind(heiko_agents::KIND)
@@ -3105,15 +3206,15 @@ fn an_agent_without_a_sandbox_has_no_commands() {
         .turn(|t| t.text("done"))
         .turn(|t| t.text("done"));
     let (host, mut events) = host(llm.clone());
-    let repo = host
-        .block_on(host.make_repo(heiko_agents::KIND, "triage"))
+    host.block_on(host.make_repo(heiko_agents::KIND, "triage"))
         .unwrap();
-    let main = repo.main.clone().expect("a main chat");
-    host.block_on(host.resume(&main, "hello", &ModelChoice::default()))
-        .unwrap();
+    let agents = host
+        .block_on(host.start("hello", &ModelChoice::default(), "triage"))
+        .unwrap()
+        .id;
     until_end(&mut events);
-    wait_until_done(&host, &main);
-    let theirs = on_main(&host, "hello");
+    wait_until_done(&host, &agents);
+    let theirs = top_level(&host, "hello");
     until_end(&mut events);
     wait_until_done(&host, &theirs);
 
@@ -3160,7 +3261,7 @@ fn a_command_left_running_goes_on_in_the_next_turn() {
         })
         .turn(|t| t.text("it answered"));
     let (host, mut events) = host_on(llm.clone(), dir.path());
-    let main = on_main(&host, "start cat");
+    let main = top_level(&host, "start cat");
     until_end(&mut events);
     wait_until_done(&host, &main);
     host.block_on(host.resume(&main, "type to it", &ModelChoice::default()))

@@ -44,7 +44,6 @@ use crate::{
     models::ModelChoice,
     pairing::{PairRequest, PairStep, Pairing, PairingUpdate, Progress},
     pull_request::{PrState, PullRequest},
-    push::PushState,
     route::{self, Route},
     setup::{CloneState, RepoClone, Setup, SetupStep, SetupUpdate, Stage},
     theme::{
@@ -111,7 +110,6 @@ mod navigation;
 mod onboarding;
 mod pairing;
 mod pull_request;
-mod push;
 mod reasoning;
 mod submit;
 mod synced;
@@ -315,24 +313,16 @@ pub enum WorkspaceEvent {
         run: RunId,
     },
     /// Land this child run on its parent, then close it (ADR 0009):
-    /// one that works in several repositories lands in each, through
-    /// that repository's own queue (ADR 0075).
+    /// one that works in several repositories lands in each at once
+    /// (ADR 0076).
     Land {
         run: RunId,
-    },
-    /// Land this run in `repo`, one of the repositories it works in,
-    /// with the conflicting files the person saw there confirmed.
-    LandIn {
-        run: RunId,
-        repo: heiko_ui_plugin::RepoId,
-        #[serde(default)]
-        confirmed: Vec<String>,
     },
     /// Drop this child run: abandon its own changes and close it.
     DropChild {
         run: RunId,
     },
-    /// Take this chat out of its main chat's landing queue.
+    /// Take this chat out of its parent's landing queue.
     Unqueue {
         run: RunId,
     },
@@ -385,13 +375,6 @@ pub enum WorkspaceEvent {
     CompareCode {
         main: RunId,
         fork: RunId,
-    },
-    /// Push the repository's trunk, the main chat's commits, to the
-    /// forge (ADR 0023); fetch first when `fetch`, which puts them on top
-    /// of the forge's new commits. Answer with [`HostUpdate::Pushed`].
-    Push {
-        repo: String,
-        fetch: bool,
     },
     /// Push the run's branch(es) and open the pull request set (or ship
     /// local bookmarks).
@@ -587,11 +570,6 @@ pub struct Workspace {
     pub(crate) kept_branch: Option<RunId>,
     /// Child runs on their way to landing, by run.
     landings: HashMap<RunId, LandingState>,
-    /// The repositories each run is landing in now, when it works in
-    /// several: asked for here, and not answered yet.
-    repo_landings: HashSet<(RunId, heiko_ui_plugin::RepoId)>,
-    /// Where each repository's push stands, by repository.
-    pushes: HashMap<String, PushState>,
     /// Runs that proposed their landing with `vcs_land` in the turns
     /// since they last ended, and have not
     /// stopped yet.
@@ -951,8 +929,6 @@ impl Workspace {
             stretch_folds: HashMap::new(),
             kept_branch: None,
             landings: HashMap::new(),
-            repo_landings: HashSet::new(),
-            pushes: HashMap::new(),
             proposed: HashSet::new(),
             setup: Setup::default(),
             pairing: Pairing::default(),

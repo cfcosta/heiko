@@ -79,7 +79,7 @@ pub enum Step {
     /// The files in the folder become the `default` workspace's
     /// working-copy commit, on the commit Git's `HEAD` names.
     Snapshot,
-    /// The main chat's workspace is made, a Git worktree.
+    /// The main workspace is made, a Git worktree.
     Workspace,
     /// heiko's state is written down ([`State`]).
     Record,
@@ -99,7 +99,7 @@ impl fmt::Display for Step {
         f.write_str(match self {
             Self::ImportRefs => "importing Git's branches and tags",
             Self::Snapshot => "snapshotting the working copy",
-            Self::Workspace => "making the main chat's workspace",
+            Self::Workspace => "making the main workspace",
             Self::Record => "recording heiko's state",
         })
     }
@@ -112,7 +112,7 @@ pub struct State {
     /// The repository's stable id: plugin data keys on it, not on the
     /// folder's path. A setup again after heiko's state was kept keeps it.
     pub repo_id: String,
-    /// The main chat's workspace's name ([`main_workspace_name`]).
+    /// The main workspace's name ([`main_workspace_name`]).
     pub main_workspace: String,
     /// The name of the runs' directory, made unique when the repository
     /// was added ([`runs_dir_name`]) and never made again.
@@ -341,7 +341,7 @@ struct Record {
     /// The setup ended well, and is taking its marks off: the next one
     /// finishes that, and undoes nothing.
     finished: bool,
-    /// What the main chat's directory and the runs' directory were.
+    /// What the main workspace's directory and the runs' directory were.
     main_dir_was: Was,
     runs_dir_was: Was,
     /// The folders above those two that were missing, deepest first.
@@ -467,7 +467,7 @@ impl<'a> Journal<'a> {
     }
 
     /// Takes the marks off a setup that ended well ([`Record::finished`])
-    /// as its last step: the main chat's workspace, then the repository,
+    /// as its last step: the main workspace, then the repository,
     /// whole.
     fn take_marks_off(&self) -> Result<(), VcsError> {
         let folder = &self.layout.repo_root;
@@ -483,7 +483,7 @@ impl<'a> Journal<'a> {
         remove_file(&heiko_dir(folder).join(MAKING_FILE))
     }
 
-    /// The setup's steps. Returns the main chat's workspace's name.
+    /// The setup's steps. Returns the main workspace's name.
     fn run(
         &mut self,
         found: &Found,
@@ -716,7 +716,7 @@ impl<'a> Journal<'a> {
         self.commit(tx, "import git refs", git)
     }
 
-    /// The main chat's workspace, as `CheckoutRepo::add_workspace` makes a
+    /// The main workspace, as `CheckoutRepo::add_workspace` makes a
     /// run's: a Git worktree of the folder's `.git` at the main chat's
     /// directory first, then the jj workspace there, on a new commit on
     /// the root, in one operation, after Git's refs are imported again.
@@ -889,7 +889,7 @@ impl<'a> Journal<'a> {
     fn undo(&self) -> Result<(), VcsError> {
         let folder = &self.layout.repo_root;
         let repo_path = self.layout.repo_path();
-        // The worktree goes first: it names the main chat's directory.
+        // The worktree goes first: it names the main workspace's directory.
         crate::worktree::unlink(&self.git_dir, &self.layout.main_dir)?;
         match self.main_dir_was {
             Was::Missing => remove_dir_all(&self.layout.main_dir)?,
@@ -997,7 +997,7 @@ enum First {
 /// Takes away the `.jj` an unfinished setup made in `folder`
 /// ([`unfinished`]), with what it may have added around it: jj's refs
 /// (the folder had no jj repository, so all of `refs/jj/` is heiko's), the
-/// repository's jj config, and the main chat's workspace and worktree
+/// repository's jj config, and the main workspace and worktree
 /// when `layout`'s directory holds a workspace of that repository.
 fn clear_unfinished(
     folder: &Path,

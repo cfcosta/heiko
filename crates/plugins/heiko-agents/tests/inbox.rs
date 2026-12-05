@@ -41,7 +41,7 @@ fn agent(name: &str, status: Status, keys: &[Option<bool>]) -> Agent {
         last: None,
         model: "gpt-6-luna".into(),
         effort: "low".into(),
-        main: None,
+        chat: None,
         secrets: KEY_NAMES
             .iter()
             .zip(keys)

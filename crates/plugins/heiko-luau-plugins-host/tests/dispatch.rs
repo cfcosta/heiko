@@ -103,11 +103,7 @@ impl Conversations for Chats {
         Box::pin(async { Ok(()) })
     }
 
-    fn main_of(&self, _repo: &str) -> Option<String> {
-        None
-    }
-
-    fn running(&self, _repo: &str) -> bool {
+    fn running(&self, _run: &str) -> bool {
         false
     }
 

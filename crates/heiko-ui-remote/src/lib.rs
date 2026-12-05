@@ -50,7 +50,6 @@ pub mod picker;
 pub mod pictures;
 pub mod plugins;
 pub mod pull_request;
-pub mod push;
 pub mod queue;
 pub mod remote;
 pub mod repos;

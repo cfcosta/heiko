@@ -154,8 +154,8 @@ fn conflicts_card(
         conflicts.files.iter().cloned().map(Into::into).collect();
     let resolve = run.id.clone();
     let shown = ws
-        .main_repo(&run.id)
-        .and_then(|repo| ws.catalog.repo(repo))
+        .catalog
+        .repo(ws.repo_of(run))
         .zip(conflicts.files.first())
         .map(|(repo, file)| std::path::Path::new(&repo.path).join(file));
     // While heiko's turn resolves them there is nothing to press.

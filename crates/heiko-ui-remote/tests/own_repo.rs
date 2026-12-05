@@ -27,12 +27,10 @@ fn catalog() -> Catalog {
         // heiko's own is listed first, as a first start leaves it.
         repos: vec![
             Repo {
-                main: Some(id("plugins-main")),
                 kind: Some(heiko_luau_plugins::KIND.to_owned()),
                 ..Repo::new(OWN, "")
             },
             Repo {
-                main: Some(id("main")),
                 ..Repo::new(REPO, "")
             },
         ],
@@ -68,8 +66,6 @@ fn heiko_s_own_repositories_are_not_listed(cx: &mut TestAppContext) {
     workspace.update(&mut cx, |ws, cx| {
         assert_eq!(listed(ws), [REPO]);
         assert_eq!(ws.selected_repo(), Some(REPO));
-        // Its main chat is still one.
-        assert!(ws.is_main(&id("plugins-main")));
         let repos: Vec<Pick> = ws
             .search_hits("")
             .into_iter()

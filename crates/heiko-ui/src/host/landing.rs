@@ -25,11 +25,6 @@ pub(super) struct Intent {
     /// head stay.
     #[serde(default)]
     pub(super) keep: bool,
-    /// The repository it lands in, by id, when that is not the child's
-    /// home but one it was allowed into (ADR 0075): the parent is that
-    /// repository's main chat.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(super) repo: Option<String>,
 }
 
 /// A step of [`Host::land`] after which heiko may close, for tests that
@@ -64,15 +59,13 @@ impl LandingStep {
 /// How [`Host::landing`] reads the parent.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Reading {
-    /// To land: both runs idle, and a main chat caught up with trunk
-    /// first.
+    /// To land: both runs idle.
     Land,
-    /// The landing card's preview: a running parent is read as it is;
-    /// an idle main chat is caught up first, as a landing would be.
+    /// The landing card's preview: a running parent is read as it is.
     Preview,
     /// The background forecast ([`Host::forecast_landing`]): it writes
-    /// nothing, neither catching main up nor making a workspace, so it
-    /// can run while the person works.
+    /// nothing, not even a workspace, so it can run while the person
+    /// works.
     Forecast,
 }
 
@@ -86,8 +79,6 @@ pub(super) struct LandingPlan {
     pub(super) child_workspace: String,
     /// The child's newest commit, from its head.
     pub(super) child_head: String,
-    /// The repository, by id, when it is not the child's home.
-    pub(super) repo: Option<String>,
 }
 
 impl LandingPlan {
@@ -109,8 +100,7 @@ pub struct LandingTarget {
     pub repo: RepoId,
     /// The name the repository is listed under.
     pub name: String,
-    /// The run it lands on there: its parent, or the repository's main
-    /// chat.
+    /// The run it lands on there: its parent.
     pub on: RunId,
     /// The repository is the run's home.
     pub home: bool,
@@ -136,44 +126,38 @@ pub(super) fn home_link(body: &str) -> Option<Link> {
 }
 
 impl Host {
-    /// Where `child` lands in its primary repository: its parent when
-    /// forked, or its primary repository's trunk handle (`main_of`) when
-    /// it is a top-level `Root` run (ADR 0076).
+    /// Where `child` lands: the run it was forked from or called by. A
+    /// top-level run lands nowhere: it ships a pull request, or a local
+    /// bookmark, instead (ADR 0077).
     pub(super) async fn land_target(
         &self,
         child: &RunId,
     ) -> anyhow::Result<RunId> {
-        if self.is_main(child) {
-            anyhow::bail!("{} has no parent", child.0);
-        }
-        match self.parent_of(child).await {
-            Ok(parent) => Ok(parent),
-            Err(_) => {
-                let home = self.slot_of_run(child).await?;
-                self.main_of(&home.name).await
-            }
-        }
+        self.known_land_target(child).await?.ok_or_else(|| {
+            anyhow::anyhow!(
+                "{} is a top-level run: it ships a pull request instead of \
+                 landing",
+                child.0
+            )
+        })
     }
 
-    /// [`Host::land_target`], without making the trunk handle: `None`
-    /// for a top-level run of a repository that has none yet.
+    /// [`Host::land_target`], `None` for a top-level run.
     pub(super) async fn known_land_target(
         &self,
         child: &RunId,
     ) -> anyhow::Result<Option<RunId>> {
-        if self.is_main(child) {
-            anyhow::bail!("{} has no parent", child.0);
-        }
-        match self.parent_of(child).await {
-            Ok(parent) => Ok(Some(parent)),
-            Err(_) => {
-                let home = self.slot_of_run(child).await?;
-                Ok(self
-                    .listed(&home.name)
-                    .and_then(|listed| listed.main)
-                    .map(|main| RunId(main.into())))
+        let record = self
+            .store
+            .run(&child.0)
+            .await?
+            .ok_or_else(|| anyhow::anyhow!("No run {}", child.0))?;
+        Ok(match record.kind {
+            RunKind::Fork { parent, .. } | RunKind::Subagent { parent, .. } => {
+                Some(RunId(parent.into()))
             }
-        }
+            RunKind::Root => None,
+        })
     }
 
     /// What landing `child` on its parent would do (ADR 0009): its
@@ -181,9 +165,8 @@ impl Host {
     /// that would conflict. Changes nothing.
     ///
     /// It works while the parent runs too: then it reads the parent as
-    /// it is, without catching a main chat up with trunk. What it finds
-    /// is what the person confirms when they land the child
-    /// ([`Host::queue_landing`]).
+    /// it is. What it finds is what the person confirms when they land
+    /// the child.
     pub async fn preview_landing(
         &self,
         child: &RunId,
@@ -192,8 +175,7 @@ impl Host {
         self.preview_landing_on(child, &parent).await
     }
 
-    /// [`Host::preview_landing`] of `child` on `on`: its parent, or the
-    /// main chat of another repository it works in (ADR 0075).
+    /// [`Host::preview_landing`] of `child` on `on`, its parent.
     pub async fn preview_landing_on(
         &self,
         child: &RunId,
@@ -238,7 +220,7 @@ impl Host {
         reading: Reading,
     ) -> anyhow::Result<Landing> {
         let plan = self.landing(child, on, reading).await?;
-        let onto = self.onto_of(&plan.parent);
+        let onto = Onto::Run(plan.parent.clone());
         plan.repository.land(plan.land(onto, false)).await
     }
 
@@ -256,12 +238,8 @@ impl Host {
         self.land_as(child, &parent, false, false).await
     }
 
-    /// Lands `child` on `on`, the main chat of a repository it works in
-    /// (ADR 0075), as [`Host::land`] lands it on its parent: its work in
-    /// that repository goes onto that repository's trunk, and its
-    /// workspace and head there go. It ends for good once it landed in
-    /// every repository it works in; what it has in the others stays as
-    /// it is, whatever this landing comes to.
+    /// Lands `child` on `on`, its parent, as [`Host::land`] does: what a
+    /// drain of `on`'s queue lands a sub-agent with.
     pub async fn land_on(
         &self,
         child: &RunId,
@@ -293,18 +271,13 @@ impl Host {
         &self,
         child: &RunId,
     ) -> anyhow::Result<Option<LandingRecord>> {
-        if self.is_main(child)
-            || self.is_sub_agent(child)
-            || self.ending_of(child).await?.is_some()
-        {
+        if self.is_sub_agent(child) || self.ending_of(child).await?.is_some() {
             return Ok(None);
         }
         let repo = self.slot_of_run(child).await?;
         let Some(dir) = self.workspace(child).await else {
             return Ok(None);
         };
-        // Asked first: a chat that does not land by itself makes nothing
-        // to land on, not the run trunk's landings go on (ADR 0076).
         if !self.lands_itself(&repo, &dir).await {
             return Ok(None);
         }
@@ -353,12 +326,12 @@ impl Host {
         recovered: bool,
         keep: bool,
     ) -> anyhow::Result<Landing> {
-        // No run starts while it lands: a main chat's turn would start
-        // on the stack the landing rewrites.
+        // No run starts while it lands: a parent's turn would start on
+        // the stack the landing rewrites.
         let state = self.repo_state_of(on).await?;
         let _starting = state.starting.lock().await;
         let plan = self.landing(child, on, Reading::Land).await?;
-        let onto = self.onto_of(&plan.parent);
+        let onto = Onto::Run(plan.parent.clone());
         let intent = Intent {
             from: child.0.to_string(),
             child_head: plan.child_head.clone(),
@@ -366,7 +339,6 @@ impl Host {
             parent_workspace: plan.parent_workspace.clone(),
             cancelled: false,
             keep,
-            repo: plan.repo.clone(),
         };
         self.store_intent(&plan.parent, &intent).await?;
         self.cut(LandingStep::Intent)?;
@@ -415,7 +387,7 @@ impl Host {
             landing: landing.clone(),
             recovered,
             kept: intent.keep,
-            repo: intent.repo.clone(),
+            repo: None,
         };
         if self
             .landing_record(parent, &child, landing)
@@ -440,11 +412,8 @@ impl Host {
                         commit_id: change.commit_id.clone(),
                         change_id: change.change_id.clone(),
                         changed: true,
-                        // A sub-agent ends by the links it left; a chat
-                        // that landed here from another repository
-                        // ends by its landings' records.
-                        from: (!intent.keep && intent.repo.is_none())
-                            .then(|| intent.from.clone()),
+                        // A sub-agent ends by the links it left.
+                        from: (!intent.keep).then(|| intent.from.clone()),
                         snapshot: false,
                         repo: None,
                     };
@@ -519,16 +488,19 @@ impl Host {
             .any(|record| *record.from == *child.0 && !record.kept))
     }
 
-    /// All-or-nothing multi-repo landing (ADR 0076):
+    /// All-or-nothing multi-repo landing of a fork on its parent (ADR
+    /// 0076):
     ///
     /// 1. Skips untouched repositories (no unique commits).
-    /// 2. Conflict-checks EVERY touched repository before advancing any
-    ///    target (`main` bookmark for top-level runs or orphaned forks;
-    ///    parent run's workspace for stacked forks).
+    /// 2. Conflict-checks EVERY touched repository before advancing the
+    ///    parent's workspace in any.
     /// 3. If any touched repository has unconfirmed conflicts, aborts
-    ///    without modifying any target.
+    ///    without modifying any.
     /// 4. Once all touched repositories are clean (or confirmed), lands
     ///    them together.
+    ///
+    /// A top-level run, and a fork whose parent ended, land nowhere: they
+    /// ship a pull request instead (ADR 0077).
     pub async fn land_all_atomic(
         &self,
         child: &RunId,
@@ -543,31 +515,28 @@ impl Host {
             return Ok(Vec::new());
         }
         let child_workspace = self.workspace_of(child).await?;
-        // Stacked fork targets its parent run while parent is still open;
-        // top-level Root runs (or orphaned forks) target each repo's trunk.
-        let stacked_parent = match self.parent_of(child).await {
-            Ok(parent) if self.ending_of(&parent).await?.is_none() => {
-                self.settle(&parent).await;
-                if self.is_running(&parent) {
-                    anyhow::bail!(
-                        "{} is still running; land once it stops",
-                        parent.0
-                    );
-                }
-                Some(parent)
-            }
-            _ => None,
-        };
+        let parent = self.land_target(child).await?;
+        if self.ending_of(&parent).await?.is_some() {
+            anyhow::bail!(
+                "{} ended, so {} has nothing to land on: ship it with a pull \
+                 request instead",
+                parent.0,
+                child.0
+            );
+        }
+        self.settle(&parent).await;
+        if self.is_running(&parent) {
+            anyhow::bail!("{} is still running; land once it stops", parent.0);
+        }
 
         // Phase 1: check every mounted repo for changes and conflicts BEFORE
         // advancing any target.
         struct Prepared {
             repo_id: RepoId,
-            repo_name: String,
             repository: Arc<dyn heiko_ui_plugin::vcs::Repository>,
             parent_workspace: String,
             child_head: String,
-            onto: heiko_ui_plugin::vcs::Onto,
+            onto: Onto,
         }
         let mut prepared = Vec::new();
         let mut conflicting: Vec<(String, Vec<String>)> = Vec::new();
@@ -587,17 +556,8 @@ impl Host {
                      commit or recover before landing"
                     ),
                 };
-            let (parent_workspace, onto) = match &stacked_parent {
-                Some(parent) => (
-                    self.workspace_of(parent).await?,
-                    heiko_ui_plugin::vcs::Onto::Run(parent.clone()),
-                ),
-                None => {
-                    let main_ws = repository.main_workspace().to_owned();
-                    repository.catch_up(&main_ws).await?;
-                    (main_ws, heiko_ui_plugin::vcs::Onto::Trunk)
-                }
-            };
+            let parent_workspace = self.workspace_of(&parent).await?;
+            let onto = Onto::Run(parent.clone());
             let preview = repository
                 .land(heiko_ui_plugin::vcs::Land {
                     child: child_head.clone(),
@@ -620,7 +580,6 @@ impl Host {
             } else {
                 prepared.push(Prepared {
                     repo_id: repo_id.clone(),
-                    repo_name: name,
                     repository,
                     parent_workspace,
                     child_head,
@@ -642,13 +601,10 @@ impl Host {
         // Phase 2: all touched repositories are clean (or confirmed) — land
         // them together.
         let child_title = self.title_of(child).await.unwrap_or_default();
-        let parent_turn = match &stacked_parent {
-            Some(parent) => self
-                .link(parent, None)
-                .await?
-                .map_or(0, |(_, link)| link.turn),
-            None => 0,
-        };
+        let parent_turn = self
+            .link(&parent, None)
+            .await?
+            .map_or(0, |(_, link)| link.turn);
         let home_id = self.slot_of_run(child).await.ok().map(|s| s.id);
         let mut touched_ids = HashSet::new();
         let mut results = Vec::with_capacity(prepared.len());
@@ -666,7 +622,7 @@ impl Host {
                     confirm: true,
                 })
                 .await?;
-            if let Some(parent) = &stacked_parent {
+            {
                 let is_home = home_id.as_ref() == Some(&item.repo_id);
                 let mut entries: Vec<Entry> = landing
                     .changes
@@ -704,8 +660,6 @@ impl Host {
                 self.store
                     .append_turn(&parent.0, &entries, TurnUsage::default())
                     .await?;
-            } else {
-                self.note_landed(child, &item.repo_name).await;
             }
             let _ = item
                 .repository
@@ -716,7 +670,7 @@ impl Host {
         }
 
         // Clean up untouched mounted repositories and record empty landings
-        // on `stacked_parent` so multi-repo fork completion (`Ending::Landed`)
+        // on the parent so multi-repo fork completion (`Ending::Landed`)
         // resolves cleanly across all mounted repos.
         for repo_id in &repo_ids {
             if touched_ids.contains(repo_id) {
@@ -731,7 +685,7 @@ impl Host {
                     .await;
                 let _ = repository.forget_run(child).await;
             }
-            if let Some(parent) = &stacked_parent {
+            {
                 let is_home = home_id.as_ref() == Some(repo_id);
                 let record = LandingRecord {
                     from: child.0.to_string(),
@@ -758,9 +712,6 @@ impl Host {
             }
         }
 
-        if stacked_parent.is_none() {
-            self.tell_landed().await;
-        }
         self.session(child, |run| run.workspace.take());
         let _ =
             tokio::fs::remove_dir_all(self.runs_dir().join(&child_workspace))
@@ -768,10 +719,8 @@ impl Host {
 
         // If the parent run already has open PRs (`In review`), push the
         // newly folded commits to its PR branches across all touched repos!
-        if let Some(parent) = &stacked_parent
-            && self.keeps_pushing(parent)
-        {
-            let _ = self.push_later_commits(parent).await;
+        if self.keeps_pushing(&parent) {
+            let _ = self.push_later_commits(&parent).await;
         }
         Ok(results)
     }
@@ -794,29 +743,17 @@ impl Host {
             .collect())
     }
 
-    /// Where `child` lands: its parent across all touched repositories when
-    /// stacked on another run, else each touched repository's trunk handle.
+    /// Where `child` lands: its parent, in each repository it touched.
     pub async fn landing_targets(
         &self,
         child: &RunId,
     ) -> anyhow::Result<Vec<LandingTarget>> {
         let home = self.slot_of_run(child).await?;
-        let stacked_parent = self
-            .parent_of(child)
-            .await
-            .ok()
-            .filter(|parent| !self.is_main(parent));
-        let parent = match &stacked_parent {
-            Some(parent) => parent.clone(),
-            None => match self.parent_of(child).await {
-                Ok(parent) => parent,
-                Err(_) => self.main_of(&home.name).await?,
-            },
-        };
+        let parent = self.land_target(child).await?;
         let mut targets = vec![LandingTarget {
             repo: home.id.clone(),
             name: home.name.clone(),
-            on: parent,
+            on: parent.clone(),
             home: true,
         }];
         // Mounted and never changed (ADR 0076): nothing to land there.
@@ -825,43 +762,14 @@ impl Host {
             if !touched.contains(other.id.0.as_str()) {
                 continue;
             }
-            let on = match &stacked_parent {
-                Some(parent) => parent.clone(),
-                None => self.main_of(&other.name).await?,
-            };
             targets.push(LandingTarget {
                 repo: other.id,
                 name: other.name,
-                on,
+                on: parent.clone(),
                 home: false,
             });
         }
         Ok(targets)
-    }
-
-    /// The repository `child` lands in when it lands on `on`, when that
-    /// is not its home: `on` is then the main chat of a repository the
-    /// child was allowed into.
-    pub(super) async fn elsewhere(
-        &self,
-        child: &RunId,
-        on: &RunId,
-    ) -> anyhow::Result<Option<RepoSlot>> {
-        if &self.land_target(child).await? == on {
-            return Ok(None);
-        }
-        let home = self.slot_of_run(child).await?;
-        let other = self.slot_of_run(on).await?;
-        if !self.is_main(on)
-            || !self
-                .others_of(child, &home)
-                .await
-                .iter()
-                .any(|known| known.id == other.id)
-        {
-            anyhow::bail!("{} does not land on {}", child.0, on.0);
-        }
-        Ok(Some(other))
     }
 
     /// The record `parent` keeps of `child`'s `landing`, once stored. A
@@ -941,9 +849,7 @@ impl Host {
             let Ok(intent) = serde_json::from_str::<Intent>(&body) else {
                 continue;
             };
-            latest.retain(|(_, known)| {
-                known.from != intent.from || known.repo != intent.repo
-            });
+            latest.retain(|(_, known)| known.from != intent.from);
             latest.push((RunId(parent.into()), intent));
         }
         let mut finished = Vec::new();
@@ -952,19 +858,13 @@ impl Host {
             if intent.cancelled || self.ending_of(&child).await?.is_some() {
                 continue;
             }
-            // One of several repositories' landings, finished before:
-            // only its workspace and head may be left, which the sweep
-            // takes once the chat landed in all.
+            // Finished before: only its workspace and head may be left,
+            // which the sweep takes.
             if !intent.keep && self.landed_on(&child, &parent).await? {
                 continue;
             }
             let finish = async {
-                // In the parent's repository: the child's home, or one
-                // it was allowed into, whose main chat the parent is.
-                let slot = match &intent.repo {
-                    Some(_) => self.slot_of_run(&parent).await?,
-                    None => self.slot_of_run(&child).await?,
-                };
+                let slot = self.slot_of_run(&child).await?;
                 let repository = slot.repository().await?;
                 match repository.landed(&intent.child_head).await? {
                     // A child that goes on and whose landing was recorded
@@ -1024,30 +924,30 @@ impl Host {
         let choice = self.session_of(run).choice.unwrap_or_else(|| {
             ModelChoice::new(self.default_model(), Effort::Auto)
         });
-        let resumer = if self.is_main(run) {
-            Resumer::Resolving
-        } else {
-            Resumer::Heiko
-        };
-        self.resume_as(run, Prompt::new(prompt), &choice, resumer)
+        self.resume_as(run, Prompt::new(prompt), &choice, Resumer::Resolving)
             .await
     }
 
-    /// Records `child`, under `parent`, as dropped: it takes no more
-    /// messages, and heiko's next start sweeps what it left (`Host::sweep`).
+    /// Records `child`, under `parent` when it has one, as dropped: it
+    /// takes no more messages, and heiko's next start sweeps what it left
+    /// (`Host::sweep`).
     pub(super) async fn record_dropped(
         &self,
         child: &RunId,
-        parent: &RunId,
+        parent: Option<&RunId>,
     ) -> anyhow::Result<()> {
+        let body = match parent {
+            Some(parent) => {
+                serde_json::json!({ "parent": parent.0.to_string() })
+            }
+            None => serde_json::json!({}),
+        };
         self.store
             .append_turn(
                 &child.0,
                 &[Entry::Plugin {
                     plugin: DROPPED_RECORD.to_owned(),
-                    body: serde_json::to_string(&serde_json::json!({
-                        "parent": parent.0.to_string(),
-                    }))?,
+                    body: serde_json::to_string(&body)?,
                 }],
                 TurnUsage::default(),
             )
@@ -1056,11 +956,12 @@ impl Host {
     }
 
     /// Drops `child`: abandons its own changes, the ones its parent does
-    /// not have, and closes it like a landing does (ADR 0009). Both runs
-    /// must be idle. The operation log keeps what was abandoned.
+    /// not have (trunk, for a top-level run), in every repository it
+    /// works in, and closes it like a landing does (ADR 0009). It and its
+    /// parent must be idle. The operation log keeps what was abandoned.
     pub async fn drop_child(&self, child: &RunId) -> anyhow::Result<()> {
-        let parent = self.land_target(child).await?;
-        for run in [child, &parent] {
+        let parent = self.known_land_target(child).await?;
+        for run in std::iter::once(child).chain(parent.as_ref()) {
             if self.is_running(run) {
                 anyhow::bail!(
                     "{} is still running; drop it once it stops",
@@ -1069,23 +970,10 @@ impl Host {
             }
         }
         let home = self.slot_of_run(child).await?;
-        let repository = home.repository().await?;
-        // What it has in the other repositories it works in goes too,
-        // but where it landed already.
-        let mut elsewhere = Vec::new();
-        for other in self.others_of(child, &home).await {
-            let main = self.main_of(&other.name).await?;
-            if self.is_running(&main) {
-                anyhow::bail!(
-                    "{} is still running; drop it once it stops",
-                    main.0
-                );
-            }
-            if !self.landed_on(child, &main).await? {
-                elsewhere.push(other);
-            }
-        }
-        let landed_home = self.landed_on(child, &parent).await?;
+        let landed = match &parent {
+            Some(parent) => self.landed_on(child, parent).await?,
+            None => false,
+        };
         // The record first: once it is stored the chat takes no more
         // messages, and should heiko close before the rest is done, its
         // start finishes it (`Host::sweep`).
@@ -1094,11 +982,8 @@ impl Host {
             anyhow::bail!("{} landed already; it cannot be dropped", child.0);
         }
         if ending.is_none() {
-            self.record_dropped(child, &parent).await?;
+            self.record_dropped(child, parent.as_ref()).await?;
         }
-        // A main chat catches up with trunk first, as for a landing, and
-        // keeps what its working copy stands on: its commits that an
-        // update moved trunk past are its own, not the child's.
         let workspace = match self.session(child, |run| run.workspace.take()) {
             Some(name) => Some(name),
             None => self
@@ -1106,40 +991,29 @@ impl Host {
                 .await?
                 .map(|(_, link)| link.workspace),
         };
-        for other in elsewhere {
-            let theirs = other.repository().await?;
-            theirs.catch_up(theirs.main_workspace()).await?;
+        // What landed on its parent is the parent's now: nothing of it
+        // goes.
+        if landed {
+            return Ok(());
+        }
+        let onto = parent.map_or(Onto::Trunk, Onto::Run);
+        let mut repositories = vec![home.repository().await?];
+        for other in self.others_of(child, &home).await {
+            repositories.push(other.repository().await?);
+        }
+        for repository in repositories {
             if let Some(name) = &workspace {
-                self.workspace_closed(child, &theirs.workspace_dir(name))
+                self.workspace_closed(child, &repository.workspace_dir(name))
                     .await;
             }
-            theirs
+            repository
                 .discard(Discard {
                     run: child.clone(),
-                    onto: Onto::Trunk,
+                    onto: onto.clone(),
                     workspace: workspace.clone(),
                 })
                 .await?;
         }
-        // What landed at home is its parent's now: nothing of it goes.
-        if landed_home {
-            return Ok(());
-        }
-        if self.is_main(&parent) {
-            repository.catch_up(repository.main_workspace()).await?;
-        }
-        let onto = self.onto_of(&parent);
-        if let Some(name) = &workspace {
-            self.workspace_closed(child, &repository.workspace_dir(name))
-                .await;
-        }
-        repository
-            .discard(Discard {
-                run: child.clone(),
-                onto,
-                workspace: workspace.clone(),
-            })
-            .await?;
         if let Some(name) = &workspace {
             let _ = tokio::fs::remove_dir_all(self.runs_dir().join(name)).await;
         }
@@ -1186,8 +1060,7 @@ impl Host {
     /// read it without landing (a preview or a forecast), the parent may
     /// be running.
     ///
-    /// `on` is the run it lands on: its parent, in its home, or the
-    /// main chat of another repository it works in (ADR 0075).
+    /// `on` is the run it lands on: its parent.
     pub(super) async fn landing(
         &self,
         child: &RunId,
@@ -1195,7 +1068,9 @@ impl Host {
         reading: Reading,
     ) -> anyhow::Result<LandingPlan> {
         let parent = on.clone();
-        let elsewhere = self.elsewhere(child, on).await?;
+        if self.land_target(child).await? != parent {
+            anyhow::bail!("{} does not land on {}", child.0, parent.0);
+        }
         match self.ending_of(child).await? {
             None => {}
             Some(Ending::Landed { .. } | Ending::Merged { .. }) => {
@@ -1228,34 +1103,15 @@ impl Host {
                 anyhow::bail!("{} is still running; land once it stops", run.0);
             }
         }
-        let repository = match &elsewhere {
-            Some(other) => other.repository().await?,
-            None => self.slot_of_run(child).await?.repository().await?,
-        };
+        let repository = self.slot_of_run(child).await?.repository().await?;
         let child_workspace = self.workspace_of(child).await?;
-        let parent_workspace = match self.workspace_of(&parent).await {
-            // A main chat works in its repository's main workspace.
-            _ if self.is_main(&parent) => {
-                let name = repository.main_workspace().to_owned();
-                self.session(&parent, |run| run.workspace = Some(name.clone()));
-                name
-            }
-            Ok(name) => {
-                // Opening a workspace that is gone would make a new one
-                // on trunk; landing there would lose the parent's work.
-                if !repository.workspaces().await?.contains(&name) {
-                    anyhow::bail!("The parent's workspace is gone");
-                }
-                name
-            }
-            Err(error) => return Err(error),
-        };
-        // A main chat takes landings on trunk as it is now. The catch-up
-        // may restack the child, so its head is read after it.
-        let writes = reading != Reading::Forecast;
-        if self.is_main(&parent) && !parent_busy && writes {
-            repository.catch_up(&parent_workspace).await?;
+        let parent_workspace = self.workspace_of(&parent).await?;
+        // Opening a workspace that is gone would make a new one on trunk;
+        // landing there would lose the parent's work.
+        if !repository.workspaces().await?.contains(&parent_workspace) {
+            anyhow::bail!("The parent's workspace is gone");
         }
+        let writes = reading != Reading::Forecast;
         // A completed run may have failed its final commit. Do not land
         // only its earlier commits and then delete the remaining edits.
         // Open the existing workspace, never recreate a missing one. A
@@ -1271,8 +1127,7 @@ impl Host {
                      is retained. Commit or recover its work before landing."
             ),
         };
-        // A reading that writes makes the parent's workspace when it is
-        // not there: a main chat's, on trunk.
+        // A reading that writes readies the parent's workspace.
         if !parent_busy && writes {
             repository.ready_workspace(&parent_workspace).await?;
         }
@@ -1282,7 +1137,6 @@ impl Host {
             parent_workspace,
             child_workspace,
             child_head,
-            repo: elsewhere.map(|other| other.id.0),
         })
     }
 

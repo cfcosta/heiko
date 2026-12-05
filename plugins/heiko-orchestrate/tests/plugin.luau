@@ -2,7 +2,7 @@ local heiko = require("heiko")
 local t = heiko.test
 
 t.case("every run but a sub-agent leads its work and is told so once", function()
-	local main = t.run({ kind = "main" })
+	local main = t.run({ kind = "chat" })
 	local out = main:start({ input = "build the feature" })
 	t.equal(type(out), "table")
 	t.equal(#out.context, 1)
@@ -19,7 +19,8 @@ t.case("every run but a sub-agent leads its work and is told so once", function(
 	t.equal(type(after), "table")
 	t.equal(#after.context, 1)
 
-	-- A chat leads its work too (ADR 0076); a sub-agent does not nest.
+	-- Another chat leads its work too (ADR 0076); a sub-agent does not
+	-- nest.
 	local chat = t.run({ kind = "chat" })
 	local led = chat:start({ input = "hello" })
 	t.equal(type(led), "table")
@@ -34,7 +35,7 @@ end)
 
 t.property("a run is told to lead once unless it is a sub-agent, forked or not", function(draw)
 	local g = t.gen
-	local kind = draw(g.sampled_from({ "main", "chat", "sub_agent" }))
+	local kind = draw(g.sampled_from({ "chat", "sub_agent" }))
 	local forked = draw(g.booleans())
 	local turns = draw(g.integers({ min = 1, max = 4 }))
 	local state = nil
@@ -56,9 +57,9 @@ t.property("a run is told to lead once unless it is a sub-agent, forked or not",
 	end
 end, { cases = 100 })
 
-t.property("main only re-emits orchestration context after a conversation-dropping rewrite", function(draw)
+t.property("a chat only re-emits orchestration context after a conversation-dropping rewrite", function(draw)
 	local g = t.gen
-	local main = t.run({ kind = "main" })
+	local main = t.run({ kind = "chat" })
 	local steps = draw(g.integers({ min = 1, max = 6 }))
 	local needs_context = true
 	for n = 1, steps do

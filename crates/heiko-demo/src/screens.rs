@@ -36,7 +36,7 @@ pub static SCREENS: &[(&str, Screen)] = &[
     ("inbox-move", |ws, _, cx| {
         issue_day(ws);
         ws.open_inbox(false, cx);
-        ws.land_everywhere(&RunId(Arc::from("rotation-jitter")), cx);
+        ws.land(&RunId(Arc::from("rotation-jitter")), cx);
         // The move is proposed once the host says it landed.
         cx.spawn(async move |this, cx| {
             let _ = this.update(cx, |ws, cx| inbox_on(ws, "move:", cx));
@@ -55,7 +55,7 @@ pub static SCREENS: &[(&str, Screen)] = &[
     }),
     ("inbox-done", |ws, _, cx| {
         ws.open_inbox(false, cx);
-        ws.land_everywhere(&RunId(Arc::from("rotation-jitter")), cx);
+        ws.land(&RunId(Arc::from("rotation-jitter")), cx);
         ws.show_inbox_tab(true, cx);
         ws.toggle_switcher(cx);
     }),
@@ -265,7 +265,7 @@ pub static SCREENS: &[(&str, Screen)] = &[
         issue_day(ws);
         let run = RunId(Arc::from("rotation-jitter"));
         ws.navigate(Route::Run(run.clone()), cx);
-        ws.land_everywhere(&run, cx);
+        ws.land(&run, cx);
         // Landed, its chat is closed: the move waits at its end.
         cx.spawn(async move |this, cx| {
             let _ = this
@@ -459,35 +459,6 @@ pub static SCREENS: &[(&str, Screen)] = &[
     // The main chat ahead of GitHub (ADR 0023): its header and sidebar
     // row; the card of a push that went; GitHub's main moved.
     ("push", |ws, _, cx| ws.navigate(Route::Run(run_id()), cx)),
-    ("pushed", |ws, _, cx| {
-        let run = run_id();
-        ws.navigate(Route::Run(run.clone()), cx);
-        if ws.run(&run).is_some_and(|r| r.turn == 0) {
-            seed_turn(ws, &run, 6, 82_600, true, cx);
-        }
-        let result = Ok(pushed());
-        ws.apply(
-            HostUpdate::Pushed {
-                repo: "heiko-agent".into(),
-                result,
-            },
-            cx,
-        );
-    }),
-    ("push-rejected", |ws, _, cx| {
-        ws.navigate(Route::Run(run_id()), cx);
-        let result = Err(heiko_ui_remote::push::PushFailure::Moved {
-            branch: "main".into(),
-            ahead: 3,
-        });
-        ws.apply(
-            HostUpdate::Pushed {
-                repo: "heiko-agent".into(),
-                result,
-            },
-            cx,
-        );
-    }),
     // A pull request set from the demo run, written and opened.
     ("pr", |ws, _, cx| pull_request_at(ws, pull_request(), cx)),
     ("pr-opened", |ws, _, cx| {
@@ -1431,7 +1402,6 @@ fn yours(
             .repos
             .retain(|repo| repo.name != heiko_luau_plugins::REPO);
         catalog.repos.push(heiko_ui_remote::catalog::Repo {
-            main: Some(chat.clone()),
             kind: Some(heiko_luau_plugins::KIND.to_owned()),
             ..heiko_ui_remote::catalog::Repo::new(heiko_luau_plugins::REPO, "")
                 .in_project(OWN_PLUGINS)
@@ -1534,7 +1504,7 @@ fn agents(
         last: None,
         model: heiko_agents::default_model(),
         effort: heiko_agents::DEFAULT_EFFORT.into(),
-        main: Some(main(name).0.to_string()),
+        chat: Some(main(name).0.to_string()),
         secrets: Vec::new(),
         sandbox: None,
         notices: Vec::new(),
@@ -1808,7 +1778,6 @@ fn agents(
                 }),
             );
             let repo = heiko_ui_remote::catalog::Repo {
-                main: Some(main(&agent.name)),
                 kind: Some(heiko_agents::KIND.to_owned()),
                 model: Some(heiko_ui_remote::models::ModelChoice::new(
                     heiko_agents::default_model(),

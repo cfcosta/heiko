@@ -19,13 +19,7 @@ use heiko_ui_plugin::{
     RunKind,
     vcs::{Repository as _, RunSpec, RunWorkspace},
 };
-use heiko_vcs_host::{
-    Head,
-    Identity,
-    JjRepository,
-    MAIN_DOES_NOT_LAND,
-    SUB_AGENTS_DO_NOT_LAND,
-};
+use heiko_vcs_host::{Head, Identity, JjRepository, SUB_AGENTS_DO_NOT_LAND};
 use serde_json::json;
 
 use crate::common;
@@ -65,14 +59,13 @@ fn result_of(message: Option<&Message>) -> (String, bool) {
     (text, result.is_error)
 }
 
-/// Each kind of run writes a file, commits it and calls `vcs_land`: a
-/// main chat's commit moves trunk and it has no head of its own; a
-/// chat's commit stays on its own head and its `vcs_land` proposes the
-/// landing; a main chat's and a sub-agent's `vcs_land` refuse. Every
+/// Each kind of run writes a file, commits it and calls `vcs_land`: its
+/// commit stays on its own head and trunk does not move; a chat's
+/// `vcs_land` proposes the landing and a sub-agent's refuses. Every
 /// run's turn hooks hear the turn that wrote the file.
 #[test]
 fn a_run_workspace_commits_and_lands_as_its_kind_says() {
-    for kind in [RunKind::Main, RunKind::Chat, RunKind::SubAgent] {
+    for kind in [RunKind::Chat, RunKind::SubAgent] {
         let home = tempfile::tempdir().unwrap();
         let checkout = checkout_with(home.path(), &[("README.md", "hello\n")]);
         let repository =
@@ -118,10 +111,6 @@ fn a_run_workspace_commits_and_lands_as_its_kind_says() {
 
             let (land, failed) = result_of(llm.requests()[3].transcript.last());
             match kind {
-                RunKind::Main => {
-                    assert!(failed, "{land}");
-                    assert!(land.contains(MAIN_DOES_NOT_LAND), "{land}");
-                }
                 RunKind::SubAgent => {
                     assert!(failed, "{land}");
                     assert!(land.contains(SUB_AGENTS_DO_NOT_LAND), "{land}");
@@ -134,27 +123,15 @@ fn a_run_workspace_commits_and_lands_as_its_kind_says() {
 
             let after = checkout.trunk().unwrap();
             let own = checkout.head(&Head::Run(outcome.run.clone())).unwrap();
-            if kind == RunKind::Main {
-                assert_ne!(after, before);
-                let changed: Vec<String> = checkout
-                    .diff(&before, &after)
-                    .unwrap()
-                    .into_iter()
-                    .map(|file| file.path)
-                    .collect();
-                assert_eq!(changed, ["new.txt"]);
-                assert_eq!(own, None);
-            } else {
-                assert_eq!(after, before, "{kind:?}");
-                let own = own.expect("the run's own head");
-                let changed: Vec<String> = checkout
-                    .diff(&before, &own)
-                    .unwrap()
-                    .into_iter()
-                    .map(|file| file.path)
-                    .collect();
-                assert_eq!(changed, ["new.txt"], "{kind:?}");
-            }
+            assert_eq!(after, before, "{kind:?}");
+            let own = own.expect("the run's own head");
+            let changed: Vec<String> = checkout
+                .diff(&before, &own)
+                .unwrap()
+                .into_iter()
+                .map(|file| file.path)
+                .collect();
+            assert_eq!(changed, ["new.txt"], "{kind:?}");
         });
     }
 }

@@ -499,7 +499,6 @@ fn own_catalog() -> Catalog {
             })
             .collect(),
         repos: vec![Repo {
-            main: Some(main_run()),
             ..Repo::new(REPO, "")
         }],
         slots: {
@@ -520,12 +519,10 @@ fn own_catalog() -> Catalog {
 /// The runs as the host's history makes them: the main chat, with
 /// every record stored with it folded in order, chats forked from it,
 /// whose rows lie under the project's menu, and then the `others`, of
-/// the other projects; before them the main chats of the repositories
-/// `added` since, the newest first.
+/// the other projects.
 fn runs_from(
     records: &[(RunId, String, Value)],
     others: &[RunView],
-    added: &[RunView],
 ) -> Vec<RunView> {
     let mut run =
         RunView::new(main_run(), "main", "coder", "gpt-5.5").in_repo(REPO);
@@ -547,12 +544,9 @@ fn runs_from(
             turn: 0,
         })
     });
-    // A repository's main chat is listed after the runs there when it
-    // was added, as the host's update lists it.
     std::iter::once(run)
         .chain(chats)
         .chain(others.iter().cloned())
-        .chain(added.iter().cloned())
         .collect()
 }
 
@@ -751,8 +745,6 @@ struct Stored {
     catalog: Catalog,
     /// The other projects' runs, as its store has them.
     others: Vec<RunView>,
-    /// The main chats of the repositories added since, in order.
-    added: Vec<RunView>,
 }
 
 impl Stored {
@@ -761,7 +753,6 @@ impl Stored {
         Self {
             catalog: catalog(world),
             others: world.runs.clone(),
-            added: Vec::new(),
             records: Vec::new(),
             saved: serde_json::to_string(&ui).unwrap(),
             crdt: heiko_ui_remote::class_a::ClassAState::default(),
@@ -1160,13 +1151,10 @@ impl Heiko {
     }
 
     /// The host adds the repository `name` to the project `to` and says
-    /// so as `Host::add_repo` does: the project, the repository and its
-    /// main chat in one update, which opens the chat only for a device
-    /// that waits on a new run. A device at a run stays there.
+    /// so as `Host::add_repo` does: the project and the repository in one
+    /// update. A device at a run stays there.
     fn host_adds_repo(&mut self, to: &ProjectId, name: &str) {
-        let (repo, main) =
-            projects::host::add_repo(&mut self.host.catalog, to, name);
-        self.host.added.push(main.clone());
+        let repo = projects::host::add_repo(&mut self.host.catalog, to, name);
         let project = self.host.catalog.project(to).expect("listed").clone();
         let computer = &mut self.computer;
         computer.workspace.update(&mut computer.cx, |ws, cx| {
@@ -1174,7 +1162,6 @@ impl Heiko {
                 HostUpdate::Repo {
                     project,
                     repo: Box::new(repo),
-                    main: Some(Box::new(main)),
                 },
                 cx,
             )
@@ -1517,7 +1504,7 @@ fn computer(
     refresh: &Rc<RefCell<bool>>,
 ) -> Device {
     let mut cx = app.clone();
-    let runs = runs_from(&host.records, &host.others, &host.added);
+    let runs = runs_from(&host.records, &host.others);
     let catalog = host.catalog.clone();
     let window = cx.add_window(|window, cx| {
         Workspace::new("heiko", runs, catalog, window, cx)
@@ -2199,7 +2186,7 @@ impl Heiko {
         assert_eq!(shown.ui_state, saved, "the computer's UI state");
         assert_eq!(
             shown.runs,
-            runs_from(&self.host.records, &self.host.others, &self.host.added),
+            runs_from(&self.host.records, &self.host.others),
             "the run, folded again from what was stored"
         );
         let bytes = heiko_crdt::canonical::encode_wire(&shown).unwrap();

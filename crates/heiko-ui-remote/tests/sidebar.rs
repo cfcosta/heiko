@@ -47,7 +47,6 @@ fn interrupted() -> RunView {
 fn catalog() -> Catalog {
     Catalog {
         repos: vec![Repo {
-            main: Some(id("main")),
             ..Repo::new(REPO, "")
         }],
         open_projects: vec![REPO.into()],
@@ -477,128 +476,43 @@ fn queued_chats_and_conflicts_on_main_say_so(cx: &mut TestAppContext) {
     });
 }
 
-/// A chat has every repository of its project mounted (ADR 0076): one it
-/// never changed the host says it is landed in, with nothing, and once
-/// it lands where it worked it ends and closes, whichever word comes
-/// first (found by `offline_model`: it stayed open).
+/// A chat has every repository of its project mounted (ADR 0076): its
+/// landing lands it in all of them at once, so the one word that it
+/// landed ends and closes it, with each repository marked landed (found
+/// by `offline_model`: it stayed open).
 #[gpui::test]
-fn a_chat_landed_where_it_worked_ends_past_untouched_repositories(
-    cx: &mut TestAppContext,
-) {
+fn a_chat_landed_in_several_repositories_ends_at_once(cx: &mut TestAppContext) {
     use heiko_ui_plugin::{RepoId, vcs::Landing};
     install_plugins();
     cx.update(heiko_ui_remote::init);
-    let nothing = || Landing {
-        changes: Vec::new(),
-        conflicts: Vec::new(),
-        head: String::new(),
-    };
-    let chat = |name: &str| {
-        let mut view =
-            RunView::new(id(name), name, "coder", "gpt-5.5").in_repo(REPO);
-        view.repos.push(RepoId("other".into()));
-        view.finish_stored(StopReason::Stop, 0.0, 0.0);
-        view
-    };
+    let mut chat =
+        RunView::new(id("chat"), "chat", "coder", "gpt-5.5").in_repo(REPO);
+    chat.repos.push(RepoId("other".into()));
+    chat.finish_stored(StopReason::Stop, 0.0, 0.0);
     let main = runs().remove(0);
     let window = cx.add_window(|window, cx| {
-        Workspace::new(
-            "heiko",
-            vec![main, chat("first"), chat("last")],
-            catalog(),
-            window,
-            cx,
-        )
-    });
-    let workspace = window.root(cx).unwrap();
-    let mut cx = VisualTestContext::from_window(window.into(), cx);
-    cx.run_until_parked();
-    workspace.update(&mut cx, |ws, cx| {
-        // The untouched repository's word first, then its home's.
-        ws.apply(
-            HostUpdate::LandedIn {
-                run: id("first"),
-                repo: RepoId("other".into()),
-                landing: Ok(nothing()),
-            },
-            cx,
-        );
-        assert!(ws.run(&id("first")).unwrap().ending.is_none());
-        ws.apply(
-            HostUpdate::Landed {
-                run: id("first"),
-                landing: Ok(nothing()),
-            },
-            cx,
-        );
-        assert!(ws.run(&id("first")).unwrap().ending.is_some());
-        assert!(ws.is_closed(&id("first")));
-        // Its home's first, then the untouched repository's.
-        ws.apply(
-            HostUpdate::Landed {
-                run: id("last"),
-                landing: Ok(nothing()),
-            },
-            cx,
-        );
-        assert!(ws.run(&id("last")).unwrap().ending.is_none());
-        ws.apply(
-            HostUpdate::LandedIn {
-                run: id("last"),
-                repo: RepoId("other".into()),
-                landing: Ok(nothing()),
-            },
-            cx,
-        );
-        assert!(ws.run(&id("last")).unwrap().ending.is_some());
-        assert!(ws.is_closed(&id("last")));
-    });
-}
-
-/// A top-level chat (ADR 0076) lands on trunk, through the queue of the
-/// run its repository's landings go on: queued there, it says its place,
-/// as a fork says its place in its parent's.
-#[gpui::test]
-fn a_top_level_chat_queued_for_trunk_says_its_place(cx: &mut TestAppContext) {
-    use heiko_ui_remote::{attention::Queued, queue::Waiting};
-    install_plugins();
-    cx.update(heiko_ui_remote::init);
-    let main = runs().remove(0);
-    let mut top =
-        RunView::new(id("top"), "top", "coder", "gpt-5.5").in_repo(REPO);
-    top.turn = 7;
-    top.finish_stored(StopReason::Stop, 0.0, 0.0);
-    let window = cx.add_window(|window, cx| {
-        Workspace::new("heiko", vec![main, top], catalog(), window, cx)
+        Workspace::new("heiko", vec![main, chat], catalog(), window, cx)
     });
     let workspace = window.root(cx).unwrap();
     let mut cx = VisualTestContext::from_window(window.into(), cx);
     cx.run_until_parked();
     workspace.update(&mut cx, |ws, cx| {
         ws.apply(
-            HostUpdate::LandingQueue {
-                main: id("main"),
-                queue: vec![Waiting {
-                    run: "top".into(),
-                    title: "top".into(),
-                    changes: 1,
+            HostUpdate::Landed {
+                run: id("chat"),
+                landing: Ok(Landing {
+                    changes: Vec::new(),
                     conflicts: Vec::new(),
-                    confirmed: Vec::new(),
-                    sub_agent: None,
-                }],
-                conflicts: None,
+                    head: String::new(),
+                }),
             },
             cx,
         );
-        assert_eq!(ws.queued(&id("top")).map(|(at, _)| at), Some(1));
-        let view = ws.run(&id("top")).unwrap().clone();
-        assert_eq!(
-            ws.attention(&view),
-            Attention::Queued(Queued {
-                position: 1,
-                needs_confirmation: false
-            })
-        );
+        let view = ws.run(&id("chat")).unwrap();
+        assert!(view.ending.is_some());
+        assert_eq!(view.landings.len(), 2);
+        assert!(view.landings.iter().all(|landing| landing.landed.is_some()));
+        assert!(ws.is_closed(&id("chat")));
     });
 }
 
@@ -722,7 +636,6 @@ fn the_crew_is_this_rounds_sub_agents(cx: &mut TestAppContext) {
         // No sub-agent counts toward the chats shown.
         let rows = ws.project_rows("");
         assert_eq!(rows[0].older, 0);
-        assert_eq!(rows[0].main_children, None);
         assert_eq!(rows[0].total, 1, "main alone");
         for run in ["working", "new"] {
             let view = ws.run(&id(run)).unwrap();

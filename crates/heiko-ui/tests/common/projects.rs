@@ -110,25 +110,16 @@ pub mod host {
         true
     }
 
-    /// A new repository `name` in the project `to`, with its main chat:
-    /// the repository, and its main chat's view.
-    pub fn add_repo(
-        catalog: &mut Catalog,
-        to: &ProjectId,
-        name: &str,
-    ) -> (Repo, RunView) {
-        let main = format!("{name}-main");
-        let repo = Repo {
-            main: Some(RunId(main.as_str().into())),
-            ..Repo::new(name, format!("/home/p/{name}")).in_project(to.clone())
-        };
+    /// A new repository `name` in the project `to`.
+    pub fn add_repo(catalog: &mut Catalog, to: &ProjectId, name: &str) -> Repo {
+        let repo =
+            Repo::new(name, format!("/home/p/{name}")).in_project(to.clone());
         catalog.repos.push(repo.clone());
         if let Some(project) = catalog.project_mut(to) {
             project.repos.push(repo.id.clone());
             project.hidden = false;
         }
-        let view = run_in(&main, "main", to.as_str(), name);
-        (repo, view)
+        repo
     }
 }
 
@@ -218,7 +209,6 @@ pub fn world_of(
             let name = format!("{project}-r{r}");
             let main = format!("{name}-main");
             catalog.repos.push(Repo {
-                main: Some(RunId(main.as_str().into())),
                 ..Repo::new(&*name, format!("/home/p/{name}"))
                     .in_project(&*project)
             });

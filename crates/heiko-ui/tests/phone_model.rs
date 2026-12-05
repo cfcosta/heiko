@@ -1311,7 +1311,7 @@ impl Machine {
             }
             2 => {
                 let name = format!("{project}-added-{n}");
-                let (repo, main) =
+                let repo =
                     projects::host::add_repo(&mut catalog, &project, &name);
                 let project = catalog.project(&project).unwrap().clone();
                 computer.workspace.update(&mut computer.cx, |ws, cx| {
@@ -1319,7 +1319,6 @@ impl Machine {
                         HostUpdate::Repo {
                             project,
                             repo: Box::new(repo),
-                            main: Some(Box::new(main)),
                         },
                         cx,
                     )
@@ -1587,7 +1586,6 @@ fn two_projects(prefix: &str) -> Option<World> {
         let name = format!("{project}-r0");
         let main = format!("{name}-main");
         catalog.repos.push(heiko_ui_remote::catalog::Repo {
-            main: Some(RunId(main.as_str().into())),
             ..heiko_ui_remote::catalog::Repo::new(
                 &*name,
                 format!("/home/p/{name}"),
@@ -1669,15 +1667,13 @@ fn a_project_listed_again_by_a_new_repository_stays_listed_on_the_phone() {
     let mut catalog = computer
         .workspace
         .read_with(&computer.cx, |ws, _| ws.catalog().clone());
-    let (repo, main) =
-        projects::host::add_repo(&mut catalog, &b0, "b0-added-2");
+    let repo = projects::host::add_repo(&mut catalog, &b0, "b0-added-2");
     let project = catalog.project(&b0).unwrap().clone();
     computer.workspace.update(&mut computer.cx, |ws, cx| {
         ws.apply(
             HostUpdate::Repo {
                 project,
                 repo: Box::new(repo),
-                main: Some(Box::new(main)),
             },
             cx,
         )

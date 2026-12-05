@@ -625,6 +625,8 @@ pub struct Net {
     disk: Disk,
     /// How many times the computer started again.
     pub restarts: u64,
+    /// The top-level chat [`Net::main_of`] gave for each repository.
+    mains: std::collections::HashMap<String, RunId>,
 }
 
 impl Drop for Net {
@@ -692,6 +694,7 @@ impl Net {
             gate,
             disk,
             restarts: 0,
+            mains: std::collections::HashMap::new(),
         };
         net.settle();
         net
@@ -969,10 +972,33 @@ impl Net {
 /// What the person and the host do with projects (ADR 0075), on any
 /// device, and what must hold of them everywhere.
 impl Net {
-    /// The run the repository `repo`'s landings go on, made the first
-    /// time it is asked for (ADR 0076), once every device has it.
+    /// A top-level chat of `repo`'s project, made the first time it is
+    /// asked for, as a plugin asks for one
+    /// ([`heiko_ui_plugin::Conversations::chat`]), once every device has
+    /// it; the same one after, while it takes messages.
     pub fn main_of(&mut self, repo: &str) -> RunId {
-        let main = self.host.block_on(self.host.main_of(repo)).unwrap();
+        let conversations = self.host.conversations();
+        let (repo, known) = (repo.to_owned(), self.mains.get(repo).cloned());
+        let asked = {
+            let repo = repo.clone();
+            std::thread::spawn(move || {
+                tokio::runtime::Builder::new_current_thread()
+                    .build()
+                    .unwrap()
+                    .block_on(
+                        conversations
+                            .chat(&repo, known.as_ref().map(|run| &*run.0)),
+                    )
+            })
+        };
+        let deadline = Instant::now() + SETTLE;
+        while !asked.is_finished() {
+            assert!(Instant::now() < deadline, "no chat for {repo}");
+            self.computer.cx.run_until_parked();
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let main = RunId(asked.join().unwrap().unwrap().as_str().into());
+        self.mains.insert(repo, main.clone());
         self.settle();
         main
     }
@@ -1236,7 +1262,6 @@ pub fn assert_synced(who: &str, ours: &Synced, theirs: &Synced) {
         resuming,
         closed,
         kept_branch,
-        pushes,
         proposed,
         pull_requests,
         branch_code,

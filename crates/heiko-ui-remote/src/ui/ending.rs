@@ -19,7 +19,6 @@ use crate::{
 /// opening a pull request set from the end of its transcript / Inbox.
 pub fn can_offer_pull_request(ws: &Workspace, run: &RunView) -> bool {
     ws.catalog.pull_requests
-        && !ws.is_main(&run.id)
         && matches!(run.origin, Origin::Root)
         && run.ending.is_none()
         && run.status
@@ -30,8 +29,8 @@ pub fn can_offer_pull_request(ws: &Workspace, run: &RunView) -> bool {
 }
 
 /// The card at the end of a landed chat (the board `tool-states`):
-/// where it landed, Push while its repository has changes the forge
-/// lacks, Compare, and the changes that landed by their first lines.
+/// where it landed, Compare, and the changes that landed by their first
+/// lines.
 /// `None` for a chat that did not land.
 pub fn landed_card(
     ws: &Workspace,

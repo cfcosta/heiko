@@ -226,9 +226,6 @@ pub(super) struct Listed {
     /// fetch from there.
     #[serde(default)]
     pub(super) forge: Option<String>,
-    /// The id of its main chat, once made; see [`Host::main_of`].
-    #[serde(default)]
-    pub(super) main: Option<String>,
     /// A repository of heiko's own, the plugins repository (ADR 0027) or an
     /// agent's (ADR 0037): made here, not cloned, and listed though it is
     /// not from the forge.
@@ -502,7 +499,6 @@ impl ProjectList {
             path,
             hidden: false,
             forge: None,
-            main: None,
             kind,
             local: None,
         });
@@ -552,7 +548,6 @@ impl ProjectList {
             path: local.folder.clone(),
             hidden: false,
             forge: None,
-            main: None,
             kind: None,
             local: Some(local),
         });

@@ -106,7 +106,6 @@ fn fork_id() -> RunId {
 fn base_catalog() -> Catalog {
     Catalog {
         repos: vec![Repo {
-            main: Some(main_id()),
             ..Repo::new(REPO, "")
         }],
         ..Default::default()
@@ -1164,7 +1163,6 @@ impl HostPhoneParity {
                         HostUpdate::Repo {
                             project,
                             repo: Box::new(repo),
-                            main: None,
                         },
                         cx,
                     )
@@ -1278,15 +1276,13 @@ impl HostPhoneParity {
             0 => {
                 tc.event("the host adds a repository");
                 let name = format!("added-{seq}");
-                let (repo, main) =
-                    projects::host::add_repo(&mut catalog, &to, &name);
+                let repo = projects::host::add_repo(&mut catalog, &to, &name);
                 let project = catalog.project(&to).unwrap().clone();
                 self.computer.update(|ws, cx| {
                     ws.apply(
                         HostUpdate::Repo {
                             project,
                             repo: Box::new(repo),
-                            main: Some(Box::new(main)),
                         },
                         cx,
                     );
@@ -1580,7 +1576,6 @@ fn a_phone_s_hiding_outlives_an_older_listing_from_the_host() {
             HostUpdate::Repo {
                 project,
                 repo: Box::new(repo),
-                main: None,
             },
             cx,
         )

@@ -223,9 +223,6 @@ impl Host {
         closed: bool,
         incoming: Option<(Hlc, Option<ClassAState>)>,
     ) -> anyhow::Result<(bool, ClassAState)> {
-        if closed && self.is_visible_main(run) {
-            anyhow::bail!("This run stays open");
-        }
         let key = run.0.to_string();
         let (winning_closed, broadcast) = {
             let mut guard = self.crdt.lock().expect("not poisoned");

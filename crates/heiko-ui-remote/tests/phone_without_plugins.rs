@@ -53,7 +53,6 @@ fn catalog() -> Catalog {
             accent: None,
         }],
         repos: vec![Repo {
-            main: Some(run_id()),
             ..Repo::new(REPO, "")
         }],
         ..Default::default()

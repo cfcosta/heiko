@@ -214,6 +214,22 @@ fn sanitize_branch_tail(raw: &str) -> String {
 }
 
 impl Host {
+    /// Where `repo` pushes: its repository on the forge, with the
+    /// forge's sign-in.
+    pub(super) async fn forge_remote(
+        &self,
+        repo: &str,
+    ) -> anyhow::Result<Remote> {
+        if let Some(error) = self.local_has_no_remote(repo) {
+            return Err(error);
+        }
+        let forge = self.forge().ok_or_else(no_forge)?;
+        let full_name = self.forge_of(repo).ok_or_else(|| {
+            anyhow::anyhow!("{repo} was not cloned from {}", forge.name())
+        })?;
+        forge.remote(&full_name).await
+    }
+
     /// Writes a multi-repository pull request draft set from `run` (ADR
     /// 0077): fetches `origin/<default-branch>` and replays commits across
     /// every touched GitHub repository (aborting before pushing if any
@@ -223,15 +239,6 @@ impl Host {
         &self,
         run: &RunId,
     ) -> anyhow::Result<PullRequest> {
-        if self.is_main(run) {
-            let forge_name = self
-                .forge()
-                .map_or_else(|| "GitHub".to_owned(), |f| f.name().to_owned());
-            anyhow::bail!(
-                "main pushes to {forge_name} itself: use Push to {forge_name} \
-                 instead of a pull request"
-            );
-        }
         let home = self.slot_of_run(run).await?;
         let mut repo_ids = self.repos_of(run).await?;
         if repo_ids.is_empty() {

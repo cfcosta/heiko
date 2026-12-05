@@ -991,13 +991,13 @@ fn agent_row(
     cx: &mut Context<Workspace>,
 ) -> AnyElement {
     let name = repo.name.clone();
-    let main = repo.main.as_ref().and_then(|id| ws.run(id));
+    let chat = ws.agent_chat(&name);
     let current = ws.shown_run().map(|run| ws.listed_as(run).clone());
     let active = open
         && matches!(ws.route, Route::Run(_))
-        && main.is_some_and(|main| current.as_ref() == Some(&main.id));
+        && chat.is_some_and(|chat| current.as_ref() == Some(&chat.id));
     let waits = agent_needs(ws, &name);
-    let state = main.map_or(State::Idle, |main| ws.run_state(main));
+    let state = chat.map_or(State::Idle, |chat| ws.run_state(chat));
     pressed(
         format!("agent-{name}"),
         side_row(
@@ -1021,18 +1021,18 @@ fn agent_rows(
     t: &Theme,
     cx: &mut Context<Workspace>,
 ) -> Vec<AnyElement> {
-    let repo = ws.repo_named(name);
-    let main = repo.main.as_ref().and_then(|id| ws.run(id));
+    let chat = ws.agent_chat(name);
     let mut rows = Vec::new();
-    // Its row stands for its main chat: what is under it is its crew.
+    // Its row stands for the chat it talks in: what is under it is its
+    // crew.
     if let Some(chats) = ws.rows_named(name) {
         // With no conversation yet, nothing is under it.
-        let shift = usize::from(main.is_some());
+        let shift = usize::from(chat.is_some());
         rows.extend(run_rows(
             ws,
             &chats,
             shift,
-            main.map(|main| &main.id),
+            chat.map(|chat| &chat.id),
             t,
             cx,
         ));
@@ -1301,12 +1301,10 @@ fn back(
 }
 
 /// The phone's top bar above a run: back, the run's icon and name, then
-/// Push for a main chat ahead of the forge, and the ways to its pane,
-/// its details and closing it.
+/// the ways to its pane, its details and closing it.
 pub fn phone_run_bar(
     ws: &Workspace,
     run: &RunView,
-    main: bool,
     pane: bool,
     t: &Theme,
     cx: &mut Context<Workspace>,
@@ -1338,9 +1336,9 @@ pub fn phone_run_bar(
             .on_click(cx.listener(|ws, _, _, cx| ws.toggle_sheet(cx)))
             .into_any_element(),
     );
-    // A repository's main chat stays open; an issue's run closes from
-    // its sheet, as the `phone-issue` board's bar has no Close.
-    if !main && !of_issue {
+    // An issue's run closes from its sheet, as the `phone-issue`
+    // board's bar has no Close.
+    if !of_issue {
         actions.push(
             touch("phone-close", Icon::Close, t)
                 .on_click(cx.listener(move |ws, _, _, cx| {
@@ -1642,7 +1640,7 @@ fn phone_kind(
         .child(sub_heading(kind.title.clone(), t));
     let rows = agents.into_iter().map(|repo| {
         let name = repo.name.clone();
-        let main = repo.main.as_ref().and_then(|id| ws.run(id));
+        let chat = ws.agent_chat(&name);
         // What a plugin says of it, else where its conversation stands.
         let line = ws
             .drawn(
@@ -1655,12 +1653,12 @@ fn phone_kind(
             .into_iter()
             .next()
             .unwrap_or_else(|| {
-                main.map(|main| run_line(ws, main).0)
+                chat.map(|chat| run_line(ws, chat).0)
                     .unwrap_or_default()
                     .into_any_element()
             });
         let waits = agent_needs(ws, &name);
-        let state = main.map_or(State::Idle, |main| ws.run_state(main));
+        let state = chat.map_or(State::Idle, |chat| ws.run_state(chat));
         let lead = div()
             .flex()
             .items_center()

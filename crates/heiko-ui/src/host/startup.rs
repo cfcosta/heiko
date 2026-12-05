@@ -151,7 +151,7 @@ impl Host {
     ///
     /// Landings cut off are finished first, then the sweep takes what
     /// no open run owns, and the sub-agents that finished unheard join
-    /// their main chat's queue. Returns the landings finished, for their
+    /// their caller's queue. Returns the landings finished, for their
     /// cards.
     pub async fn recover(&self) -> anyhow::Result<Vec<LandingRecord>> {
         let finished = self.finish_landings().await?;
@@ -160,14 +160,24 @@ impl Host {
         Ok(finished)
     }
 
-    /// Puts in each main chat's queue the sub-agents that finished before
+    /// Puts in each caller's queue the sub-agents that finished before
     /// heiko closed but whose end it never took (ADR 0026): as if heiko had
-    /// not closed, they land as the queue drains, and heiko's turn on main
-    /// reports them. One the queue ever held, one that landed or was
-    /// dropped, and one this session follows are left alone.
+    /// not closed, they land as the queue drains, and heiko's turn on the
+    /// caller reports them. One the queue ever held, one that landed or
+    /// was dropped, and one this session follows are left alone.
     pub(super) async fn queue_unheard_sub_agents(&self) -> anyhow::Result<()> {
-        for main in self.mains() {
-            let main = RunId(main.as_str().into());
+        // Every run the store keeps, sub-agents with them: the latest
+        // runs leave sub-agents out.
+        let mut callers: Vec<RunId> = Vec::new();
+        for record in self.store.retained_runs().await? {
+            if let RunKind::Subagent { parent, .. } = record.kind {
+                let parent = RunId(parent.into());
+                if !callers.contains(&parent) {
+                    callers.push(parent);
+                }
+            }
+        }
+        for main in callers {
             let state = self.repo_state_of(&main).await?;
             let _draining = state.draining.lock().await;
             let heard: HashSet<String> =
@@ -221,8 +231,8 @@ impl Host {
     /// Sweeps every listed repository's checkout of the workspaces and
     /// heads no open run owns (`Repository::sweep`): those of runs
     /// gone, landed, dropped, or of sub-agents that failed or were cut
-    /// off, whose commits go too. A main chat's checkout, the default
-    /// workspace, and the workspaces of open chats stay.
+    /// off, whose commits go too. The default workspace and the
+    /// workspaces of open chats stay.
     pub async fn sweep(&self) -> anyhow::Result<()> {
         // No run starts while the sweep reads what the checkouts hold and
         // who owns it: every repository's, taken in the list's order.
@@ -328,14 +338,6 @@ impl Host {
                 .into_iter()
                 .collect()
         };
-        let main_ids: HashSet<String> = self
-            .list
-            .lock()
-            .expect("not poisoned")
-            .repos
-            .iter()
-            .filter_map(|listed| listed.main.clone())
-            .collect();
         let mut owners = Vec::new();
         for record in &runs.records {
             let Some(tag) = runs.tags.get(&record.id) else {
@@ -344,7 +346,7 @@ impl Host {
             // A run owns a workspace and a head in each repository it
             // works in.
             let home = tag.repos.first() == Some(repo);
-            if !tag.repos.contains(repo) || main_ids.contains(&record.id) {
+            if !tag.repos.contains(repo) {
                 continue;
             }
             let parent = match &record.kind {
@@ -355,10 +357,10 @@ impl Host {
             // A sub-agent of a run going on is that run's.
             let live = live.contains(&record.id)
                 || parent.as_ref().is_some_and(|parent| live.contains(parent));
-            // In a repository it entered it stands beside that
-            // repository's main chat.
+            // A fork or sub-agent stands on its parent's work at home;
+            // elsewhere, and a top-level run, on the default workspace.
             let keep = match &parent {
-                Some(parent) if home && !main_ids.contains(parent) => {
+                Some(parent) if home => {
                     Keep::Run(RunId(parent.as_str().into()))
                 }
                 _ => Keep::Workspace(main.to_owned()),

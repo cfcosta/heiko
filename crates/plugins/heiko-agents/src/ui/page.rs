@@ -48,13 +48,13 @@ pub(super) fn overview(view: &mut ViewCx<'_, AgentsUi>) -> Node {
         return section;
     }
     let overview = view.data.clone();
-    // A column opens its agent's conversation: its main chat, or the
-    // first run the window knows in its repository.
+    // A column opens its agent's conversation: the chat it talks in, or
+    // the first run the window knows in its repository.
     let runs: Vec<Option<String>> = overview
         .agents
         .iter()
         .map(|agent| {
-            agent.main.clone().or_else(|| {
+            agent.chat.clone().or_else(|| {
                 super::conversation_of(&agent.name, view)
                     .map(|run| run.0.to_string())
             })
@@ -510,7 +510,7 @@ pub(super) fn new_agent(view: &mut ViewCx<'_, AgentsUi>) -> Node {
     // knows it.
     if let Some(name) = &form.making {
         let agent = view.data.agent(name).cloned();
-        let ready = agent.as_ref().is_some_and(|agent| agent.main.is_some())
+        let ready = agent.as_ref().is_some_and(|agent| agent.chat.is_some())
             || super::conversation_of(name, view).is_some();
         if ready {
             match agent {

@@ -14,7 +14,6 @@ use crate::{
     catalog::{Catalog, Project, Repo},
     models::ModelChoice,
     pull_request::{PrState, PullRequest},
-    push::{PushFailure, Pushed},
     setup::SetupUpdate,
     view::{CodeState, RunView},
 };
@@ -60,11 +59,6 @@ pub enum HostUpdate {
         run: RunId,
         prs: usize,
     },
-    /// What pushing a repository's trunk to the forge did (ADR 0023).
-    Pushed {
-        repo: String,
-        result: Result<Pushed, PushFailure>,
-    },
     /// What landing a child run would do.
     LandingPreview {
         run: RunId,
@@ -79,13 +73,6 @@ pub enum HostUpdate {
     /// What landing a child run did.
     Landed {
         run: RunId,
-        landing: Result<Landing, String>,
-    },
-    /// What landing a run did in `repo`, a repository it was allowed
-    /// into after its home (ADR 0075): on that repository's main chat.
-    LandedIn {
-        run: RunId,
-        repo: heiko_ui_plugin::RepoId,
         landing: Result<Landing, String>,
     },
     /// What landing a run that works in several repositories would do
@@ -234,14 +221,11 @@ pub enum HostUpdate {
         run: RunId,
         title: String,
     },
-    /// A repository was added to `project`, as the project now stands,
-    /// with its main chat: the sidebar lists
-    /// the chat under it, so it needs the chat's view as well as its id.
+    /// A repository was added to `project`, as the project now stands.
     Repo {
         project: Project,
-        /// Boxed: with its changes' titles it is the largest update.
+        /// Boxed: it is one of the largest updates.
         repo: Box<Repo>,
-        main: Option<Box<RunView>>,
     },
     /// Onboarding moved on. Only the machine being set up shows it.
     Setup(SetupUpdate),
@@ -292,11 +276,9 @@ impl HostUpdate {
             Self::PullRequest { .. } => "pull request",
             Self::PullRequestState { .. } => "pull request state",
             Self::PullRequestMerged { .. } => "pull request merged",
-            Self::Pushed { .. } => "pushed",
             Self::LandingPreview { .. } => "landing preview",
             Self::Forecast { .. } => "forecast",
             Self::Landed { .. } => "landed",
-            Self::LandedIn { .. } => "landed in",
             Self::RepoForecast { .. } => "repo forecast",
             Self::Dropped { .. } => "dropped",
             Self::LandingQueue { .. } => "landing queue",
@@ -358,15 +340,8 @@ impl HostUpdate {
                 runs.iter_mut().for_each(RunView::strip_for_phones);
             }
             Self::Run(run) => run.strip_for_phones(),
-            Self::Repo {
-                project,
-                repo: _,
-                main,
-            } => {
+            Self::Repo { project, repo: _ } => {
                 project.plugins.retain(|plugin, _| kept(plugin));
-                if let Some(run) = main {
-                    run.strip_for_phones();
-                }
             }
             Self::UiState(state) => strip_ui_state(state),
             Self::ClassADelta(delta) => delta.strip_for_phones(computer_only),
@@ -654,28 +629,14 @@ mod tests {
             18 => {
                 let mut view = RunView::new(run, "t", "a", "m");
                 view.plugin_states.insert(plugin, value());
-                HostUpdate::Repo {
-                    project: Project::default(),
-                    repo: Box::new(Repo::default()),
-                    main: Some(Box::new(view)),
-                }
+                HostUpdate::Run(Box::new(view))
             }
-            19 => {
+            19 | 20 => {
                 let mut project = Project::default();
                 project.plugins.insert(plugin, value());
                 HostUpdate::Repo {
                     project,
                     repo: Box::new(Repo::default()),
-                    main: None,
-                }
-            }
-            20 => {
-                let mut project = Project::default();
-                project.plugins.insert(plugin, value());
-                HostUpdate::Repo {
-                    project,
-                    repo: Box::new(Repo::default()),
-                    main: Some(Box::new(RunView::new(run, "t", "a", "m"))),
                 }
             }
             21 => {

@@ -803,7 +803,7 @@ fn a_repository_keeps_its_plugin_until_its_servers_change() {
     // A repository with no server that would connect adds nothing to runs.
     let empty = Fixture::new(None, None);
     let run = heiko_ui_plugin::RunCtx {
-        kind: heiko_ui_plugin::RunKind::Main,
+        kind: heiko_ui_plugin::RunKind::Chat,
         repos: empty.project.repos.clone(),
         project: empty.project.clone(),
         model: "m".into(),

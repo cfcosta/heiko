@@ -985,18 +985,16 @@ impl Agents {
     }
 
     /// `events` as `agent`'s message holds them: the data of each too
-    /// large for it kept as an artifact its main chat may read, and
-    /// named in its place ([`crate::artifacts`]). One that cannot be
-    /// kept stays, and the message cuts it.
+    /// large for it kept as an artifact `chat`, the chat it talks in, may
+    /// read, and named in its place ([`crate::artifacts`]). One that
+    /// cannot be kept stays, and the message cuts it.
     async fn keep_large(
         &self,
         agent: &str,
+        chat: &str,
         mut events: Vec<Event>,
-        conversations: &dyn heiko_ui_plugin::Conversations,
     ) -> Vec<Event> {
-        let Some(main) = conversations.main_of(agent) else {
-            return events;
-        };
+        let chat = chat.to_owned();
         let repo = self.0.root.join(agent);
         for event in &mut events {
             if !crate::artifacts::too_large(&event.data) {
@@ -1004,9 +1002,9 @@ impl Agents {
             }
             let env = self.0.env.clone();
             let kept =
-                crate::artifacts::keep(&repo, &main, &event.data, |record| {
-                    let main = main.clone();
-                    async move { env.grant(&main, record).await }
+                crate::artifacts::keep(&repo, &chat, &event.data, |record| {
+                    let chat = chat.clone();
+                    async move { env.grant(&chat, record).await }
                 })
                 .await;
             match kept {
@@ -1043,7 +1041,10 @@ impl Agents {
         let Some(conversations) = self.0.env.conversations() else {
             return false;
         };
-        let running = conversations.running(agent);
+        let chat = self.read_kept(agent, |kept| kept.chat.clone()).await;
+        let running = chat
+            .as_deref()
+            .is_some_and(|chat| conversations.running(chat));
         let used = self.count_used(agent, now).await;
         let settings = self.0.env.settings(agent);
         let day = clock::day(self.0.clock.as_ref(), now);
@@ -1083,9 +1084,22 @@ impl Agents {
             return false;
         }
         let batch = self.read_kept(agent, |kept| kept.queue.clone()).await;
-        let events = self
-            .keep_large(agent, batch.clone(), conversations.as_ref())
+        // The chat it talks in, made for its first turn: the artifacts
+        // of the batch are kept for it.
+        let chat = match conversations.chat(agent, chat.as_deref()).await {
+            Ok(chat) => chat,
+            Err(error) => {
+                eprintln!("{NAME}: {agent}'s chat is not there: {error:#}");
+                self.with_kept(agent, |kept| {
+                    kept.retry_at = Some(now + decision.retry_secs);
+                })
+                .await;
+                return true;
+            }
+        };
+        self.with_kept(agent, |kept| kept.chat = Some(chat.clone()))
             .await;
+        let events = self.keep_large(agent, &chat, batch.clone()).await;
         let formatted = match policy
             .format_batch(BatchInput {
                 events: events
@@ -1113,7 +1127,7 @@ impl Agents {
         let live_models = self.live_models();
         let started = conversations
             .turn(Turn {
-                repo: agent.to_owned(),
+                run: chat,
                 text: formatted.message,
                 by: By::Heiko,
                 model: settings.model_in(&live_models),
@@ -1177,9 +1191,11 @@ impl Agents {
                 .expect("not poisoned")
                 .get(&name)
                 .map_or(0, |(used, _)| *used);
-            let running = conversations
-                .as_ref()
-                .is_some_and(|conversations| conversations.running(&name));
+            let running = conversations.as_ref().is_some_and(|conversations| {
+                kept.chat
+                    .as_deref()
+                    .is_some_and(|chat| conversations.running(chat))
+            });
             let policy_decision = match &policy {
                 Ok(policy) => {
                     policy
@@ -1273,9 +1289,6 @@ impl Agents {
                     }),
                 })
                 .collect();
-            let main = conversations
-                .as_ref()
-                .and_then(|conversations| conversations.main_of(&name));
             let mut scheduled: Vec<_> =
                 kept.scheduled.values().cloned().collect();
             scheduled.sort_by(|a, b| (a.next, &a.name).cmp(&(b.next, &b.name)));
@@ -1289,7 +1302,7 @@ impl Agents {
                 })
                 .collect();
             agents.push(Agent {
-                main,
+                chat: kept.chat.clone(),
                 secrets,
                 sandbox: self.sandbox_problem(),
                 notices: kept.notices.clone(),
@@ -1475,9 +1488,12 @@ impl Agents {
             ));
         }
         let live_models = self.live_models();
+        let chat = conversations.chat(name, None).await?;
+        self.with_kept(name, |kept| kept.chat = Some(chat.clone()))
+            .await;
         conversations
             .turn(Turn {
-                repo: name.to_owned(),
+                run: chat,
                 text,
                 by: By::Person,
                 model: settings.model_in(&live_models),

@@ -434,17 +434,16 @@ fn pr_of(
 }
 
 fn catalog(_world: &World) -> Catalog {
-    let repo = |name: &str, project: &str, main: bool| Repo {
-        main: main.then(|| run_id(&main_of(project))),
+    let repo = |name: &str, project: &str| Repo {
         trunk: Some("main".into()),
         forge: Some(format!("me/{name}")),
         ..Repo::new(name, "").in_project(project)
     };
     Catalog {
         repos: vec![
-            repo(ALPHA, ALPHA, true),
-            repo("alpha-two", ALPHA, false),
-            repo(BETA, BETA, true),
+            repo(ALPHA, ALPHA),
+            repo("alpha-two", ALPHA),
+            repo(BETA, BETA),
         ],
         open_projects: vec![ALPHA.into()],
         pull_requests: true,

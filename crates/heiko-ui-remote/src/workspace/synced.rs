@@ -14,7 +14,6 @@ use crate::{
     catalog::Catalog,
     class_a::ClassAState,
     pull_request::PullRequest,
-    push::PushState,
     view::{CodeState, RunStatus, RunView},
 };
 
@@ -28,7 +27,6 @@ pub struct Synced {
     pub resuming: HashMap<RunId, RunStatus>,
     pub closed: HashSet<RunId>,
     pub kept_branch: Option<RunId>,
-    pub pushes: HashMap<String, PushState>,
     pub proposed: HashSet<RunId>,
     pub pull_requests: HashMap<RunId, PullRequest>,
     pub branch_code: HashMap<(RunId, RunId), CodeState>,
@@ -52,7 +50,6 @@ impl Workspace {
             resuming,
             closed,
             kept_branch,
-            pushes,
             proposed,
             pull_requests,
             branch_code,
@@ -73,7 +70,6 @@ impl Workspace {
         self.resuming = resuming;
         self.closed = closed;
         self.kept_branch = kept_branch;
-        self.pushes = pushes;
         self.proposed = proposed;
         self.pull_requests = pull_requests;
         self.branch_code = branch_code;
@@ -103,7 +99,6 @@ impl Workspace {
             resuming,
             closed,
             kept_branch,
-            pushes,
             proposed,
             pull_requests,
             branch_code,
@@ -137,7 +132,6 @@ impl Workspace {
             // A landing's card, as this device asked, waits and puts it
             // away; what the host did to the chat is in its run.
             landings: _,
-            repo_landings: _,
             plan_alert: _,
             next_model: _,
             next_model_picked: _,
@@ -244,7 +238,6 @@ impl Workspace {
             resuming: resuming.clone(),
             closed: closed.clone(),
             kept_branch: kept_branch.clone(),
-            pushes: pushes.clone(),
             proposed: proposed.clone(),
             pull_requests: pull_requests.clone(),
             branch_code: branch_code.clone(),

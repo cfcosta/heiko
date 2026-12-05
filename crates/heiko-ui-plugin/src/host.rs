@@ -13,11 +13,10 @@ use serde_json::Value;
 
 use crate::services::Services;
 
-/// Where a run sits (ADR 0016): a repository's main chat, a chat under
-/// it, or a sub-agent of either.
+/// Where a run sits (ADR 0076): a chat of its project, or a sub-agent
+/// of one.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RunKind {
-    Main,
     Chat,
     SubAgent,
 }
@@ -711,10 +710,11 @@ pub enum By {
     Heiko,
 }
 
-/// A turn a host half starts on a repository's main chat.
+/// A turn a host half starts on the chat `run`
+/// ([`Conversations::chat`] gives one).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Turn {
-    pub repo: String,
+    pub run: String,
     /// What the turn starts with.
     pub text: String,
     pub by: By,
@@ -744,21 +744,18 @@ pub enum Waking {
 }
 
 /// The host's conversations, which a plugin's host half may drive: an
-/// agent's repository and its main chat, a conversation that never ends
-/// (ADR 0037), and any chat a plugin wakes later (ADR 0039). The host
+/// agent's repository and the chat it talks in, a conversation that
+/// never ends (ADR 0037), and any chat a plugin wakes later (ADR 0039). The host
 /// puts it in [`HostCx::services`] as an `Arc<dyn Conversations>`.
 pub trait Conversations: Send + Sync {
     /// Makes the repository `name` of `kind`, one of those a plugin
-    /// keeps one per folder ([`crate::kinds::KindList::Each`]), lists it
-    /// as heiko's own and makes its main chat: an agent's.
+    /// keeps one per folder ([`crate::kinds::KindList::Each`]), and lists
+    /// it as heiko's own.
     fn make_repo(
         &self,
         kind: &str,
         name: &str,
     ) -> crate::registry::HostFuture<'_, anyhow::Result<()>>;
-
-    /// The id of `repo`'s main chat, once it is made.
-    fn main_of(&self, repo: &str) -> Option<String>;
 
     /// The project that heiko's own repository `repo` is, once it is
     /// made: each such repository is a project of that one repository,
@@ -770,10 +767,22 @@ pub trait Conversations: Send + Sync {
         None
     }
 
-    /// Whether `repo`'s main chat has a turn going.
-    fn running(&self, repo: &str) -> bool;
+    /// The chat `run` while it takes more messages, else a new one in
+    /// `repo`'s project with nothing said in it yet: its id. A host that
+    /// makes no chats refuses.
+    fn chat(
+        &self,
+        repo: &str,
+        run: Option<&str>,
+    ) -> crate::registry::HostFuture<'_, anyhow::Result<String>> {
+        let _ = (repo, run);
+        Box::pin(async { anyhow::bail!("This host makes no chats") })
+    }
 
-    /// Starts a turn of `repo`'s main chat with `turn.text`. It refuses
+    /// Whether the chat `run` has a turn going.
+    fn running(&self, run: &str) -> bool;
+
+    /// Starts a turn of the chat `turn.run` with `turn.text`. It refuses
     /// while a turn is going: what comes then waits for the next one.
     fn turn(
         &self,

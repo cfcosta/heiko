@@ -68,11 +68,16 @@ impl Conversations for Conversation {
         Box::pin(async { Ok(()) })
     }
 
-    fn main_of(&self, repo: &str) -> Option<String> {
-        Some(format!("main-of-{repo}"))
+    fn chat(
+        &self,
+        repo: &str,
+        _run: Option<&str>,
+    ) -> HostFuture<'_, anyhow::Result<String>> {
+        let chat = format!("chat-of-{repo}");
+        Box::pin(async move { Ok(chat) })
     }
 
-    fn running(&self, _repo: &str) -> bool {
+    fn running(&self, _run: &str) -> bool {
         self.running.load(Ordering::SeqCst)
     }
 
@@ -267,6 +272,17 @@ impl Fixture {
             &heiko_agents_host::package("greet", source),
         )
         .unwrap();
+        // Made as `Agents::create` makes one: with the chat it talks in.
+        let kept = home.path().join("state").join("agents");
+        std::fs::create_dir_all(&kept).unwrap();
+        block_on_io(heiko_agents_host::state::Store::at(kept).save(
+            "greet",
+            &heiko_agents_host::state::Kept {
+                chat: Some("chat-of-greet".into()),
+                ..Default::default()
+            },
+        ))
+        .unwrap();
         let clock = Arc::new(FakeClock::new(MONDAY_EIGHT, 0));
         let host = Arc::new(Host::default());
         host.secrets
@@ -350,7 +366,7 @@ fn a_schedule_fires_and_its_turn_hears_it_after_the_window() {
     f.tick();
     let agent = f.agent();
     assert_eq!(agent.status, Status::Waiting);
-    assert_eq!(agent.main.as_deref(), Some("main-of-greet"));
+    assert_eq!(agent.chat.as_deref(), Some("chat-of-greet"));
     let next = |name: &str| {
         f.agent()
             .triggers
@@ -374,7 +390,7 @@ fn a_schedule_fires_and_its_turn_hears_it_after_the_window() {
     let turns = f.turns();
     assert_eq!(turns.len(), 1);
     assert_eq!(turns[0].by, By::Heiko);
-    assert_eq!(turns[0].repo, "greet");
+    assert_eq!(turns[0].run, "chat-of-greet");
     assert_eq!(turns[0].model, heiko_agents::default_model());
     assert_eq!(turns[0].effort, "low");
     let due = (MONDAY_EIGHT + 3600).to_string();
@@ -570,7 +586,7 @@ fn making_an_agent_lists_it_and_starts_its_conversation() {
     let turns = f.turns();
     assert_eq!(turns.len(), 1);
     assert_eq!(turns[0].by, By::Person);
-    assert_eq!(turns[0].repo, "pr-triage");
+    assert_eq!(turns[0].run, "chat-of-pr-triage");
     assert!(
         turns[0]
             .text
@@ -1069,12 +1085,12 @@ fn data_too_large_for_a_message_is_kept_as_an_artifact() {
     // `artifact_read` folds.
     let grants = f.host.grants.lock().unwrap().clone();
     assert_eq!(grants.len(), 1);
-    assert_eq!(grants[0].0, "main-of-greet");
+    assert_eq!(grants[0].0, "chat-of-greet");
     let folded =
         heiko_tools::artifact_grant::fold_grants(&[grants[0].1.clone()])
             .unwrap();
     let grant = &folded[&id];
-    assert_eq!(grant.owner_run_id, "main-of-greet");
+    assert_eq!(grant.owner_run_id, "chat-of-greet");
     // The bytes are the event's data, whole.
     let whole = json!({ "args": long, "from": "run-1" }).to_string();
     assert_eq!(grant.artifact.size_bytes, whole.len() as u64);

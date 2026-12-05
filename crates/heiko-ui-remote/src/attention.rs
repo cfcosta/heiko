@@ -361,7 +361,6 @@ impl Workspace {
             .iter()
             .filter(|run| {
                 !matches!(run.origin, crate::view::Origin::SubAgent { .. })
-                    && self.main_repo(&run.id).is_none()
                     && !run.status.is_live()
                     && self.repo_of(run) == repo
                     && !self.is_closed(&run.id)

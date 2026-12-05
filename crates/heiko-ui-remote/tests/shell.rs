@@ -40,7 +40,6 @@ fn catalog() -> Catalog {
     Catalog {
         repos: vec![
             Repo {
-                main: Some(id("main")),
                 ..Repo::new(REPO, "")
             },
             Repo {

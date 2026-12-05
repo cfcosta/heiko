@@ -97,8 +97,8 @@ pub trait Env: Send + Sync {
     }
 
     /// Stores `grant`, a grant of heiko-tools' (`artifact_read` reads its
-    /// grants from them), with the run `run`: an agent's main chat, so
-    /// its runs read the artifact an event's data was kept as.
+    /// grants from them), with the run `run`: the chat an agent talks
+    /// in, so its runs read the artifact an event's data was kept as.
     fn grant<'a>(
         &'a self,
         _run: &'a str,

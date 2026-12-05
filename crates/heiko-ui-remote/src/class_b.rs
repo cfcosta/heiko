@@ -28,7 +28,6 @@ use crate::{
     catalog::Catalog,
     class_a::ClassAState,
     pull_request::PullRequest,
-    push::PushState,
     view::{CodeState, RunStatus, RunView},
     workspace::Synced,
 };
@@ -45,7 +44,6 @@ const KEY_QUEUED: &[u8] = b"queued";
 const KEY_RESUMING: &[u8] = b"resuming";
 const KEY_CLOSED: &[u8] = b"closed";
 const KEY_KEPT_BRANCH: &[u8] = b"kept_branch";
-const KEY_PUSHES: &[u8] = b"pushes";
 const KEY_PROPOSED: &[u8] = b"proposed";
 const KEY_PULL_REQUESTS: &[u8] = b"pull_requests";
 const KEY_BRANCH_CODE: &[u8] = b"branch_code";
@@ -153,9 +151,6 @@ impl ClassBMerkle {
         let closed: BTreeSet<&RunId> = phone_synced.closed.iter().collect();
         insert_cbor(&mut catalog, KEY_CLOSED, &closed);
         insert_cbor(&mut catalog, KEY_KEPT_BRANCH, &phone_synced.kept_branch);
-        let pushes: BTreeMap<&String, &PushState> =
-            phone_synced.pushes.iter().collect();
-        insert_cbor(&mut catalog, KEY_PUSHES, &pushes);
         let proposed: BTreeSet<&RunId> = phone_synced.proposed.iter().collect();
         insert_cbor(&mut catalog, KEY_PROPOSED, &proposed);
         let pull_requests: BTreeMap<&RunId, &PullRequest> =
@@ -197,8 +192,6 @@ impl ClassBMerkle {
             decode_or_default(&self.catalog, KEY_CLOSED)?;
         let kept_branch: Option<RunId> =
             decode_or_default(&self.catalog, KEY_KEPT_BRANCH)?;
-        let pushes: BTreeMap<String, PushState> =
-            decode_or_default(&self.catalog, KEY_PUSHES)?;
         let proposed: BTreeSet<RunId> =
             decode_or_default(&self.catalog, KEY_PROPOSED)?;
         let pull_requests: BTreeMap<RunId, PullRequest> =
@@ -229,7 +222,6 @@ impl ClassBMerkle {
             resuming: resuming.into_iter().collect::<HashMap<_, _>>(),
             closed: closed.into_iter().collect::<HashSet<_>>(),
             kept_branch,
-            pushes: pushes.into_iter().collect::<HashMap<_, _>>(),
             proposed: proposed.into_iter().collect::<HashSet<_>>(),
             pull_requests: pull_requests.into_iter().collect::<HashMap<_, _>>(),
             branch_code: branch_code.into_iter().collect::<HashMap<_, _>>(),

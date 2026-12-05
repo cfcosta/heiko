@@ -1,7 +1,8 @@
-//! Landing a finished run (ADR 0009, 0014): a chat lands on the main
-//! chat it forked. One card says where the landing stands and what to
-//! do next; the compare screen, the fork's row in its parent's chat and
-//! the end of the run's own chat share it.
+//! Landing a finished run (ADR 0009, 0014): a fork lands on the chat it
+//! forked, in every repository it changed at once (ADR 0076). One card
+//! says where the landing stands and what to do next; the compare
+//! screen, the fork's row in its parent's chat and the end of the run's
+//! own chat share it.
 
 use gpui::{AnyElement, Context, Div, SharedString, div, prelude::*};
 use heiko_ui_kit::assets::State;
@@ -12,9 +13,7 @@ use crate::{
     theme::{Design as _, Theme, Type, size},
     ui::{
         BtnKind,
-        BtnSize,
         Hang,
-        badge,
         btn,
         end_card,
         end_card_multi,
@@ -34,10 +33,10 @@ fn land_all_label(waiting: usize) -> String {
     }
 }
 
-/// The landing card of a run that works in several repositories (ADR
-/// 0075): one action that lands them all, then a row for each, with
-/// what the run changed there, where its landing stands, and its own
-/// Land. A repository that cannot land leaves the others as they are.
+/// The landing card of a fork that works in several repositories (ADR
+/// 0076): one action that lands them all at once, then a row for each,
+/// with what the fork changed there and where its landing stands. One
+/// that would conflict stops the landing in all.
 fn several(
     ws: &Workspace,
     run: &RunView,
@@ -74,8 +73,10 @@ fn several(
         Some(trunk) => format!("Ready to land on {trunk}"),
         None => "Ready to land".to_owned(),
     };
+    let landing_now =
+        matches!(ws.landing(&run.id), Some(LandingState::Landing));
     let mut actions: Vec<AnyElement> = Vec::new();
-    if waiting > 1 {
+    if waiting > 0 && !landing_now {
         let id = run.id.clone();
         actions.push(
             div()
@@ -86,11 +87,7 @@ fn several(
                     hang.button(),
                     t,
                 ))
-                .on_click(
-                    cx.listener(move |ws, _, _, cx| {
-                        ws.land_everywhere(&id, cx)
-                    }),
-                )
+                .on_click(cx.listener(move |ws, _, _, cx| ws.land(&id, cx)))
                 .into_any_element(),
         );
     }
@@ -138,34 +135,13 @@ fn several(
                 .as_ref()
                 .map(|forecast| forecast.conflicts.clone())
                 .unwrap_or_default();
-            // Where it stands there: a mark, or its own Land.
-            let action: AnyElement = if landing.landed.is_some() {
-                status_icon(State::Met, t).into_any_element()
-            } else if ws.is_landing_in(&run.id, repo) {
-                status_icon(State::Working, t).into_any_element()
-            } else if let Some((place, _)) = ws.queued_in(&run.id, repo) {
-                badge(place.to_string(), false, t).into_any_element()
+            // Where it stands there: landed, landing, or waiting.
+            let action: Option<AnyElement> = if landing.landed.is_some() {
+                Some(status_icon(State::Met, t).into_any_element())
+            } else if landing_now {
+                Some(status_icon(State::Working, t).into_any_element())
             } else {
-                let (id, repo) = (run.id.clone(), repo.clone());
-                div()
-                    .id(SharedString::from(format!(
-                        "land-{}-{}",
-                        run.id, repo.0
-                    )))
-                    .child(btn(
-                        if conflicts.is_empty() {
-                            "Land"
-                        } else {
-                            "Land and resolve"
-                        },
-                        BtnKind::Plain,
-                        BtnSize::Small,
-                        t,
-                    ))
-                    .on_click(cx.listener(move |ws, _, _, cx| {
-                        ws.land_in(&id, &repo, cx)
-                    }))
-                    .into_any_element()
+                None
             };
             // What went wrong there, or would: in its own words.
             let note = landing.failed.clone().or_else(|| {
@@ -181,16 +157,14 @@ fn several(
                 })
             });
             let bad = landing.failed.is_some();
-            end_repo_row(name, changed, Some(action), t).children(note.map(
-                |note| {
-                    div()
-                        .w_full()
-                        .min_w(size::NONE)
-                        .typeset(Type::CODE)
-                        .text_color(if bad { t.red } else { t.text_soft })
-                        .child(note)
-                },
-            ))
+            end_repo_row(name, changed, action, t).children(note.map(|note| {
+                div()
+                    .w_full()
+                    .min_w(size::NONE)
+                    .typeset(Type::CODE)
+                    .text_color(if bad { t.red } else { t.text_soft })
+                    .child(note)
+            }))
         })
         .collect();
     end_card_multi(line, actions, rows, hang, t)
@@ -220,7 +194,7 @@ const TARGET_SHOWN: usize = 32;
 
 /// Where `run` lands, as its buttons name it: its parent's title for a
 /// fork. None for a sub-agent, which lands as it returns, and for a
-/// main chat, which commits on trunk.
+/// top-level run, which ships a pull request instead (ADR 0077).
 pub fn target(ws: &Workspace, run: &RunView) -> Option<String> {
     match &run.origin {
         // A long title is cut: a button never runs past its card.
@@ -274,7 +248,7 @@ pub fn controls(
             run, at, waiting, &parent, hang, t, cx,
         ));
     }
-    // A main chat that is working, or that others wait on, takes this
+    // A parent that is working, or that others wait on, takes this
     // landing after them: Land queues it (ADR 0024).
     let waits = run
         .origin

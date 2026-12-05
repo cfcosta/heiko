@@ -466,14 +466,31 @@ impl Host {
                 .collect()
         };
         // The repository's own commands (its MCP servers) start through
-        // what the plugins give it, in its main workspace.
-        let repo_launcher = self.launcher_of(repo).await.and_then(|launcher| {
-            let repository = repo.checkout.ready()?;
-            Some(heiko_ui_plugin::RepoLauncher {
-                launcher,
-                dir: repository.workspace_dir(repository.main_workspace()),
-            })
-        });
+        // what the plugins give it, in its default workspace. A clone's
+        // mirrors trunk, which nothing else moves it to now that no run
+        // commits there (ADR 0077); the person's own folder is theirs.
+        let repo_launcher = match self.launcher_of(repo).await {
+            Some(launcher) => match repo.checkout.ready() {
+                Some(repository) => {
+                    let main = repository.main_workspace().to_owned();
+                    if repo.local.is_none()
+                        && let Err(error) = repository.catch_up(&main).await
+                    {
+                        eprintln!(
+                            "heiko-ui: cannot bring {}'s default workspace \
+                             to trunk: {error:#}",
+                            repo.name
+                        );
+                    }
+                    Some(heiko_ui_plugin::RepoLauncher {
+                        launcher,
+                        dir: repository.workspace_dir(&main),
+                    })
+                }
+                None => None,
+            },
+            None => None,
+        };
         Registered {
             hosted: Arc::new(hosted),
             project,
@@ -650,13 +667,8 @@ impl Host {
         let Ok(slot) = self.slot_of_run(run).await else {
             return Vec::new();
         };
-        let kind = if self.is_main(run) {
-            RunKind::Main
-        } else {
-            RunKind::Chat
-        };
         let others = self.others_of(run, &slot).await;
-        self.starting(&self.run_ctx(kind, &slot, choice, &others))
+        self.starting(&self.run_ctx(RunKind::Chat, &slot, choice, &others))
             .await
     }
 }

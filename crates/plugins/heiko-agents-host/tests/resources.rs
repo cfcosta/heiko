@@ -50,11 +50,16 @@ impl Conversations for Conversation {
         Box::pin(async { Ok(()) })
     }
 
-    fn main_of(&self, _repo: &str) -> Option<String> {
-        None
+    fn chat(
+        &self,
+        repo: &str,
+        _run: Option<&str>,
+    ) -> HostFuture<'_, anyhow::Result<String>> {
+        let chat = format!("chat-of-{repo}");
+        Box::pin(async move { Ok(chat) })
     }
 
-    fn running(&self, _repo: &str) -> bool {
+    fn running(&self, _run: &str) -> bool {
         false
     }
 

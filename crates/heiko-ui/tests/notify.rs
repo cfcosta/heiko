@@ -260,7 +260,7 @@ fn agent_with(
             last: None,
             model: "gpt-6-luna".into(),
             effort: "low".into(),
-            main: Some("agent-triage".into()),
+            chat: Some("agent-triage".into()),
             secrets: Vec::new(),
             sandbox: None,
             notices,

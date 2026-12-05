@@ -7,7 +7,7 @@ use heiko_agent::event::StopReason;
 
 use super::{BtnKind, Hang, btn, end_card};
 use crate::{
-    inbox::{Rank, stopped_line},
+    inbox::stopped_line,
     theme::{Theme, Tone},
     view::{Item, Origin, RunStatus, RunView},
     workspace::Workspace,
@@ -37,9 +37,8 @@ pub fn stopped(ws: &Workspace, run: &RunView) -> bool {
 
 /// The card: what happened; the plugin's own answer, else Continue (or
 /// Resume and "Fork from here", for a run the person stopped or heiko's
-/// closing cut off); Fork; and "Close run",
-/// or "Leave it" for a main chat, which stays open. A sub-agent's has
-/// no answers: its call is gone.
+/// closing cut off); Fork; and "Close run". A sub-agent's has no
+/// answers: its call is gone.
 pub fn card(
     ws: &Workspace,
     run: &RunView,
@@ -141,42 +140,15 @@ pub fn card(
             );
         }
         let id = run.id.clone();
-        if ws.is_main(&run.id) {
-            // A main chat stays open: the person can only say it is
-            // fine as it is, while it waits in the inbox.
-            let waiting = ws
-                .waiting_in(ws.project_of(run))
-                .into_iter()
-                .find(|item| item.run == Some((run.id.clone(), Rank::Stopped)))
-                .map(|item| item.id);
-            if let Some(item) = waiting {
-                let project = ws.project_of(run).clone();
-                actions.push(
-                    div()
-                        .id("leave-run")
-                        .child(btn(
-                            "Leave it",
-                            BtnKind::Ghost,
-                            hang.button(),
-                            t,
-                        ))
-                        .on_click(cx.listener(move |ws, _, _, cx| {
-                            ws.leave_inbox_item(&project, &item, cx)
-                        }))
-                        .into_any_element(),
-                );
-            }
-        } else {
-            actions.push(
-                div()
-                    .id("close-run")
-                    .child(btn("Close run", BtnKind::Ghost, hang.button(), t))
-                    .on_click(
-                        cx.listener(move |ws, _, _, cx| ws.close_run(&id, cx)),
-                    )
-                    .into_any_element(),
-            );
-        }
+        actions.push(
+            div()
+                .id("close-run")
+                .child(btn("Close run", BtnKind::Ghost, hang.button(), t))
+                .on_click(
+                    cx.listener(move |ws, _, _, cx| ws.close_run(&id, cx)),
+                )
+                .into_any_element(),
+        );
     }
     let bad = matches!(
         run.status,

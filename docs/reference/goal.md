@@ -110,8 +110,8 @@ longer active, is dropped.
   the next message, which starts a chat outside one. Its popover's
   continuations and budget are its limits, unless the command types its
   own.
-- A chat forks the main chat, state included, so it inherits the goal
-  set there before its fork point, and shows it from the start.
+- A fork carries its parent's state, so it inherits the goal set there
+  before its fork point, and shows it from the start.
 - History shows what a live run showed: each check that met the goal,
   failed or stopped it, as a note; a check that sent the model back is
   its continuation message, which draws as nothing.

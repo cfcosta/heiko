@@ -1537,15 +1537,10 @@ fn one_issue() -> World {
     }
 }
 
-/// A catalog whose repository has `run-0` for its main chat, three
-/// changes ahead of the forge.
-fn ahead() -> Catalog {
+/// A catalog of the project's one repository, signed in to the forge.
+fn signed_in() -> Catalog {
     Catalog {
-        repos: vec![Repo {
-            main: Some(id("run-0")),
-            unpushed: 3,
-            ..Repo::new(PROJECT, "")
-        }],
+        repos: vec![Repo::new(PROJECT, "")],
         pull_requests: true,
         ..catalog()
     }
@@ -1684,8 +1679,7 @@ fn the_maker_mark_and_the_avatar_are_the_persons_initial(
 
 /// An issue's panel shows what the `issue` board shows, in its order:
 /// the issue, the run's repositories, and "This run" with how full its
-/// context is. Its top bar has neither Details nor Push, though the run
-/// is a main chat ahead of the forge. The rest of the run is the
+/// context is. Its top bar has no Details. The rest of the run is the
 /// panel's second view, behind its Details row, with the event log's
 /// row; the way back returns to the first.
 #[gpui::test]
@@ -1694,7 +1688,7 @@ fn an_issues_panel_shows_what_the_board_does_and_details_hold_the_rest(
 ) {
     let world = one_issue();
     *BOOK.lock().unwrap() = Some(world.book.clone());
-    let (ws, mut cx, _) = open_in(world.runs.clone(), ahead(), 1440., cx);
+    let (ws, mut cx, _) = open_in(world.runs.clone(), signed_in(), 1440., cx);
     go(&ws, Route::Run(id("run-0")), &mut cx);
     let first = [
         "panel-group:issue",
@@ -1745,14 +1739,14 @@ fn an_issues_panel_shows_what_the_board_does_and_details_hold_the_rest(
 /// A run whose issue no plugin keeps has its panel in one, as the
 /// `tool-states` board draws it: where it stands, its repositories, its
 /// context and its limits, over Details (what plugins add) and the
-/// event log's row, with Details and Push in its top bar.
+/// event log's row, with Details in its top bar.
 #[gpui::test]
 fn a_run_with_no_kept_issue_keeps_its_one_panel_and_its_bar(
     cx: &mut TestAppContext,
 ) {
     let world = one_issue();
     *BOOK.lock().unwrap() = None;
-    let (ws, mut cx, _) = open_in(world.runs.clone(), ahead(), 1440., cx);
+    let (ws, mut cx, _) = open_in(world.runs.clone(), signed_in(), 1440., cx);
     go(&ws, Route::Run(id("run-0")), &mut cx);
     assert_eq!(
         shown(&mut cx, &PANEL),
@@ -1788,7 +1782,7 @@ const ADDED: [&str; 9] = [
     "panel-group:plugins",
 ];
 
-/// A main chat's panel (the `tool-states` board): for any run with no
+/// A run's panel (the `tool-states` board): for any run with no
 /// kept issue, whether a plugin adds to it or not, at a desktop's
 /// width or a narrow one, after any taps on Details and back. Its
 /// first view holds the run's own groups and nothing plugins add;
@@ -1797,14 +1791,15 @@ const ADDED: [&str; 9] = [
 /// over the event log's row. Nothing is lost: what the second view
 /// holds is all a plugin adds, and back returns to the first view.
 #[hegel::test(test_cases = 30)]
-fn a_main_chats_panel_keeps_what_plugins_add_behind_details(tc: TestCase) {
+fn a_runs_panel_keeps_what_plugins_add_behind_details(tc: TestCase) {
     let world = one_issue();
     *BOOK.lock().unwrap() = None;
     let note = tc.draw(gs::booleans());
     *PANEL_NOTE.lock().unwrap() = note;
     let width = tc.draw(gs::sampled_from(vec![1440., 1100.]));
     let mut app = TestAppContext::single();
-    let (ws, mut cx, _) = open_in(world.runs.clone(), ahead(), width, &mut app);
+    let (ws, mut cx, _) =
+        open_in(world.runs.clone(), signed_in(), width, &mut app);
     go(&ws, Route::Run(id("run-0")), &mut cx);
     let first = shown(&mut cx, &PANEL);
     let added_first = shown(&mut cx, &ADDED);
@@ -1905,7 +1900,6 @@ fn investigating() -> World {
 fn with_main() -> Catalog {
     Catalog {
         repos: vec![Repo {
-            main: Some(id("main")),
             ..Repo::new(PROJECT, "")
         }],
         ..catalog()

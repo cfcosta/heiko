@@ -303,9 +303,6 @@ pub struct Host {
     /// The runs that landed and the plugins have not heard of yet, each
     /// with the repositories it landed in ([`Host::tell_landed`]).
     landed: Mutex<Vec<(RunId, Vec<String>)>>,
-    /// How many landings in several repositories are going: the plugins
-    /// hear of each once it is over.
-    landed_held: std::sync::atomic::AtomicUsize,
     /// Asks the catalog's builder for a new one ([`Host::catalog_changed`]).
     catalog_wanted: Arc<tokio::sync::Notify>,
     /// Monotonic sequence bumped on every [`Host::catalog_changed`] and
@@ -386,7 +383,6 @@ mod landing;
 mod lanes;
 mod onboarding;
 mod pull_request;
-mod push;
 pub mod queue;
 mod repos;
 mod startup;
@@ -532,14 +528,6 @@ impl Host {
             slots.push(slot);
         }
         *self.repos.lock().expect("not poisoned") = slots;
-        // Under ADR 0076 normal code repositories have no pre-created
-        // "main" run; only plugin-owned kinds (such as standalone
-        // agents) keep a dedicated conversation.
-        for listed in &listed {
-            if listed.kind.is_some() {
-                self.setting_up(self.main_of(&listed.name))?;
-            }
-        }
         Ok(self)
     }
 
@@ -712,7 +700,6 @@ impl Host {
             crdt_saving: Saving::default(),
             repo_states: Mutex::default(),
             landed: Mutex::default(),
-            landed_held: std::sync::atomic::AtomicUsize::new(0),
             catalog_wanted: Arc::default(),
             catalog_seq: std::sync::atomic::AtomicU64::new(0),
             catalog_done: std::sync::atomic::AtomicU64::new(0),
@@ -915,24 +902,7 @@ impl Host {
 
     /// Keeps `run` closed or open, at once; [`Host::set_closed`] saves
     /// it too.
-    /// Whether `run` is the main chat of a currently visible (non-hidden)
-    /// repository, matching `Workspace::is_main`.
-    pub(super) fn is_visible_main(&self, run: &RunId) -> bool {
-        let crdt = self.crdt.lock().expect("not poisoned");
-        let list = self.list.lock().expect("not poisoned");
-        list.repos.iter().any(|listed| {
-            list.shows(&listed.name)
-                && list.project_of(&listed.id).is_some_and(|project| {
-                    !crdt.state.hidden_projects.contains(&project.id.0)
-                })
-                && listed.main.as_deref() == Some(&*run.0)
-        })
-    }
-
     pub fn mark_closed(&self, run: &RunId, closed: bool) -> anyhow::Result<()> {
-        if closed && self.is_visible_main(run) {
-            anyhow::bail!("This run stays open");
-        }
         let mut list = self.list.lock().expect("not poisoned");
         list.closed.retain(|id| **id != *run.0);
         if closed {
@@ -1047,18 +1017,7 @@ impl Host {
     /// The workspace `run` works in, if it started in this session.
     pub async fn workspace(&self, run: &RunId) -> Option<PathBuf> {
         let name = self.session_of(run).workspace?;
-        if !self.is_main(run) {
-            return Some(self.runs_dir().join(&name));
-        }
-        Some(
-            self.slot_of_run(run)
-                .await
-                .ok()?
-                .checkout
-                .wait()
-                .await?
-                .workspace_dir(&name),
-        )
+        Some(self.runs_dir().join(&name))
     }
 
     /// What the workspace shows beyond runs: the agent's plugins and the
@@ -1207,7 +1166,6 @@ impl Host {
         choice: &ModelChoice,
         repo: &RepoSlot,
         name: String,
-        main: bool,
         resolving: bool,
         others: &[RepoSlot],
         finding: Option<issues::Finding>,
@@ -1218,11 +1176,7 @@ impl Host {
                  the Models screen and try again."
             );
         }
-        let kind = if main {
-            heiko_ui_plugin::RunKind::Main
-        } else {
-            heiko_ui_plugin::RunKind::Chat
-        };
+        let kind = heiko_ui_plugin::RunKind::Chat;
         let registered = self.registered(repo).await;
         // What hangs on the model: its effort, context window, and
         // provider label. A sub-agent can run on another model than its
@@ -1260,10 +1214,9 @@ impl Host {
         // workspace: `spawn`, the plugins' tools, then the VCS's parts,
         // then what plugins add, which hear each turn's commit. Every run
         // declares the same tools, in the same order, so each reads the
-        // others' prompt cache (ADR 0022): only the main chat can spawn
-        // sub-agents, so sub-agents do not nest, and the others' `spawn`
-        // refuses, as the VCS's landing tool does on the runs that do not
-        // propose their landing (ADR 0014).
+        // others' prompt cache (ADR 0022): sub-agents do not nest, so
+        // theirs `spawn` refuses, as the VCS's landing tool does on the
+        // runs that do not propose their landing (ADR 0014).
         let home_ws = repository
             .run_workspace(RunSpec {
                 name: name.clone(),
@@ -1289,9 +1242,7 @@ impl Host {
             mounts.push((other.name.clone(), entered.dir()));
         }
         let home_dir = home_ws.dir();
-        let workspace: Arc<dyn RunWorkspace> = if main {
-            home_ws
-        } else {
+        let workspace: Arc<dyn RunWorkspace> = {
             let root = self.runs_dir().join(&name);
             Arc::new(entering::ProjectWorkspace::new(root, home_ws, &mounts)?)
         };
@@ -1412,9 +1363,9 @@ impl Host {
             },
         );
         let agent = agent.tool(spawn);
-        // heiko's turn resolving a landing's conflicts on main stops only
-        // once they are resolved, or after one more try (ADR 0024).
-        let hold = (main && resolving).then(|| lanes::ResolveHold {
+        // heiko's turn resolving a landing's conflicts stops only once
+        // they are resolved, or after one more try (ADR 0024).
+        let hold = resolving.then(|| lanes::ResolveHold {
             workspace: workspace.clone(),
         });
         // What wakes the run with heiko's message, as a command it left
@@ -1609,9 +1560,6 @@ impl Host {
         let repo = self
             .slot(repo)
             .ok_or_else(|| anyhow::anyhow!("No repository {repo}"))?;
-        // A run started now on a trunk a landing left conflicted would
-        // start on conflicted code (ADR 0024).
-        self.refuse_start_in(&repo).await?;
         self.keep_uploads(&prompt.images).await;
         let state = self.repo_state(&repo.name);
         let starting = state.starting.lock().await;
@@ -1630,15 +1578,7 @@ impl Host {
             asker: self.asker(&repo),
         };
         let built = self
-            .agent_for_run(
-                choice,
-                &repo,
-                name,
-                false,
-                false,
-                &others,
-                Some(finding),
-            )
+            .agent_for_run(choice, &repo, name, false, &others, Some(finding))
             .await?;
         let running = built.agent.start(
             Input::new(&prompt.text).images(prompt.images.clone()),
@@ -1761,15 +1701,7 @@ impl Host {
             asker: self.asker(repo),
         };
         let built = self
-            .agent_for_run(
-                choice,
-                repo,
-                name,
-                false,
-                false,
-                &others,
-                Some(finding),
-            )
+            .agent_for_run(choice, repo, name, false, &others, Some(finding))
             .await?;
         let forked = built
             .agent
@@ -1997,26 +1929,15 @@ impl Host {
         // The workspace its last turn worked in, which still has its
         // files.
         let known = self.session_of(run).workspace;
-        // A main chat works in its repository's main workspace, not one
-        // of its own.
-        let main = self.is_main(run);
         // A run cut off in its first turn has no link yet: the workspace
         // it recorded as it started.
         let workspace = match known {
-            _ if main => {
-                Some(repo.repository().await?.main_workspace().to_owned())
-            }
             Some(name) => Some(name),
             None => match self.link(run, None).await? {
                 Some((_, link)) => Some(link.workspace),
                 None => self.started_in(run).await,
             },
         };
-        // A main chat catches up with trunk first: its commits move
-        // trunk, which may have moved without it.
-        if main && let Some(name) = &workspace {
-            repo.repository().await?.catch_up(name).await?;
-        }
         // No model named takes the default; an effort the model does not
         // take falls back to auto.
         let choice = &self.models().fit(choice.clone());
@@ -2027,17 +1948,17 @@ impl Host {
         // The repositories it was allowed into before, which it still
         // works in.
         let others = self.others_of(run, &repo).await;
-        // A run that goes on keeps the issue it has: a main chat has none
-        // (ADR 0075). One that has none yet asks the plugins for it as
-        // each of its steps ends, until its agent opened one.
+        // A run that goes on keeps the issue it has. One that has none
+        // yet asks the plugins for it as each of its steps ends, until
+        // its agent opened one.
         let issue = self.issue_of(run).await;
-        let finding = (issue.is_none() && !main).then(|| issues::Finding {
+        let finding = issue.is_none().then(|| issues::Finding {
             named: None,
             asker: self.asker(&repo),
         });
         let built = self
             .agent_for_run(
-                choice, &repo, workspace, main, resolving, &others, finding,
+                choice, &repo, workspace, resolving, &others, finding,
             )
             .await?;
         let resumed = built
@@ -2049,8 +1970,8 @@ impl Host {
         self.session(run, |session| session.issue = issue);
         drop(starting);
         started.stored().await?;
-        // Nothing lands on a main chat while it works.
-        if main {
+        // Nothing lands on a run while it works.
+        if self.has_lane(run) {
             self.main_started(run).await;
         }
         Ok(())
@@ -2379,16 +2300,9 @@ impl Host {
             ..ContextWindow::default()
         };
         let workspace = self.session_of(&view.id).workspace;
-        let dir = match (&workspace, self.is_main(&view.id)) {
-            (Some(name), false) => {
-                Some(self.runs_dir().join(name).display().to_string())
-            }
-            (Some(name), true) => repo
-                .checkout
-                .ready()
-                .map(|r| r.workspace_dir(name).display().to_string()),
-            (None, _) => None,
-        };
+        let dir = workspace
+            .as_ref()
+            .map(|name| self.runs_dir().join(name).display().to_string());
         view.plugins = Vec::new();
         view.set_base_plan(
             &choice.model,
@@ -2427,12 +2341,12 @@ impl Host {
             if !self.is_sub_agent(run) {
                 return Ok(Delivery::GoOn);
             }
-            let main = self.parent_of(run).await?;
+            let caller = self.parent_of(run).await?;
             let unread = [prompt.text.clone()];
             let sub_agents::Forwarded { text, steered } =
-                Box::pin(self.forward_unread(&main, run, &unread)).await?;
-            return Ok(Delivery::ToMain {
-                main,
+                Box::pin(self.forward_unread(&caller, run, &unread)).await?;
+            return Ok(Delivery::ToCaller {
+                caller,
                 text,
                 steered,
             });
@@ -2686,11 +2600,11 @@ pub enum Delivery {
     Steered,
     /// The run stopped: it goes on with the message ([`Host::resume`]).
     GoOn,
-    /// The run is a sub-agent that ended before reading it: its main
-    /// chat got `text`, which quotes it. Steered into main's turn, or,
-    /// when main was idle, for a turn on main to start with.
-    ToMain {
-        main: RunId,
+    /// The run is a sub-agent that ended before reading it: the run
+    /// that called it got `text`, which quotes it. Steered into the
+    /// caller's turn, or, when it was idle, for a turn to start with.
+    ToCaller {
+        caller: RunId,
         text: String,
         steered: bool,
     },
@@ -2971,7 +2885,6 @@ mod tests {
             path,
             hidden: tc.draw(gs::booleans()),
             forge: (kind == 0).then(|| format!("o/{n}")),
-            main: tc.draw(gs::optional(text())),
             kind: (kind == 1).then(|| heiko_agents::KIND.to_owned()),
             local,
         }

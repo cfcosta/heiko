@@ -1,8 +1,8 @@
 //! heiko closing at any point of a multi-step write (ADR 0009, 0024, 0026),
-//! against a model of what the person did: chats start and take
-//! messages, land through main's queue or at once, or are dropped, main
-//! commits and hands work to sub-agents that land as they end, and trunk
-//! takes what came upstream.
+//! against a model of what the person did: chats fork from main, a
+//! top-level run (ADR 0076), take messages, land on it or are dropped,
+//! main commits and hands work to sub-agents that land on it as they
+//! end, and trunk takes what came upstream.
 //!
 //! Its `crash` rule closes heiko in the middle of one of those: the store
 //! and the checkout stand behind a [`Fuse`] that lets a drawn number of
@@ -20,8 +20,8 @@
 //! - every message the person sent that a turn took is in its chat;
 //! - every chat is open, landed or dropped, and the store's word on it
 //!   and the checkout agree: a landed chat's commits are on main's line
-//!   once (trunk, or main's stack an update left behind it), and its head
-//!   is gone; a dropped one's are nowhere; an open one keeps its head;
+//!   once (main's head), and its head is gone; a dropped one's are
+//!   nowhere; an open one keeps its head;
 //! - nothing lands twice, and no workspace serves two runs;
 //! - a sub-agent that finished lands on main, or waits in its queue;
 //! - the queue is what its records give, and a second start finds
@@ -1031,10 +1031,6 @@ impl Life {
         }
     }
 
-    fn main(&self) -> RunId {
-        self.host.block_on(self.host.main_of(REPO)).unwrap()
-    }
-
     /// Forgets the events so far: what comes next is the next step's.
     fn mark(&mut self) {
         while self.events.try_recv().is_ok() {}
@@ -1232,11 +1228,10 @@ impl Life {
 
     /// What the person sees of heiko's state, as stored: every run's view
     /// and main's queue.
-    fn shown(&self) -> String {
+    fn shown(&self, main: &RunId) -> String {
         let mut views = self.host.block_on(self.host.history()).unwrap();
         views.sort_by(|a, b| a.id.0.cmp(&b.id.0));
-        let main = self.main();
-        let queue = self.host.block_on(self.host.landing_queue(&main)).unwrap();
+        let queue = self.host.block_on(self.host.landing_queue(main)).unwrap();
         format!("{views:#?}\n{queue:#?}")
     }
 }
@@ -1295,9 +1290,10 @@ struct Machine {
     life: Option<Life>,
     main: RunId,
     chats: Vec<Chat>,
-    /// Files on trunk for sure: main's, landed sub-agents', upstream's.
+    /// Files on main's line for sure ([`main_line`]): main's, landed
+    /// chats' and sub-agents', upstream's.
     on_trunk: BTreeSet<String>,
-    /// Files a step heiko's closing cut off was bringing to trunk.
+    /// Files a step heiko's closing cut off was bringing to main's line.
     maybe_on_trunk: BTreeSet<String>,
     sub_agents: Vec<SubAgent>,
     /// Each message a turn took, by run.
@@ -1333,15 +1329,15 @@ impl Machine {
         let disk = Disk::new(layout);
         let mut life = Life::open(&disk);
         life.start(&disk);
-        let main = life.main();
         let catalog = life.host.block_on(life.host.catalog());
         assert_one_project_each(&catalog);
-        Self {
+        let mut machine = Self {
             listing: projects::listing(&catalog),
             elsewhere: Vec::new(),
             disk,
             life: Some(life),
-            main,
+            // Made below, with its first turn.
+            main: RunId("".into()),
             chats: Vec::new(),
             on_trunk: BTreeSet::new(),
             maybe_on_trunk: BTreeSet::new(),
@@ -1352,7 +1348,26 @@ impl Machine {
             unsure: BTreeSet::new(),
             main_dirty: false,
             next: 0,
-        }
+        };
+        // Main, the top-level run chats fork from: its first turn commits
+        // a file, which forks start on.
+        let file = machine.file("m");
+        let text = format!("«write {file}»");
+        let life = machine.life();
+        let main = life
+            .host
+            .block_on(life.host.start(
+                text.as_str(),
+                &ModelChoice::default(),
+                REPO,
+            ))
+            .unwrap()
+            .id;
+        machine.main = main.clone();
+        assert!(machine.life().wait(&main), "main's first turn ended");
+        machine.turn_whole(&main, &text);
+        machine.on_trunk.insert(file);
+        machine
     }
 
     fn life(&mut self) -> &mut Life {
@@ -1421,12 +1436,14 @@ impl Machine {
     fn start_chat(&mut self) {
         let file = self.file("c");
         let text = format!("«write {file}»");
+        let main = self.main.clone();
         let life = self.life();
         life.mark();
-        let started = life.host.block_on(life.host.start(
+        let started = life.host.block_on(life.host.fork(
+            &main,
+            None,
             text.as_str(),
             &ModelChoice::default(),
-            REPO,
         ));
         let id = match started {
             Ok(view) => view.id,
@@ -1680,59 +1697,10 @@ impl Machine {
             tc.reject();
         }
         let id = self.pick(tc);
-        // Landed at once, as `wait` lands a sub-agent, or through main's
-        // queue, as the person lands a chat.
-        match tc.draw(gs::booleans()) {
-            true => self.land_now(&id),
-            false => self.land_queued(&id),
-        }
+        self.land_now(&id);
     }
 
-    /// Lands `id` through main's queue.
-    fn land_queued(&mut self, id: &RunId) {
-        let id = id.clone();
-        let chat = self.chat_mut(&id).clone();
-        let life = self.life();
-        life.mark();
-        let report = life.host.block_on(life.host.queue_landing(&id));
-        let report = match (report, chat.fate) {
-            // Nothing lands twice, nor after it was dropped.
-            (Ok(_), Fate::Landed | Fate::Dropped) => {
-                panic!("{} was queued after it ended", id.0)
-            }
-            (Err(_), Fate::Landed | Fate::Dropped) => return,
-            (Err(_), Fate::Open) if self.blown() => {
-                self.cut_landing(&id);
-                return;
-            }
-            (Err(error), Fate::Open) => panic!("queueing failed: {error:#}"),
-            (Ok(report), Fate::Open) => report,
-        };
-        let landed = report.landed.iter().any(|(run, _)| *run == id);
-        let failed = report.failed.iter().find(|(run, _)| *run == id).cloned();
-        let followed = self.life().follow(Ok(report));
-        if followed.is_none() || self.blown() {
-            self.cut_landing(&id);
-            return;
-        }
-        match failed {
-            // Only a chat a crash cut off can have work it never
-            // committed.
-            Some((_, why)) => {
-                assert!(
-                    !chat.maybe.is_empty(),
-                    "{} could not land: {why}",
-                    id.0
-                );
-            }
-            None => {
-                assert!(landed, "{} neither landed nor failed", id.0);
-                self.chat_mut(&id).fate = Fate::Landed;
-            }
-        }
-    }
-
-    /// Lands `id` on main at once, without the queue.
+    /// Lands `id` on main, as the person lands a fork.
     fn land_now(&mut self, id: &RunId) {
         let chat = self.chat_mut(id).clone();
         let life = self.life();
@@ -1893,8 +1861,12 @@ impl Machine {
         // What a cut step brought to trunk is there for good, or never.
         let maybe = std::mem::take(&mut self.maybe_on_trunk);
         for file in maybe {
-            let there =
-                committed(life.checkout.blocking(), &self.disk.base, &file);
+            let there = committed(
+                life.checkout.blocking(),
+                &self.disk.base,
+                &self.main,
+                &file,
+            );
             if there {
                 self.on_trunk.insert(file);
             }
@@ -1939,10 +1911,10 @@ impl Machine {
     fn closed(&mut self) {
         self.reopen();
         self.settle_cut();
-        let shown = self.life.as_ref().unwrap().shown();
+        let shown = self.life.as_ref().unwrap().shown(&self.main);
         let finished = self.reopen();
         assert!(finished.is_empty(), "a second start finished {finished:?}");
-        assert_eq!(self.life.as_ref().unwrap().shown(), shown);
+        assert_eq!(self.life.as_ref().unwrap().shown(&self.main), shown);
     }
 }
 
@@ -2038,17 +2010,20 @@ impl Machine {
     }
 }
 
-/// Main's line: trunk and the commit main's working copy stands on,
-/// and the changes either has since `base`, each once.
+/// Main's line: trunk, which takes what came upstream, and main's head,
+/// which takes its commits and what lands on it, and the changes either
+/// has since `base`, each once.
 fn main_line(
     checkout: &CheckoutRepo,
     base: &str,
+    main: &RunId,
 ) -> (Vec<String>, Vec<StackChange>) {
     let mut tips = vec![checkout.trunk().unwrap()];
-    if let Some(wc) =
-        checkout.workspace_head(checkout.main_workspace()).unwrap()
+    if let Some(head) = checkout
+        .head(&heiko_vcs_host::Head::Run(main.clone()))
+        .unwrap()
     {
-        tips.push(wc);
+        tips.push(head);
     }
     let mut changes: Vec<StackChange> = Vec::new();
     for tip in &tips {
@@ -2075,8 +2050,13 @@ fn brings(description: &str, file: &str) -> bool {
 /// Whether a commit that brings `file` is on main's line. A turn cut
 /// off may have left it written in main's working copy, but not
 /// committed.
-fn committed(checkout: &CheckoutRepo, base: &str, file: &str) -> bool {
-    main_line(checkout, base).1.iter().any(|change| {
+fn committed(
+    checkout: &CheckoutRepo,
+    base: &str,
+    main: &RunId,
+    file: &str,
+) -> bool {
+    main_line(checkout, base, main).1.iter().any(|change| {
         let description = change.description.trim();
         brings(description, file)
             || description.strip_prefix("up: ") == Some(file)
@@ -2089,7 +2069,7 @@ fn check(machine: &mut Machine) {
     let main = &machine.main;
     let host = &life.host;
     let checkout = life.checkout.blocking();
-    let (tips, changes) = main_line(checkout, &machine.disk.base);
+    let (tips, changes) = main_line(checkout, &machine.disk.base, main);
     let mut descriptions: Vec<&str> = changes
         .iter()
         .map(|change| change.description.trim())
@@ -2098,9 +2078,13 @@ fn check(machine: &mut Machine) {
     descriptions.sort_unstable();
     let before = descriptions.len();
     descriptions.dedup();
-    assert_eq!(before, descriptions.len(), "a change is on trunk twice");
-    // On trunk, or on main's stack, which an update left behind trunk
-    // until main catches up.
+    assert_eq!(
+        before,
+        descriptions.len(),
+        "a change is on main's line twice"
+    );
+    // On trunk (upstream's) or at main's head (main's, and what landed
+    // on it).
     let on_trunk = |file: &str| {
         tips.iter()
             .any(|tip| checkout.file_at(tip, file).unwrap().is_some())
@@ -2110,7 +2094,7 @@ fn check(machine: &mut Machine) {
             })
     };
     for file in &machine.on_trunk {
-        assert!(on_trunk(file), "{file} is not on trunk");
+        assert!(on_trunk(file), "{file} is not on main's line");
     }
 
     let records: Vec<LandingRecord> = host
@@ -2246,6 +2230,21 @@ fn check(machine: &mut Machine) {
     for chat in &machine.chats {
         assert_eq!(home_of(&chat.id).as_deref(), Some(REPO), "{}", chat.id.0);
     }
+    // Every top-level run is one the person started: main, and the
+    // chats of other repositories. Nothing heiko does makes one of its
+    // own: a repository has no "main" run (ADR 0076), and landing
+    // checks once made one on first use, several at once in a race.
+    let top_level: BTreeSet<String> = host
+        .block_on(life.raw.retained_runs())
+        .unwrap()
+        .into_iter()
+        .filter(|record| matches!(record.kind, RunKind::Root))
+        .map(|record| record.id)
+        .collect();
+    let started: BTreeSet<String> = std::iter::once(main.0.to_string())
+        .chain(machine.elsewhere.iter().map(|(run, _)| run.0.to_string()))
+        .collect();
+    assert_eq!(top_level, started, "a top-level run nobody started");
     for view in &views {
         let home = view.repos.first().expect("a run has a home");
         let repo = catalog.repo_by_id(home).expect("its home is listed");
@@ -2446,7 +2445,6 @@ enum Cut {
     WriteToChat,
     WriteToMain,
     Spawn,
-    LandQueued,
     LandNow,
     Drop,
     Upstream,
@@ -2464,7 +2462,6 @@ fn every_write_is_a_place_to_close() {
         Cut::WriteToChat,
         Cut::WriteToMain,
         Cut::Spawn,
-        Cut::LandQueued,
         Cut::LandNow,
         Cut::Drop,
         Cut::Upstream,
@@ -2475,7 +2472,6 @@ fn every_write_is_a_place_to_close() {
             Cut::WriteToChat => machine.write_to(chat),
             Cut::WriteToMain => machine.write_to_main(),
             Cut::Spawn => machine.spawn(),
-            Cut::LandQueued => machine.land_queued(chat),
             Cut::LandNow => machine.land_now(chat),
             Cut::Drop => machine.drop_one(chat),
             Cut::Upstream => machine.upstream(),

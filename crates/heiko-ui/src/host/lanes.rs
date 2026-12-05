@@ -1,49 +1,45 @@
-//! The landing queue on the host (ADR 0024): each main chat's [`Lane`],
-//! restored from its stored records, and the repository it lands on as
-//! a [`Main`]. Everything here blocks: call it off the interface's
-//! thread.
+//! The landing queue on the host (ADR 0024, 0026): the [`Lane`] of each
+//! run whose sub-agents land on it, restored from its stored records,
+//! and the run they land on as a [`Main`]. Everything here blocks: call
+//! it off the interface's thread.
 
 use heiko_ui_remote::queue::{MainConflicts, Waiting, conflicts_remain};
 
 pub use super::queue::QUEUE_PLUGIN;
 use super::{
-    landing::LandingTarget,
     queue::{Drained, Lane, Main, Preview, Record, Unlandable, drain},
     *,
 };
 
-/// What a drain of a main chat's queue did, for the interface.
+/// What a drain of a run's landing queue did, for the interface.
 #[derive(Debug)]
 pub struct DrainReport {
+    /// The run its queue lands on.
     pub main: RunId,
     /// Its repository.
     pub repo: String,
-    /// The chats among those below whose home is another repository:
-    /// they were allowed into this one, and landed or failed here only
-    /// (ADR 0075).
-    pub elsewhere: Vec<RunId>,
     /// The chats that landed, in order, with what each landing did.
     pub landed: Vec<(RunId, Landing)>,
     /// The chats that could not land, and why: they left the queue.
     pub failed: Vec<(RunId, String)>,
-    /// heiko's turn on main, with this message: it reports the
+    /// heiko's turn on the run, with this message: it reports the
     /// sub-agents the drain landed or dropped (ADR 0026), and resolves
     /// what the last landing left.
     pub resolve: Option<String>,
-    /// Conflicts newly left on main, to tell the person of.
+    /// Conflicts newly left on the run, to tell the person of.
     pub notify: Option<Vec<String>>,
     /// The queue and the mark as the drain left them.
     pub queue: Vec<Waiting>,
     pub conflicts: Option<MainConflicts>,
 }
 
-/// Hears that conflicts are still on a main chat after its turn: the
-/// main chat, its repository, and the files. The coordinator wires it
-/// to the desktop's notifications.
+/// Hears that conflicts are still on a run after its turn: the run, its
+/// repository, and the files. The coordinator wires it to the desktop's
+/// notifications.
 pub type ConflictsHook =
     Arc<dyn Fn(&RunId, &str, &[String], &mut App) + Send + Sync>;
 
-/// A main chat's repository, as a drain lands on it.
+/// The run a drain lands its queue on.
 struct OnRepo<'a> {
     host: &'a Host,
     main: RunId,
@@ -136,11 +132,16 @@ impl OnRepo<'_> {
 }
 
 impl Host {
-    /// Calls `hook` when conflicts are still on a main chat after its
-    /// turn.
+    /// Calls `hook` when conflicts are still on a run after its turn.
     pub fn on_conflicts_on_main(mut self, hook: ConflictsHook) -> Self {
         self.conflicts_hook = Some(hook);
         self
+    }
+
+    /// Whether sub-agents ever waited to land on `run` this session: its
+    /// turns then hold and drain its queue.
+    pub(super) fn has_lane(&self, run: &RunId) -> bool {
+        self.lanes.lock().expect("not poisoned").contains_key(run)
     }
 
     /// Does `f` with `main`'s lane, restored from the store the first
@@ -205,16 +206,17 @@ impl Host {
         Ok(drained)
     }
 
-    /// The files `main`'s stack holds in conflict, once it caught up
-    /// with trunk. `main` must be idle.
+    /// The files `main`'s workspace holds in conflict: none before its
+    /// first turn made one. `main` must be idle.
     pub async fn main_conflicts(
         &self,
         main: &RunId,
     ) -> anyhow::Result<Vec<String>> {
+        let Ok(workspace) = self.workspace_of(main).await else {
+            return Ok(Vec::new());
+        };
         let repository = self.slot_of_run(main).await?.repository().await?;
-        let workspace = repository.main_workspace();
-        repository.catch_up(workspace).await?;
-        repository.conflicts(workspace).await
+        repository.conflicts(&workspace).await
     }
 
     /// `main`'s landing queue and the conflicts on it, as stored.
@@ -228,8 +230,8 @@ impl Host {
         .await
     }
 
-    /// Why a chat may not fork `main` now, if it may not: main has
-    /// conflicts.
+    /// Why a chat may not fork `main` now, if it may not: a landing left
+    /// conflicts on it.
     pub(super) async fn refuse_fork_of(
         &self,
         main: &RunId,
@@ -242,27 +244,6 @@ impl Host {
         Ok(())
     }
 
-    /// Refuses a new run in `repo`'s project while the trunk of any of
-    /// its repositories has conflicts a landing left: each repository's
-    /// run its landings go on says so, when it has one yet.
-    pub(super) async fn refuse_start_in(
-        &self,
-        repo: &RepoSlot,
-    ) -> anyhow::Result<()> {
-        let names: Vec<String> = self
-            .project_ctx_of(repo)
-            .repos
-            .into_iter()
-            .map(|repo| repo.name)
-            .collect();
-        for name in names {
-            if let Some(main) = self.listed(&name).and_then(|l| l.main) {
-                self.refuse_fork_of(&RunId(main.into())).await?;
-            }
-        }
-        Ok(())
-    }
-
     /// Main started a turn: nothing lands until it ends.
     pub(super) async fn main_started(&self, main: &RunId) {
         if let Err(error) = self.with_lane(main, Lane::started).await {
@@ -270,82 +251,37 @@ impl Host {
         }
     }
 
-    /// The person asked to land `child`: it joins its main chat's queue,
-    /// with the conflicts they saw in its last preview as confirmed,
-    /// and what may land now lands. Queued already, it takes the
-    /// conflicts its last preview found as confirmed, in its place.
+    /// Whether the person's landing of `child` waits in its parent's
+    /// queue (ADR 0076: a fork lands on its parent, queuing while the
+    /// parent runs): the parent is going, or others wait before it. The
+    /// queue lands a fork in its home repository, so one that changed
+    /// several lands in all at once when its parent stops, instead.
+    pub async fn lands_by_queue(&self, child: &RunId) -> anyhow::Result<bool> {
+        let Some(parent) = self.known_land_target(child).await? else {
+            return Ok(false);
+        };
+        self.settle(&parent).await;
+        let waits = self.is_running(&parent)
+            || self
+                .with_lane(&parent, |lane| {
+                    !lane.waiting().is_empty() || lane.conflicts().is_some()
+                })
+                .await?;
+        let touched = super::history::touched_by(&self.store, &child.0).await?;
+        Ok(waits && touched.len() <= 1)
+    }
+
+    /// The person asked to land `child`: it joins its parent's queue,
+    /// with the conflicts they saw in its last preview as confirmed, and
+    /// what may land now lands. Queued already, it takes the conflicts
+    /// its last preview found as confirmed, in its place.
     pub async fn queue_landing(
         &self,
         child: &RunId,
     ) -> anyhow::Result<DrainReport> {
-        let main = self.land_target(child).await?;
-        self.queue_landing_on(child, &main, None).await
-    }
-
-    /// The person asked to land `child` in `repo`, one of the
-    /// repositories it works in (ADR 0075): it joins that repository's
-    /// main chat's queue, as [`Host::queue_landing`] has it join its
-    /// home's. `confirmed` are the conflicting files the person saw
-    /// there and lands with; none takes its last preview's.
-    pub async fn queue_landing_in(
-        &self,
-        child: &RunId,
-        repo: &str,
-        confirmed: Option<Vec<String>>,
-    ) -> anyhow::Result<DrainReport> {
-        let target = self
-            .landing_targets(child)
-            .await?
-            .into_iter()
-            .find(|target| target.name == repo)
-            .ok_or_else(|| {
-                anyhow::anyhow!("{} does not work in {repo}", child.0)
-            })?;
-        self.queue_landing_on(child, &target.on, confirmed).await
-    }
-
-    /// The person asked to land `child` everywhere: in each repository
-    /// it works in and has not landed in, through that repository's own
-    /// queue, its home first. One that cannot land leaves the others as
-    /// they landed: each repository's report, or why it has none.
-    pub async fn queue_landing_all(
-        &self,
-        child: &RunId,
-    ) -> anyhow::Result<Vec<(LandingTarget, anyhow::Result<DrainReport>)>> {
-        // The plugins hear of them all at once.
-        self.holding_landed(async {
-            let mut reports = Vec::new();
-            for target in self.landing_targets(child).await? {
-                if self.landed_on(child, &target.on).await? {
-                    continue;
-                }
-                let report =
-                    self.queue_landing_on(child, &target.on, None).await;
-                reports.push((target, report));
-            }
-            Ok(reports)
-        })
-        .await
-    }
-
-    /// [`Host::queue_landing`] of `child` on `main`: its parent, or the
-    /// main chat of another repository it works in.
-    async fn queue_landing_on(
-        &self,
-        child: &RunId,
-        main: &RunId,
-        confirmed: Option<Vec<String>>,
-    ) -> anyhow::Result<DrainReport> {
-        let main = main.clone();
-        // It lands on its parent, or where it was allowed to work.
-        self.elsewhere(child, &main).await?;
-        let state = self.repo_state_of(&main).await?;
+        let parent = self.land_target(child).await?;
+        let state = self.repo_state_of(&parent).await?;
         let _draining = state.draining.lock().await;
-        if !self.is_main(&main) {
-            anyhow::bail!(
-                "Only a chat under a repository's main chat lands by queue"
-            );
-        }
         match self.ending_of(child).await? {
             None => {}
             Some(Ending::Landed { .. } | Ending::Merged { .. }) => {
@@ -362,21 +298,18 @@ impl Host {
                 child.0
             );
         }
-        let mut seen = self
+        // A chat never previewed lands only cleanly: nobody confirmed
+        // conflicts for it.
+        let seen = self
             .previews
             .lock()
             .expect("not poisoned")
-            .get(&(child.clone(), main.clone()))
+            .get(&(child.clone(), parent.clone()))
             .cloned()
             .unwrap_or_default();
-        if let Some(confirmed) = confirmed {
-            seen.conflicts = confirmed;
-        }
-        // A chat never previewed lands only cleanly: nobody confirmed
-        // conflicts for it.
         let title = self.title_of(child).await?;
         let actions = self
-            .with_lane(&main, |lane| {
+            .with_lane(&parent, |lane| {
                 let known = lane.waiting().iter().find(|w| *w.run == *child.0);
                 let waiting = match known {
                     Some(known) => Waiting {
@@ -396,29 +329,15 @@ impl Host {
                 lane.queue(waiting)
             })
             .await?;
-        self.perform(&main, actions).await?;
-        let (drained, landings) = self.drain_locked(&main).await?;
-        self.report(&main, drained, landings).await
+        self.perform(&parent, actions).await?;
+        let (drained, landings) = self.drain_locked(&parent).await?;
+        self.report(&parent, drained, landings).await
     }
 
-    /// Takes `child` out of its main chat's queue; what may land now
-    /// lands.
+    /// Takes `child` out of its parent's queue; what may land now lands.
     pub async fn unqueue(&self, child: &RunId) -> anyhow::Result<DrainReport> {
         let main = self.land_target(child).await?;
         self.unqueue_from(child, &main).await
-    }
-
-    /// [`Host::unqueue`] of `child` in every repository it works in:
-    /// each repository's report.
-    pub async fn unqueue_all(
-        &self,
-        child: &RunId,
-    ) -> anyhow::Result<Vec<DrainReport>> {
-        let mut reports = Vec::new();
-        for target in self.landing_targets(child).await? {
-            reports.push(self.unqueue_from(child, &target.on).await?);
-        }
-        Ok(reports)
     }
 
     /// Takes `child` out of `main`'s queue; what may land there now
@@ -492,7 +411,7 @@ impl Host {
 
     /// The person stopped `main`'s turn: what it left in conflict marks
     /// it, or its mark goes, but nothing lands and heiko starts no turn on
-    /// it. What waits lands after main's next turn, or when a sub-agent
+    /// it. What waits lands after its next turn, or when a sub-agent
     /// ends.
     pub async fn main_turn_stopped(
         &self,
@@ -575,21 +494,6 @@ impl Host {
             .report_prompt(&drained.reported, &landings, drained.resolve)
             .await;
         let failed = drained.failed;
-        // Those that came from another repository's main chat.
-        let mut elsewhere = Vec::new();
-        let runs = landings
-            .iter()
-            .map(|(run, _)| run.clone())
-            .chain(failed.iter().map(|(run, _)| RunId(run.as_str().into())));
-        for run in runs {
-            if self
-                .parent_of(&run)
-                .await
-                .is_ok_and(|parent| &parent != main)
-            {
-                elsewhere.push(run);
-            }
-        }
         Ok(DrainReport {
             main: main.clone(),
             repo: self
@@ -597,7 +501,6 @@ impl Host {
                 .await
                 .map(|slot| slot.name)
                 .unwrap_or_default(),
-            elsewhere,
             landed: landings,
             failed: failed
                 .into_iter()
@@ -610,13 +513,29 @@ impl Host {
         })
     }
 
-    /// Drains every listed repository's main chat, as heiko starts: what
-    /// waited when it closed lands now, and main's conflicts are read
-    /// again.
+    /// Drains every run that ever had a queue, as heiko starts: what
+    /// waited when it closed lands now, and the conflicts on each are
+    /// read again.
     pub async fn drain_all(&self) -> Vec<DrainReport> {
+        let queued =
+            match self.store.plugin_entries_everywhere(QUEUE_PLUGIN).await {
+                Ok(entries) => entries,
+                Err(error) => {
+                    eprintln!(
+                        "heiko-ui: cannot read the landing queues: {error:#}"
+                    );
+                    return Vec::new();
+                }
+            };
+        let mut runs: Vec<RunId> = Vec::new();
+        for (run, _) in queued {
+            let run = RunId(run.into());
+            if !runs.contains(&run) {
+                runs.push(run);
+            }
+        }
         let mut reports = Vec::new();
-        for main in self.mains() {
-            let main = RunId(main.as_str().into());
+        for main in runs {
             match self.drain_main(&main).await {
                 Ok(report) => reports.push(report),
                 Err(error) => eprintln!(
@@ -629,7 +548,7 @@ impl Host {
     }
 }
 
-/// Holds a resolving turn's stop once while conflicts remain on main:
+/// Holds a resolving turn's stop once while conflicts remain on its run:
 /// "Conflicts remain in a.rs, b.rs. Resolve them and commit."
 pub(super) struct ResolveHold {
     pub(super) workspace: Arc<dyn RunWorkspace>,

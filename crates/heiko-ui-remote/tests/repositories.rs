@@ -36,7 +36,6 @@ fn catalog() -> Catalog {
         ],
         repos: vec![
             Repo {
-                main: Some(id("main")),
                 open_prs: 2,
                 trunk: Some("trunk".into()),
                 forge: Some("me/agent".into()),

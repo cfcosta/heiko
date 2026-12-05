@@ -334,9 +334,8 @@ pub(super) fn clone_into_heiko(
         let (name, into) = (name.to_owned(), into.clone());
         host.spawn(async move |cloner| {
             let repo = cloner.clone_from_forge_into(&name, &into).await?;
-            let main = cloner.main_view(&repo).await?;
             let project = cloner.project_entry(&repo.project).await;
-            anyhow::Ok((project, repo, main))
+            anyhow::Ok((project, repo))
         })
     };
     let name = name.to_owned();
@@ -347,15 +346,13 @@ pub(super) fn clone_into_heiko(
             Err(error) => Err(error.to_string()),
         };
         let (state, id) = match cloned {
-            Ok((project, repo, main)) => {
-                let main = main.map(Box::new);
+            Ok((project, repo)) => {
                 let id = repo.id.clone();
                 super::driver::send_update(
                     &out,
                     HostUpdate::Repo {
                         project,
                         repo: Box::new(repo),
-                        main,
                     },
                 );
                 (CloneState::Ready, Some(id))
@@ -424,7 +421,6 @@ impl Host {
         let id = {
             let mut list = self.list.lock().expect("not poisoned");
             let before = list.repos.iter().find(|listed| listed.name == name);
-            let main = before.and_then(|listed| listed.main.clone());
             let id = before.map_or_else(new_id, |listed| listed.id.clone());
             // Removed from its project before, it stays removed.
             let hidden = before.is_some_and(|listed| listed.hidden);
@@ -435,7 +431,6 @@ impl Host {
                 path: path.clone(),
                 hidden,
                 forge: None,
-                main,
                 kind: None,
                 local: None,
             });
@@ -464,93 +459,60 @@ impl Host {
         self
     }
 
-    /// The main chat of the listed repository `repo`, made the first
-    /// time it is asked for: a run that starts empty and finished, which
-    /// a message resumes. Every other chat in the repository is a fork
-    /// of it, and it cannot be closed.
-    pub async fn main_of(&self, repo: &str) -> anyhow::Result<RunId> {
-        let listed = {
-            let list = self.list.lock().expect("not poisoned");
-            let listed =
-                list.repos
-                    .iter()
-                    .find(|listed| listed.name == repo)
-                    .ok_or_else(|| anyhow::anyhow!("No repository {repo}"))?;
-            listed.main.clone()
-        };
-        if let Some(id) = listed
-            && self.store.run(&id).await?.is_some()
+    /// The chat a turn a plugin asks for goes to
+    /// ([`heiko_ui_plugin::Conversations::turn`]): `run` while it takes
+    /// messages, else a new one in `repo`'s project, with its view for
+    /// every interface to list.
+    pub(super) async fn conversation_for(
+        &self,
+        repo: &str,
+        run: Option<&str>,
+    ) -> anyhow::Result<(RunId, Option<RunView>)> {
+        if let Some(run) = run.map(|run| RunId(run.into()))
+            && self.wakeable(&run).await?
         {
-            return Ok(RunId(id.into()));
+            return Ok((run, None));
         }
+        let view = self.new_conversation(repo).await?;
+        Ok((view.id.clone(), Some(view)))
+    }
+
+    /// A new chat in `repo`'s project with nothing said in it yet: a run
+    /// that starts empty and finished, which the turn that made it
+    /// resumes.
+    pub async fn new_conversation(
+        &self,
+        repo: &str,
+    ) -> anyhow::Result<RunView> {
         let id = uuid::Uuid::now_v7().to_string();
-        async {
-            self.store
-                .create_run(&heiko_store::NewRun {
-                    id: &id,
-                    workflow_id: None,
-                    agent: "coder",
-                    kind: RunKind::Root,
-                    model: &self.default_model(),
-                    turns: 0,
-                })
-                .await?;
-            // Tagged with its repository, as a run's first turn would.
-            let tag = Entry::Plugin {
-                plugin: HOST_RECORD.to_owned(),
-                body: serde_json::to_string(&self.record_for(repo))?,
-            };
-            self.store
-                .append_turn(&id, &[tag], TurnUsage::default())
-                .await?;
-            self.store.set_title(&id, MAIN_TITLE).await?;
-            self.store.finish_run(&id, Status::Done, None, None).await
-        }
-        .await?;
-        {
-            let mut list = self.list.lock().expect("not poisoned");
-            if let Some(listed) =
-                list.repos.iter_mut().find(|listed| listed.name == repo)
-            {
-                listed.main = Some(id.clone());
-            }
-        }
-        self.save_list().await?;
-        // Every interface lists it once the catalog names it.
-        self.catalog_changed();
-        Ok(RunId(id.into()))
-    }
-
-    /// The main chats of the listed repositories.
-    pub(super) fn mains(&self) -> Vec<String> {
-        self.list
-            .lock()
-            .expect("not poisoned")
-            .repos
-            .iter()
-            .filter(|listed| !listed.hidden)
-            .filter_map(|listed| listed.main.clone())
-            .collect()
-    }
-
-    /// Whether `run` is a repository's main chat.
-    pub(super) fn is_main(&self, run: &RunId) -> bool {
-        self.list
-            .lock()
-            .expect("not poisoned")
-            .repos
-            .iter()
-            .any(|listed| listed.main.as_deref() == Some(&*run.0))
-    }
-
-    /// What `run`'s commits move: trunk's branch for a main chat, which
-    /// commits on it, else the run's own head.
-    pub(super) fn onto_of(&self, run: &RunId) -> Onto {
-        if self.is_main(run) {
-            Onto::Trunk
-        } else {
-            Onto::Run(run.clone())
-        }
+        self.store
+            .create_run(&heiko_store::NewRun {
+                id: &id,
+                workflow_id: None,
+                agent: "coder",
+                kind: RunKind::Root,
+                model: &self.default_model(),
+                turns: 0,
+            })
+            .await?;
+        // Tagged with its repository, as a run's first turn would.
+        let tag = Entry::Plugin {
+            plugin: HOST_RECORD.to_owned(),
+            body: serde_json::to_string(&self.record_for(repo))?,
+        };
+        self.store
+            .append_turn(&id, &[tag], TurnUsage::default())
+            .await?;
+        self.store.finish_run(&id, Status::Done, None, None).await?;
+        let record = self
+            .store
+            .run(&id)
+            .await?
+            .ok_or_else(|| anyhow::anyhow!("No run {id}"))?;
+        let mut view =
+            super::history::stored_view(&self.store, &record).await?;
+        self.fill_context_window(&mut view, &self.models());
+        Ok(view)
     }
 
     /// The locks of the repository `name`, made the first time.
@@ -618,8 +580,7 @@ impl Host {
 
     /// The repository of the run `run` was forked from or called by, for
     /// a run heiko closed under before its first turn recorded where it
-    /// works: a chat works in its main chat's repository, as a sub-agent
-    /// does.
+    /// works: a fork or a sub-agent works where its parent does.
     async fn repo_of_parent(&self, run: &RunId) -> Option<String> {
         let record = self.store.run(&run.0).await.ok()??;
         let (RunKind::Fork { parent, .. } | RunKind::Subagent { parent, .. }) =
@@ -627,21 +588,8 @@ impl Host {
         else {
             return None;
         };
-        let listed = self
-            .list
-            .lock()
-            .expect("not poisoned")
-            .repos
-            .iter()
-            .find(|listed| listed.main.as_deref() == Some(parent.as_str()))
-            .map(|listed| listed.name.clone());
-        match listed {
-            Some(name) => Some(name),
-            None => {
-                let id = stored_repo(&self.store, &parent).await?;
-                self.name_of(&id)
-            }
-        }
+        let id = stored_repo(&self.store, &parent).await?;
+        self.name_of(&id)
     }
 
     /// The id of the project the repository listed as `repo` is in.
@@ -742,7 +690,6 @@ impl Host {
             .project_of(&listed.id)
             .map(|project| project.id.clone())
             .unwrap_or_default();
-        repo.main = listed.main.as_deref().map(|main| RunId(main.into()));
         repo.kind = listed.kind.clone();
         repo.forge = listed.forge.clone();
         repo.hidden = listed.hidden;
@@ -1006,11 +953,7 @@ impl Host {
         }
         self.catalog_changed();
         let _ = path;
-        let mut repo = self.repo_entry(name)?;
-        if repo.kind.is_some() {
-            repo.main = Some(self.main_of(name).await?);
-        }
-        Ok(repo)
+        self.repo_entry(name)
     }
 
     /// The repository listed as `name`, as the list keeps it.
@@ -1118,7 +1061,6 @@ impl Host {
                             path: dir,
                             hidden: false,
                             forge: None,
-                            main: None,
                             kind: Some(kind.kind.to_owned()),
                             local: None,
                         });
@@ -1220,7 +1162,6 @@ impl Host {
         self.repos.lock().expect("not poisoned").push(slot);
         let mut repo = Repo::new(&name, dir.display().to_string());
         repo.id = id;
-        repo.main = Some(self.main_of(&name).await?);
         repo.kind = Some(kind.to_owned());
         Ok(repo)
     }

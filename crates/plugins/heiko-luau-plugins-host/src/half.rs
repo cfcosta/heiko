@@ -175,7 +175,6 @@ impl HostHalf for LuauPluginsHost {
             )));
         }
         let kind = match run.kind {
-            heiko_ui_plugin::RunKind::Main => "main",
             heiko_ui_plugin::RunKind::Chat => "chat",
             heiko_ui_plugin::RunKind::SubAgent => "sub_agent",
         };

@@ -1055,34 +1055,6 @@ pub fn signed_in() -> github::State {
     github::State::of(github::SignIn::SignedIn)
 }
 
-/// What the demo's main chat pushed to GitHub: three changes.
-pub fn pushed() -> heiko_ui_remote::push::Pushed {
-    use heiko_ui_remote::push::{Pushed, PushedChange};
-    let change = |id: &str, title: &str| PushedChange {
-        change_id: id.into(),
-        title: title.into(),
-    };
-    Pushed {
-        branch: "main".into(),
-        from: Some("0fe6b403f1c2a9e8d7b6a5c4e3f2a1b0c9d8e7f6".into()),
-        to: "8cc5b9ce2d4f6a8b0c1e3f5a7b9d1e3f5a7c9e1b".into(),
-        changes: vec![
-            change(
-                "kmqzrtyvwlpnosux",
-                "feat(host): load AGENTS.md into the system prompt",
-            ),
-            change(
-                "vtponmlkzyxwsrqp",
-                "fix(host): refuse to reopen a landed chat",
-            ),
-            change(
-                "ywrnqpzokmlstuvx",
-                "feat(vcs): sweep orphan workspaces at start",
-            ),
-        ],
-    }
-}
-
 pub fn pull_request() -> PullRequest {
     PullRequest {
         repo: "cfcosta/heiko-agent".into(),
@@ -1469,13 +1441,6 @@ fn respond(workspace: &Entity<Workspace>, host: Arc<DemoHost>, cx: &mut App) {
                 };
                 workspace.update(cx, |ws, cx| ws.apply(update, cx));
             }
-            WorkspaceEvent::Push { repo, .. } => {
-                let pushed = HostUpdate::Pushed {
-                    repo: repo.clone(),
-                    result: Ok(pushed()),
-                };
-                later(vec![(1200, Answer::Host(pushed))], cx)
-            }
             WorkspaceEvent::CreatePullRequest { run, .. } => {
                 let opened = HostUpdate::PullRequest {
                     run: run.clone(),
@@ -1634,24 +1599,11 @@ fn respond(workspace: &Entity<Workspace>, host: Arc<DemoHost>, cx: &mut App) {
                 };
                 workspace.update(cx, |ws, cx| ws.apply(record, cx))
             }
-            // Landing in one of a run's repositories: it lands.
-            WorkspaceEvent::LandIn { run, repo, .. } => {
-                let home = workspace
-                    .read(cx)
-                    .run(run)
-                    .and_then(|view| view.repos.first().cloned());
-                let landing = Ok(landing_preview(false));
-                let landed = if home.as_ref() == Some(repo) {
-                    HostUpdate::Landed {
-                        run: run.clone(),
-                        landing,
-                    }
-                } else {
-                    HostUpdate::LandedIn {
-                        run: run.clone(),
-                        repo: repo.clone(),
-                        landing,
-                    }
+            // A fork lands in every repository it works in at once.
+            WorkspaceEvent::Land { run } => {
+                let landed = HostUpdate::Landed {
+                    run: run.clone(),
+                    landing: Ok(landing_preview(false)),
                 };
                 host.landed();
                 workspace.update(cx, |ws, cx| {
@@ -1831,7 +1783,6 @@ pub fn catalog() -> Catalog {
         repos: vec![
             // Its open pull requests wait for review and merge on GitHub.
             Repo {
-                main: Some(run_id()),
                 open_prs: 2,
                 trunk: Some("main".into()),
                 forge: Some("cfcosta/heiko-agent".into()),
@@ -1846,14 +1797,12 @@ pub fn catalog() -> Catalog {
                     .in_project("heiko-agent")
             },
             Repo {
-                main: Some(RunId(Arc::from("docbert-main"))),
                 open_prs: 1,
                 trunk: Some("main".into()),
                 forge: Some("cfcosta/docbert".into()),
                 ..Repo::new("docbert", "~/Code/cfcosta/docbert")
             },
             Repo {
-                main: Some(RunId(Arc::from("homelab-main"))),
                 forge: Some("cfcosta/homelab.nix".into()),
                 ..Repo::new("homelab.nix", "~/Code/cfcosta/homelab.nix")
                     .in_project("homelab")

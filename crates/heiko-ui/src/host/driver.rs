@@ -162,8 +162,6 @@ fn show_catalogs(
         let mut hidden = host_weak
             .upgrade()
             .map(|host| host.crdt_state().hidden_projects);
-        // The runs landings go on that every interface was given.
-        let mut mains: HashSet<RunId> = HashSet::new();
         loop {
             let changed = tokio::select! {
                 biased;
@@ -191,39 +189,11 @@ fn show_catalogs(
                 send_update(&out, HostUpdate::ClassADelta(Box::new(delta)));
             }
             let signing = catalog.pull_requests;
-            let made: Vec<heiko_ui_remote::catalog::Repo> = catalog
-                .repos
-                .iter()
-                .filter(|repo| {
-                    repo.main.as_ref().is_some_and(|main| !mains.contains(main))
-                })
-                .cloned()
-                .collect();
             if out
                 .send(HostOut::Update(HostUpdate::catalog(catalog)))
                 .is_err()
             {
                 return;
-            }
-            // A run a repository's landings go on is made the first time
-            // one is asked for (ADR 0076): every interface gets it then,
-            // as history gave it the ones made before, to show its queue
-            // and its cards.
-            if let Some(host) = host_weak.upgrade() {
-                for repo in made {
-                    match host.main_view(&repo).await {
-                        Ok(Some(view)) => {
-                            mains.insert(view.id.clone());
-                            send_update(&out, HostUpdate::History(vec![view]));
-                        }
-                        Ok(None) => {}
-                        Err(error) => eprintln!(
-                            "heiko-ui: cannot read {}'s run for landings: \
-                             {error:#}",
-                            repo.name
-                        ),
-                    }
-                }
             }
             if signed_in != Some(signing) {
                 signed_in = Some(signing);
@@ -395,12 +365,11 @@ pub(super) fn title_in_background(
     });
 }
 
-/// Emits what a drain of a main chat's queue did (ADR 0024).
+/// Emits what a drain of a run's landing queue did (ADR 0024).
 pub(super) fn show_drain(host: &Arc<Host>, report: DrainReport, out: &OutTx) {
     let DrainReport {
         main,
         repo,
-        elsewhere,
         landed,
         failed,
         resolve,
@@ -409,21 +378,23 @@ pub(super) fn show_drain(host: &Arc<Host>, report: DrainReport, out: &OutTx) {
         conflicts,
     } = report;
     let has_landed = !landed.is_empty();
-    // A chat allowed into this repository from another landed here
-    // only: its own card says so, and it ends once it landed in each.
-    let came = host.slot(&repo).map(|slot| slot.id);
-    let shown = |run: RunId, landing: Result<Landing, String>| match came
-        .clone()
-        .filter(|_| elsewhere.contains(&run))
-    {
-        Some(repo) => HostUpdate::LandedIn { run, repo, landing },
-        None => HostUpdate::Landed { run, landing },
-    };
     for (run, landing) in landed {
-        send_update(out, shown(run, Ok(landing)));
+        send_update(
+            out,
+            HostUpdate::Landed {
+                run,
+                landing: Ok(landing),
+            },
+        );
     }
     for (run, error) in failed {
-        send_update(out, shown(run, Err(error)));
+        send_update(
+            out,
+            HostUpdate::Landed {
+                run,
+                landing: Err(error),
+            },
+        );
     }
     send_update(
         out,
@@ -525,7 +496,7 @@ fn wake(
                     }
                 }
                 // A run that landed or was dropped hears nothing.
-                Delivery::ToMain { .. } => {}
+                Delivery::ToCaller { .. } => {}
             }
             Ok(())
         },
@@ -622,16 +593,29 @@ fn answer(host: &Arc<Host>, ask: conversations::Ask, out: &OutTx) {
                 host,
                 out,
                 async move |host| {
-                    let repo = host.make_repo(&kind, &name).await?;
-                    let view = host.main_view(&repo).await?;
+                    host.make_repo(&kind, &name).await?;
                     host.catalog_changed();
-                    Ok(view)
+                    Ok(())
                 },
-                move |view, out| {
+                move |(), _| done.send(Ok(())),
+                move |error, _| failed.send(Err(anyhow::anyhow!(error))),
+            );
+        }
+        conversations::Ask::Chat { repo, run, done } => {
+            let done = Answer::new(done);
+            let failed = done.clone();
+            spawn_host_job(
+                host,
+                out,
+                async move |host| {
+                    host.conversation_for(&repo, run.as_deref()).await
+                },
+                move |(chat, view), out| {
+                    // A new chat: every interface lists it.
                     if let Some(view) = view {
                         send_update(out, HostUpdate::Run(Box::new(view)));
                     }
-                    done.send(Ok(()));
+                    done.send(Ok(chat));
                 },
                 move |error, _| failed.send(Err(anyhow::anyhow!(error))),
             );
@@ -640,30 +624,35 @@ fn answer(host: &Arc<Host>, ask: conversations::Ask, out: &OutTx) {
             let done = Answer::new(done);
             let failed = done.clone();
             let starter = host.clone();
-            let repo = turn.repo.clone();
+            let run = RunId(turn.run.as_str().into());
             spawn_host_job(
                 host,
                 out,
-                async move |host| host.main_of(&repo).await,
-                move |main, out| {
+                async move |host| {
+                    if !host.wakeable(&run).await? {
+                        anyhow::bail!("{} takes no more messages", run.0);
+                    }
+                    Ok(run)
+                },
+                move |chat, out| {
                     send_update(
                         out,
                         match turn.by {
                             heiko_ui_plugin::By::Heiko => {
                                 HostUpdate::HeikoTurn {
-                                    run: main.clone(),
+                                    run: chat.clone(),
                                     prompt: turn.text.clone(),
                                 }
                             }
                             heiko_ui_plugin::By::Person => {
                                 HostUpdate::Event(RunEvent::Steered {
-                                    run: main.clone(),
+                                    run: chat.clone(),
                                     text: turn.text.clone(),
                                 })
                             }
                         },
                     );
-                    start_turn(&starter, main, turn, done, out);
+                    start_turn(&starter, chat, turn, done, out);
                 },
                 move |error, _| failed.send(Err(anyhow::anyhow!(error))),
             );
@@ -772,16 +761,16 @@ fn wake_chat(
     );
 }
 
-/// Starts `turn` on `main`, then answers.
+/// Starts `turn` on `chat`, then answers.
 fn start_turn(
     host: &Arc<Host>,
-    main: RunId,
+    chat: RunId,
     turn: heiko_ui_plugin::Turn,
     done: Answer,
     out: &OutTx,
 ) {
     let failed = done.clone();
-    let (failed_run, by) = (main.clone(), turn.by);
+    let (failed_run, by) = (chat.clone(), turn.by);
     let effort = Effort::parse(&turn.effort).unwrap_or(Effort::Auto);
     let choice = ModelChoice::new(turn.model.clone(), effort);
     spawn_host_job(
@@ -789,10 +778,10 @@ fn start_turn(
         out,
         async move |host| match turn.by {
             heiko_ui_plugin::By::Heiko => {
-                host.resume_by_heiko(&main, &turn.text, &choice).await
+                host.resume_by_heiko(&chat, &turn.text, &choice).await
             }
             heiko_ui_plugin::By::Person => {
-                host.resume(&main, &turn.text, &choice).await
+                host.resume(&chat, &turn.text, &choice).await
             }
         },
         move |(), _| done.send(Ok(())),
@@ -1151,21 +1140,6 @@ fn handle_workspace_event(
                 alert_handler("Could not merge the pull requests"),
             );
         }
-        WorkspaceEvent::Push { repo, fetch } => {
-            let (job_repo, fetch) = (repo.clone(), *fetch);
-            let job = handler.spawn(async move |host| {
-                let result = host.push_main(&job_repo, fetch).await;
-                host.catalog_changed();
-                result
-            });
-            let (repo, out) = (repo.clone(), out.clone());
-            handler.runtime.spawn(async move {
-                let result = job.await.unwrap_or_else(|error| {
-                    Err(crate::push::PushFailure::Failed(error.to_string()))
-                });
-                send_update(&out, HostUpdate::Pushed { repo, result });
-            });
-        }
         WorkspaceEvent::Query { sql } => {
             let sql = sql.clone();
             spawn_host_job(
@@ -1344,9 +1318,8 @@ fn handle_workspace_event(
             images,
             ..
         } => {
-            if (!handler.is_main(run) || incoming.is_some())
-                && let Ok((_, delta)) =
-                    handler.mark_closed_crdt(run, false, incoming)
+            if let Ok((_, delta)) =
+                handler.mark_closed_crdt(run, false, incoming)
             {
                 save_crdt_bg(handler, true, false);
                 send_update(out, HostUpdate::ClassADelta(Box::new(delta)));
@@ -1372,8 +1345,8 @@ fn handle_workspace_event(
                     Delivery::GoOn => {
                         go_on(&goer, &run, &said, &model, out);
                     }
-                    Delivery::ToMain {
-                        main,
+                    Delivery::ToCaller {
+                        caller: main,
                         text,
                         steered,
                     } => {
@@ -1511,141 +1484,59 @@ fn handle_workspace_event(
                 (run.clone(), run.clone(), run.clone());
             let shower = handler.clone();
             enum LandOutcome {
-                Queued(
-                    Vec<(LandingTarget, anyhow::Result<DrainReport>)>,
-                    Vec<RepoId>,
-                ),
-                Stacked(Vec<(RepoId, Landing)>),
+                Queued(Box<DrainReport>),
+                Landed(Vec<(RepoId, Landing)>),
             }
             spawn_host_job(
                 handler,
                 out,
+                // A fork lands on its parent in every repository it
+                // changed at once, or waits in the parent's queue while
+                // the parent runs (ADR 0076); a top-level run ships a pull
+                // request instead (ADR 0077), and this refuses it.
                 async move |host| {
-                    let non_main_parent = host
-                        .parent_of(&job_run)
-                        .await
-                        .ok()
-                        .filter(|parent| !host.is_main(parent));
-                    if non_main_parent.is_some() {
-                        let landed =
-                            host.land_all_atomic(&job_run, &[]).await?;
-                        Ok(LandOutcome::Stacked(landed))
+                    if host.lands_by_queue(&job_run).await? {
+                        Ok(LandOutcome::Queued(Box::new(
+                            host.queue_landing(&job_run).await?,
+                        )))
                     } else {
-                        let reports = host.queue_landing_all(&job_run).await?;
-                        let untouched = host
-                            .untouched_of(&job_run)
-                            .await
-                            .unwrap_or_default();
-                        Ok(LandOutcome::Queued(reports, untouched))
+                        Ok(LandOutcome::Landed(
+                            host.land_all_atomic(&job_run, &[]).await?,
+                        ))
                     }
                 },
-                move |outcome, out| match outcome {
-                    LandOutcome::Queued(reports, untouched) => {
-                        // A repository it has mounted and never changed has
-                        // nothing to land (ADR 0076): it is landed there.
-                        for repo in untouched {
-                            send_update(
-                                out,
-                                HostUpdate::LandedIn {
-                                    run: failed_run.clone(),
-                                    repo,
-                                    landing: Ok(Landing {
-                                        changes: Vec::new(),
-                                        conflicts: Vec::new(),
-                                        head: String::new(),
-                                    }),
-                                },
-                            );
+                move |outcome, out| {
+                    let landings = match outcome {
+                        LandOutcome::Queued(report) => {
+                            show_drain(&shower, *report, out);
+                            return;
                         }
-                        for (target, report) in reports {
-                            let error = match report {
-                                Ok(report) => {
-                                    show_drain(&shower, report, out);
-                                    continue;
-                                }
-                                Err(error) => Err(format!("{error:#}")),
-                            };
-                            let run = failed_run.clone();
-                            send_update(
-                                out,
-                                if target.home {
-                                    HostUpdate::Landed {
-                                        run,
-                                        landing: error,
-                                    }
-                                } else {
-                                    HostUpdate::LandedIn {
-                                        run,
-                                        repo: target.repo,
-                                        landing: error,
-                                    }
-                                },
-                            );
-                        }
-                    }
-                    LandOutcome::Stacked(landings) => {
-                        let combined = Landing {
-                            head: landings
-                                .first()
-                                .map_or_else(String::new, |(_, l)| {
-                                    l.head.clone()
-                                }),
-                            changes: landings
-                                .into_iter()
-                                .flat_map(|(_, l)| l.changes)
-                                .collect(),
-                            conflicts: Vec::new(),
-                        };
-                        send_update(
-                            out,
-                            HostUpdate::Landed {
-                                run: done_run,
-                                landing: Ok(combined),
-                            },
-                        );
-                        shower.catalog_changed();
-                    }
+                        LandOutcome::Landed(landings) => landings,
+                    };
+                    let combined = Landing {
+                        head: landings
+                            .first()
+                            .map_or_else(String::new, |(_, l)| l.head.clone()),
+                        changes: landings
+                            .into_iter()
+                            .flat_map(|(_, l)| l.changes)
+                            .collect(),
+                        conflicts: Vec::new(),
+                    };
+                    send_update(
+                        out,
+                        HostUpdate::Landed {
+                            run: done_run,
+                            landing: Ok(combined),
+                        },
+                    );
+                    shower.catalog_changed();
                 },
-                {
-                    let failed_run = run.clone();
-                    move |error, out| {
-                        send_update(
-                            out,
-                            HostUpdate::Landed {
-                                run: failed_run,
-                                landing: Err(error),
-                            },
-                        );
-                    }
-                },
-            );
-        }
-        WorkspaceEvent::LandIn {
-            run,
-            repo,
-            confirmed,
-        } => {
-            let (job_run, failed_run) = (run.clone(), run.clone());
-            let (job_repo, failed_repo) = (repo.clone(), repo.clone());
-            let confirmed = confirmed.clone();
-            let shower = handler.clone();
-            spawn_host_job(
-                handler,
-                out,
-                async move |host| {
-                    let name = host.name_of(&job_repo).ok_or_else(|| {
-                        anyhow::anyhow!("No repository {}", job_repo.0)
-                    })?;
-                    host.queue_landing_in(&job_run, &name, Some(confirmed))
-                        .await
-                },
-                move |report, out| show_drain(&shower, report, out),
                 move |error, out| {
                     send_update(
                         out,
-                        HostUpdate::LandedIn {
+                        HostUpdate::Landed {
                             run: failed_run,
-                            repo: failed_repo,
                             landing: Err(error),
                         },
                     );
@@ -1654,17 +1545,11 @@ fn handle_workspace_event(
         }
         WorkspaceEvent::Unqueue { run } => {
             let run = run.clone();
-            let shower = handler.clone();
-            spawn_host_job(
+            drain_on_host(
                 handler,
                 out,
-                async move |host| host.unqueue_all(&run).await,
-                move |reports, out| {
-                    for report in reports {
-                        show_drain(&shower, report, out);
-                    }
-                },
-                alert_handler("Could not take the chat out of the queue"),
+                async move |host| host.unqueue(&run).await,
+                "Could not take the chat out of the queue",
             );
         }
         WorkspaceEvent::DismissConflicts { main } => {
@@ -1695,14 +1580,14 @@ fn handle_workspace_event(
                 handler,
                 out,
                 async move |host| {
-                    // Where it waited to land, read before it goes.
-                    let targets = host.landing_targets(&job_run).await?;
+                    // Where it waited to land, read before it goes: a
+                    // top-level run waits nowhere.
+                    let parent = host.parent_of(&job_run).await.ok();
                     host.drop_child(&job_run).await?;
                     let mut reports = Vec::new();
-                    for target in targets {
-                        reports.push(
-                            host.unqueue_from(&job_run, &target.on).await?,
-                        );
+                    if let Some(parent) = parent {
+                        reports
+                            .push(host.unqueue_from(&job_run, &parent).await?);
                     }
                     Ok(reports)
                 },
@@ -2052,11 +1937,11 @@ impl Host {
                             }),
                         _ => None,
                     };
-                    let (is_sub_agent, is_main) = match &event {
+                    let (is_sub_agent, has_lane) = match &event {
                         RunEvent::RunEnd { run, .. } => {
                             let sub = host_ref.is_sub_agent(run);
-                            let main = !sub && host_ref.is_main(run);
-                            (sub, main)
+                            let lane = !sub && host_ref.has_lane(run);
+                            (sub, lane)
                         }
                         _ => (false, false),
                     };
@@ -2096,8 +1981,10 @@ impl Host {
                         }
                         _ => None,
                     };
+                    // A run whose sub-agents wait in its queue lands them
+                    // once its turn ends (ADR 0026).
                     let main_ended = match &event {
-                        RunEvent::RunEnd { run, stop, .. } if is_main => {
+                        RunEvent::RunEnd { run, stop, .. } if has_lane => {
                             Some((run.clone(), *stop == StopReason::Cancelled))
                         }
                         _ => None,
@@ -2112,7 +1999,7 @@ impl Host {
                             run,
                             stop: StopReason::Stop,
                             ..
-                        } if !is_main && !is_sub_agent => Some(run.clone()),
+                        } if !is_sub_agent => Some(run.clone()),
                         _ => None,
                     };
                     let sub_agent_started = match &event {
@@ -2178,7 +2065,7 @@ impl Host {
                                     host.main_turn_ended(&main).await
                                 }
                             },
-                            "Could not land what waits on main",
+                            "Could not land what waits on the run",
                         );
                     }
                     if let Some(chat) = chat_ended {

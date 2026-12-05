@@ -57,7 +57,7 @@ use heiko_ui_plugin::{
     RunKind,
     vcs::{Link, WORKSPACE_PLUGIN},
 };
-use heiko_vcs_host::{Head, Identity, JjRunWorkspace, MAIN_WORKSPACE};
+use heiko_vcs_host::{Head, Identity, JjRunWorkspace};
 use serde_json::{Value, json};
 use tokio::sync::mpsc::UnboundedReceiver;
 
@@ -392,9 +392,6 @@ fn text_of(content: &[InputBlock]) -> String {
 fn a_batch_ends_as_the_model_says(tc: TestCase) {
     let caller_writes = tc.draw(writes());
     let caller_commits = tc.draw(gs::weighted_booleans(0.7));
-    // The repository's main chat, which commits on trunk in jj's own
-    // workspace, or a run of its own.
-    let main_chat = tc.draw(gs::booleans());
     let calls: usize =
         tc.draw(gs::integers().min_value(1).max_value(MAX_BATCH));
     let subs: Vec<Sub> =
@@ -427,36 +424,13 @@ fn a_batch_ends_as_the_model_says(tc: TestCase) {
     runtime.block_on(async {
         let store = heiko_store_sqlite::memory().await.unwrap();
         let trunk = checkout.trunk().unwrap();
-        let caller = if main_chat {
-            tc.event("the caller is the main chat");
-            JjRunWorkspace::new(
-                checkout.clone().into(),
-                MAIN_WORKSPACE,
-                RunKind::Main,
-                Identity::default(),
-            )
-            .unwrap()
-            .commits_to(checkout.trunk_name().unwrap())
-        } else {
-            JjRunWorkspace::new(
-                checkout.clone().into(),
-                "caller",
-                RunKind::Chat,
-                Identity::default(),
-            )
-            .unwrap()
-        };
-
-        // The host brings the main chat up to trunk before its turns:
-        // jj's own workspace starts on the root commit.
-        if main_chat {
-            caller
-                .workspace()
-                .vcs()
-                .move_onto(trunk.clone(), checkout.trunk_name().unwrap(), true)
-                .await
-                .unwrap();
-        }
+        let caller = JjRunWorkspace::new(
+            checkout.clone().into(),
+            "caller",
+            RunKind::Chat,
+            Identity::default(),
+        )
+        .unwrap();
 
         // The caller's script: its work, the batch, and the end of its
         // turn, with nothing waiting for the batch.
@@ -696,18 +670,10 @@ fn a_batch_ends_as_the_model_says(tc: TestCase) {
         assert!(links.iter().all(|link| link.from.is_none()), "nothing landed");
 
         // What is left: the caller's, and each sub-agent's ready to land.
-        let mut workspaces = if main_chat {
-            Vec::new()
-        } else {
-            vec!["caller".to_owned()]
-        };
+        let mut workspaces = vec!["caller".to_owned()];
         workspaces.extend(kept_workspaces);
         workspaces.sort();
-        let mut heads = if main_chat {
-            Vec::new()
-        } else {
-            vec![caller_head_of.to_string()]
-        };
+        let mut heads = vec![caller_head_of.to_string()];
         heads.extend(kept_heads);
         heads.sort();
         let mut got = checkout.workspaces().unwrap();

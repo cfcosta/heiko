@@ -18,7 +18,7 @@ pub fn waiting(overview: &Overview) -> Waiting {
             .iter()
             .map(|agent| WaitGroup {
                 name: agent.name.clone(),
-                run: agent.main.clone().map(|main| RunId(main.into())),
+                run: agent.chat.clone().map(|chat| RunId(chat.into())),
                 items: items(agent),
                 away: away(agent),
             })

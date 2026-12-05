@@ -441,7 +441,9 @@ impl Hosts {
         let disk = Disk::new();
         let llm = ScriptedModel::new();
         let (host, events) = disk.start(Agent::new(llm.clone()).name("coder"));
-        let main = host.block_on(host.main_of(REPO)).unwrap();
+        // A top-level chat with nothing said in it yet, the one the
+        // others fork from.
+        let main = host.block_on(host.new_conversation(REPO)).unwrap().id;
         Self {
             disk,
             llm,
@@ -692,8 +694,6 @@ impl Hosts {
         drop(self.host.take());
         let (host, events) =
             self.disk.start(Agent::new(self.llm.clone()).name("coder"));
-        let main = host.block_on(host.main_of(REPO)).unwrap();
-        assert_eq!(main, self.main.id, "the main chat is the same");
         self.host = Some(host);
         self.events = Some(events);
     }
@@ -1019,7 +1019,7 @@ fn a_run_no_plugin_answers_for_keeps_the_issue_it_was_started_on() {
     hosts.check();
 }
 
-/// A run that lands tells the plugins once, with the repository it
+/// A fork that lands tells the plugins once, with the repository it
 /// landed in, in its project.
 #[test]
 fn a_landing_tells_the_plugins_once() {
@@ -1030,12 +1030,19 @@ fn a_landing_tells_the_plugins_once() {
     let _ = hosts
         .llm
         .clone()
+        .turn(|t| t.text("started"))
         .turn(|t| t.tool_call("write", write))
         .turn(|t| t.tool_call("vcs_commit", commit))
         .turn(|t| t.text("done"));
     let host = hosts.host();
+    let parent = host
+        .block_on(host.start("start", &ModelChoice::default(), REPO))
+        .unwrap()
+        .id;
+    hosts.wait(&parent);
+    let host = hosts.host();
     let view = host
-        .block_on(host.start("write a", &ModelChoice::default(), REPO))
+        .block_on(host.fork(&parent, None, "write a", &ModelChoice::default()))
         .unwrap();
     let run = view.id.clone();
     hosts.wait(&run);
@@ -1078,7 +1085,7 @@ fn a_sub_agent_of_the_main_chat_works_on_no_issue() {
         .name("coder")
     };
     let (host, mut events) = disk.start(agent());
-    let main = host.block_on(host.main_of(REPO)).unwrap();
+    let main = host.block_on(host.new_conversation(REPO)).unwrap().id;
     host.block_on(host.resume(&main, "hand it off", &ModelChoice::default()))
         .unwrap();
     // Both end: main without waiting, the sub-agent once it is done.

@@ -81,11 +81,16 @@ impl Conversations for Host {
         Box::pin(async { Ok(()) })
     }
 
-    fn main_of(&self, repo: &str) -> Option<String> {
-        Some(format!("main-of-{repo}"))
+    fn chat(
+        &self,
+        repo: &str,
+        _run: Option<&str>,
+    ) -> HostFuture<'_, anyhow::Result<String>> {
+        let chat = format!("chat-of-{repo}");
+        Box::pin(async move { Ok(chat) })
     }
 
-    fn running(&self, _repo: &str) -> bool {
+    fn running(&self, _run: &str) -> bool {
         self.running.load(Ordering::SeqCst)
     }
 
@@ -360,7 +365,7 @@ fn only_an_agents_runs_have_its_tools() {
             workspaces: f.home.path().join("workspaces"),
         });
         RunCtx {
-            kind: RunKind::Main,
+            kind: RunKind::Chat,
             repos: project.repos.clone(),
             project,
             model: "gpt-6-luna".into(),
@@ -425,7 +430,7 @@ fn a_message_reaches_an_agent_that_hears_them_and_no_other() {
         .unwrap();
     let turns = f.tick_past_window();
     assert_eq!(turns.len(), 1);
-    assert_eq!(turns[0].repo, "triage");
+    assert_eq!(turns[0].run, "chat-of-triage");
     assert_eq!(
         heard(&turns[0]),
         [(

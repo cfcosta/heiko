@@ -350,7 +350,7 @@ t.case("start recall strips stopwords so casual prompts do not recall unrelated 
 end)
 
 t.property("run_end distillation gate enforces all 5 gating factors and strips injected memory tags", function(draw)
-	local kind = draw(g.sampled_from({ "main", "chat", "sub_agent" }))
+	local kind = draw(g.sampled_from({ "chat", "sub_agent" }))
 	local after = draw(g.booleans())
 	local turns = draw(g.integers({ min = 1, max = 3 }))
 	local has_work_tool = draw(g.booleans())

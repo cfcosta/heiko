@@ -242,11 +242,7 @@ impl Host {
         let repo = self.slot_of_run(run).await?;
         let choice =
             ModelChoice::new(request.model.clone(), self.choice_of(run).effort);
-        let kind = if self.is_main(run) {
-            heiko_ui_plugin::RunKind::Main
-        } else {
-            heiko_ui_plugin::RunKind::Chat
-        };
+        let kind = heiko_ui_plugin::RunKind::Chat;
         let registered = self.registered(&repo).await;
         let window = self
             .models()

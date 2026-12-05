@@ -336,7 +336,7 @@ fn a_failed_load_runs_without_it_until_tried_again() {
 }
 
 /// A repository's MCP server, of the user's but run per repository,
-/// starts through direnv in the main workspace once allowed.
+/// starts through direnv in a run's workspace once allowed.
 #[test]
 fn the_repositorys_mcp_servers_start_in_the_environment() {
     let llm = exec_then_done(ScriptedModel::new(), PROBE);
@@ -353,15 +353,11 @@ fn the_repositorys_mcp_servers_start_in_the_environment() {
         .to_string(),
     )
     .unwrap();
-    // The main chat goes on: its turn brings main's files, the
-    // `.envrc` among them.
-    let main = host.block_on(host.main_of(REPO)).unwrap();
-    host.block_on(host.resume(
-        &main,
-        "check the probe",
-        &ModelChoice::default(),
-    ))
-    .unwrap();
+    // A run's workspace has trunk's files, the `.envrc` among them.
+    let main = host
+        .block_on(host.start("check the probe", &ModelChoice::default(), REPO))
+        .unwrap()
+        .id;
     wait_for_record(&host, &main, |r| matches!(r, Record::Asked { .. }));
     act(
         &host,

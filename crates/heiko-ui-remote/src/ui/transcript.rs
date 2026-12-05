@@ -455,7 +455,6 @@ impl Ending {
             .chain(Some(run).filter(|run| !run.status.is_live()).and_then(
                 |run| super::ending::pull_request_card(ws, run, hang, t, cx),
             ))
-            .chain(super::push::card(ws, run, hang, t, cx))
             // What the run proposes for its issue, last: after what it
             // says happened.
             .chain(super::screens::issue::move_cards(ws, run, hang, t, cx))
@@ -475,9 +474,9 @@ impl Ending {
 }
 
 /// The end of the chat: the model reasoning before its first word, then
-/// the cards the run ends on: what waits to land on a main chat and
-/// conflicts left on it, where a landed chat's work went, a run heiko's
-/// closing cut off, an open landing, and a main chat's last push.
+/// the cards the run ends on: what waits to land in it and conflicts
+/// left on it, where a landed chat's work went, a run heiko's closing
+/// cut off, and an open landing.
 fn end(
     ws: &Workspace,
     run: &RunView,

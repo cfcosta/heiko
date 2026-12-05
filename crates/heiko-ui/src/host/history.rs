@@ -400,29 +400,17 @@ pub(super) async fn first_prompt(
 }
 
 /// Past runs, rebuilt from their stored transcripts, each under the
-/// repository it recorded: the latest, and the runs `pinned` however old
-/// they are.
-pub async fn history(
-    store: &Store,
-    pinned: &[String],
-) -> anyhow::Result<Vec<RunView>> {
-    history_with(store, pinned, None).await
+/// repository it recorded: the latest.
+pub async fn history(store: &Store) -> anyhow::Result<Vec<RunView>> {
+    history_with(store, None).await
 }
 
 async fn history_with(
     store: &Store,
-    pinned: &[String],
     listed: Option<&HashSet<String>>,
 ) -> anyhow::Result<Vec<RunView>> {
     let endings = endings(store, listed).await?;
-    let mut records = store.recent_runs(HISTORY).await?;
-    for id in pinned {
-        if !records.iter().any(|record| &record.id == id)
-            && let Some(record) = store.run(id).await?
-        {
-            records.push(record);
-        }
-    }
+    let records = store.recent_runs(HISTORY).await?;
     let mut views = Vec::with_capacity(records.len());
     for record in &records {
         views.push(stored_view(store, record).await?);
@@ -483,7 +471,11 @@ pub(super) fn started(created_at: &str) -> String {
 impl Host {
     /// Fills a rebuilt run's context window from live providers when the
     /// static OpenAI table did not know the run's model.
-    fn fill_context_window(&self, view: &mut RunView, models: &Models) {
+    pub(super) fn fill_context_window(
+        &self,
+        view: &mut RunView,
+        models: &Models,
+    ) {
         if view.context.window.is_none()
             && let Some(option) = models.find(&view.model)
         {
@@ -492,28 +484,9 @@ impl Host {
     }
 
     /// Runs from earlier sessions, newest first, rebuilt from the store.
-    /// The view of `repo`'s main chat, as history shows it.
-    pub async fn main_view(
-        &self,
-        repo: &Repo,
-    ) -> anyhow::Result<Option<RunView>> {
-        let Some(main) = &repo.main else {
-            return Ok(None);
-        };
-        match self.store.run(&main.0).await? {
-            Some(record) => {
-                let mut view = stored_view(&self.store, &record).await?;
-                self.fill_context_window(&mut view, &self.models());
-                Ok(Some(view))
-            }
-            None => Ok(None),
-        }
-    }
-
     pub async fn history(&self) -> anyhow::Result<Vec<RunView>> {
         let listed = self.listed_repo_ids();
-        let mut views =
-            history_with(&self.store, &self.mains(), Some(&listed)).await?;
+        let mut views = history_with(&self.store, Some(&listed)).await?;
         self.fill_homes(&mut views);
         // A top-level run heiko closed under before it stored its first
         // message is nobody's: the host answered that it did not start,
@@ -537,27 +510,11 @@ impl Host {
     }
 
     /// Gives a home to each run heiko closed under before it recorded
-    /// where it works: a main chat is at home in the repository whose
-    /// main chat it is, and a chat or a sub-agent where the run it came
-    /// from is, as [`Self::slot_of_run`] has them work. Without it the
+    /// where it works: a fork or a sub-agent works where the run it came
+    /// from does, as [`Self::slot_of_run`] has them work. Without it the
     /// interface would list such a run under whichever project comes
     /// first.
     fn fill_homes(&self, views: &mut [RunView]) {
-        for view in views.iter_mut().filter(|view| view.repos.is_empty()) {
-            let main = self
-                .list
-                .lock()
-                .expect("not poisoned")
-                .repos
-                .iter()
-                .find(|listed| listed.main.as_deref() == Some(&*view.id.0))
-                .map(|listed| listed.name.clone());
-            if let Some(name) = main {
-                let record = self.record_for(&name);
-                view.project = record.project;
-                view.repos = record.repos;
-            }
-        }
         // A sub-agent of a chat that had none either: once more.
         for _ in 0..2 {
             let homes: std::collections::HashMap<RunId, _> = views

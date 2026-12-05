@@ -109,7 +109,7 @@ t.case("questions asked wrongly come back with why, and nothing waits", function
 end)
 
 t.case("a sub-agent has no one to ask, and every other run does", function()
-	for _, kind in ipairs({ "main", "chat", "sub_agent" }) do
+	for _, kind in ipairs({ "chat", "sub_agent" }) do
 		local run = t.run({ kind = kind })
 		local ok, answer = pcall(function()
 			return run:tool("ask", { questions = {} })

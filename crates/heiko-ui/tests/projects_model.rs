@@ -324,7 +324,6 @@ fn kept(catalog: &Catalog) -> serde_json::Value {
                 "id": repo.id, "name": repo.name, "path": repo.path,
                 "project": repo.project, "hidden": repo.hidden,
                 "forge": repo.forge, "kind": repo.kind,
-                "main": repo.main.as_ref().map(|main| main.0.to_string()),
             })
         })
         .collect();

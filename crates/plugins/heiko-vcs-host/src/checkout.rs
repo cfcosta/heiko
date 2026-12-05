@@ -9,7 +9,7 @@
 //!   so `jj` and `git` both work in it. Upstream's branches are
 //!   remote-tracking branches there (`<branch>@origin` to jj), and the
 //!   bookmarks go out as Git's branches (`crate::colocate`). It is the
-//!   main chat's workspace, named [`MAIN_WORKSPACE`]: jj's `default`
+//!   main workspace, named [`MAIN_WORKSPACE`]: jj's `default`
 //!   workspace is never heiko's;
 //! - `runs/<name>/`: one jj workspace per run, each on its own commit,
 //!   and a Git worktree of `main/.git` (`crate::worktree`).
@@ -17,7 +17,7 @@
 //! [`Layout`] says where each is. Runs never touch the user's own
 //! checkout. A local repository ([`Layout::local`]) is the person's
 //! folder instead, set up in place (`CheckoutRepo::setup_local`), with
-//! the main chat's workspace and the runs' in heiko's data directory.
+//! the main workspace and the runs' in heiko's data directory.
 //! [`CheckoutRepo`]'s functions block; async code reaches them through
 //! [`Checkout`], which runs each job in `spawn_blocking`, one at a time
 //! per repository (ADR 0028).
@@ -64,12 +64,12 @@ pub use push::REMOTE;
 /// How many operations back [`CheckoutRepo::landed`] looks for a landing.
 pub const LANDING_LOOKBACK: usize = 1000;
 
-/// The name of the workspace a repository's main chat works in, unless
+/// The name of a repository's main workspace, unless
 /// the repository has a workspace of that name already
 /// ([`main_workspace_name`]). Runs get workspaces of their own.
 pub const MAIN_WORKSPACE: &str = "heiko-main";
 
-/// The name for the main chat's workspace in a repository where `taken`
+/// The name for the main workspace in a repository where `taken`
 /// says which names its workspaces have: [`MAIN_WORKSPACE`], else
 /// `heiko-main-<n>` with the smallest `n` from 2 that is free.
 pub fn main_workspace_name(taken: impl Fn(&str) -> bool) -> String {
@@ -91,9 +91,9 @@ pub struct Layout {
     pub repo_root: PathBuf,
     /// Where run workspaces are, each in the directory named after it.
     pub runs_dir: PathBuf,
-    /// The main chat's workspace's name.
+    /// The main workspace's name.
     pub main_workspace: String,
-    /// The main chat's workspace's directory.
+    /// The main workspace's directory.
     pub main_dir: PathBuf,
     /// Whether the repository is the person's own folder, worked in
     /// where it is (ADR 0043): its `default` workspace is theirs, and
@@ -104,7 +104,7 @@ pub struct Layout {
 impl Layout {
     /// A repository heiko owns at `root`, as a clone, an import or
     /// [`CheckoutRepo::init`] makes it: `main/` is the repository and the
-    /// main chat's workspace, `main_workspace`, and `runs/` holds the
+    /// main workspace, `main_workspace`, and `runs/` holds the
     /// runs' workspaces.
     pub fn of_clone(root: &Path, main_workspace: impl Into<String>) -> Self {
         let main = root.join("main");
@@ -118,9 +118,9 @@ impl Layout {
     }
 
     /// The person's repository at `folder`, worked in where it is (ADR
-    /// 0043): the main chat's workspace at `main_dir` and the runs' under
+    /// 0043): the main workspace at `main_dir` and the runs' under
     /// `runs_dir`, both outside the folder, in heiko's data directory. The
-    /// main chat's workspace's name is [`MAIN_WORKSPACE`] until setting
+    /// main workspace's name is [`MAIN_WORKSPACE`] until setting
     /// the repository up picks one ([`CheckoutRepo::setup_local`]) or
     /// opening it reads the one it picked ([`CheckoutRepo::open_local`]).
     pub fn local(
@@ -147,7 +147,7 @@ impl Layout {
         self.repo_root.join(".git")
     }
 
-    /// Where workspace `name` is: the main chat's directory for its
+    /// Where workspace `name` is: the main workspace's directory for its
     /// workspace, else a run's under the runs directory, whether or not
     /// it exists.
     pub fn workspace_dir(&self, name: &str) -> PathBuf {
@@ -332,12 +332,12 @@ impl Checkout {
         self.repo.workspace_dir(name)
     }
 
-    /// The name of the main chat's workspace.
+    /// The name of the main workspace.
     pub fn main_workspace(&self) -> &str {
         self.repo.main_workspace()
     }
 
-    /// The main chat's workspace's directory.
+    /// The main workspace's directory.
     pub fn main_dir(&self) -> &Path {
         self.repo.main_dir()
     }
@@ -619,7 +619,7 @@ impl CheckoutRepo {
     }
 
     /// Opens the local repository `layout` ([`Layout::local`]) names, set
-    /// up before ([`Self::setup_local`]), with the main chat's workspace
+    /// up before ([`Self::setup_local`]), with the main workspace
     /// heiko's state names, and each of heiko's workspaces made a whole Git
     /// worktree where it is not one (`Self::link_worktree`).
     pub fn open_local(
@@ -953,7 +953,7 @@ impl CheckoutRepo {
         &self.inner.root
     }
 
-    /// Where run `name`'s workspace is: the main chat's directory for
+    /// Where run `name`'s workspace is: the main workspace's directory for
     /// [`Self::main_workspace`].
     pub fn workspace_dir(&self, name: &str) -> PathBuf {
         self.inner.layout.workspace_dir(name)
@@ -964,12 +964,12 @@ impl CheckoutRepo {
         &self.inner.layout
     }
 
-    /// The name of the main chat's workspace.
+    /// The name of the main workspace.
     pub fn main_workspace(&self) -> &str {
         &self.inner.layout.main_workspace
     }
 
-    /// The main chat's workspace's directory.
+    /// The main workspace's directory.
     pub fn main_dir(&self) -> &Path {
         &self.inner.layout.main_dir
     }
@@ -1668,7 +1668,7 @@ impl CheckoutRepo {
         Ok(sources)
     }
 
-    /// Makes the main chat's workspace heiko's own in a checkout made
+    /// Makes the main workspace heiko's own in a checkout made
     /// before it had one, where it was jj's `default` workspace: renames
     /// it to [`main_workspace_name`]'s, as jj-cli 0.46.0's `jj workspace
     /// rename` does, in the workspace store, the view (one operation,
@@ -1744,7 +1744,7 @@ impl CheckoutRepo {
     /// `HEAD` changes. Does nothing for a whole worktree, a workspace
     /// whose folder is gone, or one in the Git store's own working tree:
     /// the main chat's in a clone, the person's `default` in a local
-    /// repository, whose main chat's workspace is a worktree too.
+    /// repository, whose main workspace is a worktree too.
     fn link_worktree(&self, name: &str) -> Result<(), VcsError> {
         let dir = self.workspace_dir(name);
         let common = self.git_dir();

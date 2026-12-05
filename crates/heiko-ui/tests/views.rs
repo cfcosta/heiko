@@ -32,7 +32,6 @@ fn open(
         let catalog = Catalog {
             repos: vec![heiko_ui_remote::catalog::Repo {
                 name: "heiko-agent".into(),
-                main: Some(demo::run_id()),
                 ..Default::default()
             }],
             ..Default::default()

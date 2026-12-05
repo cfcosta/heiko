@@ -12,7 +12,7 @@ It is a library: the `heiko` app (`crates/heiko`) is the binary.
 | Module        | What it holds                                                                                            |
 | ------------- | -------------------------------------------------------------------------------------------------------- |
 | `host`        | `Host`, the wiring for a real coding agent, and `HostConfig`; it starts signed out or in                 |
-| `host::queue` | A main chat's landing queue: `Lane` decides, the host acts                                               |
+| `host::queue` | A run's landing queue for its sub-agents: `Lane` decides, the host acts                                  |
 | `hosted`      | The plugins' host halves: `halves` gives them to `heiko-ui-remote`'s plugins, `install` once             |
 | `accounts`    | `Credentials`: where sign-ins are kept; heiko-chatgpt signs in                                           |
 | `mirror`      | The window as phones mirror it: what crosses, what a phone may ask, the `heiko.app` service              |
@@ -22,9 +22,10 @@ It is a library: the `heiko` app (`crates/heiko`) is the binary.
 `Host` owns a tokio runtime beside GPUI's executor. A new run starts on that
 runtime; a task reads its events and sends them to the workspace on the UI
 thread. Each repository is cloned into a checkout under
-`$XDG_DATA_HOME/heiko/repos`, with a main chat per repository, and each run
-gets a jj workspace there with a commit per turn. Runs land on their parent
-as stacked diffs, queue while the parent works, and push to GitHub. The
+`$XDG_DATA_HOME/heiko/repos`, and each run gets a jj workspace there with a
+commit per turn. A repository has no main run (ADR 0076). Forks land on
+their parent as stacked diffs, sub-agents queue while their caller works,
+and a top-level run ships pull requests to GitHub (ADR 0077). The
 host adds the repository's `AGENTS.md` to a run's instructions.
 
 Where it keeps its files (`HostConfig`):
@@ -91,11 +92,11 @@ cargo nextest run --release -p heiko-ui
 The tests drive the real host and the workspace in GPUI's test app, with
 scripted models, so they need no sign-in and no network:
 
-- `tests/host.rs`, `tests/landing.rs`, `tests/queue.rs`,
-  `tests/forecast.rs` and `tests/restart.rs`: runs, forks, landing, the
-  landing queue and restarts, on real jj repositories in temporary
+- `tests/host.rs`, `tests/landing.rs`, `tests/forecast.rs` and
+  `tests/restart.rs`: runs, forks, landing, sub-agents' landing queue
+  and restarts, on real jj repositories in temporary
   directories.
-- `tests/push.rs`: pushing and pull requests, against a bare repository
+- `tests/push.rs`: pull requests and shipping, against a bare repository
   through a `file://` URL and a fake GitHub API. It runs `git`.
 - `tests/direnv.rs`: heiko-direnv with a fake `direnv` first on `PATH`; it
   sets `PATH` and the XDG directories once for the whole binary.

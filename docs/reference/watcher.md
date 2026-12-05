@@ -17,7 +17,7 @@ pane has:
   `env.models`, the plan's: its newest model reads the run. A family the
   plan lacks falls back on the chat's model.
 
-It runs in a repository's main chat and in chats, never in sub-agents.
+It runs in chats, never in sub-agents.
 Settings take the scopes of ADR 0029.
 
 ## The check

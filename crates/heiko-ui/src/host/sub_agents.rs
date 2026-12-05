@@ -1,7 +1,8 @@
-//! Sub-agents on the host (ADR 0026, 0031): each repository's main chat
-//! keeps its [`SubAgents`] between its turns, as they run beside it.
-//! Each one that ends joins main's landing queue, and heiko's turn after
-//! the drain reports it, for main to go on from.
+//! Sub-agents on the host (ADR 0026, 0031): each repository keeps its
+//! [`SubAgents`] between turns, as they run beside the runs that called
+//! them. Each one that ends joins its caller's landing queue, and
+//! heiko's turn after the drain reports it, for the caller to go on
+//! from.
 
 use heiko_sub_agents::{Ending, Taken};
 use heiko_ui_plugin::sub_agent_policy::{SUB_AGENT_POLICY, SubAgentConfig};
@@ -9,13 +10,13 @@ use heiko_ui_remote::queue::{SubAgentEnd, Waiting};
 
 use super::{landing::Reading, lanes::DrainReport, queue::Lane, *};
 
-/// What the person wrote to a sub-agent that it never read, as its main
-/// chat got it ([`Host::forward_unread`]).
+/// What the person wrote to a sub-agent that it never read, as its
+/// caller got it ([`Host::forward_unread`]).
 pub(super) struct Forwarded {
-    /// The message main got, quoting what the person wrote.
+    /// The message the caller got, quoting what the person wrote.
     pub(super) text: String,
-    /// Whether it went into main's turn; else a turn on main starts
-    /// with it.
+    /// Whether it went into the caller's turn; else a turn of the caller
+    /// starts with it.
     pub(super) steered: bool,
 }
 
@@ -31,7 +32,7 @@ impl Host {
         filler.map(|p| p.config()).unwrap_or_default()
     }
 
-    /// The sub-agents of `repo`'s main chat, made the first time.
+    /// The sub-agents of `repo`'s runs, made the first time.
     pub(super) fn sub_agents_of(&self, repo: &str) -> SubAgents {
         let max_running = self.sub_agent_policy().effective_max_running();
         self.sub_agents
@@ -48,13 +49,13 @@ impl Host {
             .clone()
     }
 
-    /// Every main chat's sub-agents.
+    /// Every repository's sub-agents.
     fn all_sub_agents(&self) -> Vec<SubAgents> {
         let agents = self.sub_agents.lock().expect("not poisoned");
         agents.values().cloned().collect()
     }
 
-    /// Whether `run` is a sub-agent of a main chat this session.
+    /// Whether `run` is a sub-agent this session.
     pub fn is_sub_agent(&self, run: &RunId) -> bool {
         self.all_sub_agents()
             .iter()
@@ -125,14 +126,14 @@ impl Host {
         self.all_sub_agents().iter().any(|agents| agents.stop(run))
     }
 
-    /// Whether main's queue took `child` already, to land it.
+    /// Whether its caller's queue took `child` already, to land it.
     pub(super) fn sub_agent_taken(&self, child: &RunId) -> bool {
         self.all_sub_agents()
             .iter()
             .any(|agents| agents.taken(child) == Some(true))
     }
 
-    /// Takes `child` to land it from main's queue. `false` when it is
+    /// Takes `child` to land it from its caller's queue. `false` when it is
     /// still running, or was taken before.
     pub(super) fn take_sub_agent(&self, child: &RunId) -> bool {
         self.all_sub_agents().iter().all(|agents| {
@@ -140,11 +141,11 @@ impl Host {
         })
     }
 
-    /// `child`, a sub-agent of a main chat, ended: once its work is
-    /// checked, it joins main's queue (unless the person stopped it),
-    /// and what may land now lands. `unread` is what the person wrote to
-    /// it that it never read: it goes to main, whose work it is now,
-    /// with the report.
+    /// `child`, a sub-agent, ended: once its work is checked, it joins
+    /// its caller's queue (unless the person stopped it), and what may
+    /// land now lands. `unread` is what the person wrote to it that it
+    /// never read: it goes to the caller, whose work it is now, with the
+    /// report.
     pub async fn sub_agent_ended(
         &self,
         child: &RunId,
@@ -173,10 +174,10 @@ impl Host {
                 unread,
                 ..SubAgentEnd::default()
             }),
-            // Its work stays beside main's for this session: recorded
+            // Its work stays beside its caller's for this session: recorded
             // as dropped, so the next start sweeps it (`Host::sweep`).
             Some(Ending::Kept { limit, changes, .. }) => {
-                self.record_dropped(child, &main).await?;
+                self.record_dropped(child, Some(&main)).await?;
                 Some(SubAgentEnd {
                     limit: limit.map(|limit| limit.name().to_owned()),
                     kept: Some(changes),
@@ -226,8 +227,8 @@ impl Host {
     }
 
     /// Hands `unread`, which the person wrote to `child` and it never
-    /// read, to `main`: steered into main's turn when main is going,
-    /// else for a turn on main to start with.
+    /// read, to `main`, its caller: steered into the caller's turn when
+    /// it is going, else for a turn of the caller to start with.
     pub(super) async fn forward_unread(
         &self,
         main: &RunId,

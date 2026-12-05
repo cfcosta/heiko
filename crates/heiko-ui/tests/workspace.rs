@@ -39,7 +39,6 @@ fn open(
         // `retry-after` is heiko-agent's main chat, which chats fork.
         let catalog = Catalog {
             repos: vec![heiko_ui_remote::catalog::Repo {
-                main: Some(demo::run_id()),
                 ..heiko_ui_remote::catalog::Repo::new("heiko-agent", "")
             }],
             ..Default::default()
@@ -2618,11 +2617,10 @@ fn a_mirrored_workspace_echoes_what_the_host_applies(cx: &mut TestAppContext) {
     assert_eq!(echoed.borrow().as_slice(), [alert]);
 }
 
-/// A repository's main chat heads its tree and stays open; the chats
-/// forked from it go under it, newest first, the older ones behind
-/// "Show older runs".
+/// A run heads its tree: the chats forked from it go under it, newest
+/// first, whatever each one's state.
 #[gpui::test]
-fn the_main_chat_heads_its_repository(cx: &mut TestAppContext) {
+fn a_run_heads_its_forks(cx: &mut TestAppContext) {
     use heiko_agent::tool::RunId;
     use heiko_ui_remote::view::{Origin, RunView};
 
@@ -2630,9 +2628,9 @@ fn the_main_chat_heads_its_repository(cx: &mut TestAppContext) {
     let main = RunId("main".into());
     workspace.update(&mut cx, |ws, cx| {
         let mut catalog = Catalog::default();
-        let mut repo = heiko_ui_remote::catalog::Repo::new("hello", "");
-        repo.main = Some(main.clone());
-        catalog.repos.push(repo);
+        catalog
+            .repos
+            .push(heiko_ui_remote::catalog::Repo::new("hello", ""));
         ws.set_catalog(catalog, cx);
         // History comes newest first: the chats, then main. The even
         // chats are done; the odd ones and main still go.
@@ -2663,15 +2661,11 @@ fn the_main_chat_heads_its_repository(cx: &mut TestAppContext) {
         ws.add_history(runs, cx);
     });
     workspace.update(&mut cx, |ws, cx| {
-        assert!(ws.is_main(&main));
         let rows = ws.project_rows("");
         let rows = &rows[0];
         assert_eq!(rows.runs.len(), 1);
         assert_eq!(rows.runs[0].id, main);
-        assert_eq!(
-            (rows.main_children, rows.older, rows.total),
-            (Some(5), 2, 8)
-        );
+        assert_eq!((rows.older, rows.total), (0, 1));
         assert_eq!(rows.live, 4, "main and the three chats still going");
         let chats: Vec<&str> = ws
             .listed_children(rows.runs[0])
@@ -2686,9 +2680,6 @@ fn the_main_chat_heads_its_repository(cx: &mut TestAppContext) {
             "newest first, whatever each one's state, as the boards of ADR \
              0075 list them"
         );
-        ws.show_older_runs(&"hello".into(), cx);
-        let rows = ws.project_rows("");
-        assert_eq!((rows[0].main_children, rows[0].older), (None, 0));
         // A filter finds chats under main, listed alone.
         let rows = ws.project_rows("chat 3");
         assert!(rows[0].flat);
@@ -2696,9 +2687,6 @@ fn the_main_chat_heads_its_repository(cx: &mut TestAppContext) {
             rows[0].runs.iter().map(|run| run.title.as_str()).collect();
         assert_eq!(titles, ["chat 3"]);
 
-        // Main cannot be closed; its chats can.
-        ws.close_run(&main, cx);
-        assert!(!ws.is_closed(&main));
         ws.close_run(&RunId("chat-6".into()), cx);
         assert_eq!(ws.listed_children(ws.run(&main).unwrap()).count(), 6);
     });
@@ -2735,47 +2723,6 @@ fn the_main_chat_heads_its_repository(cx: &mut TestAppContext) {
         })
         .collect();
     assert_eq!(told[told.len() - 2..], [!was, was]);
-}
-
-/// A repository added after heiko started (cloned during onboarding, or
-/// from the sidebar) comes with its main chat, and the sidebar lists
-/// that chat first under it, before any run has touched it.
-#[gpui::test]
-fn a_new_repository_lists_its_main_chat(cx: &mut TestAppContext) {
-    use heiko_agent::tool::RunId;
-    use heiko_ui_remote::{
-        catalog::{Project, Repo},
-        update::HostUpdate,
-        view::RunView,
-    };
-
-    let (workspace, mut cx, _) = open(cx);
-    let main = RunId("main-of-hello".into());
-    let mut repo = Repo::new("hello", "/repos/hello");
-    repo.main = Some(main.clone());
-    let view =
-        RunView::new(main.clone(), "main", "coder", "gpt-5.5").in_repo("hello");
-    workspace.update(&mut cx, |ws, cx| {
-        ws.apply(
-            HostUpdate::Repo {
-                project: Project::new("hello", "hello", [repo.id.clone()]),
-                repo: Box::new(repo),
-                main: Some(Box::new(view)),
-            },
-            cx,
-        );
-        let rows = ws.project_rows("");
-        let hello = rows
-            .iter()
-            .find(|rows| rows.project.name == "hello")
-            .expect("the project is listed");
-        assert!(hello.open, "a new project opens");
-        assert_eq!(
-            hello.runs.first().map(|run| run.id.clone()),
-            Some(main.clone()),
-            "its main chat comes first"
-        );
-    });
 }
 
 /// The effort picked for a chat's next message stays picked after the
@@ -3406,102 +3353,6 @@ fn an_ended_chat_takes_no_messages(cx: &mut TestAppContext) {
     assert!(sent.is_empty(), "{sent:?}");
 }
 
-/// The main chat pushes from its header: one push at a time; GitHub's
-/// moved branch leaves the card that offers Fetch and push; a push that
-/// went leaves the card of what it took, nothing ahead, and a new run of
-/// the main chat puts the card away. Anything else is a dialog. Each
-/// state draws, on a computer and on a phone.
-#[gpui::test]
-fn the_main_chat_pushes_and_offers_fetch_and_push(cx: &mut TestAppContext) {
-    use heiko_ui_remote::push::{PushFailure, PushState};
-    let (workspace, mut cx, events) = open_demo(cx);
-    let main = demo::run_id();
-    let repo = "heiko-agent";
-    let draw = |workspace: &Entity<Workspace>, cx: &mut VisualTestContext| {
-        for phone in [false, true] {
-            workspace.update(cx, |ws, cx| {
-                ws.set_frame(phone.then_some((390., 844.)), cx)
-            });
-            cx.run_until_parked();
-        }
-    };
-    workspace.update(&mut cx, |ws, cx| {
-        ws.navigate(Route::Run(main.clone()), cx);
-        assert_eq!(ws.main_repo(&main), Some(repo));
-        assert_eq!(ws.main_repo(&demo::fork_id()), None);
-        assert_eq!(ws.unpushed(repo), None);
-        assert_eq!(ws.catalog().repo(repo).unwrap().open_prs, 2);
-        ws.push(repo, false, cx);
-        ws.push(repo, false, cx);
-        assert_eq!(
-            ws.push_state(repo),
-            Some(&PushState::Pushing { fetching: false })
-        );
-    });
-    draw(&workspace, &mut cx);
-    workspace.update(&mut cx, |ws, cx| {
-        let moved = PushFailure::Moved {
-            branch: "main".into(),
-            ahead: 3,
-        };
-        ws.pushed(repo, Err(moved), cx);
-        assert_eq!(
-            ws.push_state(repo),
-            Some(&PushState::Moved {
-                branch: "main".into(),
-                ahead: 3
-            })
-        );
-    });
-    draw(&workspace, &mut cx);
-    workspace.update(&mut cx, |ws, cx| {
-        ws.push(repo, true, cx);
-        ws.pushed(repo, Ok(demo::pushed()), cx);
-        assert_eq!(
-            ws.push_state(repo),
-            Some(&PushState::Pushed(demo::pushed()))
-        );
-        assert_eq!(ws.unpushed(repo), None, "nothing ahead");
-    });
-    draw(&workspace, &mut cx);
-    workspace.update(&mut cx, |ws, cx| {
-        ws.apply_event(
-            &heiko_agent::event::RunEvent::RunStart {
-                run: main.clone(),
-                parent: None,
-                agent: "coder".into(),
-                call: None,
-            },
-            cx,
-        );
-        assert_eq!(ws.push_state(repo), None, "a new run puts it away");
-        ws.push(repo, false, cx);
-        ws.pushed(repo, Err(PushFailure::Failed("no git".into())), cx);
-        assert_eq!(ws.push_state(repo), None);
-        let (title, message) = ws.alert().expect("a dialog");
-        assert_eq!(title, "Could not push heiko-agent");
-        assert_eq!(message, "no git");
-    });
-    let pushes: Vec<(String, bool)> = events
-        .borrow()
-        .iter()
-        .filter_map(|event| match event {
-            WorkspaceEvent::Push { repo, fetch } => {
-                Some((repo.clone(), *fetch))
-            }
-            _ => None,
-        })
-        .collect();
-    assert_eq!(
-        pushes,
-        [
-            (repo.to_owned(), false),
-            (repo.to_owned(), true),
-            (repo.to_owned(), false)
-        ]
-    );
-}
-
 /// A skill is `/name` in the composer: what is typed after it goes with
 /// it, as the message, to a new chat or to the one open.
 #[gpui::test]
@@ -3752,8 +3603,31 @@ fn a_host_half_makes_an_agent_and_starts_its_turns(cx: &mut TestAppContext) {
     }))
     .unwrap();
     assert!(dir.join("agents").join("greet").is_dir());
-    let main = host.block_on(host.main_of("greet")).unwrap();
-    assert!(!conversations.running("greet"));
+    // The chat it talks in, made the first time; asked for again while
+    // it takes messages, the same one.
+    let making = conversations.clone();
+    let chat = std::sync::Arc::new(std::sync::Mutex::new(None));
+    let made = chat.clone();
+    wait(Box::new(move || {
+        let id = block_on(making.chat("greet", None))?;
+        *made.lock().unwrap() = Some(id);
+        Ok(())
+    }))
+    .unwrap();
+    let id = chat.lock().unwrap().clone().expect("a chat");
+    let again = conversations.clone();
+    let asked = id.clone();
+    let same = std::sync::Arc::new(std::sync::Mutex::new(None));
+    let answered = same.clone();
+    wait(Box::new(move || {
+        let id = block_on(again.chat("greet", Some(&asked)))?;
+        *answered.lock().unwrap() = Some(id);
+        Ok(())
+    }))
+    .unwrap();
+    assert_eq!(same.lock().unwrap().as_deref(), Some(id.as_str()));
+    let main = heiko_agent::tool::RunId(id.as_str().into());
+    assert!(!conversations.running(&id));
     let again = conversations.clone();
     let error = wait(Box::new(move || {
         block_on(again.make_repo(heiko_agents::KIND, "greet"))
@@ -3763,9 +3637,10 @@ fn a_host_half_makes_an_agent_and_starts_its_turns(cx: &mut TestAppContext) {
 
     let text = "[events · 1 · 09:00:00]\n- morning · schedule · morning:1 · 09:00:00\n  {\"due\":1}";
     let starting = conversations.clone();
+    let turn_on = id.clone();
     wait(Box::new(move || {
         block_on(starting.turn(Turn {
-            repo: "greet".into(),
+            run: turn_on,
             text: text.into(),
             by: By::Heiko,
             model: "gpt-5.5".into(),
@@ -3774,7 +3649,7 @@ fn a_host_half_makes_an_agent_and_starts_its_turns(cx: &mut TestAppContext) {
     }))
     .unwrap();
     workspace.read_with(&cx, |ws, _| {
-        let view = ws.run(&main).expect("the agent's main chat is shown");
+        let view = ws.run(&main).expect("the agent's chat is shown");
         assert!(
             view.items
                 .iter()
@@ -3786,14 +3661,15 @@ fn a_host_half_makes_an_agent_and_starts_its_turns(cx: &mut TestAppContext) {
 
     // Once that turn is over, the person's words start the next, as
     // theirs.
-    while conversations.running("greet") {
+    while conversations.running(&id) {
         cx.run_until_parked();
         std::thread::sleep(std::time::Duration::from_millis(5));
     }
     let person = conversations.clone();
+    let turn_on = id.clone();
     wait(Box::new(move || {
         block_on(person.turn(Turn {
-            repo: "greet".into(),
+            run: turn_on,
             text: "/heiko-agents say hello".into(),
             by: By::Person,
             model: "gpt-5.5".into(),
@@ -3882,17 +3758,19 @@ fn a_host_half_wakes_a_chat_that_is_idle(cx: &mut TestAppContext) {
             .block_on(future)
     }
 
-    // A chat to wake: the main chat a repository gets.
+    // A chat to wake: the one an agent talks in.
     let listing = conversations.clone();
     let listed = std::thread::spawn(move || {
-        block_on(listing.make_repo(heiko_agents::KIND, "greet"))
+        block_on(listing.make_repo(heiko_agents::KIND, "greet"))?;
+        block_on(listing.chat("greet", None))
     });
     while !listed.is_finished() {
         cx.run_until_parked();
         std::thread::sleep(std::time::Duration::from_millis(5));
     }
-    listed.join().unwrap().unwrap();
-    let main = host.block_on(host.main_of("greet")).unwrap();
+    let main = heiko_agent::tool::RunId(
+        listed.join().unwrap().unwrap().as_str().into(),
+    );
 
     let text = "[scheduled · recheck · 2026-10-13 09:30]\nDid #412 merge?";
     let waking = conversations.clone();

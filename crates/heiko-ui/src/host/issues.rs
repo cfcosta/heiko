@@ -206,12 +206,8 @@ impl Host {
 
     /// Tells the plugins of each run that landed since it last did
     /// ([`heiko_ui_plugin::HostHalf::run_landed`]), once per run with
-    /// every repository it landed in, unless a landing in several
-    /// repositories is still going ([`Host::holding_landed`]).
+    /// every repository it landed in.
     pub(super) async fn tell_landed(&self) {
-        if self.landed_held.load(std::sync::atomic::Ordering::SeqCst) > 0 {
-            return;
-        }
         let landed =
             std::mem::take(&mut *self.landed.lock().expect("not poisoned"));
         if landed.is_empty() {
@@ -238,20 +234,6 @@ impl Host {
         }
         // What the plugins keep of the project changed.
         self.catalog_changed();
-    }
-
-    /// Runs `landing`, which lands a run in several repositories, and
-    /// tells the plugins once after it, of them all.
-    pub(super) async fn holding_landed<T>(
-        &self,
-        landing: impl std::future::Future<Output = T>,
-    ) -> T {
-        use std::sync::atomic::Ordering;
-        self.landed_held.fetch_add(1, Ordering::SeqCst);
-        let done = landing.await;
-        self.landed_held.fetch_sub(1, Ordering::SeqCst);
-        self.tell_landed().await;
-        done
     }
 
     /// Reads the [`heiko_ui_plugin::points::IssueHead`] of `run` from its

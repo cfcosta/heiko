@@ -689,7 +689,6 @@ impl Workspace {
             return None;
         }
         if self.catalog.pull_requests
-            && !self.is_main(&run.id)
             && matches!(run.origin, Origin::Root)
             && run.status == RunStatus::Finished(StopReason::Stop)
             && self.pull_request(&run.id).is_none()

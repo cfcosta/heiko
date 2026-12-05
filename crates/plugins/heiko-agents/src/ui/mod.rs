@@ -617,14 +617,14 @@ pub(crate) fn agent_of<'a>(
     view.data.agent(view.project(project)?.agent.as_deref()?)
 }
 
-/// The agent whose conversation `run` is: the main chat of the agent
-/// its project is, not a chat or sub-agent beside it.
+/// The agent whose conversation `run` is: the chat the agent its
+/// project is talks in, not a chat or sub-agent beside it.
 pub(crate) fn agent_of_run<'a>(
     run: &heiko_ui_plugin::RunInfo,
     view: &ViewCx<'a, AgentsUi>,
 ) -> Option<&'a Agent> {
     let name = view.project(run.project.as_str())?.agent.as_deref()?;
-    view.data.agent_of_main(name, &run.id.to_string())
+    view.data.agent_of_chat(name, &run.id.to_string())
 }
 
 /// The Agents page, opened for `section` of the agent whose project
@@ -819,13 +819,13 @@ fn fire(
     view.handle.note(sent);
 }
 
-/// Opens `agent`'s conversation: its main chat, or, before the host
-/// said which that is, the first run in its repository.
+/// Opens `agent`'s conversation: the chat it talks in, or, before its
+/// first turn made one, the first run in its repository.
 pub(crate) fn open(agent: &Agent, view: &mut ViewCx<'_, AgentsUi>) {
     let run = agent
-        .main
+        .chat
         .as_deref()
-        .map(|main| RunId(Arc::from(main)))
+        .map(|chat| RunId(Arc::from(chat)))
         .or_else(|| conversation_of(&agent.name, view));
     if let Some(run) = run {
         view.handle.open_run(&run);

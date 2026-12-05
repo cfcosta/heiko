@@ -23,7 +23,7 @@ fn agent(status: Status, notices: Vec<Notice>) -> Agent {
         last: None,
         model: "gpt-6-luna".into(),
         effort: "low".into(),
-        main: Some("main-of-triage".into()),
+        chat: Some("chat-of-triage".into()),
         secrets: Vec::new(),
         sandbox: None,
         notices,
@@ -83,7 +83,7 @@ fn shown(name: &str, look: &Look) -> Agent {
     };
     Agent {
         name: name.into(),
-        main: Some(format!("main-of-{name}")),
+        chat: Some(format!("chat-of-{name}")),
         ..agent(status, notices)
     }
 }
@@ -125,7 +125,7 @@ fn alerts_follow_what_is_new_since_each_agent_was_last_seen(
             let alert = |title: String, body: String| Alert {
                 plugin: NAME.to_owned(),
                 group: (*name).to_owned(),
-                run: Some(RunId(format!("main-of-{name}").into())),
+                run: Some(RunId(format!("chat-of-{name}").into())),
                 title,
                 body,
             };

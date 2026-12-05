@@ -380,7 +380,6 @@ fn fork_submit_syncs_composer_draft_key_back_to_run() {
     let mut catalog = Catalog::default();
     catalog.repos.push(heiko_ui_remote::catalog::Repo {
         name: "repo".into(),
-        main: Some(run_id.clone()),
         ..Default::default()
     });
     catalog.open_projects.push("repo".into());

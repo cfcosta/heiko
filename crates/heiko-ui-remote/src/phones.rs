@@ -82,7 +82,6 @@ impl WorkspaceEvent {
             | Self::KeepBranch { .. }
             | Self::PreviewLanding { .. }
             | Self::Land { .. }
-            | Self::LandIn { .. }
             | Self::DropChild { .. }
             | Self::Unqueue { .. }
             | Self::ResolveAgain { .. }
@@ -94,7 +93,6 @@ impl WorkspaceEvent {
             | Self::SetupFinished { .. }
             | Self::PreparePullRequest { .. }
             | Self::CompareCode { .. }
-            | Self::Push { .. }
             | Self::CreatePullRequest { .. }
             | Self::MergePullRequest { .. }
             | Self::SyncClassA(_) => true,
@@ -146,15 +144,13 @@ mod tests {
             E::SetupFinished { .. } => 31,
             E::PreparePullRequest { .. } => 32,
             E::CompareCode { .. } => 33,
-            E::Push { .. } => 34,
-            E::CreatePullRequest { .. } => 35,
-            E::SyncClassA(_) => 36,
-            E::RenameProject { .. } => 37,
-            E::RemoveRepo { .. } => 38,
-            E::MoveRepo { .. } => 39,
-            E::LandIn { .. } => 40,
-            E::CreateProject { .. } => 41,
-            E::MergePullRequest { .. } => 42,
+            E::CreatePullRequest { .. } => 34,
+            E::SyncClassA(_) => 35,
+            E::RenameProject { .. } => 36,
+            E::RemoveRepo { .. } => 37,
+            E::MoveRepo { .. } => 38,
+            E::CreateProject { .. } => 39,
+            E::MergePullRequest { .. } => 40,
         }
     }
 
@@ -334,14 +330,6 @@ mod tests {
             (E::KeepBranch { run: run() }, true),
             (E::PreviewLanding { run: run() }, true),
             (E::Land { run: run() }, true),
-            (
-                E::LandIn {
-                    run: run(),
-                    repo: heiko_ui_plugin::RepoId("r-2".into()),
-                    confirmed: Vec::new(),
-                },
-                true,
-            ),
             (E::DropChild { run: run() }, true),
             (E::Unqueue { run: run() }, true),
             (E::ResolveAgain { main: run() }, true),
@@ -372,13 +360,6 @@ mod tests {
                 true,
             ),
             (
-                E::Push {
-                    repo: "heiko".into(),
-                    fetch: true,
-                },
-                true,
-            ),
-            (
                 E::CreatePullRequest {
                     run: run(),
                     title: "t".into(),
@@ -403,7 +384,7 @@ mod tests {
         let mut seen: Vec<usize> =
             table.iter().map(|(event, _)| variant(event)).collect();
         seen.sort_unstable();
-        let every: Vec<usize> = (0..=42).collect();
+        let every: Vec<usize> = (0..=40).collect();
         assert_eq!(seen, every, "the table has each variant once");
         for (event, asked) in &table {
             assert_eq!(event.from_phone(), *asked, "{event:?}");

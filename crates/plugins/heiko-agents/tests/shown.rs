@@ -37,7 +37,7 @@ fn agent(name: &str, triggers: Vec<Trigger>) -> Agent {
         last: None,
         model: "gpt-6-luna".into(),
         effort: "low".into(),
-        main: None,
+        chat: None,
         secrets: Vec::new(),
         sandbox: None,
         notices: Vec::new(),
@@ -386,23 +386,23 @@ fn the_share_used_at_its_edges() {
 }
 
 #[test]
-fn an_agent_is_its_main_chat_only() {
+fn an_agent_is_the_chat_it_talks_in_only() {
     let overview = Overview {
         agents: vec![Agent {
-            main: Some("its-main".into()),
+            chat: Some("its-chat".into()),
             ..agent("pr-triage", Vec::new())
         }],
         ..Overview::default()
     };
-    assert!(overview.agent_of_main("pr-triage", "its-main").is_some());
+    assert!(overview.agent_of_chat("pr-triage", "its-chat").is_some());
     // A sub-agent or chat in its repository is not the agent.
-    assert!(overview.agent_of_main("pr-triage", "a-sub-agent").is_none());
-    // Before the host names its main chat, no run is the agent.
+    assert!(overview.agent_of_chat("pr-triage", "a-sub-agent").is_none());
+    // Before its first turn made its chat, no run is the agent.
     let unnamed = Overview {
         agents: vec![agent("pr-triage", Vec::new())],
         ..Overview::default()
     };
-    assert!(unnamed.agent_of_main("pr-triage", "its-main").is_none());
+    assert!(unnamed.agent_of_chat("pr-triage", "its-chat").is_none());
 }
 
 #[test]

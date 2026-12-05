@@ -28,7 +28,6 @@ fn open(cx: &mut TestAppContext) -> (Entity<Workspace>, VisualTestContext) {
     cx.update(heiko_ui_remote::init);
     let window = cx.add_window(|window, cx| {
         let repo = Repo {
-            main: Some(demo::run_id()),
             ..Repo::new("heiko-agent", "")
         };
         let catalog = Catalog {
