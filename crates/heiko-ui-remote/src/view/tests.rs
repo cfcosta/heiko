@@ -1300,4 +1300,228 @@ mod cases {
             ]
         );
     }
+
+    /// Resumed turns that reuse provider `call_id`s (such as `call_1` /
+    /// `call_2`) never mutate earlier completed cards on `ToolUpdate`,
+    /// `ToolEnd`, nested calls, or `LaterEnd`, and live `RunView::apply`
+    /// matches `RunView::from_timeline` and wire roundtrip card for card.
+    #[hegel::test(test_cases = 200)]
+    fn colliding_call_ids_preserve_earlier_cards_and_match_timeline(
+        tc: hegel::TestCase,
+    ) {
+        use hegel::generators as gs;
+
+        #[derive(Debug, Clone, PartialEq)]
+        struct CardSnap {
+            call_id: String,
+            tool: String,
+            args: Value,
+            result: Option<String>,
+            state: ToolState,
+            later: Option<heiko_ui_plugin::Later>,
+        }
+        let snaps = |v: &RunView| -> Vec<CardSnap> {
+            v.items
+                .iter()
+                .filter_map(|item| match item {
+                    Item::Tool(card) => Some(CardSnap {
+                        call_id: card.call_id.clone(),
+                        tool: card.tool.clone(),
+                        args: card.args().clone(),
+                        result: card.data.result.as_ref().map(|r| r.text.clone()),
+                        state: card.state.clone(),
+                        later: card.data.later.clone(),
+                    }),
+                    _ => None,
+                })
+                .collect()
+        };
+
+        let mut live = view();
+        let mut timeline: Vec<Stored> = Vec::new();
+        let mut proc_id = 10_i64;
+        let turns = tc.draw(gs::integers::<usize>().min_value(2).max_value(4));
+
+        for t in 0..turns {
+            let prompt = format!("turn {t}");
+            live.push_user(&prompt);
+            timeline.push(said(&prompt));
+
+            let prior = snaps(&live);
+            let call_count =
+                tc.draw(gs::integers::<usize>().min_value(1).max_value(2));
+            let mut assistant_calls = Vec::new();
+            let mut tool_results = Vec::new();
+            let mut pending_ends: Vec<(String, i64, String, i64)> = Vec::new();
+
+            for c in 0..call_count {
+                // Intentionally collide across turns: every turn reuses
+                // `call_1` and `call_2`.
+                let call_id = format!("call_{}", c + 1);
+                let kind =
+                    tc.draw(gs::integers::<u8>().min_value(0).max_value(2));
+                let is_error = tc.draw(gs::booleans());
+                let (tool, args, out_text, details) = match kind {
+                    0 => {
+                        let args = json!({ "path": format!("f{t}_{c}.rs") });
+                        let out = format!("read t{t} c{c}");
+                        ("read", args, out, None)
+                    }
+                    1 => {
+                        // Nested call under the colliding parent id.
+                        let args =
+                            json!({ "script": format!("return {t} + {c}") });
+                        let out = format!("script t{t} c{c}");
+                        ("codemode", args, out, None)
+                    }
+                    _ => {
+                        proc_id += 1;
+                        let cmd = format!("build-{t}-{c}");
+                        let args = json!({ "cmd": cmd, "notify": true });
+                        let out = format!("process {proc_id} is still running");
+                        let details = Some(json!({
+                            "term": {
+                                "status": "running",
+                                "exitCode": null,
+                                "process": proc_id,
+                            }
+                        }));
+                        if !is_error && tc.draw(gs::booleans()) {
+                            let code = if tc.draw(gs::booleans()) { 0 } else { 1 };
+                            pending_ends.push((
+                                call_id.clone(),
+                                proc_id,
+                                cmd,
+                                code,
+                            ));
+                        }
+                        ("exec_command", args, out, details)
+                    }
+                };
+
+                live.apply(&RunEvent::ToolStart {
+                    run: run(),
+                    call_id: call_id.as_str().into(),
+                    tool: tool.into(),
+                    args: args.clone(),
+                    parent: None,
+                });
+
+                if tc.draw(gs::booleans()) {
+                    live.apply(&RunEvent::ToolUpdate {
+                        run: run(),
+                        call_id: call_id.as_str().into(),
+                        partial: Arc::new(ToolOutput::text(format!(
+                            "partial t{t} c{c}"
+                        ))),
+                        parent: None,
+                    });
+                }
+
+                if kind == 1 {
+                    let nested_id = format!("{call_id}/1");
+                    live.apply(&RunEvent::ToolStart {
+                        run: run(),
+                        call_id: nested_id.as_str().into(),
+                        tool: "read".into(),
+                        args: json!({ "path": format!("nested_{t}_{c}.rs") }),
+                        parent: Some(call_id.as_str().into()),
+                    });
+                    live.apply(&RunEvent::ToolEnd {
+                        run: run(),
+                        call_id: nested_id.as_str().into(),
+                        output: Arc::new(ToolOutput::text(format!(
+                            "nested out t{t} c{c}"
+                        ))),
+                        is_error: false,
+                        parent: Some(call_id.as_str().into()),
+                    });
+                }
+
+                live.apply(&RunEvent::ToolEnd {
+                    run: run(),
+                    call_id: call_id.as_str().into(),
+                    output: Arc::new(ToolOutput {
+                        details: details.clone(),
+                        ..ToolOutput::text(&out_text)
+                    }),
+                    is_error,
+                    parent: None,
+                });
+
+                assistant_calls.push(json!({
+                    "type": "toolCall",
+                    "id": call_id,
+                    "name": tool,
+                    "arguments": args,
+                }));
+                let mut res = json!({
+                    "role": "toolResult",
+                    "toolCallId": call_id,
+                    "toolName": tool,
+                    "content": [{ "type": "text", "text": out_text }],
+                    "isError": is_error,
+                    "timestamp": 0,
+                });
+                if let Some(d) = details {
+                    res["details"] = d;
+                }
+                tool_results.push(stored(res));
+            }
+
+            timeline.push(assistant(Value::Array(assistant_calls), "toolUse"));
+            timeline.extend(tool_results);
+
+            // Any background command started in this turn that ends now
+            // attaches to THIS turn's card, never an earlier turn's card.
+            for (call_id, pid, cmd, code) in pending_ends {
+                let ended = heiko_ui_plugin::LaterEnd {
+                    call: call_id,
+                    details: json!({
+                        "term": {
+                            "status": "exited",
+                            "exitCode": code,
+                            "elapsedMs": 100,
+                            "process": pid,
+                        }
+                    }),
+                };
+                let text = note(pid, &cmd, code);
+                timeline.push(Stored::Record {
+                    plugin: HEIKO_MESSAGE_RECORD.into(),
+                    body: json!({ "prompt": text, "ended": ended }),
+                });
+                live.call_ended(&ended, None);
+                timeline.push(said(&text));
+            }
+
+            timeline.push(assistant(
+                json!([{ "type": "text", "text": format!("done {t}") }]),
+                "stop",
+            ));
+            live.end_turn();
+
+            // Earlier turns' completed cards must be completely untouched.
+            let after = snaps(&live);
+            assert_eq!(
+                &after[..prior.len()],
+                &prior[..],
+                "turn {t} mutated an earlier turn's card with colliding call_id"
+            );
+        }
+
+        let rebuilt = RunView::from_timeline(
+            run(),
+            "retry-after",
+            "coder",
+            "gpt-5.5",
+            &timeline,
+        );
+        let phone: RunView =
+            serde_json::from_value(serde_json::to_value(&live).unwrap())
+                .unwrap();
+
+        assert_eq!(snaps(&live), snaps(&rebuilt));
+        assert_eq!(snaps(&live), snaps(&phone));
+    }
 }
