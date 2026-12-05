@@ -235,6 +235,10 @@ pub(super) struct RepoState {
     starting: tokio::sync::Mutex<()>,
     /// Held while a main chat's landing queue changes or drains.
     pub(super) draining: tokio::sync::Mutex<()>,
+    /// Latest landing forecast generation for this repository (lock-free).
+    pub(super) forecast_seq: std::sync::atomic::AtomicU64,
+    /// Sub-agents of this repository's runs, initialized once on first use.
+    pub(super) sub_agents: std::sync::OnceLock<SubAgents>,
 }
 
 impl RepoState {

@@ -34,12 +34,12 @@ impl Host {
 
     /// The sub-agents of `repo`'s runs, made the first time.
     pub(super) fn sub_agents_of(&self, repo: &str) -> SubAgents {
-        let max_running = self.sub_agent_policy().effective_max_running();
-        self.sub_agents
-            .lock()
-            .expect("not poisoned")
-            .entry(repo.to_owned())
-            .or_insert_with(|| {
+        let state = self.repo_state(repo);
+        state
+            .sub_agents
+            .get_or_init(|| {
+                let max_running =
+                    self.sub_agent_policy().effective_max_running();
                 SubAgents::with_max_running(
                     Some(self.events.clone()),
                     None,
@@ -50,9 +50,12 @@ impl Host {
     }
 
     /// Every repository's sub-agents.
-    fn all_sub_agents(&self) -> Vec<SubAgents> {
-        let agents = self.sub_agents.lock().expect("not poisoned");
-        agents.values().cloned().collect()
+    pub(super) fn all_sub_agents(&self) -> Vec<SubAgents> {
+        let states = self.repo_states.lock().expect("not poisoned");
+        states
+            .values()
+            .filter_map(|state| state.sub_agents.get().cloned())
+            .collect()
     }
 
     /// Whether `run` is a sub-agent this session.

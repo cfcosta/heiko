@@ -207,6 +207,9 @@ struct RunTable {
     /// Each main chat's landing queue, restored from the store the
     /// first time it is asked for (ADR 0024).
     lanes: HashMap<RunId, queue::Lane>,
+    /// What each chat's last landing preview found: what the person
+    /// confirms when they land it.
+    previews: HashMap<(RunId, RunId), queue::Preview>,
     /// What each chat's last turn left, to compact it while it is idle.
     idle: HashMap<RunId, idle::Idle>,
 }
@@ -238,17 +241,11 @@ pub struct Host {
     /// one lock so catalog reads and repo mutations stay consistent.
     catalog_state: Arc<Mutex<repos::CatalogState>>,
     /// Per-run in-memory state (`sessions`, `working`, `drafts`, `prs`,
-    /// `runs`, `unread`, `unshown`, `lanes`, `idle`) under one lock.
+    /// `runs`, `unread`, `unshown`, `lanes`, `previews`, `idle`) under one lock.
     run_table: Arc<Mutex<RunTable>>,
-    /// The latest landing forecast asked for in each repository: a pass
-    /// an earlier ask started shows nothing once a later one comes.
-    forecasts: Arc<Mutex<HashMap<String, u64>>>,
     /// Notified whenever a run finishes ending and is removed from `runs`
     /// ([`Host::settle`]).
     settled: Arc<tokio::sync::Notify>,
-    /// Each repository's main chat's sub-agents, which run beside it
-    /// and outlive its turns (ADR 0026), by repository.
-    sub_agents: Mutex<HashMap<String, SubAgents>>,
     /// Held while heiko wakes a run ([`heiko_ui_plugin::RunWake`]): one
     /// wake at a time, so a second waits for the turn the first starts.
     pub(crate) waking: tokio::sync::Mutex<()>,
@@ -322,10 +319,6 @@ pub struct Host {
     /// The step after which landings stop, as if heiko closed there: for
     /// tests ([`Host::cut_landing_after`]). Encoded via `LandingStep::to_u8`.
     cut_landing: std::sync::atomic::AtomicU8,
-    /// Held while a landing queue changes or drains: one at a time.
-    /// What each chat's last landing preview found: what the person
-    /// confirms when they land it.
-    previews: Mutex<HashMap<(RunId, RunId), queue::Preview>>,
     /// Hears of conflicts still on a main chat after its turn.
     conflicts_hook: Option<lanes::ConflictsHook>,
     /// What plugins' host halves tell the interface, and its receiving
@@ -591,14 +584,7 @@ impl Host {
         for run in runs {
             self.cancel(&run);
         }
-        let sub_agents: Vec<SubAgents> = self
-            .sub_agents
-            .lock()
-            .expect("not poisoned")
-            .values()
-            .cloned()
-            .collect();
-        for agents in sub_agents {
+        for agents in self.all_sub_agents() {
             for child in agents.running() {
                 agents.stop(&child);
             }
@@ -673,7 +659,6 @@ impl Host {
             config,
             catalog_state,
             run_table: Arc::default(),
-            forecasts: Arc::default(),
             unshown_count: std::sync::atomic::AtomicUsize::new(0),
             forecast_wait: forecast::SETTLE,
             jobs: Arc::default(),
@@ -681,7 +666,6 @@ impl Host {
             background_jobs: true,
             detach_token: tokio_util::sync::CancellationToken::new(),
             settled: Arc::default(),
-            sub_agents: Mutex::default(),
             waking: tokio::sync::Mutex::new(()),
             follow_ups: Mutex::default(),
             events,
@@ -702,7 +686,6 @@ impl Host {
             catalog_done: std::sync::atomic::AtomicU64::new(0),
             catalog_feed: tokio::sync::watch::Sender::new(None),
             cut_landing: std::sync::atomic::AtomicU8::new(0),
-            previews: Mutex::default(),
             conflicts_hook: None,
             pushes,
             pushed: Some(pushed),
@@ -906,25 +889,20 @@ impl Host {
         }
         drop(cat);
         if closed {
-            {
-                let mut rt = self.run_table();
-                rt.idle.remove(run);
-                rt.drafts.remove(run);
-                rt.sessions.remove(run);
-                rt.working.remove(run);
-                rt.prs.remove(run);
-                rt.unread.remove(run);
-                rt.unshown.remove(run);
-                self.unshown_count.store(
-                    rt.unshown.len(),
-                    std::sync::atomic::Ordering::Release,
-                );
-                rt.lanes.remove(run);
-            }
-            self.previews
-                .lock()
-                .expect("not poisoned")
-                .retain(|(child, _), _| child != run);
+            let mut rt = self.run_table();
+            rt.idle.remove(run);
+            rt.drafts.remove(run);
+            rt.previews.retain(|(child, _), _| child != run);
+            rt.sessions.remove(run);
+            rt.working.remove(run);
+            rt.prs.remove(run);
+            rt.unread.remove(run);
+            rt.unshown.remove(run);
+            self.unshown_count.store(
+                rt.unshown.len(),
+                std::sync::atomic::Ordering::Release,
+            );
+            rt.lanes.remove(run);
         }
         Ok(())
     }

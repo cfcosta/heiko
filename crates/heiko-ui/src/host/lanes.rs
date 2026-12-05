@@ -302,9 +302,8 @@ impl Host {
         // A chat never previewed lands only cleanly: nobody confirmed
         // conflicts for it.
         let seen = self
+            .run_table()
             .previews
-            .lock()
-            .expect("not poisoned")
             .get(&(child.clone(), parent.clone()))
             .cloned()
             .unwrap_or_default();

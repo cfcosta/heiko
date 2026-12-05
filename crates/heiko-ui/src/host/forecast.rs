@@ -147,8 +147,10 @@ impl Host {
     /// Whether `generation` is still the latest forecast asked for in
     /// `repo`.
     fn forecast_current(&self, repo: &str, generation: u64) -> bool {
-        self.forecasts.lock().expect("not poisoned").get(repo)
-            == Some(&generation)
+        self.repo_state(repo)
+            .forecast_seq
+            .load(std::sync::atomic::Ordering::Acquire)
+            == generation
     }
 }
 
@@ -214,12 +216,11 @@ fn forecast_in_background(
     workspace: Entity<Workspace>,
     cx: &mut App,
 ) {
-    let generation = {
-        let mut forecasts = host.forecasts.lock().expect("not poisoned");
-        let generation = forecasts.entry(repo.clone()).or_default();
-        *generation += 1;
-        *generation
-    };
+    let generation = host
+        .repo_state(&repo)
+        .forecast_seq
+        .fetch_add(1, std::sync::atomic::Ordering::AcqRel)
+        + 1;
     if forks.is_empty() {
         return;
     }
