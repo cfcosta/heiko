@@ -30,6 +30,7 @@ mod phone_model;
 mod phones;
 mod plugin_services;
 mod plugins_model;
+mod pr_shipping_model;
 mod projects_model;
 mod push;
 mod queue_model;
