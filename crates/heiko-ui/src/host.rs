@@ -1169,6 +1169,7 @@ impl Host {
         resolving: bool,
         others: &[RepoSlot],
         finding: Option<issues::Finding>,
+        _permit: &repos::RepoPermit<'_>,
     ) -> anyhow::Result<entering::Built> {
         if !self.given_llm && !self.signed_in() {
             anyhow::bail!(
@@ -1562,7 +1563,7 @@ impl Host {
             .ok_or_else(|| anyhow::anyhow!("No repository {repo}"))?;
         self.keep_uploads(&prompt.images).await;
         let state = self.repo_state(&repo.name);
-        let starting = state.starting.lock().await;
+        let starting = state.lock_lifecycle().await;
         let choice = &self.models().fit(choice.clone());
         let name = workspace_name(&branch_slug(&prompt.text));
         let others: Vec<RepoSlot> = self
@@ -1578,7 +1579,15 @@ impl Host {
             asker: self.asker(&repo),
         };
         let built = self
-            .agent_for_run(choice, &repo, name, false, &others, Some(finding))
+            .agent_for_run(
+                choice,
+                &repo,
+                name,
+                false,
+                &others,
+                Some(finding),
+                &starting,
+            )
             .await?;
         let running = built.agent.start(
             Input::new(&prompt.text).images(prompt.images.clone()),
@@ -1679,7 +1688,7 @@ impl Host {
     ) -> anyhow::Result<RunView> {
         self.keep_uploads(&prompt.images).await;
         let state = self.repo_state(&repo.name);
-        let starting = state.starting.lock().await;
+        let starting = state.lock_lifecycle().await;
         // No model named takes the default; an effort the model does not
         // take falls back to auto.
         let choice = &self.models().fit(choice.clone());
@@ -1701,7 +1710,15 @@ impl Host {
             asker: self.asker(repo),
         };
         let built = self
-            .agent_for_run(choice, repo, name, false, &others, Some(finding))
+            .agent_for_run(
+                choice,
+                repo,
+                name,
+                false,
+                &others,
+                Some(finding),
+                &starting,
+            )
             .await?;
         let forked = built
             .agent
@@ -1925,7 +1942,7 @@ impl Host {
         }
         let repo = self.slot_of_run(run).await?;
         let state = self.repo_state(&repo.name);
-        let starting = state.starting.lock().await;
+        let starting = state.lock_lifecycle().await;
         // The workspace its last turn worked in, which still has its
         // files.
         let known = self.session_of(run).workspace;
@@ -1959,6 +1976,7 @@ impl Host {
         let built = self
             .agent_for_run(
                 choice, &repo, workspace, resolving, &others, finding,
+                &starting,
             )
             .await?;
         let resumed = built

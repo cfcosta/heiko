@@ -202,16 +202,31 @@ impl CheckoutSlot {
     }
 }
 
+/// Proof that the caller holds a repository's lifecycle lock
+/// (`RepoState::starting`), serializing run starts, landings, drops, and
+/// sweeps on that repository.
+pub(super) struct RepoPermit<'a>(
+    #[allow(dead_code)] tokio::sync::MutexGuard<'a, ()>,
+);
+
 /// What one repository serializes (ADR 0028): its own multi-step work,
 /// so work in another repository never waits on it.
 #[derive(Default)]
 pub(super) struct RepoState {
-    /// Held while a run starts, a landing rewrites the stack, or a sweep
-    /// reads who owns what: a main chat's turn must not start on a
-    /// stack a landing is rewriting.
-    pub(super) starting: tokio::sync::Mutex<()>,
+    /// Held while a run starts, a landing rewrites the stack, a run is
+    /// dropped, or a sweep reads who owns what: a main chat's turn must
+    /// not start on a stack a landing is rewriting, and a run cannot be
+    /// landed and dropped concurrently.
+    starting: tokio::sync::Mutex<()>,
     /// Held while a main chat's landing queue changes or drains.
     pub(super) draining: tokio::sync::Mutex<()>,
+}
+
+impl RepoState {
+    /// Acquires the repository's lifecycle permit.
+    pub(super) async fn lock_lifecycle(&self) -> RepoPermit<'_> {
+        RepoPermit(self.starting.lock().await)
+    }
 }
 
 /// A listed repository: its clone, and the checkout runs in it work in.

@@ -177,7 +177,9 @@ impl Host {
             // Its work stays beside its caller's for this session: recorded
             // as dropped, so the next start sweeps it (`Host::sweep`).
             Some(Ending::Kept { limit, changes, .. }) => {
-                self.record_dropped(child, Some(&main)).await?;
+                let permit = state.lock_lifecycle().await;
+                self.record_dropped(child, Some(&main), &permit).await?;
+                drop(permit);
                 Some(SubAgentEnd {
                     limit: limit.map(|limit| limit.name().to_owned()),
                     kept: Some(changes),

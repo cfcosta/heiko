@@ -329,7 +329,7 @@ impl Host {
         // No run starts while it lands: a parent's turn would start on
         // the stack the landing rewrites.
         let state = self.repo_state_of(on).await?;
-        let _starting = state.starting.lock().await;
+        let permit = state.lock_lifecycle().await;
         let plan = self.landing(child, on, Reading::Land).await?;
         let onto = Onto::Run(plan.parent.clone());
         let intent = Intent {
@@ -340,7 +340,7 @@ impl Host {
             cancelled: false,
             keep,
         };
-        self.store_intent(&plan.parent, &intent).await?;
+        self.store_intent(&plan.parent, &intent, &permit).await?;
         self.cut(LandingStep::Intent)?;
         let landed = plan.repository.land(plan.land(onto, true)).await;
         let landing = match landed {
@@ -351,7 +351,7 @@ impl Host {
                     cancelled: true,
                     ..intent
                 };
-                self.store_intent(&plan.parent, &cancelled).await?;
+                self.store_intent(&plan.parent, &cancelled, &permit).await?;
                 return Err(error);
             }
         };
@@ -517,7 +517,7 @@ impl Host {
         let child_workspace = self.workspace_of(child).await?;
         let parent = self.land_target(child).await?;
         let state = self.repo_state_of(&parent).await?;
-        let _starting = state.starting.lock().await;
+        let _permit = state.lock_lifecycle().await;
         match self.ending_of(child).await? {
             None => {}
             Some(Ending::Landed { .. } | Ending::Merged { .. }) => {
@@ -809,6 +809,7 @@ impl Host {
         &self,
         parent: &RunId,
         intent: &Intent,
+        _permit: &repos::RepoPermit<'_>,
     ) -> anyhow::Result<()> {
         self.store
             .append_turn(
@@ -946,6 +947,7 @@ impl Host {
         &self,
         child: &RunId,
         parent: Option<&RunId>,
+        _permit: &repos::RepoPermit<'_>,
     ) -> anyhow::Result<()> {
         let body = match parent {
             Some(parent) => {
@@ -984,7 +986,7 @@ impl Host {
         // Serialize with `land_locked` and `land_all_atomic` so a run
         // cannot be both landed and dropped concurrently.
         let state = self.repo_state(&home.name);
-        let _starting = state.starting.lock().await;
+        let permit = state.lock_lifecycle().await;
         let landed = match &parent {
             Some(parent) => self.landed_on(child, parent).await?,
             None => false,
@@ -997,7 +999,7 @@ impl Host {
             anyhow::bail!("{} landed already; it cannot be dropped", child.0);
         }
         if ending.is_none() {
-            self.record_dropped(child, parent.as_ref()).await?;
+            self.record_dropped(child, parent.as_ref(), &permit).await?;
         }
         let workspace = match self.session(child, |run| run.workspace.take()) {
             Some(name) => Some(name),

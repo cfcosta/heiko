@@ -241,9 +241,9 @@ impl Host {
             .iter()
             .map(|slot| self.repo_state(&slot.name))
             .collect();
-        let mut _starting = Vec::with_capacity(states.len());
+        let mut _permits = Vec::with_capacity(states.len());
         for state in &states {
-            _starting.push(state.starting.lock().await);
+            _permits.push(state.lock_lifecycle().await);
         }
         // What the checkouts hold, before what the store says: a run that
         // starts after is in neither.
