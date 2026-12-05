@@ -121,8 +121,8 @@ impl Workspace {
             search: _,
             events_open: _,
             sheet_open: _,
-            // What this person has read here.
-            seen: _,
+            // Device-local per-run UI presentation state.
+            run_ui: _,
             hovered_run: _,
             forking: _,
             // Shown on each, dismissed on each.
@@ -136,24 +136,17 @@ impl Workspace {
             fork_model: _,
             picker: _,
             model_search: _,
-            // Picked here for the next message, which carries it.
-            run_models: _,
             inspector_shown: _,
             // How this window is laid out and filtered.
             details_open: _,
             panel_details: _,
             pictures: _,
-            pane_open: _,
-            pane_seen: _,
             pane_title: _,
             zoom: _,
             interface_settings: _,
             history_project: _,
             runs_shape_version: _,
             open_notes: _,
-            open_cards: _,
-            whole_cards: _,
-            stretch_folds: _,
             // Onboarding and pairing are each device's own.
             setup: _,
             pairing: _,
@@ -174,7 +167,6 @@ impl Workspace {
             adding_to: _,
             project_name: _,
             all_runs: _,
-            folded: _,
             project_menu: _,
             composer_unseen: _,
             inbox_at: _,
@@ -193,7 +185,6 @@ impl Workspace {
             focus: _,
             replays: _,
             next_replay: _,
-            asked: _,
             ticking: _,
             phone_preview: _,
             column_tabs: _,

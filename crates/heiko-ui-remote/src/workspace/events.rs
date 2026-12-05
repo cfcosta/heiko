@@ -604,19 +604,11 @@ impl Workspace {
         self.runs = runs;
         let live: std::collections::HashSet<&RunId> =
             self.runs.iter().map(|run| &run.id).collect();
-        self.seen.retain(|id, _| live.contains(id));
-        self.run_models.retain(|id, _| live.contains(id));
-        self.pane_open.retain(|id| live.contains(id));
-        self.pane_seen.retain(|id, _| live.contains(id));
+        self.run_ui.retain_live(&live);
         self.open_notes.retain(|(id, _)| live.contains(id));
-        self.open_cards.retain(|id, _| live.contains(id));
-        self.whole_cards.retain(|id, _| live.contains(id));
-        self.stretch_folds.retain(|id, _| live.contains(id));
         self.landings.retain_live(&live);
         self.pull_requests.retain(|id, _| live.contains(id));
-        self.asked.retain(|id, _| live.contains(id));
         self.proposed.retain(|id| live.contains(id));
-        self.folded.retain(|id| live.contains(id));
         self.branch_code
             .retain(|(a, b), _| live.contains(a) && live.contains(b));
         if self
@@ -641,7 +633,7 @@ impl Workspace {
         for run in runs {
             if self.run(&run.id).is_none() {
                 // What happened while heiko was closed is not news.
-                self.seen.insert(run.id.clone(), replies(&run));
+                self.run_ui.set_seen(&run.id, replies(&run));
                 self.runs.push(run);
             }
         }

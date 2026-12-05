@@ -175,7 +175,7 @@ impl Workspace {
         else {
             return false;
         };
-        let model = self.run_models.remove(run).unwrap_or(on);
+        let model = self.run_ui.take_model(run).unwrap_or(on);
         // A message to a run that waits on the person answers it.
         self.answering_run(
             run,
@@ -302,13 +302,12 @@ impl Workspace {
 
     /// The replies of `run` the user has not seen: the run's pill.
     pub fn unread(&self, run: &RunView) -> usize {
-        replies(run)
-            .saturating_sub(self.seen.get(&run.id).copied().unwrap_or(0))
+        replies(run).saturating_sub(self.run_ui.seen(&run.id))
     }
 
     pub(super) fn mark_all_seen(&mut self) {
         for run in &self.runs {
-            self.seen.insert(run.id.clone(), replies(run));
+            self.run_ui.set_seen(&run.id, replies(run));
         }
     }
 
@@ -319,7 +318,9 @@ impl Workspace {
             _ => None,
         };
         if let Some(run) = open.and_then(|id| self.run(&id)) {
-            self.seen.insert(run.id.clone(), replies(run));
+            let id = run.id.clone();
+            let count = replies(run);
+            self.run_ui.set_seen(&id, count);
         }
     }
 

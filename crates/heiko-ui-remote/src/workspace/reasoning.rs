@@ -27,7 +27,7 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         if let RunEvent::TurnStart { run, .. } = event {
-            self.asked.insert(run.clone(), Instant::now());
+            self.run_ui.start_asked(run, Instant::now());
             self.tick(cx);
         } else {
             self.stop_reasoning(event);
@@ -48,7 +48,7 @@ impl Workspace {
             }
             _ => return None,
         };
-        let since = self.asked.remove(run)?;
+        let since = self.run_ui.take_asked(run)?;
         Some(HostUpdate::Reasoned {
             run: run.clone(),
             secs: since.elapsed().as_secs(),
@@ -58,7 +58,7 @@ impl Workspace {
 
     /// How long `run` has waited on its model, while it does.
     pub fn reasoning_for(&self, run: &RunId) -> Option<Duration> {
-        self.asked.get(run).map(Instant::elapsed)
+        self.run_ui.asked_elapsed(run)
     }
 
     /// Redraws once a second while any run waits on its model.
@@ -71,7 +71,7 @@ impl Workspace {
             loop {
                 cx.background_executor().timer(Duration::from_secs(1)).await;
                 let waiting = this.update(cx, |ws, cx| {
-                    ws.ticking = !ws.asked.is_empty();
+                    ws.ticking = ws.run_ui.any_asked();
                     if ws.ticking {
                         cx.notify();
                     }

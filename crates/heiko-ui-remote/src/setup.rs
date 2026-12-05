@@ -561,4 +561,127 @@ mod tests {
         assert_eq!(ignored.storage, "~/.local/share/heiko/repos/");
         assert_eq!(ignored.config, "~/.config/heiko");
     }
+
+    struct SetupModel {
+        setup: Setup,
+        repos_state: ReposState,
+        selected: std::collections::HashSet<String>,
+        clones: std::collections::HashMap<String, CloneState>,
+    }
+
+    impl SetupModel {
+        fn new() -> Self {
+            Self {
+                setup: Setup::from_xdg(None, None),
+                repos_state: ReposState::Idle,
+                selected: std::collections::HashSet::new(),
+                clones: std::collections::HashMap::new(),
+            }
+        }
+
+        fn check(&self) {
+            assert_eq!(self.setup.repos_state, self.repos_state);
+            // Clones are deduplicated by name.
+            let clone_names: std::collections::HashSet<&str> =
+                self.setup.clones.iter().map(|c| c.name.as_str()).collect();
+            assert_eq!(clone_names.len(), self.setup.clones.len());
+            assert_eq!(self.setup.clones.len(), self.clones.len());
+
+            // picked() contains every selected repo and every cloned repo,
+            // with no duplicates and matching clone state.
+            let picked = self.setup.picked();
+            let picked_names: std::collections::HashSet<&str> =
+                picked.iter().map(|r| r.name.as_str()).collect();
+            assert_eq!(picked_names.len(), picked.len());
+            for name in &self.selected {
+                assert!(picked_names.contains(name.as_str()));
+            }
+            for (name, expected_state) in &self.clones {
+                let entry = picked
+                    .iter()
+                    .find(|r| &r.name == name)
+                    .expect("cloned repo must appear in picked()");
+                match (expected_state, &entry.clone) {
+                    (CloneState::Cloning { share, .. }, SetupClone::Cloning(s)) => {
+                        assert_eq!(share, s);
+                    }
+                    (CloneState::Ready, SetupClone::Ready) => {}
+                    (CloneState::Failed(a), SetupClone::Failed(b)) => {
+                        assert_eq!(a, b);
+                    }
+                    other => panic!("clone state mismatch: {other:?}"),
+                }
+            }
+        }
+    }
+
+    #[hegel::state_machine]
+    impl SetupModel {
+        #[rule(weight = 2)]
+        fn repos_loading(&mut self, _tc: hegel::TestCase) {
+            self.setup.update(SetupUpdate::ReposLoading);
+            self.repos_state = ReposState::Loading;
+            self.check();
+        }
+
+        #[rule(weight = 2)]
+        fn repos_failed(&mut self, _tc: hegel::TestCase) {
+            self.setup.update(SetupUpdate::ReposFailed("offline".into()));
+            self.repos_state = ReposState::Failed("offline".into());
+            self.check();
+        }
+
+        #[rule(weight = 3)]
+        fn repos_loaded(&mut self, tc: hegel::TestCase) {
+            let count = tc.draw(hegel::generators::integers::<usize>().min_value(1).max_value(3));
+            let repos: Vec<RepoChoice> = (0..count)
+                .map(|i| repo(&format!("a/r{i}"), ""))
+                .collect();
+            self.setup.update(SetupUpdate::Repos(repos));
+            self.repos_state = ReposState::Ready;
+            self.selected.clear();
+            self.check();
+        }
+
+        #[rule(weight = 3)]
+        fn toggle(&mut self, tc: hegel::TestCase) {
+            let i = tc.draw(hegel::generators::integers::<usize>().max_value(2));
+            let name = format!("a/r{i}");
+            let present = self.setup.repos.iter().any(|r| r.name == name);
+            self.setup.toggle(&name);
+            if present && !self.selected.remove(&name) {
+                self.selected.insert(name);
+            }
+            self.check();
+        }
+
+        #[rule(weight = 4)]
+        fn clone_update(&mut self, tc: hegel::TestCase) {
+            let i = tc.draw(hegel::generators::integers::<usize>().max_value(2));
+            let name = format!("a/r{i}");
+            let state = match tc.draw(hegel::generators::integers::<u8>().max_value(2)) {
+                0 => CloneState::Cloning {
+                    share: 0.5,
+                    detail: "fetching".into(),
+                },
+                1 => CloneState::Ready,
+                _ => CloneState::Failed("denied".into()),
+            };
+            self.setup.update(SetupUpdate::Clone(RepoClone {
+                name: name.clone(),
+                state: state.clone(),
+                id: matches!(state, CloneState::Ready)
+                    .then(|| heiko_ui_plugin::RepoId(format!("id-{i}"))),
+            }));
+            self.clones.insert(name, state);
+            self.check();
+        }
+    }
+
+    #[hegel::test(test_cases = 200)]
+    fn setup_onboarding_state_machine_laws(tc: hegel::TestCase) {
+        hegel::stateful::machine(SetupModel::new())
+            .steps(25)
+            .run(tc);
+    }
 }

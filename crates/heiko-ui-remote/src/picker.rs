@@ -54,7 +54,7 @@ impl Workspace {
             PickerTarget::Next => self.next_model.clone(),
             PickerTarget::Fork => self.fork_model.clone(),
             PickerTarget::Run(run) => {
-                self.run_models.get(run).cloned().unwrap_or_else(|| {
+                self.run_ui.model(run).unwrap_or_else(|| {
                     self.run(run).map_or_else(
                         || self.next_model.clone(),
                         |run| self.default_of(run),
@@ -165,7 +165,7 @@ impl Workspace {
             }
             PickerTarget::Fork => self.fork_model = choice,
             PickerTarget::Run(run) => {
-                self.run_models.insert(run, choice);
+                self.run_ui.set_model(&run, choice);
             }
             PickerTarget::Default(agent) => {
                 self.set_default_model(&agent, choice, cx)

@@ -113,6 +113,7 @@ mod onboarding;
 mod pairing;
 mod pull_request;
 mod reasoning;
+mod run_ui;
 mod submit;
 mod synced;
 
@@ -494,9 +495,10 @@ pub struct Workspace {
     /// Per-run turn-flow state machine (`Idle` | `Resuming` | `Live`)
     /// tracking resume rollback status and queued steering messages.
     flows: flow::RunFlows,
-    /// How many of each run's replies the user has seen: the rest are
-    /// unread.
-    seen: HashMap<RunId, usize>,
+    /// Normalized device-local per-run UI presentation table (seen counts,
+    /// model overrides, pane open/freshness, card folds, sidebar fold, and
+    /// reasoning timers).
+    pub(crate) run_ui: run_ui::RunUiTable,
     /// Conversations closed: not in the sidebar.
     pub(crate) closed: HashSet<RunId>,
     /// The run row under the pointer, which offers to close it.
@@ -514,10 +516,6 @@ pub struct Workspace {
     /// Where the open model picker writes its choice.
     pub(crate) picker: Option<PickerTarget>,
     pub(crate) model_search: Entity<TextInput>,
-    /// Whether the title bar explains the open run's fixed model.
-    /// The model each open conversation's next message goes to, when
-    /// someone picked one other than its current model.
-    pub(crate) run_models: HashMap<RunId, ModelChoice>,
     /// Whether the last layout showed the inspector, for placing the
     /// model picker beside it.
     inspector_shown: bool,
@@ -534,11 +532,6 @@ pub struct Workspace {
     /// Content-addressed BLAKE3 disk blob cache for verified offline images
     /// (`blobs/<blake3_hex>`, ADR 0072 §5).
     pub(crate) blob_cache: Option<crate::blobs::BlobCache>,
-    /// Runs whose pane ([`heiko_ui_plugin::points::PANE`]) is open.
-    pane_open: HashSet<RunId>,
-    /// How fresh each run's pane was when last drawn: it opens once it
-    /// grew since.
-    pane_seen: HashMap<RunId, u64>,
     /// The title of the current run's pane, when a plugin draws one; set
     /// as the workspace draws.
     pub(crate) pane_title: Option<String>,
@@ -558,14 +551,6 @@ pub struct Workspace {
     /// Plugin notes opened to show their detail, as `(run, item index)`.
     /// Notes start closed.
     pub(crate) open_notes: HashSet<(RunId, usize)>,
-    /// Tool cards that fold, opened, by run and call id. They start closed.
-    open_cards: HashMap<RunId, HashSet<String>>,
-    /// The calls whose body the person asked to see all of: past its
-    /// peek, `+ N more` clicked.
-    whole_cards: HashMap<RunId, HashSet<String>>,
-    /// Stretches of calls the person folded or opened, by their run and
-    /// first call's id: whether each is folded (ADR 0060).
-    stretch_folds: HashMap<RunId, HashMap<String, bool>>,
     pub(crate) kept_branch: Option<RunId>,
     /// Child runs on their way to landing, by run (`statig` state machine).
     landings: landing_card::LandingCards,
@@ -617,8 +602,6 @@ pub struct Workspace {
     pub(crate) adding_to: AddTo,
     /// The name of the project being made, typed.
     pub(crate) project_name: Entity<TextInput>,
-    /// Runs whose forks and sub-agents the sidebar folds away.
-    pub(crate) folded: HashSet<RunId>,
     /// The project whose menu is open.
     pub(crate) project_menu: Option<heiko_ui_plugin::ProjectId>,
     /// The inbox's selected row, from 0: where the selection stays
@@ -673,11 +656,6 @@ pub struct Workspace {
     /// removes itself on completion.
     replays: HashMap<u64, Task<()>>,
     next_replay: u64,
-    /// When each run asked its model, until the model answers: its
-    /// reasoning row counts the seconds from here. This device's own;
-    /// the computer that runs the model also times its reasoning by it
-    /// ([`Workspace::apply_streamed`]).
-    pub(crate) asked: HashMap<RunId, Instant>,
     /// Whether a redraw comes once a second, as it does while a run
     /// waits on its model, so the reasoning row's seconds move.
     ticking: bool,
@@ -898,7 +876,7 @@ impl Workspace {
             events_open: false,
             sheet_open: false,
             flows: flow::RunFlows::default(),
-            seen: HashMap::new(),
+            run_ui: run_ui::RunUiTable::default(),
             closed: HashSet::new(),
             hovered_run: None,
             forking: None,
@@ -908,23 +886,17 @@ impl Workspace {
             fork_model: ModelChoice::default(),
             picker: None,
             model_search,
-            run_models: HashMap::new(),
             inspector_shown: false,
             details_open: true,
             panel_details: false,
             pictures: std::cell::RefCell::new(HashMap::new()),
             blob_cache: None,
-            pane_open: HashSet::new(),
-            pane_seen: HashMap::new(),
             pane_title: None,
             zoom: 1.,
             interface_settings: None,
             history_project: None,
             runs_shape_version: 0,
             open_notes: HashSet::new(),
-            open_cards: HashMap::new(),
-            whole_cards: HashMap::new(),
-            stretch_folds: HashMap::new(),
             kept_branch: None,
             landings: landing_card::LandingCards::default(),
             proposed: HashSet::new(),
@@ -951,7 +923,6 @@ impl Workspace {
             adding_to: AddTo::New(String::new()),
             project_name,
             all_runs: HashSet::new(),
-            folded: HashSet::new(),
             project_menu: None,
             composer_unseen: false,
             inbox_at: std::cell::Cell::new(0),
@@ -986,7 +957,6 @@ impl Workspace {
             focus: cx.focus_handle(),
             replays: HashMap::new(),
             next_replay: 0,
-            asked: HashMap::new(),
             ticking: false,
             phone_preview: false,
             column_tabs: gpui::ScrollHandle::new(),

@@ -317,9 +317,7 @@ impl Workspace {
 
     /// Folds `run`'s forks away in the sidebar, or shows them again.
     pub fn toggle_fold(&mut self, run: &RunId, cx: &mut Context<Self>) {
-        if !self.folded.remove(run) {
-            self.folded.insert(run.clone());
-        }
+        self.run_ui.toggle_folded(run);
         cx.notify();
     }
 
@@ -357,7 +355,7 @@ impl Workspace {
             })
             .collect();
         let has = !flat && (!children.is_empty() || !others.is_empty());
-        let folded = has && self.folded.contains(&run.id);
+        let folded = has && self.run_ui.is_folded(&run.id);
         tree.push(TreeRow::Run {
             run,
             depth,

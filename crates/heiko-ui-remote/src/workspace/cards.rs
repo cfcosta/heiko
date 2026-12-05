@@ -54,19 +54,12 @@ impl Workspace {
         call_id: &str,
         cx: &mut Context<Self>,
     ) {
-        let entry = self.open_cards.entry(run.clone()).or_default();
-        if !entry.remove(call_id) {
-            entry.insert(call_id.to_owned());
-        } else if entry.is_empty() {
-            self.open_cards.remove(run);
-        }
+        self.run_ui.toggle_card(run, call_id);
         self.rows_changed(cx);
     }
 
     pub fn card_open(&self, run: &RunId, call_id: &str) -> bool {
-        self.open_cards
-            .get(run)
-            .is_some_and(|calls| calls.contains(call_id))
+        self.run_ui.card_open(run, call_id)
     }
 
     /// Shows all of a call's body, past its peek, or its peek again.
@@ -76,19 +69,12 @@ impl Workspace {
         call_id: &str,
         cx: &mut Context<Self>,
     ) {
-        let entry = self.whole_cards.entry(run.clone()).or_default();
-        if !entry.remove(call_id) {
-            entry.insert(call_id.to_owned());
-        } else if entry.is_empty() {
-            self.whole_cards.remove(run);
-        }
+        self.run_ui.toggle_card_whole(run, call_id);
         self.rows_changed(cx);
     }
 
     pub fn card_whole(&self, run: &RunId, call_id: &str) -> bool {
-        self.whole_cards
-            .get(run)
-            .is_some_and(|calls| calls.contains(call_id))
+        self.run_ui.card_whole(run, call_id)
     }
 
     /// Folds the stretch of calls starting at `first_call`, or opens it,
@@ -100,10 +86,7 @@ impl Workspace {
         folded: bool,
         cx: &mut Context<Self>,
     ) {
-        self.stretch_folds
-            .entry(run.clone())
-            .or_default()
-            .insert(first_call.to_owned(), !folded);
+        self.run_ui.set_stretch_folded(run, first_call, !folded);
         self.rows_changed(cx);
     }
 
@@ -115,11 +98,7 @@ impl Workspace {
         first_call: &str,
         default: bool,
     ) -> bool {
-        self.stretch_folds
-            .get(run)
-            .and_then(|folds| folds.get(first_call))
-            .copied()
-            .unwrap_or(default)
+        self.run_ui.stretch_folded(run, first_call, default)
     }
 
     /// Runs what the query box holds against the store.
@@ -211,10 +190,10 @@ impl Workspace {
         let paned = self.pane_title.is_some()
             && self
                 .current()
-                .is_some_and(|run| self.pane_open.contains(&run.id));
+                .is_some_and(|run| self.run_ui.pane_is_open(&run.id));
         if paned {
             if let Some(run) = self.current().map(|run| run.id.clone()) {
-                self.pane_open.remove(&run);
+                self.run_ui.close_pane(&run);
             }
             self.details_open = true;
         } else {
@@ -247,15 +226,13 @@ impl Workspace {
 
     /// Whether the pane of `run` is open.
     pub fn pane_is_open(&self, run: &RunId) -> bool {
-        self.pane_open.contains(run)
+        self.run_ui.pane_is_open(run)
     }
 
     /// Opens or closes the current run's pane.
     pub fn toggle_pane(&mut self, cx: &mut Context<Self>) {
-        if let Some(run) = self.current().map(|run| run.id.clone())
-            && !self.pane_open.remove(&run)
-        {
-            self.pane_open.insert(run);
+        if let Some(run) = self.current().map(|run| run.id.clone()) {
+            self.run_ui.toggle_pane(&run);
         }
         cx.notify();
     }
@@ -263,7 +240,7 @@ impl Workspace {
     /// Opens the current run's pane, as a plugin asked.
     pub fn open_pane(&mut self, cx: &mut Context<Self>) {
         if let Some(run) = self.current().map(|run| run.id.clone()) {
-            self.pane_open.insert(run);
+            self.run_ui.open_pane(&run);
         }
         cx.notify();
     }
@@ -293,13 +270,7 @@ impl Workspace {
             return None;
         }
         let fresh = pane.as_ref().map_or(0, |(_, pane)| pane.fresh);
-        if self
-            .pane_seen
-            .insert(id.clone(), fresh)
-            .is_some_and(|seen| fresh > seen)
-        {
-            self.pane_open.insert(id.clone());
-        }
+        self.run_ui.observe_pane_fresh(&id, fresh);
         let (plugin, pane) = pane?;
         let tree = format!("{plugin}-pane-{}", id.0);
         let origin = crate::plugins::Origin::at(&at);
