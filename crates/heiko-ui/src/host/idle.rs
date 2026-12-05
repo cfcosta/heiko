@@ -72,24 +72,26 @@ impl Host {
     /// Notes what a turn of `run` left: the context its request held,
     /// with the reply.
     pub(super) fn turn_ended(
-        idle: &Mutex<HashMap<RunId, Idle>>,
+        run_table: &Mutex<super::RunTable>,
         run: &RunId,
         usage: &heiko_ai::message::Usage,
     ) {
-        let mut idle = idle.lock().expect("not poisoned");
-        evict_idle_if_full(&mut idle, run);
+        let mut rt = run_table.lock().expect("not poisoned");
+        let idle = &mut rt.idle;
+        evict_idle_if_full(idle, run);
         idle.entry(run.clone()).or_default().tokens =
             usage.input + usage.cache_read + usage.cache_write + usage.output;
     }
 
     /// Notes the settings `run`'s last request went with.
     pub(super) fn run_ended(
-        idle: &Mutex<HashMap<RunId, Idle>>,
+        run_table: &Mutex<super::RunTable>,
         run: &RunId,
         request: Settings,
     ) {
-        let mut idle = idle.lock().expect("not poisoned");
-        evict_idle_if_full(&mut idle, run);
+        let mut rt = run_table.lock().expect("not poisoned");
+        let idle = &mut rt.idle;
+        evict_idle_if_full(idle, run);
         idle.entry(run.clone()).or_default().request = Some(request);
     }
 
@@ -102,8 +104,9 @@ impl Host {
             return;
         }
         let generation = {
-            let mut idle = self.idle.lock().expect("not poisoned");
-            evict_idle_if_full(&mut idle, run);
+            let mut rt = self.run_table();
+            let idle = &mut rt.idle;
+            evict_idle_if_full(idle, run);
             let entry = idle.entry(run.clone()).or_default();
             entry.generation += 1;
             entry.generation
@@ -163,7 +166,8 @@ impl Host {
         policy: IdlePolicy,
     ) -> Option<CacheLapse> {
         let (model_id, worth) = {
-            let idle = self.idle.lock().expect("not poisoned");
+            let rt = self.run_table();
+            let idle = &rt.idle;
             let entry = idle.get(run)?;
             let model_id = entry.request.as_ref()?.model.clone();
             let window = self
@@ -207,7 +211,8 @@ impl Host {
         let cancel = CancellationToken::new();
         let done = CancellationToken::new();
         let request = {
-            let mut idle = self.idle.lock().expect("not poisoned");
+            let mut rt = self.run_table();
+            let idle = &mut rt.idle;
             let Some(entry) = idle.get_mut(run) else {
                 return Ok(None);
             };
@@ -226,7 +231,7 @@ impl Host {
         };
         let _done = done.drop_guard();
         let compacted = self.compact_with(run, request, cancel).await;
-        if let Some(idle) = self.idle.lock().expect("not poisoned").get_mut(run)
+        if let Some(idle) = self.run_table().idle.get_mut(run)
         {
             idle.compacting = None;
         }
@@ -290,7 +295,8 @@ impl Host {
     /// not.
     pub(super) async fn stop_compacting(&self, run: &RunId) {
         let compacting = {
-            let mut idle = self.idle.lock().expect("not poisoned");
+            let mut rt = self.run_table();
+            let idle = &mut rt.idle;
             let entry = idle.entry(run.clone()).or_default();
             entry.generation += 1;
             entry.compacting.clone()

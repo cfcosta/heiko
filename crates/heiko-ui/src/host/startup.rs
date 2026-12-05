@@ -261,8 +261,9 @@ impl Host {
         // The runs of this session, and the workspaces they work in,
         // which the store may not name yet.
         let (live, live_workspaces): (HashSet<String>, Vec<String>) = {
-            let sessions = self.sessions.lock().expect("not poisoned");
-            let running = self.runs.lock().expect("not poisoned");
+            let rt = self.run_table();
+            let sessions = &rt.sessions;
+            let running = &rt.runs;
             (
                 sessions
                     .keys()

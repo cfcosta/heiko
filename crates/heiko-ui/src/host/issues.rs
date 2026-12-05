@@ -121,7 +121,8 @@ impl Host {
             return Some(issue);
         }
         let issue = stored_issue(&self.store, &run.0).await?;
-        let mut sessions = self.sessions.lock().expect("not poisoned");
+        let mut rt = self.run_table();
+        let sessions = &mut rt.sessions;
         if let Some(session) = sessions.get_mut(run) {
             session.issue = Some(issue.clone());
         }

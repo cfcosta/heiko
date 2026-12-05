@@ -141,7 +141,7 @@ impl Host {
     /// Whether sub-agents ever waited to land on `run` this session: its
     /// turns then hold and drain its queue.
     pub(super) fn has_lane(&self, run: &RunId) -> bool {
-        self.lanes.lock().expect("not poisoned").contains_key(run)
+        self.run_table().lanes.contains_key(run)
     }
 
     /// Does `f` with `main`'s lane, restored from the store the first
@@ -153,7 +153,7 @@ impl Host {
     ) -> anyhow::Result<R> {
         let mut f = Some(f);
         if let Some(lane) =
-            self.lanes.lock().expect("not poisoned").get_mut(main)
+            self.run_table().lanes.get_mut(main)
         {
             return Ok(f.take().expect("once")(lane));
         }
@@ -165,7 +165,8 @@ impl Host {
             .filter_map(|(_, body)| serde_json::from_str(body).ok())
             .collect();
         // Restored once: another call may have restored it meanwhile.
-        let mut lanes = self.lanes.lock().expect("not poisoned");
+        let mut rt = self.run_table();
+        let lanes = &mut rt.lanes;
         let lane = lanes
             .entry(main.clone())
             .or_insert_with(|| Lane::restore(&records));

@@ -53,7 +53,7 @@ pub(super) enum Ask {
 
 /// [`Conversations`] on this host.
 pub(super) struct HostConversations {
-    pub(super) runs: Arc<Mutex<HashMap<RunId, super::Going>>>,
+    pub(super) run_table: Arc<Mutex<super::RunTable>>,
     pub(super) catalog_state: Arc<Mutex<super::repos::CatalogState>>,
     pub(super) asks: mpsc::UnboundedSender<Ask>,
 }
@@ -96,9 +96,10 @@ impl Conversations for HostConversations {
     }
 
     fn running(&self, run: &str) -> bool {
-        self.runs
+        self.run_table
             .lock()
             .expect("not poisoned")
+            .runs
             .contains_key(&RunId(run.into()))
     }
 
@@ -124,7 +125,13 @@ impl Conversations for HostConversations {
         text: String,
     ) -> HostFuture<'_, anyhow::Result<Waking>> {
         let run = RunId(run.into());
-        if self.runs.lock().expect("not poisoned").contains_key(&run) {
+        if self
+            .run_table
+            .lock()
+            .expect("not poisoned")
+            .runs
+            .contains_key(&run)
+        {
             return Box::pin(async { Ok(Waking::Busy) });
         }
         let (done, answer) = oneshot::channel();

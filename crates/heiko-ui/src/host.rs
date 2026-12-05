@@ -183,6 +183,34 @@ fn child_choice(
     Ok(ModelChoice::new(model, effort))
 }
 
+/// All per-run in-memory state guarded by one lock so starting, tracking,
+/// steering, shipping, and closing a run stay atomic across its fields.
+#[derive(Default)]
+struct RunTable {
+    /// What the host knows of each run of this session.
+    sessions: HashMap<RunId, SessionRun>,
+    /// Each run built in this session: its workspace and the repositories
+    /// its tools reach.
+    working: HashMap<RunId, entering::Working>,
+    /// Pull request drafts written from runs, until they are opened.
+    drafts: HashMap<RunId, PullRequest>,
+    /// Pull requests opened from runs, for pushing their later turns.
+    prs: HashMap<RunId, Vec<OpenPr>>,
+    /// Each run going on: how to steer and cancel it, and whether its
+    /// end went by.
+    runs: HashMap<RunId, Going>,
+    /// What each run going on was steered with and has not read yet.
+    unread: HashMap<RunId, Vec<Prompt>>,
+    /// New chats the interface has no view of yet, with their events
+    /// that came before it.
+    unshown: HashMap<RunId, Vec<RunEvent>>,
+    /// Each main chat's landing queue, restored from the store the
+    /// first time it is asked for (ADR 0024).
+    lanes: HashMap<RunId, queue::Lane>,
+    /// What each chat's last turn left, to compact it while it is idle.
+    idle: HashMap<RunId, idle::Idle>,
+}
+
 pub struct Host {
     /// The agent every run starts from; each run adds its own tools.
     base: Agent,
@@ -209,29 +237,18 @@ pub struct Host {
     /// Repository slots, project list, and in-flight update status under
     /// one lock so catalog reads and repo mutations stay consistent.
     catalog_state: Arc<Mutex<repos::CatalogState>>,
-    /// What the host knows of each run of this session.
-    sessions: Arc<Mutex<HashMap<RunId, SessionRun>>>,
-    /// Each run built in this session: its workspace and the repositories
-    /// its tools reach.
-    working: Mutex<HashMap<RunId, entering::Working>>,
+    /// Per-run in-memory state (`sessions`, `working`, `drafts`, `prs`,
+    /// `runs`, `unread`, `unshown`, `lanes`, `idle`) under one lock.
+    run_table: Arc<Mutex<RunTable>>,
     /// The latest landing forecast asked for in each repository: a pass
     /// an earlier ask started shows nothing once a later one comes.
     forecasts: Arc<Mutex<HashMap<String, u64>>>,
-    /// Pull request drafts written from runs, until they are opened.
-    drafts: Mutex<HashMap<RunId, PullRequest>>,
-    /// Pull requests opened from runs, for pushing their later turns.
-    prs: Arc<Mutex<HashMap<RunId, Vec<OpenPr>>>>,
-    /// Each run going on: how to steer and cancel it, and whether its
-    /// end went by.
-    runs: Arc<Mutex<HashMap<RunId, Going>>>,
     /// Notified whenever a run finishes ending and is removed from `runs`
     /// ([`Host::settle`]).
     settled: Arc<tokio::sync::Notify>,
     /// Each repository's main chat's sub-agents, which run beside it
     /// and outlive its turns (ADR 0026), by repository.
     sub_agents: Mutex<HashMap<String, SubAgents>>,
-    /// What each run going on was steered with and has not read yet.
-    unread: Arc<Mutex<HashMap<RunId, Vec<Prompt>>>>,
     /// Held while heiko wakes a run ([`heiko_ui_plugin::RunWake`]): one
     /// wake at a time, so a second waits for the turn the first starts.
     pub(crate) waking: tokio::sync::Mutex<()>,
@@ -239,13 +256,9 @@ pub struct Host {
     /// while an idle run is starting/resuming (such as an offline phone
     /// replaying multiple queued messages on reconnect).
     follow_ups: Mutex<FollowUpState>,
-    /// New chats the interface has no view of yet, with their events
-    /// that came before it: [`Host::start`] answers once a chat's message
-    /// is stored, and the chat may have said more by then.
-    unshown: Mutex<HashMap<RunId, Vec<RunEvent>>>,
-    /// Exact count of entries in `unshown`, updated under `unshown`'s lock
-    /// so [`Host::hold_unshown`] skips the mutex on the hot streaming path
-    /// whenever no new chat is awaiting its initial view.
+    /// Exact count of entries in `run_table.unshown`, updated under
+    /// `run_table`'s lock so [`Host::hold_unshown`] skips the mutex on the
+    /// hot streaming path whenever no new chat is awaiting its initial view.
     unshown_count: std::sync::atomic::AtomicUsize,
     /// How long a forecast waits for more changes before it starts.
     forecast_wait: std::time::Duration,
@@ -309,17 +322,12 @@ pub struct Host {
     /// The step after which landings stop, as if heiko closed there: for
     /// tests ([`Host::cut_landing_after`]). Encoded via `LandingStep::to_u8`.
     cut_landing: std::sync::atomic::AtomicU8,
-    /// Each main chat's landing queue, restored from the store the
-    /// first time it is asked for (ADR 0024).
-    lanes: Mutex<HashMap<RunId, queue::Lane>>,
     /// Held while a landing queue changes or drains: one at a time.
     /// What each chat's last landing preview found: what the person
     /// confirms when they land it.
     previews: Mutex<HashMap<(RunId, RunId), queue::Preview>>,
     /// Hears of conflicts still on a main chat after its turn.
     conflicts_hook: Option<lanes::ConflictsHook>,
-    /// What each chat's last turn left, to compact it while it is idle.
-    idle: Arc<Mutex<HashMap<RunId, idle::Idle>>>,
     /// What plugins' host halves tell the interface, and its receiving
     /// end until [`Self::attach`] takes it.
     pushes: mpsc::UnboundedSender<heiko_ui_plugin::Push>,
@@ -442,10 +450,15 @@ impl Host {
         self.catalog_state.lock().expect("not poisoned")
     }
 
+    /// Locks the host's per-run in-memory state table.
+    fn run_table(&self) -> std::sync::MutexGuard<'_, RunTable> {
+        self.run_table.lock().expect("not poisoned")
+    }
+
     /// What the host knows of `run` this session.
     fn session_of(&self, run: &RunId) -> SessionRun {
-        let sessions = self.sessions.lock().expect("not poisoned");
-        sessions.get(run).cloned().unwrap_or_default()
+        let rt = self.run_table();
+        rt.sessions.get(run).cloned().unwrap_or_default()
     }
 
     /// Changes what the host knows of `run` this session.
@@ -454,12 +467,7 @@ impl Host {
         run: &RunId,
         f: impl FnOnce(&mut SessionRun) -> R,
     ) -> R {
-        f(self
-            .sessions
-            .lock()
-            .expect("not poisoned")
-            .entry(run.clone())
-            .or_default())
+        f(self.run_table().sessions.entry(run.clone()).or_default())
     }
 
     /// Opens the store and the checkout and builds the agent. Returns the
@@ -578,13 +586,8 @@ impl Host {
     /// Cancels every live run and sub-agent on this host so background run
     /// tasks and their plugin threads exit promptly during teardown.
     pub fn cancel_all(&self) {
-        let runs: Vec<RunId> = self
-            .runs
-            .lock()
-            .expect("not poisoned")
-            .keys()
-            .cloned()
-            .collect();
+        let runs: Vec<RunId> =
+            self.run_table().runs.keys().cloned().collect();
         for run in runs {
             self.cancel(&run);
         }
@@ -669,22 +672,16 @@ impl Host {
             settings: Arc::new(Mutex::new(settings)),
             config,
             catalog_state,
-            sessions: Arc::default(),
-            working: Mutex::default(),
+            run_table: Arc::default(),
             forecasts: Arc::default(),
-            drafts: Mutex::default(),
-            prs: Arc::default(),
-            unshown: Mutex::default(),
             unshown_count: std::sync::atomic::AtomicUsize::new(0),
             forecast_wait: forecast::SETTLE,
             jobs: Arc::default(),
             plugin_jobs,
             background_jobs: true,
             detach_token: tokio_util::sync::CancellationToken::new(),
-            runs: Arc::default(),
             settled: Arc::default(),
             sub_agents: Mutex::default(),
-            unread: Arc::default(),
             waking: tokio::sync::Mutex::new(()),
             follow_ups: Mutex::default(),
             events,
@@ -705,10 +702,8 @@ impl Host {
             catalog_done: std::sync::atomic::AtomicU64::new(0),
             catalog_feed: tokio::sync::watch::Sender::new(None),
             cut_landing: std::sync::atomic::AtomicU8::new(0),
-            lanes: Mutex::default(),
             previews: Mutex::default(),
             conflicts_hook: None,
-            idle: Arc::default(),
             pushes,
             pushed: Some(pushed),
             wakes,
@@ -911,18 +906,25 @@ impl Host {
         }
         drop(cat);
         if closed {
-            self.idle.lock().expect("not poisoned").remove(run);
-            self.drafts.lock().expect("not poisoned").remove(run);
+            {
+                let mut rt = self.run_table();
+                rt.idle.remove(run);
+                rt.drafts.remove(run);
+                rt.sessions.remove(run);
+                rt.working.remove(run);
+                rt.prs.remove(run);
+                rt.unread.remove(run);
+                rt.unshown.remove(run);
+                self.unshown_count.store(
+                    rt.unshown.len(),
+                    std::sync::atomic::Ordering::Release,
+                );
+                rt.lanes.remove(run);
+            }
             self.previews
                 .lock()
                 .expect("not poisoned")
                 .retain(|(child, _), _| child != run);
-            self.sessions.lock().expect("not poisoned").remove(run);
-            self.working.lock().expect("not poisoned").remove(run);
-            self.prs.lock().expect("not poisoned").remove(run);
-            self.unread.lock().expect("not poisoned").remove(run);
-            self.take_unshown(run);
-            self.lanes.lock().expect("not poisoned").remove(run);
         }
         Ok(())
     }
@@ -975,7 +977,7 @@ impl Host {
             // removal right after the check cannot miss the wakeup.
             let notified = self.settled.notified();
             let run_ending = matches!(
-                self.runs.lock().expect("not poisoned").get(run),
+                self.run_table().runs.get(run),
                 Some(going) if going.is_ending()
             );
             if run_ending {
@@ -1002,7 +1004,7 @@ impl Host {
     }
 
     pub fn is_running(&self, run: &RunId) -> bool {
-        self.runs.lock().expect("not poisoned").contains_key(run)
+        self.run_table().runs.contains_key(run)
             || self.sub_agent_running(run)
     }
 
@@ -1475,7 +1477,8 @@ impl Host {
             &self.store,
         );
         {
-            let mut unshown = self.unshown.lock().expect("not poisoned");
+            let mut rt = self.run_table();
+            let unshown = &mut rt.unshown;
             unshown.insert(running.id(), Vec::new());
             self.unshown_count
                 .store(unshown.len(), std::sync::atomic::Ordering::Release);
@@ -1601,7 +1604,8 @@ impl Host {
             &self.store,
         );
         {
-            let mut unshown = self.unshown.lock().expect("not poisoned");
+            let mut rt = self.run_table();
+            let unshown = &mut rt.unshown;
             unshown.insert(running.id(), Vec::new());
             self.unshown_count
                 .store(unshown.len(), std::sync::atomic::Ordering::Release);
@@ -1738,7 +1742,8 @@ impl Host {
         // The interface holds its events until it has its view, which
         // comes once the message is stored ([`Host::take_unshown`]).
         {
-            let mut unshown = self.unshown.lock().expect("not poisoned");
+            let mut rt = self.run_table();
+            let unshown = &mut rt.unshown;
             unshown.insert(forked.id(), Vec::new());
             self.unshown_count
                 .store(unshown.len(), std::sync::atomic::Ordering::Release);
@@ -2175,10 +2180,10 @@ impl Host {
     ) -> (RunId, Started) {
         let id = run.id();
         {
-            let mut sessions = self.sessions.lock().expect("not poisoned");
+            let mut rt = self.run_table();
             // A run that goes on keeps the issue it has.
-            let before = sessions.remove(&id).unwrap_or_default();
-            sessions.insert(
+            let before = rt.sessions.remove(&id).unwrap_or_default();
+            rt.sessions.insert(
                 id.clone(),
                 SessionRun {
                     repo: Some(repo.to_owned()),
@@ -2188,20 +2193,13 @@ impl Host {
                     issue: before.issue,
                 },
             );
+            rt.working.insert(id.clone(), built.working);
+            rt.runs.insert(id.clone(), Going::live(run.control()));
         }
-        self.working
-            .lock()
-            .expect("not poisoned")
-            .insert(id.clone(), built.working);
-        self.runs
-            .lock()
-            .expect("not poisoned")
-            .insert(id.clone(), Going::live(run.control()));
         let events = self.events.clone();
         let pushes = self.pushes.clone();
-        let runs = self.runs.clone();
+        let run_table = self.run_table.clone();
         let settled = self.settled.clone();
-        let idle = self.idle.clone();
         let (stored, on_stored) = tokio::sync::oneshot::channel();
         let mut stored = Some(stored);
         self.runtime.spawn(async move {
@@ -2222,14 +2220,17 @@ impl Host {
                     match &event {
                         RunEvent::RunEnd { run, .. } if *run == id => {
                             ended_sent = true;
-                            if let Some(going) =
-                                runs.lock().expect("not poisoned").get_mut(&id)
+                            if let Some(going) = run_table
+                                .lock()
+                                .expect("not poisoned")
+                                .runs
+                                .get_mut(&id)
                             {
                                 going.end();
                             }
                         }
                         RunEvent::TurnEnd { run, usage, .. } if *run == id => {
-                            Host::turn_ended(&idle, &id, usage);
+                            Host::turn_ended(&run_table, &id, usage);
                         }
                         _ => {}
                     }
@@ -2257,7 +2258,7 @@ impl Host {
                             body,
                         });
                     }
-                    Host::run_ended(&idle, &id, outcome.request);
+                    Host::run_ended(&run_table, &id, outcome.request);
                 }
                 Err(error) => {
                     eprintln!("heiko-ui: run {} failed: {error}", id.0);
@@ -2273,7 +2274,7 @@ impl Host {
                     }
                 }
             }
-            runs.lock().expect("not poisoned").remove(&id);
+            run_table.lock().expect("not poisoned").runs.remove(&id);
             settled.notify_waiters();
         });
         (id, Started(Some(on_stored)))
@@ -2355,9 +2356,8 @@ impl Host {
         self.settle(run).await;
         // Only a run still working reads what it is steered with.
         let control = self
+            .run_table()
             .runs
-            .lock()
-            .expect("not poisoned")
             .get(run)
             .and_then(Going::steerable)
             .cloned();
@@ -2378,9 +2378,7 @@ impl Host {
         };
         self.keep_uploads(&prompt.images).await;
         control.steer(prompt.clone());
-        self.unread
-            .lock()
-            .expect("not poisoned")
+        self.run_table().unread
             .entry(run.clone())
             .or_default()
             .push(prompt);
@@ -2455,7 +2453,8 @@ impl Host {
     /// `run` read `text` it was steered with: the message, with its
     /// images.
     pub fn steer_read(&self, run: &RunId, text: &str) -> Option<Prompt> {
-        let mut unread = self.unread.lock().expect("not poisoned");
+        let mut rt = self.run_table();
+        let unread = &mut rt.unread;
         let prompts = unread.get_mut(run)?;
         let at = prompts.iter().position(|unread| unread.text == text)?;
         Some(prompts.remove(at))
@@ -2463,9 +2462,7 @@ impl Host {
 
     /// What `run`, which stopped, was steered with and never read.
     pub fn take_unread(&self, run: &RunId) -> Vec<Prompt> {
-        self.unread
-            .lock()
-            .expect("not poisoned")
+        self.run_table().unread
             .remove(run)
             .unwrap_or_default()
     }
@@ -2473,9 +2470,7 @@ impl Host {
     /// The model `run` last ran on.
     /// The run working in the workspace called `workspace`.
     pub fn run_in(&self, workspace: &str) -> Option<RunId> {
-        self.sessions
-            .lock()
-            .expect("not poisoned")
+        self.run_table().sessions
             .iter()
             .find(|(_, session)| {
                 session.workspace.as_deref() == Some(workspace)
@@ -2560,7 +2555,8 @@ impl Host {
         {
             return false;
         }
-        let mut unshown = self.unshown.lock().expect("not poisoned");
+        let mut rt = self.run_table();
+        let unshown = &mut rt.unshown;
         match unshown.get_mut(event.run()) {
             Some(held) => {
                 held.push(event.clone());
@@ -2573,7 +2569,8 @@ impl Host {
     /// The interface has the view of the new chat `run`: what it said
     /// before, in order, and nothing is held for it any more.
     pub fn take_unshown(&self, run: &RunId) -> Vec<RunEvent> {
-        let mut unshown = self.unshown.lock().expect("not poisoned");
+        let mut rt = self.run_table();
+        let unshown = &mut rt.unshown;
         let events = unshown.remove(run).unwrap_or_default();
         self.unshown_count
             .store(unshown.len(), std::sync::atomic::Ordering::Release);
@@ -2582,7 +2579,7 @@ impl Host {
 
     /// Stops `run`: one of the host's, or a sub-agent going on.
     pub fn cancel(&self, run: &RunId) {
-        if let Some(going) = self.runs.lock().expect("not poisoned").get(run) {
+        if let Some(going) = self.run_table().runs.get(run) {
             going.control().cancel();
             return;
         }

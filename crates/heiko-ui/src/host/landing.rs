@@ -1165,9 +1165,8 @@ impl Host {
         let store = &self.store;
         let kept = run.0.to_string();
         let running: Vec<String> = self
+            .run_table()
             .runs
-            .lock()
-            .expect("not poisoned")
             .keys()
             .map(|run| run.0.to_string())
             .collect();

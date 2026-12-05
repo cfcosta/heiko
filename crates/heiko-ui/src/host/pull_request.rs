@@ -390,9 +390,8 @@ impl Host {
                     local_bookmarks,
                     ..PullRequest::default()
                 };
-                self.drafts
-                    .lock()
-                    .expect("not poisoned")
+                self.run_table()
+                    .drafts
                     .insert(run.clone(), draft.clone());
                 return Ok(draft);
             }
@@ -510,16 +509,15 @@ impl Host {
             siblings,
             local_bookmarks,
         };
-        self.drafts
-            .lock()
-            .expect("not poisoned")
+        self.run_table()
+            .drafts
             .insert(run.clone(), draft.clone());
         Ok(draft)
     }
 
     /// The draft written for `run`, if any.
     pub fn draft(&self, run: &RunId) -> Option<PullRequest> {
-        self.drafts.lock().expect("not poisoned").get(run).cloned()
+        self.run_table().drafts.get(run).cloned()
     }
 
     /// Ships all repositories in `draft` atomically (ADR 0077):
@@ -748,11 +746,10 @@ impl Host {
             merged: false,
         };
         self.store_shipped(run, &record).await?;
-        self.prs
-            .lock()
-            .expect("not poisoned")
+        self.run_table()
+            .prs
             .insert(run.clone(), opened_prs);
-        self.drafts.lock().expect("not poisoned").remove(run);
+        self.run_table().drafts.remove(run);
 
         let issue_prs = record.to_issue_prs();
         self.notify_pr_stage(run, touched_repo_names, issue_prs, "shipped")
@@ -799,7 +796,7 @@ impl Host {
         run: &RunId,
     ) -> anyhow::Result<bool> {
         let Some(mut open_list) =
-            self.prs.lock().expect("not poisoned").get(run).cloned()
+            self.run_table().prs.get(run).cloned()
         else {
             return Ok(false);
         };
@@ -854,9 +851,8 @@ impl Host {
             any_pushed = true;
         }
         if any_pushed {
-            self.prs
-                .lock()
-                .expect("not poisoned")
+            self.run_table()
+                .prs
                 .insert(run.clone(), open_list.clone());
             let local_bookmarks = self
                 .latest_shipped(run)
@@ -885,9 +881,8 @@ impl Host {
 
     /// Whether `run` has an open pull request set that takes its later turns.
     pub fn keeps_pushing(&self, run: &RunId) -> bool {
-        self.prs
-            .lock()
-            .expect("not poisoned")
+        self.run_table()
+            .prs
             .get(run)
             .is_some_and(|list| {
                 list.iter()
@@ -898,7 +893,8 @@ impl Host {
     /// Number of currently open pull requests tracked on `repo_name`.
     pub fn open_pr_count(&self, repo_name: &str) -> u32 {
         let forge_name = self.forge_of(repo_name);
-        let prs = self.prs.lock().expect("not poisoned");
+        let rt = self.run_table();
+        let prs = &rt.prs;
         let mut count = 0u32;
         for list in prs.values() {
             for pr in list {
@@ -921,9 +917,8 @@ impl Host {
         run: &RunId,
     ) -> anyhow::Result<Checks> {
         let open = self
+            .run_table()
             .prs
-            .lock()
-            .expect("not poisoned")
             .get(run)
             .and_then(|list| list.first().cloned())
             .ok_or_else(|| anyhow::anyhow!("No pull request for the run"))?;
@@ -941,7 +936,7 @@ impl Host {
         run: &RunId,
     ) -> anyhow::Result<(Option<PullRequest>, Option<usize>)> {
         let Some(mut list) =
-            self.prs.lock().expect("not poisoned").get(run).cloned()
+            self.run_table().prs.get(run).cloned()
         else {
             return Ok((None, None));
         };
@@ -1012,9 +1007,8 @@ impl Host {
         }
 
         if changed {
-            self.prs
-                .lock()
-                .expect("not poisoned")
+            self.run_table()
+                .prs
                 .insert(run.clone(), list.clone());
             let local_bookmarks = self
                 .latest_shipped(run)
@@ -1069,9 +1063,8 @@ impl Host {
             );
         }
         let mut list = self
+            .run_table()
             .prs
-            .lock()
-            .expect("not poisoned")
             .get(run)
             .cloned()
             .ok_or_else(|| {
@@ -1118,7 +1111,7 @@ impl Host {
             merged: true,
         };
         self.store_shipped(run, &record).await?;
-        self.prs.lock().expect("not poisoned").remove(run);
+        self.run_table().prs.remove(run);
 
         // Fetch `origin/<default-branch>` in each merged repo so local
         // `main` advances cleanly from GitHub!
@@ -1236,7 +1229,8 @@ impl Host {
         }
         let mut out = Vec::new();
         {
-            let mut prs = self.prs.lock().expect("not poisoned");
+            let mut rt = self.run_table();
+            let prs = &mut rt.prs;
             for (run, record) in latest {
                 let run_id = RunId(run.into());
                 if !record.merged && !record.prs.is_empty() {
