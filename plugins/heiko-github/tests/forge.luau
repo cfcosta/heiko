@@ -343,3 +343,72 @@ t.case("merge_pull, update_pull, and fetch_issue talk to GitHub's REST endpoints
 		url = "https://github.com/o/r/issues/7",
 	})
 end)
+
+local REVIEWERS = { "ann", "bob", "cam" }
+local REVIEW_STATES = { "COMMENTED", "APPROVED", "CHANGES_REQUESTED", "DISMISSED" }
+
+local review_gen = t.gen.composite(function(draw)
+	return {
+		user = { login = draw(t.gen.sampled_from(REVIEWERS)) },
+		state = draw(t.gen.sampled_from(REVIEW_STATES)),
+	}
+end)
+
+local function expected_review(reviews, waiting)
+	local latest = {}
+	for _, r in ipairs(reviews) do
+		if r.state == "APPROVED" or r.state == "CHANGES_REQUESTED" or r.state == "DISMISSED" then
+			latest[r.user.login] = r.state
+		end
+	end
+	local approved = false
+	for _, st in pairs(latest) do
+		if st == "CHANGES_REQUESTED" then
+			return "changes_requested"
+		elseif st == "APPROVED" then
+			approved = true
+		end
+	end
+	if waiting then
+		return "pending"
+	elseif approved then
+		return "approved"
+	end
+	return "none"
+end
+
+t.property("pull_status review standing follows latest non-comment verdict per reviewer", function(draw)
+	local reviews = draw(t.gen.lists(review_gen, { max = 10 }))
+	local waiting = draw(t.gen.booleans())
+	local draft = draw(t.gen.booleans())
+	local pr_state = draw(t.gen.sampled_from({ "open", "closed", "merged" }))
+	local requested = waiting and { { login = "dan" } } or {}
+	local http = route({
+		["GET /repos/o/r/pulls/42"] = {
+			json = {
+				state = pr_state == "open" and "open" or "closed",
+				draft = draft,
+				merged = pr_state == "merged",
+				mergeable = true,
+				head = { sha = "sha42" },
+				requested_reviewers = requested,
+			},
+		},
+		["GET /repos/o/r/pulls/42/reviews?per_page=100&page=1"] = { json = reviews },
+		["GET /repos/o/r/commits/sha42/check-runs?per_page=100&page=1"] = { json = { check_runs = {} } },
+	})
+	local r = t.run({ http = http, secrets = { github = true } })
+	local status = r:forge("pull_status", { repo = "o/r", number = 42 })
+	if pr_state == "merged" then
+		t.equal(status.state, "merged")
+		t.equal(status.review, "none")
+		t.equal(status.checks, "none")
+	elseif pr_state == "closed" then
+		t.equal(status.state, "closed")
+		t.equal(status.review, "none")
+		t.equal(status.checks, "none")
+	else
+		t.equal(status.state, draft and "draft" or "open")
+		t.equal(status.review, expected_review(reviews, waiting))
+	end
+end, { cases = 60 })

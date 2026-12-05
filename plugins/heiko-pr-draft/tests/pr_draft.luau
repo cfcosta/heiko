@@ -100,3 +100,83 @@ t.property("compose always starts head with heiko/ and embeds run_id in body", f
 	t.equal(string.find(out.body, run_id, 1, true) ~= nil, true)
 	t.equal(out.summary, heiko.count.plural(changed, "file") .. " over " .. heiko.count.plural(turns, "turn"))
 end, { cases = 50 })
+
+t.case("compose deduplicates Closes refs and omits target repo from sibling_repos", function()
+	local out = draft.compose({
+		repo = "acme/api",
+		base = "main",
+		run_id = "run-123456",
+		run_title = "Task",
+		slug = "task",
+		prompt = "ship feature",
+		answer = "Done.",
+		turns = 1,
+		changed = 1,
+		commits = {},
+		closes = { "acme/api#10", " acme/api#10 ", "", "acme/api#11" },
+		sibling_repos = { "acme/api", "acme/web", "acme/web", "" },
+	})
+	local _, closes10 = string.gsub(out.body, "Closes acme/api#10", "")
+	t.equal(closes10, 1)
+	t.equal(string.find(out.body, "Closes acme/api#11", 1, true) ~= nil, true)
+	t.equal(string.find(out.body, "Paired repositories in this change set: `acme/web`.", 1, true) ~= nil, true, out.body)
+end)
+
+t.property("compose deduplicates Closes refs and never self-links target repo in sibling_repos", function(draw)
+	local repos = { "acme/api", "acme/web", "acme/cli", "acme/docs" }
+	local target = draw(g.sampled_from(repos))
+	local refs_pool = { "acme/api#1", "acme/api#2", "acme/web#3", "", " acme/api#1 " }
+	local closes = draw(g.lists(g.sampled_from(refs_pool), { max = 6 }))
+	local siblings = draw(g.lists(g.sampled_from({ "acme/api", "acme/web", "acme/cli", "acme/docs", "" }), { max = 6 }))
+	local out = draft.compose({
+		repo = target,
+		base = "main",
+		run_id = "abcdef123456",
+		run_title = "Task",
+		slug = "task",
+		prompt = "ship feature",
+		answer = "Done.",
+		turns = 2,
+		changed = 2,
+		commits = {},
+		closes = closes,
+		sibling_repos = siblings,
+	})
+	local seen_ref = {}
+	for _, ref in ipairs(closes) do
+		local trimmed = heiko.text.trim(ref)
+		if trimmed ~= "" then
+			seen_ref[trimmed] = true
+		end
+	end
+	for ref in pairs(seen_ref) do
+		local needle = "Closes " .. ref
+		local count = 0
+		local pos = 1
+		while true do
+			local at = string.find(out.body, needle, pos, true)
+			if not at then
+				break
+			end
+			count += 1
+			pos = at + #needle
+		end
+		t.equal(count, 1, "expected exactly one " .. needle .. " in:\n" .. out.body)
+	end
+	local paired_line = string.match(out.body, "Paired repositories in this change set: ([^\n]+)")
+	local expected_siblings = {}
+	local seen_sib = {}
+	for _, s in ipairs(siblings) do
+		local trimmed = heiko.text.trim(s)
+		if trimmed ~= "" and trimmed ~= target and not seen_sib[trimmed] then
+			seen_sib[trimmed] = true
+			table.insert(expected_siblings, trimmed)
+		end
+	end
+	if #expected_siblings == 0 then
+		t.equal(paired_line, nil)
+	else
+		t.equal(paired_line, "`" .. table.concat(expected_siblings, "`, `") .. "`.")
+		t.equal(string.find(paired_line, "`" .. target .. "`", 1, true), nil)
+	end
+end, { cases = 60 })

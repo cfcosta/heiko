@@ -89,16 +89,34 @@ function M.compose(input: { [string]: any }): { [string]: any }
 	if type(issue_title) == "string" and heiko.text.trim(issue_title) ~= "" then
 		title_source = issue_title
 	end
+	local target_repo = heiko.text.trim(tostring(heiko.values.opt(input.repo) or ""))
 	local extras = {}
 	if type(input.closes) == "table" then
+		local seen_closes = {}
 		for _, ref in ipairs(input.closes) do
-			if type(ref) == "string" and ref ~= "" then
-				table.insert(extras, "Closes " .. ref)
+			if type(ref) == "string" then
+				local trimmed = heiko.text.trim(ref)
+				if trimmed ~= "" and not seen_closes[trimmed] then
+					seen_closes[trimmed] = true
+					table.insert(extras, "Closes " .. trimmed)
+				end
 			end
 		end
 	end
 	if type(input.sibling_repos) == "table" and #input.sibling_repos > 0 then
-		table.insert(extras, "Paired repositories in this change set: `" .. table.concat(input.sibling_repos, "`, `") .. "`.")
+		local siblings, seen_siblings = {}, {}
+		for _, repo_name in ipairs(input.sibling_repos) do
+			if type(repo_name) == "string" then
+				local trimmed = heiko.text.trim(repo_name)
+				if trimmed ~= "" and trimmed ~= target_repo and not seen_siblings[trimmed] then
+					seen_siblings[trimmed] = true
+					table.insert(siblings, trimmed)
+				end
+			end
+		end
+		if #siblings > 0 then
+			table.insert(extras, "Paired repositories in this change set: `" .. table.concat(siblings, "`, `") .. "`.")
+		end
 	end
 	local footer = "Made with heiko from run `" .. run_id .. "`"
 	if type(issue_id) == "string" and issue_id ~= "" then
