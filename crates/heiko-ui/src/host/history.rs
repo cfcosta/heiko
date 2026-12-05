@@ -131,6 +131,11 @@ pub(super) async fn stored_view(
             turn,
         });
     }
+    if let Some(raw) = &record.ending
+        && let Ok(ending) = serde_json::from_str::<Ending>(raw)
+    {
+        view.ending = Some(ending);
+    }
     Ok(view)
 }
 
@@ -140,6 +145,14 @@ pub(super) async fn stored_ending(
     run: &str,
     listed: Option<&HashSet<String>>,
 ) -> anyhow::Result<Option<Ending>> {
+    let Some(record) = store.run(run).await? else {
+        return Ok(None);
+    };
+    if let Some(raw) = &record.ending
+        && let Ok(ending) = serde_json::from_str::<Ending>(raw)
+    {
+        return Ok(Some(ending));
+    }
     if !store.plugin_entries(run, DROPPED_RECORD).await?.is_empty() {
         return Ok(Some(Ending::Dropped));
     }
@@ -158,9 +171,6 @@ pub(super) async fn stored_ending(
             prs: shipped.prs.len().max(shipped.local_bookmarks.len()),
         }));
     }
-    let Some(record) = store.run(run).await? else {
-        return Ok(None);
-    };
     let entered = entered_of(store, run).await?;
     let (landings, links) = match record.kind {
         RunKind::Fork { parent, .. } | RunKind::Subagent { parent, .. } => {
@@ -448,7 +458,9 @@ async fn history_with(
         })
         .collect();
     for view in &mut views {
-        view.ending = endings.get(&*view.id.0).cloned();
+        if view.ending.is_none() {
+            view.ending = endings.get(&*view.id.0).cloned();
+        }
     }
     for (parent, fork) in forks {
         if let Some(view) = views.iter_mut().find(|view| view.id == parent) {

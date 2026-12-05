@@ -642,6 +642,13 @@ impl Host {
                 merged: true,
             };
             self.store_shipped(run, &record).await?;
+            self.record_ending(
+                run,
+                &Ending::Merged {
+                    prs: record.local_bookmarks.len(),
+                },
+            )
+            .await?;
             self.cleanup_shipped_workspaces(run).await;
             self.notify_pr_stage(run, touched_repo_names, Vec::new(), "merged")
                 .await;
@@ -1122,6 +1129,13 @@ impl Host {
             merged: true,
         };
         self.store_shipped(run, &record).await?;
+        self.record_ending(
+            run,
+            &Ending::Merged {
+                prs: prs_count.max(record.local_bookmarks.len()),
+            },
+        )
+        .await?;
         self.run_table()
             .entry(run)
             .shipping

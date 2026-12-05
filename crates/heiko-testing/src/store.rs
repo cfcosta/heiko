@@ -44,6 +44,7 @@ pub enum StoreOp {
     FinishRun,
     InterruptRunning,
     SetTitle,
+    SetEnding,
     ReopenRun,
     Subagents,
     Run,
@@ -327,6 +328,11 @@ impl Backend for FaultyStore {
     async fn set_title(&self, run: &str, title: &str) -> Result<()> {
         self.check(StoreOp::SetTitle)?;
         self.inner.set_title(run, title).await
+    }
+
+    async fn set_ending(&self, run: &str, ending: &str) -> Result<()> {
+        self.check(StoreOp::SetEnding)?;
+        self.inner.set_ending(run, ending).await
     }
 
     async fn reopen_run(&self, run: &str, model: &str) -> Result<RunRecord> {

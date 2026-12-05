@@ -148,6 +148,9 @@ pub struct RunRecord {
     pub error: Option<String>,
     /// A model's short name for the run, once one is written.
     pub title: Option<String>,
+    /// Terminal ending JSON once the run has ended for good (dropped,
+    /// landed, or merged).
+    pub ending: Option<String>,
     /// When the run started, as SQLite's `strftime` writes it
     /// (`2026-09-28T14:03:11.402Z`).
     pub created_at: String,
@@ -283,6 +286,9 @@ pub trait Backend: Debug + Send + Sync {
 
     /// Names the run `title`, in place of any name it had.
     async fn set_title(&self, run: &str, title: &str) -> Result<()>;
+
+    /// Records the run's terminal ending JSON (dropped, landed, or merged).
+    async fn set_ending(&self, run: &str, ending: &str) -> Result<()>;
 
     /// Opens a finished run again, to go on from where it stopped on
     /// `model`: it is `running` again, without its result or error, and

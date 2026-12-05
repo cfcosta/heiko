@@ -468,7 +468,8 @@ impl Host {
         repository.forget_run(&child).await?;
         // Its workspace has the same name in each repository: the name
         // goes with the last.
-        if self.ending_of(&child).await?.is_some() {
+        if let Some(ending) = self.ending_of(&child).await? {
+            self.record_ending(&child, &ending).await?;
             self.session(&child, |run| run.workspace.take());
         }
         Ok(record)
@@ -727,6 +728,19 @@ impl Host {
             }
         }
 
+        let home_changes = results
+            .iter()
+            .find(|(repo_id, _)| home_id.as_ref() == Some(repo_id))
+            .map(|(_, landing)| landing.changes.len())
+            .unwrap_or(0);
+        self.record_ending(
+            child,
+            &Ending::Landed {
+                on: parent.clone(),
+                changes: home_changes,
+            },
+        )
+        .await?;
         self.session(child, |run| run.workspace.take());
         let _ =
             tokio::fs::remove_dir_all(self.runs_dir().join(&child_workspace))
@@ -969,6 +983,7 @@ impl Host {
                 TurnUsage::default(),
             )
             .await?;
+        self.record_ending(child, &Ending::Dropped).await?;
         Ok(())
     }
 

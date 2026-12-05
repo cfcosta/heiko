@@ -2434,6 +2434,19 @@ impl Host {
         stored_ending(&self.store, &run.0, Some(&listed)).await
     }
 
+    /// Persists `run`'s terminal [`Ending`] directly on the `runs.ending`
+    /// column so future checks are O(1) lookups without scanning plugin
+    /// entries.
+    pub(super) async fn record_ending(
+        &self,
+        run: &RunId,
+        ending: &Ending,
+    ) -> anyhow::Result<()> {
+        let encoded = serde_json::to_string(ending)?;
+        self.store.set_ending(&run.0, &encoded).await?;
+        Ok(())
+    }
+
     /// Fails, saying why, when `run` landed or was dropped: going on
     /// would rebuild its workspace and a new head, `refs/heiko/runs/<run>`,
     /// that nothing lands.

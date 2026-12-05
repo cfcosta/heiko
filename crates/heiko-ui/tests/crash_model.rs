@@ -330,6 +330,15 @@ impl Backend for FusedStore {
         self.inner.set_title(run, title).await
     }
 
+    async fn set_ending(
+        &self,
+        run: &str,
+        ending: &str,
+    ) -> heiko_store::Result<()> {
+        self.write("set_ending")?;
+        self.inner.set_ending(run, ending).await
+    }
+
     async fn reopen_run(
         &self,
         run: &str,

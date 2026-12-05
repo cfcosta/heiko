@@ -1513,3 +1513,25 @@ fn concurrent_reopen_run_allows_at_most_one_winner() {
         assert_eq!(winners.len(), 1);
     });
 }
+
+#[test]
+fn set_ending_persists_on_run_record() {
+    block_on_io(async {
+        let store = heiko_store_sqlite::memory().await.unwrap();
+        store.create_run(&new_run("r1")).await.unwrap();
+        assert_eq!(store.run("r1").await.unwrap().unwrap().ending, None);
+
+        store.set_ending("r1", "\"Dropped\"").await.unwrap();
+        assert_eq!(
+            store.run("r1").await.unwrap().unwrap().ending.as_deref(),
+            Some("\"Dropped\"")
+        );
+        assert_eq!(
+            store.recent_runs(10).await.unwrap()[0].ending.as_deref(),
+            Some("\"Dropped\"")
+        );
+
+        let err = store.set_ending("missing", "\"Dropped\"").await.unwrap_err();
+        assert!(matches!(err, heiko_store::StoreError::UnknownRun(id) if id == "missing"));
+    });
+}

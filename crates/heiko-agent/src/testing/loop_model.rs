@@ -709,6 +709,13 @@ impl Backend for Flaky {
     ) -> heiko_store::Result<()> {
         self.track(self.inner.set_title(run, title)).await
     }
+    async fn set_ending(
+        &self,
+        run: &str,
+        ending: &str,
+    ) -> heiko_store::Result<()> {
+        self.track(self.inner.set_ending(run, ending)).await
+    }
     async fn reopen_run(
         &self,
         run: &str,

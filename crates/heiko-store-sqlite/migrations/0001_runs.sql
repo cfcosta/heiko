@@ -14,6 +14,7 @@ CREATE TABLE runs (
   result        TEXT,                       -- final output; JSON when typed
   error         TEXT,
   title         TEXT,                       -- a model's short name for the run, once written
+  ending        TEXT,                       -- terminal ending JSON (dropped/landed/merged), once ended for good
   created_at    TEXT NOT NULL,
   updated_at    TEXT NOT NULL
 ) STRICT;

@@ -283,6 +283,7 @@ mod tests {
             result: None,
             error: None,
             title: None,
+            ending: None,
             created_at: String::new(),
         }
     }
