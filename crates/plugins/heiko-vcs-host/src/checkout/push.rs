@@ -1,8 +1,7 @@
 //! Pushing a checkout's work to the remote it came from, with `git`
-//! through jj-lib (`docs/reference/vcs.md`, "Pushing", ADR 0023):
-//! trunk's own commits as they are, so their commit and change ids stay,
-//! and a chat's commits replayed onto the remote's trunk for a pull
-//! request.
+//! through jj-lib (`docs/reference/vcs.md`, "Pushing", ADR 0077): a
+//! chat's commits replayed onto the remote's trunk for a pull request.
+//! Trunk itself is never pushed.
 //!
 //! jj-lib's push spawns `git`, the one place heiko runs it. The token
 //! reaches `git` through its environment only: a credential helper set
@@ -20,10 +19,10 @@
     reason = "runs only inside a job in spawn_blocking (ADR 0028)"
 )]
 
-use std::{collections::HashSet, sync::Arc};
+use std::sync::Arc;
 
 use futures_util::StreamExt as _;
-use heiko_ui_plugin::vcs::{Pushed, Remote, StackChange};
+use heiko_ui_plugin::vcs::Remote;
 use jj_lib::{
     backend::CommitId,
     commit::Commit,
@@ -34,7 +33,6 @@ use jj_lib::{
         GitSidebandLineTerminator,
         GitSubprocessCallback,
         GitSubprocessOptions,
-        import_refs,
         push_updates,
     },
     merge::{Diff, Merge},
@@ -43,12 +41,11 @@ use jj_lib::{
     ref_name::{RefName, RemoteName, WorkspaceName},
     repo::{ReadonlyRepo, Repo as _},
     revset::{RevsetExpression, UserRevsetExpression},
-    rewrite::CommitRewriter,
     settings::{SignBehavior, UserSettings},
 };
 use pollster::block_on;
 
-use super::{CheckoutRepo, commit, import_options, range};
+use super::{CheckoutRepo, commit};
 use crate::{
     error::VcsError,
     revsets::{ConfigRevsets, remote_heads},
@@ -77,90 +74,6 @@ impl CheckoutRepo {
         let repo = self.load()?;
         let name = self.trunk_name()?;
         Ok(upstream(&repo, &name).map(|id| id.hex()))
-    }
-
-    /// Trunk's commits the remote does not have, oldest first: what
-    /// trunk has that the remote's trunk, as the last fetch or push
-    /// left it, lacks. The main chat's work waiting to be pushed.
-    pub fn unpushed(&self) -> Result<Vec<StackChange>, VcsError> {
-        let repo = self.load()?;
-        let Some((name, local)) = self.trunk_bookmark(&repo) else {
-            return Ok(Vec::new());
-        };
-        range(&repo, &local, upstream(&repo, &name).as_ref())
-    }
-
-    /// Pushes trunk to the remote's branch of the same name, as a
-    /// fast-forward: the commits themselves, so they keep their commit
-    /// and change ids. Refuses when one of them holds a conflict, and
-    /// with [`VcsError::PushRejected`] when the remote's branch moved
-    /// since the last fetch: fetching puts trunk's commits on top of the
-    /// remote's, and the push can go again. Once pushed, the Git store's
-    /// branch names the pushed commit, so nothing is ahead any more.
-    pub fn push_trunk(&self, remote: Remote) -> Result<Pushed, VcsError> {
-        let lock = self.lock()?;
-        let repo = self.load()?;
-        let (name, local) = self
-            .trunk_bookmark(&repo)
-            .ok_or_else(|| VcsError::NoChange(self.trunk_name_or_main()))?;
-        let before = upstream(&repo, &name);
-        let changes = range(&repo, &local, before.as_ref())?;
-        let pushed = Pushed {
-            branch: name.clone(),
-            from: before.as_ref().map(|id| id.hex()),
-            to: local.hex(),
-            changes,
-        };
-        if pushed.changes.is_empty() {
-            return Ok(pushed);
-        }
-        let mut conflicts: Vec<String> = Vec::new();
-        for change in pushed.changes.iter().filter(|change| change.conflict) {
-            let tree = commit(&repo, &change.commit_id)?.tree();
-            for path in crate::ops::conflict_paths(&tree) {
-                if !conflicts.contains(&path) {
-                    conflicts.push(path);
-                }
-            }
-        }
-        if !conflicts.is_empty() {
-            return Err(VcsError::ConflictedTrunk(conflicts.join(", ")));
-        }
-        let revsets = self.revsets()?;
-        let pushing = RevsetExpression::commits(vec![local.clone()])
-            .ancestors()
-            .minus(&known(&repo, &revsets)?.ancestors());
-        self.refuse_private(&repo, &revsets, &pushing)?;
-        let repo = self.sign_before_push(&lock, repo, &revsets, &local)?;
-        // Signing rewrote the commits it signed: trunk names the new
-        // ones.
-        let (_, local) = self
-            .trunk_bookmark(&repo)
-            .ok_or_else(|| VcsError::NoChange(self.trunk_name_or_main()))?;
-        let pushed = Pushed {
-            to: local.hex(),
-            changes: range(&repo, &local, before.as_ref())?,
-            ..pushed
-        };
-        self.push_ref(&repo, &remote, &name, before.as_ref(), &local)?;
-        // The remote has trunk now: so does the Git store's
-        // remote-tracking branch, as a fetch would leave it, and jj's
-        // record of it.
-        let git = lock.git()?;
-        let store = self.git()?;
-        store
-            .reference(
-                format!("{}{name}", crate::clone::TRACKING),
-                gix::ObjectId::from_bytes_or_panic(local.as_bytes()),
-                gix::refs::transaction::PreviousValue::Any,
-                format!("heiko: push {name}"),
-            )
-            .map_err(|error| VcsError::PushRemote(error.to_string()))?;
-        let mut tx = repo.start_transaction();
-        block_on(import_refs(tx.repo_mut(), &import_options(false)))
-            .map_err(VcsError::ImportBranches)?;
-        crate::colocate::commit(tx, format!("push {name}"), &git)?;
-        Ok(pushed)
     }
 
     /// Copies of `commits` (full hex ids, oldest first, each on the one
@@ -286,68 +199,6 @@ impl CheckoutRepo {
         Ok(())
     }
 
-    /// With `git.sign-on-push`, signs the commits a push of `head` sends
-    /// (what the remote's bookmarks do not reach) that are mutable,
-    /// unsigned, and the person's own, rebasing what stands on them, in
-    /// one operation (jj-cli's `sign_commits_before_push`). Returns the
-    /// repository after.
-    fn sign_before_push(
-        &self,
-        lock: &crate::lock::RepoLock,
-        repo: Arc<ReadonlyRepo>,
-        revsets: &ConfigRevsets,
-        head: &CommitId,
-    ) -> Result<Arc<ReadonlyRepo>, VcsError> {
-        let settings = &self.inner.settings;
-        if !settings.get_bool("git.sign-on-push")? {
-            return Ok(repo);
-        }
-        let to_push = RevsetExpression::commits(remote_heads(
-            repo.as_ref(),
-            RemoteName::new(REMOTE),
-        ))
-        .range(&RevsetExpression::commits(vec![head.clone()]))
-        .minus(&revsets.immutable_heads(repo.as_ref())?.ancestors());
-        // Evaluated whole, as jj-cli's `sign_commits_before_push` does:
-        // an `at_operation()` in `immutable_heads()` sees that
-        // operation's commits.
-        let to_push = revsets.evaluate(
-            repo.as_ref(),
-            "revset-aliases.immutable_heads()",
-            &to_push,
-        )?;
-        let to_push: Vec<CommitId> =
-            block_on(to_push.stream().collect::<Vec<_>>())
-                .into_iter()
-                .collect::<Result<_, _>>()?;
-        let mut unsigned = HashSet::new();
-        for id in to_push {
-            if needs_signing(settings, &repo.store().get_commit(&id)?) {
-                unsigned.insert(id);
-            }
-        }
-        if unsigned.is_empty() {
-            return Ok(repo);
-        }
-        let mut tx = repo.start_transaction();
-        block_on(tx.repo_mut().transform_descendants(
-            unsigned.iter().cloned().collect(),
-            async |rewriter: CommitRewriter<'_>| {
-                let sign = unsigned.contains(rewriter.old_commit().id());
-                let builder = rewriter.reparent();
-                let builder = if sign {
-                    builder.set_sign_behavior(SignBehavior::Own)
-                } else {
-                    builder
-                };
-                builder.write().await?;
-                Ok(())
-            },
-        ))?;
-        block_on(tx.repo_mut().rebase_descendants())?;
-        crate::colocate::commit(tx, "sign commits before pushing", &lock.git()?)
-    }
-
     /// With `git.sign-on-push`, signs the copies under `head` that
     /// [`CheckoutRepo::replay`] made, down to `expected` or the first
     /// commit jj records, where the person wrote them and they are
@@ -445,11 +296,6 @@ impl CheckoutRepo {
             });
         }
         Ok(())
-    }
-
-    /// Trunk's name, or `main` when it cannot be read: for errors.
-    fn trunk_name_or_main(&self) -> String {
-        self.trunk_name().unwrap_or_else(|_| "main".into())
     }
 }
 

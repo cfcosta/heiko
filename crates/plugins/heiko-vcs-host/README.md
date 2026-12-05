@@ -20,7 +20,7 @@ sweeping what old runs left, and pushing.
 | `Spawn`, `SubAgents`                       | The `spawn` tool, and the sub-agents running beside their caller                                  |
 | `RefusingSpawn`, `RefusingWait`            | The same tools on sub-agents: declared so caches match, refusing every call                       |
 | `sweep`                                    | Which workspaces and bookmarks of finished runs go (`plan`, `CheckoutRepo::sweep`)                |
-| `Remote`, `Pushed`                         | Where `CheckoutRepo::push_branch` (and the unused `push_trunk`) push, and what they pushed        |
+| `Remote`                                   | Where `CheckoutRepo::push_branch` pushes                                                          |
 | `VcsError`, `CloneError`, `TransferError`  | What goes wrong; `VcsError` is what the tools hand the model                                      |
 | `VcsHost`                                  | heiko-vcs's `HostHalf`, for heiko's plugin registry                                               |
 | `ChangeInfo`, `FileChange`, `Landing`, ... | The result shapes, re-exported from `heiko-vcs`                                                   |

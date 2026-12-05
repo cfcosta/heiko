@@ -85,11 +85,6 @@ pub enum VcsError {
     Push(#[source] jj_lib::git::GitPushError),
     #[error("Cannot set the remote to push to: {0}")]
     PushRemote(String),
-    #[error(
-        "Trunk's changes hold conflicts in {0}. Resolve them in the main \
-         chat before pushing."
-    )]
-    ConflictedTrunk(String),
     #[error("Would conflict: {}", .0.join(", "))]
     WouldConflict(Vec<String>),
     #[error("No heiko checkout at {}", .0.display())]

@@ -214,6 +214,22 @@ fn sanitize_branch_tail(raw: &str) -> String {
 }
 
 impl Host {
+    /// A failed push of a pull request's branch to `full_name`: one the
+    /// forge refused (an HTTP 403) says why in the forge's words, what a
+    /// person reads in place of Git's answer; any other, as it is.
+    async fn explain_push(
+        &self,
+        error: anyhow::Error,
+        full_name: &str,
+    ) -> anyhow::Error {
+        match self.forge() {
+            Some(forge) if refused(&error) => {
+                anyhow::anyhow!(forge.push_refused(full_name).await)
+            }
+            _ => error,
+        }
+    }
+
     /// Where `repo` pushes: its repository on the forge, with the
     /// forge's sign-in.
     pub(super) async fn forge_remote(
@@ -638,10 +654,18 @@ impl Host {
         let mut first_opened: Option<(Opened, String)> = None;
 
         for (idx, item) in planned.into_iter().enumerate() {
-            let head = item
+            let head = match item
                 .repository
                 .push_branch(item.remote, item.branch.clone(), None, item.copy)
-                .await?;
+                .await
+            {
+                Ok(head) => head,
+                Err(error) => {
+                    return Err(self
+                        .explain_push(error, &item.forge_repo)
+                        .await);
+                }
+            };
             let opened = forge
                 .open_pull(OpenPull {
                     repo: item.forge_repo.clone(),
@@ -797,14 +821,22 @@ impl Host {
             let Some(last) = replayed.commits.last() else {
                 continue;
             };
-            let head = repository
+            let head = match repository
                 .push_branch(
                     remote,
                     open.branch.clone(),
                     Some(open.head.clone()),
                     last.copy.clone(),
                 )
-                .await?;
+                .await
+            {
+                Ok(head) => head,
+                Err(error) => {
+                    return Err(self
+                        .explain_push(error, &open.forge_repo)
+                        .await);
+                }
+            };
             open.head = head;
             open.change = last.change.change_id.clone();
             any_pushed = true;
@@ -1255,5 +1287,30 @@ pub(super) async fn watch_checks(
             () = host.detach_token.cancelled() => return,
             () = tokio::time::sleep(std::time::Duration::from_secs(15)) => {}
         }
+    }
+}
+
+/// Whether Git's answer is the forge refusing the push: an HTTP 403.
+fn refused(error: &anyhow::Error) -> bool {
+    format!("{error:#}").contains("The requested URL returned error: 403")
+}
+
+#[cfg(test)]
+mod push_tests {
+    /// A push the forge refused is Git's HTTP 403, as jj-lib's push
+    /// relays it; another failure is not.
+    #[test]
+    fn a_refused_push_is_the_forges_403() {
+        let refused = anyhow::anyhow!(
+            "Cannot push: Git process failed: External git program failed:\n\
+             fatal: unable to access 'https://github.com/cfcosta/rust-dev-tools.nix.git/': \
+             The requested URL returned error: 403"
+        );
+        assert!(super::refused(&refused));
+        let gone = anyhow::anyhow!(
+            "Cannot push: fatal: unable to access 'https://github.com/o/r.git/': \
+             Could not resolve host: github.com"
+        );
+        assert!(!super::refused(&gone));
     }
 }

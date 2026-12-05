@@ -184,7 +184,7 @@ loading:
   files are checked out: each tool's snapshot and transaction, and
   each `CheckoutRepo` write (`update`, `add_workspace`,
   `add_workspace_from_snapshot`, `forget_workspace`, `abandon_between`,
-  `remove_head`, `push_trunk`, `push_branch`). Runs work in
+  `remove_head`, `push_branch`). Runs work in
   workspaces of one repository at the same time, and two operations
   that started from the same one would fork jj's operation log: a
   commit two of them rewrote
@@ -237,8 +237,6 @@ person's own `jj` commands from its own in the operation log:
   | `heiko: abandon <n> changes`            | a sweep, a dropped child, a sub-agent's end            |
   | `heiko: remove bookmark <name>`         | `remove_head` of a branch                              |
   | `heiko: move run heads to refs/heiko`   | opening a checkout whose runs' heads were bookmarks    |
-  | `heiko: push <branch>`                  | `push_trunk`                                           |
-  | `heiko: sign commits before pushing`    | `push_trunk` with `git.sign-on-push`                   |
 
 - jj-lib writes an operation of its own when it makes a repository or
   a workspace (`add workspace '<name>'`). heiko makes both without it:
@@ -1488,24 +1486,6 @@ another, as for jj. `Remote { url, token }` says where:
   the checkout until a fetch brings it.
 - `Checkout::upstream()` is GitHub's trunk as the last fetch or push
   left it: what `<trunk>@origin` names.
-- `Checkout::unpushed()` lists trunk's commits that `upstream()` lacks,
-  oldest first. No run commits on trunk now (ADR 0077), so it is empty
-  but for what a person put there; the host no longer reads it.
-- `Checkout::push_trunk(remote)`, which the host no longer calls,
-  pushes trunk to the remote's branch of
-  the same name, with a lease on `upstream()`: the commits themselves,
-  so commit and change ids stay. Nothing to push returns an empty
-  `Pushed`. A commit with conflicts refuses the push. A remote whose
-  branch moved since the last fetch refuses it (`git` rejects the lease
-  or a non-fast-forward): `VcsError::PushRejected`. A remote that
-  refuses for its own reasons, such as a hook or a protected branch, is
-  `VcsError::PushRefused` with its reason. Once pushed, the Git store's
-  remote-tracking branch names the pushed commit and an import moves
-  `<trunk>@origin` there, as a fetch would, so nothing is ahead. The
-  pushed commits are then immutable as upstream's are, when the
-  config's `immutable_heads()` names `<trunk>@origin`, as jj's default
-  does for `main`, `master` and `trunk`, and for the default branch
-  through the `trunk()` a clone writes (see "Scoping rules").
 - `Checkout::replay(commits, onto)` copies commits (oldest first, each on
   the one before) onto `onto`: each copy's tree is jj's three-way merge
   of the copy before (`onto` for the first), the commit's parent tree,
@@ -1525,24 +1505,17 @@ another, as for jj. `Remote { url, token }` says where:
   its `revset-aliases`):
   - `git.private-commits` is a revset, parsed with the person's
     `revset-aliases` and `fileset-aliases`, their email for `mine()`,
-    and the main workspace for `@`. `push_trunk` refuses, before
-    anything is sent, when a commit it would send (trunk's ancestors
-    that neither `<bookmark>@origin` nor `immutable_heads()` reaches)
-    is in it: `VcsError::PrivateCommit`, naming the newest such commit
-    (change id, commit id, first line) and the revset. A pull request
-    sends copies, so `replay` refuses the same way for the commits it
-    copies, before making any copy. The revset is evaluated whole, as
+    and the main workspace for `@`. `replay` refuses, before making
+    any copy, when a commit it would copy is in it:
+    `VcsError::PrivateCommit`, naming the newest such commit (change
+    id, commit id, first line) and the revset. The revset is evaluated whole, as
     jj 0.46 evaluates it, so an `at_operation()` in it that names an
     operation off the repository's line (a concurrent or unpublished
     one) sees that operation's commits.
-  - With `git.sign-on-push`, `push_trunk` first signs each commit it
-    would send that is mutable (not in `immutable_heads()`), unsigned,
-    and the person's own (its author's email is `user.email`), with
-    `signing.*`, as jj's `signing.behavior = "own"` would, and rebases
-    what stands on them, in one operation; trunk then names the signed
-    commits, so their commit ids change and their change ids stay.
-    `push_branch` signs the copies under `head` that `replay` made in
-    the same way, as new hidden copies.
+  - With `git.sign-on-push`, `push_branch` signs the copies under
+    `head` that `replay` made and that are the person's own (their
+    author's email is `user.email`), with `signing.*`, as jj's
+    `signing.behavior = "own"` would, as new hidden copies.
   - A revset in the config that does not parse or resolve fails the
     push with an error naming the setting (`VcsError::ConfigRevset`).
 

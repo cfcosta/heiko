@@ -98,8 +98,6 @@ use heiko_ui_plugin::{
         Link,
         Newest,
         Owner,
-        PushError,
-        Pushed,
         Remote,
         Replayed,
         Repository,
@@ -432,10 +430,6 @@ impl Repository for FusedRepository {
         self.inner.trunk_name()
     }
 
-    fn unpushed(&self) -> HostFuture<'_, anyhow::Result<Vec<StackChange>>> {
-        self.inner.unpushed()
-    }
-
     fn run_head<'a>(
         &'a self,
         run: &'a RunId,
@@ -462,18 +456,6 @@ impl Repository for FusedRepository {
         match self.fuse.write("update") {
             Ok(()) => self.inner.update(from),
             Err(error) => closed(error),
-        }
-    }
-
-    fn push_trunk(
-        &self,
-        to: Remote,
-    ) -> HostFuture<'_, Result<Pushed, PushError>> {
-        match self.fuse.write("push_trunk") {
-            Ok(()) => self.inner.push_trunk(to),
-            Err(error) => {
-                Box::pin(async move { Err(PushError::Failed(error)) })
-            }
         }
     }
 

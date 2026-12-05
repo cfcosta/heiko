@@ -200,59 +200,6 @@ fn authors(commits: &mut [Made]) {
     }
 }
 
-/// Trunk's push: refused, naming the newest private commit, with
-/// nothing sent; otherwise each commit arrives, signed exactly when
-/// `git.sign-on-push` is set and the person wrote it.
-#[hegel::test(test_cases = 40)]
-fn a_trunk_push_refuses_private_commits_and_signs_the_persons(tc: TestCase) {
-    let mut commits = tc.draw(made());
-    authors(&mut commits);
-    let sign = tc.draw(gs::booleans());
-    let origin = Origin::new(&format!("{PRIVATE}git.sign-on-push = {sign}\n"));
-    let main = origin.checkout.main_dir().to_owned();
-    let trunk = origin.checkout.trunk_name().unwrap();
-    let before = origin.origin_ref("main");
-    let ids = commit_all(&origin, &main, &trunk, "m", &commits);
-    let local = origin.checkout.trunk().unwrap();
-    let result = origin.checkout.push_trunk(origin.remote());
-    match commits.iter().rposition(|made| made.private) {
-        Some(newest) => {
-            let error = result.unwrap_err();
-            assert!(matches!(error, VcsError::PrivateCommit { .. }), "{error}");
-            let text = error.to_string();
-            assert!(
-                text.contains(&subject(newest, &commits[newest])),
-                "{text}"
-            );
-            assert!(text.contains(&ids[newest][..12]), "{text}");
-            assert_eq!(origin.origin_ref("main"), before, "nothing sent");
-            assert_eq!(
-                origin.checkout.trunk().unwrap(),
-                local,
-                "nothing signed"
-            );
-        }
-        None => {
-            let pushed = result.unwrap();
-            let expected: Vec<(String, String, bool)> = commits
-                .iter()
-                .enumerate()
-                .map(|(k, made)| {
-                    let email = if made.theirs { OTHER } else { PERSON };
-                    (subject(k, made), email.to_owned(), sign && !made.theirs)
-                })
-                .collect();
-            let before = before.clone().unwrap();
-            assert_eq!(origin.arrived(&format!("{before}..main")), expected);
-            assert_eq!(origin.origin_ref("main"), Some(pushed.to.clone()));
-            assert_eq!(origin.checkout.trunk().unwrap(), pushed.to);
-            if !sign {
-                assert_eq!(pushed.to, local, "nothing rewritten");
-            }
-        }
-    }
-}
-
 /// A pull request's replay refuses a private commit before any copy is
 /// made; its copies arrive signed exactly when `git.sign-on-push` is set
 /// and the person wrote them, and a later push signs only its own.
@@ -367,41 +314,40 @@ fn a_push_runs_the_configured_git() {
     let quoted = |path: &std::path::Path| {
         serde_json::to_string(path.to_str().unwrap()).unwrap()
     };
+    // A chat's one commit, replayed and pushed as its branch.
+    let push = |origin: &Origin| {
+        let trunk = origin.checkout.trunk().unwrap();
+        let chat = origin.checkout.add_workspace("chat", &trunk).unwrap();
+        let ids = commit_all(
+            origin,
+            chat.root(),
+            "heiko/chat",
+            "c",
+            &[Made {
+                theirs: false,
+                private: false,
+            }],
+        );
+        let onto = origin.checkout.upstream().unwrap().unwrap();
+        let copies = origin.checkout.replay(&ids, &onto).unwrap();
+        origin.checkout.push_branch(
+            origin.remote(),
+            "heiko/chat",
+            None,
+            copies.last().unwrap(),
+        )
+    };
     let origin =
         Origin::new(&format!("git.executable-path = {}\n", quoted(&wrapper)));
-    let main = origin.checkout.main_dir().to_owned();
-    let trunk = origin.checkout.trunk_name().unwrap();
-    commit_all(
-        &origin,
-        &main,
-        &trunk,
-        "m",
-        &[Made {
-            theirs: false,
-            private: false,
-        }],
-    );
-    let pushed = origin.checkout.push_trunk(origin.remote()).unwrap();
-    assert_eq!(origin.origin_ref("main"), Some(pushed.to));
+    let head = push(&origin).unwrap();
+    assert_eq!(origin.origin_ref("refs/heads/heiko/chat"), Some(head));
     let ran = std::fs::read_to_string(&log).unwrap();
     assert!(ran.lines().any(|line| line == "push"), "{ran}");
 
     let missing = probe.path().join("no-git");
     let origin =
         Origin::new(&format!("git.executable-path = {}\n", quoted(&missing)));
-    let main = origin.checkout.main_dir().to_owned();
-    let trunk = origin.checkout.trunk_name().unwrap();
-    commit_all(
-        &origin,
-        &main,
-        &trunk,
-        "m",
-        &[Made {
-            theirs: false,
-            private: false,
-        }],
-    );
-    let error = origin.checkout.push_trunk(origin.remote()).unwrap_err();
+    let error = push(&origin).unwrap_err();
     assert!(error.to_string().contains("no-git"), "{error}");
 }
 
@@ -456,10 +402,10 @@ fn unpublished(main: &Path, parent: &str) -> (String, String) {
 }
 
 /// `git.private-commits` naming, through `at_operation()`, the
-/// ancestors of a commit only an unpublished operation has: a trunk push
-/// refuses exactly when that commit stands on one it would send, naming
-/// it, as `jj git push` 0.46 does now that `at_operation()` loads the
-/// operation's commits (jj 0.45 failed to evaluate it).
+/// ancestors of a commit only an unpublished operation has: a branch's
+/// replay refuses exactly when that commit stands on one it would send,
+/// naming it, as `jj git push` 0.46 does now that `at_operation()` loads
+/// the operation's commits (jj 0.45 failed to evaluate it).
 #[hegel::test(test_cases = 20)]
 fn a_private_commits_operation_off_the_line_counts(tc: TestCase) {
     let count: usize = tc.draw(gs::integers().min_value(1).max_value(3));
@@ -468,9 +414,10 @@ fn a_private_commits_operation_off_the_line_counts(tc: TestCase) {
     let on: Option<usize> =
         tc.draw(gs::optional(gs::integers().max_value(count - 1)));
     let origin = Origin::new("");
-    let main = origin.checkout.main_dir().to_owned();
-    let trunk = origin.checkout.trunk_name().unwrap();
-    let before = origin.origin_ref("main").unwrap();
+    let trunk = origin.checkout.trunk().unwrap();
+    let chat = origin.checkout.add_workspace("chat", &trunk).unwrap();
+    let dir = chat.root().to_owned();
+    let onto = origin.checkout.upstream().unwrap().unwrap();
     let commits = vec![
         Made {
             theirs: false,
@@ -478,9 +425,9 @@ fn a_private_commits_operation_off_the_line_counts(tc: TestCase) {
         };
         count
     ];
-    let ids = commit_all(&origin, &main, &trunk, "m", &commits);
-    let parent = on.map_or(before.clone(), |k| ids[k].clone());
-    let (operation, aside) = unpublished(&main, &parent);
+    let ids = commit_all(&origin, &dir, "heiko/chat", "c", &commits);
+    let parent = on.map_or(onto.clone(), |k| ids[k].clone());
+    let (operation, aside) = unpublished(&dir, &parent);
     let config = origin.root.join("config").join("jj").join("config.toml");
     let mut text = std::fs::read_to_string(&config).unwrap();
     text.push_str(&format!(
@@ -493,18 +440,25 @@ fn a_private_commits_operation_off_the_line_counts(tc: TestCase) {
         Origin::identity_in(&origin.root, PERSON),
     )
     .unwrap();
-    let result = checkout.push_trunk(origin.remote());
-    match on {
-        Some(k) => {
-            let error = result.unwrap_err();
+    let branch = "refs/heads/heiko/chat";
+    match (checkout.replay(&ids, &onto), on) {
+        (Err(error), Some(k)) => {
             assert!(matches!(error, VcsError::PrivateCommit { .. }), "{error}");
             let text = error.to_string();
             assert!(text.contains(&ids[k][..12]), "{text}");
-            assert_eq!(origin.origin_ref("main"), Some(before), "nothing sent");
+            assert_eq!(origin.origin_ref(branch), None, "nothing sent");
         }
-        None => {
-            let pushed = result.unwrap();
-            assert_eq!(origin.origin_ref("main"), Some(pushed.to));
+        (Ok(copies), None) => {
+            let head = checkout
+                .push_branch(
+                    origin.remote(),
+                    "heiko/chat",
+                    None,
+                    copies.last().unwrap(),
+                )
+                .unwrap();
+            assert_eq!(origin.origin_ref(branch), Some(head));
         }
+        (result, on) => panic!("{on:?}: {result:?}"),
     }
 }

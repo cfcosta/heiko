@@ -26,15 +26,12 @@ use heiko_ui_plugin::{
         Onto,
         Open,
         Owner,
-        PushError,
-        Pushed,
         Remote,
         Replayed,
         ReplayedCommit,
         RunSpec,
         SetupStep,
         SpawnNotes,
-        StackChange,
         Updated,
     },
 };
@@ -244,12 +241,6 @@ impl vcs::Repository for JjRepository {
         })
     }
 
-    fn unpushed(&self) -> HostFuture<'_, anyhow::Result<Vec<StackChange>>> {
-        Box::pin(async move {
-            Ok(self.checkout.read(|checkout| checkout.unpushed()).await?)
-        })
-    }
-
     fn run_head<'a>(
         &'a self,
         run: &'a RunId,
@@ -298,28 +289,6 @@ impl vcs::Repository for JjRepository {
                 })
             });
             Ok(updated.await?)
-        })
-    }
-
-    /// Counts what trunk has that the remote lacks in the same job as the
-    /// push, so no landing comes between.
-    fn push_trunk(
-        &self,
-        to: Remote,
-    ) -> HostFuture<'_, Result<Pushed, PushError>> {
-        Box::pin(async move {
-            self.checkout
-                .run(move |checkout| match checkout.push_trunk(to) {
-                    Ok(pushed) => Ok(pushed),
-                    Err(VcsError::PushRejected { branch }) => {
-                        let ahead = checkout
-                            .unpushed()
-                            .map_or(0, |changes| changes.len() as u32);
-                        Err(PushError::Moved { branch, ahead })
-                    }
-                    Err(error) => Err(PushError::Failed(error.into())),
-                })
-                .await
         })
     }
 

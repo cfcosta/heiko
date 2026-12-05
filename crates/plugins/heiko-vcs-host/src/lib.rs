@@ -30,8 +30,8 @@
 //! snapshots the working copy first, so edits made with other tools are
 //! never lost, and the writing tools refuse immutable commits. Fetch and
 //! push are left to the host: [`CheckoutRepo::clone`] brings a remote
-//! repository in over HTTPS, and [`CheckoutRepo::push_trunk`]
-//! and [`CheckoutRepo::push_branch`] push through jj-lib, which runs `git`.
+//! repository in over HTTPS, and [`CheckoutRepo::push_branch`] pushes
+//! through jj-lib, which runs `git`.
 
 pub mod checkout;
 mod clone;

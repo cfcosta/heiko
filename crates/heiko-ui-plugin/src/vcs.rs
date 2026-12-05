@@ -143,43 +143,6 @@ pub struct Remote {
     pub token: Option<String>,
 }
 
-/// What pushing trunk pushed: trunk's branch, the remote's commit
-/// before and after (full hex ids), and the changes it took, oldest
-/// first. Nothing was pushed when `changes` is empty.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Pushed {
-    pub branch: String,
-    pub from: Option<String>,
-    pub to: String,
-    pub changes: Vec<StackChange>,
-}
-
-/// Why pushing trunk failed ([`Repository::push_trunk`]).
-#[derive(Debug)]
-pub enum PushError {
-    /// The remote's branch moved since the last fetch: fetching puts
-    /// trunk's `ahead` commits on top of the remote's, and the push can
-    /// go again.
-    Moved {
-        branch: String,
-        ahead: u32,
-    },
-    Failed(anyhow::Error),
-}
-
-impl std::fmt::Display for PushError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::Moved { branch, .. } => {
-                write!(f, "the remote's {branch} moved since the last fetch")
-            }
-            Self::Failed(error) => write!(f, "{error:#}"),
-        }
-    }
-}
-
-impl std::error::Error for PushError {}
-
 /// Where a run's later commits replay ([`Repository::replay_run`]): the
 /// remote branch they went to before.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -579,10 +542,6 @@ pub trait Repository: Send + Sync {
     /// The name of trunk's branch, such as `main`.
     fn trunk_name(&self) -> HostFuture<'_, anyhow::Result<String>>;
 
-    /// Trunk's commits the remote lacks, as the last fetch or push left
-    /// it, oldest first: the main chat's work waiting to be pushed.
-    fn unpushed(&self) -> HostFuture<'_, anyhow::Result<Vec<StackChange>>>;
-
     /// The commit `run`'s head names, in hex: none when it has no head,
     /// or its work was dropped.
     fn run_head<'a>(
@@ -608,14 +567,6 @@ pub trait Repository: Send + Sync {
     /// Brings in what the remote `from` has: new commits, and trunk where
     /// the remote has it now. Runs keep their workspaces and commits.
     fn update(&self, from: Remote) -> HostFuture<'_, anyhow::Result<Updated>>;
-
-    /// Pushes trunk to the remote's branch of the same name, as a
-    /// fast-forward: [`PushError::Moved`] when the remote's branch moved
-    /// since the last fetch.
-    fn push_trunk(
-        &self,
-        to: Remote,
-    ) -> HostFuture<'_, Result<Pushed, PushError>>;
 
     /// `run`'s commits replayed onto the remote's trunk as the last fetch
     /// left it, so a pull request carries only the run's own work. With
