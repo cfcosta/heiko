@@ -71,29 +71,32 @@ pub const COALESCE_WINDOW: Duration = Duration::from_millis(16);
 /// What `exec_command` waits for a command to end, unless told.
 pub const DEFAULT_YIELD_MS: u64 = 10_000;
 
-/// The shortest wait, and the longest for a call that sends input.
+/// The shortest wait, and the longest `exec_command` waits when asked.
 pub const MIN_YIELD_MS: u64 = 250;
-pub const MAX_YIELD_MS: u64 = 30_000;
+pub const MAX_YIELD_MS: u64 = 3_600_000;
 
-/// What `write_stdin` waits when it sends input and is not told.
+/// What `write_stdin` waits when it sends input and is not told, and
+/// the longest wait for a call that sends input.
 pub const DEFAULT_WRITE_YIELD_MS: u64 = 1_000;
+pub const MAX_WRITE_YIELD_MS: u64 = 30_000;
 
 /// A call that only polls waits at least this long, and at most
 /// [`MAX_POLL_MS`]: an empty poll is for waiting.
 pub const MIN_POLL_MS: u64 = 5_000;
-pub const MAX_POLL_MS: u64 = 300_000;
+pub const MAX_POLL_MS: u64 = 3_600_000;
 
 const EXEC_DESCRIPTION: &str = "Run a shell command in the working \
-directory, on a terminal. Waits up to `yield_time_ms` (default 10000ms; \
-leave it out for normal commands instead of passing short 1s yields) for \
-it to end and returns its output and exit code. A command still running \
-then is kept going in the background: the result says `process <id> is \
-still running`, and `write_stdin` with that id reads more of its output, \
-or sends it input. Output is cut to the last 2000 lines or 50KB per call. \
-Set `tty` to true for a command that reads input; otherwise its stdin is \
-closed. Set `notify` to true on a long command (a build, a test run, a CI \
-watch) to be told when it ends — do not run tight manual polling loops \
-while waiting on it.";
+directory, on a terminal. Waits up to `yield_time_ms` (default 10000ms, \
+up to 3600000ms; leave it out for normal commands instead of passing \
+short 1s yields, or set a longer wait for multi-minute builds and test \
+suites) for it to end and returns its output and exit code. A command \
+still running then is kept going in the background: the result says \
+`process <id> is still running`, and `write_stdin` with that id reads \
+more of its output, or sends it input. Output is cut to the last 2000 \
+lines or 50KB per call. Set `tty` to true for a command that reads \
+input; otherwise its stdin is closed. Set `notify` to true on a long \
+command (a build, a test run, a CI watch) to be told when it ends — do \
+not run tight manual polling loops while waiting on it.";
 
 const WRITE_DESCRIPTION: &str = "Send input to a process `exec_command` \
 left running, or read its new output. `chars` is written to its terminal \
@@ -130,7 +133,7 @@ pub struct ExecArgs {
     /// (optional)
     pub workdir: Option<String>,
     /// Milliseconds to wait for it to end before returning with it still
-    /// running (optional, 10000; 250 to 30000)
+    /// running (optional, 10000; 250 to 3600000)
     pub yield_time_ms: Option<u64>,
     /// Run it with its stdin on the terminal, so `write_stdin` can send it
     /// input (optional, false: stdin is closed)
@@ -148,7 +151,7 @@ pub struct WriteArgs {
     /// Text to write to its terminal (optional: leave out to only poll)
     pub chars: Option<String>,
     /// Milliseconds to wait for output (optional; 250 to 30000 with
-    /// input, 5000 to 300000 without)
+    /// input, 5000 to 3600000 without)
     pub yield_time_ms: Option<u64>,
 }
 
@@ -257,11 +260,7 @@ impl AgentTool for ExecCommand {
         if ctx.cancel.is_cancelled() {
             return Err(aborted());
         }
-        let window = Duration::from_millis(
-            args.yield_time_ms
-                .unwrap_or(DEFAULT_YIELD_MS)
-                .clamp(MIN_YIELD_MS, MAX_YIELD_MS),
-        );
+        let window = exec_yield_window(args.yield_time_ms);
         let dir = match &args.workdir {
             Some(workdir) => {
                 let dir = self.root.resolve_checked_async(workdir).await?;
@@ -377,15 +376,7 @@ impl AgentTool for WriteStdin {
             .into());
         };
         let chars = args.chars.unwrap_or_default();
-        let window = if chars.is_empty() {
-            args.yield_time_ms
-                .unwrap_or(MIN_POLL_MS)
-                .clamp(MIN_POLL_MS, MAX_POLL_MS)
-        } else {
-            args.yield_time_ms
-                .unwrap_or(DEFAULT_WRITE_YIELD_MS)
-                .clamp(MIN_YIELD_MS, MAX_YIELD_MS)
-        };
+        let window = write_yield_window(&chars, args.yield_time_ms);
         if ctx.cancel.is_cancelled() {
             return Err(aborted());
         }
@@ -409,15 +400,34 @@ impl AgentTool for WriteStdin {
                 })?;
             }
         }
-        report(
-            &self.processes,
-            &process,
-            &ctx,
-            Duration::from_millis(window),
-            true,
-        )
-        .await
+        report(&self.processes, &process, &ctx, window, true).await
     }
+}
+
+/// How long `exec_command` waits for a command to finish before returning
+/// with it still running.
+pub fn exec_yield_window(yield_time_ms: Option<u64>) -> Duration {
+    Duration::from_millis(
+        yield_time_ms
+            .unwrap_or(DEFAULT_YIELD_MS)
+            .clamp(MIN_YIELD_MS, MAX_YIELD_MS),
+    )
+}
+
+/// How long `write_stdin` waits for output: an empty `chars` is a pure
+/// poll (`MIN_POLL_MS..=MAX_POLL_MS`), while interactive input uses the
+/// shorter `MIN_YIELD_MS..=MAX_WRITE_YIELD_MS` window.
+pub fn write_yield_window(chars: &str, yield_time_ms: Option<u64>) -> Duration {
+    let ms = if chars.is_empty() {
+        yield_time_ms
+            .unwrap_or(MIN_POLL_MS)
+            .clamp(MIN_POLL_MS, MAX_POLL_MS)
+    } else {
+        yield_time_ms
+            .unwrap_or(DEFAULT_WRITE_YIELD_MS)
+            .clamp(MIN_YIELD_MS, MAX_WRITE_YIELD_MS)
+    };
+    Duration::from_millis(ms)
 }
 
 fn aborted() -> ToolError {

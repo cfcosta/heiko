@@ -117,8 +117,8 @@ done when the call returns keeps running, and a second tool reads it.
   (relative to the working directory; an error when it is not a
   directory) or the working directory.
 - `yield_time_ms` is how long the call waits for the command to end:
-  10000 by default, between 250 and 30000. A command that ends sooner
-  answers at once.
+  10000 by default, between 250 and 3600000 (1 hour). A command that
+  ends sooner answers at once.
 - `tty` puts the command's stdin on the terminal, so `write_stdin` can
   send it input. Off by default: stdin is `/dev/null`, and a program
   that reads it gets end of file.
@@ -152,7 +152,7 @@ done when the call returns keeps running, and a second tool reads it.
   `\u0004` is end of input. A process started without `tty` has no
   input: the call fails, saying so.
 - Without `chars`, the call only polls, and waits at least 5 seconds
-  (5000 to 300000). With them it waits 1000 by default (250 to 30000).
+  (5000 to 3600000). With them it waits 1000 by default (250 to 30000).
 - It answers with what the process wrote since the last call, as
   `exec_command` does. An unknown id fails: `No process N: it ended and
   was reported, or was never started.`
