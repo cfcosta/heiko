@@ -237,10 +237,8 @@ impl Host {
         // No run starts while the sweep reads what the checkouts hold and
         // who owns it: every repository's, taken in the list's order.
         let slots = self.catalog_state().repos.clone();
-        let states: Vec<Arc<RepoState>> = slots
-            .iter()
-            .map(|slot| self.repo_state(&slot.id))
-            .collect();
+        let states: Vec<Arc<RepoState>> =
+            slots.iter().map(|slot| self.repo_state(&slot.id)).collect();
         let mut _permits = Vec::with_capacity(states.len());
         for state in &states {
             _permits.push(state.lock_lifecycle().await);

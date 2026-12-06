@@ -355,33 +355,38 @@ impl<D: Dialer + Clone> LlmSession for OpenRouterSession<D> {
         let dialer = client.auth.dialer.clone();
         let last_refusal = client.last_refusal.clone();
 
-        drive_sse_turn(dialer, last_refusal, turn, "OpenRouter", move || async move {
-            let api_key = client
-                .auth
-                .api_key(&client.account)
-                .await
-                .map_err(|error| {
-                    (error.to_string(), Class::Fatal, error.to_refusal())
-                })?;
-            let base = client
-                .auth
-                .endpoints()
-                .api_base_url
-                .as_str()
-                .trim_end_matches('/');
-            let url = url::Url::parse(&format!("{base}/responses")).map_err(
-                |_| {
-                    (
-                        "invalid OpenRouter Responses API URL".to_owned(),
-                        Class::Fatal,
-                        None,
-                    )
-                },
-            )?;
-            Ok(Request::post_json(url, &body)
-                .bearer(&api_key)
-                .header("HTTP-Referer", APP_REFERER)
-                .header("X-Title", APP_TITLE))
-        })
+        drive_sse_turn(
+            dialer,
+            last_refusal,
+            turn,
+            "OpenRouter",
+            move || async move {
+                let api_key = client
+                    .auth
+                    .api_key(&client.account)
+                    .await
+                    .map_err(|error| {
+                        (error.to_string(), Class::Fatal, error.to_refusal())
+                    })?;
+                let base = client
+                    .auth
+                    .endpoints()
+                    .api_base_url
+                    .as_str()
+                    .trim_end_matches('/');
+                let url = url::Url::parse(&format!("{base}/responses"))
+                    .map_err(|_| {
+                        (
+                            "invalid OpenRouter Responses API URL".to_owned(),
+                            Class::Fatal,
+                            None,
+                        )
+                    })?;
+                Ok(Request::post_json(url, &body)
+                    .bearer(&api_key)
+                    .header("HTTP-Referer", APP_REFERER)
+                    .header("X-Title", APP_TITLE))
+            },
+        )
     }
 }

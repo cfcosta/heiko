@@ -423,9 +423,7 @@ const CLOSING: &str = "Be concise, and say which tests you ran.";
 
 impl Host {
     /// Locks the host's repository/project catalog state.
-    fn catalog_state(
-        &self,
-    ) -> std::sync::MutexGuard<'_, repos::CatalogState> {
+    fn catalog_state(&self) -> std::sync::MutexGuard<'_, repos::CatalogState> {
         self.catalog_state.lock().expect("not poisoned")
     }
 
@@ -880,10 +878,8 @@ impl Host {
         if closed {
             let mut rt = self.run_table();
             rt.close_ui(run);
-            self.unshown_count.store(
-                rt.unshown_len(),
-                std::sync::atomic::Ordering::Release,
-            );
+            self.unshown_count
+                .store(rt.unshown_len(), std::sync::atomic::Ordering::Release);
         }
         Ok(())
     }

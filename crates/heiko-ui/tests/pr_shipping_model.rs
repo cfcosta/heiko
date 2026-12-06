@@ -43,11 +43,7 @@ use heiko_ui::{
     host::{Host, HostConfig},
 };
 use heiko_ui_plugin::forge::MergeMethod;
-use heiko_ui_remote::{
-    models::ModelChoice,
-    view::Ending,
-    workspace::AddTo,
-};
+use heiko_ui_remote::{models::ModelChoice, view::Ending, workspace::AddTo};
 use tokio::sync::mpsc::UnboundedReceiver;
 
 use crate::common::{self, LuauSettings as _, forge::FakeForge};
@@ -182,7 +178,8 @@ impl PrShippingMachine {
         let forge = Arc::new(FakeForge::at(web_url).signed_in("cfcosta"));
         let llm = ScriptedModel::new().turn(|t| t.text("ready"));
         let data = tempfile::tempdir().unwrap();
-        let (host, mut events) = open_host(llm.clone(), forge.clone(), data.path());
+        let (host, mut events) =
+            open_host(llm.clone(), forge.clone(), data.path());
 
         let project = host.block_on(host.create_project("platform")).unwrap();
         host.block_on(host.clone_from_forge_into(
@@ -257,8 +254,10 @@ impl PrShippingMachine {
                 "merged run must record Ending::Merged"
             );
             for i in 0..2 {
-                let trunk =
-                    common::checkout(host, REPO_NAMES[i]).blocking().trunk().unwrap();
+                let trunk = common::checkout(host, REPO_NAMES[i])
+                    .blocking()
+                    .trunk()
+                    .unwrap();
                 if self.open_prs.iter().any(|p| p.repo_idx == i) {
                     let remote_main =
                         git(&self.bares[i], &["rev-parse", "refs/heads/main"]);
@@ -549,8 +548,8 @@ impl PrShippingMachine {
         self.host.take();
         let (reopened, events) =
             open_host(self.llm.clone(), self.forge.clone(), self.data.path());
-        let restored = reopened
-            .block_on(reopened.restore_shipped_pull_requests());
+        let restored =
+            reopened.block_on(reopened.restore_shipped_pull_requests());
         assert!(
             restored.iter().any(|(id, _)| id == &self.run),
             "restarted host must restore live heiko-shipped PR set"
@@ -588,13 +587,16 @@ impl PrShippingMachine {
         let ext_file = format!("external_{}.txt", self.seq);
         std::fs::write(work.join(&ext_file), "ext\n").unwrap();
         git(&work, &["add", &ext_file]);
-        git(&work, &["commit", "--quiet", "-m", "external review commit"]);
+        git(
+            &work,
+            &["commit", "--quiet", "-m", "external review commit"],
+        );
         git(&work, &["push", "--quiet", "origin", &target.branch]);
 
         let run = self.run.clone();
-        let res = self
-            .host()
-            .block_on(self.host().merge_pull_requests(&run, MergeMethod::Squash));
+        let res = self.host().block_on(
+            self.host().merge_pull_requests(&run, MergeMethod::Squash),
+        );
         assert!(
             res.is_err(),
             "merge_pull_requests must refuse when remote head SHA changed"
@@ -622,7 +624,9 @@ impl PrShippingMachine {
         let run = self.run.clone();
         let count = self
             .host()
-            .block_on(self.host().merge_pull_requests(&run, MergeMethod::Squash))
+            .block_on(
+                self.host().merge_pull_requests(&run, MergeMethod::Squash),
+            )
             .unwrap();
         assert_eq!(count, self.open_prs.len());
         self.merged = true;
@@ -766,7 +770,8 @@ fn follow_up_push_after_external_pr_commit_and_refresh_fetches_before_replaying(
             .block_on(m.host().push_later_commits(&run))
             .unwrap()
     );
-    let head = git(&m.bares[0], &["rev-parse", &format!("refs/heads/{branch}")]);
+    let head =
+        git(&m.bares[0], &["rev-parse", &format!("refs/heads/{branch}")]);
     assert!(bare_has(&m.bares[0], &head, "review_suggestion.txt"));
     assert!(bare_has(&m.bares[0], &head, "second.txt"));
     m.check_invariants();

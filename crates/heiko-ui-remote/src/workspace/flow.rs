@@ -87,10 +87,7 @@ impl Flow {
     }
 
     #[state]
-    fn live(
-        queued: &mut Vec<String>,
-        event: &FlowInput<'_>,
-    ) -> Outcome<State> {
+    fn live(queued: &mut Vec<String>, event: &FlowInput<'_>) -> Outcome<State> {
         match event {
             FlowInput::Resume(prev) => {
                 Transition(State::resuming(prev.clone(), Vec::new()))
@@ -321,7 +318,8 @@ mod tests {
             }
 
             // Round-trip through Synced maps preserves exact state.
-            let rebuilt = RunFlows::from_synced_maps(q_map.clone(), r_map.clone());
+            let rebuilt =
+                RunFlows::from_synced_maps(q_map.clone(), r_map.clone());
             assert_eq!(rebuilt.to_synced_maps(), (q_map, r_map));
         }
     }
@@ -388,9 +386,7 @@ mod tests {
 
     #[hegel::test(test_cases = 200)]
     fn run_flow_state_machine_laws(tc: TestCase) {
-        hegel::stateful::machine(FlowModel::new())
-            .steps(25)
-            .run(tc);
+        hegel::stateful::machine(FlowModel::new()).steps(25).run(tc);
     }
 
     #[test]
@@ -399,7 +395,8 @@ mod tests {
         let run = RunId("r1".into());
 
         // Steer typed while resuming survives RunStart, then drains on Steered.
-        flows.start_resuming(run.clone(), RunStatus::Finished(StopReason::Stop));
+        flows
+            .start_resuming(run.clone(), RunStatus::Finished(StopReason::Stop));
         flows.steer(run.clone(), "first".into());
         flows.steer(run.clone(), "second".into());
         flows.run_started(&run);

@@ -64,8 +64,7 @@ fn a_scripted_run_of_many_turns_is_measured() {
     for turn in 0..TURNS {
         let path = format!("notes/{turn}.md");
         let ls = crate::common::script_call("ls", &json!({ "path": "." }));
-        let read =
-            crate::common::script_call("read", &json!({ "path": path }));
+        let read = crate::common::script_call("read", &json!({ "path": path }));
         llm = llm.turn(|t| {
             t.text("Next file.")
                 .tool_call("codemode", ls)

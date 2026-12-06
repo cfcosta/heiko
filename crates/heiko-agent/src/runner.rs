@@ -740,17 +740,11 @@ impl Runner {
         });
         let prompt_in =
             turn_usage.input + turn_usage.cache_read + turn_usage.cache_write;
-        let cached_pct = (prompt_in > 0).then(|| {
-            (turn_usage.cache_read * 100 + prompt_in / 2) / prompt_in
-        });
+        let cached_pct = (prompt_in > 0)
+            .then(|| (turn_usage.cache_read * 100 + prompt_in / 2) / prompt_in);
         let cost_usd = self.total(own).cost.total;
         let meter = format_meter(
-            turn,
-            ctx_tokens,
-            window,
-            cached_pct,
-            cost_usd,
-            elapsed_ms,
+            turn, ctx_tokens, window, cached_pct, cost_usd, elapsed_ms,
         );
         if let Some(Message::ToolResult(last)) = new.last_mut() {
             last.meter = Some(meter);

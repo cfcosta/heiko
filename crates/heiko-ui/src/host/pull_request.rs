@@ -757,10 +757,7 @@ impl Host {
             merged: false,
         };
         self.store_shipped(run, &record).await?;
-        self.run_table()
-            .entry(run)
-            .shipping
-            .open(opened_prs);
+        self.run_table().entry(run).shipping.open(opened_prs);
 
         let issue_prs = record.to_issue_prs();
         self.notify_pr_stage(run, touched_repo_names, issue_prs, "shipped")
@@ -827,19 +824,17 @@ impl Host {
                 head: open.head.clone(),
                 change_id: open.change.clone(),
             };
-            let replayed = match repository
-                .replay_run(run, Some(after.clone()))
-                .await
-            {
-                Ok(replayed) => replayed,
-                Err(_) => {
-                    // An external commit on the PR branch (picked up by
-                    // `refresh_pull_requests`) may not be in the local
-                    // checkout yet; fetch from the remote and retry once.
-                    let _ = self.update_repo(&slot.name).await;
-                    repository.replay_run(run, Some(after)).await?
-                }
-            };
+            let replayed =
+                match repository.replay_run(run, Some(after.clone())).await {
+                    Ok(replayed) => replayed,
+                    Err(_) => {
+                        // An external commit on the PR branch (picked up by
+                        // `refresh_pull_requests`) may not be in the local
+                        // checkout yet; fetch from the remote and retry once.
+                        let _ = self.update_repo(&slot.name).await;
+                        repository.replay_run(run, Some(after)).await?
+                    }
+                };
             let Some(last) = replayed.commits.last() else {
                 continue;
             };
@@ -1136,10 +1131,7 @@ impl Host {
             },
         )
         .await?;
-        self.run_table()
-            .entry(run)
-            .shipping
-            .mark_merged(prs_count);
+        self.run_table().entry(run).shipping.mark_merged(prs_count);
 
         // Fetch `origin/<default-branch>` in each merged repo so local
         // `main` advances cleanly from GitHub!
@@ -1261,9 +1253,7 @@ impl Host {
             for (run, record) in latest {
                 let run_id = RunId(run.into());
                 if !record.merged && !record.prs.is_empty() {
-                    rt.entry(&run_id)
-                        .shipping
-                        .restore_open(record.prs.clone());
+                    rt.entry(&run_id).shipping.restore_open(record.prs.clone());
                 }
                 if let Some(pr) = record.to_pull_request() {
                     out.push((run_id, pr));

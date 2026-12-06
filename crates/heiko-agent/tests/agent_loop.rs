@@ -1541,8 +1541,10 @@ fn last_tool_result_carries_resource_meter_without_polluting_content() {
                     .contains("[meter:")
             );
         }
-        let meter1 =
-            second.meter.as_deref().expect("meter on turn-1 last result");
+        let meter1 = second
+            .meter
+            .as_deref()
+            .expect("meter on turn-1 last result");
         assert!(meter1.contains("turn 1"), "{meter1}");
         assert!(meter1.contains("/200k ("), "{meter1}");
         assert!(meter1.contains("cached 0%"), "{meter1}");

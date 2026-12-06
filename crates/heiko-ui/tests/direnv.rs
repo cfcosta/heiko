@@ -132,10 +132,8 @@ fn host(
 
 /// A turn running `command` with `exec_command`, then one answering.
 fn exec_then_done(llm: ScriptedModel, command: &str) -> ScriptedModel {
-    let args = crate::common::script_call(
-        "exec_command",
-        &json!({ "cmd": command }),
-    );
+    let args =
+        crate::common::script_call("exec_command", &json!({ "cmd": command }));
     llm.turn(move |t| t.tool_call("codemode", args))
         .turn(|t| t.text("done"))
 }

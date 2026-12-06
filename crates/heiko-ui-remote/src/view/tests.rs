@@ -1328,7 +1328,11 @@ mod cases {
                         call_id: card.call_id.clone(),
                         tool: card.tool.clone(),
                         args: card.args().clone(),
-                        result: card.data.result.as_ref().map(|r| r.text.clone()),
+                        result: card
+                            .data
+                            .result
+                            .as_ref()
+                            .map(|r| r.text.clone()),
                         state: card.state.clone(),
                         later: card.data.later.clone(),
                     }),
@@ -1387,7 +1391,8 @@ mod cases {
                             }
                         }));
                         if !is_error && tc.draw(gs::booleans()) {
-                            let code = if tc.draw(gs::booleans()) { 0 } else { 1 };
+                            let code =
+                                if tc.draw(gs::booleans()) { 0 } else { 1 };
                             pending_ends.push((
                                 call_id.clone(),
                                 proc_id,

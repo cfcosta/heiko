@@ -93,7 +93,9 @@ pub enum AuthError {
 impl AuthError {
     pub fn to_refusal(&self) -> Option<Refusal> {
         match self {
-            Self::NotSignedIn(_) => Some(Refusal::sign_in_again(self.to_string())),
+            Self::NotSignedIn(_) => {
+                Some(Refusal::sign_in_again(self.to_string()))
+            }
             _ => None,
         }
     }
@@ -245,9 +247,10 @@ impl<D: Dialer> OpenRouterAuth<D> {
             "code_verifier": pkce.verifier,
             "code_challenge_method": "S256",
         });
-        let req = Request::post_json(self.endpoints.exchange_url.clone(), &body)
-            .header("HTTP-Referer", APP_REFERER)
-            .header("X-Title", APP_TITLE);
+        let req =
+            Request::post_json(self.endpoints.exchange_url.clone(), &body)
+                .header("HTTP-Referer", APP_REFERER)
+                .header("X-Title", APP_TITLE);
         let resp = http::send(&self.dialer, &req).await?;
         if !resp.is_success() {
             return Err(AuthError::ExchangeRejected {
@@ -272,10 +275,7 @@ impl<D: Dialer> OpenRouterAuth<D> {
         let label = key_label
             .filter(|s| !s.trim().is_empty())
             .or_else(|| {
-                exchanged
-                    .user_id
-                    .clone()
-                    .filter(|s| !s.trim().is_empty())
+                exchanged.user_id.clone().filter(|s| !s.trim().is_empty())
             })
             .unwrap_or_else(|| "OpenRouter".into());
         let record = AccountRecord {
@@ -304,7 +304,10 @@ impl<D: Dialer> OpenRouterAuth<D> {
     }
 
     /// Reads the saved API key for `account`.
-    pub async fn api_key(&self, account: &AccountId) -> Result<String, AuthError> {
+    pub async fn api_key(
+        &self,
+        account: &AccountId,
+    ) -> Result<String, AuthError> {
         let record = self
             .store
             .load(account)

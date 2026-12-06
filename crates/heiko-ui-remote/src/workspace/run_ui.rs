@@ -107,7 +107,11 @@ impl RunUiTable {
     /// grew strictly newer than what was previously observed.
     pub(crate) fn observe_pane_fresh(&mut self, run: &RunId, fresh: u64) {
         let row = self.entry(run);
-        if row.pane_seen.replace(fresh).is_some_and(|seen| fresh > seen) {
+        if row
+            .pane_seen
+            .replace(fresh)
+            .is_some_and(|seen| fresh > seen)
+        {
             row.pane_open = true;
         }
     }
@@ -206,7 +210,9 @@ mod tests {
         fn new() -> Self {
             Self {
                 table: RunUiTable::default(),
-                runs: (0..3).map(|i| RunId(format!("run-{i}").into())).collect(),
+                runs: (0..3)
+                    .map(|i| RunId(format!("run-{i}").into()))
+                    .collect(),
                 seen: HashMap::new(),
                 pane_open: HashSet::new(),
                 pane_seen: HashMap::new(),
@@ -217,7 +223,8 @@ mod tests {
         }
 
         fn draw_run(&self, tc: &TestCase) -> RunId {
-            let idx = tc.draw(gs::integers::<usize>().max_value(self.runs.len() - 1));
+            let idx =
+                tc.draw(gs::integers::<usize>().max_value(self.runs.len() - 1));
             self.runs[idx].clone()
         }
 

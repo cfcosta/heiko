@@ -308,7 +308,10 @@ where
 }
 
 fn is_terminal(ev: &AssistantEvent) -> bool {
-    matches!(ev, AssistantEvent::Done { .. } | AssistantEvent::Error { .. })
+    matches!(
+        ev,
+        AssistantEvent::Done { .. } | AssistantEvent::Error { .. }
+    )
 }
 
 /// Async transport adapter that drives [`SseTurn`] over `http::open`.
@@ -392,9 +395,8 @@ where
                             pending.extend(turn.eof());
                         }
                         Err(err) => {
-                            pending.extend(
-                                turn.transport_error(&err.to_string()),
-                            );
+                            pending
+                                .extend(turn.transport_error(&err.to_string()));
                         }
                     }
                 }

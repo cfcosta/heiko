@@ -39,18 +39,14 @@ impl Card {
     fn closed(event: &CardInput) -> Outcome<State> {
         match event {
             CardInput::RequestPreview => Transition(State::previewing()),
-            CardInput::PreviewArrived(result) => {
-                Transition(State::preview(LandingState::Preview(
-                    result.clone(),
-                )))
-            }
+            CardInput::PreviewArrived(result) => Transition(State::preview(
+                LandingState::Preview(result.clone()),
+            )),
             CardInput::StartLanding => Transition(State::landing()),
             CardInput::FinishLandingErr(err)
-            | CardInput::FinishDroppingErr(err) => {
-                Transition(State::preview(LandingState::Preview(Err(
-                    err.clone(),
-                ))))
-            }
+            | CardInput::FinishDroppingErr(err) => Transition(State::preview(
+                LandingState::Preview(Err(err.clone())),
+            )),
             CardInput::AskDrop => Transition(State::confirm_drop()),
             CardInput::StartDropping => Transition(State::dropping()),
             CardInput::FinishLandingOk
@@ -63,18 +59,14 @@ impl Card {
     fn previewing(event: &CardInput) -> Outcome<State> {
         match event {
             CardInput::RequestPreview => Handled,
-            CardInput::PreviewArrived(result) => {
-                Transition(State::preview(LandingState::Preview(
-                    result.clone(),
-                )))
-            }
+            CardInput::PreviewArrived(result) => Transition(State::preview(
+                LandingState::Preview(result.clone()),
+            )),
             CardInput::StartLanding => Transition(State::landing()),
             CardInput::FinishLandingErr(err)
-            | CardInput::FinishDroppingErr(err) => {
-                Transition(State::preview(LandingState::Preview(Err(
-                    err.clone(),
-                ))))
-            }
+            | CardInput::FinishDroppingErr(err) => Transition(State::preview(
+                LandingState::Preview(Err(err.clone())),
+            )),
             CardInput::AskDrop => Transition(State::confirm_drop()),
             CardInput::StartDropping => Transition(State::dropping()),
             CardInput::FinishLandingOk
@@ -111,11 +103,9 @@ impl Card {
             CardInput::FinishLandingOk | CardInput::Cancel => {
                 Transition(State::closed())
             }
-            CardInput::FinishLandingErr(err) => {
-                Transition(State::preview(LandingState::Preview(Err(
-                    err.clone(),
-                ))))
-            }
+            CardInput::FinishLandingErr(err) => Transition(State::preview(
+                LandingState::Preview(Err(err.clone())),
+            )),
             // In-flight landing cannot be clobbered by a late preview or drop.
             CardInput::RequestPreview
             | CardInput::PreviewArrived(_)
@@ -131,18 +121,14 @@ impl Card {
     fn confirm_drop(event: &CardInput) -> Outcome<State> {
         match event {
             CardInput::RequestPreview => Transition(State::previewing()),
-            CardInput::PreviewArrived(result) => {
-                Transition(State::preview(LandingState::Preview(
-                    result.clone(),
-                )))
-            }
+            CardInput::PreviewArrived(result) => Transition(State::preview(
+                LandingState::Preview(result.clone()),
+            )),
             CardInput::StartLanding => Transition(State::landing()),
             CardInput::FinishLandingErr(err)
-            | CardInput::FinishDroppingErr(err) => {
-                Transition(State::preview(LandingState::Preview(Err(
-                    err.clone(),
-                ))))
-            }
+            | CardInput::FinishDroppingErr(err) => Transition(State::preview(
+                LandingState::Preview(Err(err.clone())),
+            )),
             CardInput::AskDrop => Handled,
             CardInput::StartDropping => Transition(State::dropping()),
             CardInput::FinishLandingOk
@@ -157,11 +143,9 @@ impl Card {
             CardInput::FinishDroppingOk | CardInput::Cancel => {
                 Transition(State::closed())
             }
-            CardInput::FinishDroppingErr(err) => {
-                Transition(State::preview(LandingState::Preview(Err(
-                    err.clone(),
-                ))))
-            }
+            CardInput::FinishDroppingErr(err) => Transition(State::preview(
+                LandingState::Preview(Err(err.clone())),
+            )),
             // In-flight drop cannot be clobbered by a late preview or land.
             CardInput::RequestPreview
             | CardInput::PreviewArrived(_)

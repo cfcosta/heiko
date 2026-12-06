@@ -36,7 +36,16 @@ use heiko_demo as demo;
 use heiko_luau_plugins::{Act, Record};
 use heiko_luau_plugins_host::{
     actor::{Actor, Message},
-    runtime::{Context, Hook, Loaded, NoReach, Reach, ToolCall, ToolReply, load},
+    runtime::{
+        Context,
+        Hook,
+        Loaded,
+        NoReach,
+        Reach,
+        ToolCall,
+        ToolReply,
+        load,
+    },
 };
 use heiko_testing::block_on_io;
 use heiko_ui_remote::{
@@ -137,7 +146,13 @@ impl Device {
                 }],
                 ..Default::default()
             };
-            Workspace::new("heiko", vec![demo::retry_after()], catalog, window, cx)
+            Workspace::new(
+                "heiko",
+                vec![demo::retry_after()],
+                catalog,
+                window,
+                cx,
+            )
         });
         let ws = window.root(app).unwrap();
         let events = Events::default();
@@ -489,13 +504,14 @@ impl AskMachine {
             return;
         };
         let was_single = active.single_select_one_q;
-        let key = tc.draw(gs::sampled_from(vec![
-            "1", "2", "right", "left", "enter",
-        ]));
+        let key =
+            tc.draw(gs::sampled_from(vec!["1", "2", "right", "left", "enter"]));
         self.computer.cx.simulate_keystrokes(key);
         let extra = self.serve_from(true);
         assert!(
-            !extra.iter().any(|e| matches!(e, WorkspaceEvent::Say { .. })),
+            !extra
+                .iter()
+                .any(|e| matches!(e, WorkspaceEvent::Say { .. })),
             "ask keystroke must never emit Say: {extra:?}"
         );
         // Law: a single-question single-select ask answered with `1` or `2`
@@ -525,7 +541,9 @@ impl AskMachine {
         });
         let extra = self.serve_from(true);
         assert!(
-            !extra.iter().any(|e| matches!(e, WorkspaceEvent::Say { .. })),
+            !extra
+                .iter()
+                .any(|e| matches!(e, WorkspaceEvent::Say { .. })),
             "composer answer during ask must not emit Say: {extra:?}"
         );
         if was_single {
@@ -622,18 +640,13 @@ impl AskMachine {
         }
         let queued = std::mem::take(&mut self.phone_queue);
         self.phone.apply_all(&queued);
-        let comp_ph = self
-            .computer
-            .ws
-            .read_with(&self.computer.cx, |ws, cx| {
+        let comp_ph =
+            self.computer.ws.read_with(&self.computer.cx, |ws, cx| {
                 ws.composer_placeholder(cx).to_owned()
             });
-        let phone_ph = self
-            .phone
-            .ws
-            .read_with(&self.phone.cx, |ws, cx| {
-                ws.composer_placeholder(cx).to_owned()
-            });
+        let phone_ph = self.phone.ws.read_with(&self.phone.cx, |ws, cx| {
+            ws.composer_placeholder(cx).to_owned()
+        });
         assert_eq!(
             comp_ph, phone_ph,
             "synced phone must match computer composer placeholder"
@@ -666,5 +679,7 @@ impl AskMachine {
 
 #[hegel::test(test_cases = 15, suppress_health_check = [HealthCheck::TooSlow])]
 fn ask_card_lagging_device_and_composer_release(tc: TestCase) {
-    hegel::stateful::machine(AskMachine::new()).steps(16).run(tc);
+    hegel::stateful::machine(AskMachine::new())
+        .steps(16)
+        .run(tc);
 }

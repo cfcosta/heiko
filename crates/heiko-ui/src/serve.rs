@@ -922,11 +922,8 @@ pub fn run_serve_blocking(
 ) -> anyhow::Result<()> {
     let (host, channels) = host.drive(events);
     let handle = host.runtime_handle();
-    let result = handle.block_on(serve_driven(
-        Arc::clone(&host),
-        channels,
-        config,
-    ));
+    let result =
+        handle.block_on(serve_driven(Arc::clone(&host), channels, config));
     drop(host);
     result
 }

@@ -6,23 +6,14 @@
 use std::collections::HashMap;
 
 use heiko_agent::{agent::Prompt, event::RunEvent, tool::RunId};
-use heiko_ui_remote::{
-    models::ModelChoice,
-    pull_request::PullRequest,
-};
+use heiko_ui_remote::{models::ModelChoice, pull_request::PullRequest};
 use statig::{
     Outcome::{self, Handled, Transition},
     blocking::{IntoStateMachineExt as _, StateMachine},
     state_machine,
 };
 
-use super::{
-    Turn,
-    entering,
-    idle,
-    pull_request::OpenPr,
-    queue,
-};
+use super::{Turn, entering, idle, pull_request::OpenPr, queue};
 
 /// What the host knows of one run of this session: the repository it
 /// started in, those it entered since, its workspace, which has the
@@ -454,7 +445,10 @@ impl RunTable {
     }
 
     pub(super) fn preview_count(&self) -> usize {
-        self.entries.values().map(|entry| entry.previews.len()).sum()
+        self.entries
+            .values()
+            .map(|entry| entry.previews.len())
+            .sum()
     }
 }
 
@@ -780,7 +774,10 @@ mod tests {
         let mut table = RunTable::default();
         let idle_run = RunId("idle".into());
         table.entry(&idle_run).session.repo = Some("api".into());
-        table.entry(&idle_run).shipping.save_draft(sample_draft("d"));
+        table
+            .entry(&idle_run)
+            .shipping
+            .save_draft(sample_draft("d"));
         table.close_ui(&idle_run);
         assert!(table.get(&idle_run).is_none());
     }

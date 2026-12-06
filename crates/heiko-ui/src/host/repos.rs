@@ -746,8 +746,7 @@ impl Host {
         &self,
         id: &ProjectId,
     ) -> crate::catalog::Project {
-        let listed =
-            self.catalog_state().list.project(id).cloned();
+        let listed = self.catalog_state().list.project(id).cloned();
         let Some(listed) = listed else {
             return crate::catalog::Project::default();
         };
@@ -881,7 +880,7 @@ impl Host {
         let found = vcs.inspect(folder).await.map_err(NotAdded::Refused)?;
         let listed = {
             let cat = self.catalog_state();
-        let list = &cat.list;
+            let list = &cat.list;
             list.repos
                 .iter()
                 .find(|listed| {
@@ -1022,9 +1021,7 @@ impl Host {
             list.repos.retain(|listed| listed.name != name);
             list.settle();
         }
-        self.catalog_state()
-            .repos
-            .retain(|slot| slot.name != name);
+        self.catalog_state().repos.retain(|slot| slot.name != name);
         if let Err(error) = self.save_list().await {
             eprintln!("heiko-ui: cannot unlist {name}: {error:#}");
         }
@@ -1096,7 +1093,7 @@ impl Host {
             match kind.list {
                 KindList::One { name } => {
                     let mut cat = self.catalog_state();
-            let list = &mut cat.list;
+                    let list = &mut cat.list;
                     let listed = list.repos.iter().any(|listed| {
                         listed.kind.as_deref() == Some(kind.kind)
                             && listed.path == dir
@@ -1132,7 +1129,7 @@ impl Host {
                     }
                     found.sort();
                     let mut cat = self.catalog_state();
-            let list = &mut cat.list;
+                    let list = &mut cat.list;
                     list.repos.retain(|listed| {
                         listed.kind.as_deref() != Some(kind.kind)
                             || found.contains(&listed.path)
@@ -1279,9 +1276,7 @@ impl Host {
     /// Stops listing a project. Its repositories' checkouts and its runs
     /// stay, and History still names it.
     pub async fn hide_project(&self, id: &ProjectId) -> anyhow::Result<()> {
-        self.catalog_state()
-            .list
-            .hide_project(id, true);
+        self.catalog_state().list.hide_project(id, true);
         self.save_list().await
     }
 
@@ -1292,10 +1287,7 @@ impl Host {
         id: &ProjectId,
         name: &str,
     ) -> anyhow::Result<()> {
-        let renamed = self
-            .catalog_state()
-            .list
-            .rename_project(id, name);
+        let renamed = self.catalog_state().list.rename_project(id, name);
         anyhow::ensure!(renamed.is_some(), "No project to name {name}");
         self.save_list().await
     }

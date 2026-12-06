@@ -197,9 +197,7 @@ fn landing_calls_at_once_leave_what_a_landing_may(tc: TestCase) {
 /// succeeds and the stored ending matches the winner.
 #[test]
 fn concurrent_land_and_drop_on_the_same_fork_never_both_succeed() {
-    let write = |path: &str| {
-        serde_json::json!({ "path": format!("repo/{path}"), "content": "x\n" })
-    };
+    let write = |path: &str| serde_json::json!({ "path": format!("repo/{path}"), "content": "x\n" });
     let commit = |message: &str| {
         crate::common::script_call(
             "vcs_commit",
@@ -219,12 +217,7 @@ fn concurrent_land_and_drop_on_the_same_fork_never_both_succeed() {
         until_end(&mut events);
         wait_until_done(&host, &top);
         let fork = host
-            .block_on(host.fork(
-                &top,
-                None,
-                "write c",
-                &ModelChoice::default(),
-            ))
+            .block_on(host.fork(&top, None, "write c", &ModelChoice::default()))
             .unwrap()
             .id;
         until_end(&mut events);

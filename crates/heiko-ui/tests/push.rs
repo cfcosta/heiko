@@ -354,20 +354,52 @@ fn multi_repo_project_ships_prs_and_local_bookmarks_tracks_issues_and_merges_wit
                 ),
             )
         })
-        .turn(|t| t.tool_call("write", write("@api/auth.rs", "pub fn auth() {}\n")))
-        .turn(|t| t.tool_call("codemode", commit_in("api", "feat(api): add auth")))
-        .turn(|t| t.tool_call("write", write("@web/login.ts", "export const login = 1;\n")))
-        .turn(|t| t.tool_call("codemode", commit_in("web", "feat(web): add login")))
+        .turn(|t| {
+            t.tool_call("write", write("@api/auth.rs", "pub fn auth() {}\n"))
+        })
+        .turn(|t| {
+            t.tool_call("codemode", commit_in("api", "feat(api): add auth"))
+        })
+        .turn(|t| {
+            t.tool_call(
+                "write",
+                write("@web/login.ts", "export const login = 1;\n"),
+            )
+        })
+        .turn(|t| {
+            t.tool_call("codemode", commit_in("web", "feat(web): add login"))
+        })
         .turn(|t| t.tool_call("write", write("@notes/plan.md", "shipped\n")))
-        .turn(|t| t.tool_call("codemode", commit_in("notes", "docs(notes): record plan")))
-        .turn(|t| t.text("Implemented auth across api, web, and notes. 8 passed."))
+        .turn(|t| {
+            t.tool_call(
+                "codemode",
+                commit_in("notes", "docs(notes): record plan"),
+            )
+        })
+        .turn(|t| {
+            t.text("Implemented auth across api, web, and notes. 8 passed.")
+        })
         // Follow-up turn while In review:
-        .turn(|t| t.tool_call("write", write("@api/refresh.rs", "pub fn refresh() {}\n")))
-        .turn(|t| t.tool_call("codemode", commit_in("api", "fix(api): refresh token")))
+        .turn(|t| {
+            t.tool_call(
+                "write",
+                write("@api/refresh.rs", "pub fn refresh() {}\n"),
+            )
+        })
+        .turn(|t| {
+            t.tool_call("codemode", commit_in("api", "fix(api): refresh token"))
+        })
         .turn(|t| t.text("Added token refresh."))
         // Stacked fork turn:
-        .turn(|t| t.tool_call("write", write("@web/logout.ts", "export const logout = 1;\n")))
-        .turn(|t| t.tool_call("codemode", commit_in("web", "feat(web): add logout")))
+        .turn(|t| {
+            t.tool_call(
+                "write",
+                write("@web/logout.ts", "export const logout = 1;\n"),
+            )
+        })
+        .turn(|t| {
+            t.tool_call("codemode", commit_in("web", "feat(web): add logout"))
+        })
         .turn(|t| t.text("Added logout in fork."));
 
     let data = tempfile::tempdir().unwrap();

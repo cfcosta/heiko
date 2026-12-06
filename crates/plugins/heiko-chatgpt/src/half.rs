@@ -352,7 +352,10 @@ impl HostHalf for ChatGptHost {
             }
             Act::Cancel => {
                 // Dropping the in-flight handle stops its listener.
-                host.state.lock().expect("not poisoned").cancel(SignIn::None);
+                host.state
+                    .lock()
+                    .expect("not poisoned")
+                    .cancel(SignIn::None);
             }
             Act::Switch { account } => {
                 let id = AccountId::parse(&account).ok_or_else(|| {

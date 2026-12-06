@@ -1623,7 +1623,10 @@ fn non_main_bookmarks_and_has_run_commits_oracle(tc: hegel::TestCase) {
             _ => {
                 // No-op read-only VCS inspection turn.
                 llm = llm.turn(move |t| {
-                    t.tool_call("vcs_status", json!({ "repository": repo_name }))
+                    t.tool_call(
+                        "vcs_status",
+                        json!({ "repository": repo_name }),
+                    )
                 });
             }
         }

@@ -56,7 +56,10 @@ pub struct CallData {
     pub later: Option<Later>,
     /// What came of work its nested calls left going, keyed by nested
     /// call id (`<parent>/<n>`).
-    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    #[serde(
+        default,
+        skip_serializing_if = "std::collections::BTreeMap::is_empty"
+    )]
     pub nested_later: std::collections::BTreeMap<String, Later>,
 }
 
@@ -214,10 +217,9 @@ impl CallData {
     /// end if one arrived, else [`Later::Unseen`] once the parent run
     /// outlived its background work.
     pub fn later_of(&self, id: &str) -> Option<Later> {
-        self.nested_later
-            .get(id)
-            .cloned()
-            .or_else(|| (self.later == Some(Later::Unseen)).then_some(Later::Unseen))
+        self.nested_later.get(id).cloned().or_else(|| {
+            (self.later == Some(Later::Unseen)).then_some(Later::Unseen)
+        })
     }
 
     /// The call ended: its nested calls go, as a stored run never had

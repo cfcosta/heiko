@@ -258,8 +258,12 @@ async fn start_mock_openrouter() -> (String, tokio::task::JoinHandle<()>) {
                 );
                 let _ = socket.write_all(resp.as_bytes()).await;
             } else if first_line.starts_with("GET /api/v1/key ") {
-                assert!(req.contains("authorization: Bearer sk-or-v1-test-key")
-                    || req.contains("Authorization: Bearer sk-or-v1-test-key"));
+                assert!(
+                    req.contains("authorization: Bearer sk-or-v1-test-key")
+                        || req.contains(
+                            "Authorization: Bearer sk-or-v1-test-key"
+                        )
+                );
                 let body = r#"{"data":{"label":"heiko-desktop"}}"#;
                 let resp = format!(
                     "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
@@ -297,12 +301,7 @@ async fn oauth_pkce_exchange_and_streaming_responses_end_to_end() {
     let auth = OpenRouterAuth::with_dialer(store.clone(), endpoints, PlainTcp);
 
     let sign_in = auth.begin_sign_in("http://127.0.0.1:8788/oauth2callback");
-    assert!(
-        sign_in
-            .url
-            .as_str()
-            .contains("code_challenge_method=S256")
-    );
+    assert!(sign_in.url.as_str().contains("code_challenge_method=S256"));
     let signed = auth.exchange("auth_code_1", &sign_in.pkce).await.unwrap();
     assert_eq!(signed.account.label, "heiko-desktop");
     assert_eq!(
@@ -443,8 +442,10 @@ async fn last_refusal_records_request_id_and_clears_on_next_success() {
     assert_eq!(refusal.request_id.as_deref(), Some("req-or-402"));
 
     // Second turn succeeds -> clears stale refusal.
-    let events: Vec<_> =
-        session.respond(&[user_msg("hi again", 3)], 4).collect().await;
+    let events: Vec<_> = session
+        .respond(&[user_msg("hi again", 3)], 4)
+        .collect()
+        .await;
     assert!(matches!(events.last(), Some(AssistantEvent::Done { .. })));
     assert_eq!(client.last_refusal(), None);
 

@@ -801,10 +801,7 @@ async fn ws_steer(chatgpt: &ChatGpt, args: &Args) -> Result<(), Error> {
         };
         let kind = event["type"].as_str().unwrap_or_default().to_owned();
         if kind == "response.created" {
-            let id = event["response"]["id"]
-                .as_str()
-                .unwrap_or("-")
-                .to_owned();
+            let id = event["response"]["id"].as_str().unwrap_or("-").to_owned();
             println!(
                 "+{} ms from start: response.created {id}",
                 started.elapsed().as_millis()

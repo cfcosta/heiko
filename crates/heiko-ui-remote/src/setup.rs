@@ -602,7 +602,10 @@ mod tests {
                     .find(|r| &r.name == name)
                     .expect("cloned repo must appear in picked()");
                 match (expected_state, &entry.clone) {
-                    (CloneState::Cloning { share, .. }, SetupClone::Cloning(s)) => {
+                    (
+                        CloneState::Cloning { share, .. },
+                        SetupClone::Cloning(s),
+                    ) => {
                         assert_eq!(share, s);
                     }
                     (CloneState::Ready, SetupClone::Ready) => {}
@@ -626,17 +629,21 @@ mod tests {
 
         #[rule(weight = 2)]
         fn repos_failed(&mut self, _tc: hegel::TestCase) {
-            self.setup.update(SetupUpdate::ReposFailed("offline".into()));
+            self.setup
+                .update(SetupUpdate::ReposFailed("offline".into()));
             self.repos_state = ReposState::Failed("offline".into());
             self.check();
         }
 
         #[rule(weight = 3)]
         fn repos_loaded(&mut self, tc: hegel::TestCase) {
-            let count = tc.draw(hegel::generators::integers::<usize>().min_value(1).max_value(3));
-            let repos: Vec<RepoChoice> = (0..count)
-                .map(|i| repo(&format!("a/r{i}"), ""))
-                .collect();
+            let count = tc.draw(
+                hegel::generators::integers::<usize>()
+                    .min_value(1)
+                    .max_value(3),
+            );
+            let repos: Vec<RepoChoice> =
+                (0..count).map(|i| repo(&format!("a/r{i}"), "")).collect();
             self.setup.update(SetupUpdate::Repos(repos));
             self.repos_state = ReposState::Ready;
             self.selected.clear();
@@ -645,7 +652,8 @@ mod tests {
 
         #[rule(weight = 3)]
         fn toggle(&mut self, tc: hegel::TestCase) {
-            let i = tc.draw(hegel::generators::integers::<usize>().max_value(2));
+            let i =
+                tc.draw(hegel::generators::integers::<usize>().max_value(2));
             let name = format!("a/r{i}");
             let present = self.setup.repos.iter().any(|r| r.name == name);
             self.setup.toggle(&name);
@@ -657,9 +665,12 @@ mod tests {
 
         #[rule(weight = 4)]
         fn clone_update(&mut self, tc: hegel::TestCase) {
-            let i = tc.draw(hegel::generators::integers::<usize>().max_value(2));
+            let i =
+                tc.draw(hegel::generators::integers::<usize>().max_value(2));
             let name = format!("a/r{i}");
-            let state = match tc.draw(hegel::generators::integers::<u8>().max_value(2)) {
+            let state = match tc
+                .draw(hegel::generators::integers::<u8>().max_value(2))
+            {
                 0 => CloneState::Cloning {
                     share: 0.5,
                     detail: "fetching".into(),

@@ -2984,10 +2984,8 @@ fn fast_tier_runs_keep_direct_read_and_search_tools() {
         .turn(|t| t.text("fast done"));
     let child_llm = ScriptedModel::new().turn(|t| t.text("child done"));
     let (host, mut events) = routed_host(&main_llm, &child_llm);
-    let fast_choice = ModelChoice::new(
-        "gpt-6.2-luna",
-        heiko_ui_remote::models::Effort::Auto,
-    );
+    let fast_choice =
+        ModelChoice::new("gpt-6.2-luna", heiko_ui_remote::models::Effort::Auto);
     let started = host
         .block_on(host.start("inspect files", &fast_choice, REPO))
         .unwrap();

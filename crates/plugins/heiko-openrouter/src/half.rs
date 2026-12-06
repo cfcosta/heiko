@@ -279,7 +279,10 @@ impl HostHalf for OpenRouterHost {
                 }
             }
             Act::Cancel => {
-                host.state.lock().expect("not poisoned").cancel(SignIn::None);
+                host.state
+                    .lock()
+                    .expect("not poisoned")
+                    .cancel(SignIn::None);
                 host.cx.refresh();
             }
             Act::Switch { account } => {
@@ -324,7 +327,8 @@ impl Plan {
             return Some(client.clone());
         }
         let store = Store::at(self.config.as_ref()?.join("openrouter"));
-        let client = OpenRouter::new(OpenRouterAuth::new(store), account.clone());
+        let client =
+            OpenRouter::new(OpenRouterAuth::new(store), account.clone());
         *self.client.lock().expect("not poisoned") =
             Some((account, client.clone()));
         Some(client)
@@ -361,10 +365,9 @@ impl Provider for Plan {
                     StopAction::Open(CREDITS_URL.to_owned()),
                 )),
             ),
-            Recovery::RetryLater => (
-                "OpenRouter rate limit reached".to_owned(),
-                None,
-            ),
+            Recovery::RetryLater => {
+                ("OpenRouter rate limit reached".to_owned(), None)
+            }
             Recovery::Restricted
             | Recovery::FixRequest
             | Recovery::FixClient => {

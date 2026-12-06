@@ -1603,7 +1603,12 @@ fn set_ending_persists_on_run_record() {
             Some("\"Dropped\"")
         );
 
-        let err = store.set_ending("missing", "\"Dropped\"").await.unwrap_err();
-        assert!(matches!(err, heiko_store::StoreError::UnknownRun(id) if id == "missing"));
+        let err = store
+            .set_ending("missing", "\"Dropped\"")
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(err, heiko_store::StoreError::UnknownRun(id) if id == "missing")
+        );
     });
 }

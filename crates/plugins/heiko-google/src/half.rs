@@ -297,7 +297,10 @@ impl HostHalf for GoogleHost {
                 }
             }
             Act::Cancel => {
-                host.state.lock().expect("not poisoned").cancel(SignIn::None);
+                host.state
+                    .lock()
+                    .expect("not poisoned")
+                    .cancel(SignIn::None);
                 host.cx.refresh();
             }
             Act::Switch { account } => {

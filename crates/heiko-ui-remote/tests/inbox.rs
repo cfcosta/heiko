@@ -1441,16 +1441,15 @@ fn root_run_pr_inbox_lifecycle_matches_oracle_across_devices(tc: TestCase) {
             .in_project(ALPHA, ALPHA);
     root_view.status = RunStatus::Finished(StopReason::Stop);
 
-    let apply_both = |computer: &mut Device,
-                      phone: &mut Device,
-                      update: HostUpdate| {
-        computer.ws.update(&mut computer.cx, |ws, cx| {
-            ws.apply(update.clone(), cx);
-        });
-        phone.ws.update(&mut phone.cx, |ws, cx| {
-            ws.apply(update, cx);
-        });
-    };
+    let apply_both =
+        |computer: &mut Device, phone: &mut Device, update: HostUpdate| {
+            computer.ws.update(&mut computer.cx, |ws, cx| {
+                ws.apply(update.clone(), cx);
+            });
+            phone.ws.update(&mut phone.cx, |ws, cx| {
+                ws.apply(update, cx);
+            });
+        };
 
     apply_both(
         &mut computer,

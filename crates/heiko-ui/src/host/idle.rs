@@ -184,8 +184,7 @@ impl Idle {
     }
 
     pub(super) fn record_request(&mut self, request: Settings) {
-        self.0
-            .handle(&IdleInput::RecordRequest(Box::new(request)));
+        self.0.handle(&IdleInput::RecordRequest(Box::new(request)));
     }
 
     pub(super) fn bump_generation(&mut self) -> u64 {
@@ -635,9 +634,7 @@ mod tests {
 
     #[hegel::test(test_cases = 200)]
     fn idle_state_machine_laws(tc: TestCase) {
-        hegel::stateful::machine(IdleModel::new())
-            .steps(25)
-            .run(tc);
+        hegel::stateful::machine(IdleModel::new()).steps(25).run(tc);
     }
 
     #[test]
