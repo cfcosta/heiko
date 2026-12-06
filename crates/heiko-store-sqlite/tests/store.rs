@@ -68,6 +68,8 @@ struct Model {
     runs: BTreeMap<String, ModelRun>,
     /// Every write's tokens: the run, when, and how many.
     spend: Vec<(String, u64, i64)>,
+    /// What plugins spent outside any run: the plugin, when, and USD.
+    outside: Vec<(&'static str, u64, f64)>,
 }
 
 impl Model {
@@ -115,6 +117,11 @@ impl Model {
         let mut spend: BTreeMap<&str, f64> = BTreeMap::new();
         for m in self.runs.values().filter(|m| m.created >= since) {
             for (plugin, (_, _, usd)) in &m.plugins {
+                *spend.entry(plugin).or_default() += usd;
+            }
+        }
+        for (plugin, at, usd) in &self.outside {
+            if *at >= since {
                 *spend.entry(plugin).or_default() += usd;
             }
         }
@@ -433,14 +440,21 @@ impl StoreMachine {
     }
 
     /// Before a write, time passes or it does not: a millisecond, a
-    /// second either side of one, a minute, or up to a few hours.
+    /// second either side of one, a minute, or up to a few hours. Now and
+    /// then the wall clock steps back instead, as NTP or a reset RTC
+    /// moves it.
     fn later(&self, tc: &TestCase) {
         if tc.draw(gs::booleans()) {
             let by = tc.draw(hegel::one_of!(
                 gs::sampled_from(vec![1, 999, 1000, 60_000]),
                 gs::integers::<u64>().min_value(1).max_value(10_000_000),
             ));
-            self.clock.fetch_add(by, Ordering::SeqCst);
+            if tc.draw(gs::integers::<u8>().max_value(7)) == 0 {
+                let now = self.clock.load(Ordering::SeqCst);
+                self.clock.store(now.saturating_sub(by), Ordering::SeqCst);
+            } else {
+                self.clock.fetch_add(by, Ordering::SeqCst);
+            }
         }
     }
 
@@ -559,6 +573,70 @@ impl StoreMachine {
         m.output += i64::from(usage.output_tokens);
         m.cost += usage.cost_usd;
         m.turns += i64::from(usage.turns);
+    }
+
+    /// What an idle compaction made lands on a run at rest like a
+    /// charged turn, and is refused on a running one, which keeps
+    /// everything it had.
+    #[rule]
+    fn append_idle(&mut self, tc: TestCase) {
+        let run = self.pick(&tc);
+        let entries: Vec<Entry> = tc.draw(gs::vecs(entry()).max_size(2));
+        let total = tc.draw(usage());
+        let plugins: Vec<(&'static str, TurnUsage)> = tc.draw(
+            gs::vecs(hegel::tuples!(
+                gs::sampled_from(vec!["heiko-compaction"]),
+                usage(),
+            ))
+            .max_size(1),
+        );
+        self.later(&tc);
+        let appended = self
+            .runtime
+            .block_on(self.store.append_idle(&run, &entries, total, &plugins));
+        if self.model.runs[&run].status == Status::Running {
+            assert!(
+                matches!(appended, Err(StoreError::StillRunning(_))),
+                "{appended:?}"
+            );
+            return;
+        }
+        appended.unwrap();
+        let now = self.now();
+        self.model.spend.push((
+            run.clone(),
+            now,
+            i64::from(total.input_tokens) + i64::from(total.output_tokens),
+        ));
+        let m = self.model.runs.get_mut(&run).unwrap();
+        m.updated = now;
+        m.own.extend(entries);
+        m.input += i64::from(total.input_tokens);
+        m.output += i64::from(total.output_tokens);
+        m.cost += total.cost_usd;
+        m.turns += i64::from(total.turns);
+        for (plugin, usage) in plugins {
+            let line = m.plugins.entry(plugin).or_default();
+            line.0 += i64::from(usage.input_tokens);
+            line.1 += i64::from(usage.output_tokens);
+            line.2 += usage.cost_usd;
+        }
+    }
+
+    /// A plugin's host half spends outside any run: no run counts it,
+    /// the plugin's spend from then on does.
+    #[rule]
+    fn charge_plugin(&mut self, tc: TestCase) {
+        let plugin =
+            tc.draw(gs::sampled_from(vec!["heiko-goal", "heiko-memory"]));
+        let usage = tc.draw(usage());
+        self.later(&tc);
+        self.runtime
+            .block_on(self.store.charge_plugin(plugin, usage))
+            .unwrap();
+        self.model
+            .outside
+            .push((plugin, self.now(), usage.cost_usd));
     }
 
     /// What plugins charged goes to the run's totals with the turn, and
@@ -957,18 +1035,12 @@ impl StoreMachine {
                 "plugin spend from {since}"
             );
         }
-        // Every run started after the epoch, so all of them count.
-        let mut spend: BTreeMap<&str, f64> = BTreeMap::new();
-        for m in model.runs.values() {
-            for (plugin, (_, _, usd)) in &m.plugins {
-                *spend.entry(plugin).or_default() += usd;
-            }
-        }
-        let spend: Vec<(String, f64)> = spend
-            .into_iter()
-            .map(|(plugin, usd)| (plugin.into(), usd))
-            .collect();
-        assert_eq!(store.plugin_spend("1970").await.unwrap(), spend);
+        // Every run started, and every charge outside one came, after
+        // the epoch, so all of them count.
+        assert_eq!(
+            store.plugin_spend("1970").await.unwrap(),
+            model.plugin_spend(0)
+        );
         assert_eq!(
             store.plugin_spend("9999").await.unwrap(),
             Vec::new(),
