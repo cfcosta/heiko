@@ -72,16 +72,29 @@ impl SseDecoder {
     }
 }
 
+/// Where the first event ends: at the first blank line, whatever ends
+/// the line before it and the blank line itself (LF or CRLF, mixed as
+/// the spec allows). Returns the end of the event's block and the length
+/// of the line ends that close it.
 fn find_sse_delimiter(buf: &[u8]) -> Option<(usize, usize)> {
-    let crlf = buf.windows(4).position(|w| w == b"\r\n\r\n");
-    let lf = buf.windows(2).position(|w| w == b"\n\n");
-    match (crlf, lf) {
-        (Some(a), Some(b)) if a < b => Some((a, 4)),
-        (Some(_), Some(b)) => Some((b, 2)),
-        (Some(a), None) => Some((a, 4)),
-        (None, Some(b)) => Some((b, 2)),
-        (None, None) => None,
+    let mut at = 0;
+    while let Some(lf) = buf[at..].iter().position(|&b| b == b'\n') {
+        let end = at + lf;
+        // The line end the block's last line has: `\r\n` or `\n`.
+        let start = if end > 0 && buf[end - 1] == b'\r' {
+            end - 1
+        } else {
+            end
+        };
+        // A blank line right after it.
+        match &buf[end + 1..] {
+            [b'\n', ..] => return Some((start, end + 2 - start)),
+            [b'\r', b'\n', ..] => return Some((start, end + 3 - start)),
+            _ => {}
+        }
+        at = end + 1;
     }
+    None
 }
 
 fn parse_block(block: &[u8]) -> Option<SseEvent> {

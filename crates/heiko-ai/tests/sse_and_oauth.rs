@@ -408,3 +408,78 @@ fn sign_in_machine_ignores_superseded_and_cancelled_completions(tc: TestCase) {
         assert_eq!(drops.load(Ordering::SeqCst) + live, created_handles);
     }
 }
+
+/// Events written with any mix of line ends (each line, the blank line
+/// that ends an event too, by LF or CRLF, as the spec allows) decode to
+/// exactly those events, in any chunking.
+#[hegel::test(test_cases = 200)]
+fn sse_events_decode_with_any_line_ends(tc: TestCase) {
+    let events: Vec<SseEvent> = tc
+        .draw(
+            gs::vecs(
+                gs::vecs(gs::text().alphabet("ab {}:").min_size(1).max_size(6))
+                    .min_size(1)
+                    .max_size(3),
+            )
+            .min_size(1)
+            .max_size(5),
+        )
+        .into_iter()
+        .map(|lines| SseEvent {
+            event: None,
+            data: lines.join("\n"),
+        })
+        .collect();
+    let mut bytes = Vec::new();
+    for event in &events {
+        for line in event.data.split('\n') {
+            bytes.extend(format!("data: {line}").bytes());
+            bytes.extend(if tc.draw(gs::booleans()) {
+                &b"\r\n"[..]
+            } else {
+                b"\n"
+            });
+        }
+        bytes.extend(if tc.draw(gs::booleans()) {
+            &b"\r\n"[..]
+        } else {
+            b"\n"
+        });
+    }
+    let cuts = tc.draw(
+        gs::vecs(gs::integers::<usize>().min_value(1).max_value(8))
+            .max_size(40),
+    );
+    let mut decoder = SseDecoder::new();
+    let mut decoded = Vec::new();
+    let mut pos = 0;
+    for step in cuts {
+        let next = (pos + step).min(bytes.len());
+        decoded.extend(decoder.push(&bytes[pos..next]));
+        pos = next;
+    }
+    decoded.extend(decoder.push(&bytes[pos..]));
+    decoded.extend(decoder.finish());
+    assert_eq!(decoded, events, "{:?}", String::from_utf8_lossy(&bytes));
+}
+
+/// The case found: a line ended by LF and then a blank line ended by
+/// CRLF ended no event, and the next one ran into it.
+#[test]
+fn an_lf_line_then_a_crlf_blank_line_ends_an_event() {
+    let mut decoder = SseDecoder::new();
+    let decoded = decoder.push(b"data: one\n\r\ndata: two\n\n");
+    assert_eq!(
+        decoded,
+        vec![
+            SseEvent {
+                event: None,
+                data: "one".into(),
+            },
+            SseEvent {
+                event: None,
+                data: "two".into(),
+            },
+        ]
+    );
+}
