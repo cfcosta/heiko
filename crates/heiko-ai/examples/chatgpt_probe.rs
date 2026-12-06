@@ -12,6 +12,7 @@
 //! cargo run -p heiko-ai --example chatgpt_probe -- ws-tools    [--model M]
 //! cargo run -p heiko-ai --example chatgpt_probe -- decisions   [--model M] [--path P]
 //! cargo run -p heiko-ai --example chatgpt_probe -- steer       [--model M]
+//! cargo run -p heiko-ai --example chatgpt_probe -- ws-steer    [--model M] [--lite] [--items]
 //! cargo run -p heiko-ai --example chatgpt_probe -- ws-interrupt [--model M] [--lite]
 //! cargo run -p heiko-ai --example chatgpt_probe -- ws-interrupt-late [--model M] [--lite]
 //! cargo run -p heiko-ai --example chatgpt_probe -- ws-lite      [--model M]
@@ -110,6 +111,7 @@ async fn main() -> Result<(), Error> {
         "ws-tools" => ws_probe(&chatgpt, &args, true).await,
         "decisions" => decisions(&chatgpt, &args).await,
         "steer" => steer(&chatgpt, &args).await,
+        "ws-steer" => ws_steer(&chatgpt, &args).await,
         "ws-interrupt" => ws_interrupt(&chatgpt, &args).await,
         "ws-interrupt-late" => ws_interrupt_late(&chatgpt, &args).await,
         "ws-lite" => ws_lite(&chatgpt, &args).await,
@@ -741,6 +743,152 @@ async fn ws_interrupt_late(
         "  it ended with: {:?}",
         next.iter().rev().find(|kind| is_terminal(kind))
     );
+    Ok(())
+}
+
+/// Starts a long response, sends `response.steer` once it streams, and
+/// logs every frame that follows, including any chained continuation
+/// response the server starts on its own when the steer is accepted.
+async fn ws_steer(chatgpt: &ChatGpt, args: &Args) -> Result<(), Error> {
+    let account = account(chatgpt, args)?;
+    let model = model(chatgpt, &account, args).await?;
+    let mut socket = ws_connect(chatgpt, account).await?;
+    let mut body = json!({
+        "type": "response.create",
+        "model": model,
+        "store": false,
+        "input": [user(LONG_PROMPT)],
+    });
+    lite(&mut body, args);
+    println!("\n=== WebSocket response.steer ({model})");
+    println!("send: {body}");
+    socket.send(Message::text(body.to_string())).await?;
+    let started = std::time::Instant::now();
+    let mut response_ids: Vec<String> = Vec::new();
+    let mut deltas_before = 0usize;
+    let mut deltas_after = 0usize;
+    let mut text_after = String::new();
+    let mut steered: Option<std::time::Instant> = None;
+    let mut steer_accepted = false;
+    let mut terminals = 0usize;
+    loop {
+        let wait = match steered {
+            Some(at) => Duration::from_secs(30).saturating_sub(at.elapsed()),
+            None => Duration::from_secs(120),
+        };
+        let message = match tokio::time::timeout(wait, socket.next()).await {
+            Err(_) => {
+                println!("(no frame before timeout)");
+                break;
+            }
+            Ok(None) => {
+                println!("(the connection closed)");
+                break;
+            }
+            Ok(Some(message)) => message?,
+        };
+        let text = match message {
+            Message::Text(text) => text,
+            Message::Close(frame) => {
+                println!("(closed by the server: {frame:?})");
+                break;
+            }
+            _ => continue,
+        };
+        let Ok(event) = serde_json::from_str::<Value>(&text) else {
+            println!("(not JSON) {text}");
+            continue;
+        };
+        let kind = event["type"].as_str().unwrap_or_default().to_owned();
+        if kind == "response.created" {
+            let id = event["response"]["id"]
+                .as_str()
+                .unwrap_or("-")
+                .to_owned();
+            println!(
+                "+{} ms from start: response.created {id}",
+                started.elapsed().as_millis()
+            );
+            response_ids.push(id);
+        }
+        if kind == "response.steer.accepted" {
+            steer_accepted = true;
+        }
+        let delta = kind == "response.output_text.delta";
+        match steered {
+            None => {
+                if delta {
+                    deltas_before += 1;
+                } else if kind != "response.created" {
+                    println!("before: {kind}");
+                }
+            }
+            Some(at) => {
+                if delta {
+                    deltas_after += 1;
+                    text_after.push_str(event["delta"].as_str().unwrap_or(""));
+                } else {
+                    let detail = if is_terminal(&kind) {
+                        let mut response = event["response"].clone();
+                        if let Some(object) = response.as_object_mut() {
+                            object.remove("instructions");
+                            object.remove("tools");
+                        }
+                        format!(
+                            " {}",
+                            if kind == "error" {
+                                event.clone()
+                            } else {
+                                response
+                            }
+                        )
+                    } else if kind.contains("steer") {
+                        format!(" {event}")
+                    } else if kind.starts_with("response.output_item") {
+                        format!(" item={}", event["item"]["type"])
+                    } else {
+                        String::new()
+                    };
+                    println!(
+                        "+{} ms: {kind} (deltas after steer: {deltas_after}){detail}",
+                        at.elapsed().as_millis()
+                    );
+                }
+            }
+        }
+        if steered.is_none()
+            && deltas_before >= DELTAS_BEFORE
+            && let Some(id) = response_ids.first()
+        {
+            let input = if args.has("items") {
+                json!([user(FOLLOW_UP)])
+            } else {
+                json!(FOLLOW_UP)
+            };
+            let frame = json!({
+                "type": "response.steer",
+                "previous_response_id": id,
+                "input": input,
+            });
+            println!(
+                "\n+{} ms from start, after {deltas_before} deltas: send {frame}",
+                started.elapsed().as_millis()
+            );
+            socket.send(Message::text(frame.to_string())).await?;
+            steered = Some(std::time::Instant::now());
+        }
+        if is_terminal(&kind) {
+            terminals += 1;
+            let expected = if steer_accepted { 2 } else { 1 };
+            if terminals >= expected {
+                break;
+            }
+        }
+    }
+    println!(
+        "\nsteer summary: accepted={steer_accepted}, responses={response_ids:?}, deltas_after={deltas_after}, text_after={text_after:?}"
+    );
+    let _ = socket.close(None).await;
     Ok(())
 }
 

@@ -280,6 +280,20 @@ gpt-5.5).
   and forgotten the interrupt, so it ignores the failure and keeps the
   connection. Measured 2026-12-06 on gpt-6.2-sol with
   `chatgpt_probe ws-interrupt-late --lite`.
+- **`response.steer` vs `response.interrupt`.** Sending
+  `{"type":"response.steer","previous_response_id":…,"input":…}` on
+  `gpt-6.2-sol` (both plain and Lite; `gpt-5.6-luna` answers
+  `response.steer.failed` with `code: "steering_not_supported"` in
+  13 ms) is accepted in 9 ms (`response.steer.accepted`), finishes the
+  entire in-progress output item before stopping (`+15.9 s` on the
+  400-line prompt), and then emits a second server-initiated
+  `response.created` with `previous_response_id` set to the first
+  response. Because `heiko` already delivers steers while tools run as a
+  normal `previous_response_id` delta on the warm connection and uses
+  mid-stream cuts to stop unwanted output immediately (`response.interrupt`
+  cuts in ~70 ms and streams the redirected answer in 1.6 s vs 16.7 s
+  for `response.steer`), `heiko` keeps `response.interrupt` rather than
+  `response.steer`. Measured 2026-12-06 with `chatgpt_probe ws-steer`.
 
 Measured on a ChatGPT plan, 2026-10-09, with raw-WebSocket probes. The
 `steer` command of `crates/heiko-ai/examples/chatgpt_probe.rs` runs heiko's
