@@ -16,6 +16,7 @@ mod google_interactions;
 mod lane;
 mod message;
 mod model;
+mod openrouter;
 mod partial_json;
 mod plan_models;
 mod pool;

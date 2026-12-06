@@ -11,6 +11,7 @@ pub mod llm;
 pub mod message;
 pub mod model;
 pub mod oauth;
+pub mod openrouter;
 pub mod partial_json;
 pub mod refusal;
 pub mod responses;
