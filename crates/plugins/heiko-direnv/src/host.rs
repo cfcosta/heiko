@@ -16,7 +16,11 @@ use std::{
     collections::{BTreeMap, HashMap},
     path::{Path, PathBuf},
     process::Stdio,
-    sync::{Arc, Mutex},
+    sync::{
+        Arc,
+        Mutex,
+        atomic::{AtomicU64, Ordering},
+    },
     time::{SystemTime, UNIX_EPOCH},
 };
 
@@ -72,12 +76,21 @@ struct Workspace {
     status: watch::Sender<Status>,
     /// The runs working in it, which hear of its changes.
     runs: Vec<RunId>,
-    /// Bumped by each load and each change of where it stands: a load
-    /// whose number is not the latest has nothing to say.
+    /// Taken anew ([`next_generation`]) by each load and each change of
+    /// where it stands: a load whose number is not the latest has
+    /// nothing to say. Numbers are never reused, so a load of a
+    /// workspace forgotten and looked at again is never taken for the
+    /// new one's.
     generation: u64,
     /// A load was asked for while one ran: it runs again once that one
     /// ends, as the files may have changed.
     again: bool,
+}
+
+/// A generation no workspace of this process had.
+fn next_generation() -> u64 {
+    static GENERATIONS: AtomicU64 = AtomicU64::new(0);
+    GENERATIONS.fetch_add(1, Ordering::Relaxed) + 1
 }
 
 impl PluginHost for Host {
@@ -199,19 +212,27 @@ impl Host {
         };
         self.0.cx.save_settings(NAME, &Settings { repos }).await?;
         self.0.write_config().await;
-        let dirs: Vec<PathBuf> = self
+        let dirs: Vec<(PathBuf, bool)> = self
             .0
             .workspaces
             .lock()
             .expect("not poisoned")
             .iter()
             .filter(|(_, workspace)| workspace.repo == repo)
-            .filter(|(_, workspace)| {
-                *workspace.status.borrow() != Status::Absent
+            .map(|(dir, workspace)| {
+                (dir.clone(), *workspace.status.borrow() == Status::Absent)
             })
-            .map(|(dir, _)| dir.clone())
             .collect();
-        for dir in dirs {
+        for (dir, absent) in dirs {
+            // One that had no `.envrc` when first looked at may have one
+            // now.
+            if absent
+                && !tokio::fs::metadata(dir.join(ENVRC))
+                    .await
+                    .is_ok_and(|meta| meta.is_file())
+            {
+                continue;
+            }
             if load {
                 self.0.load(&self.0, &dir);
             } else {
@@ -243,7 +264,9 @@ impl Host {
     /// `run` works in `dir` of `repo`: it hears of the workspace's
     /// changes from now on, and of where it stands now, unless it
     /// loaded already or has nothing to load.
-    async fn attend(&self, run: RunId, repo: &str, dir: &Path) {
+    /// The run `run` of `repo` works in `dir`, from its first turn: it
+    /// hears where the workspace's environment stands as it changes.
+    pub async fn attend(&self, run: RunId, repo: &str, dir: &Path) {
         let known = {
             let mut workspaces =
                 self.0.workspaces.lock().expect("not poisoned");
@@ -326,7 +349,7 @@ impl Inner {
                 repo: repo.to_owned(),
                 status: watch::Sender::new(Status::Unknown),
                 runs: Vec::new(),
-                generation: 0,
+                generation: next_generation(),
                 again: false,
             })
     }
@@ -339,10 +362,19 @@ impl Inner {
         repo: &str,
         dir: &Path,
     ) -> watch::Receiver<Status> {
-        let first = {
+        let status = {
             let mut workspaces = self.workspaces.lock().expect("not poisoned");
             let workspace = self.entry(&mut workspaces, repo, dir);
-            *workspace.status.borrow() == Status::Unknown
+            workspace.status.borrow().clone()
+        };
+        // Looked at again when it had nothing to load and has an
+        // `.envrc` now.
+        let first = match status {
+            Status::Unknown => true,
+            Status::Absent => tokio::fs::metadata(dir.join(ENVRC))
+                .await
+                .is_ok_and(|meta| meta.is_file()),
+            _ => false,
         };
         if first {
             let has_envrc = self.direnv.is_some()
@@ -375,7 +407,7 @@ impl Inner {
             let Some(workspace) = workspaces.get_mut(dir) else {
                 return;
             };
-            workspace.generation += 1;
+            workspace.generation = next_generation();
             workspace.again = false;
             workspace.status.send_replace(Status::Asking);
             (workspace.repo.clone(), workspace.runs.clone())
@@ -386,10 +418,17 @@ impl Inner {
         }
     }
 
+    /// `dir`'s status as it changes; a workspace forgotten meanwhile
+    /// stays unknown.
     fn watch(&self, dir: &Path) -> watch::Receiver<Status> {
-        self.workspaces.lock().expect("not poisoned")[dir]
-            .status
-            .subscribe()
+        self.workspaces
+            .lock()
+            .expect("not poisoned")
+            .get(dir)
+            .map_or_else(
+                || watch::channel(Status::Unknown).1,
+                |workspace| workspace.status.subscribe(),
+            )
     }
 
     /// Changes where `dir` stands, telling the runs in it.
@@ -400,7 +439,7 @@ impl Inner {
                 return;
             };
             // What a load still going would say is out of date now.
-            workspace.generation += 1;
+            workspace.generation = next_generation();
             workspace.again = false;
             workspace.status.send_replace(status.clone());
             (workspace.repo.clone(), workspace.runs.clone())
@@ -427,7 +466,7 @@ impl Inner {
                 workspace.again = true;
                 return;
             }
-            workspace.generation += 1;
+            workspace.generation = next_generation();
             workspace.again = false;
             workspace.status.send_replace(Status::Loading);
             (
@@ -466,7 +505,7 @@ impl Inner {
                 if std::mem::take(&mut workspace.again) {
                     None
                 } else {
-                    workspace.generation += 1;
+                    workspace.generation = next_generation();
                     workspace.status.send_replace(status.clone());
                     Some((workspace.repo.clone(), workspace.runs.clone()))
                 }

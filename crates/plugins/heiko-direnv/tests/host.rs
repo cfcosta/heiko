@@ -492,3 +492,95 @@ fn the_configuration_mirrors_the_persons_and_allows_the_repositories() {
         .unwrap();
     assert_eq!(read()["whitelist"]["prefix"].as_array().unwrap().len(), 0);
 }
+
+/// The case found: a workspace forgotten while it loaded and looked at
+/// again started its numbers over, so the old load, ending, matched the
+/// new workspace's number and wrote its outcome over the new one's.
+#[test]
+fn a_load_of_a_forgotten_workspace_says_nothing_of_its_next() {
+    let fixture = Fixture::new();
+    let gate = fixture.dir.path().join("loaded");
+    let host = fixture.host(Some(
+        fixture.direnv(&[("FAKE_DIRENV_GATE", gate.to_str().unwrap())]),
+    ));
+    fixture.runtime.block_on(host.decide("repo", true)).unwrap();
+    let launcher = fixture
+        .runtime
+        .block_on(host.launcher(&fixture.repo))
+        .unwrap();
+    let dir = fixture.workspace("again", Some(PROBE));
+    let first = {
+        let (launcher, dir) = (launcher.clone(), dir.clone());
+        fixture
+            .runtime
+            .spawn(async move { launcher.launch(&dir).await })
+    };
+    wait_for(&host, &dir, &Status::Loading);
+
+    host.forget_workspace(&dir);
+    fixture
+        .runtime
+        .block_on(host.decide("repo", false))
+        .unwrap();
+    let _ = fixture.launch(&launcher, &dir);
+    assert_eq!(host.status(&dir), Status::Off);
+
+    std::fs::write(&gate, "").unwrap();
+    let _ = fixture.runtime.block_on(first).unwrap();
+    std::thread::sleep(Duration::from_millis(200));
+    assert_eq!(host.status(&dir), Status::Off, "the old load said nothing");
+}
+
+/// The case found: a workspace with no `.envrc` when first looked at
+/// never loaded one written later, even once the repository was allowed.
+#[test]
+fn an_envrc_written_after_the_first_look_loads_once_allowed() {
+    let fixture = Fixture::new();
+    let host = fixture.host(Some(fixture.direnv(&[])));
+    let launcher = fixture
+        .runtime
+        .block_on(host.launcher(&fixture.repo))
+        .unwrap();
+    let dir = fixture.workspace("later", None);
+    let id = heiko_agent::tool::RunId("run".into());
+    fixture.runtime.block_on(host.attend(id, "repo", &dir));
+    assert_eq!(host.status(&dir), Status::Absent);
+
+    std::fs::write(dir.join(".envrc"), PROBE).unwrap();
+    fixture.runtime.block_on(host.decide("repo", true)).unwrap();
+    wait_for(&host, &dir, &Status::Ready);
+    let launch = fixture.launch(&launcher, &dir);
+    assert_eq!(run(&launch, &dir, "echo $HEIKO_PROBE"), "1");
+}
+
+/// A workspace that had nothing to load when its run started, given an
+/// `.envrc` later, is looked at again by the next command: the person
+/// is asked.
+#[test]
+fn a_command_after_an_envrc_appears_looks_again() {
+    let fixture = Fixture::new();
+    let host = fixture.host(Some(fixture.direnv(&[])));
+    let launcher = fixture
+        .runtime
+        .block_on(host.launcher(&fixture.repo))
+        .unwrap();
+    let dir = fixture.workspace("appears", None);
+    fixture.runtime.block_on(host.attend(
+        heiko_agent::tool::RunId("run".into()),
+        "repo",
+        &dir,
+    ));
+    assert_eq!(host.status(&dir), Status::Absent);
+
+    std::fs::write(dir.join(".envrc"), PROBE).unwrap();
+    let waiting = {
+        let (launcher, dir) = (launcher.clone(), dir.clone());
+        fixture
+            .runtime
+            .spawn(async move { launcher.launch(&dir).await })
+    };
+    wait_for(&host, &dir, &Status::Asking);
+    fixture.runtime.block_on(host.decide("repo", true)).unwrap();
+    let launch = fixture.runtime.block_on(waiting).unwrap();
+    assert_eq!(run(&launch, &dir, "echo $HEIKO_PROBE"), "1");
+}
