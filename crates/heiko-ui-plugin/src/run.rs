@@ -152,7 +152,10 @@ impl CallData {
         tool: &str,
         args: &Value,
     ) {
-        if self.nested.iter().any(|call| call.id == id) {
+        // One that starts after the call ended (a straggler of its
+        // work) goes nowhere: the card holds what a stored one does.
+        if self.result.is_some() || self.nested.iter().any(|call| call.id == id)
+        {
             return;
         }
         self.nested.push(NestedCall {
@@ -375,6 +378,59 @@ pub fn summarize_args(args: &Value) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A call's nested events in any order, the call's own end among
+    /// them, stragglers after it included: once the call ended, the live
+    /// card holds no nested calls, as a stored card never does, and its
+    /// result is the call's.
+    #[hegel::test(test_cases = 200)]
+    fn once_ended_a_live_card_is_the_stored_one(tc: hegel::TestCase) {
+        use hegel::generators as gs;
+        let steps = tc.draw(
+            gs::vecs(hegel::tuples!(
+                gs::integers::<u8>().max_value(3),
+                gs::sampled_from(vec!["n1", "n2", "n3"]),
+            ))
+            .max_size(12),
+        );
+        let end_at = tc.draw(gs::integers::<usize>().max_value(steps.len()));
+        let output = |text: &str| ToolOutput::text(text);
+        let mut data = CallData::default();
+        for (at, (kind, id)) in steps.iter().enumerate() {
+            if at == end_at {
+                data.result = Some(CallResult {
+                    text: "done".into(),
+                    details: None,
+                    error: false,
+                });
+                data.end();
+            }
+            match kind {
+                0 => data.nested_start(id, "parent", "bash", &Value::Null),
+                1 => data.nested_update(id, &output("going")),
+                _ => data.nested_end(id, &output("ok"), false),
+            }
+        }
+        if end_at < steps.len() {
+            assert!(data.nested.is_empty(), "{:?}", data.nested);
+        }
+    }
+
+    /// The case found: a nested call that started after its parent call
+    /// ended came back on the finished card.
+    #[test]
+    fn a_nested_start_after_the_end_is_not_kept() {
+        let mut data = CallData::default();
+        data.nested_start("n1", "parent", "bash", &Value::Null);
+        data.result = Some(CallResult {
+            text: "done".into(),
+            details: None,
+            error: false,
+        });
+        data.end();
+        data.nested_start("n2", "parent", "bash", &Value::Null);
+        assert!(data.nested.is_empty());
+    }
 
     /// Pinned (the later-end model found it): a call whose work ended
     /// unseen said so with `null`, which reads back as no end at all, so
