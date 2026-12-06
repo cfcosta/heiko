@@ -531,3 +531,19 @@ fn api_errors_keep_status_body_and_request_id() {
         assert_eq!(error.recovery(), Recovery::Restricted);
     });
 }
+
+/// A token response that says it lasts past the end of time is kept as
+/// lasting until then, not wrapped round to the past (which would
+/// refresh on every request).
+#[test]
+fn a_token_that_lasts_forever_does_not_expire_at_once() {
+    simulate(FakeChatGpt::new(), |fake, chatgpt, _dir| async move {
+        fake.expires_in(u64::MAX);
+        let account = sign_in(&chatgpt, &fake, None).await.unwrap().account;
+        let stored = chatgpt.store().load(&account).unwrap();
+        assert_eq!(stored.expires_at, Some(u64::MAX));
+        let first = chatgpt.access_token(&account).await.unwrap();
+        assert_eq!(chatgpt.access_token(&account).await.unwrap(), first);
+        assert_eq!(fake.refresh_grants(), 0, "no refresh");
+    });
+}

@@ -529,7 +529,7 @@ impl<D: Dialer> ChatGpt<D> {
             refresh_token: tokens.refresh_token,
             token_type: tokens.token_type,
             expires_in: Some(expires_in),
-            expires_at: Some(now + expires_in),
+            expires_at: Some(now.saturating_add(expires_in)),
             earliest_refresh_at: tokens.earliest_refresh_at,
             scopes: sorted_scopes(scope.as_deref().unwrap_or("")),
             saved_at: crate::time::rfc3339(now),
@@ -656,7 +656,7 @@ impl<D: Dialer> ChatGpt<D> {
             credentials.token_type = tokens.token_type;
         }
         credentials.expires_in = Some(expires_in);
-        credentials.expires_at = Some(now + expires_in);
+        credentials.expires_at = Some(now.saturating_add(expires_in));
         credentials.earliest_refresh_at = tokens.earliest_refresh_at;
         credentials.saved_at = crate::time::rfc3339(now);
         store.save(&credentials).await?;

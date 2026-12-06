@@ -138,10 +138,12 @@ impl Grant {
         self.tokens.is_some()
     }
 
-    /// Unix seconds the access token expires, when the server said.
+    /// Unix seconds the access token expires, when the server said and
+    /// it is a time at all: a lifetime past the end of time says
+    /// nothing.
     pub fn expires_at(&self) -> Option<u64> {
         let expires_in = self.tokens.as_ref()?.get("expires_in")?.as_u64()?;
-        Some(self.received_at? + expires_in)
+        self.received_at?.checked_add(expires_in)
     }
 
     /// Whether a refresh token was given.
@@ -640,6 +642,25 @@ mod tests {
         })
         .steps(20)
         .run(tc);
+    }
+
+    /// When a token expires is never before it came, for any lifetime a
+    /// server says, however large.
+    #[hegel::test(test_cases = 200)]
+    fn a_token_expires_after_it_came(tc: TestCase) {
+        let received_at = tc.draw(gs::integers::<u64>());
+        let expires_in = tc.draw(gs::integers::<u64>());
+        let grant = Grant {
+            tokens: Some(serde_json::json!({
+                "access_token": "a",
+                "expires_in": expires_in,
+            })),
+            received_at: Some(received_at),
+            ..Grant::default()
+        };
+        if let Some(at) = grant.expires_at() {
+            assert!(at >= received_at, "{at} before {received_at}");
+        }
     }
 
     /// The case found: a refresh under way while the person signed out

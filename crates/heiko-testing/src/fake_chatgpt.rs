@@ -143,6 +143,8 @@ struct State {
     violations: Vec<String>,
     /// The JWKS endpoint never answers.
     jwks_held: bool,
+    /// What tokens say they last, in seconds.
+    expires_in: u64,
     /// Refreshes answer with a new ID token too.
     refresh_id_token: bool,
 }
@@ -182,6 +184,7 @@ impl FakeChatGpt {
                 revocations: Vec::new(),
                 violations: Vec::new(),
                 jwks_held: false,
+                expires_in: 3600,
                 refresh_id_token: false,
             })),
             clock: Arc::new(AtomicU64::new(START)),
@@ -238,6 +241,11 @@ impl FakeChatGpt {
 
     /// Whether the JWKS endpoint holds its requests unanswered, as a
     /// stalled network would.
+    /// Tokens issued from now on say they last `seconds`.
+    pub fn expires_in(&self, seconds: u64) {
+        self.state.borrow_mut().expires_in = seconds;
+    }
+
     pub fn hold_jwks(&self, held: bool) {
         self.state.borrow_mut().jwks_held = held;
     }
@@ -669,7 +677,7 @@ fn issue(
         "access_token": access,
         "refresh_token": refresh,
         "token_type": "Bearer",
-        "expires_in": 3600,
+        "expires_in": state.expires_in,
         "scope": scopes.join(" "),
     });
     if let Some(id_token) = id_token {
