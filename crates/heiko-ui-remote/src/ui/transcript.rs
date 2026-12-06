@@ -407,11 +407,9 @@ fn more_row(
 }
 
 /// What the end of the chat draws on the turn's line: the model
-/// reasoning before its first word, whether the run asks (it stands
-/// right under its row), and the cards the run ends on.
+/// reasoning before its first word, and the cards the run ends on.
 struct Ending {
     waited: Option<std::time::Duration>,
-    asks: bool,
     cards: Vec<Div>,
 }
 
@@ -448,7 +446,6 @@ impl Ending {
             }
         };
         // The cards it ends on, apart from the feed.
-        let asks = false;
         let cards: Vec<Div> = super::queue::cards(ws, run, hang, t, cx)
             .into_iter()
             .chain(ended.into_iter().flatten())
@@ -459,11 +456,7 @@ impl Ending {
             // says happened.
             .chain(super::screens::issue::move_cards(ws, run, hang, t, cx))
             .collect();
-        Self {
-            waited,
-            asks,
-            cards,
-        }
+        Self { waited, cards }
     }
 
     /// Whether it draws anything: then the last item's line runs on
@@ -491,11 +484,7 @@ fn end(
         .map(Kind::of)
         .find(|kind| *kind != Kind::Gap);
     let joined = before.is_some_and(Kind::on_line);
-    let Ending {
-        waited,
-        asks,
-        cards,
-    } = Ending::of(ws, run, compact, t, cx);
+    let Ending { waited, cards } = Ending::of(ws, run, compact, t, cx);
     let waiting = waited.map(|waited| {
         on_line(
             reasoning_row("", None, Some(waited), None, false, t),
@@ -521,11 +510,7 @@ fn end(
         if run.items.is_empty() {
             div().w_full().child(cards)
         } else {
-            let above = sp(match (compact, asks) {
-                (_, true) => 0.,
-                (true, false) => 1.5,
-                (false, false) => 3.,
-            });
+            let above = sp(if compact { 1.5 } else { 3. });
             on_line(
                 cards,
                 above,
@@ -1850,8 +1835,13 @@ fn tool(
         ),
         _ => None,
     };
-    let under = (!extras.is_empty())
-        .then(|| feed_under(hang).gap(sp(2.)).pb(sp(1.)).children(extras));
+    let under = (!extras.is_empty()).then(|| {
+        feed_under(hang)
+            .gap(sp(2.))
+            .pt(sp(0.5))
+            .pb(sp(1.))
+            .children(extras)
+    });
     div()
         .flex()
         .flex_col()

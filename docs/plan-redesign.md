@@ -15,10 +15,15 @@ Every step below is built (2026-12-04).
 
 - **Built:** the kit's tokens and pieces; plugin trees in them; the
   shell, with the phone's bottom bar; projects of several
-  repositories; issues that own runs, with the board, the list and the
-  issue page; the per-project inbox with Waiting and Done, kept in the
-  synced state; every other screen in the new look on the desktop and
-  the phone. The 23 boards match their screens, compared side by side.
+  repositories; issues that own runs, with the board, the list,
+  combinable board/list filters on desktop and phone, the Graph and
+  Beads views, and the issue page; the per-project inbox with Waiting
+  and Done, kept in the synced state, plus background-project waiting
+  indicators on the closed switcher; compaction's own expandable Spine
+  card; a run's question drawn as an `.ask` card in the feed on desktop
+  and phone (`inbox-ask` and `phone-ask`); every other screen in the
+  new look on the desktop and the phone. The 23 boards match their
+  screens, compared side by side.
 - **Moved to [ADR 0076](decisions/0076-projects-own-runs-and-workspaces.md):**
   a project owns its runs and may have no repository; no main run is
   made per repository; every run has all of its project's repositories
@@ -26,12 +31,8 @@ Every step below is built (2026-12-04).
   any run but a sub-agent forks and spawns; landing is all or nothing
   across the repositories a run touched; memory is one store per
   project. The boards follow it where it changed a rule.
-- **Still open,** as ADR 0075 lists: the Graph and Beads views and the
-  board's filters; the screen for suggestions and its inbox item;
-  where another project's waiting count shows; compaction's own card.
-  One look differs from its board: a run's question is drawn by the
-  ask plugin's own panel in the composer's place, where `inbox-ask`
-  and `phone-ask` draw a card in the feed.
+- **Still open,** as ADR 0075 lists: the screen for suggestions and
+  its inbox item.
 
 ## What the survey found
 
