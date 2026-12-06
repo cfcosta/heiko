@@ -179,20 +179,22 @@ impl Ended {
 
 impl Runner {
     /// Asks for a response, retrying failures classified as retryable
-    /// with the run's policy. Returns the last response and what ended
-    /// it.
+    /// with the run's policy. Returns the last response, what ended it,
+    /// and what the attempts before it used: they are paid for too.
     pub(super) async fn respond(
         &mut self,
         transcript: &[Message],
         turn: u32,
-    ) -> (AssistantMessage, Ended) {
+    ) -> (AssistantMessage, Ended, Usage) {
         let mut attempts = 1;
+        let mut spent = Usage::default();
         loop {
             let (message, ended) = self.respond_once(transcript).await;
             if ended.class() != Class::Retryable || !self.retry.allows(attempts)
             {
-                return (message, ended);
+                return (message, ended, spent);
             }
+            spent += &message.usage;
             let delay = self.retry.delay(attempts, heiko_ai::retry::jitter());
             attempts += 1;
             self.emit(RunEvent::Retry {
@@ -212,7 +214,7 @@ impl Runner {
                     ErrorReason::Aborted,
                     CANCELLED,
                 );
-                return (aborted, Ended::Done(Class::Fatal));
+                return (aborted, Ended::Done(Class::Fatal), spent);
             }
         }
     }

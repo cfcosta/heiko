@@ -338,7 +338,8 @@ impl Runner {
         .await;
 
         self.choose_effort(transcript, turn).await;
-        let (mut message, mut ended) = self.respond(transcript, turn).await;
+        let (mut message, mut ended, mut spent) =
+            self.respond(transcript, turn).await;
         let overflow = ended.class() == Class::ContextOverflow
             || is_context_overflow(&message);
         if overflow {
@@ -349,7 +350,12 @@ impl Runner {
                 .await?
             {
                 Ok(_) => {
-                    (message, ended) = self.respond(transcript, turn).await
+                    // The response that overflowed was paid for too.
+                    spent += &message.usage;
+                    let retried;
+                    (message, ended, retried) =
+                        self.respond(transcript, turn).await;
+                    spent += &retried;
                 }
                 Err(failures) => {
                     if !failures.is_empty() {
@@ -369,7 +375,10 @@ impl Runner {
                 }
             }
         }
-        *own += &message.usage;
+        // What the turn paid: its response and every attempt before it.
+        let mut paid = spent;
+        paid += &message.usage;
+        *own += &paid;
         let failed = matches!(
             message.stop_reason,
             MessageStop::Error | MessageStop::Aborted
@@ -397,7 +406,7 @@ impl Runner {
             new.push(Message::Assistant(message.clone()));
         }
         new.extend(results.into_iter().map(Message::ToolResult));
-        self.persist_turn(&new, &message.usage).await?;
+        self.persist_turn(&new, &paid).await?;
         transcript.extend(new);
 
         let verdict = if failed {

@@ -36,9 +36,22 @@ enum Retryable {
 
 fn fail(t: TurnBuilder, kind: Retryable) -> TurnBuilder {
     match kind {
-        Retryable::ServerError => t.error("server_error", "try again"),
-        Retryable::RateLimited => t.error("rate_limit_exceeded", "slow down"),
+        Retryable::ServerError => {
+            t.error("server_error", "try again").usage(10, 1)
+        }
+        Retryable::RateLimited => {
+            t.error("rate_limit_exceeded", "slow down").usage(10, 1)
+        }
         Retryable::NeverStarted => t.fails_before_start(),
+    }
+}
+
+/// The output tokens a failure reports: one for a response that
+/// streamed, none for one that never started.
+fn reported(kind: Retryable) -> i64 {
+    match kind {
+        Retryable::ServerError | Retryable::RateLimited => 1,
+        Retryable::NeverStarted => 0,
     }
 }
 
@@ -92,7 +105,7 @@ fn retryable_failures_are_retried_within_the_policy(tc: TestCase) {
     for &kind in &failures {
         llm = llm.turn(move |t| fail(t, kind));
     }
-    llm = llm.turn(|t| t.text("done"));
+    llm = llm.turn(|t| t.text("done").usage(10, 1));
     block_on(async {
         let store = heiko_store_sqlite::memory().await.unwrap();
         let started = Instant::now();
@@ -122,6 +135,13 @@ fn retryable_failures_are_retried_within_the_policy(tc: TestCase) {
         let attempts: Vec<u32> = retries.iter().map(|(a, _)| *a).collect();
         let transcript = stored(&store, &outcome.run.0).await;
         let k = failures.len() as u32;
+        // Every attempt asked is paid for, the retried ones too.
+        let asked = k.min(policy.max_attempts) as usize;
+        let paid: i64 =
+            failures[..asked].iter().copied().map(reported).sum::<i64>()
+                + i64::from(k < policy.max_attempts);
+        let record = store.run(&outcome.run.0).await.unwrap().unwrap();
+        assert_eq!(record.output_tokens, paid, "{failures:?}");
         if k < policy.max_attempts {
             assert_eq!(outcome.stop, StopReason::Stop);
             assert_eq!(outcome.text, "done");
@@ -206,5 +226,29 @@ fn a_cancel_during_backoff_ends_the_run() {
         let outcome = run.outcome().await.unwrap();
         assert_eq!(outcome.stop, StopReason::Cancelled);
         assert_eq!(llm.requests().len(), 1);
+    });
+}
+
+/// The case found: a turn that failed in a retryable way and then
+/// answered charged only the answer, not the failed attempt it paid for.
+#[test]
+fn a_retried_attempt_is_paid_for() {
+    let llm = ScriptedModel::new()
+        .turn(|t| t.error("server_error", "try again").usage(100, 7))
+        .turn(|t| t.text("done").usage(100, 3));
+    block_on(async {
+        let store = heiko_store_sqlite::memory().await.unwrap();
+        let policy = RetryPolicy {
+            base: Duration::ZERO,
+            max_delay: Duration::ZERO,
+            ..RetryPolicy::default()
+        };
+        let outcome = Agent::new(llm)
+            .retry(policy)
+            .run("go", &store)
+            .await
+            .unwrap();
+        let record = store.run(&outcome.run.0).await.unwrap().unwrap();
+        assert_eq!(record.output_tokens, 10, "7 retried, then 3");
     });
 }
