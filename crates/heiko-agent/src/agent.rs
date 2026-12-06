@@ -40,7 +40,7 @@ use crate::{
     event::{RunEvent, StopReason},
     limits::Limits,
     plugin::{FinishedRun, Plugin, RunPlan, RunShared},
-    record::RunRecord,
+    record::{Ending, RunRecord},
     runner::{ActivePlugin, Clock, LoopTool, Runner, Toolbox, system_clock},
     schema::to_strict,
     tool::{AgentTool, RunId, ToolCtx, ToolError, ToolOutput, ToolSource},
@@ -1129,9 +1129,15 @@ async fn run_task(
     // turns. It goes on on this agent's model, which may be another.
     // Only a new run is created, and only it has a parent run to read
     // its workflow from or fork, and a prelude.
-    let (kind, workflow, fork, parent_run, turns_before, mut prelude, resumed) =
+    let (kind, workflow, fork, parent_run, turns_before, mut prelude, before) =
         match launch.start {
             Start::Resume(run) => {
+                // How it had ended, to put back if it cannot start.
+                let before = store.run(&run.0).await?.map(|before| Ending {
+                    status: before.status,
+                    result: before.result,
+                    error: before.error,
+                });
                 let record = store.reopen_run(&run.0, &agent.0.model).await?;
                 let turns = u32::try_from(record.turns).unwrap_or(u32::MAX);
                 (
@@ -1141,7 +1147,7 @@ async fn run_task(
                     None,
                     turns,
                     Vec::new(),
-                    true,
+                    before,
                 )
             }
             Start::New(start) => {
@@ -1188,13 +1194,17 @@ async fn run_task(
                     parent_run,
                     start.turns_before,
                     start.prelude,
-                    false,
+                    None,
                 )
             }
         };
     // From here the run is `running`, and however it stops, its record
     // ends.
-    let record = RunRecord::running(store.clone(), id.clone());
+    let resumed = before.is_some();
+    let record = match before {
+        Some(before) => RunRecord::reopened(store.clone(), id.clone(), before),
+        None => RunRecord::running(store.clone(), id.clone()),
+    };
     let workflow: Option<Arc<str>> = workflow.map(Into::into);
 
     let shared = agent.run_shared(
@@ -1209,13 +1219,17 @@ async fn run_task(
         let entries = match store.transcript(&id.0).await {
             Ok(entries) => entries,
             Err(error) => {
-                return Err(record.fail(AgentError::Store(error)).await);
+                return Err(record
+                    .fail_to_start(AgentError::Store(error))
+                    .await);
             }
         };
         match messages(entries) {
             Ok(loaded) => loaded,
             Err(error) => {
-                return Err(record.fail(AgentError::Store(error)).await);
+                return Err(record
+                    .fail_to_start(AgentError::Store(error))
+                    .await);
             }
         }
     } else {
@@ -1384,7 +1398,7 @@ async fn fail_start(
     error: AgentError,
 ) -> AgentError {
     let stop = StopReason::Error(error.to_string());
-    let error = record.fail(error).await;
+    let error = record.fail_to_start(error).await;
     let finished = FinishedRun {
         transcript,
         stop: &stop,

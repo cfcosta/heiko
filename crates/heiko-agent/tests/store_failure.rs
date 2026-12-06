@@ -566,7 +566,8 @@ fn faulty_store_op_targeting_surfaces_exact_error_variants() {
             "expected CorruptRun, got {err:?}"
         );
         assert_eq!(faulty.injected_faults(), 1);
-        assert_eq!(faulty.calls(), vec![StoreOp::ReopenRun]);
+        // How it had ended is read first, to put back if it cannot start.
+        assert_eq!(faulty.calls(), vec![StoreOp::Run, StoreOp::ReopenRun]);
 
         // Clearing the fault lets the same wrapper succeed on retry.
         faulty.clear_fault();
@@ -807,5 +808,50 @@ fn store_fault_during_subagent_spawn_never_corrupts_parent(tc: TestCase) {
                 );
             }
         }
+    });
+}
+
+/// A provider no session of can be opened, as one whose sign-in lapsed.
+struct OutOfReach;
+
+impl heiko_ai::llm::Llm for OutOfReach {
+    fn open(
+        &self,
+        _settings: heiko_ai::llm::Settings,
+    ) -> futures_util::future::BoxFuture<
+        'static,
+        Result<Box<dyn heiko_ai::llm::LlmSession>, heiko_ai::llm::LlmError>,
+    > {
+        Box::pin(async {
+            Err(heiko_ai::llm::LlmError {
+                message: "sign in again".into(),
+            })
+        })
+    }
+}
+
+/// The case found: resuming a finished chat whose model could not be
+/// reached failed it, and its answer was gone for good.
+#[test]
+fn a_resume_that_cannot_start_keeps_the_run_as_it_ended() {
+    block_on_io(async {
+        let store = heiko_store_sqlite::memory().await.unwrap();
+        let done =
+            Agent::new(ScriptedModel::new().turn(|t| t.text("the answer")))
+                .run("ask", &store)
+                .await
+                .unwrap();
+        let before = store.run(&done.run.0).await.unwrap().unwrap();
+        assert_eq!(before.status, Status::Done);
+
+        let resumed = Agent::new(OutOfReach)
+            .resume(&done.run)
+            .run("go on", &store)
+            .await;
+        assert!(matches!(resumed, Err(AgentError::Llm(_))), "{resumed:?}");
+        let after = store.run(&done.run.0).await.unwrap().unwrap();
+        assert_eq!(after.status, Status::Done);
+        assert_eq!(after.result, before.result);
+        assert_eq!(after.error, None);
     });
 }

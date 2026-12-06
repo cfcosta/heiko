@@ -187,6 +187,8 @@ struct Request {
 #[derive(Default)]
 struct Wire {
     requests: Vec<Request>,
+    /// The next session asked for cannot be opened.
+    refuse_open: bool,
     /// The response the loop reads now, or read last.
     pipe: Option<Arc<Mutex<Pipe>>>,
 }
@@ -208,6 +210,12 @@ impl Llm for Puppet {
         &self,
         settings: Settings,
     ) -> BoxFuture<'static, Result<Box<dyn LlmSession>, LlmError>> {
+        if std::mem::take(&mut self.wire.lock().unwrap().refuse_open) {
+            return futures_util::future::ready(Err(LlmError {
+                message: "the model is out of reach".into(),
+            }))
+            .boxed();
+        }
         let session = PuppetSession {
             puppet: self.clone(),
             settings,
@@ -1734,6 +1742,45 @@ impl Machine {
         self.cancelled_at = None;
         self.model.start(resume);
         self.settle();
+    }
+
+    /// The person writes again once the run ended, but its model cannot
+    /// be reached: the run never starts its turn, and stays as it had
+    /// ended, its result and error kept.
+    #[rule]
+    fn a_resume_cannot_reach_the_model(&mut self, tc: TestCase) {
+        let Phase::Ended(end) = self.model.phase else {
+            tc.reject();
+        };
+        if end == End::Store || self.model.armed.is_some() {
+            tc.reject();
+        }
+        let stored = |machine: &Self| {
+            let record = machine
+                .rt
+                .block_on(machine.store.inner.run(&machine.run.0))
+                .unwrap()
+                .expect("the run is stored");
+            (record.status, record.result, record.error)
+        };
+        let before = stored(self);
+        self.wire.lock().unwrap().refuse_open = true;
+        self.inputs += 1;
+        let (_, _, outcome) = Self::launch(
+            &self.rt,
+            &self.agent,
+            &self.store,
+            Some(&self.run),
+            self.inputs,
+        );
+        let refused = self.rt.block_on(outcome).expect("the run's task");
+        assert!(matches!(refused, Err(AgentError::Llm(_))), "{refused:?}");
+        assert_eq!(stored(self), before, "a resume that never started");
+        // Its plugins started and finished, and heard of nothing: the
+        // run's events are still its last start's.
+        let mut world = self.world.lock().unwrap();
+        let refused_start = world.starts.pop().expect("its plugins started");
+        assert!(refused_start.events.is_empty(), "a start with no turn");
     }
 
     /// The run waits where the model says, has asked the model what the

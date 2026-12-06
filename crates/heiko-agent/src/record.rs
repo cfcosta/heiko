@@ -30,6 +30,9 @@ pub(crate) struct Ending {
 pub(crate) struct RunRecord {
     store: Store,
     run: RunId,
+    /// How a resumed run had ended before it was reopened: what it is
+    /// put back to if it cannot start its turn.
+    before: Option<Ending>,
     record: Arc<Mutex<StateMachine<Record>>>,
 }
 
@@ -50,7 +53,17 @@ impl RunRecord {
         Self {
             store,
             run,
+            before: None,
             record: Arc::new(Mutex::new(Record.state_machine())),
+        }
+    }
+
+    /// The record of `run`, reopened in `store` after it had ended as
+    /// `before`.
+    pub(crate) fn reopened(store: Store, run: RunId, before: Ending) -> Self {
+        Self {
+            before: Some(before),
+            ..Self::running(store, run)
         }
     }
 
@@ -83,6 +96,20 @@ impl RunRecord {
             result: None,
             error: Some(error.to_string()),
         };
+        self.end_with(ending, error).await
+    }
+
+    /// Ends a run that could not start its turn: a resumed one as it
+    /// had ended before, its result kept, a new one as failed. Gives
+    /// `error` back, or the store's if even that write fails.
+    pub(crate) async fn fail_to_start(&self, error: AgentError) -> AgentError {
+        match &self.before {
+            Some(before) => self.end_with(before.clone(), error).await,
+            None => self.fail(error).await,
+        }
+    }
+
+    async fn end_with(&self, ending: Ending, error: AgentError) -> AgentError {
         match self.end(ending).await {
             Ok(()) => error,
             Err(store_error) => AgentError::Store(store_error),
