@@ -17,6 +17,10 @@ scan.NAME_LIMIT = 64
 -- How much of a description the instructions take, in characters.
 scan.DESCRIPTION_LIMIT = 1024
 
+-- Maximum characters of `# Skills` text before remaining skills are listed by
+-- name only (~2,000 tokens).
+scan.SECTION_BUDGET_CHARS = 8000
+
 -- How many files a skill's folder is counted up to: more say "many".
 scan.FILES_LIMIT = 1000
 
@@ -32,8 +36,9 @@ scan.HEADING = "# Skills"
 -- applies them, and the person rarely asks for one by name.
 scan.PRINCIPLE = "principle-"
 
--- The tool's name, as the model calls it.
+-- The tools' names, as the model calls them.
 scan.TOOL = "skill"
+scan.SEARCH_TOOL = "search_skills"
 
 -- `text` on one line, its runs of white space one space, cut to
 -- `DESCRIPTION_LIMIT` characters and an ellipsis after them.
@@ -289,12 +294,14 @@ local function kind_of(skill)
 end
 
 -- What a run's instructions say of `skills`: how to load one, then each
--- by name and description, the kinds under their headings. Nil when
--- there are none.
-function scan.section(skills)
+-- by name and description up to `budget_chars` (default
+-- `SECTION_BUDGET_CHARS`), the kinds under their headings, and any
+-- remaining skills by name after them. Nil when there are none.
+function scan.section(skills, budget_chars)
 	if #skills.found == 0 then
 		return nil
 	end
+	local budget = budget_chars or scan.SECTION_BUDGET_CHARS
 	local text = scan.HEADING
 		.. "\n\n"
 		.. "Skills are instructions for particular tasks, kept in folders outside the workspace. When a task fits a skill's description, call `"
@@ -303,26 +310,109 @@ function scan.section(skills)
 	local function line(skill)
 		return "\n- " .. skill.name .. ": " .. skill.description
 	end
+	local included = 0
+	local omitted = {}
+	local overflowed = false
+	local function try_add(prefix, entry, skill)
+		if overflowed then
+			table.insert(omitted, skill.name)
+			return false
+		end
+		local base = prefix ~= nil and (string.gsub(text, "%s+$", "") .. prefix) or text
+		local candidate = base .. entry
+		if included > 0 and #candidate > budget then
+			overflowed = true
+			table.insert(omitted, skill.name)
+			return false
+		end
+		text = candidate
+		included += 1
+		return true
+	end
 	for _, skill in ipairs(skills.found) do
 		if kind_of(skill) == nil then
-			text ..= line(skill)
+			try_add(nil, line(skill), skill)
 		end
 	end
 	for at, kind in ipairs(scan.KINDS) do
-		local listed = {}
+		local opened = false
 		for _, skill in ipairs(skills.found) do
 			if kind_of(skill) == at then
-				table.insert(listed, skill)
-			end
-		end
-		if #listed > 0 then
-			text = string.gsub(text, "%s+$", "") .. "\n\n" .. kind.heading .. "\n\n" .. kind.intro .. "\n"
-			for _, skill in ipairs(listed) do
-				text ..= line(skill)
+				local prefix = not opened and ("\n\n" .. kind.heading .. "\n\n" .. kind.intro .. "\n") or nil
+				if try_add(prefix, line(skill), skill) then
+					opened = true
+				end
 			end
 		end
 	end
+	if #omitted > 0 then
+		table.sort(omitted)
+		text = string.gsub(text, "%s+$", "")
+			.. "\n\nAlso available (use `"
+			.. scan.SEARCH_TOOL
+			.. "` to search descriptions or `"
+			.. scan.TOOL
+			.. "` to load by name): "
+			.. table.concat(omitted, ", ")
+			.. "."
+	end
 	return text
+end
+
+-- Searches `found` skills (`{ name, description }`) by `query`, returning up
+-- to `limit` (default 8, 1..50) matching entries ranked by name/description
+-- match. An empty query returns the first `limit` skills in order.
+function scan.search(found, query, limit)
+	local cap = math.max(1, math.min(50, math.floor(tonumber(limit) or 8)))
+	local trimmed = string.lower(heiko.text.trim(tostring(query or "")))
+	if trimmed == "" then
+		local out = {}
+		for i = 1, math.min(#found, cap) do
+			table.insert(out, { name = found[i].name, description = found[i].description })
+		end
+		return array(out)
+	end
+	local terms = {}
+	for word in string.gmatch(trimmed, "%S+") do
+		table.insert(terms, word)
+	end
+	local scored = {}
+	for _, skill in ipairs(found) do
+		local name = string.lower(skill.name)
+		local desc = string.lower(skill.description)
+		local score = 0
+		if name == trimmed then
+			score += 100
+		elseif string.sub(name, 1, #trimmed) == trimmed then
+			score += 30
+		end
+		for _, term in ipairs(terms) do
+			if string.find(name, term, 1, true) ~= nil then
+				score += 10
+			end
+			if string.find(desc, term, 1, true) ~= nil then
+				score += 3
+			end
+		end
+		if score > 0 then
+			table.insert(scored, {
+				score = score,
+				name = skill.name,
+				description = skill.description,
+			})
+		end
+	end
+	table.sort(scored, function(a, b)
+		if a.score ~= b.score then
+			return a.score > b.score
+		end
+		return a.name < b.name
+	end)
+	local out = {}
+	for i = 1, math.min(#scored, cap) do
+		table.insert(out, { name = scored[i].name, description = scored[i].description })
+	end
+	return array(out)
 end
 
 return scan

@@ -115,10 +115,13 @@ return heiko.plugin({
 	start = function(_, model)
 		local skills = skills_of()
 		local listed = {}
+		local catalog = {}
 		for _, skill in ipairs(skills.found) do
 			listed[skill.name] = { dir = skill.dir, description = skill.description }
+			table.insert(catalog, { name = skill.name, description = skill.description })
 		end
 		model.skills = listed
+		model.catalog = array(catalog)
 		model.order = array({})
 		for _, skill in ipairs(skills.found) do
 			table.insert(model.order, skill.name)
@@ -178,6 +181,55 @@ return heiko.plugin({
 					subject = loaded.name,
 					receipt = { ui.receipt.count(lines, "line") },
 					body = ui.form.code("markdown", loaded.instructions),
+				}
+			end,
+		},
+		[scan.SEARCH_TOOL] = {
+			kind = "look",
+			description = "Searches installed skills by name and description. Use when the instructions list additional skills by name only.",
+			parameters = {
+				type = "object",
+				properties = {
+					query = {
+						type = "string",
+						description = "Words or skill name to match against skill names and descriptions.",
+					},
+					limit = {
+						type = "integer",
+						minimum = 1,
+						maximum = 50,
+						description = "Maximum matches to return (default 8).",
+					},
+				},
+				required = { "query" },
+				additionalProperties = false,
+			},
+			subject = "query",
+			call = function(args, model)
+				local query = tostring(args.query or "")
+				local limit = heiko.values.opt(args.limit)
+				if limit ~= nil and (type(limit) ~= "number" or limit < 1 or limit > 50 or math.floor(limit) ~= limit) then
+					error("limit must be an integer between 1 and 50", 0)
+				end
+				local catalog = model.catalog or array({})
+				local matches = scan.search(catalog, query, limit)
+				local lines = {}
+				for _, item in ipairs(matches) do
+					table.insert(lines, "- " .. item.name .. ": " .. item.description)
+				end
+				local summary = #lines > 0 and table.concat(lines, "\n") or "No matching skills."
+				return heiko.reply(summary, {
+					query = query,
+					matches = matches,
+					total = #catalog,
+				})
+			end,
+			step = function(input)
+				local result = input.result
+				local matches = result.matches or {}
+				return {
+					subject = tostring(result.query or ""),
+					receipt = { ui.receipt.count(#matches, "skill") },
 				}
 			end,
 		},

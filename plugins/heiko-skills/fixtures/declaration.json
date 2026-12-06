@@ -12,10 +12,40 @@
     "transcript": false,
     "archive": false,
     "chats": false,
-    "files": ["skills", "package/skills", "data/skills"]
+    "files": [
+      "skills",
+      "package/skills",
+      "data/skills"
+    ]
   },
   "settings": null,
   "tools": [
+    {
+      "name": "search_skills",
+      "description": "Searches installed skills by name and description. Use when the instructions list additional skills by name only.",
+      "parameters": {
+        "additionalProperties": false,
+        "properties": {
+          "limit": {
+            "description": "Maximum matches to return (default 8).",
+            "maximum": 50,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "query": {
+            "description": "Words or skill name to match against skill names and descriptions.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "query"
+        ],
+        "type": "object"
+      },
+      "step": true,
+      "subject": "query",
+      "kind": "look"
+    },
     {
       "name": "skill",
       "description": "Loads a skill: its instructions, from its SKILL.md, and the folder its other files are in. Load one when a task fits its description in the instructions' list, before starting.",
@@ -27,7 +57,9 @@
             "type": "string"
           }
         },
-        "required": ["name"],
+        "required": [
+          "name"
+        ],
         "type": "object"
       },
       "step": true,

@@ -80,6 +80,56 @@ t.case("the instructions list each skill, principles and playbooks apart", funct
 	t.equal(scan.section({ found = {} }), nil)
 end)
 
+t.case("skills past the section budget appear by name in the overflow footer", function()
+	local section = scan.section({
+		found = {
+			{ name = "alpha", description = string.rep("a", 120) },
+			{ name = "beta", description = string.rep("b", 120) },
+			{ name = "gamma", description = "Deploy gamma service safely" },
+		},
+	}, 480)
+	t.equal(string.find(section, "- alpha: ", 1, true) ~= nil, true, section)
+	t.equal(string.find(section, "- beta: ", 1, true), nil, section)
+	t.equal(string.find(section, "- gamma: ", 1, true), nil, section)
+	t.equal(
+		string.find(
+			section,
+			"Also available (use `search_skills` to search descriptions or `skill` to load by name): beta, gamma.",
+			1,
+			true
+		) ~= nil,
+		true,
+		section
+	)
+	local matches = scan.search({
+		{ name = "alpha", description = "First" },
+		{ name = "beta", description = "Second" },
+		{ name = "gamma", description = "Deploy gamma service safely" },
+	}, "deploy service", 5)
+	t.equal(matches, { { name = "gamma", description = "Deploy gamma service safely" } })
+end)
+
+t.property("every skill is either listed in full or named in the overflow footer", function(draw)
+	local count = draw(g.integers({ min = 1, max = 12 }))
+	local budget = draw(g.integers({ min = 100, max = 1600 }))
+	local found = {}
+	for i = 1, count do
+		table.insert(found, {
+			name = string.format("skill-%02d", i),
+			description = draw(g.from_regex("[a-z ]{10,80}")),
+		})
+	end
+	local section = scan.section({ found = found }, budget)
+	t.equal(section ~= nil, true)
+	for _, item in ipairs(found) do
+		local full = string.find(section, "\n- " .. item.name .. ": ", 1, true) ~= nil
+		local footer = string.find(section, ": ", 1, true) ~= nil
+			and string.find(section, "Also available", 1, true) ~= nil
+			and string.find(section, item.name, (string.find(section, "Also available", 1, true)), true) ~= nil
+		t.equal(full ~= footer, true, item.name .. " in:\n" .. section)
+	end
+end)
+
 t.property("a description is one line, its white space one space, at most 1024 characters", function(draw)
 	local text = draw(g.text({ max = 1200 }))
 	local line = scan.one_line(text)

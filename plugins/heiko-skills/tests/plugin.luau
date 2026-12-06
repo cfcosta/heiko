@@ -35,6 +35,13 @@ t.case("a run lists the skills and loads one by name", function()
 		receipt = { heiko.ui.receipt.count(1, "line") },
 		body = heiko.ui.form.code("markdown", "Group the commits by kind."),
 	})
+	local found_text, found_res = r:tool("search_skills", { query = "release" }, "c2")
+	t.equal(found_text, "- release-notes: Writes release notes")
+	t.equal(found_res.matches, { { name = "release-notes", description = "Writes release notes" } })
+	t.equal(r:step("search_skills", { query = "release" }, found_res), {
+		subject = "release",
+		receipt = { heiko.ui.receipt.count(1, "skill") },
+	})
 end)
 
 t.case("the page shows each skill, and the folder's button reveals it", function()
