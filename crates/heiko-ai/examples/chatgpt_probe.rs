@@ -13,6 +13,7 @@
 //! cargo run -p heiko-ai --example chatgpt_probe -- decisions   [--model M] [--path P]
 //! cargo run -p heiko-ai --example chatgpt_probe -- steer       [--model M]
 //! cargo run -p heiko-ai --example chatgpt_probe -- ws-interrupt [--model M] [--lite]
+//! cargo run -p heiko-ai --example chatgpt_probe -- ws-interrupt-late [--model M] [--lite]
 //! cargo run -p heiko-ai --example chatgpt_probe -- ws-lite      [--model M]
 //! cargo run -p heiko-ai --example chatgpt_probe -- refresh
 //! cargo run -p heiko-ai --example chatgpt_probe -- sign-out
@@ -110,6 +111,7 @@ async fn main() -> Result<(), Error> {
         "decisions" => decisions(&chatgpt, &args).await,
         "steer" => steer(&chatgpt, &args).await,
         "ws-interrupt" => ws_interrupt(&chatgpt, &args).await,
+        "ws-interrupt-late" => ws_interrupt_late(&chatgpt, &args).await,
         "ws-lite" => ws_lite(&chatgpt, &args).await,
         "refresh" => refresh(&chatgpt, &account(&chatgpt, &args)?).await,
         "sign-out" => sign_out(&chatgpt, &account(&chatgpt, &args)?).await,
@@ -618,6 +620,128 @@ fn lite(body: &mut Value, args: &Args) {
     });
     body["reasoning"] = json!({"context": "all_turns"});
     body["parallel_tool_calls"] = json!(false);
+}
+
+/// Each frame `socket` brings for `wait`, printed with its type (and an
+/// error's or terminal's details), until the connection closes.
+async fn frames_for(
+    socket: &mut tokio_tungstenite::WebSocketStream<
+        <ChatGptConnector as Connector>::Stream,
+    >,
+    wait: Duration,
+    stop_at_terminal: bool,
+) -> Result<Vec<String>, Error> {
+    let started = std::time::Instant::now();
+    let mut kinds = Vec::new();
+    loop {
+        let left = wait.saturating_sub(started.elapsed());
+        let message = match tokio::time::timeout(left, socket.next()).await {
+            Err(_) => break,
+            Ok(None) => {
+                println!("  (the connection closed)");
+                break;
+            }
+            Ok(Some(message)) => message?,
+        };
+        let Message::Text(text) = message else {
+            continue;
+        };
+        let Ok(event) = serde_json::from_str::<Value>(&text) else {
+            println!("  (not JSON) {text}");
+            continue;
+        };
+        let kind = event["type"].as_str().unwrap_or_default().to_owned();
+        if kind != "response.output_text.delta" {
+            let detail = match kind.as_str() {
+                "error" => format!(" {}", event["error"]),
+                k if k.starts_with("response.interrupt") => {
+                    format!(" {event}")
+                }
+                k if is_terminal(k) => format!(
+                    " status={} id={}",
+                    event["response"]["status"], event["response"]["id"]
+                ),
+                _ => String::new(),
+            };
+            println!("  +{} ms: {kind}{detail}", started.elapsed().as_millis());
+        }
+        let terminal = is_terminal(&kind);
+        kinds.push(kind);
+        if stop_at_terminal && terminal {
+            break;
+        }
+    }
+    Ok(kinds)
+}
+
+/// Sends `response.interrupt` for a response that already completed, as
+/// a cut that races its end does, and logs what the server answers; then
+/// sends a second request on the same connection and logs its frames,
+/// to see whether anything of the late interrupt reaches it.
+async fn ws_interrupt_late(
+    chatgpt: &ChatGpt,
+    args: &Args,
+) -> Result<(), Error> {
+    let account = account(chatgpt, args)?;
+    let model = model(chatgpt, &account, args).await?;
+    let mut socket = ws_connect(chatgpt, account).await?;
+    let mut body = json!({
+        "type": "response.create",
+        "model": model,
+        "store": false,
+        "input": [user("Say hello in three words.")],
+    });
+    lite(&mut body, args);
+    println!("\n=== a short request, to its end");
+    socket.send(Message::text(body.to_string())).await?;
+    let mut response_id = None;
+    let started = std::time::Instant::now();
+    loop {
+        let message =
+            tokio::time::timeout(Duration::from_secs(60), socket.next()).await;
+        let Ok(Some(Ok(Message::Text(text)))) = message else {
+            println!("(no end in time)");
+            return Ok(());
+        };
+        let event: Value = serde_json::from_str(&text).unwrap_or_default();
+        let kind = event["type"].as_str().unwrap_or_default();
+        if kind == "response.created" {
+            response_id = event["response"]["id"].as_str().map(str::to_owned);
+        }
+        if is_terminal(kind) {
+            println!(
+                "  +{} ms: {kind} status={}",
+                started.elapsed().as_millis(),
+                event["response"]["status"]
+            );
+            break;
+        }
+    }
+    let Some(id) = response_id else {
+        println!("(no response id)");
+        return Ok(());
+    };
+    println!("\n=== response.interrupt for {id}, after its end");
+    socket
+        .send(Message::text(
+            json!({
+                "type": "response.interrupt",
+                "response_id": id,
+                "mode": "discard_partial_items",
+            })
+            .to_string(),
+        ))
+        .await?;
+    let late = frames_for(&mut socket, Duration::from_secs(5), false).await?;
+    println!("  answered with: {late:?}");
+    println!("\n=== a second request on the same connection");
+    socket.send(Message::text(body.to_string())).await?;
+    let next = frames_for(&mut socket, Duration::from_secs(60), true).await?;
+    println!(
+        "  it ended with: {:?}",
+        next.iter().rev().find(|kind| is_terminal(kind))
+    );
+    Ok(())
 }
 
 /// Starts a long response, sends `response.interrupt` once it streams,

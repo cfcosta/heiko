@@ -270,6 +270,16 @@ gpt-5.5).
   answers `response.interrupt.failed` (`interrupt_not_supported`) and
   streams to the end: heiko then closes the connection, as without Lite.
   A plain request's interrupt fails the same way.
+- **An interrupt that comes too late.** One sent after its response
+  completed (a cut that races the response's end) is answered
+  `response.interrupt.failed`, with the response id and
+  `error.code: "response_not_in_progress"`, after the response's own
+  `response.completed`; never a plain `error`. The connection stays
+  usable: the next request on it streams as usual. The driver has
+  already skipped that `response.completed` as the cut response's tail
+  and forgotten the interrupt, so it ignores the failure and keeps the
+  connection. Measured 2026-12-06 on gpt-6.2-sol with
+  `chatgpt_probe ws-interrupt-late --lite`.
 
 Measured on a ChatGPT plan, 2026-10-09, with raw-WebSocket probes. The
 `steer` command of `crates/heiko-ai/examples/chatgpt_probe.rs` runs heiko's
