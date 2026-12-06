@@ -567,10 +567,12 @@ fn answer(
         Some(footer) => format!("{body}\n\n{footer}"),
         None => body.clone(),
     };
+    let elapsed_ms = process.started.elapsed().as_millis() as u64;
     let structured = json!({
         "process_id": running.then_some(id),
         "running": running,
         "exit_code": exit.map(|exit| exit.code),
+        "elapsed_ms": elapsed_ms,
         "output": body,
         "truncated": cut.truncated(),
         "dropped_lines": text.dropped,
@@ -581,7 +583,7 @@ fn answer(
             "rows": process.size.rows,
             "status": if running { "running" } else { "exited" },
             "exitCode": exit.map(|exit| exit.code),
-            "elapsedMs": process.started.elapsed().as_millis() as u64,
+            "elapsedMs": elapsed_ms,
             "process": id,
             "chunks": chunks,
             "outputBytes": output_bytes,
@@ -641,12 +643,13 @@ fn output_schema() -> Value {
             "process_id": {"type": ["integer", "null"]},
             "running": {"type": "boolean"},
             "exit_code": {"type": ["integer", "null"]},
+            "elapsed_ms": {"type": "integer", "minimum": 0},
             "output": {"type": "string"},
             "truncated": {"type": "boolean"},
             "dropped_lines": {"type": "integer", "minimum": 0}
         },
-        "required": ["process_id", "running", "exit_code", "output",
-            "truncated", "dropped_lines"],
+        "required": ["process_id", "running", "exit_code", "elapsed_ms",
+            "output", "truncated", "dropped_lines"],
         "additionalProperties": false
     })
 }

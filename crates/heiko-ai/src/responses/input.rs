@@ -521,7 +521,8 @@ fn build_function_call(call: &ToolCall) -> ConvertedItem {
 
 fn build_tool_output(result: &ToolResultMessage) -> ConvertedItem {
     let (call_id, _item_id) = split_tool_call_id(&result.tool_call_id);
-    let output = convert_tool_result_output(&result.content);
+    let output =
+        convert_tool_result_output(&result.content, result.meter.as_deref());
     let value = json!({
         "type": "function_call_output",
         "call_id": call_id,
@@ -535,7 +536,10 @@ fn build_tool_output(result: &ToolResultMessage) -> ConvertedItem {
 
 /// Ports `convertToolResultOutput` (`openai-responses-shared.ts:81-108`)
 /// for a model that always accepts images (see the module docs).
-fn convert_tool_result_output(content: &[InputBlock]) -> Value {
+fn convert_tool_result_output(
+    content: &[InputBlock],
+    meter: Option<&str>,
+) -> Value {
     let mut text_parts = Vec::new();
     let mut images = Vec::new();
     for block in content {
@@ -544,7 +548,17 @@ fn convert_tool_result_output(content: &[InputBlock]) -> Value {
             InputBlock::Image(image) => images.push(image),
         }
     }
-    let text_result = text_parts.join("\n");
+    let mut text_result = text_parts.join("\n");
+    if let Some(meter) = meter.filter(|meter| !meter.is_empty()) {
+        if text_result.is_empty() && images.is_empty() {
+            text_result = format!("(no tool output)\n\n{meter}");
+        } else if text_result.is_empty() {
+            text_result = meter.to_owned();
+        } else {
+            text_result.push_str("\n\n");
+            text_result.push_str(meter);
+        }
+    }
     let has_text = !text_result.is_empty();
 
     if images.is_empty() {

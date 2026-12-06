@@ -93,6 +93,7 @@ fn result(id: &str, failed: bool) -> Message {
         tool_name: "probe".into(),
         content: vec![InputBlock::Text(text("ran"))],
         details: None,
+        meter: None,
         is_error: failed,
         timestamp: 0,
     })

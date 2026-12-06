@@ -397,6 +397,7 @@ fn request_body_preserves_messages_and_drops_error_turns(tc: TestCase) {
         })],
         is_error: false,
         details: None,
+        meter: None,
         timestamp: 4,
     }));
 

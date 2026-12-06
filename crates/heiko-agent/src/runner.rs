@@ -67,6 +67,7 @@ use crate::{
     context::{
         estimate_context_tokens,
         estimate_tokens_after_rewrite,
+        estimate_turn_context_tokens,
         is_context_overflow,
     },
     error::describe,
@@ -217,6 +218,7 @@ pub struct RunResult {
 /// [`Runner::turn`] carries on.
 pub struct Turns {
     started: Instant,
+    started_at: Timestamp,
     own: Usage,
     transcript: Vec<Message>,
     turn: u32,
@@ -281,9 +283,10 @@ impl Runner {
                 }
             }
         }
+        let started_at = (self.clock)();
         let first = Message::User(UserMessage {
             content: input,
-            timestamp: (self.clock)(),
+            timestamp: started_at,
         });
         let mut start = std::mem::take(&mut self.prelude);
         start.push(first);
@@ -307,6 +310,7 @@ impl Runner {
 
         Ok(Turns {
             started,
+            started_at,
             own,
             transcript,
             turn: self.turns_before,
@@ -324,7 +328,8 @@ impl Runner {
     ) -> Result<Option<StopReason>, StoreError> {
         turns.turn += 1;
         turns.taken += 1;
-        let (started, turn, taken) = (turns.started, turns.turn, turns.taken);
+        let (started, started_at, turn, taken) =
+            (turns.started, turns.started_at, turns.turn, turns.taken);
         let Turns {
             own,
             transcript,
@@ -406,6 +411,17 @@ impl Runner {
             new.push(Message::Assistant(message.clone()));
         }
         new.extend(results.into_iter().map(Message::ToolResult));
+        if !failed && preempted.is_none() {
+            let elapsed_ms = (self.clock)().saturating_sub(started_at);
+            self.attach_meter(
+                transcript,
+                &mut new,
+                turn,
+                &message.usage,
+                own,
+                elapsed_ms,
+            );
+        }
         self.persist_turn(&new, &paid).await?;
         transcript.extend(new);
 
@@ -696,8 +712,48 @@ impl Runner {
             tool_name: call.name.clone(),
             content: output.content,
             details: output.details,
+            meter: None,
             is_error,
             timestamp: (self.clock)(),
+        }
+    }
+
+    /// Attaches a 1-line resource meter onto the last tool result of `new`,
+    /// keeping `content` pure for UI cards while exposing turn, context fill,
+    /// cache hit rate, cost, and elapsed time to the model.
+    fn attach_meter(
+        &self,
+        transcript: &[Message],
+        new: &mut [Message],
+        turn: u32,
+        turn_usage: &Usage,
+        own: &Usage,
+        elapsed_ms: u64,
+    ) {
+        if !matches!(new.last(), Some(Message::ToolResult(_))) {
+            return;
+        }
+        let ctx_tokens = estimate_turn_context_tokens(transcript, new);
+        let window = self.context_window.or_else(|| {
+            model::find(&self.session.settings().model)
+                .map(|model| model.context_window)
+        });
+        let prompt_in =
+            turn_usage.input + turn_usage.cache_read + turn_usage.cache_write;
+        let cached_pct = (prompt_in > 0).then(|| {
+            (turn_usage.cache_read * 100 + prompt_in / 2) / prompt_in
+        });
+        let cost_usd = self.total(own).cost.total;
+        let meter = format_meter(
+            turn,
+            ctx_tokens,
+            window,
+            cached_pct,
+            cost_usd,
+            elapsed_ms,
+        );
+        if let Some(Message::ToolResult(last)) = new.last_mut() {
+            last.meter = Some(meter);
         }
     }
 
@@ -793,6 +849,57 @@ pub fn turn_usage(usage: &Usage, turns: u32) -> TurnUsage {
 /// Plugins that failed at a seam, and why.
 type Failures = Vec<(Arc<str>, String)>;
 
+/// Formats a compact 1-line resource meter for the model.
+pub fn format_meter(
+    turn: u32,
+    ctx_tokens: u64,
+    window: Option<u64>,
+    cached_pct: Option<u64>,
+    cost_usd: f64,
+    elapsed_ms: u64,
+) -> String {
+    let mut parts = vec![format!("turn {turn}")];
+    match window.filter(|&w| w > 0) {
+        Some(w) => {
+            let pct = (ctx_tokens * 100 + w / 2) / w;
+            parts.push(format!(
+                "ctx {}/{} ({pct}%)",
+                fmt_meter_tokens(ctx_tokens),
+                fmt_meter_tokens(w),
+            ));
+        }
+        None => parts.push(format!("ctx {}", fmt_meter_tokens(ctx_tokens))),
+    }
+    if let Some(pct) = cached_pct {
+        parts.push(format!("cached {pct}%"));
+    }
+    if cost_usd > 0.0 {
+        if cost_usd < 0.01 {
+            parts.push(format!("${cost_usd:.3}"));
+        } else {
+            parts.push(format!("${cost_usd:.2}"));
+        }
+    }
+    if elapsed_ms >= 60_000 {
+        parts.push(format!("{:.1}m", elapsed_ms as f64 / 60_000.0));
+    } else if elapsed_ms >= 1_000 {
+        parts.push(format!("{}s", elapsed_ms / 1_000));
+    }
+    format!("[meter: {}]", parts.join(" | "))
+}
+
+fn fmt_meter_tokens(tokens: u64) -> String {
+    if tokens >= 1_000_000 {
+        let text = format!("{:.2}", tokens as f64 / 1_000_000.0);
+        format!("{}M", text.trim_end_matches('0').trim_end_matches('.'))
+    } else if tokens >= 1_000 {
+        let text = format!("{:.1}", tokens as f64 / 1_000.0);
+        format!("{}k", text.trim_end_matches('0').trim_end_matches('.'))
+    } else {
+        tokens.to_string()
+    }
+}
+
 fn last_text(transcript: &[Message]) -> String {
     transcript
         .iter()
@@ -848,6 +955,7 @@ mod tests {
             tool_name: "t".into(),
             content: Vec::new(),
             details: None,
+            meter: None,
             is_error: false,
             timestamp: 0,
         })

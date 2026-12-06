@@ -187,7 +187,7 @@ fn convert_message(message: &Message) -> Vec<Value> {
             vec![json!({ "type": "user_input", "content": content })]
         }
         Message::ToolResult(tr) => {
-            let result: Vec<Value> = tr
+            let mut result: Vec<Value> = tr
                 .content
                 .iter()
                 .map(|block| match block {
@@ -201,6 +201,9 @@ fn convert_message(message: &Message) -> Vec<Value> {
                     }),
                 })
                 .collect();
+            if let Some(meter) = tr.meter.as_deref().filter(|m| !m.is_empty()) {
+                result.push(json!({ "type": "text", "text": meter }));
+            }
             let name = if tr.tool_name.is_empty() {
                 "tool"
             } else {

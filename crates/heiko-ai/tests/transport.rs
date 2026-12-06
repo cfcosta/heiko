@@ -146,6 +146,7 @@ fn results_for(message: &AssistantMessage) -> Vec<Message> {
                         text_signature: None,
                     })],
                     details: None,
+                    meter: None,
                     is_error: false,
                     timestamp: 0,
                 }))

@@ -20,6 +20,7 @@ use serde_json::json;
         tool_name: "tool_0".into(),
         content: vec![],
         details: Some(serde_json::Value::Null),
+        meter: None,
         is_error: false,
         timestamp: 0,
     }),

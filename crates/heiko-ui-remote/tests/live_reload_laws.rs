@@ -290,6 +290,7 @@ fn live_run_view_matches_reloaded_from_messages() {
                         text_signature: None,
                     })],
                     details: None,
+                    meter: None,
                     is_error,
                     timestamp: u64::from(turn) * 10 + 2,
                 }));

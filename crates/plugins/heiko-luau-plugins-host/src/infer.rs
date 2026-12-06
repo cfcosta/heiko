@@ -417,6 +417,7 @@ impl Round {
                     )
                     .content,
                     details: None,
+                    meter: None,
                     is_error: !result.ok,
                     timestamp: now,
                 }));

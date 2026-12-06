@@ -1476,6 +1476,7 @@ fn fork_prelude(
                     text_signature: None,
                 })],
                 details: None,
+                meter: None,
                 is_error: false,
                 timestamp: turn.timestamp,
             }))

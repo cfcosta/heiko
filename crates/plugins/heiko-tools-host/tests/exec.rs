@@ -104,9 +104,11 @@ async fn a_command_that_ends_answers_with_its_output() {
         .unwrap();
     assert_eq!(text_of(&output).replace("\r\n", "\n"), "hello\nthere");
     let structured = output.structured.unwrap();
+    super::common::assert_matches_output_schema(&t.exec, &structured);
     assert_eq!(structured["running"], false);
     assert_eq!(structured["exit_code"], 0);
     assert_eq!(structured["process_id"], Value::Null);
+    assert!(structured["elapsed_ms"].is_u64(), "{structured}");
     assert!(t.processes.is_empty(), "an ended process does not stay");
 }
 

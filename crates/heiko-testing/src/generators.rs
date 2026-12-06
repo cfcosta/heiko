@@ -301,6 +301,7 @@ fn tool_result_message_unprinted(tc: &TestCase) -> ToolResultMessage {
         tool_name: tc.draw(id("tool_")),
         content: tc.draw(gs::vecs(input_block()).max_size(3)),
         details: tc.draw(gs::optional(json_value(2))),
+        meter: tc.draw(gs::optional(id("meter_"))),
         is_error: tc.draw(gs::booleans()),
         timestamp: tc.draw(timestamp()),
     }
@@ -570,6 +571,7 @@ fn tool_result_for_call_unprinted(
         tool_name: call.name.clone(),
         content: tc.draw(gs::vecs(input_block()).max_size(3)),
         details: tc.draw(gs::optional(json_value(2))),
+        meter: tc.draw(gs::optional(id("meter_"))),
         is_error: tc.draw(gs::booleans()),
         timestamp: tc.draw(timestamp()),
     }

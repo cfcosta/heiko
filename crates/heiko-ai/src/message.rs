@@ -175,6 +175,10 @@ pub struct ToolResultMessage {
         skip_serializing_if = "Option::is_none"
     )]
     pub details: Option<Value>,
+    /// Optional 1-line resource meter appended when serializing to the model,
+    /// kept separate from `content` so UI cards display pure tool output.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub meter: Option<String>,
     pub is_error: bool,
     pub timestamp: Timestamp,
 }

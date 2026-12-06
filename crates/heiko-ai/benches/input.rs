@@ -77,6 +77,7 @@ fn turn(n: usize, payload: usize) -> [Message; 2] {
             text_signature: None,
         })],
         details: None,
+        meter: None,
         is_error: false,
         timestamp: 0,
     };

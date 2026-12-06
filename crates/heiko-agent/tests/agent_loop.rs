@@ -1428,3 +1428,138 @@ fn grouped_calls_run_together_and_apart(tc: TestCase) {
         }
     });
 }
+
+#[test]
+fn last_tool_result_carries_resource_meter_without_polluting_content() {
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    let now = Arc::new(AtomicU64::new(1_000));
+    let clock_now = now.clone();
+    let clock: heiko_agent::runner::Clock =
+        Arc::new(move || clock_now.load(Ordering::SeqCst));
+
+    let tick = now.clone();
+    let tick2 = now.clone();
+    let llm = ScriptedModel::new()
+        .turn_with(move |_| {
+            tick.store(16_000, Ordering::SeqCst);
+            let usage = heiko_ai::message::Usage {
+                input: 80,
+                output: 10,
+                cost: heiko_ai::message::UsageCost {
+                    total: 0.14,
+                    ..Default::default()
+                },
+                ..Default::default()
+            };
+            heiko_ai::message::AssistantMessage {
+                content: vec![
+                    AssistantBlock::ToolCall(heiko_ai::message::ToolCall {
+                        id: "c1|fc_1".into(),
+                        name: "a".into(),
+                        arguments: json!({"ms": 1})
+                            .as_object()
+                            .unwrap()
+                            .clone(),
+                    }),
+                    AssistantBlock::ToolCall(heiko_ai::message::ToolCall {
+                        id: "c2|fc_2".into(),
+                        name: "b".into(),
+                        arguments: json!({"ms": 1})
+                            .as_object()
+                            .unwrap()
+                            .clone(),
+                    }),
+                ],
+                model: "gpt-6.2-sol".into(),
+                response_id: Some("resp_1".into()),
+                usage,
+                stop_reason: MessageStop::ToolUse,
+                error_message: None,
+                timestamp: 16_000,
+            }
+        })
+        .turn_with(move |_| {
+            tick2.store(90_000, Ordering::SeqCst);
+            let usage = heiko_ai::message::Usage {
+                input: 100,
+                output: 10,
+                cost: heiko_ai::message::UsageCost {
+                    total: 0.06,
+                    ..Default::default()
+                },
+                ..Default::default()
+            };
+            heiko_ai::message::AssistantMessage {
+                content: vec![AssistantBlock::ToolCall(
+                    heiko_ai::message::ToolCall {
+                        id: "c3|fc_3".into(),
+                        name: "a".into(),
+                        arguments: json!({"ms": 1})
+                            .as_object()
+                            .unwrap()
+                            .clone(),
+                    },
+                )],
+                model: "gpt-6.2-sol".into(),
+                response_id: Some("resp_2".into()),
+                usage,
+                stop_reason: MessageStop::ToolUse,
+                error_message: None,
+                timestamp: 90_000,
+            }
+        })
+        .turn(|t| t.text("done"));
+
+    block_on(async {
+        let store = heiko_store_sqlite::memory().await.unwrap();
+        let log = Arc::new(Mutex::new(Vec::new()));
+        let outcome = Agent::new(llm)
+            .clock(clock)
+            .context_window(Some(200_000))
+            .tool(Probe::new("a", ExecutionMode::Parallel, log.clone()))
+            .tool(Probe::new("b", ExecutionMode::Parallel, log))
+            .run(&"go ".repeat(100), &store)
+            .await
+            .unwrap();
+        assert_eq!(outcome.text, "done");
+        let transcript = stored(&store, &outcome.run.0).await;
+        let Message::ToolResult(first) = &transcript[2] else {
+            panic!("expected first tool result");
+        };
+        let Message::ToolResult(second) = &transcript[3] else {
+            panic!("expected second tool result");
+        };
+        let Message::ToolResult(turn2) = &transcript[5] else {
+            panic!("expected turn-2 tool result");
+        };
+        assert_eq!(first.meter, None);
+        for res in [first, second, turn2] {
+            assert!(
+                !serde_json::to_string(&res.content)
+                    .unwrap()
+                    .contains("[meter:")
+            );
+        }
+        let meter1 =
+            second.meter.as_deref().expect("meter on turn-1 last result");
+        assert!(meter1.contains("turn 1"), "{meter1}");
+        assert!(meter1.contains("/200k ("), "{meter1}");
+        assert!(meter1.contains("cached 0%"), "{meter1}");
+        assert!(meter1.contains("$0.14"), "{meter1}");
+        assert!(meter1.contains("15s"), "{meter1}");
+
+        let meter2 =
+            turn2.meter.as_deref().expect("meter on turn-2 last result");
+        assert!(meter2.contains("turn 2"), "{meter2}");
+        assert!(meter2.contains("cached "), "{meter2}");
+        assert!(!meter2.contains("cached 0%"), "{meter2}");
+        assert!(meter2.contains("$0.20"), "{meter2}");
+        assert!(meter2.contains("1.5m"), "{meter2}");
+
+        let wire = heiko_ai::responses::input::to_input(&transcript);
+        let wire_json = serde_json::to_string(&wire).unwrap();
+        assert!(wire_json.contains(meter1), "{wire_json}");
+        assert!(wire_json.contains(meter2), "{wire_json}");
+    });
+}

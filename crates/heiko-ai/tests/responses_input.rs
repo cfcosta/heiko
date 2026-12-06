@@ -358,6 +358,7 @@ fn assistant_tool_call_item_shape() {
                 text_signature: None,
             })],
             details: None,
+            meter: None,
             is_error: false,
             timestamp: 1,
         }),
@@ -386,6 +387,24 @@ fn tool_result_text_only_is_a_plain_string_output() {
         })]));
     let output = find_output(&items);
     assert_eq!(output["output"], json!("42"));
+}
+
+#[test]
+fn tool_result_meter_appends_to_wire_output() {
+    let mut messages =
+        with_call_and_result(vec![InputBlock::Text(TextContent {
+            text: "42".into(),
+            text_signature: None,
+        })]);
+    if let Message::ToolResult(last) = &mut messages[1] {
+        last.meter = Some("[meter: turn 1 | ctx 4k/272k (1%)]".into());
+    }
+    let items = to_input(&messages);
+    let output = find_output(&items);
+    assert_eq!(
+        output["output"],
+        json!("42\n\n[meter: turn 1 | ctx 4k/272k (1%)]")
+    );
 }
 
 /// A tool result with an image becomes a content array of
@@ -832,6 +851,7 @@ fn with_call_and_result(content: Vec<InputBlock>) -> Vec<Message> {
             tool_name: "search".into(),
             content,
             details: None,
+            meter: None,
             is_error: false,
             timestamp: 1,
         }),

@@ -134,6 +134,34 @@ pub fn estimate_context_tokens(messages: &[Message]) -> u64 {
     }
 }
 
+/// Same estimate as [`estimate_context_tokens`] over `transcript` followed
+/// by `turn_messages`, without allocating a combined slice.
+pub(crate) fn estimate_turn_context_tokens(
+    transcript: &[Message],
+    turn_messages: &[Message],
+) -> u64 {
+    if let Some((anchor_tokens, index)) = last_usage_anchor(turn_messages) {
+        let trailing: u64 = turn_messages[index + 1..]
+            .iter()
+            .map(estimate_message_tokens)
+            .sum();
+        return anchor_tokens + trailing;
+    }
+    if let Some((anchor_tokens, index)) = last_usage_anchor(transcript) {
+        let trailing: u64 = transcript[index + 1..]
+            .iter()
+            .chain(turn_messages.iter())
+            .map(estimate_message_tokens)
+            .sum();
+        return anchor_tokens + trailing;
+    }
+    transcript
+        .iter()
+        .chain(turn_messages.iter())
+        .map(estimate_message_tokens)
+        .sum()
+}
+
 /// Estimated context tokens after rewriting `before` into `after`,
 /// starting from `tokens`.
 ///
