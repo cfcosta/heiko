@@ -312,7 +312,15 @@ fn fuzzy_find_text(content: &str, old_text: &str) -> FuzzyMatch {
     }
     let fuzzy_content = normalize_for_fuzzy_match(content);
     let fuzzy_old = normalize_for_fuzzy_match(old_text);
-    match fuzzy_content.find(&fuzzy_old) {
+    // Text that is only whitespace normalizes to nothing, which `find`
+    // would match at the start of any file: it matches nowhere. (pi
+    // refuses it through its count, with a meaningless number.)
+    let found = if fuzzy_old.is_empty() {
+        None
+    } else {
+        fuzzy_content.find(&fuzzy_old)
+    };
+    match found {
         Some(index) => FuzzyMatch {
             found: true,
             index,

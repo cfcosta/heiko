@@ -1133,3 +1133,48 @@ fn tool_metadata_matches_the_ported_pi_strings() {
         "One or more targeted replacements. Each edit is matched against the original file, not incrementally. Do not include overlapping or nested edits. If two changes touch the same block or nearby lines, merge them into one edit instead."
     );
 }
+
+/// Whitespace that is not in the file verbatim, of any kind fuzzy
+/// matching trims (spaces, tabs, no-break and ideographic spaces), finds
+/// nothing: the edit fails and the file is as it was, never edited at
+/// its start.
+#[hegel::test(test_cases = 100)]
+fn whitespace_not_in_the_file_matches_nowhere(tc: TestCase) {
+    let original =
+        tc.draw(gs::text().alphabet("ab\n").min_size(1).max_size(40));
+    let old: String = tc
+        .draw(
+            gs::vecs(gs::sampled_from(vec![' ', '\t', '\u{a0}', '\u{3000}']))
+                .min_size(1)
+                .max_size(6),
+        )
+        .into_iter()
+        .collect();
+    let new = tc.draw(gs::text().alphabet("xy").max_size(4));
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("f.txt");
+    std::fs::write(&file, &original).unwrap();
+    let edit = new_edit(dir.path());
+    let edited = call(
+        &edit,
+        json!({"path": "f.txt", "edits": [{"oldText": old, "newText": new}]}),
+    );
+    assert!(edited.is_err(), "{old:?} edited {original:?}");
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), original);
+}
+
+/// The case found: four spaces in a file indented with a tab were
+/// "found" at its start, and the new text put there.
+#[test]
+fn spaces_in_a_tab_indented_file_are_not_found() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("f.txt");
+    std::fs::write(&file, "\tfoo\n").unwrap();
+    let edit = new_edit(dir.path());
+    let edited = call(
+        &edit,
+        json!({"path": "f.txt", "edits": [{"oldText": "    ", "newText": "x"}]}),
+    );
+    assert!(edited.is_err(), "{edited:?}");
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "\tfoo\n");
+}
