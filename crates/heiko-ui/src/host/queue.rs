@@ -310,8 +310,14 @@ impl Lane {
         self.busy = true;
     }
 
-    /// Main's turn ended, leaving `conflicts` on its stack.
+    /// Main's turn ended, leaving `conflicts` on its stack. An end with
+    /// no turn going (a late `RunEnd`, handled after a landing) leaves a
+    /// landing that waits for heiko's resolving turn waiting: its
+    /// conflicts are the landing's, not main's.
     pub fn ended(&mut self, conflicts: Vec<String>) -> Vec<Action> {
+        if !self.busy && self.pending {
+            return Vec::new();
+        }
         self.busy = false;
         self.pending = false;
         self.checked(conflicts)

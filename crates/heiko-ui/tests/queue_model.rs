@@ -413,6 +413,20 @@ impl Machine {
         self.drain();
     }
 
+    /// A turn's end arrives with no turn going: a duplicate `RunEnd`,
+    /// or one from before heiko started again. Main's stack is as it
+    /// was, and heiko sees it as it is.
+    #[rule]
+    fn a_stale_turn_end(&mut self, tc: TestCase) {
+        if self.world.busy {
+            tc.reject();
+        }
+        let actions =
+            self.lane.ended(self.world.stack.iter().cloned().collect());
+        self.perform(actions);
+        self.drain();
+    }
+
     #[rule]
     fn unqueue(&mut self, tc: TestCase) {
         if self.world.order.is_empty() {
@@ -590,6 +604,22 @@ fn conflicts_that_outlive_the_resolving_turn_are_the_landings() {
     let conflicts = lane.conflicts().expect("main is conflicted");
     assert_eq!(conflicts.from.as_deref(), Some("c1"));
     assert_eq!(conflicts.prompt, prompt);
+}
+
+/// The case the model found: a landing left conflicts for heiko's
+/// resolving turn, and a turn's end handled late (with no turn going)
+/// marked them before heiko tried; the end now leaves the landing
+/// waiting.
+#[test]
+fn a_late_turn_end_leaves_a_landing_waiting_for_heiko() {
+    let mut lane = Lane::default();
+    let left = vec!["a.rs".to_owned()];
+    let prompt = heiko_ui::host::queue::resolve_prompt("chat c1", &left);
+    lane.landed("c1", &left, prompt);
+    assert!(lane.conflicts().is_none());
+    assert!(lane.ended(left.clone()).is_empty());
+    assert!(lane.conflicts().is_none(), "marked before heiko tried");
+    assert!(lane.is_pending());
 }
 
 /// The message of heiko's resolving turn names the chat and the files.
