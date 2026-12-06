@@ -182,8 +182,11 @@ fn restack(
     immutable: &Immutable,
 ) -> Result<Landing, VcsError> {
     // The parent's uncommitted work stays in its working copy, which
-    // moves onto the landed changes.
-    let dirty = !block_on(wc.is_empty(tx.repo().index()))?;
+    // moves onto the landed changes; so does a working copy that only
+    // has a description, which a fresh checkout would leave behind as a
+    // stray head of its own.
+    let dirty = !block_on(wc.is_empty(tx.repo().index()))?
+        || !wc.description().is_empty();
     let head = match wc.parent_ids() {
         [head] => head.clone(),
         _ => return Err(VcsError::ParentMerge),

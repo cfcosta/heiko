@@ -94,3 +94,37 @@ fn conflicts_stay_on_the_stack_until_resolved() {
     parent.turn();
     assert!(block(parent.vcs.conflicts()).is_empty());
 }
+
+/// The parent described its empty working copy (`vcs_describe`, nothing
+/// written yet): landing a child moves that working copy onto the landed
+/// change, description and all, rather than checking out a fresh one
+/// and leaving it behind.
+#[test]
+fn a_described_working_copy_moves_with_the_landing() {
+    use heiko_agent::{plugin::Plugin as _, tool::ToolCtx};
+    let home = tempfile::tempdir().unwrap();
+    let (checkout, trunk) = checkout(home.path());
+    let parent = run(&checkout, "parent", &trunk);
+    let child = run(&checkout, "child", &trunk);
+    let describe = heiko_vcs_host::VcsPlugin::new(parent.vcs.clone())
+        .tools()
+        .into_iter()
+        .find(|tool| tool.name() == "vcs_describe")
+        .unwrap();
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap()
+        .block_on(describe.call(
+            serde_json::json!({"message": "wip: next"}),
+            ToolCtx::detached(),
+        ))
+        .unwrap();
+    child.write("b.txt", "child\n");
+    let child_head = child.turn();
+    let landed = block(parent.vcs.land(&child_head, parent.head(), true));
+
+    let wc = checkout.workspace_head("parent").unwrap().unwrap();
+    assert_eq!(checkout.description_of(&wc).unwrap(), "wip: next\n");
+    assert_eq!(checkout.parent_of(&wc).unwrap(), Some(landed.head));
+}
