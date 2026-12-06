@@ -853,6 +853,15 @@ impl Heiko {
         self.host_settles();
     }
 
+    /// The computer's heartbeat sets off for a phone, at any time, even
+    /// mid-sync: what differs is asked for and repaired.
+    #[rule(weight = 2)]
+    fn heartbeat(&mut self, tc: TestCase) {
+        let phone = tc
+            .draw(gs::integers().min_value(0).max_value(self.phones.len() - 1));
+        Net::heartbeat(self, phone);
+    }
+
     /// One message crosses the network, one way or the other.
     #[rule(weight = 4)]
     fn one_arrives(&mut self, tc: TestCase) {
@@ -940,6 +949,7 @@ impl Heiko {
         self.asked.borrow().shown_by(&computer);
         self.assert_projects();
         self.assert_no_run_nobody_asked_for();
+        self.assert_quiet();
     }
 }
 

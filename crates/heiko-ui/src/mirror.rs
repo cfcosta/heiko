@@ -233,6 +233,27 @@ pub fn app(workspace: &Entity<Workspace>, cx: &mut gpui::App) -> Arc<dyn App> {
     mirror
 }
 
+/// Answers `device`'s anti-entropy ask ([`answer_phone`]) to it alone.
+fn answer_device(
+    workspace: &Entity<Workspace>,
+    devices: &Rc<RefCell<BTreeSet<String>>>,
+    send: &(impl Fn(Feed) + Clone + 'static),
+    device: String,
+    up: PhoneUp,
+    cx: &mut gpui::App,
+) {
+    devices.borrow_mut().insert(device.clone());
+    let answer =
+        workspace.update(cx, |ws, cx| answer_phone(ws, &device, up, cx));
+    if let Some(body) = answer.and_then(to_phones_owned) {
+        send(Feed {
+            body,
+            transient: true,
+            target: Some(device),
+        });
+    }
+}
+
 fn answer(
     ask: Ask,
     sink: &Rc<RefCell<Option<Sink>>>,
@@ -319,61 +340,34 @@ fn answer(
             device,
             domain,
             prefixes,
-        } => {
-            devices.borrow_mut().insert(device.clone());
-            let answers = workspace
-                .read(cx)
-                .class_b_merkle_for(&device)
-                .answer_probe(domain, &prefixes);
-            if let Some(body) =
-                to_phones(&HostUpdate::MerkleReply { domain, answers })
-            {
-                send(Feed {
-                    body,
-                    transient: true,
-                    target: Some(device),
-                });
-            }
-        }
+        } => answer_device(
+            workspace,
+            devices,
+            send,
+            device,
+            PhoneUp::MerkleProbe { domain, prefixes },
+            cx,
+        ),
         Ask::MerkleFetch {
             device,
             domain,
             keys,
-        } => {
-            devices.borrow_mut().insert(device.clone());
-            let (entries, deleted) = workspace
-                .read(cx)
-                .class_b_merkle_for(&device)
-                .answer_fetch(domain, &keys);
-            if let Some(body) = to_phones(&HostUpdate::MerklePut {
-                domain,
-                entries,
-                deleted,
-            }) {
-                send(Feed {
-                    body,
-                    transient: true,
-                    target: Some(device),
-                });
-            }
-        }
-        Ask::SyncClassA { device, state } => {
-            devices.borrow_mut().insert(device.clone());
-            let joined = workspace.update(cx, |ws, cx| {
-                cx.emit(WorkspaceEvent::SyncClassA(state.clone()));
-                ws.apply(HostUpdate::ClassADelta(state), cx);
-                ws.crdt().clone()
-            });
-            if let Some(body) =
-                to_phones_owned(HostUpdate::ClassADelta(Box::new(joined)))
-            {
-                send(Feed {
-                    body,
-                    transient: true,
-                    target: Some(device),
-                });
-            }
-        }
+        } => answer_device(
+            workspace,
+            devices,
+            send,
+            device,
+            PhoneUp::MerkleFetch { domain, keys },
+            cx,
+        ),
+        Ask::SyncClassA { device, state } => answer_device(
+            workspace,
+            devices,
+            send,
+            device,
+            PhoneUp::SyncClassA(state),
+            cx,
+        ),
         Ask::Left(device) => {
             devices.borrow_mut().remove(&device);
             workspace.update(cx, |ws, _| ws.forget_phone(&device));
@@ -448,6 +442,42 @@ pub fn transient(update: &HostUpdate) -> bool {
             | HostUpdate::MerklePut { .. }
             | HostUpdate::RootHeartbeat(..)
     )
+}
+
+/// The computer's answer to a phone's anti-entropy ask (ADR 0072 §6),
+/// for that phone alone: a probe's summaries and a fetch's leaves, of
+/// what `device` is shown, or, for its whole Class A state, the join of
+/// it into the computer's, which the host hears of too. Nothing for any
+/// other ask.
+pub fn answer_phone(
+    ws: &mut Workspace,
+    device: &str,
+    up: PhoneUp,
+    cx: &mut gpui::Context<Workspace>,
+) -> Option<HostUpdate> {
+    match up {
+        PhoneUp::MerkleProbe { domain, prefixes } => {
+            let answers = ws
+                .class_b_merkle_for(device)
+                .answer_probe(domain, &prefixes);
+            Some(HostUpdate::MerkleReply { domain, answers })
+        }
+        PhoneUp::MerkleFetch { domain, keys } => {
+            let (entries, deleted) =
+                ws.class_b_merkle_for(device).answer_fetch(domain, &keys);
+            Some(HostUpdate::MerklePut {
+                domain,
+                entries,
+                deleted,
+            })
+        }
+        PhoneUp::SyncClassA(state) => {
+            cx.emit(WorkspaceEvent::SyncClassA(state.clone()));
+            ws.apply(HostUpdate::ClassADelta(state), cx);
+            Some(HostUpdate::ClassADelta(Box::new(ws.crdt().clone())))
+        }
+        PhoneUp::Event(_) | PhoneUp::Name(_) => None,
+    }
 }
 
 /// What a phone that needs everything is sent: what `workspace` shows.

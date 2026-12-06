@@ -409,6 +409,7 @@ impl Heiko {
             let theirs = device.synced();
             assert_synced(&format!("phone {phone}"), &computer, &theirs);
         }
+        self.net.assert_quiet();
         let log = self.log.borrow();
         // A chat that lands is closed by the host, not the person: only
         // the person's chats count as theirs to open and close.
@@ -912,6 +913,14 @@ impl Heiko {
             .update(&mut device.cx, |ws, cx| ws.unqueue(&run, cx));
         device.cx.run_until_parked();
         self.after_action(who);
+    }
+
+    /// The computer's heartbeat sets off for a phone, at any time, even
+    /// mid-sync or offline: what differs is asked for and repaired.
+    #[rule(weight = 2)]
+    fn heartbeat(&mut self, tc: TestCase) {
+        let phone = tc.draw(gs::integers().max_value(1));
+        self.net.heartbeat(phone);
     }
 
     /// One message crosses the network, one way or the other.

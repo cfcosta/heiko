@@ -591,66 +591,19 @@ fn arrive(
             workspace.update(cx, |ws, cx| ws.update_pairing(update, cx))
         }
         News::Apply(HostUpdate::RootHeartbeat(host_root)) => {
-            let (local_root, crdt_snapshot) = {
-                let ws = workspace.read(cx);
-                let local = ws.class_b_merkle();
-                let root = local.root_digest(ws.crdt(), &DotContext::new());
-                let crdt = (root.crdt_state != host_root.crdt_state)
-                    .then(|| ws.crdt().clone());
-                (root, crdt)
-            };
-            if let Some(crdt) = crdt_snapshot {
-                send(state, PhoneUp::SyncClassA(Box::new(crdt)));
-            }
-            let mut probes = Vec::new();
-            if local_root.catalog != host_root.catalog {
-                probes.push(heiko_crdt::sync::Domain::Catalog);
-            }
-            if local_root.runs != host_root.runs {
-                probes.push(heiko_crdt::sync::Domain::Runs);
-            }
-            if local_root.views != host_root.views {
-                probes.push(heiko_crdt::sync::Domain::Views);
-            }
-            for domain in probes {
-                send(
-                    state,
-                    PhoneUp::MerkleProbe {
-                        domain,
-                        prefixes: vec![heiko_crdt::merkle::NibblePrefix::root()],
-                    },
-                );
+            for ask in workspace.read(cx).heartbeat_asks(&host_root) {
+                send(state, ask);
             }
         }
         News::Apply(HostUpdate::MerkleReply { domain, answers }) => {
-            let mut merkle = workspace.read(cx).class_b_merkle();
-            let step = heiko_crdt::sync::reconcile_merkle_reply(
-                merkle.map_mut(domain),
-                &answers,
-            );
-            if !step.deleted_keys.is_empty() {
-                workspace.update(cx, |ws, cx| {
-                    let _ = ws.apply_merkle_domain(domain, &merkle, cx);
-                });
+            let (asks, changed) = workspace.update(cx, |ws, cx| {
+                ws.take_merkle_reply(domain, &answers, cx)
+            });
+            if changed {
                 persist_replica(state, &workspace, cx);
             }
-            if !step.next_probes.is_empty() {
-                send(
-                    state,
-                    PhoneUp::MerkleProbe {
-                        domain,
-                        prefixes: step.next_probes,
-                    },
-                );
-            }
-            if !step.fetch_keys.is_empty() {
-                send(
-                    state,
-                    PhoneUp::MerkleFetch {
-                        domain,
-                        keys: step.fetch_keys,
-                    },
-                );
+            for ask in asks {
+                send(state, ask);
             }
         }
         News::Apply(HostUpdate::MerklePut {
@@ -658,10 +611,8 @@ fn arrive(
             entries,
             deleted,
         }) => {
-            let mut merkle = workspace.read(cx).class_b_merkle();
-            merkle.apply_put(domain, entries, &deleted);
             workspace.update(cx, |ws, cx| {
-                let _ = ws.apply_merkle_domain(domain, &merkle, cx);
+                ws.take_merkle_put(domain, entries, &deleted, cx);
             });
             persist_replica(state, &workspace, cx);
         }

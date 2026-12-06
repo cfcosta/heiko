@@ -806,6 +806,9 @@ impl Net {
             let seq = next.seq();
             let device = &mut self.phones[phone];
             let mut persist_class_a = false;
+            // What the phone asks back, as `remote` answers a heartbeat
+            // and the computer's anti-entropy replies.
+            let mut asks = Vec::new();
             for update in remote::updates(next) {
                 if matches!(
                     update,
@@ -813,10 +816,36 @@ impl Net {
                 ) {
                     persist_class_a = true;
                 }
-                device
-                    .workspace
-                    .update(&mut device.cx, |ws, cx| ws.apply(update, cx));
+                match update {
+                    HostUpdate::RootHeartbeat(root) => asks.extend(
+                        device.workspace.read_with(&device.cx, |ws, _| {
+                            ws.heartbeat_asks(&root)
+                        }),
+                    ),
+                    HostUpdate::MerkleReply { domain, answers } => {
+                        asks.extend(device.workspace.update(
+                            &mut device.cx,
+                            |ws, cx| {
+                                ws.take_merkle_reply(domain, &answers, cx).0
+                            },
+                        ));
+                    }
+                    HostUpdate::MerklePut {
+                        domain,
+                        entries,
+                        deleted,
+                    } => device.workspace.update(&mut device.cx, |ws, cx| {
+                        ws.take_merkle_put(domain, entries, &deleted, cx)
+                    }),
+                    update => device
+                        .workspace
+                        .update(&mut device.cx, |ws, cx| ws.apply(update, cx)),
+                }
             }
+            for ask in asks {
+                self.send_up(phone, &ask);
+            }
+            let device = &mut self.phones[phone];
             device.cx.run_until_parked();
             if persist_class_a {
                 let persisted = device
@@ -832,8 +861,14 @@ impl Net {
             wire.links[phone].last = cursor;
         } else {
             let next = self.wire.borrow_mut().links[phone].up.pop_front();
-            let Some(Up::Up { id, body }) = next else {
-                return false;
+            let (id, body) = match next {
+                Some(Up::Up { id, body }) => (id, body),
+                // Read-only asks are taken as they come, never acked.
+                Some(Up::Ephemeral { body }) => {
+                    self.take(phone, body);
+                    return true;
+                }
+                None => return false,
             };
             // Taken once, and answered each time, as the server does.
             let taken = {
@@ -850,13 +885,15 @@ impl Net {
             if !taken {
                 return true;
             }
-            self.take(body);
+            self.take(phone, body);
         }
         true
     }
 
-    /// The computer takes what a phone sent, as the mirror does.
-    pub fn take(&mut self, body: heiko_remote::Payload) {
+    /// The computer takes what phone `phone` sent, as the mirror does:
+    /// an event goes to the host, and an anti-entropy ask is answered to
+    /// that phone alone.
+    pub fn take(&mut self, phone: usize, body: heiko_remote::Payload) {
         match mirror::from_phone(body.into_vec()) {
             Some(PhoneUp::Event(event)) => {
                 let computer = &mut self.computer;
@@ -864,13 +901,103 @@ impl Net {
                     .workspace
                     .update(&mut computer.cx, |_, cx| cx.emit(event));
             }
-            Some(PhoneUp::Name(_))
-            | Some(PhoneUp::MerkleProbe { .. })
-            | Some(PhoneUp::MerkleFetch { .. })
-            | Some(PhoneUp::SyncClassA(_))
-            | None => {}
+            Some(up) => {
+                let device = device_name(phone);
+                let computer = &mut self.computer;
+                let answer =
+                    computer.workspace.update(&mut computer.cx, |ws, cx| {
+                        mirror::answer_phone(ws, &device, up, cx)
+                    });
+                if let Some(body) = answer.and_then(mirror::to_phones_owned) {
+                    let mut wire = self.wire.borrow_mut();
+                    let link = &mut wire.links[phone];
+                    if link.conn.is_some() {
+                        link.down.push_back(Down::Transient {
+                            body: heiko_remote::Payload::new(body),
+                        });
+                    }
+                }
+            }
+            None => {}
         }
         self.host_settles();
+    }
+
+    /// Phone `phone` sends `up` as `remote` does: a read-only ask on the
+    /// connection only, anything else kept in its outbox until taken.
+    fn send_up(&mut self, phone: usize, up: &PhoneUp) {
+        let Some(body) = remote::to_computer(up) else {
+            return;
+        };
+        let mut wire = self.wire.borrow_mut();
+        let link = &mut wire.links[phone];
+        if up.is_ephemeral() {
+            if link.conn.is_some() {
+                link.up.push_back(Up::Ephemeral { body });
+            }
+            return;
+        }
+        let request = link.outbox.push(body);
+        link.outbox.store(link.dir.path()).unwrap();
+        if link.conn.is_some() {
+            link.up.push_back(request);
+        }
+    }
+
+    /// The computer's heartbeat reaches phone `phone`'s way: its roots
+    /// for that phone, sent as the mirror sends them, lost if the phone
+    /// is not connected.
+    pub fn heartbeat(&mut self, phone: usize) {
+        let device = device_name(phone);
+        let root = self
+            .computer
+            .workspace
+            .read_with(&self.computer.cx, |ws, _| {
+                ws.root_digests_for_phones(std::slice::from_ref(&device))
+            });
+        let Some((_, root)) = root.into_iter().next() else {
+            return;
+        };
+        let Some(body) =
+            mirror::to_phones_owned(HostUpdate::RootHeartbeat(root))
+        else {
+            return;
+        };
+        let mut wire = self.wire.borrow_mut();
+        let link = &mut wire.links[phone];
+        if link.conn.is_some() {
+            link.down.push_back(Down::Transient {
+                body: heiko_remote::Payload::new(body),
+            });
+        }
+    }
+
+    /// Once everything settled, a heartbeat finds nothing to ask: every
+    /// phone's roots are the computer's for it, Class A and Class B, so
+    /// anti-entropy is quiet rather than repairing on every beat.
+    pub fn assert_quiet(&mut self) {
+        for phone in 0..self.phones.len() {
+            let device = device_name(phone);
+            let root = self
+                .computer
+                .workspace
+                .read_with(&self.computer.cx, |ws, _| {
+                    ws.root_digests_for_phones(std::slice::from_ref(&device))
+                })
+                .into_iter()
+                .next()
+                .map(|(_, root)| root)
+                .unwrap();
+            let device = &mut self.phones[phone];
+            let asks = device
+                .workspace
+                .read_with(&device.cx, |ws, _| ws.heartbeat_asks(&root));
+            assert!(
+                asks.is_empty(),
+                "phone {phone} would still ask {} things after settling",
+                asks.len()
+            );
+        }
     }
 
     /// The computer sends the snapshot `phone` waits for.
@@ -1210,8 +1337,7 @@ fn phone(
     let (persisted, clock) = {
         let wire = wire.borrow();
         let link = &wire.links[phone];
-        let replica = link.outbox.replica();
-        (load_class_a(link.dir.path(), replica), link.clock)
+        (load_class_a(link.dir.path()), link.clock)
     };
     phone_cx.update(|_, cx| {
         workspace.update(cx, |ws, cx| {
@@ -1252,14 +1378,21 @@ fn phone(
     }
 }
 
-fn load_class_a(
-    dir: &std::path::Path,
-    replica: heiko_crdt::ReplicaId,
-) -> PersistedClassA {
+/// The phone's Class A state from `dir`, reopened under a fresh replica
+/// id as `remote::connect` does.
+fn load_class_a(dir: &std::path::Path) -> PersistedClassA {
     std::fs::read(dir.join("class_a.cbor"))
         .ok()
         .and_then(|bytes| heiko_crdt::canonical::decode(&bytes).ok())
-        .unwrap_or_else(|| PersistedClassA::new(replica))
+        .map_or_else(
+            || PersistedClassA::new(heiko_crdt::ReplicaId::random()),
+            PersistedClassA::reopened,
+        )
+}
+
+/// The device name phone `phone` has on the computer.
+fn device_name(phone: usize) -> String {
+    format!("phone-{phone}")
 }
 
 fn save_class_a(dir: &std::path::Path, persisted: &PersistedClassA) {

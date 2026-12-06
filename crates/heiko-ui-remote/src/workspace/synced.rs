@@ -376,3 +376,93 @@ impl Workspace {
         Ok(())
     }
 }
+
+/// A phone's side of the heartbeat's anti-entropy (ADR 0072 §6): what it
+/// asks the computer when roots differ, and what it makes of the
+/// answers. `remote` sends what these return; tests drive them the same
+/// way.
+impl Workspace {
+    /// What to ask the computer whose roots are `host`: this phone's
+    /// whole Class A state when that part differs (the computer joins it
+    /// and answers with its own), and a probe of each Class B domain
+    /// that differs.
+    pub fn heartbeat_asks(
+        &self,
+        host: &heiko_crdt::merkle::RootDigest,
+    ) -> Vec<crate::phones::PhoneUp> {
+        use heiko_crdt::{dot::DotContext, merkle::NibblePrefix, sync::Domain};
+
+        use crate::phones::PhoneUp;
+        let local = self
+            .class_b_merkle()
+            .root_digest(self.crdt(), &DotContext::new());
+        let mut asks = Vec::new();
+        if local.crdt_state != host.crdt_state {
+            asks.push(PhoneUp::SyncClassA(Box::new(self.crdt().clone())));
+        }
+        for (domain, ours, theirs) in [
+            (Domain::Catalog, local.catalog, host.catalog),
+            (Domain::Runs, local.runs, host.runs),
+            (Domain::Views, local.views, host.views),
+        ] {
+            if ours != theirs {
+                asks.push(PhoneUp::MerkleProbe {
+                    domain,
+                    prefixes: vec![NibblePrefix::root()],
+                });
+            }
+        }
+        asks
+    }
+
+    /// Takes the computer's answer to a probe of `domain`: drops what it
+    /// says is gone, and returns what to ask next (deeper probes, leaves
+    /// to fetch) and whether anything changed.
+    pub fn take_merkle_reply(
+        &mut self,
+        domain: heiko_crdt::sync::Domain,
+        answers: &[(
+            heiko_crdt::merkle::NibblePrefix,
+            heiko_crdt::merkle::NodeSummary,
+        )],
+        cx: &mut Context<Self>,
+    ) -> (Vec<crate::phones::PhoneUp>, bool) {
+        use crate::phones::PhoneUp;
+        let mut merkle = self.class_b_merkle();
+        let step = heiko_crdt::sync::reconcile_merkle_reply(
+            merkle.map_mut(domain),
+            answers,
+        );
+        let changed = !step.deleted_keys.is_empty();
+        if changed {
+            let _ = self.apply_merkle_domain(domain, &merkle, cx);
+        }
+        let mut asks = Vec::new();
+        if !step.next_probes.is_empty() {
+            asks.push(PhoneUp::MerkleProbe {
+                domain,
+                prefixes: step.next_probes,
+            });
+        }
+        if !step.fetch_keys.is_empty() {
+            asks.push(PhoneUp::MerkleFetch {
+                domain,
+                keys: step.fetch_keys,
+            });
+        }
+        (asks, changed)
+    }
+
+    /// Takes the leaves the computer sent for `domain`.
+    pub fn take_merkle_put(
+        &mut self,
+        domain: heiko_crdt::sync::Domain,
+        entries: Vec<(Vec<u8>, Vec<u8>)>,
+        deleted: &[Vec<u8>],
+        cx: &mut Context<Self>,
+    ) {
+        let mut merkle = self.class_b_merkle();
+        merkle.apply_put(domain, entries, deleted);
+        let _ = self.apply_merkle_domain(domain, &merkle, cx);
+    }
+}
