@@ -181,11 +181,20 @@ enum Piece {
 impl Scrub {
     /// Scrubs `secrets`' values of at least [`SCRUBBED_FROM`] bytes.
     pub fn new(secrets: &BTreeMap<String, String>) -> Self {
+        // Each value as it is, and as a JSON body may spell it inside a
+        // string: an answer that echoes a secret escaped would hand it
+        // back whole once decoded.
         let mut values: Vec<(String, String)> = secrets
             .iter()
             .filter(|(_, value)| value.len() >= SCRUBBED_FROM)
-            .map(|(name, value)| (value.clone(), name.clone()))
+            .flat_map(|(name, value)| {
+                json_spellings(value)
+                    .into_iter()
+                    .map(move |spelt| (spelt, name.clone()))
+            })
             .collect();
+        values.sort();
+        values.dedup();
         if values.is_empty() {
             return Self::default();
         }
@@ -335,11 +344,94 @@ impl Scrub {
     }
 }
 
+/// `value`, and how a JSON string may spell it: escaped as serde_json
+/// escapes, with `/` escaped too (as PHP and others write it), and with
+/// every character past ASCII as `\uXXXX` in either case (a pair of
+/// them past the BMP), each also with `/` escaped.
+fn json_spellings(value: &str) -> Vec<String> {
+    let quoted = serde_json::to_string(value).expect("a string always prints");
+    // Without the quotes around it, and only those.
+    let escaped = quoted[1..quoted.len() - 1].to_owned();
+    let ascii = |upper: bool| {
+        let mut out = String::with_capacity(escaped.len());
+        for c in escaped.chars() {
+            if c.is_ascii() {
+                out.push(c);
+            } else {
+                for unit in c.encode_utf16(&mut [0; 2]) {
+                    if upper {
+                        out.push_str(&format!("\\u{unit:04X}"));
+                    } else {
+                        out.push_str(&format!("\\u{unit:04x}"));
+                    }
+                }
+            }
+        }
+        out
+    };
+    let (lower, upper) = (ascii(false), ascii(true));
+    let mut spellings = vec![value.to_owned(), escaped.clone()];
+    for spelt in [escaped, lower, upper] {
+        spellings.push(spelt.replace('/', "\\/"));
+        spellings.push(spelt);
+    }
+    spellings.sort();
+    spellings.dedup();
+    spellings
+}
+
 #[cfg(test)]
 mod tests {
     use hegel::{TestCase, generators as gs};
 
     use super::*;
+
+    /// A body that echoes a secret inside a JSON string, spelt any way
+    /// JSON allows (escaped slashes, `\uXXXX` in either case), scrubbed,
+    /// never hands the secret back once decoded.
+    #[hegel::test(test_cases = 300)]
+    fn a_secret_echoed_in_json_is_scrubbed_however_it_is_escaped(tc: TestCase) {
+        let secret: String = tc.draw(
+            gs::text()
+                .alphabet("ab/\u{e9}\"\\\u{1f600}")
+                .min_size(SCRUBBED_FROM)
+                .max_size(10),
+        );
+        // The ones a JSON string can hold (the raw value is one only
+        // when it has nothing to escape).
+        let spellings: Vec<String> = json_spellings(&secret)
+            .into_iter()
+            .filter(|spelt| {
+                serde_json::from_str::<String>(&format!("\"{spelt}\""))
+                    .is_ok_and(|decoded| decoded == secret)
+            })
+            .collect();
+        let spelt = tc.draw(gs::sampled_from(spellings));
+        let body = format!("{{\"echo\":\"{spelt}\",\"n\":1}}");
+        let decoded: Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(decoded["echo"], secret, "a spelling of it: {spelt}");
+
+        let scrub =
+            Scrub::new(&BTreeMap::from([("key".to_owned(), secret.clone())]));
+        let scrubbed = scrub.text(&body);
+        if let Ok(decoded) = serde_json::from_str::<Value>(&scrubbed) {
+            let echo = decoded["echo"].as_str().unwrap_or_default();
+            assert!(!echo.contains(&secret), "{scrubbed}");
+        }
+        assert!(!scrubbed.contains(&secret), "{scrubbed}");
+    }
+
+    /// The case found: a key with a slash, echoed by a server that
+    /// escapes slashes, came back whole once the body was decoded.
+    #[test]
+    fn a_secret_with_an_escaped_slash_is_scrubbed() {
+        let scrub = Scrub::new(&BTreeMap::from([(
+            "key".to_owned(),
+            "ab/cd/ef".to_owned(),
+        )]));
+        let scrubbed = scrub.text(r#"{"echo":"ab\/cd\/ef"}"#);
+        assert_eq!(scrubbed, r#"{"echo":"[secret:key]"}"#);
+    }
 
     #[hegel::test(test_cases = 100)]
     fn of_agent_confines_paths_to_secrets_dir_and_rejects_traversal(
