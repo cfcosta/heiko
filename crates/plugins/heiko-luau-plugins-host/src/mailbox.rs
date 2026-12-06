@@ -394,7 +394,6 @@ impl Mailbox {
         })
         .await?;
         let (before, mut step, mut drawn, quiet) = ran?;
-        self.keep.taken(message).await;
         let given =
             match tokio::time::timeout(GIVE_LIMIT, executor.give(&step.given))
                 .await
@@ -405,6 +404,12 @@ impl Mailbox {
                     GIVE_LIMIT.as_secs()
                 )),
             };
+        // A step is taken with its commands or not at all: the journal
+        // keeps the message only once they were carried out, so a replay
+        // never brings back a step the live mailbox rolled back.
+        if given.is_ok() {
+            self.keep.taken(message).await;
+        }
         if let Err(why) = given {
             self.keep.not_given(&why).await;
             // A step is one with its writes (ADR 0056): roll the in-memory

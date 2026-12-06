@@ -694,7 +694,7 @@ return heiko.plugin({
 local heiko = require("heiko")
 local cmd = heiko.cmd
 return heiko.plugin({
-  uses = { decide = true },
+  uses = { decide = true, store = true },
   before_stop = function(stop, model)
     model.started = (model.started or 0) + 1
     local first = heiko.await(cmd.decide.ask({ questions = { first = { kind = "predicate", question = "first?" } } }))
@@ -710,6 +710,12 @@ return heiko.plugin({
     bump = function(input, model)
       model.bumps = (model.bumps or 0) + input.by
     end,
+    -- Its write cannot be carried out here (no store), so its step is
+    -- rolled back.
+    bump_and_keep = function(input, model)
+      model.bumps = (model.bumps or 0) + input.by
+      heiko.give(cmd.store.put("bumps", tostring(model.bumps)))
+    end,
   },
 })
 "#;
@@ -722,6 +728,8 @@ return heiko.plugin({
         Start { n: i64, twice: bool },
         /// Takes an action, which ends in its one step.
         Bump { by: i64 },
+        /// Takes an action whose write is not carried out.
+        BumpNotGiven { by: i64 },
         /// Answers one of the hooks under way, or fails its await.
         Answer { pick: usize, ok: bool, value: i64 },
         /// Cancels one of the calls made, under way or not.
@@ -836,6 +844,28 @@ return heiko.plugin({
             });
         }
 
+        /// An action whose write is not carried out: its step is rolled
+        /// back live, and must not come back in a replay.
+        #[rule]
+        fn bump_not_given(&mut self, tc: hegel::TestCase) {
+            use hegel::generators as gs;
+            let by = tc.draw(gs::integers::<i64>().min_value(1).max_value(3));
+            let ended = self.runtime.block_on(async {
+                self.mailbox
+                    .call(
+                        path(&["actions", "bump_and_keep"]),
+                        json!({ "by": by }),
+                        json!({}),
+                        &self.executor,
+                        LIMIT,
+                        &CancellationToken::new(),
+                        None,
+                    )
+                    .await
+            });
+            assert!(matches!(ended, Ended::Error { .. }), "{ended:?}");
+        }
+
         #[rule]
         fn answer_waiting(&mut self, tc: hegel::TestCase) {
             use hegel::generators as gs;
@@ -930,6 +960,16 @@ return heiko.plugin({
             .run(tc);
     }
 
+    /// The case found: an action whose write failed was rolled back live
+    /// but kept in the journal, so a replay counted its bump.
+    #[test]
+    fn a_rolled_back_step_is_not_replayed() {
+        replays_as_it_went(vec![
+            Op::Start { n: 0, twice: false },
+            Op::BumpNotGiven { by: 2 },
+        ]);
+    }
+
     /// A cancel that comes after its hook ended, failed by an answer from
     /// outside, is refused and changes nothing: it is not in the journal,
     /// whose replay would refuse it too and not come back at all.
@@ -997,6 +1037,19 @@ return heiko.plugin({
                         mailbox
                             .call(
                                 path(&["actions", "bump"]),
+                                json!({ "by": by }),
+                                json!({}),
+                                &executor,
+                                LIMIT,
+                                &CancellationToken::new(),
+                                None,
+                            )
+                            .await;
+                    }
+                    Op::BumpNotGiven { by } => {
+                        mailbox
+                            .call(
+                                path(&["actions", "bump_and_keep"]),
                                 json!({ "by": by }),
                                 json!({}),
                                 &executor,
