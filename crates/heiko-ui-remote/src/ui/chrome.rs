@@ -50,6 +50,7 @@ use super::{
     phone_nav,
     phone_nav_item,
     phone_project,
+    phone_project_waiting,
     phone_tabs,
     phone_top_bar,
     project_square,
@@ -319,20 +320,36 @@ fn switcher(
     let of =
         |id: &ProjectId| letters.get(id).cloned().unwrap_or_else(|| "?".into());
     let name = ws.catalog.project_name(open).to_owned();
+    let others: Vec<_> = ws
+        .catalog
+        .listed_projects()
+        .filter(|project| &project.id != open)
+        .map(|project| (project, ws.waiting_count(&project.id)))
+        .collect();
+    let other_waits: usize = others.iter().map(|(_, waits)| *waits).sum();
     let head = if phone {
-        phone_project(of(open), name, t)
+        phone_project_waiting(of(open), name, other_waits, t)
     } else {
-        let mut rest: Vec<AnyElement> = ws
-            .catalog
-            .listed_projects()
-            .filter(|project| &project.id != open)
+        let mut rest: Vec<AnyElement> = others
+            .iter()
             .take(SQUARES_SHOWN)
-            .map(|project| {
+            .map(|(project, waits)| {
                 let choose = project.id.clone();
+                let look = if *waits > 0 {
+                    SquareLook::Waiting
+                } else {
+                    SquareLook::Dim
+                };
+                let selector = if *waits > 0 {
+                    format!("tile-waiting:{}:{waits}", project.name)
+                } else {
+                    format!("tile:{}", project.name)
+                };
                 div()
                     .id(SharedString::from(format!("tile-{}", project.name)))
+                    .debug_selector(move || selector.clone())
                     .cursor_pointer()
-                    .child(project_square(of(&project.id), SquareLook::Dim, t))
+                    .child(project_square(of(&project.id), look, t))
                     .on_click(cx.listener(move |ws, _, _, cx| {
                         cx.stop_propagation();
                         ws.choose_project(&choose, cx)
@@ -340,6 +357,18 @@ fn switcher(
                     .into_any_element()
             })
             .collect();
+        let overflow_waits: usize = others
+            .iter()
+            .skip(SQUARES_SHOWN)
+            .map(|(_, waits)| *waits)
+            .sum();
+        if overflow_waits > 0 {
+            rest.push(
+                badge(overflow_waits.to_string(), true, t)
+                    .debug_selector(|| "overflow-projects-waiting".into())
+                    .into_any_element(),
+            );
+        }
         if adds {
             rest.push(
                 div()
@@ -395,6 +424,8 @@ fn switcher_popup(
                 // In the menu the open one is filled (`.pop .sq.cur`).
                 if current {
                     SquareLook::Filled
+                } else if waits > 0 {
+                    SquareLook::Waiting
                 } else {
                     SquareLook::Dim
                 },

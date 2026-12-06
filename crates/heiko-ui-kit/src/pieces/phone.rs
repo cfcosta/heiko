@@ -53,6 +53,17 @@ pub fn phone_project(
     name: impl Into<SharedString>,
     t: &Theme,
 ) -> Div {
+    phone_project_waiting(letters, name, 0, t)
+}
+
+/// [`phone_project`] with a hot count when other projects have items
+/// waiting for the person while the switcher menu is closed.
+pub fn phone_project_waiting(
+    letters: impl Into<SharedString>,
+    name: impl Into<SharedString>,
+    waiting: usize,
+    t: &Theme,
+) -> Div {
     let name = name.into();
     probed(
         div()
@@ -69,6 +80,12 @@ pub fn phone_project(
             // square is filled (`.sq`).
             .child(project_square(letters.into(), SquareLook::Filled, t))
             .child(div().min_w(size::NONE).truncate().child(name.clone()))
+            .when(waiting > 0, |bar| {
+                bar.child(
+                    super::badge(waiting.to_string(), true, t)
+                        .debug_selector(|| "other-projects-waiting".into()),
+                )
+            })
             .child(icon(Icon::Down, IconSize::BASE, t.text)),
         "project",
         &name,

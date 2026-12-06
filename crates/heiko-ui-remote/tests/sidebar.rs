@@ -1054,3 +1054,68 @@ fn spawned_sub_agent_uses_explicit_title(cx: &mut TestAppContext) {
         assert_eq!(child.title, "Benchmark cold build caching");
     });
 }
+
+/// While the project switcher menu is closed, desktop marks background
+/// project tiles that have waiting items (`SquareLook::Waiting`) and
+/// surfaces overflow waiting counts, and phone shows a hot badge beside
+/// the open project's chevron.
+#[gpui::test]
+fn closed_switcher_surfaces_waiting_projects_on_desktop_and_phone(
+    cx: &mut TestAppContext,
+) {
+    use gpui::{px, size};
+
+    install_plugins();
+    cx.update(heiko_ui_remote::init);
+
+    let mut open_main =
+        RunView::new(id("main-a"), "main", "coder", "gpt-5.5").in_repo(REPO);
+    open_main.finish_stored(StopReason::Stop, 0.0, 0.0);
+
+    let mut waiting_b =
+        RunView::new(id("interrupted-b"), "fix auth", "coder", "gpt-5.5")
+            .in_repo("beta-repo");
+    waiting_b.interrupted_stored(0.0, 0.0);
+
+    let mut quiet_c =
+        RunView::new(id("main-c"), "main", "coder", "gpt-5.5").in_repo("calm");
+    quiet_c.finish_stored(StopReason::Stop, 0.0, 0.0);
+
+    let multi = Catalog {
+        repos: vec![
+            Repo::new(REPO, ""),
+            Repo::new("beta-repo", ""),
+            Repo::new("calm", ""),
+        ],
+        open_projects: vec![REPO.into(), "beta-repo".into(), "calm".into()],
+        ..Default::default()
+    };
+    let window = cx.add_window(|window, cx| {
+        Workspace::new(
+            "heiko",
+            vec![open_main, waiting_b, quiet_c],
+            multi,
+            window,
+            cx,
+        )
+    });
+    let mut cx = VisualTestContext::from_window(window.into(), cx);
+    cx.simulate_resize(size(px(1440.), px(900.)));
+    cx.run_until_parked();
+
+    assert!(
+        cx.debug_bounds("tile-waiting:beta-repo:1").is_some(),
+        "desktop switcher marks beta-repo tile as waiting while menu is closed"
+    );
+    assert!(
+        cx.debug_bounds("tile:calm").is_some(),
+        "desktop switcher keeps quiet project tile dim"
+    );
+
+    cx.simulate_resize(size(px(390.), px(844.)));
+    cx.run_until_parked();
+    assert!(
+        cx.debug_bounds("other-projects-waiting").is_some(),
+        "phone top bar shows hot waiting badge for background projects"
+    );
+}

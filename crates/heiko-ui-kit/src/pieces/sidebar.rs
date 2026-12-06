@@ -89,6 +89,8 @@ pub enum SquareLook {
     Current,
     /// Another project, or an action among them (`.sq.dim`).
     Dim,
+    /// Another project whose inbox waits on the person.
+    Waiting,
     /// Filled violet (`.sq`).
     Filled,
 }
@@ -116,6 +118,9 @@ pub fn project_square(
             .bg(t.raised)
             .text_color(t.text_soft)
             .hover(|square| square.text_color(t.text)),
+        SquareLook::Waiting => {
+            square.bg(t.accent_soft).text_color(t.accent_text)
+        }
         SquareLook::Filled => {
             square.bg(t.accent).text_color(t.roles.on_primary)
         }
@@ -151,7 +156,14 @@ pub fn project_switcher(
                     .text_color(t.text)
                     .child(name.clone()),
             )
-            .child(div().flex().flex_shrink_0().gap(sp(1.)).children(rest)),
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .flex_shrink_0()
+                    .gap(sp(1.))
+                    .children(rest),
+            ),
         "switcher",
         &name,
     )
