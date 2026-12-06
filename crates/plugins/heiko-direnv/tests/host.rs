@@ -584,3 +584,155 @@ fn a_command_after_an_envrc_appears_looks_again() {
     let launch = fixture.runtime.block_on(waiting).unwrap();
     assert_eq!(run(&launch, &dir, "echo $HEIKO_PROBE"), "1");
 }
+
+/// The direnv host's workspaces against a model of where each settles:
+/// runs looking at two workspaces, `.envrc`s written later, the person
+/// allowing or not, workspaces forgotten and looked at again, and loads
+/// that end only when their gate opens, in any order. Once every gate
+/// opens, each workspace stands where the model says, and none panicked
+/// on the way.
+struct Workspaces {
+    fixture: Fixture,
+    host: Host,
+    gates: PathBuf,
+    dirs: Vec<PathBuf>,
+    /// The model, by workspace: looked at (not forgotten since), and
+    /// whether an `.envrc` was there when last looked at.
+    looked: Vec<bool>,
+    saw: Vec<bool>,
+    envrc: Vec<bool>,
+    decided: Option<bool>,
+    runs: usize,
+}
+
+impl Workspaces {
+    fn new() -> Self {
+        let fixture = Fixture::new();
+        let gates = fixture.dir.path().join("gates");
+        std::fs::create_dir_all(&gates).unwrap();
+        let host = fixture.host(Some(
+            fixture.direnv(&[("FAKE_DIRENV_GATES", gates.to_str().unwrap())]),
+        ));
+        let dirs = vec![
+            fixture.workspace("one", None),
+            fixture.workspace("two", None),
+        ];
+        Self {
+            fixture,
+            host,
+            gates,
+            dirs,
+            looked: vec![false; 2],
+            saw: vec![false; 2],
+            envrc: vec![false; 2],
+            decided: None,
+            runs: 0,
+        }
+    }
+
+    fn expected(&self, at: usize) -> Status {
+        if !self.looked[at] {
+            Status::Unknown
+        } else if !self.saw[at] {
+            Status::Absent
+        } else {
+            match self.decided {
+                None => Status::Asking,
+                Some(false) => Status::Off,
+                Some(true) => Status::Ready,
+            }
+        }
+    }
+}
+
+#[hegel::state_machine]
+impl Workspaces {
+    /// A run starts in a workspace.
+    #[rule(weight = 3)]
+    fn a_run_looks(&mut self, tc: hegel::TestCase) {
+        let at = tc.draw(hegel::generators::integers::<usize>().max_value(1));
+        self.runs += 1;
+        let run = heiko_agent::tool::RunId(format!("run-{}", self.runs).into());
+        let dir = self.dirs[at].clone();
+        self.fixture
+            .runtime
+            .block_on(self.host.attend(run, "repo", &dir));
+        // Looked at again only when it was never looked at, or had
+        // nothing to load and has an `.envrc` now.
+        if !self.looked[at] || (!self.saw[at] && self.envrc[at]) {
+            self.saw[at] = self.envrc[at];
+        }
+        self.looked[at] = true;
+    }
+
+    #[rule(weight = 2)]
+    fn an_envrc_is_written(&mut self, tc: hegel::TestCase) {
+        let at = tc.draw(hegel::generators::integers::<usize>().max_value(1));
+        std::fs::write(self.dirs[at].join(".envrc"), PROBE).unwrap();
+        self.envrc[at] = true;
+    }
+
+    #[rule(weight = 2)]
+    fn the_person_decides(&mut self, tc: hegel::TestCase) {
+        let load = tc.draw(hegel::generators::booleans());
+        self.fixture
+            .runtime
+            .block_on(self.host.decide("repo", load))
+            .unwrap();
+        self.decided = Some(load);
+        for at in 0..2 {
+            if self.looked[at] && !self.saw[at] && self.envrc[at] {
+                self.saw[at] = true;
+            }
+        }
+    }
+
+    #[rule]
+    fn a_workspace_is_forgotten(&mut self, tc: hegel::TestCase) {
+        let at = tc.draw(hegel::generators::integers::<usize>().max_value(1));
+        self.host.forget_workspace(&self.dirs[at]);
+        self.looked[at] = false;
+        self.saw[at] = false;
+    }
+
+    /// A workspace's loads go through, or wait, from now on.
+    #[rule(weight = 2)]
+    fn a_gate_moves(&mut self, tc: hegel::TestCase) {
+        let at = tc.draw(hegel::generators::integers::<usize>().max_value(1));
+        let gate = self.gates.join(self.dirs[at].file_name().unwrap());
+        if tc.draw(hegel::generators::booleans()) {
+            std::fs::write(gate, "").unwrap();
+        } else {
+            let _ = std::fs::remove_file(gate);
+        }
+    }
+
+    /// Every gate opens and the loads end: each workspace stands where
+    /// the model says.
+    #[rule]
+    fn everything_settles(&mut self, _tc: hegel::TestCase) {
+        for dir in &self.dirs {
+            std::fs::write(self.gates.join(dir.file_name().unwrap()), "")
+                .unwrap();
+        }
+        let deadline = Instant::now() + Duration::from_secs(10);
+        for at in 0..2 {
+            let want = self.expected(at);
+            while self.host.status(&self.dirs[at]) != want {
+                assert!(
+                    Instant::now() < deadline,
+                    "workspace {at} is {:?}, not {want:?}",
+                    self.host.status(&self.dirs[at])
+                );
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        }
+    }
+}
+
+#[hegel::test(test_cases = 200)]
+fn direnv_workspaces_settle_where_the_model_says(tc: hegel::TestCase) {
+    hegel::stateful::machine(Workspaces::new())
+        .steps(12)
+        .run(tc);
+}
