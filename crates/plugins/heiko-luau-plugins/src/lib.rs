@@ -1254,12 +1254,14 @@ pub enum Record {
     /// The plugin is off for the rest of the run, and why.
     Off { plugin: String, why: String },
     /// Its rewrite of the context is the one the run is about to show:
-    /// what it says it did (`heiko.rewrite{ says }`), drawn as the
-    /// rewrite's row under its own name.
+    /// what it says it did (`heiko.rewrite{ says, body }`), drawn as the
+    /// rewrite's row under its own name, opening onto `body` when given.
     Rewrote {
         plugin: String,
         #[serde(default)]
         says: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        body: Option<Value>,
     },
     /// A call of its tool asks the person to allow what it would do
     /// (`heiko.allow`): a card says `title` and `text`.

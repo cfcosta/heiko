@@ -754,6 +754,11 @@ impl PluginRun for LuauRun {
             ctx.publish(&Record::Rewrote {
                 plugin: by.to_owned(),
                 says: rewrite.details["says"].as_str().map(str::to_owned),
+                body: rewrite
+                    .details
+                    .get("body")
+                    .filter(|body| !body.is_null())
+                    .cloned(),
             })
             .await;
         }

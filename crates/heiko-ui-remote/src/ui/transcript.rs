@@ -792,17 +792,22 @@ fn content(
                 index,
             });
             let named = at.as_ref().and_then(|at| {
-                ws.contributions_of(plugin, points::REWRITE, at)
-                    .into_iter()
-                    .next()
+                ws.contributions_named(points::REWRITE, |name| {
+                    (name == plugin).then_some(at)
+                })
+                .into_iter()
+                .next()
             });
             match named {
-                Some(Node::Step {
-                    tool,
-                    subject,
-                    receipt: saved,
-                    ..
-                }) => feed_row(
+                Some((
+                    _,
+                    Node::Step {
+                        tool,
+                        subject,
+                        receipt: saved,
+                        ..
+                    },
+                )) => feed_row(
                     feed_icon(Icon::Spark, t),
                     short(&tool),
                     subject,
@@ -818,6 +823,73 @@ fn content(
                     t,
                 )
                 .into_any_element(),
+                Some((by, Node::Stack { mut children }))
+                    if matches!(children.first(), Some(Node::Step { .. }))
+                        && children.len() > 1 =>
+                {
+                    let Node::Step {
+                        tool,
+                        subject,
+                        receipt: saved,
+                        ..
+                    } = children.remove(0)
+                    else {
+                        unreachable!();
+                    };
+                    let body = if children.len() == 1 {
+                        children.remove(0)
+                    } else {
+                        Node::Stack { children }
+                    };
+                    let open = ws.note_open(&run.id, index);
+                    let run_id = run.id.clone();
+                    let row = div()
+                        .id(SharedString::from(format!("rewrite-{index}")))
+                        .cursor_pointer()
+                        .on_click(cx.listener(move |ws, _, _, cx| {
+                            ws.toggle_note(&run_id, index, cx)
+                        }))
+                        .child(feed_row(
+                            feed_icon(Icon::Spark, t),
+                            short(&tool),
+                            subject,
+                            false,
+                            receipt(
+                                (!saved.is_empty())
+                                    .then(|| said(saved))
+                                    .into_iter()
+                                    .collect(),
+                                open,
+                                t,
+                            ),
+                            t,
+                        ));
+                    let at = at.as_ref().expect("named came from at");
+                    let id = format!(
+                        "{by}-{}-{}-{}",
+                        points::REWRITE.name,
+                        at.run.id.0,
+                        at.key
+                    );
+                    div()
+                        .flex()
+                        .flex_col()
+                        .child(row)
+                        .when(open, |fold| {
+                            fold.child(feed_card(false, hang, t).child(
+                                div().px(sp(3.5)).py(sp(2.5)).child(
+                                    ws.plugin_tree(
+                                        by,
+                                        &id,
+                                        &body,
+                                        crate::plugins::Origin::at(at),
+                                        cx,
+                                    ),
+                                ),
+                            ))
+                        })
+                        .into_any_element()
+                }
                 Some(_) => {
                     let drawn = at.as_ref().and_then(|at| {
                         ws.drawn_of(plugin, points::REWRITE, at, cx)

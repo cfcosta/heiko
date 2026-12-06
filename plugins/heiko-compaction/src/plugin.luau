@@ -21,11 +21,41 @@ local function summarize(request, model)
 	return compaction.summary_of(answer)
 end
 
+local function strip_file_tags(text)
+	text = string.gsub(text, "\n*<read%-files>\n.-\n</read%-files>", "")
+	text = string.gsub(text, "\n*<modified%-files>\n.-\n</modified%-files>", "")
+	return heiko.text.trim(text)
+end
+
+-- Compaction's expandable Spine card body: the summary as markdown,
+-- followed by any modified or read file lists.
+local function card_body(summary, read_files, modified_files)
+	local pieces = { ui.markdown(strip_file_tags(summary)) }
+	if #modified_files > 0 then
+		local paths = {}
+		for _, path in ipairs(modified_files) do
+			table.insert(paths, ui.mono(path))
+		end
+		table.insert(pieces, ui.heading("Modified"))
+		table.insert(pieces, ui.row(paths))
+	end
+	if #read_files > 0 then
+		local paths = {}
+		for _, path in ipairs(read_files) do
+			table.insert(paths, ui.mono(path))
+		end
+		table.insert(pieces, ui.heading("Read"))
+		table.insert(pieces, ui.row(paths))
+	end
+	return ui.stack(pieces)
+end
+
 -- The rewrite to `summary` of what `plan` drops: the summary first, its
 -- file lists after it, then the messages kept. It becomes the run's
 -- latest compaction.
 local function rewrite(view, plan, summary, files, model, env, says)
 	local read_files, modified_files = compaction.file_lists(files)
+	local body = card_body(summary, read_files, modified_files)
 	summary ..= compaction.format_files(read_files, modified_files)
 	local record = {
 		summary = summary,
@@ -45,6 +75,7 @@ local function rewrite(view, plan, summary, files, model, env, says)
 		drops_conversation = true,
 		details = record,
 		says = says or "Summarized the conversation so far",
+		body = body,
 	})
 end
 
@@ -131,7 +162,15 @@ local function compact_in_context(view, model, env)
 	if summary == nil then
 		return nil, why
 	end
-	return rewrite(view, plan, summary, files, model, env)
+	return rewrite(
+		view,
+		plan,
+		summary,
+		files,
+		model,
+		env,
+		"Compacted while idle, before the prompt cache expired"
+	)
 end
 
 return heiko.plugin({

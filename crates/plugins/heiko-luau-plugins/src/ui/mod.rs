@@ -95,7 +95,7 @@ use run::{
     row,
     user_message,
 };
-pub use state::{PluginState, State};
+pub use state::{PluginState, RewriteEntry, State};
 
 /// The page of the person's own plugins, and, with an entry, of one.
 pub const PAGE: &str = "luau-plugins";
@@ -556,13 +556,15 @@ impl UiPlugin for LuauPluginsUi {
                 })
             })
             // A package's rewrite, as a row under its own name: what it
-            // says it did, and the context before and after.
+            // says it did, the context before and after, and its body
+            // when it gave one to open onto.
             .contribute(points::REWRITE, |at: &AtRewrite, view| {
-                let (plugin, says) = view.state?.rewrites.get(&at.key)?;
-                Some(Node::Step {
-                    tool: plugin.clone(),
+                let entry = view.state?.rewrites.get(&at.key)?;
+                let step = Node::Step {
+                    tool: entry.plugin.clone(),
                     kind: None,
-                    subject: says
+                    subject: entry
+                        .says
                         .clone()
                         .unwrap_or_else(|| "Rewrote the context".into()),
                     receipt: at
@@ -577,6 +579,12 @@ impl UiPlugin for LuauPluginsUi {
                         .unwrap_or_default(),
                     state: StepState::Done,
                     icon: None,
+                };
+                Some(match &entry.body {
+                    Some(body) => Node::Stack {
+                        children: vec![step, embed(body, &entry.plugin)],
+                    },
+                    None => step,
                 })
             })
             .contribute(points::USER_MESSAGE, |at: &AtMessage, view| {

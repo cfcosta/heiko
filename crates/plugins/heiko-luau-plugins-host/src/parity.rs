@@ -113,6 +113,7 @@ pub fn point(name: &str) -> Option<Luau> {
         (KIND_ROW_END.name, "app.kind_rows"),
         (KIND_ROW_LINE.name, "app.kind_rows"),
         (WAITING.name, "app.waiting"),
+        (REWRITE.name, "rewrite_context"),
     ];
     if let Some((_, hook)) = hooks.iter().find(|(point, _)| *point == name) {
         return Some(Luau::Hook(hook));
@@ -135,7 +136,6 @@ pub fn point(name: &str) -> Option<Luau> {
         (PROJECT_ACTIONS.name, outside),
         (ACTIVITY.name, outside),
         (MODELS.name, outside),
-        (REWRITE.name, NOT_YET),
         (CONTEXT.name, NOT_YET),
         (CHANGES.name, NOT_YET),
     ];

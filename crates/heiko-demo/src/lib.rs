@@ -2120,6 +2120,7 @@ impl Script {
         let record = heiko_luau_plugins::Record::Rewrote {
             plugin: heiko_luau_plugins::names::FAST_COMPACTION.into(),
             says: Some("Rewrote the context at the end of the turn".into()),
+            body: None,
         };
         self.report(
             heiko_luau_plugins::NAME,

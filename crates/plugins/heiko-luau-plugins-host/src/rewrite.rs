@@ -236,6 +236,7 @@ pub fn rebuild(
             "plugin": plugin,
             "details": answer["details"],
             "says": answer["says"].as_str(),
+            "body": answer["body"],
         }),
     }))
 }

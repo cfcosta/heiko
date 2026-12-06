@@ -237,8 +237,10 @@ function heiko.rewrite(rewrite)
 			-- whose text is replaced, each `{ index, text }`.
 			drop_calls = rewrite.drop_calls or json.null,
 			texts = rewrite.texts or json.null,
-			-- What the run's row says it did, under the plugin's name.
+			-- What the run's row says it did, under the plugin's name,
+			-- and an optional `heiko.ui` body the row opens onto.
 			says = rewrite.says or json.null,
+			body = rewrite.body or json.null,
 		},
 	}
 end

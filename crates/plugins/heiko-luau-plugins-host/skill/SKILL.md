@@ -159,7 +159,7 @@ text)`, `ui.form.matches(lines)`, `ui.form.diff(text, path)`,
 | `before_tool`       | `{ id, name, args, parent?, nested? }`                                                      | `nil`, `heiko.block(why)` or `heiko.rewrite_args(args)`                           | 2 s    |
 | `before_request`    | `{ model, effort, turn, messages, replies }`                                                | `nil`, or `heiko.effort(level)`                                                   | 200 ms |
 | `after_tool_result` | `{ id, name, args, ok, text, truncated, details?, structured?, images?, parent?, nested? }` | `nil`, or `heiko.result(text, { flag?, details? })`                               | 2 s    |
-| `rewrite_context`   | `{ trigger, turn, tokens, window, messages }`                                               | `nil`, or `heiko.rewrite{ keep, insert, drop_calls, texts, ... }`                 | 10 s   |
+| `rewrite_context`   | `{ trigger, turn, tokens, window, messages }`                                               | `nil`, or `heiko.rewrite{ keep, insert, drop_calls, texts, says, body, ... }`     | 10 s   |
 | `rewritten`         | `{ plugin, before, after, drops_conversation }`                                             | nothing                                                                           | 2 s    |
 | `before_stop`       | `{ text, turn, reason }`                                                                    | `nil`, or `heiko.continue(message)`                                               | 10 s   |
 | `turn_end`          | `{ turn, text, calls = { { name, ok } }, cost, tokens, usage, commit? }`                    | nothing                                                                           | 2 s    |

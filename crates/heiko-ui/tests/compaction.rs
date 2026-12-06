@@ -269,6 +269,17 @@ fn an_idle_chat_is_compacted_from_its_cache() {
         "{:?}",
         view.items
     );
+    let luau = view.plugin_states[heiko_luau_plugins::NAME].json();
+    assert_eq!(
+        luau["rewrites"]["rewrite-0"]["says"].as_str(),
+        Some("Compacted while idle, before the prompt cache expired")
+    );
+    assert!(
+        luau["rewrites"]["rewrite-0"]["body"]
+            .to_string()
+            .contains("Read two long texts."),
+        "expected compaction Spine card body in history: {luau}"
+    );
 }
 
 /// A message for a chat being compacted while idle stops the

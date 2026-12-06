@@ -106,6 +106,14 @@ t.case("past the threshold, the older messages become a summary of their own req
 	t.equal(record.tokens_before, 5010)
 	t.equal(record.read_files, { "src/lib.rs" })
 	t.equal(rewrite.rewrite.details, record)
+	t.equal(rewrite.rewrite.says, "Summarized the conversation so far")
+	t.equal(rewrite.rewrite.body.piece, "stack")
+	t.equal(rewrite.rewrite.body.children[1], { piece = "markdown", text = "## Goal\nship it" })
+	t.equal(rewrite.rewrite.body.children[2], { piece = "heading", text = "Read" })
+	t.equal(rewrite.rewrite.body.children[3], {
+		piece = "row",
+		children = { { piece = "mono", text = "src/lib.rs" } },
+	})
 	t.equal(run:view().status.text, "watching the window")
 end)
 
@@ -215,6 +223,7 @@ t.case("an idle chat is summarized in its own conversation", function()
 	t.equal(asked[1].instructions, nil)
 	t.equal(asked[1].task, compaction.in_context_request(false))
 	t.equal(rewrite.rewrite.keep, { 4 })
+	t.equal(rewrite.rewrite.says, "Compacted while idle, before the prompt cache expired")
 	t.equal(contains(rewrite.rewrite.insert[1].text, "idle summary"), true)
 	-- The next one updates the summary the conversation opens with.
 	local next = { user(rewrite.rewrite.insert[1].text), { role = "assistant", text = "done", tokens = 1 }, user("next"), {

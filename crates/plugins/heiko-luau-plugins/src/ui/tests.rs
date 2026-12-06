@@ -2118,24 +2118,37 @@ fn a_packages_rewrite_names_itself() {
         Record::Rewrote {
             plugin: "heiko-fast-compaction".into(),
             says: Some("Rewrote the context at the end of the turn".into()),
+            body: None,
         },
         &mut run,
     );
     state.rewritten(
-        json!({ "plugin": "heiko-compaction", "details": null, "says": null }),
+        json!({
+            "plugin": "heiko-compaction",
+            "details": null,
+            "says": "Summarized the conversation so far",
+            "body": { "piece": "markdown", "text": "## Goal\nship it" },
+        }),
         &mut run,
     );
     assert_eq!(run.rewrites, ["rewrite-0", "rewrite-1"]);
     assert_eq!(
         state.rewrites["rewrite-0"],
-        (
-            "heiko-fast-compaction".to_owned(),
-            Some("Rewrote the context at the end of the turn".to_owned())
-        )
+        super::RewriteEntry {
+            plugin: "heiko-fast-compaction".to_owned(),
+            says: Some("Rewrote the context at the end of the turn".to_owned()),
+            body: None,
+        }
     );
     assert_eq!(
         state.rewrites["rewrite-1"],
-        ("heiko-compaction".to_owned(), None)
+        super::RewriteEntry {
+            plugin: "heiko-compaction".to_owned(),
+            says: Some("Summarized the conversation so far".to_owned()),
+            body: Some(
+                json!({ "piece": "markdown", "text": "## Goal\nship it" })
+            ),
+        }
     );
     // Details of a rewrite no package made name nothing.
     state.rewritten(json!({ "summary": "x" }), &mut run);

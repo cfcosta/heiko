@@ -23,9 +23,19 @@ pub struct State {
     #[serde(default)]
     pub asks: BTreeMap<String, crate::Ask>,
     /// The rewrites its packages made, by the name each was given in
-    /// the run: the package, and what it says it did.
+    /// the run: the package, what it says it did, and any expandable body.
     #[serde(default)]
-    pub rewrites: BTreeMap<String, (String, Option<String>)>,
+    pub rewrites: BTreeMap<String, RewriteEntry>,
+}
+
+/// One package's named context rewrite in a run.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct RewriteEntry {
+    pub plugin: String,
+    #[serde(default)]
+    pub says: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub body: Option<Value>,
 }
 
 /// One plugin's part in a run, as its records leave it.
@@ -157,8 +167,8 @@ impl Fold for State {
                 self.of(plugin).flags.insert(call_id, reason);
             }
             Record::Off { plugin, why } => self.of(plugin).off = Some(why),
-            Record::Rewrote { plugin, says } => {
-                self.rewrote(plugin, says, run);
+            Record::Rewrote { plugin, says, body } => {
+                self.rewrote(plugin, says, body, run);
             }
             Record::Asked {
                 plugin,
@@ -198,21 +208,24 @@ impl Fold for State {
             return;
         };
         let says = details["says"].as_str().map(str::to_owned);
-        self.rewrote(plugin.to_owned(), says, run);
+        let body = details.get("body").filter(|body| !body.is_null()).cloned();
+        self.rewrote(plugin.to_owned(), says, body, run);
     }
 }
 
 impl State {
-    /// Names the rewrite `plugin` made, saying `says`, for the run to
-    /// draw it.
+    /// Names the rewrite `plugin` made, saying `says` and carrying `body`,
+    /// for the run to draw it.
     fn rewrote(
         &mut self,
         plugin: String,
         says: Option<String>,
+        body: Option<Value>,
         run: &mut dyn RunCx,
     ) {
         let key = format!("rewrite-{}", self.rewrites.len());
-        self.rewrites.insert(key.clone(), (plugin, says));
+        self.rewrites
+            .insert(key.clone(), RewriteEntry { plugin, says, body });
         run.rewrite(&key);
     }
 
