@@ -67,6 +67,13 @@ return heiko.plugin { tools = {
         return heiko.await(heiko.cmd.ask { questions = array({}) })
       end,
     },
+    helper = {
+      description = "Script-only helper.",
+      nested = true,
+      call = function(args, model, env)
+        return heiko.reply("ok", {})
+      end,
+    },
   },
   actions = {
     pick = function(args, model, env)
@@ -381,6 +388,7 @@ fn a_tool_that_waits_for_the_person_is_the_models_alone() {
         exposures,
         [
             ("bad".to_owned(), heiko_agent::tool::Exposure::Direct),
+            ("helper".to_owned(), heiko_agent::tool::Exposure::Nested),
             ("quiz".to_owned(), heiko_agent::tool::Exposure::ModelOnly),
         ]
     );

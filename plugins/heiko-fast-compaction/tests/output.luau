@@ -64,12 +64,12 @@ local output_text = g.composite(function(draw)
 	return table.concat(lines, "\n")
 end)
 
--- The gate lets through only a successful `exec_command` or
--- `write_stdin` result of text, without a NUL byte, not truncated,
--- estimated over the threshold (not at it), and then takes the result's
--- text as the whole output. Everything else goes untouched.
+-- The gate lets through only a successful `exec_command`,
+-- `write_stdin`, or `codemode` result of text, without a NUL byte, not
+-- truncated, estimated over the threshold (not at it), and then takes
+-- the result's text as the whole output. Everything else goes untouched.
 t.property("the gate passes only large successful text", function(draw)
-	local tool = draw(g.sampled_from({ "exec_command", "write_stdin", "read" }))
+	local tool = draw(g.sampled_from({ "exec_command", "write_stdin", "codemode", "read" }))
 	local ok = draw(g.booleans())
 	local text = draw(output_text)
 	if draw(g.booleans()) then

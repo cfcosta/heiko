@@ -54,6 +54,10 @@ pub struct CallData {
     /// its tool's plugin draws the end in the call's own row.
     #[serde(default)]
     pub later: Option<Later>,
+    /// What came of work its nested calls left going, keyed by nested
+    /// call id (`<parent>/<n>`).
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub nested_later: std::collections::BTreeMap<String, Later>,
 }
 
 /// What came of the work a call left going, after it returned.
@@ -204,6 +208,16 @@ impl CallData {
         id: &'a str,
     ) -> impl Iterator<Item = &'a NestedMark> {
         self.nested_marks.iter().filter(move |mark| mark.id == id)
+    }
+
+    /// What came of work the nested call `id` left going: its recorded
+    /// end if one arrived, else [`Later::Unseen`] once the parent run
+    /// outlived its background work.
+    pub fn later_of(&self, id: &str) -> Option<Later> {
+        self.nested_later
+            .get(id)
+            .cloned()
+            .or_else(|| (self.later == Some(Later::Unseen)).then_some(Later::Unseen))
     }
 
     /// The call ended: its nested calls go, as a stored run never had

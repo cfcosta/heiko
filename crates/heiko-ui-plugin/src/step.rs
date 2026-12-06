@@ -226,6 +226,9 @@ pub struct Call {
     /// What it returned, once it ended.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub result: Option<CallResult>,
+    /// What came of work it left going, after it returned.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub later: Option<crate::Later>,
 }
 
 /// How a call a call made went.

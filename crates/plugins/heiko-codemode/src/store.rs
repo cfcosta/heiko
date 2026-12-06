@@ -39,6 +39,10 @@ pub enum Record {
     RepositoryPin(crate::modules::RepositoryPin),
     Promotion(crate::promotion::Record),
     Inference(crate::inference_trace::Record),
+    Context {
+        #[serde(default)]
+        digest: Option<String>,
+    },
 }
 
 impl Writes {

@@ -132,7 +132,8 @@
       },
       "step": false,
       "subject": "id",
-      "kind": "people"
+      "kind": "people",
+      "model_only": true
     },
     {
       "name": "issue_link",

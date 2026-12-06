@@ -732,6 +732,7 @@ local tools = {
 		kind = "people",
 		description = "Asks the person to start a run of its own on a ready issue. It is the one thing you cannot do alone: the person allows it, or says why not.",
 		parameters = object({ id = ID }, { "id" }),
+		model_only = true,
 		call = function(args, model, env, store)
 			local all = issues.all(store)
 			local issue = issues.find(all, args.id)

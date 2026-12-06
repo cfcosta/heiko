@@ -370,17 +370,26 @@ impl RunView {
         steered: Option<String>,
     ) -> bool {
         self.unread_ends.extend(steered);
-        let Some(card) =
-            self.items.iter_mut().rev().find_map(|item| match item {
-                Item::Tool(card) if card.call_id == ended.call => Some(card),
-                _ => None,
-            })
-        else {
-            return false;
-        };
-        std::sync::Arc::make_mut(&mut card.data).later =
-            Some(heiko_ui_plugin::Later::Ended(ended.details.clone()));
-        true
+        for item in self.items.iter_mut().rev() {
+            let Item::Tool(card) = item else {
+                continue;
+            };
+            if card.call_id == ended.call {
+                std::sync::Arc::make_mut(&mut card.data).later =
+                    Some(heiko_ui_plugin::Later::Ended(ended.details.clone()));
+                return true;
+            }
+            if heiko_ui_plugin::nested_under(&ended.call, &card.call_id) {
+                std::sync::Arc::make_mut(&mut card.data)
+                    .nested_later
+                    .insert(
+                        ended.call.clone(),
+                        heiko_ui_plugin::Later::Ended(ended.details.clone()),
+                    );
+                return true;
+            }
+        }
+        false
     }
 
     /// heiko started again since the run's calls returned: the work they

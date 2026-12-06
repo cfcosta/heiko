@@ -112,7 +112,9 @@ call is about, shown while it runs, and `kind` (look, search, change,
 run, reach or people) colors its name. A tool with `when = "on"` is offered only while the
 boolean setting `on` is on. One with `model_only = true` is the model's
 alone, never a script's: a tool whose call waits for the person
-(`heiko.cmd.ask`) should be, as a script's call ends with the script. In a
+(`heiko.cmd.ask`) should be, as a script's call ends with the script. One
+with `nested = true` is callable only from scripts (`codemode`) and other
+tools, never declared directly to the model. In a
 tool's `call`, `env.run.call` is the call's id.
 
 ### Hooks

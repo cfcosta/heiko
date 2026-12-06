@@ -1511,6 +1511,9 @@ function heiko._describe(plugin)
 	page_of("project_menu", plugin.project_menu and (plugin.project_menu.page or ""), plugin.pages)
 	local tools = array({})
 	for name, tool in pairs(plugin.tools or {}) do
+		if tool.model_only == true and tool.nested == true then
+			error("the tool `" .. name .. "` cannot set both `model_only` and `nested`", 0)
+		end
 		table.insert(tools, {
 			name = name,
 			description = tool.description or "",
@@ -1524,6 +1527,8 @@ function heiko._describe(plugin)
 			when = tool.when and tostring(tool.when) or nil,
 			-- Only the model calls it, never a script.
 			model_only = tool.model_only == true,
+			-- Only scripts and tools call it, never the model directly.
+			nested = tool.nested == true,
 		})
 	end
 	table.sort(tools, function(a, b)

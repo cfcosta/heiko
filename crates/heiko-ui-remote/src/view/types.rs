@@ -349,6 +349,7 @@ impl ToolCard {
             data: std::sync::Arc::new(CallData {
                 args: call.args.clone(),
                 result: call.result.clone(),
+                later: call.later.clone(),
                 ..CallData::default()
             }),
             from_plugin: None,

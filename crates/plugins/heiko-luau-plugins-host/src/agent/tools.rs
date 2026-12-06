@@ -85,6 +85,8 @@ impl AgentTool for LuauTool {
     fn exposure(&self) -> heiko_agent::tool::Exposure {
         if self.spec.model_only {
             heiko_agent::tool::Exposure::ModelOnly
+        } else if self.spec.nested {
+            heiko_agent::tool::Exposure::Nested
         } else {
             heiko_agent::tool::Exposure::default()
         }

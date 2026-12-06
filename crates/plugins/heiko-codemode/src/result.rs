@@ -13,7 +13,7 @@ use crate::{image::Image, store::Writes};
 pub const MAX_CALL_ROWS: usize = 256;
 
 /// A row's `args` preview is cut at this many characters.
-pub const MAX_ARGS_CHARS: usize = 200;
+pub const MAX_ARGS_CHARS: usize = 2_000;
 
 /// A row's `error` is cut at this many characters.
 pub const MAX_ERROR_CHARS: usize = 500;

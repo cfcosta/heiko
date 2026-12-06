@@ -18,8 +18,8 @@ local decide = require("decide")
 local output = {}
 
 -- The tools whose results are pruned: the ones that answer with a
--- command's output.
-output.TOOLS = { exec_command = true, write_stdin = true }
+-- command's or script's output.
+output.TOOLS = { exec_command = true, write_stdin = true, codemode = true }
 
 -- Lines longer than this, in characters, are split first, so one line
 -- cannot make a chunk that never fits.
@@ -365,10 +365,14 @@ function output.render(lines, chunks, keep, archive)
 		.. " (read or grep it if needed)]"
 end
 
--- What the decider is told was run: `exec_command`'s command, or a note of the
--- input `write_stdin` sent to its process.
+-- What the decider is told was run: `exec_command`'s command,
+-- `codemode`'s script, or a note of the input `write_stdin` sent to its
+-- process.
 function output.command_of(result)
 	local args = result.args or {}
+	if result.name == "codemode" then
+		return type(args.code) == "string" and string.sub(args.code, 1, output.MAX_LINE_CHARS) or ""
+	end
 	if result.name ~= "write_stdin" then
 		return type(args.cmd) == "string" and args.cmd or ""
 	end

@@ -290,6 +290,10 @@ pub struct ToolSpec {
     /// the person (`heiko.ask`) would end with the script.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub model_only: bool,
+    /// Only scripts (`codemode`) and other tools call it, never the
+    /// model directly.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub nested: bool,
 }
 
 impl ToolSpec {
