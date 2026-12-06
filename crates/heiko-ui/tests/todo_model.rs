@@ -774,6 +774,8 @@ impl Todo {
         let mark = format!("Work on {id}");
         if allowed {
             assert_eq!(started, 1, "one chat starts on {id}");
+            // The issues plugin asked for it.
+            self.net.plugin_started_a_chat();
             let run = self.run_of(&mark).expect("the chat on the issue");
             self.runs.get_mut(&id).unwrap().push(run.clone());
             self.columns.insert(id.clone(), "in_progress");

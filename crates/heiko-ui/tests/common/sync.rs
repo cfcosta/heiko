@@ -1130,6 +1130,12 @@ impl Net {
         );
     }
 
+    /// A plugin asked for a chat of its own (`heiko.cmd.chats.start`, as
+    /// an issue's dispatch does): a top-level run somebody asked for.
+    pub fn plugin_started_a_chat(&self) {
+        self.asked_top_level.set(self.asked_top_level.get() + 1);
+    }
+
     /// A top-level chat of `repo`'s project, made the first time it is
     /// asked for, as a plugin asks for one
     /// ([`heiko_ui_plugin::Conversations::chat`]), once every device has
