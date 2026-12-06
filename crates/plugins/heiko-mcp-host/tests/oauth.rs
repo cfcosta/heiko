@@ -605,6 +605,15 @@ impl Fake {
     fn revoke_access(&self) {
         self.books(|books| books.access.clear());
     }
+
+    /// Turns down every refresh token too, as a grant revoked at the
+    /// authorization server.
+    fn revoke_grant(&self) {
+        self.books(|books| {
+            books.access.clear();
+            books.refresh.clear();
+        });
+    }
 }
 
 /// A GET over plain TCP: the status, the `location` header, the body.
@@ -1296,4 +1305,28 @@ async fn the_watch_sees_a_sign_in_wait_and_connect() {
     .await
     .expect("the watch sees the connection connect");
     assert_eq!(connection.auth_need(), None);
+}
+
+/// A grant revoked at the authorization server (its refresh token turned
+/// down): the next call cannot refresh, and the connection asks for a
+/// sign-in, rather than failing as if the server were down.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_revoked_grant_asks_for_a_sign_in() {
+    let fake = Fake::start().await;
+    let dir = tempfile::tempdir().unwrap();
+    let connection = signed_in_with_sessions(&fake, dir.path()).await;
+    fake.revoke_grant();
+    let called = echo(&connection).await;
+    assert!(called.is_err(), "{called:?}");
+    // The session the call ran in is gone; connecting again tells why.
+    connection.connect();
+    settle(&connection).await;
+    assert_eq!(
+        connection.status().state,
+        State::NeedsAuth,
+        "{:?}",
+        connection.status()
+    );
+    assert!(connection.auth_need().is_some());
+    connection.shutdown().await;
 }

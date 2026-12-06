@@ -224,6 +224,8 @@ struct Machine {
     moved: bool,
     /// Whether the session is live: connected and not dropped.
     live: bool,
+    /// Whether the last connect was refused, and nothing connected since.
+    failed: bool,
     /// Whether the live session says when a resource changes.
     session_subscribes: bool,
     /// The tools and resources heiko listed last.
@@ -294,6 +296,7 @@ impl Machine {
             before,
             moved: false,
             live: false,
+            failed: false,
             session_subscribes: true,
             listed: (Vec::new(), Vec::new()),
             held: Vec::new(),
@@ -359,11 +362,7 @@ impl Machine {
     /// Whether the connection and the server are as the model has them.
     fn agrees(&self) -> bool {
         let now = shown(&self.connection);
-        let state = if self.live {
-            State::Connected
-        } else {
-            State::Disconnected
-        };
+        let state = self.state();
         now.state == state
             && (now.tools, now.resources) == self.listed
             && (!self.live
@@ -388,9 +387,21 @@ impl Machine {
         self.became_live();
     }
 
+    /// The state the connection should show.
+    fn state(&self) -> State {
+        if self.live {
+            State::Connected
+        } else if self.failed {
+            State::Failed
+        } else {
+            State::Disconnected
+        }
+    }
+
     /// A session came up: heiko listed what the server has.
     fn became_live(&mut self) {
         self.live = true;
+        self.failed = false;
         self.moved = true;
         self.session_subscribes =
             self.fixture.subscribable.load(Ordering::SeqCst);
@@ -485,6 +496,50 @@ impl Machine {
         self.gate(true);
         self.quiet();
         self.connected(waiter);
+    }
+
+    /// heiko connects a server that is down: the connect fails, the
+    /// connection says so, and it keeps the lists it last had.
+    #[rule]
+    fn a_connect_is_refused(&mut self, tc: TestCase) {
+        if self.live || self.http.is_some() {
+            tc.reject();
+        }
+        self.fixture.refuse(true);
+        {
+            let _entered = self.runtime.enter();
+            self.connection.connect();
+        }
+        self.quiet();
+        self.fixture.refuse(false);
+        self.failed = true;
+        self.moved = true;
+    }
+
+    /// A call on a server that is down fails, never runs, and leaves the
+    /// connection failed; the next call tries again.
+    #[rule]
+    fn a_call_to_a_down_server_fails(&mut self, tc: TestCase) {
+        if self.live || self.http.is_some() {
+            tc.reject();
+        }
+        self.fixture.refuse(true);
+        let connection = self.connection.clone();
+        let called = self.block_on(async move {
+            connection
+                .call(
+                    "slow",
+                    json!({"steps": 0, "ms": 0}),
+                    &|_| {},
+                    &CancellationToken::new(),
+                )
+                .await
+        });
+        self.quiet();
+        self.fixture.refuse(false);
+        assert!(called.is_err(), "a call to a down server: {called:?}");
+        self.failed = true;
+        self.moved = true;
     }
 
     /// The server drops the connection.
@@ -782,12 +837,7 @@ impl Machine {
     fn the_connection_is_the_model(&mut self, _tc: TestCase) {
         self.settle();
         let now = shown(&self.connection);
-        let want = if self.live {
-            State::Connected
-        } else {
-            State::Disconnected
-        };
-        assert_eq!(now.state, want, "{:?}", self.connection.status());
+        assert_eq!(now.state, self.state(), "{:?}", self.connection.status());
         assert_eq!(
             (&now.tools, &now.resources),
             (&self.listed.0, &self.listed.1),

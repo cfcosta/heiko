@@ -89,6 +89,8 @@ pub struct State {
     pub calls: Mutex<Vec<String>>,
     pub cancelled: Mutex<Vec<String>>,
     pub dials: AtomicUsize,
+    /// While set, every dial is refused, as a server that is down.
+    pub refusing: AtomicBool,
     /// Only 2025-11-25, so the client falls back to `initialize`.
     pub legacy: bool,
     pub instructions: Option<String>,
@@ -237,6 +239,7 @@ impl State {
             calls: Mutex::default(),
             cancelled: Mutex::default(),
             dials: AtomicUsize::new(0),
+            refusing: AtomicBool::new(false),
             legacy,
             instructions: Some("Use echo to echo.\nMore details.".into()),
             features: false,
@@ -350,6 +353,11 @@ impl State {
             .count()
     }
 
+    /// Refuses every dial from now on, or stops refusing.
+    pub fn refuse(&self, refusing: bool) {
+        self.refusing.store(refusing, Ordering::SeqCst);
+    }
+
     /// Opens or closes the gate dials wait at.
     pub fn gate(&self, open: bool) {
         self.gate.send_replace(open);
@@ -377,6 +385,12 @@ impl State {
                 state.dials.fetch_add(1, Ordering::SeqCst);
                 let mut gate = state.gate.subscribe();
                 let _ = gate.wait_for(|open| *open).await;
+                if state.refusing.load(Ordering::SeqCst) {
+                    return Err(std::io::Error::new(
+                        std::io::ErrorKind::ConnectionRefused,
+                        "the server is down",
+                    ));
+                }
                 let (client, server) = tokio::io::duplex(1 << 16);
                 let stop = CancellationToken::new();
                 *state.stop.lock().unwrap() = stop.clone();
