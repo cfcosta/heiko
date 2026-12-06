@@ -47,12 +47,11 @@ mark.
 
 ## The skills it ships
 
-`skills/` holds 24 engineering principles (`principle-*`), playbooks for
-kinds of task (`playbook-*`), and procedures such as `how`, `why`,
-`architect`, `arena`, `interrogate` and `humanizer`. They are adapted
-from pstack and humanizer (see THIRD_PARTY_NOTICES.md) to heiko's tools:
-sub-agents, commits and landing, `ask`, `schedule` and
-`/goal`. A skill is added by adding its folder.
+`skills/` holds 15 procedures such as `how`, `why`, `architect`,
+`arena`, `interrogate`, `tdd` and `humanizer`. They are adapted from
+pstack and humanizer (see THIRD_PARTY_NOTICES.md) to heiko's tools:
+sub-agents, commits and landing, `ask`, `schedule` and `/goal`. A skill
+is added by adding its folder.
 
 ## Testing
 

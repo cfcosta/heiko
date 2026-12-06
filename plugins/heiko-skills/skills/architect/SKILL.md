@@ -17,7 +17,7 @@ Skip Phase A only when the work is greenfield, with no surrounding system to int
 
 ## Phase B: Sketch
 
-Design it twice. Require at least two structurally distinct candidates before you choose, even when the first looks good enough. They must be whole-shape alternatives, not point fixes inside one shape. This is `principle-exhaust-the-design-space` made concrete.
+Design it twice. Require at least two structurally distinct candidates before you choose, even when the first looks good enough. They must be whole-shape alternatives, not point fixes inside one shape.
 
 A candidate is a design package: the caller's usage written first, then the type sketch derived from it (types, signatures, a module map, bodies that only raise a "not implemented" error, in whatever form the repository's language uses), and a rationale shaped by `references/rationale-template.md`.
 
@@ -37,7 +37,7 @@ By default, go straight to implementation with the synthesized design.
 
 Use `ask` for a checkpoint when the person asked for one ("show me before you implement"), or when the candidates differ on a tradeoff only the person can weigh, such as a product behaviour or a public API that others will build on. Give each candidate as an option with one line on what it costs, your recommended one first, labelled "(Recommended)". On a sub-agent, which cannot ask, choose, and say in your answer what you chose and why.
 
-The synthesized sketch can land as its own commit either way, the "scaffold first" mode of `principle-foundational-thinking`. Planned breakage while you fill it in is fine, per `principle-outcome-oriented-execution`. For adversarial pressure on the design before you implement, load the `interrogate` skill and run it on the sketch.
+The synthesized sketch can land as its own commit either way, scaffolding the types and signatures first. Planned breakage while you fill it in is fine. For adversarial pressure on the design before you implement, load the `interrogate` skill and run it on the sketch.
 
 If the person pushes back on the shape, at a checkpoint or later, treat that as Phase A evidence. Ground again and run Phase B again before you write more code.
 
@@ -47,7 +47,7 @@ Replace unimplemented bodies with code and pseudocode with logic. The sketch is 
 
 ## Phase E: Scrap when the architecture is wrong
 
-If implementation keeps producing friction the sketch cannot absorb, throw the sketch out. Do not bolt fixes onto a wrong design, per `principle-redesign-from-first-principles` and `principle-fix-root-causes`.
+If implementation keeps producing friction the sketch cannot absorb, throw the sketch out. Do not bolt fixes onto a wrong design.
 
 The signal is a pattern, not one instance:
 
@@ -63,8 +63,8 @@ Use judgment. A few edge cases do not condemn an architecture. Some problems are
 When you scrap:
 
 1. Run the `how` skill again over what has been built.
-2. Redesign as if the new constraints had been there on day one, per `principle-redesign-from-first-principles`.
-3. Subtract before you add, per `principle-subtract-before-you-add`. The new sketch should be smaller than the old one before it grows.
+2. Redesign as if the new constraints had been there on day one.
+3. Subtract before you add. The new sketch should be smaller than the old one before it grows.
 4. Return to Phase B.
 
 ## Outputs

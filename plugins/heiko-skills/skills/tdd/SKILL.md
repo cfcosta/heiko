@@ -16,10 +16,10 @@ Copy these into your working notes as a numbered checklist and tick each off. A 
 1. Understand the bug. Write down the intended behaviour, the current behaviour, the code path, and the smallest observable reproduction.
 2. Find the test command. Take it from the repository's instructions. If they do not name one, look at what the repository already uses: its build and task files, its CI configuration, its package manifest. Run the existing suite for that area once so you know its baseline state.
 3. Choose the narrowest executable check. Prefer the unit, component, integration, or regression test layer the repository already uses for that code path. If no practical test path is obvious, do not build one from scratch to satisfy this skill; go to "If a failing test is impractical".
-4. Write the failing test. Add the smallest test that would have caught the bug. It encodes the intended behaviour, not the current implementation (load `principle-test-behavior-not-implementation`).
+4. Write the failing test. Add the smallest test that would have caught the bug. It encodes the intended behaviour, not the current implementation.
 5. Run it before the fix. Confirm it fails, and that it fails for the bug's reason. If it passes, or fails for an unrelated reason (a typo, a missing fixture, a compile error elsewhere), fix the test or the reproduction before you touch the implementation. Save the failing output.
 6. Commit the test on its own. Call `vcs_commit {message, paths}` with only the test's files, before any change to production code. Use a Conventional Commits message that names the behaviour, such as `test(parser): reject a header with no name`. On the main chat this commit goes straight to trunk, so make the fix commit right after it, in the same turn.
-7. Fix the bug. Make the smallest production change that satisfies the intended behaviour and keeps nearby contracts. Load `principle-fix-root-causes` if you have not yet found where the system first went wrong.
+7. Fix the bug. Make the smallest production change that satisfies the intended behaviour and keeps nearby contracts. Trace back to where the system first went wrong rather than patching a downstream symptom.
 8. Rerun the test and the area's suite. The new test passes. Nothing that passed in step 2 now fails.
 9. Commit the fix on its own, as `fix(scope): subject`.
 

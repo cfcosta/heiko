@@ -31,7 +31,7 @@ Do the synthesis yourself, following `references/synthesizer.md`, with the three
 
 ## 3. Move enforceable rules to the backlog
 
-Move every Accepted item that a lint, a script, a type, a config flag, or a runtime check would enforce more reliably to Backlog. Prose is for what a mechanism cannot enforce. Load `principle-encode-lessons-in-structure`.
+Move every Accepted item that a lint, a script, a type, a config flag, or a runtime check would enforce more reliably to Backlog. Prose is for what a mechanism cannot enforce.
 
 ## 4. Ask before applying
 

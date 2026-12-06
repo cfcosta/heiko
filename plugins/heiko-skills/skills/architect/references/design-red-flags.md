@@ -60,7 +60,7 @@ Use the visibility tools the repository's language offers: module-private or pac
 
 An interface takes or returns a bare string, integer or path that means something specific: a user id, a validated email, a path already checked to be inside the repository. Callers can pass the wrong one, or an unchecked one, and it compiles.
 
-Give it a type. A distinct type for each kind of ID or checked value, with a constructor that validates once, makes passing the wrong value a type error, per `principle-type-system-discipline`. Do not wrap values that carry no rule and never get confused with another.
+Give it a type. A distinct type for each kind of ID or checked value, with a constructor that validates once, makes passing the wrong value a type error. Do not wrap values that carry no rule and never get confused with another.
 
 ## Hand-synced list
 

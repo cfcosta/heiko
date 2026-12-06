@@ -95,7 +95,7 @@ fn every_shipped_skill_is_offered_and_none_is_a_problem() {
     let shipped: Vec<String> =
         shipped().into_iter().map(|(name, _)| name).collect();
     assert_eq!(found, shipped);
-    assert!(shipped.len() > 40, "{shipped:?}");
+    assert_eq!(shipped.len(), 15, "{shipped:?}");
     for skill in &skills.found {
         assert!(skill.builtin, "{}", skill.name);
         assert!(

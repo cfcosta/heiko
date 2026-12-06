@@ -19,7 +19,7 @@ On the main chat, a candidate is a sub-agent you start with `spawn`. Two argumen
 - `land: false` keeps its commits beside yours under its own bookmark instead of landing them on your change. Race candidates always use it. Since their commits never land, candidates cannot clash, and each may edit the real files in place. heiko's report turn names each candidate's changes by change id; the last change holds all its files. You read them with `vcs_show {change}` and take files with `vcs_restore {paths, from: <change>}`. Losers never reach your stack or trunk. heiko drops kept work at its next start, so take what you need in this session.
 - `fresh: true` starts the sub-agent from its task alone, without your conversation. Candidates usually fork (the default), because they need the context you built, and they get their differences from distinct lenses. Spawn a candidate fresh when you want it free of your leaning; its task must then hold the whole brief. A fresh prompt costs more, since nothing of your cache is reused.
 
-Partition workers do real work that should land: spawn them with the defaults, on disjoint file sets, per `principle-separate-before-serializing-shared-state`.
+Partition workers do real work that should land: spawn them with the defaults, on disjoint file sets.
 
 On a chat or a sub-agent, `spawn` is refused. Write the candidates yourself, one after another, each under its own scratch path (for example `prototypes/<task>/a/`, mirroring the repository layout when the task changes existing files) and from its own brief. Write every brief before you write any candidate, and commit each candidate before you start the next. Say in the output that the candidates were written in sequence by one run, so each saw the ones before it. Delete the losers and the scratch folder in your own commit once you have grafted.
 
@@ -66,11 +66,11 @@ On a chat, you are the judge. Score each candidate against the rubric, criterion
 
 Compare your scores with the judge's. Agreement on the base confirms the pick. Disagreement means you are biased or the rubric was ambiguous: read both rationales before you decide.
 
-Pick the base a future maintainer can extend most easily without breaking invariants. When two feel tied, prefer the cleaner boundary or the smaller API, per `principle-laziness-protocol`.
+Pick the base a future maintainer can extend most easily without breaking invariants. When two feel tied, prefer the cleaner boundary or the smaller API.
 
 ## Phase E: Graft
 
-Take the base's files with `vcs_restore {paths, from: <base's last change>}`. Then walk each losing candidate once more with `vcs_show` for what is worth porting. That is usually one or two things per candidate, not most of it. Fold each graft in by hand so the result stays coherent under one mental model, per `principle-redesign-from-first-principles`. Do not paste mechanically. Commit the result.
+Take the base's files with `vcs_restore {paths, from: <base's last change>}`. Then walk each losing candidate once more with `vcs_show` for what is worth porting. That is usually one or two things per candidate, not most of it. Fold each graft in by hand so the result stays coherent under one mental model. Do not paste mechanically. Commit the result.
 
 If the candidates converged on one shape, that is strong agreement. Note it and keep the shared shape. No graft is needed. If they diverged wildly, Phase A was under-specified. Reframe and run again rather than averaging.
 
@@ -78,7 +78,7 @@ Nothing to clean up: the losers stay aside and heiko drops them at its next star
 
 ## Phase F: Verify
 
-Verify the result like any other output, per `principle-prove-it-works`. If verification finds a problem the arena missed, either Phase A was wrong (reframe and run again) or a candidate caught it and you missed the graft (go back to Phase E, while the candidates are still kept).
+Verify the result like any other output. If verification finds a problem the arena missed, either Phase A was wrong (reframe and run again) or a candidate caught it and you missed the graft (go back to Phase E, while the candidates are still kept).
 
 ## Output
 

@@ -9,8 +9,6 @@ The person keeps correcting agents in this repository for the same mistakes. Cha
 
 Assume every contributor is an agent that sees only the files it opened, copies the nearest example, and takes the shortest path that compiles. Design the repository so a change that looks right from one file is right for the whole repository.
 
-This is `principle-encode-lessons-in-structure` applied to a whole repository. Load that principle too.
-
 ## 1. Find the mistake classes
 
 Read the evidence, then group the mistakes into classes. A class counts once it has happened twice.
@@ -25,14 +23,14 @@ Read the evidence, then group the mistakes into classes. A class counts once it 
 ## 2. Fix each class at the highest level that works
 
 1. **Eliminate it with architecture.** Give each piece of state one owner and each task one supported way. Hide internals so the wrong import fails: a private module, or module-private or package-private visibility, so the bad call does not build outside its home. Replace hand-synced lists with one source of truth. Delete old ways and dead code an agent would copy.
-2. **Enforce it with types, so the bad state cannot be written.** A distinct type with a private field and one checked constructor, such as a `Port` type in place of a bare integer. A tagged union (sum type) handled exhaustively in place of a bag of flags. Load `principle-type-system-discipline`.
+2. **Enforce it with types, so the bad state cannot be written.** A distinct type with a private field and one checked constructor, such as a `Port` type in place of a bare integer. A tagged union (sum type) handled exhaustively in place of a bag of flags.
 3. **If bad code still builds, add a lint or a check whose error names the fix.** Use the linter the repository already runs: a lint rule that bans the call or import, with a message naming the fix, such as "start processes with `proc.spawn`, which sets the sandbox". If the linter has no such rule, a script in the check command that searches for the pattern does the same job. The error must name the file, type, or function to use instead. If the pattern is already common, fail only when a change adds more: count the uses and fail when the count rises.
-4. **Test the behavior.** Fix or delete any test that still passes when the behavior it checks breaks, or that fails when only the internals change. Load `principle-test-behavior-not-implementation`.
+4. **Test the behavior.** Fix or delete any test that still passes when the behavior it checks breaks, or that fails when only the internals change.
 5. **Write docs or rules in the repository's instructions file last, only for judgment calls.** Nothing fails when an agent skips them.
 
 ## 3. Fix and prove
 
-Fix the most frequent classes now, one `vcs_commit` each. For each new check, prove it fails on a real past mistake: put the bad code back with `edit`, copied from the `vcs_show` of the commit that fixed it, run the check, and see it fail with the message that names the fix. Then take the bad code out again, see the check pass, and confirm with `vcs_diff` that none of it is left before you commit. A check you never saw fail proves nothing. Load `principle-prove-it-works`.
+Fix the most frequent classes now, one `vcs_commit` each. For each new check, prove it fails on a real past mistake: put the bad code back with `edit`, copied from the `vcs_show` of the commit that fixed it, run the check, and see it fail with the message that names the fix. Then take the bad code out again, see the check pass, and confirm with `vcs_diff` that none of it is left before you commit. A check you never saw fail proves nothing.
 
 Wire every check into the command the repository's instructions already tell agents to run, so the same command fails locally and in CI.
 
