@@ -9,6 +9,7 @@ use std::{
 use heiko_agent::plugin::Plugin;
 use heiko_ai::{
     llm::Llm,
+    oauth::SignInMachine,
     openrouter::{
         AccountId,
         CREDITS_URL,
@@ -50,35 +51,15 @@ pub struct OpenRouterHost;
 pub struct Host {
     provider: Arc<Plan>,
     cx: HostCx,
-    state: Arc<Mutex<SignInState>>,
-}
-
-#[derive(Default)]
-struct SignInState {
-    sign_in: SignIn,
-    pending: Option<Pending>,
-    attempts: u64,
+    state: Arc<Mutex<SignInMachine<SignIn, Pending>>>,
 }
 
 struct Pending {
-    attempt: u64,
     paste: Option<oneshot::Sender<String>>,
     _cancel: oneshot::Sender<()>,
 }
 
 const CANCELLED: &str = "sign-in cancelled";
-
-fn finished(pending: &mut Option<Pending>, attempt: u64) -> bool {
-    if pending
-        .as_ref()
-        .is_some_and(|waiting| waiting.attempt == attempt)
-    {
-        pending.take();
-        true
-    } else {
-        false
-    }
-}
 
 impl PluginHost for Host {
     async fn new(cx: &HostCx) -> anyhow::Result<Self> {
@@ -140,18 +121,13 @@ impl Host {
         let (paste, pasted) = oneshot::channel::<String>();
         let (cancel, cancelled) = oneshot::channel::<()>();
         let url = attempt.url.as_str().to_owned();
-        let number = {
-            let mut state = self.state.lock().expect("not poisoned");
-            state.attempts += 1;
-            let number = state.attempts;
-            state.pending = Some(Pending {
-                attempt: number,
+        let number = self.state.lock().expect("not poisoned").begin(
+            SignIn::Waiting { url: url.clone() },
+            Pending {
                 paste: Some(paste),
                 _cancel: cancel,
-            });
-            state.sign_in = SignIn::Waiting { url: url.clone() };
-            number
-        };
+            },
+        );
         self.cx.open_url(url);
         self.cx.refresh();
 
@@ -184,10 +160,9 @@ impl Host {
             provider.client.lock().expect("not poisoned").take();
             {
                 let mut state = state_lock.lock().expect("not poisoned");
-                if !finished(&mut state.pending, number) {
+                if !state.finish(number, next) {
                     return;
                 }
-                state.sign_in = next;
             }
             cx.refresh();
         });
@@ -204,11 +179,7 @@ impl Host {
         let auth = OpenRouterAuth::new(store);
         auth.sign_out(&account).await.map_err(|e| e.to_string())?;
         self.provider.client.lock().expect("not poisoned").take();
-        {
-            let mut state = self.state.lock().expect("not poisoned");
-            state.pending.take();
-            state.sign_in = SignIn::None;
-        }
+        self.state.lock().expect("not poisoned").reset(SignIn::None);
         self.cx.refresh();
         Ok(())
     }
@@ -231,10 +202,7 @@ impl Host {
             .await
             .map_err(|e| e.to_string())?;
         self.provider.client.lock().expect("not poisoned").take();
-        {
-            let mut state = self.state.lock().expect("not poisoned");
-            state.sign_in = SignIn::None;
-        }
+        self.state.lock().expect("not poisoned").reset(SignIn::None);
         self.cx.refresh();
         Ok(())
     }
@@ -277,7 +245,7 @@ impl HostHalf for OpenRouterHost {
     }
 
     async fn data(&self, host: &Host, _cx: &HostCx) -> Data {
-        let sign_in = host.state.lock().expect("not poisoned").sign_in.clone();
+        let sign_in = host.state.lock().expect("not poisoned").state().clone();
         let accounts = host.accounts().await;
         Data { sign_in, accounts }
     }
@@ -292,9 +260,10 @@ impl HostHalf for OpenRouterHost {
         match act {
             Act::SignIn => {
                 if let Err(error) = host.sign_in().await {
-                    let mut state = host.state.lock().expect("not poisoned");
-                    state.pending.take();
-                    state.sign_in = SignIn::Failed { error };
+                    host.state
+                        .lock()
+                        .expect("not poisoned")
+                        .reset(SignIn::Failed { error });
                     host.cx.refresh();
                 }
             }
@@ -303,30 +272,31 @@ impl HostHalf for OpenRouterHost {
                     .state
                     .lock()
                     .expect("not poisoned")
-                    .pending
-                    .as_mut()
+                    .in_flight_handle_mut()
                     .and_then(|p| p.paste.take());
                 if let Some(paste) = paste {
                     let _ = paste.send(url);
                 }
             }
             Act::Cancel => {
-                let mut state = host.state.lock().expect("not poisoned");
-                state.pending.take();
-                state.sign_in = SignIn::None;
+                host.state.lock().expect("not poisoned").cancel(SignIn::None);
                 host.cx.refresh();
             }
             Act::Switch { account } => {
                 if let Err(error) = host.switch(&account).await {
-                    let mut state = host.state.lock().expect("not poisoned");
-                    state.sign_in = SignIn::Failed { error };
+                    host.state
+                        .lock()
+                        .expect("not poisoned")
+                        .reset(SignIn::Failed { error });
                     host.cx.refresh();
                 }
             }
             Act::SignOut => {
                 if let Err(error) = host.sign_out().await {
-                    let mut state = host.state.lock().expect("not poisoned");
-                    state.sign_in = SignIn::Failed { error };
+                    host.state
+                        .lock()
+                        .expect("not poisoned")
+                        .reset(SignIn::Failed { error });
                     host.cx.refresh();
                 }
             }
