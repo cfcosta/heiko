@@ -7,11 +7,13 @@
 
 use std::{
     collections::BTreeMap,
+    panic::AssertUnwindSafe,
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
     time::Duration,
 };
 
+use futures_util::FutureExt as _;
 use serde::{Deserialize, Serialize};
 use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
@@ -294,7 +296,14 @@ impl Jobs {
             dir: self.0.dir.join("plugins").join(plugin),
             jobs: self.clone(),
         };
-        let work = job(cx);
+        // It leaves the list however it ends: a job that panics, or
+        // whose making panics, is not listed as running for good.
+        let gone = Gone {
+            jobs: self.clone(),
+            key,
+            id,
+        };
+        let work = AssertUnwindSafe(job(cx)).catch_unwind();
         let jobs = self.clone();
         self.0.runtime.spawn(async move {
             let stopped = async {
@@ -302,10 +311,12 @@ impl Jobs {
                 tokio::time::sleep(GRACE).await;
             };
             let ended = tokio::select! {
-                ended = work => ended,
+                ended = work => ended.unwrap_or_else(|panic| {
+                    Err(anyhow::anyhow!("it panicked: {}", panic_text(&*panic)))
+                }),
                 () = stopped => Ok(()),
             };
-            jobs.ended(&key, id);
+            drop(gone);
             if let Err(error) = ended {
                 (jobs.0.push)(Push::Alert {
                     title: format!("{label} failed"),
@@ -406,6 +417,29 @@ impl Jobs {
             (jobs.0.push)(Push::Catalog);
         });
     }
+}
+
+/// A job's place in the list, given up when it is dropped: as its task
+/// ends, or as its making panics.
+struct Gone {
+    jobs: Jobs,
+    key: (String, String),
+    id: u64,
+}
+
+impl Drop for Gone {
+    fn drop(&mut self) {
+        self.jobs.ended(&self.key, self.id);
+    }
+}
+
+/// What a panic said, when it said it in words.
+fn panic_text(panic: &(dyn std::any::Any + Send)) -> &str {
+    panic
+        .downcast_ref::<&str>()
+        .copied()
+        .or_else(|| panic.downcast_ref::<String>().map(String::as_str))
+        .unwrap_or("no message")
 }
 
 impl std::fmt::Debug for Jobs {
@@ -589,6 +623,138 @@ mod tests {
             }
         });
         assert_eq!(names, ["first", "later"]);
+    }
+
+    /// How a job the model starts ends.
+    #[derive(Debug, Clone, Copy, PartialEq)]
+    enum Ends {
+        Ok,
+        Fails,
+        Panics,
+        /// Its making panics, before it has a task.
+        PanicsMaking,
+        /// It never stops by itself.
+        Hangs,
+    }
+
+    /// Jobs of two names started, cancelled and left to run in any
+    /// order, ending every way a job can, against which must be listed.
+    struct JobsModel {
+        runtime: tokio::runtime::Runtime,
+        jobs: Jobs,
+        /// By name: the jobs going on, how each ends, and whether it was
+        /// cancelled.
+        going: BTreeMap<&'static str, (Ends, bool)>,
+    }
+
+    const NAMES: [&str; 2] = ["a", "b"];
+
+    #[hegel::state_machine]
+    impl JobsModel {
+        #[rule(weight = 3)]
+        fn start(&mut self, tc: hegel::TestCase) {
+            use hegel::generators as gs;
+            let name = tc.draw(gs::sampled_from(NAMES.to_vec()));
+            let ends = [
+                Ends::Ok,
+                Ends::Fails,
+                Ends::Panics,
+                Ends::PanicsMaking,
+                Ends::Hangs,
+            ][tc.draw(gs::integers::<usize>().max_value(4))];
+            let going = self.going.contains_key(name);
+            let jobs = self.jobs.clone();
+            let started = std::panic::catch_unwind(AssertUnwindSafe(|| {
+                jobs.start("p", name, "Working", move |_| {
+                    assert!(ends != Ends::PanicsMaking, "making panicked");
+                    async move {
+                        match ends {
+                            Ends::Ok => Ok(()),
+                            Ends::Fails => anyhow::bail!("failed"),
+                            Ends::Panics => panic!("ran into a panic"),
+                            Ends::Hangs => std::future::pending().await,
+                            Ends::PanicsMaking => unreachable!(),
+                        }
+                    }
+                })
+            }));
+            match started {
+                Ok(Ok(())) => {
+                    assert!(!going, "one job of a name at a time");
+                    self.going.insert(name, (ends, false));
+                }
+                Ok(Err(_)) => assert!(going, "refused, though none ran"),
+                Err(_) => {
+                    assert!(!going && ends == Ends::PanicsMaking);
+                }
+            }
+        }
+
+        #[rule]
+        fn cancel(&mut self, tc: hegel::TestCase) {
+            use hegel::generators as gs;
+            let name = tc.draw(gs::sampled_from(NAMES.to_vec()));
+            let cancelled = self.jobs.cancel("p", name);
+            assert_eq!(cancelled, self.going.contains_key(name));
+            if let Some((_, cancelled)) = self.going.get_mut(name) {
+                *cancelled = true;
+            }
+        }
+
+        /// Time passes until every job that ends has ended.
+        #[rule(weight = 2)]
+        fn settle(&mut self, _tc: hegel::TestCase) {
+            self.runtime.block_on(async {
+                tokio::time::sleep(GRACE + Duration::from_secs(1)).await;
+            });
+            self.going.retain(|_, (ends, cancelled)| {
+                *ends == Ends::Hangs && !*cancelled
+            });
+        }
+
+        #[invariant]
+        fn listed_after_settling(&mut self, _tc: hegel::TestCase) {
+            for name in NAMES {
+                if !self.going.contains_key(name) {
+                    assert!(!self.jobs.is_running("p", name), "{name} stuck");
+                }
+            }
+        }
+    }
+
+    #[hegel::test(test_cases = 100)]
+    fn a_job_leaves_the_list_however_it_ends(tc: hegel::TestCase) {
+        let (runtime, jobs, _, _) = jobs();
+        hegel::stateful::machine(JobsModel {
+            runtime,
+            jobs,
+            going: BTreeMap::new(),
+        })
+        .steps(20)
+        .run(tc);
+    }
+
+    /// The case found: a job that panicked stayed listed, and no job of
+    /// its name could start again.
+    #[test]
+    fn a_job_that_panics_can_start_again() {
+        let (runtime, jobs, _, pushed) = jobs();
+        jobs.start("p", "sync", "Syncing", |_| async {
+            panic!("ran into a panic")
+        })
+        .unwrap();
+        runtime.block_on(async {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        });
+        assert!(!jobs.is_running("p", "sync"));
+        assert!(pushed.lock().unwrap().iter().any(|push| matches!(
+            push,
+            Push::Alert { title, message }
+                if title == "Syncing failed"
+                    && message == "it panicked: ran into a panic"
+        )));
+        jobs.start("p", "sync", "Syncing", |_| async { Ok(()) })
+            .unwrap();
     }
 
     /// A cancelled job that stops by itself ends at once; one that does
