@@ -39,7 +39,44 @@
       "type": "object"
     }
   },
-  "tools": [],
+  "tools": [
+    {
+      "name": "context_compact",
+      "description": "Checkpoints older messages in the working context into `summary` at the end of this turn, keeping the active turn (and optional `keep_recent_tokens`) intact while preserving the full run history on disk. Use after finishing a large investigation, log/test run, or image-heavy subtask to free working context.",
+      "parameters": {
+        "additionalProperties": false,
+        "properties": {
+          "keep_recent_tokens": {
+            "description": "Approximate tokens of newest messages to keep verbatim after the checkpoint (default 0: keep only the active turn).",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "summary": {
+            "description": "Concise checkpoint of the user's goal, constraints, completed work, key findings and file paths, and next steps.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "summary"
+        ],
+        "type": "object"
+      },
+      "step": false,
+      "subject": "summary",
+      "kind": "change"
+    },
+    {
+      "name": "context_status",
+      "description": "Estimated context size, model window, fill percentage, and message count as of the last completed turn.",
+      "parameters": {
+        "additionalProperties": false,
+        "properties": {},
+        "type": "object"
+      },
+      "step": false,
+      "kind": "look"
+    }
+  ],
   "hooks": {
     "start": true,
     "before_tool": false,

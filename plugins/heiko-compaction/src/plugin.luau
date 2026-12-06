@@ -24,7 +24,7 @@ end
 -- The rewrite to `summary` of what `plan` drops: the summary first, its
 -- file lists after it, then the messages kept. It becomes the run's
 -- latest compaction.
-local function rewrite(view, plan, summary, files, model, env)
+local function rewrite(view, plan, summary, files, model, env, says)
 	local read_files, modified_files = compaction.file_lists(files)
 	summary ..= compaction.format_files(read_files, modified_files)
 	local record = {
@@ -44,8 +44,32 @@ local function rewrite(view, plan, summary, files, model, env)
 		insert = { { before = plan.kept_from, text = compaction.message(summary) } },
 		drops_conversation = true,
 		details = record,
-		says = "Summarized the conversation so far",
+		says = says or "Summarized the conversation so far",
 	})
+end
+
+-- Replaces older messages with the checkpoint `pending.summary` the
+-- model wrote during the turn, keeping the active turn and at least
+-- `pending.keep_recent_tokens` of newest messages intact.
+local function checkpoint(view, pending, model, env)
+	local summarized = compaction.summarized(view.messages, model.compacted)
+	local cut = compaction.find_cut_point(view.messages, pending.keep_recent_tokens or 0)
+	if cut.first_kept <= 1 then
+		return nil
+	end
+	local files = compaction.files(summarized == 1 and model.compacted or nil)
+	if cut.first_kept - 1 >= summarized + 1 then
+		compaction.extract(files, compaction.slice(view.messages, { summarized + 1, cut.first_kept - 1 }))
+	end
+	return rewrite(
+		view,
+		{ kept_from = cut.first_kept },
+		pending.summary,
+		files,
+		model,
+		env,
+		"Checkpointed the conversation so far"
+	)
 end
 
 -- What the transcript opens with of the latest compaction: how many
@@ -136,12 +160,91 @@ return heiko.plugin({
 	-- The effort the run starts at, which its summaries ask at.
 	start = function(input, model, env)
 		model.effort = heiko.values.opt(input.effort)
+		model.prefix_tokens = input.prefix_tokens or 0
 	end,
+	tools = {
+		context_status = {
+			kind = "look",
+			description = "Estimated context size, model window, fill percentage, and message count as of the last completed turn.",
+			parameters = {
+				type = "object",
+				properties = {},
+				additionalProperties = false,
+			},
+			call = function(_, model)
+				local last = model.last_status
+					or { turn = 0, context_tokens = model.prefix_tokens or 0, messages = 1 }
+				local out = {
+					turn = last.turn,
+					context_tokens = last.context_tokens,
+					messages = last.messages,
+					compacted = model.compacted ~= nil,
+				}
+				if last.window_tokens ~= nil and last.window_tokens > 0 then
+					out.window_tokens = last.window_tokens
+					out.fill_percent = math.floor(last.context_tokens * 100 / last.window_tokens + 0.5)
+				end
+				return out
+			end,
+		},
+		context_compact = {
+			kind = "change",
+			description = "Checkpoints older messages in the working context into `summary` at the end of this turn, keeping the active turn (and optional `keep_recent_tokens`) intact while preserving the full run history on disk. Use after finishing a large investigation, log/test run, or image-heavy subtask to free working context.",
+			parameters = {
+				type = "object",
+				properties = {
+					summary = {
+						type = "string",
+						description = "Concise checkpoint of the user's goal, constraints, completed work, key findings and file paths, and next steps.",
+					},
+					keep_recent_tokens = {
+						type = "integer",
+						minimum = 0,
+						description = "Approximate tokens of newest messages to keep verbatim after the checkpoint (default 0: keep only the active turn).",
+					},
+				},
+				required = { "summary" },
+				additionalProperties = false,
+			},
+			subject = "summary",
+			call = function(args, model)
+				local summary = heiko.text.trim(tostring(args.summary or ""))
+				if summary == "" then
+					error("summary must not be empty", 0)
+				end
+				local keep = heiko.values.opt(args.keep_recent_tokens) or 0
+				if type(keep) ~= "number" or keep < 0 or math.floor(keep) ~= keep then
+					error("keep_recent_tokens must be a non-negative integer", 0)
+				end
+				model.pending_checkpoint = {
+					summary = summary,
+					keep_recent_tokens = keep,
+				}
+				return { scheduled = true, keep_recent_tokens = keep }
+			end,
+		},
+	},
 	rewrite_context = function(view, model, env)
 		local settings = env.settings
 		local window = view.window
 		if settings.window ~= nil and settings.window > 0 then
 			window = settings.window
+		end
+		model.last_status = {
+			turn = view.turn,
+			context_tokens = view.tokens,
+			window_tokens = window,
+			messages = #view.messages,
+		}
+		if view.trigger == "turn_end" and model.pending_checkpoint ~= nil then
+			local pending = model.pending_checkpoint
+			model.pending_checkpoint = nil
+			local rewritten = checkpoint(view, pending, model, env)
+			if rewritten ~= nil then
+				model.failures = 0
+				model.retry_at = nil
+				return rewritten
+			end
 		end
 		if view.trigger == "overflow" then
 			local rewritten, why = compact(view, model, env)

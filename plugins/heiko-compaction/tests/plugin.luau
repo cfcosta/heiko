@@ -247,3 +247,61 @@ t.case("its settings pane switches idle compaction", function()
 	t.equal(pane.children[1].label, "Compact idle chats")
 	t.equal(t.load().settings.default.idle, true)
 end)
+
+t.case("context_compact checkpoints older messages at turn_end without an infer call", function()
+	local run, asked = compacting({}, { settings = { idle = true, reserve_tokens = 100, keep_recent_tokens = 20000, window = 200000 } })
+	run:start({ input = "investigate", prefix_tokens = 1200 })
+	t.equal(run:tool("context_status", {}), {
+		turn = 0,
+		context_tokens = 1200,
+		messages = 1,
+		compacted = false,
+	})
+	t.equal(run:tool("context_compact", { summary = "  ## Goal\nFix parser\n\n## Findings\nsrc/lib.rs:42  " }), {
+		scheduled = true,
+		keep_recent_tokens = 0,
+	})
+	local messages = {
+		user("investigate", 50),
+		read("c1", "src/lib.rs", 200),
+		result("c1", "contents of src/lib.rs"),
+		{
+			role = "assistant",
+			text = "",
+			tokens = 30,
+			calls = { { id = "c2", name = "context_compact", args = { summary = "..." }, order = { "summary" }, json = "{}" } },
+		},
+		{ role = "toolResult", text = '{"scheduled":true}', tokens = 10, call = "c2", name = "context_compact", ok = true },
+	}
+	local rewrite = run:rewrite_context(view(messages, { turn = 2, tokens = 40000, window = 200000 }))
+	t.equal(#asked, 0, "model-written checkpoint makes no side infer request")
+	t.equal(rewrite.rewrite.keep, { 4, 5 })
+	t.equal(rewrite.rewrite.says, "Checkpointed the conversation so far")
+	t.equal(rewrite.rewrite.drops_conversation, true)
+	local opening = rewrite.rewrite.insert[1].text
+	t.equal(contains(opening, "## Goal\nFix parser\n\n## Findings\nsrc/lib.rs:42"), true, opening)
+	t.equal(contains(opening, "<read-files>\nsrc/lib.rs\n</read-files>"), true, opening)
+	t.equal(run.state.pending_checkpoint, nil)
+	t.equal(run:tool("context_status", {}), {
+		turn = 2,
+		context_tokens = 40000,
+		window_tokens = 200000,
+		fill_percent = 20,
+		messages = 5,
+		compacted = true,
+	})
+end)
+
+t.case("context_compact rejects an empty summary or negative keep_recent_tokens", function()
+	local run = compacting({})
+	local ok_empty, why_empty = pcall(function()
+		return run:tool("context_compact", { summary = "   " })
+	end)
+	t.equal(ok_empty, false)
+	t.equal(why_empty, "summary must not be empty")
+	local ok_neg, why_neg = pcall(function()
+		return run:tool("context_compact", { summary = "checkpoint", keep_recent_tokens = -1 })
+	end)
+	t.equal(ok_neg, false)
+	t.equal(why_neg, "keep_recent_tokens must be a non-negative integer")
+end)

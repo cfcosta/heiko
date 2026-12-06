@@ -1,11 +1,14 @@
 # heiko-compaction
 
 Summarizing compaction for heiko runs, a port of pi's coding-agent
-compaction. When a run's context nears the model's window, the older
-messages are summarized in a request of their own and replaced by the
-summary, the newest kept as they are. A context overflow summarizes at
-once, and an idle chat is summarized in its own conversation, before its
-prompt cache lapses.
+compaction, plus model-initiated subtask checkpointing
+(`context_compact` and `context_status`). When a run's context nears the
+model's window, the older messages are summarized in a request of their
+own and replaced by the summary, the newest kept as they are. The model
+can also call `context_compact` inside `codemode` at subtask boundaries
+to replace earlier exploration turns with its own checkpoint summary. A
+context overflow summarizes at once, and an idle chat is summarized in
+its own conversation, before its prompt cache lapses.
 
 It is a Luau plugin heiko comes with (ADR 0050): `src/plugin.luau`
 declares its hooks, `src/compaction.luau` holds the rules, and

@@ -442,3 +442,34 @@ t.loop("idle compaction off leaves the run", {
 		t.equal(kind, "message", "entry " .. at)
 	end
 end)
+
+-- Calling `context_compact` checkpoints earlier turns into the model's
+-- own summary at the end of the turn without any side LLM request, while
+-- preserving the active turn's tool call/result pair and tracked files.
+t.loop("context_compact checkpoints older turns in a real loop", {
+	settings = WIDE_SETTINGS,
+	prompt = "investigate src/lib.rs",
+	tools = TOOLS,
+	model = {
+		read("src/lib.rs"),
+		{ tool = "context_compact", args = { summary = "## Goal\nInvestigated src/lib.rs\n\n## Next\nAnswer" } },
+		{ text = "all clear" },
+	},
+}, function(run)
+	t.equal(run.outcome.stop, "Stop")
+	t.equal(run.outcome.text, "all clear")
+	-- Exactly 3 model requests: no side summarization request was made.
+	t.equal(#run.requests, 3, "requests")
+	local events = rewritten(run)
+	t.equal(#events, 1, "rewrite events")
+	local next = run.requests[3].messages
+	-- [1] user(<summary>...), [2] assistant(context_compact), [3] toolResult(scheduled)
+	t.equal(#next, 3, "messages after checkpoint")
+	local opening = text(next[1])
+	t.equal(starts_with(opening, compaction.SUMMARY_PREFIX), true, opening)
+	t.equal(contains(opening, "Investigated src/lib.rs"), true, opening)
+	t.equal(contains(opening, "<read-files>\nsrc/lib.rs\n</read-files>"), true, opening)
+	t.equal(#run.rewrites, 1, "stored rewrites")
+	t.equal(run.rewrites[1].plugin, "heiko-compaction")
+	t.equal(run.rewrites[1].details.read_files, { "src/lib.rs" })
+end)
