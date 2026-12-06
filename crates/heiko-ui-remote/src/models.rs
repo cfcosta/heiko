@@ -224,6 +224,29 @@ impl Models {
             .unwrap_or(&self.access.label)
     }
 
+    /// Capability tier of `model` from the provider catalog, falling back
+    /// to built-in model families (`luna`/`sol`/`astra`) when unlisted.
+    pub fn tier(
+        &self,
+        model: &str,
+    ) -> Option<heiko_ui_plugin::provider::ModelTier> {
+        if let Some(tier) = self.find(model).and_then(|option| option.tier) {
+            return Some(tier);
+        }
+        match heiko_ai::model::family_version(model) {
+            Some(("luna", _)) => {
+                Some(heiko_ui_plugin::provider::ModelTier::Fast)
+            }
+            Some(("sol", _)) => {
+                Some(heiko_ui_plugin::provider::ModelTier::Balanced)
+            }
+            Some(("astra", _)) => {
+                Some(heiko_ui_plugin::provider::ModelTier::Deep)
+            }
+            _ => None,
+        }
+    }
+
     /// The efforts `model` takes, as the provider offers it; every one
     /// for a model it does not list, which nothing here can check.
     pub fn efforts_of(&self, model: &str) -> &[ReasoningEffort] {

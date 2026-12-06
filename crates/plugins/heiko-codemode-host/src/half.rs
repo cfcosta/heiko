@@ -15,6 +15,11 @@ use heiko_decide::Decider;
 use heiko_ui_plugin::{HostCx, HostHalf, PluginInfo, RunCtx};
 use serde_json::Value;
 
+/// Read/search workspace tools kept declared as top-level JSON tools on
+/// [`heiko_ui_plugin::provider::ModelTier::Fast`] runs so smaller models
+/// do not have to write Luau `codemode` scripts for simple lookups.
+pub const FAST_TIER_DIRECT_TOOLS: [&str; 4] = ["read", "grep", "find", "ls"];
+
 /// heiko-codemode on the host.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct CodemodeHost;
@@ -32,10 +37,12 @@ impl HostHalf for CodemodeHost {
         _settings: &(),
     ) -> anyhow::Result<Vec<Box<dyn Plugin>>> {
         let decide = run.services.get::<Arc<dyn Decider>>().cloned();
-        Ok(vec![Box::new(
-            crate::Codemode::new(decide)
-                .with_repository(run.home().dir.join("codemode-modules")),
-        )])
+        let mut codemode = crate::Codemode::new(decide)
+            .with_repository(run.home().dir.join("codemode-modules"));
+        if run.tier == Some(heiko_ui_plugin::provider::ModelTier::Fast) {
+            codemode = codemode.with_direct_tools(FAST_TIER_DIRECT_TOOLS);
+        }
+        Ok(vec![Box::new(codemode)])
     }
 
     async fn catalog(

@@ -96,6 +96,7 @@ pub struct Codemode {
     inference_model: Option<String>,
     module_test_slots: Arc<tokio::sync::Semaphore>,
     repository: Option<RepositoryModules>,
+    keep_direct: Vec<String>,
 }
 
 impl Codemode {
@@ -109,7 +110,19 @@ impl Codemode {
             inference_model: None,
             module_test_slots: Arc::new(tokio::sync::Semaphore::new(2)),
             repository: None,
+            keep_direct: Vec::new(),
         }
+    }
+
+    /// Keep the named [`Exposure::Direct`] tools declared to the model
+    /// alongside `codemode` instead of converting them to `Nested`.
+    pub fn with_direct_tools<I, S>(mut self, names: I) -> Self
+    where
+        I: IntoIterator<Item = S>,
+        S: Into<String>,
+    {
+        self.keep_direct = names.into_iter().map(Into::into).collect();
+        self
     }
 
     /// Set the limits shared by inference calls in each agent run.
@@ -644,7 +657,7 @@ impl Plugin for Codemode {
             })
             .map(|tool| entry(tool.as_ref(), &[]))
             .collect();
-        plan.nest_direct_tools();
+        plan.nest_direct_tools_except(&self.keep_direct);
         if let Some(text) = context(&tools) {
             let digest = context_digest(&text);
             if last_context_digest(&records).as_deref() != Some(digest.as_str())

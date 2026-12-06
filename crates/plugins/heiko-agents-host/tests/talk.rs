@@ -369,6 +369,7 @@ fn only_an_agents_runs_have_its_tools() {
             repos: project.repos.clone(),
             project,
             model: "gpt-6-luna".into(),
+            tier: Some(heiko_ui_plugin::provider::ModelTier::Fast),
             effort: None,
             services,
         }

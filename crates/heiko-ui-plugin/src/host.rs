@@ -384,6 +384,8 @@ pub struct RunCtx {
     pub repos: Vec<RepoCtx>,
     /// The model the run (or sub-agent) runs on.
     pub model: String,
+    /// Semantic capability tier of `model`, when known.
+    pub tier: Option<crate::provider::ModelTier>,
     /// The reasoning effort picked by hand; `None` is auto.
     pub effort: Option<String>,
     /// What the host has for this run, and what plugins provide: the decider when there is a

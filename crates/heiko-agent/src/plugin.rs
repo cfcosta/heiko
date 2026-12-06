@@ -538,8 +538,16 @@ impl RunPlan {
     /// schema intact so it remains callable from tools (`codemode`)
     /// without being declared in `Settings::tools`.
     pub fn nest_direct_tools(&mut self) {
+        self.nest_direct_tools_except(&[]);
+    }
+
+    /// Converts every [`Exposure::Direct`] tool currently in the plan to
+    /// [`Exposure::Nested`], except any tool named in `keep_direct`.
+    pub fn nest_direct_tools_except(&mut self, keep_direct: &[String]) {
         for tool in &mut self.tools {
-            if tool.exposure() == crate::tool::Exposure::Direct {
+            if tool.exposure() == crate::tool::Exposure::Direct
+                && !keep_direct.iter().any(|name| name == tool.name())
+            {
                 *tool = crate::tool::with_exposure(
                     Arc::clone(tool),
                     crate::tool::Exposure::Nested,

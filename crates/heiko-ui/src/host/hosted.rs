@@ -312,6 +312,7 @@ impl Host {
                 .map(|slot| self.repo_ctx(slot))
                 .collect(),
             model: choice.model.clone(),
+            tier: self.models().tier(&choice.model),
             effort: choice
                 .effort
                 .reasoning()
@@ -492,6 +493,7 @@ impl Host {
             hosted: Arc::new(hosted),
             project,
             repo: self.repo_ctx(repo),
+            models: self.models(),
             // A plugin that runs others leaves out those the kind names.
             provided: self
                 .provided(Services::default())
@@ -680,6 +682,7 @@ pub(super) struct Registered {
     /// in: their home.
     project: heiko_ui_plugin::ProjectCtx,
     repo: RepoCtx,
+    models: heiko_ui_remote::models::Models,
     /// What the plugins provided as it was made (`HostHalf::provide`).
     provided: Services,
     repo_launcher: Option<heiko_ui_plugin::RepoLauncher>,
@@ -711,6 +714,7 @@ impl Registered {
             project: self.project.clone(),
             repos: std::iter::once(&self.repo).chain(others).cloned().collect(),
             model: choice.model.clone(),
+            tier: self.models.tier(&choice.model),
             effort: choice
                 .effort
                 .reasoning()

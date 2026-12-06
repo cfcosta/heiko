@@ -126,6 +126,7 @@ pub fn run_ctx(kind: RunKind) -> RunCtx {
         repos: project.repos.clone(),
         project,
         model: "gpt-5.5".into(),
+        tier: None,
         effort: None,
         services: Services::default(),
     }

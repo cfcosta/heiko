@@ -807,6 +807,7 @@ fn a_repository_keeps_its_plugin_until_its_servers_change() {
         repos: empty.project.repos.clone(),
         project: empty.project.clone(),
         model: "m".into(),
+        tier: None,
         effort: None,
         services: Services::default(),
     };

@@ -2975,6 +2975,54 @@ fn main_chats_and_sub_agents_send_the_same_prefix() {
     }
 }
 
+#[test]
+fn fast_tier_runs_keep_direct_read_and_search_tools() {
+    let main_llm = ScriptedModel::new()
+        .turn(|t| {
+            t.tool_call("spawn", serde_json::json!({ "task": "quick check" }))
+        })
+        .turn(|t| t.text("fast done"));
+    let child_llm = ScriptedModel::new().turn(|t| t.text("child done"));
+    let (host, mut events) = routed_host(&main_llm, &child_llm);
+    let fast_choice = ModelChoice::new(
+        "gpt-6.2-luna",
+        heiko_ui_remote::models::Effort::Auto,
+    );
+    let started = host
+        .block_on(host.start("inspect files", &fast_choice, REPO))
+        .unwrap();
+    let mut ended = 0;
+    while ended < 2 {
+        ended += until_end(&mut events)
+            .iter()
+            .filter(|event| matches!(event, RunEvent::RunEnd { .. }))
+            .count();
+    }
+    wait_until_done(&host, &started.id);
+
+    let main = &main_llm.requests()[0];
+    let sub_agent = &child_llm.requests()[0];
+    let names = |request: &heiko_testing::scripted::Request| -> Vec<String> {
+        request
+            .settings
+            .tools
+            .iter()
+            .map(|t| t.name.clone())
+            .collect()
+    };
+    for expected in ["read", "grep", "find", "ls", "edit", "write", "codemode"]
+    {
+        assert!(
+            names(main).iter().any(|name| name == expected),
+            "missing {expected} in {:?}",
+            names(main)
+        );
+    }
+    assert!(!names(main).iter().any(|name| name == "exec_command"));
+    assert!(!names(main).iter().any(|name| name == "vcs_land"));
+    assert_eq!(sub_agent.settings.tools, main.settings.tools);
+}
+
 /// Over OpenAI's transport, against a fake whose prompt cache lives on
 /// the connection: a main chat resumed within the idle window goes back
 /// to its connection and reads its whole prefix; a chat forked from it

@@ -1016,10 +1016,13 @@ fn codemode_partitions_exposures_between_top_level_and_scripts(
     tc: hegel::TestCase,
 ) {
     const NAMES: [&str; 6] = ["t0", "t1", "t2", "t3", "t4", "t5"];
-    let modes: Vec<u8> = tc.draw(
-        gs::vecs(gs::integers::<u8>().max_value(2))
-            .min_size(1)
-            .max_size(NAMES.len()),
+    let modes: Vec<(u8, bool)> = tc.draw(
+        gs::vecs(hegel::tuples!(
+            gs::integers::<u8>().max_value(2),
+            gs::booleans()
+        ))
+        .min_size(1)
+        .max_size(NAMES.len()),
     );
     block_on(async {
         let store = heiko_store_sqlite::memory().await.unwrap();
@@ -1036,6 +1039,7 @@ fn codemode_partitions_exposures_between_top_level_and_scripts(
 
         let mut agent = Agent::new(scripted.clone());
         let mut expected_top = Vec::new();
+        let mut keep_direct = Vec::new();
         let mut expected_script = vec![
             "infer".to_owned(),
             "module_define".to_owned(),
@@ -1045,11 +1049,17 @@ fn codemode_partitions_exposures_between_top_level_and_scripts(
             "module_select".to_owned(),
             "module_test".to_owned(),
         ];
-        for (idx, mode) in modes.iter().enumerate() {
+        for (idx, (mode, keep)) in modes.iter().enumerate() {
             let name = NAMES[idx];
+            if *keep {
+                keep_direct.push(name);
+            }
             let mut tool = Echo::new(name);
             tool.exposure = match mode {
                 0 => {
+                    if *keep {
+                        expected_top.push(name.to_owned());
+                    }
                     expected_script.push(name.to_owned());
                     Exposure::Direct
                 }
@@ -1068,7 +1078,7 @@ fn codemode_partitions_exposures_between_top_level_and_scripts(
         expected_script.sort();
 
         let outcome = agent
-            .plugin(Codemode::new(None))
+            .plugin(Codemode::new(None).with_direct_tools(keep_direct))
             .run("go", &store)
             .await
             .unwrap();
@@ -1084,5 +1094,37 @@ fn codemode_partitions_exposures_between_top_level_and_scripts(
         let callable: Vec<String> =
             serde_json::from_str(&items(&result)[0]).unwrap();
         assert_eq!(callable, expected_script);
+    });
+}
+
+#[test]
+fn with_direct_tools_keeps_named_tools_both_top_level_and_script_callable() {
+    block_on(async {
+        let store = heiko_store_sqlite::memory().await.unwrap();
+        let scripted = ScriptedModel::new()
+            .turn(|t| {
+                t.tool_call("read", json!({ "value": "direct" })).tool_call(
+                    "codemode",
+                    json!({
+                        "code": "return { a = tools.read({ value = 'nested' }), b = tools.exec({ value = 'only_nested' }) }"
+                    }),
+                )
+            })
+            .turn(|t| t.text("done"));
+        let outcome = Agent::new(scripted.clone())
+            .tool(Echo::new("read"))
+            .tool(Echo::new("exec"))
+            .plugin(Codemode::new(None).with_direct_tools(["read"]))
+            .run("go", &store)
+            .await
+            .unwrap();
+        let declared: Vec<String> = scripted.requests()[0]
+            .settings
+            .tools
+            .iter()
+            .map(|t| t.name.clone())
+            .collect();
+        assert_eq!(declared, vec!["read", "codemode"]);
+        assert_eq!(outcome.text, "done");
     });
 }
