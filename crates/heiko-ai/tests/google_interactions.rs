@@ -223,6 +223,9 @@ fn interactions_parser_always_produces_valid_grammar_under_arbitrary_chunking(
         .max_size(4),
     );
     let include_tool = tc.draw(gs::booleans());
+    // An `incomplete` interaction was cut off by the output limit, here
+    // in the middle of the tool call's arguments when there is one.
+    let incomplete = tc.draw(gs::booleans());
     let chunk_size =
         tc.draw(gs::integers::<usize>().min_value(1).max_value(64));
 
@@ -262,18 +265,20 @@ fn interactions_parser_always_produces_valid_grammar_under_arbitrary_chunking(
             "event_type": "step.delta",
             "delta": { "type": "arguments_delta", "text": "{\"path\":" }
         })));
-        raw.push_str(&sse_frame(&json!({
-            "event_type": "step.delta",
-            "delta": { "type": "arguments_delta", "text": "\"README.md\"}" }
-        })));
-        raw.push_str(&sse_frame(&json!({ "event_type": "step.stop" })));
+        if !incomplete {
+            raw.push_str(&sse_frame(&json!({
+                "event_type": "step.delta",
+                "delta": { "type": "arguments_delta", "text": "\"README.md\"}" }
+            })));
+            raw.push_str(&sse_frame(&json!({ "event_type": "step.stop" })));
+        }
     }
 
     raw.push_str(&sse_frame(&json!({
         "event_type": "interaction.completed",
         "interaction": {
             "id": "int_1",
-            "status": "completed",
+            "status": if incomplete { "incomplete" } else { "completed" },
             "usage": {
                 "total_input_tokens": 100,
                 "total_cached_tokens": 40,
@@ -304,7 +309,9 @@ fn interactions_parser_always_produces_valid_grammar_under_arbitrary_chunking(
     assert_eq!(msg.usage.output, 35);
     assert_eq!(
         msg.stop_reason,
-        if include_tool {
+        if incomplete {
+            StopReason::Length
+        } else if include_tool {
             StopReason::ToolUse
         } else {
             StopReason::Stop
@@ -406,6 +413,38 @@ fn request_body_preserves_messages_and_drops_error_turns(tc: TestCase) {
     assert_eq!(steps[1]["signature"], "sig-1");
     assert_eq!(steps[2]["type"], "function_call");
     assert_eq!(steps[3]["type"], "function_result");
+}
+
+#[test]
+fn a_reply_cut_off_inside_a_tool_call_is_a_length_stop() {
+    let raw = [
+        sse_frame(&json!({
+            "event_type": "step.start",
+            "step": { "type": "function_call", "id": "call_1", "name": "bash" }
+        })),
+        sse_frame(&json!({
+            "event_type": "step.delta",
+            "delta": { "type": "arguments_delta", "text": "{\"command\":\"rm -rf bu" }
+        })),
+        sse_frame(&json!({
+            "event_type": "interaction.completed",
+            "interaction": { "id": "int_1", "status": "incomplete" }
+        })),
+    ]
+    .concat();
+
+    let mut parser =
+        InteractionsParser::new("gemini-4-hydrogen", 1_700_000_000);
+    let mut acc = Accumulator::new();
+    for ev in parser.feed(raw.as_bytes()) {
+        acc.push(ev).unwrap();
+    }
+    for ev in parser.finish() {
+        acc.push(ev).unwrap();
+    }
+
+    let msg = acc.finish().unwrap();
+    assert_eq!(msg.stop_reason, StopReason::Length);
 }
 
 // ---------------------------------------------------------------------------

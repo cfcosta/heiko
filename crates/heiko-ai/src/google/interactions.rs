@@ -833,10 +833,14 @@ impl InteractionsParser {
                     });
                     return;
                 }
-                let reason = if self.saw_tool_call {
-                    DoneReason::ToolUse
-                } else if status.eq_ignore_ascii_case("incomplete") {
+                // A cut-off reply stays `Length` even with a tool call
+                // in it, so the runner refuses its half-written arguments
+                // instead of running them; only a whole reply becomes
+                // `ToolUse`, as in the Responses stream.
+                let reason = if status.eq_ignore_ascii_case("incomplete") {
                     DoneReason::Length
+                } else if self.saw_tool_call {
+                    DoneReason::ToolUse
                 } else {
                     DoneReason::Stop
                 };
