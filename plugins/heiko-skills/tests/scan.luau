@@ -74,6 +74,8 @@ t.case("the instructions list each skill, principles and playbooks apart", funct
 	t.equal(string.sub(section, 1, 10), "# Skills\n\n")
 	t.equal(string.find(section, "\n- tdd: Test first\n\n## Principles\n\n", 1, true) ~= nil, true, section)
 	t.equal(string.find(section, "\n- principle-small: Keep it small\n\n## Playbooks\n\n", 1, true) ~= nil, true, section)
+	t.equal(string.find(section, "copy its steps", 1, true), nil, section)
+	t.equal(string.find(section, "changed a decision", 1, true), nil, section)
 	t.equal(string.sub(section, -35), "\n- playbook-feature: Ship a feature")
 	t.equal(scan.section({ found = {} }), nil)
 end)

@@ -270,12 +270,12 @@ scan.KINDS = {
 	{
 		prefix = scan.PRINCIPLE,
 		heading = "## Principles",
-		intro = "Engineering principles. Each line says when the principle applies and what it asks. Before you apply one, load its skill and read it in full. When a principle changed a decision, say which in your answer.",
+		intro = "Engineering principles. Each line says when the principle applies and what it asks; load one with `" .. scan.TOOL .. "` when it applies.",
 	},
 	{
 		prefix = "playbook-",
 		heading = "## Playbooks",
-		intro = "Procedures for kinds of task. When a task is one of these, load its playbook before you start, copy its steps into your notes, and work through them in order; mark a step you skip with why.",
+		intro = "Procedures for common kinds of task. Load one with `" .. scan.TOOL .. "` when useful.",
 	},
 }
 
