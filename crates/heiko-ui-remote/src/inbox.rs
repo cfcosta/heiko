@@ -1326,11 +1326,12 @@ pub fn stopped_line(status: &RunStatus) -> String {
 /// The issues of `book` that are ready to pick up: those of its first
 /// column that show with no filter on.
 pub fn ready_issues(book: &points::IssueBook) -> Vec<&points::IssueHead> {
+    let none = std::collections::BTreeSet::new();
     book.columns
         .first()
         .map(|first| {
             book.in_column(&first.id)
-                .filter(|issue| crate::workspace::issues::shows(issue, None))
+                .filter(|issue| crate::workspace::issues::shows(issue, &none))
                 .collect()
         })
         .unwrap_or_default()

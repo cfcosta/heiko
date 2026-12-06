@@ -4,6 +4,8 @@
 //! has of them, its own pages under the same bar. A phone shows one
 //! column at a time, chosen from a row of them.
 
+use std::collections::BTreeSet;
+
 use gpui::{AnyElement, Context, Div, SharedString, div, prelude::*};
 use heiko_ui_kit::assets::{Icon, State};
 use heiko_ui_plugin::points::{IssueBook, IssueHead, IssueMaker, IssuePr};
@@ -22,13 +24,15 @@ use crate::{
 const WEIGHTS: [f32; 5] = [82., 519., 284., 99., 62.];
 
 /// What the open screen shows of the issues, when it is theirs.
-fn shown(ws: &Workspace) -> Option<(IssuesView, Option<&str>, Option<&str>)> {
+fn shown(
+    ws: &Workspace,
+) -> Option<(IssuesView, Option<&str>, &BTreeSet<String>)> {
     match ws.route() {
         Route::Issues {
             view,
             column,
-            filter,
-        } => Some((*view, column.as_deref(), filter.as_deref())),
+            filters,
+        } => Some((*view, column.as_deref(), filters)),
         _ => None,
     }
 }
@@ -40,13 +44,13 @@ impl Workspace {
         &mut self,
         view: IssuesView,
         column: Option<String>,
-        filter: Option<String>,
+        filters: BTreeSet<String>,
         cx: &mut Context<Self>,
     ) {
         let route = Route::Issues {
             view,
             column,
-            filter,
+            filters,
         };
         if matches!(self.route, Route::Issues { .. }) {
             self.route = route;
@@ -57,19 +61,19 @@ impl Workspace {
     }
 
     /// The column of `book` a phone shows: the one the screen names
-    /// while the book has it, else the first with an issue `filter`
-    /// shows, else the first.
+    /// while the book has it, else the first with an issue `filters`
+    /// show, else the first.
     pub fn board_column(
         &self,
         book: &IssueBook,
         column: Option<&str>,
-        filter: Option<&str>,
+        filters: &BTreeSet<String>,
     ) -> usize {
         column
             .and_then(|id| book.columns.iter().position(|col| col.id == id))
             .or_else(|| {
                 book.columns.iter().position(|col| {
-                    book.in_column(&col.id).any(|issue| shows(issue, filter))
+                    book.in_column(&col.id).any(|issue| shows(issue, filters))
                 })
             })
             .unwrap_or(0)
@@ -82,7 +86,7 @@ impl Workspace {
         t: &Theme,
         cx: &mut Context<Self>,
     ) -> Option<Div> {
-        let (open, column, filter) = shown(self)?;
+        let (open, column, filters) = shown(self)?;
         let (_, book) = self.issue_book()?;
         let views = [
             ("Board".to_owned(), IssuesView::Board),
@@ -97,63 +101,45 @@ impl Workspace {
         );
         let tabs = views.enumerate().map(|(n, (label, view))| {
             let selector = format!("issues-view:{label}");
-            let (column, filter) =
-                (column.map(str::to_owned), filter.map(str::to_owned));
+            let (column, filters) =
+                (column.map(str::to_owned), filters.clone());
             div()
                 .id(("issues-view", n))
                 .debug_selector(move || selector.clone())
                 .flex_shrink_0()
                 .child(ui::tab(label, view == open, t))
                 .on_click(cx.listener(move |ws, _, _, cx| {
-                    ws.show_issues(view, column.clone(), filter.clone(), cx)
+                    ws.show_issues(view, column.clone(), filters.clone(), cx)
                 }))
         });
         Some(div().flex().flex_shrink_0().gap(sp(0.5)).children(tabs))
     }
 
     /// What narrows the issues, at the top bar's right: the book's
-    /// filters, the pressed one lit, then New issue.
+    /// filters while the board or list is open, each pressed one lit,
+    /// then New issue.
     pub(crate) fn issues_actions(
         &self,
         t: &Theme,
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
-        let Some((view, column, filter)) = shown(self) else {
+        let Some((view, column, filters)) = shown(self) else {
             return Vec::new();
         };
         let Some((_, book)) = self.issue_book() else {
             return Vec::new();
         };
-        let mut actions: Vec<AnyElement> = book
-            .filters
-            .iter()
-            .enumerate()
-            .map(|(n, kept)| {
-                let on = filter == Some(kept.id.as_str());
-                let selector = format!("issue-filter:{}", kept.id);
-                let next = (!on).then(|| kept.id.clone());
-                let column = column.map(str::to_owned);
-                div()
-                    .id(("issue-filter", n))
-                    .debug_selector(move || selector.clone())
-                    .flex_shrink_0()
-                    .cursor_pointer()
-                    .child(ui::pill(kept.label.clone(), t).when(on, |pill| {
-                        pill.bg(t.raised)
-                            .border_color(t.accent_text)
-                            .text_color(t.text)
-                    }))
-                    .on_click(cx.listener(move |ws, _, _, cx| {
-                        ws.show_issues(view, column.clone(), next.clone(), cx)
-                    }))
-                    .into_any_element()
-            })
-            .collect();
+        let mut actions = if matches!(view, IssuesView::Page(_)) {
+            Vec::new()
+        } else {
+            filter_pills(view, column, filters, &book, t, cx)
+        };
+        let spaced = !actions.is_empty();
         actions.push(
             div()
                 .id("new-issue")
                 .flex_shrink_0()
-                .ml(sp(2.))
+                .when(spaced, |btn| btn.ml(sp(2.)))
                 .child(ui::btn_with(
                     Some(
                         ui::icon(Icon::Plus, IconSize::BASE, t.text)
@@ -175,6 +161,45 @@ impl Workspace {
     }
 }
 
+fn filter_pills(
+    view: IssuesView,
+    column: Option<&str>,
+    filters: &BTreeSet<String>,
+    book: &IssueBook,
+    t: &Theme,
+    cx: &mut Context<Workspace>,
+) -> Vec<AnyElement> {
+    book.filters
+        .iter()
+        .enumerate()
+        .map(|(n, kept)| {
+            let on = filters.contains(&kept.id);
+            let selector = format!("issue-filter:{}", kept.id);
+            let mut next = filters.clone();
+            if on {
+                next.remove(&kept.id);
+            } else {
+                next.insert(kept.id.clone());
+            }
+            let column = column.map(str::to_owned);
+            div()
+                .id(("issue-filter", n))
+                .debug_selector(move || selector.clone())
+                .flex_shrink_0()
+                .cursor_pointer()
+                .child(ui::pill(kept.label.clone(), t).when(on, |pill| {
+                    pill.bg(t.raised)
+                        .border_color(t.accent_text)
+                        .text_color(t.text)
+                }))
+                .on_click(cx.listener(move |ws, _, _, cx| {
+                    ws.show_issues(view, column.clone(), next.clone(), cx)
+                }))
+                .into_any_element()
+        })
+        .collect()
+}
+
 /// The issues screen under its bar.
 pub fn render(
     ws: &Workspace,
@@ -182,7 +207,7 @@ pub fn render(
     t: &Theme,
     cx: &mut Context<Workspace>,
 ) -> AnyElement {
-    let Some((view, column, filter)) = shown(ws) else {
+    let Some((view, column, filters)) = shown(ws) else {
         return div().into_any_element();
     };
     let Some((plugin, book)) = ws.issue_book() else {
@@ -195,10 +220,10 @@ pub fn render(
     };
     match view {
         IssuesView::Board if compact => {
-            phone_board(ws, &book, column, filter, t, cx)
+            phone_board(ws, &book, column, filters, t, cx)
         }
-        IssuesView::Board => board(ws, &book, filter, t, cx),
-        IssuesView::List => list(ws, &book, filter, compact, t, cx),
+        IssuesView::Board => board(ws, &book, filters, t, cx),
+        IssuesView::List => list(ws, &book, filters, compact, t, cx),
         IssuesView::Page(n) => book
             .views
             .get(n)
@@ -224,14 +249,14 @@ pub fn render(
     }
 }
 
-/// The issues of `column` that `filter` shows, in the book's order.
+/// The issues of `column` that `filters` show, in the book's order.
 fn column_issues<'a>(
     book: &'a IssueBook,
     column: &'a str,
-    filter: Option<&'a str>,
+    filters: &'a BTreeSet<String>,
 ) -> impl Iterator<Item = &'a IssueHead> + 'a {
     book.in_column(column)
-        .filter(move |issue| shows(issue, filter))
+        .filter(move |issue| shows(issue, filters))
 }
 
 /// Who made an issue, as the small square on its card: the person's
@@ -476,11 +501,11 @@ fn cards(
     ws: &Workspace,
     book: &IssueBook,
     column: &str,
-    filter: Option<&str>,
+    filters: &BTreeSet<String>,
     t: &Theme,
     cx: &mut Context<Workspace>,
 ) -> Vec<AnyElement> {
-    let cards: Vec<AnyElement> = column_issues(book, column, filter)
+    let cards: Vec<AnyElement> = column_issues(book, column, filters)
         .map(|issue| card(ws, book, issue, t, cx))
         .collect();
     if cards.is_empty() {
@@ -494,7 +519,7 @@ fn cards(
 fn board(
     ws: &Workspace,
     book: &IssueBook,
-    filter: Option<&str>,
+    filters: &BTreeSet<String>,
     t: &Theme,
     cx: &mut Context<Workspace>,
 ) -> AnyElement {
@@ -502,12 +527,12 @@ fn board(
         .columns
         .iter()
         .map(|column| {
-            let count = column_issues(book, &column.id, filter).count();
+            let count = column_issues(book, &column.id, filters).count();
             let selector = format!("issue-column:{}", column.id);
             ui::board_column(
                 column.title.clone(),
                 count.to_string(),
-                cards(ws, book, &column.id, filter, t, cx),
+                cards(ws, book, &column.id, filters, t, cx),
                 t,
             )
             .debug_selector(move || selector.clone())
@@ -524,16 +549,16 @@ fn board(
 }
 
 /// The board on a phone: the columns as a row of tabs, each with its
-/// count, over the cards of the open one.
+/// count, any filter pills under them, over the cards of the open one.
 fn phone_board(
     ws: &Workspace,
     book: &IssueBook,
     column: Option<&str>,
-    filter: Option<&str>,
+    filters: &BTreeSet<String>,
     t: &Theme,
     cx: &mut Context<Workspace>,
 ) -> AnyElement {
-    let open = ws.board_column(book, column, filter);
+    let open = ws.board_column(book, column, filters);
     // A column opened is brought into view once: on the frame after
     // the row is first laid out, when it was not yet.
     if ws.revealed_column.get() != Some(open) {
@@ -551,9 +576,9 @@ fn phone_board(
         .iter()
         .enumerate()
         .map(|(n, column)| {
-            let count = column_issues(book, &column.id, filter).count();
+            let count = column_issues(book, &column.id, filters).count();
             let selector = format!("issue-column:{}", column.id);
-            let (to, filter) = (column.id.clone(), filter.map(str::to_owned));
+            let (to, filters) = (column.id.clone(), filters.clone());
             div()
                 .id(("issue-column", n))
                 .debug_selector(move || selector.clone())
@@ -573,17 +598,36 @@ fn phone_board(
                     ws.show_issues(
                         IssuesView::Board,
                         Some(to.clone()),
-                        filter.clone(),
+                        filters.clone(),
                         cx,
                     )
                 }))
                 .into_any_element()
         })
         .collect();
+    let pills = (!book.filters.is_empty()).then(|| {
+        div()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap(sp(1.5))
+            .px(sp(4.))
+            .py(sp(2.))
+            .border_b_1()
+            .border_color(t.border)
+            .children(filter_pills(
+                IssuesView::Board,
+                column,
+                filters,
+                book,
+                t,
+                cx,
+            ))
+    });
     let cards = book
         .columns
         .get(open)
-        .map(|column| cards(ws, book, &column.id, filter, t, cx))
+        .map(|column| cards(ws, book, &column.id, filters, t, cx))
         .unwrap_or_default();
     div()
         .flex_1()
@@ -598,6 +642,7 @@ fn phone_board(
             &ws.column_tabs,
             t,
         ))
+        .children(pills)
         .child(
             div()
                 .id("issues-board")
@@ -638,7 +683,7 @@ fn row_runs(
 fn list(
     ws: &Workspace,
     book: &IssueBook,
-    filter: Option<&str>,
+    filters: &BTreeSet<String>,
     compact: bool,
     t: &Theme,
     cx: &mut Context<Workspace>,
@@ -663,7 +708,7 @@ fn list(
     }
     for column in &book.columns {
         let issues: Vec<&IssueHead> =
-            column_issues(book, &column.id, filter).collect();
+            column_issues(book, &column.id, filters).collect();
         if issues.is_empty() {
             continue;
         }

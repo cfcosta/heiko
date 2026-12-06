@@ -15,6 +15,7 @@
 
 use std::{
     cell::RefCell,
+    collections::BTreeSet,
     rc::Rc,
     sync::{Mutex, Once},
 };
@@ -171,7 +172,12 @@ fn a_phone_scrolls_the_open_column_into_view(cx: &mut TestAppContext) {
     let (ws, mut cx, _) = open(&world, 390., cx);
     for column in ["blocked", "done", "ready"] {
         ws.update(&mut cx, |ws, cx| {
-            ws.show_issues(IssuesView::Board, Some(column.into()), None, cx)
+            ws.show_issues(
+                IssuesView::Board,
+                Some(column.into()),
+                BTreeSet::new(),
+                cx,
+            )
         });
         settle(&mut cx);
         let tab = at(&mut cx, format!("issue-column:{column}")).unwrap();
@@ -225,23 +231,30 @@ impl World {
         listed
     }
 
-    /// Whether the board shows `issue` while `filter` is pressed.
-    fn shows(issue: &IssueHead, filter: Option<&str>) -> bool {
-        match (&issue.shown_by, filter) {
-            (Some(by), Some(filter)) => by == filter,
-            (Some(_), None) => false,
-            (None, Some(filter)) => issue.tags.iter().any(|tag| tag == filter),
-            (None, None) => true,
+    /// Whether the board shows `issue` while `filters` are pressed.
+    fn shows(issue: &IssueHead, filters: &BTreeSet<String>) -> bool {
+        if let Some(by) = &issue.shown_by
+            && !filters.contains(by.as_str())
+        {
+            return false;
         }
+        filters.iter().all(|filter| {
+            issue.shown_by.as_deref() == Some(filter.as_str())
+                || issue.tags.iter().any(|tag| tag == filter)
+        })
     }
 
     /// The issues of `column` the board shows, in the book's order.
-    fn shown_in(&self, column: &str, filter: Option<&str>) -> Vec<&IssueHead> {
+    fn shown_in(
+        &self,
+        column: &str,
+        filters: &BTreeSet<String>,
+    ) -> Vec<&IssueHead> {
         self.book
             .issues
             .iter()
             .filter(|issue| issue.column == column)
-            .filter(|issue| Self::shows(issue, filter))
+            .filter(|issue| Self::shows(issue, filters))
             .collect()
     }
 }
@@ -772,17 +785,17 @@ fn start_on_an_issue_with_no_run_starts_a_run_on_it(cx: &mut TestAppContext) {
 fn check_board_and_list(
     world: &World,
     ws: &Entity<Workspace>,
-    filter: Option<&str>,
+    filters: &BTreeSet<String>,
     cx: &mut VisualTestContext,
 ) {
     let route = |view| Route::Issues {
         view,
         column: None,
-        filter: filter.map(str::to_owned),
+        filters: filters.clone(),
     };
     go(ws, route(IssuesView::Board), cx);
     for (column, _) in COLUMNS {
-        let shown = world.shown_in(column, filter);
+        let shown = world.shown_in(column, filters);
         let lane = at(cx, format!("issue-column:{column}"))
             .unwrap_or_else(|| panic!("the column {column}"));
         let mut above = top(lane);
@@ -826,18 +839,18 @@ fn check_board_and_list(
         .book
         .issues
         .iter()
-        .filter(|issue| !World::shows(issue, filter));
+        .filter(|issue| !World::shows(issue, filters));
     for issue in hidden {
         assert!(
             at(cx, format!("issue-card:{}", issue.id)).is_none(),
-            "{} is hidden under {filter:?}",
+            "{} is hidden under {filters:?}",
             issue.id
         );
     }
     go(ws, route(IssuesView::List), cx);
     let mut above = f32::MIN;
     for (column, _) in COLUMNS {
-        let shown = world.shown_in(column, filter);
+        let shown = world.shown_in(column, filters);
         let group = at(cx, format!("issue-group:{column}"));
         assert_eq!(group.is_some(), !shown.is_empty(), "the group {column}");
         let Some(group) = group else {
@@ -855,8 +868,8 @@ fn check_board_and_list(
     for issue in &world.book.issues {
         assert_eq!(
             at(cx, format!("issue-row:{}", issue.id)).is_some(),
-            World::shows(issue, filter),
-            "the row of {} under {filter:?}",
+            World::shows(issue, filters),
+            "the row of {} under {filters:?}",
             issue.id
         );
     }
@@ -867,7 +880,7 @@ fn the_board_and_the_list_draw_every_shown_issue_once(tc: TestCase) {
     let world = world(&tc);
     let mut app = TestAppContext::single();
     let (ws, mut cx, _) = open(&world, 1440., &mut app);
-    check_board_and_list(&world, &ws, None, &mut cx);
+    check_board_and_list(&world, &ws, &BTreeSet::new(), &mut cx);
 }
 
 #[hegel::test(test_cases = 30)]
@@ -875,14 +888,19 @@ fn a_filter_hides_what_lacks_its_tag_and_shows_what_it_alone_shows(
     tc: TestCase,
 ) {
     let world = world(&tc);
-    let filter = tc.draw(gs::sampled_from(FILTERS.to_vec()));
+    let filters: BTreeSet<String> = FILTERS
+        .iter()
+        .filter(|_| tc.draw(gs::booleans()))
+        .map(|f| (*f).to_owned())
+        .collect();
     let mut app = TestAppContext::single();
     let (ws, mut cx, _) = open(&world, 1440., &mut app);
-    check_board_and_list(&world, &ws, Some(filter), &mut cx);
+    check_board_and_list(&world, &ws, &filters, &mut cx);
 }
 
-/// Pinned: pressing a filter narrows the board, and pressing it again
-/// shows everything; an issue a filter shows is hidden until then.
+/// Pinned: pressing filters combines them on desktop and phone,
+/// pressing again removes each filter, and plugin pages (`Graph` /
+/// `Beads`) hide inapplicable board filter pills.
 #[gpui::test]
 fn pressing_a_filter_narrows_the_board_and_pressing_it_again_widens_it(
     cx: &mut TestAppContext,
@@ -899,9 +917,9 @@ fn pressing_a_filter_narrows_the_board_and_pressing_it_again_widens_it(
         book: IssueBook {
             columns: columns(),
             issues: vec![
-                issue(0, &["bugs"], None),
-                issue(1, &[], None),
-                issue(2, &["bugs"], Some("old")),
+                issue(0, &["bugs", "old"], None),
+                issue(1, &["old"], None),
+                issue(2, &["bugs", "old"], Some("old")),
             ],
             filters: vec![
                 IssueFilter {
@@ -913,6 +931,10 @@ fn pressing_a_filter_narrows_the_board_and_pressing_it_again_widens_it(
                     label: "All done".into(),
                 },
             ],
+            views: vec![heiko_ui_plugin::points::IssueView {
+                label: "Graph".into(),
+                link: Link::page("board"),
+            }],
             ..IssueBook::default()
         },
         runs: Vec::new(),
@@ -933,14 +955,39 @@ fn pressing_a_filter_narrows_the_board_and_pressing_it_again_widens_it(
     };
     press("bugs", &mut cx);
     assert_eq!(cards(&mut cx), [true, false, false]);
+    // Combining `bugs` + `old` shows both open and old closed bugs,
+    // while keeping non-bugs hidden.
     press("old", &mut cx);
-    assert_eq!(cards(&mut cx), [false, false, true]);
+    assert_eq!(cards(&mut cx), [true, false, true]);
+    press("bugs", &mut cx);
+    assert_eq!(cards(&mut cx), [true, true, true]);
     press("old", &mut cx);
     assert_eq!(cards(&mut cx), [true, true, false]);
     assert_eq!(
         ws.read_with(&cx, |ws, _| ws.route().clone()),
         Route::board()
     );
+
+    // Plugin views (`Graph` / `Beads`) hide board filter pills.
+    go(
+        &ws,
+        Route::Issues {
+            view: IssuesView::Page(0),
+            column: None,
+            filters: BTreeSet::new(),
+        },
+        &mut cx,
+    );
+    assert!(at(&mut cx, "issue-filter:bugs".into()).is_none());
+
+    // Phone board renders its own filter pill bar and combines filters.
+    cx.simulate_resize(size(px(390.), px(844.)));
+    go(&ws, Route::board(), &mut cx);
+    assert_eq!(cards(&mut cx), [true, true, false]);
+    press("bugs", &mut cx);
+    assert_eq!(cards(&mut cx), [true, false, false]);
+    press("old", &mut cx);
+    assert_eq!(cards(&mut cx), [true, false, true]);
 }
 
 /// The moves the end of `run`'s chat shows: those of its issue that go
@@ -1207,11 +1254,16 @@ fn a_phone_draws_the_board_and_the_head_the_computer_built(tc: TestCase) {
     let more = tc.draw(gs::vecs(gs::sampled_from(ids.clone())).max_size(6));
     for column in ids.into_iter().chain(more) {
         phone.update(&mut cx, |ws, cx| {
-            ws.show_issues(IssuesView::Board, Some(column.into()), None, cx)
+            ws.show_issues(
+                IssuesView::Board,
+                Some(column.into()),
+                BTreeSet::new(),
+                cx,
+            )
         });
         answer(&computer, &mut computer_cx, &phone, &mut cx, &events);
         let shown: Vec<&str> = world
-            .shown_in(column, None)
+            .shown_in(column, &BTreeSet::new())
             .into_iter()
             .map(|issue| issue.id.as_str())
             .collect();
@@ -1259,7 +1311,7 @@ fn a_phone_draws_the_board_and_the_head_the_computer_built(tc: TestCase) {
 fn start_names_the_picked_issue_and_save_for_later_starts_no_run(tc: TestCase) {
     let world = world(&tc);
     let ready: Vec<String> = world
-        .shown_in(COLUMNS[0].0, None)
+        .shown_in(COLUMNS[0].0, &BTreeSet::new())
         .into_iter()
         .map(|issue| issue.id.clone())
         .collect();
@@ -1363,14 +1415,14 @@ fn check_widths(
         Route::Issues {
             view: IssuesView::List,
             column: None,
-            filter: None,
+            filters: BTreeSet::new(),
         },
         Route::NewRun,
     ];
     routes.extend(COLUMNS.iter().map(|(column, _)| Route::Issues {
         view: IssuesView::Board,
         column: Some((*column).into()),
-        filter: None,
+        filters: BTreeSet::new(),
     }));
     routes.extend(
         world
@@ -1652,7 +1704,7 @@ fn the_maker_mark_and_the_avatar_are_the_persons_initial(
                 Route::Issues {
                     view,
                     column: None,
-                    filter: None,
+                    filters: BTreeSet::new(),
                 },
                 &mut cx,
             );

@@ -56,8 +56,8 @@ pub enum Route {
         /// The column a phone shows, by id: it shows one at a time.
         /// None is the one the board opens on.
         column: Option<String>,
-        /// The filter pressed, by id.
-        filter: Option<String>,
+        /// The active filters, by id, combined together.
+        filters: std::collections::BTreeSet<String>,
     },
     /// An issue of the open project, by id: one with runs shows its
     /// newest run's tab, as [`Route::Run`] of that run does; one with
@@ -100,7 +100,7 @@ impl Route {
         Self::Issues {
             view: IssuesView::Board,
             column: None,
-            filter: None,
+            filters: std::collections::BTreeSet::new(),
         }
     }
 
@@ -333,7 +333,7 @@ mod tests {
                 Route::Issues {
                     view: IssuesView::Page(1),
                     column: Some("blocked".into()),
-                    filter: Some("bugs".into()),
+                    filters: std::collections::BTreeSet::from(["bugs".into()]),
                 },
                 None,
                 None,

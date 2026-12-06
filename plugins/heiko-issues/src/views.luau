@@ -28,20 +28,6 @@ local function view_of(params)
 	return VIEWS[1].id
 end
 
--- The page's head: its name, and the links that switch its view.
-local function header(params)
-	local view = view_of(params)
-	local links = {}
-	for _, other in ipairs(VIEWS) do
-		if other.id == view then
-			table.insert(links, ui.rich("**" .. other.label .. "**"))
-		else
-			table.insert(links, ui.link(other.label, "board", { params = { view = other.id } }))
-		end
-	end
-	return ui.row({ ui.title("Issues"), ui.spacer(), table.unpack(links) })
-end
-
 -- An epic's issues as a map: blockers left of what they block, the
 -- longest way to its last open issue in the accent.
 local function graph_view(all, params)
@@ -156,18 +142,15 @@ function M.board_page(params, _model, _env)
 	if not ok then
 		return ui.empty("Issues need the plugin's store.")
 	end
-	local body
 	if view_of(params) == "beads" then
-		body = ui.stack({
+		return ui.stack({
 			ui.heading("Export"),
 			ui.code("json", beads.export(all)),
 			ui.heading("Import"),
 			ui.input("import", { placeholder = "beads' JSONL", multiline = true, submit = "import" }),
 		})
-	else
-		body = graph_view(all, params)
 	end
-	return ui.stack({ header(params), body })
+	return graph_view(all, params)
 end
 
 return M

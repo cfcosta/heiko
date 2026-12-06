@@ -810,8 +810,7 @@ t.case("the plugin's page draws the graph and the beads export, the graph first"
 	local epic = run:tool("issue_create", { title = "the board", type = "epic" }).issue.id
 	run:tool("issue_create", { title = "columns", parent = epic })
 	local page = run:page("board", {})
-	local header = page.children[1]
-	t.equal({ header.children[1].piece, header.children[1].text }, { "title", "Issues" })
+	t.equal(#t.ui.find(page, "title"), 0, "the top bar already names Issues")
 	t.equal(#t.ui.find(page, "graph"), 1, "the graph is the view it opens on")
 	t.equal(#t.ui.find(run:page("board", { view = "board" }), "graph"), 1, "a view it no longer draws is the graph")
 	t.equal(#t.ui.find(page, "board"), 0, "heiko draws the board")

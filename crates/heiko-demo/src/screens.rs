@@ -148,7 +148,7 @@ pub static SCREENS: &[(&str, Screen)] = &[
             Route::Issues {
                 view: heiko_ui_remote::route::IssuesView::List,
                 column: None,
-                filter: None,
+                filters: Default::default(),
             },
             cx,
         )
@@ -872,7 +872,7 @@ fn board(ws: &mut Workspace, cx: &mut Context<Workspace>) {
         Route::Issues {
             view: heiko_ui_remote::route::IssuesView::Board,
             column: Some("in_progress".into()),
-            filter: None,
+            filters: Default::default(),
         },
         cx,
     );

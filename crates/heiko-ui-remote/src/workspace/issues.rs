@@ -19,15 +19,23 @@ use crate::{
 /// A project's issues, with the plugin that keeps them.
 pub type KeptBook = (&'static str, IssueBook);
 
-/// Whether the board and the list show `issue` while `filter` is
-/// pressed: one a filter shows is hidden unless that filter is on; any
-/// other shows with no filter, or with one whose tag it carries.
-pub fn shows(issue: &IssueHead, filter: Option<&str>) -> bool {
-    match &issue.shown_by {
-        Some(by) => filter == Some(by.as_str()),
-        None => filter
-            .is_none_or(|filter| issue.tags.iter().any(|tag| tag == filter)),
+/// Whether the board and the list show `issue` while `filters` are
+/// pressed: an issue gated by `shown_by` stays hidden unless that
+/// filter is pressed, and every pressed filter must either be its
+/// `shown_by` gate or appear in its `tags`.
+pub fn shows(
+    issue: &IssueHead,
+    filters: &std::collections::BTreeSet<String>,
+) -> bool {
+    if let Some(by) = &issue.shown_by
+        && !filters.contains(by.as_str())
+    {
+        return false;
     }
+    filters.iter().all(|filter| {
+        issue.shown_by.as_deref() == Some(filter.as_str())
+            || issue.tags.iter().any(|tag| tag == filter)
+    })
 }
 
 /// When an issue was made, as its page says it: `Today 04:31`,
@@ -466,18 +474,30 @@ mod tests {
         }
     }
 
-    /// With no filter every issue shows but the ones a filter shows; a
-    /// filter keeps the issues that carry its tag and the ones it
-    /// shows, and one another filter shows stays hidden.
+    /// With no filter every issue shows but the ones a filter shows;
+    /// filters combine by intersecting tags while unlocking `shown_by`.
     #[test]
-    fn a_filter_keeps_its_tag_and_what_it_shows() {
-        assert!(shows(&issue(&[], None), None));
-        assert!(shows(&issue(&["bugs"], None), None));
-        assert!(!shows(&issue(&[], Some("done")), None));
-        assert!(shows(&issue(&["bugs"], None), Some("bugs")));
-        assert!(!shows(&issue(&["p0"], None), Some("bugs")));
-        assert!(shows(&issue(&[], Some("done")), Some("done")));
-        assert!(!shows(&issue(&["bugs"], Some("done")), Some("bugs")));
+    fn filters_combine_tags_and_unlock_what_they_show() {
+        let set = |ids: &[&str]| -> std::collections::BTreeSet<String> {
+            ids.iter().map(|id| (*id).to_owned()).collect()
+        };
+        assert!(shows(&issue(&[], None), &set(&[])));
+        assert!(shows(&issue(&["bugs"], None), &set(&[])));
+        assert!(!shows(&issue(&[], Some("done")), &set(&[])));
+        assert!(shows(&issue(&["bugs"], None), &set(&["bugs"])));
+        assert!(!shows(&issue(&["p0"], None), &set(&["bugs"])));
+        assert!(shows(&issue(&[], Some("done")), &set(&["done"])));
+        assert!(!shows(&issue(&["bugs"], Some("done")), &set(&["bugs"])));
+        assert!(shows(
+            &issue(&["bugs", "done"], Some("done")),
+            &set(&["bugs", "done"])
+        ));
+        assert!(!shows(
+            &issue(&["done"], Some("done")),
+            &set(&["bugs", "done"])
+        ));
+        assert!(shows(&issue(&["p0", "bugs"], None), &set(&["p0", "bugs"])));
+        assert!(!shows(&issue(&["bugs"], None), &set(&["p0", "bugs"])));
     }
 
     /// An issue made today says its time, one made the day before says

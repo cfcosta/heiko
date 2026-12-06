@@ -1,41 +1,8 @@
 {
   "pages": {
     "heiko-agent": {
-      "children": [
-        {
-          "children": [
-            {
-              "piece": "title",
-              "subtitle": null,
-              "text": "Issues"
-            },
-            {
-              "piece": "spacer"
-            },
-            {
-              "piece": "rich",
-              "text": "**Graph**"
-            },
-            {
-              "label": "Beads",
-              "piece": "link",
-              "to": {
-                "page": "board",
-                "params": {
-                  "view": "beads"
-                },
-                "plugin": null
-              }
-            }
-          ],
-          "piece": "row"
-        },
-        {
-          "piece": "empty",
-          "text": "No epics: an epic's children show here as a graph."
-        }
-      ],
-      "piece": "stack"
+      "piece": "empty",
+      "text": "No epics: an epic's children show here as a graph."
     }
   },
   "project_data": {
