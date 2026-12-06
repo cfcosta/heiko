@@ -402,13 +402,17 @@ impl RunTable {
 
     /// Clears all non-live UI/session/shipping state for `run`, keeping any
     /// still-running `going` handle intact so `cancel`, `settle`, and
-    /// `is_running` continue to track the active turn until it ends.
-    /// Removes the row completely when no turn is live.
+    /// `is_running` continue to track the active turn until it ends, and
+    /// an idle compaction under way, so a message after the chat opens
+    /// again still stops it and waits for it. Removes the row completely
+    /// when neither goes on.
     pub(super) fn close_ui(&mut self, run: &RunId) {
         let Some(entry) = self.entries.get_mut(run) else {
             return;
         };
-        if entry.turn.is_free() {
+        let compacting =
+            entry.idle.as_ref().is_some_and(idle::Idle::is_compacting);
+        if entry.turn.is_free() && !compacting {
             self.entries.remove(run);
             return;
         }
@@ -420,7 +424,9 @@ impl RunTable {
         entry.unshown = None;
         entry.lane = None;
         entry.previews.clear();
-        entry.idle = None;
+        if !compacting {
+            entry.idle = None;
+        }
     }
 
     pub(super) fn iter(&self) -> impl Iterator<Item = (&RunId, &RunEntry)> {
@@ -459,6 +465,146 @@ mod tests {
     use hegel::{TestCase, generators as gs};
 
     use super::*;
+
+    fn idle_request() -> heiko_ai::responses::request::Settings {
+        heiko_ai::responses::request::Settings {
+            model: "gpt".into(),
+            instructions: None,
+            tools: Vec::new(),
+            reasoning: None,
+            text_format: None,
+            max_output_tokens: None,
+            lineage: None,
+        }
+    }
+
+    /// One chat's idle compaction against the chat being closed and
+    /// opened again around it: a message always stops the compaction
+    /// under way and waits for it, however often the chat was closed.
+    struct ClosedCompaction {
+        table: RunTable,
+        run: RunId,
+        /// The model: the compaction under way, by its stop token.
+        compacting: Option<tokio_util::sync::CancellationToken>,
+    }
+
+    #[hegel::state_machine]
+    impl ClosedCompaction {
+        /// A turn ends: the chat may be compacted while idle.
+        #[rule(weight = 2)]
+        fn a_turn_ends(&mut self, _tc: TestCase) {
+            self.table
+                .entry(&self.run)
+                .idle
+                .get_or_insert_with(idle::Idle::default)
+                .record_request(idle_request());
+        }
+
+        #[rule(weight = 2)]
+        fn compaction_starts(&mut self, _tc: TestCase) {
+            let cancel = tokio_util::sync::CancellationToken::new();
+            let started = self
+                .table
+                .get_mut(&self.run)
+                .and_then(|entry| entry.idle.as_mut())
+                .and_then(|idle| {
+                    idle.try_start_compacting(
+                        None,
+                        cancel.clone(),
+                        tokio_util::sync::CancellationToken::new(),
+                    )
+                });
+            if started.is_some() {
+                assert!(self.compacting.is_none(), "one at a time");
+                self.compacting = Some(cancel);
+            }
+        }
+
+        #[rule(weight = 2)]
+        fn the_chat_is_closed(&mut self, _tc: TestCase) {
+            self.table.close_ui(&self.run);
+        }
+
+        #[rule]
+        fn compaction_finishes(&mut self, _tc: TestCase) {
+            if self.compacting.take().is_some() {
+                let idle = self
+                    .table
+                    .get_mut(&self.run)
+                    .and_then(|entry| entry.idle.as_mut())
+                    .expect("a compaction keeps its chat's row");
+                idle.finish_compacting();
+            }
+        }
+
+        /// A message for the chat stops the compaction under way, as
+        /// `Host::stop_compacting` does.
+        #[rule(weight = 2)]
+        fn a_message_comes(&mut self, _tc: TestCase) {
+            let stopped = self
+                .table
+                .entry(&self.run)
+                .idle
+                .get_or_insert_with(idle::Idle::default)
+                .stop_compacting()
+                .map(|(cancel, _)| cancel);
+            match (&self.compacting, stopped) {
+                (Some(under_way), Some(stopped)) => {
+                    stopped.cancel();
+                    assert!(under_way.is_cancelled(), "another compaction");
+                }
+                (None, None) => {}
+                (under_way, stopped) => panic!(
+                    "under way {}, stopped {}",
+                    under_way.is_some(),
+                    stopped.is_some()
+                ),
+            }
+        }
+    }
+
+    #[hegel::test(test_cases = 200)]
+    fn a_closed_chat_keeps_its_compaction_for_the_next_message(tc: TestCase) {
+        hegel::stateful::machine(ClosedCompaction {
+            table: RunTable::default(),
+            run: RunId("chat".into()),
+            compacting: None,
+        })
+        .steps(25)
+        .run(tc);
+    }
+
+    /// The case found: closing a chat while it compacted dropped the
+    /// compaction without stopping it, and the next message did not
+    /// wait for it.
+    #[test]
+    fn a_message_after_closing_stops_the_compaction() {
+        let mut table = RunTable::default();
+        let run = RunId("chat".into());
+        let idle = table
+            .entry(&run)
+            .idle
+            .get_or_insert_with(idle::Idle::default);
+        idle.record_request(idle_request());
+        let cancel = tokio_util::sync::CancellationToken::new();
+        assert!(
+            idle.try_start_compacting(
+                None,
+                cancel.clone(),
+                tokio_util::sync::CancellationToken::new(),
+            )
+            .is_some()
+        );
+        table.close_ui(&run);
+        let (stop, _) = table
+            .entry(&run)
+            .idle
+            .get_or_insert_with(idle::Idle::default)
+            .stop_compacting()
+            .expect("the compaction is still there to stop");
+        stop.cancel();
+        assert!(cancel.is_cancelled());
+    }
 
     fn sample_draft(title: &str) -> PullRequest {
         PullRequest {
