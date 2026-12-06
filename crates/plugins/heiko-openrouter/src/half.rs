@@ -220,11 +220,21 @@ impl Host {
             .ok_or("no saved OpenRouter accounts to switch to")?;
         let id =
             AccountId::parse(account).ok_or("invalid OpenRouter account id")?;
+        let record = store
+            .load(&id)
+            .await
+            .map_err(|e| e.to_string())?
+            .filter(heiko_ai::openrouter::AccountRecord::is_signed_in)
+            .ok_or("that OpenRouter account is not signed in")?;
         store
-            .set_active(Some(&id))
+            .set_active(Some(&record.id))
             .await
             .map_err(|e| e.to_string())?;
         self.provider.client.lock().expect("not poisoned").take();
+        {
+            let mut state = self.state.lock().expect("not poisoned");
+            state.sign_in = SignIn::None;
+        }
         self.cx.refresh();
         Ok(())
     }

@@ -74,7 +74,7 @@ impl fmt::Debug for AccountRecord {
 
 impl AccountRecord {
     pub fn is_signed_in(&self) -> bool {
-        !self.api_key.is_empty()
+        !self.api_key.trim().is_empty()
     }
 }
 
@@ -116,50 +116,22 @@ impl Store {
     }
 
     pub async fn save(&self, record: &AccountRecord) -> io::Result<()> {
-        let dir = self.root.clone();
-        let path = self.account_path(&record.id);
-        let bytes = serde_json::to_vec_pretty(record)
-            .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
-        tokio::task::spawn_blocking(move || {
-            create_private_dir(&dir)?;
-            write_private(&path, &bytes)
-        })
-        .await
-        .map_err(io::Error::other)?
+        self.write_json_private(self.account_path(&record.id), record)
+            .await
     }
 
     pub async fn load(
         &self,
         id: &AccountId,
     ) -> io::Result<Option<AccountRecord>> {
-        let path = self.account_path(id);
-        match tokio::fs::read(&path).await {
-            Ok(bytes) => {
-                let record = serde_json::from_slice(&bytes).map_err(|e| {
-                    io::Error::new(io::ErrorKind::InvalidData, e)
-                })?;
-                Ok(Some(record))
-            }
-            Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(None),
-            Err(err) => Err(err),
-        }
+        read_json_async(&self.account_path(id)).await
     }
 
     pub fn load_sync(
         &self,
         id: &AccountId,
     ) -> io::Result<Option<AccountRecord>> {
-        let path = self.account_path(id);
-        match std::fs::read(&path) {
-            Ok(bytes) => {
-                let record = serde_json::from_slice(&bytes).map_err(|e| {
-                    io::Error::new(io::ErrorKind::InvalidData, e)
-                })?;
-                Ok(Some(record))
-            }
-            Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(None),
-            Err(err) => Err(err),
-        }
+        read_json_sync(&self.account_path(id))
     }
 
     pub async fn remove(&self, id: &AccountId) -> io::Result<()> {
@@ -200,45 +172,61 @@ impl Store {
     }
 
     pub fn active(&self) -> io::Result<Option<AccountId>> {
-        match std::fs::read(self.active_path()) {
-            Ok(bytes) => {
-                let parsed: ActiveFile = serde_json::from_slice(&bytes)
-                    .map_err(|e| {
-                        io::Error::new(io::ErrorKind::InvalidData, e)
-                    })?;
-                Ok(parsed.account)
-            }
-            Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(None),
-            Err(err) => Err(err),
-        }
+        Ok(read_json_sync::<ActiveFile>(&self.active_path())?
+            .and_then(|file| file.account))
     }
 
     pub async fn active_async(&self) -> io::Result<Option<AccountId>> {
-        match tokio::fs::read(self.active_path()).await {
-            Ok(bytes) => {
-                let parsed: ActiveFile = serde_json::from_slice(&bytes)
-                    .map_err(|e| {
-                        io::Error::new(io::ErrorKind::InvalidData, e)
-                    })?;
-                Ok(parsed.account)
-            }
-            Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(None),
-            Err(err) => Err(err),
-        }
+        Ok(read_json_async::<ActiveFile>(&self.active_path())
+            .await?
+            .and_then(|file| file.account))
     }
 
     pub async fn set_active(&self, id: Option<&AccountId>) -> io::Result<()> {
-        let dir = self.root.clone();
-        let path = self.active_path();
-        let bytes = serde_json::to_vec_pretty(&ActiveFile {
+        let active = ActiveFile {
             account: id.cloned(),
-        })
-        .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
+        };
+        self.write_json_private(self.active_path(), &active).await
+    }
+
+    async fn write_json_private<T: Serialize>(
+        &self,
+        path: PathBuf,
+        value: &T,
+    ) -> io::Result<()> {
+        let dir = self.root.clone();
+        let bytes = serde_json::to_vec_pretty(value)
+            .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
         tokio::task::spawn_blocking(move || {
             create_private_dir(&dir)?;
             write_private(&path, &bytes)
         })
         .await
         .map_err(io::Error::other)?
+    }
+}
+
+fn parse_json<T: for<'de> Deserialize<'de>>(bytes: &[u8]) -> io::Result<T> {
+    serde_json::from_slice(bytes)
+        .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))
+}
+
+fn read_json_sync<T: for<'de> Deserialize<'de>>(
+    path: &Path,
+) -> io::Result<Option<T>> {
+    match std::fs::read(path) {
+        Ok(bytes) => Ok(Some(parse_json(&bytes)?)),
+        Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(err) => Err(err),
+    }
+}
+
+async fn read_json_async<T: for<'de> Deserialize<'de>>(
+    path: &Path,
+) -> io::Result<Option<T>> {
+    match tokio::fs::read(path).await {
+        Ok(bytes) => Ok(Some(parse_json(&bytes)?)),
+        Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(err) => Err(err),
     }
 }

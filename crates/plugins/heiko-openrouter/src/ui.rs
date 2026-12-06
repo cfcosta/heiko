@@ -268,12 +268,12 @@ fn section(_: &AtApp, view: &mut ViewCx<'_, OpenRouterUi>) -> Option<Node> {
     let data = &view.data;
     let active = data.accounts.iter().find(|a| a.active && a.signed_in);
     let (line, state) = match (&data.sign_in, active) {
-        (SignIn::Connected { account }, _) => (
-            format!("Runs use OpenRouter ({account})"),
-            status(State::Met, "Connected"),
-        ),
         (_, Some(account)) => (
             format!("Runs use OpenRouter ({})", account.label),
+            status(State::Met, "Connected"),
+        ),
+        (SignIn::Connected { account }, None) => (
+            format!("Runs use OpenRouter ({account})"),
             status(State::Met, "Connected"),
         ),
         (SignIn::Waiting { .. }, _) => (

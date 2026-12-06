@@ -335,3 +335,118 @@ async fn oauth_pkce_exchange_and_streaming_responses_end_to_end() {
     assert!(store.active_async().await.unwrap().is_none());
     let _ = server.await;
 }
+
+#[test]
+fn premature_sse_close_reports_openrouter_message_and_valid_grammar() {
+    let mut parser = SseResponsesParser::new("anthropic/claude-sonnet-4.6", 1);
+    let mut events = parser.push(
+        b"data: {\"type\":\"response.created\",\"response\":{\"id\":\"r1\"}}\n\n",
+    );
+    events.extend(parser.finish());
+
+    let mut acc = Accumulator::new();
+    for ev in &events {
+        acc.push(ev.clone()).expect("valid event grammar");
+    }
+    match events.last() {
+        Some(AssistantEvent::Error { message, .. }) => {
+            assert!(
+                message.contains("OpenRouter stream closed"),
+                "unexpected message: {message}"
+            );
+        }
+        other => panic!("expected terminal Error, got {other:?}"),
+    }
+
+    let mut parser = SseResponsesParser::new("anthropic/claude-sonnet-4.6", 1);
+    let err_events = parser.finish_with_error(Some("connection reset"));
+    match err_events.last() {
+        Some(AssistantEvent::Error { message, .. }) => {
+            assert!(
+                message.contains("connection reset"),
+                "unexpected message: {message}"
+            );
+        }
+        other => panic!("expected terminal Error, got {other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn last_refusal_records_request_id_and_clears_on_next_success() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let sse = sample_sse_payload();
+    let server = tokio::spawn(async move {
+        for attempt in 0..2 {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let mut buf = vec![0u8; 8192];
+            let _ = socket.read(&mut buf).await;
+            if attempt == 0 {
+                let body = r#"{"error":{"message":"Out of credits"}}"#;
+                let resp = format!(
+                    "HTTP/1.1 402 Payment Required\r\n\
+                     Content-Type: application/json\r\n\
+                     x-request-id: req-or-402\r\n\
+                     Content-Length: {}\r\n\
+                     Connection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                let _ = socket.write_all(resp.as_bytes()).await;
+            } else {
+                let resp = format!(
+                    "HTTP/1.1 200 OK\r\n\
+                     Content-Type: text/event-stream\r\n\
+                     Content-Length: {}\r\n\
+                     Connection: close\r\n\r\n",
+                    sse.len()
+                );
+                let _ = socket.write_all(resp.as_bytes()).await;
+                let _ = socket.write_all(&sse).await;
+            }
+        }
+    });
+
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::open_async(dir.path().join("openrouter"))
+        .await
+        .unwrap();
+    let id = heiko_ai::openrouter::AccountId::from_seed("u1");
+    store
+        .save(&heiko_ai::openrouter::AccountRecord {
+            id: id.clone(),
+            label: "acct".into(),
+            api_key: "sk-or-v1-test".into(),
+            user_id: Some("u1".into()),
+        })
+        .await
+        .unwrap();
+    let base = format!("http://{addr}");
+    let endpoints = Endpoints {
+        auth_url: Url::parse(&format!("{base}/auth")).unwrap(),
+        exchange_url: Url::parse(&format!("{base}/api/v1/auth/keys")).unwrap(),
+        key_info_url: Url::parse(&format!("{base}/api/v1/key")).unwrap(),
+        api_base_url: Url::parse(&format!("{base}/api/v1")).unwrap(),
+    };
+    let auth = OpenRouterAuth::with_dialer(store, endpoints, PlainTcp);
+    let client = OpenRouter::new(auth, id);
+    let mut session = client
+        .open(sample_settings("anthropic/claude-sonnet-4.6"))
+        .await
+        .unwrap();
+
+    // First turn hits 402 -> records UsageLimit refusal with x-request-id.
+    let events: Vec<_> =
+        session.respond(&[user_msg("hi", 1)], 2).collect().await;
+    assert!(matches!(events.last(), Some(AssistantEvent::Error { .. })));
+    let refusal = client.last_refusal().expect("402 refusal recorded");
+    assert_eq!(refusal.recovery, Recovery::UsageLimit);
+    assert_eq!(refusal.request_id.as_deref(), Some("req-or-402"));
+
+    // Second turn succeeds -> clears stale refusal.
+    let events: Vec<_> =
+        session.respond(&[user_msg("hi again", 3)], 4).collect().await;
+    assert!(matches!(events.last(), Some(AssistantEvent::Done { .. })));
+    assert_eq!(client.last_refusal(), None);
+
+    let _ = server.await;
+}

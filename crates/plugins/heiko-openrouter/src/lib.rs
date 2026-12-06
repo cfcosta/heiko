@@ -118,5 +118,13 @@ mod tests {
         store.save(&record).await.unwrap();
         store.set_active(Some(&id)).await.unwrap();
         assert_eq!(plan_account(config), Some(id));
+
+        let blank = AccountRecord {
+            id: AccountId::from_seed("blank"),
+            label: "blank".into(),
+            api_key: "   ".into(),
+            user_id: None,
+        };
+        assert!(!blank.is_signed_in());
     }
 }

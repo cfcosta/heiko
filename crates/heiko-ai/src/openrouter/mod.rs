@@ -104,7 +104,6 @@ impl AuthError {
 pub struct SignIn {
     pub url: Url,
     pub pkce: Pkce,
-    pub redirect_uri: String,
 }
 
 /// Loopback listener receiving OpenRouter's OAuth callback on `127.0.0.1`.
@@ -230,11 +229,7 @@ impl<D: Dialer> OpenRouterAuth<D> {
             .append_pair("callback_url", redirect_uri)
             .append_pair("code_challenge", &pkce.challenge)
             .append_pair("code_challenge_method", "S256");
-        SignIn {
-            url,
-            pkce,
-            redirect_uri: redirect_uri.to_owned(),
-        }
+        SignIn { url, pkce }
     }
 
     /// Exchanges an OpenRouter OAuth `code` + `pkce` verifier for a user-owned

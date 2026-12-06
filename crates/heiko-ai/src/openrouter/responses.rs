@@ -6,7 +6,10 @@
 //! [`crate::responses::stream::StreamProcessor`] over OpenRouter's stateless
 //! OpenAI-compatible Responses SSE endpoint.
 
-use std::sync::{Arc, Mutex};
+use std::{
+    collections::VecDeque,
+    sync::{Arc, Mutex},
+};
 
 use futures_util::{
     FutureExt,
@@ -99,6 +102,15 @@ pub fn build_request_body(
     settings: &Settings,
     transcript: &[Message],
 ) -> Value {
+    let mut cache = InputCache::new();
+    build_request_body_with_cache(settings, transcript, &mut cache)
+}
+
+fn build_request_body_with_cache(
+    settings: &Settings,
+    transcript: &[Message],
+    cache: &mut InputCache,
+) -> Value {
     let wire = Wire {
         reasoning_model: PLAN_MODELS
             .iter()
@@ -117,7 +129,6 @@ pub fn build_request_body(
     fields.insert("store".into(), Value::Bool(false));
     fields.insert("stream".into(), Value::Bool(true));
 
-    let mut cache = InputCache::new();
     let input: Vec<Value> = cache
         .input(transcript)
         .into_iter()
@@ -155,12 +166,33 @@ impl SseResponsesParser {
     }
 
     pub fn finish(&mut self) -> Vec<AssistantEvent> {
+        self.finish_with_error(None)
+    }
+
+    pub fn finish_with_error(
+        &mut self,
+        transport_error: Option<&str>,
+    ) -> Vec<AssistantEvent> {
         let mut out = Vec::new();
         if !self.buf.is_empty() {
             let block = std::mem::take(&mut self.buf);
             self.process_block(&block, &mut out);
         }
-        out.extend(self.processor.close());
+        for mut ev in self.processor.close() {
+            if let AssistantEvent::Error {
+                ref mut message, ..
+            } = ev
+            {
+                *message = match transport_error {
+                    Some(err) => format!("OpenRouter stream error: {err}"),
+                    None => {
+                        "OpenRouter stream closed before response.completed"
+                            .to_owned()
+                    }
+                };
+            }
+            out.push(ev);
+        }
         out
     }
 
@@ -306,6 +338,7 @@ impl<D: Dialer + Clone> Llm for OpenRouter<D> {
         let session = OpenRouterSession {
             client: self.clone(),
             settings,
+            input_cache: InputCache::new(),
         };
         async move { Ok(Box::new(session) as Box<dyn LlmSession>) }.boxed()
     }
@@ -314,6 +347,7 @@ impl<D: Dialer + Clone> Llm for OpenRouter<D> {
 struct OpenRouterSession<D: Dialer> {
     client: OpenRouter<D>,
     settings: Settings,
+    input_cache: InputCache,
 }
 
 impl<D: Dialer + Clone> LlmSession for OpenRouterSession<D> {
@@ -332,9 +366,14 @@ impl<D: Dialer + Clone> LlmSession for OpenRouterSession<D> {
     ) -> EventStream {
         let client = self.client.clone();
         let settings = self.settings.clone();
-        let body = build_request_body(&settings, transcript);
+        let body = build_request_body_with_cache(
+            &settings,
+            transcript,
+            &mut self.input_cache,
+        );
 
         let stream_fut = async move {
+            *client.last_refusal.lock().expect("not poisoned") = None;
             let model = settings.model.clone();
             let api_key = match client.auth.api_key(&client.account).await {
                 Ok(key) => key,
@@ -388,27 +427,33 @@ impl<D: Dialer + Clone> LlmSession for OpenRouterSession<D> {
 
             if !streaming.is_success() {
                 let status = streaming.status;
+                let request_id = streaming.request_id().map(str::to_owned);
                 let mut err_body = Vec::new();
                 while let Ok(Some(chunk)) = streaming.chunk().await {
                     err_body.extend_from_slice(&chunk);
                 }
                 let text = String::from_utf8_lossy(&err_body).into_owned();
-                let (class, message, refusal) =
+                let (class, message, mut refusal) =
                     classify_http_error(status, &text);
-                if let Some(refusal) = refusal {
+                if let Some(ref mut refusal) = refusal {
+                    refusal.request_id = request_id;
                     *client.last_refusal.lock().expect("not poisoned") =
-                        Some(refusal);
+                        Some(refusal.clone());
                 }
                 return single_error_stream(model, timestamp, message, class);
             }
 
             let parser = SseResponsesParser::new(model, timestamp);
             let s = stream::unfold(
-                (streaming, parser, Vec::<AssistantEvent>::new(), false),
+                (
+                    streaming,
+                    parser,
+                    VecDeque::<AssistantEvent>::new(),
+                    false,
+                ),
                 |(mut streaming, mut parser, mut pending, mut done)| async move {
                     loop {
-                        if !pending.is_empty() {
-                            let ev = pending.remove(0);
+                        if let Some(ev) = pending.pop_front() {
                             return Some((
                                 ev,
                                 (streaming, parser, pending, done),
@@ -425,9 +470,13 @@ impl<D: Dialer + Clone> LlmSession for OpenRouterSession<D> {
                                 done = true;
                                 pending.extend(parser.finish());
                             }
-                            Err(_) => {
+                            Err(err) => {
                                 done = true;
-                                pending.extend(parser.finish());
+                                pending.extend(
+                                    parser.finish_with_error(Some(
+                                        &err.to_string(),
+                                    )),
+                                );
                             }
                         }
                     }
