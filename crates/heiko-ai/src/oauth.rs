@@ -6,6 +6,11 @@ use std::{fmt, io};
 
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use sha2::{Digest, Sha256};
+use statig::{
+    Outcome::{self, Handled, Transition},
+    blocking::{IntoStateMachineExt as _, StateMachine},
+    state_machine,
+};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::TcpListener,
@@ -163,6 +168,161 @@ async fn reply(
     );
     socket.write_all(response.as_bytes()).await?;
     socket.shutdown().await
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SignInEvent {
+    Begin,
+    Finish(u64),
+    Clear,
+}
+
+#[derive(Default)]
+struct SignInFsm {
+    attempts: u64,
+}
+
+#[state_machine(
+    initial = "State::idle()",
+    state(derive(Debug, Clone, Copy, PartialEq, Eq))
+)]
+impl SignInFsm {
+    #[state]
+    fn idle(
+        &mut self,
+        context: &mut bool,
+        event: &SignInEvent,
+    ) -> Outcome<State> {
+        match event {
+            SignInEvent::Begin => {
+                self.attempts += 1;
+                *context = true;
+                Transition(State::waiting(self.attempts))
+            }
+            SignInEvent::Finish(_) | SignInEvent::Clear => Handled,
+        }
+    }
+
+    #[state]
+    fn waiting(
+        &mut self,
+        attempt: &u64,
+        context: &mut bool,
+        event: &SignInEvent,
+    ) -> Outcome<State> {
+        match event {
+            SignInEvent::Begin => {
+                self.attempts += 1;
+                *context = true;
+                Transition(State::waiting(self.attempts))
+            }
+            SignInEvent::Finish(id) if id == attempt => {
+                *context = true;
+                Transition(State::idle())
+            }
+            SignInEvent::Finish(_) => Handled,
+            SignInEvent::Clear => {
+                *context = true;
+                Transition(State::idle())
+            }
+        }
+    }
+}
+
+/// Pure sans-IO `statig` state machine tracking in-flight OAuth browser
+/// sign-in attempts across providers (`Idle <-> Waiting { attempt }`).
+///
+/// Each [`Self::begin`] assigns a strictly increasing attempt id and drops any
+/// previous in-flight handle (cancelling the superseded attempt). A late
+/// [`Self::finish`] for a cancelled or superseded attempt is ignored and
+/// returns `false`, guaranteeing stale completions never overwrite newer UI
+/// state.
+pub struct SignInMachine<S, H = ()> {
+    fsm: StateMachine<SignInFsm>,
+    state: S,
+    handle: Option<H>,
+}
+
+impl<S: fmt::Debug, H> fmt::Debug for SignInMachine<S, H> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("SignInMachine")
+            .field("fsm", self.fsm.state())
+            .field("state", &self.state)
+            .finish_non_exhaustive()
+    }
+}
+
+impl<S: Default, H> Default for SignInMachine<S, H> {
+    fn default() -> Self {
+        Self::new(S::default())
+    }
+}
+
+impl<S, H> SignInMachine<S, H> {
+    pub fn new(initial: S) -> Self {
+        Self {
+            fsm: SignInFsm::default().state_machine(),
+            state: initial,
+            handle: None,
+        }
+    }
+
+    pub fn state(&self) -> &S {
+        &self.state
+    }
+
+    pub fn in_flight_attempt(&self) -> Option<u64> {
+        match self.fsm.state() {
+            State::Waiting { attempt } => Some(*attempt),
+            State::Idle {} => None,
+        }
+    }
+
+    pub fn in_flight_handle_mut(&mut self) -> Option<&mut H> {
+        self.handle.as_mut()
+    }
+
+    fn step(&mut self, event: SignInEvent) -> bool {
+        let mut accepted = false;
+        self.fsm.handle_with_context(&event, &mut accepted);
+        accepted
+    }
+
+    /// Starts a new attempt, dropping any previous in-flight handle.
+    pub fn begin(&mut self, waiting: S, handle: H) -> u64 {
+        let accepted = self.step(SignInEvent::Begin);
+        debug_assert!(accepted);
+        self.handle = Some(handle);
+        self.state = waiting;
+        self.in_flight_attempt()
+            .expect("Begin always enters Waiting")
+    }
+
+    /// Commits `next` only if `attempt` is still the active in-flight attempt.
+    pub fn finish(&mut self, attempt: u64, next: S) -> bool {
+        if self.step(SignInEvent::Finish(attempt)) {
+            self.handle = None;
+            self.state = next;
+            true
+        } else {
+            false
+        }
+    }
+
+    /// Cancels any in-flight attempt and transitions to `idle`.
+    pub fn cancel(&mut self, idle: S) {
+        self.step(SignInEvent::Clear);
+        self.handle = None;
+        self.state = idle;
+    }
+
+    /// Drops any in-flight attempt and replaces the state (e.g. sign-out,
+    /// account switch, or pre-browser failure).
+    pub fn reset(&mut self, next: S) {
+        self.step(SignInEvent::Clear);
+        self.handle = None;
+        self.state = next;
+    }
 }
 
 #[cfg(test)]

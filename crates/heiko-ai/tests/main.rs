@@ -25,5 +25,6 @@ mod responses_input;
 mod responses_request;
 mod responses_stream;
 mod retry;
+mod sse_and_oauth;
 mod transport;
 mod ws_connection;

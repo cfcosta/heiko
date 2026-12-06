@@ -16,5 +16,6 @@ pub mod partial_json;
 pub mod refusal;
 pub mod responses;
 pub mod retry;
+pub mod sse;
 pub mod time;
 pub mod ws;

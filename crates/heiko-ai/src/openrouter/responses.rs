@@ -6,25 +6,17 @@
 //! [`crate::responses::stream::StreamProcessor`] over OpenRouter's stateless
 //! OpenAI-compatible Responses SSE endpoint.
 
-use std::{
-    collections::VecDeque,
-    sync::{Arc, Mutex},
-};
+use std::sync::{Arc, Mutex};
 
-use futures_util::{
-    FutureExt,
-    StreamExt,
-    future::BoxFuture,
-    stream::{self, BoxStream},
-};
+use futures_util::{FutureExt, future::BoxFuture};
 use serde_json::Value;
 
 use super::{APP_REFERER, APP_TITLE, AccountId, OpenRouterAuth};
 use crate::{
-    event::{AssistantEvent, ErrorReason},
-    http::{self, Dialer, Request, Tls},
+    event::AssistantEvent,
+    http::{Dialer, Request, Tls},
     llm::{EventStream, Llm, LlmError, LlmSession},
-    message::{Message, Timestamp, Usage},
+    message::{Message, Timestamp},
     refusal::Refusal,
     responses::{
         input::InputCache,
@@ -32,6 +24,7 @@ use crate::{
         stream::StreamProcessor,
     },
     retry::{Class, Recovery},
+    sse::{SseDecoder, SseEvent, SseParser, SseTurn, drive_sse_turn},
 };
 
 /// Curated flagship coding models served via OpenRouter's Responses API.
@@ -139,28 +132,25 @@ fn build_request_body_with_cache(
 }
 
 /// Incremental SSE parser for OpenRouter's OpenAI-compatible Responses API
-/// stream, delegating frame-to-[`AssistantEvent`] grammar to
-/// [`StreamProcessor`].
+/// stream, delegating byte framing to [`SseDecoder`] and frame-to-
+/// [`AssistantEvent`] grammar to [`StreamProcessor`].
 pub struct SseResponsesParser {
     processor: StreamProcessor,
-    buf: Vec<u8>,
+    decoder: SseDecoder,
 }
 
 impl SseResponsesParser {
     pub fn new(model: impl Into<String>, timestamp: Timestamp) -> Self {
         Self {
             processor: StreamProcessor::new(model.into(), timestamp),
-            buf: Vec::new(),
+            decoder: SseDecoder::new(),
         }
     }
 
     pub fn push(&mut self, bytes: &[u8]) -> Vec<AssistantEvent> {
-        self.buf.extend_from_slice(bytes);
         let mut out = Vec::new();
-        while let Some((end, delim_len)) = find_sse_delimiter(&self.buf) {
-            let block = self.buf[..end].to_vec();
-            self.buf.drain(..end + delim_len);
-            self.process_block(&block, &mut out);
+        for ev in self.decoder.push(bytes) {
+            self.process_event(&ev, &mut out);
         }
         out
     }
@@ -174,9 +164,8 @@ impl SseResponsesParser {
         transport_error: Option<&str>,
     ) -> Vec<AssistantEvent> {
         let mut out = Vec::new();
-        if !self.buf.is_empty() {
-            let block = std::mem::take(&mut self.buf);
-            self.process_block(&block, &mut out);
+        if let Some(ev) = self.decoder.finish() {
+            self.process_event(&ev, &mut out);
         }
         for mut ev in self.processor.close() {
             if let AssistantEvent::Error {
@@ -196,24 +185,8 @@ impl SseResponsesParser {
         out
     }
 
-    fn process_block(&mut self, block: &[u8], out: &mut Vec<AssistantEvent>) {
-        let text = String::from_utf8_lossy(block);
-        let mut data_lines = Vec::new();
-        for line in text.lines() {
-            let line = line.strip_suffix('\r').unwrap_or(line);
-            if line.starts_with(':') {
-                // OpenRouter sends `: OPENROUTER PROCESSING` keepalive comments.
-                continue;
-            }
-            if let Some(rest) = line.strip_prefix("data:") {
-                data_lines.push(rest.strip_prefix(' ').unwrap_or(rest));
-            }
-        }
-        if data_lines.is_empty() {
-            return;
-        }
-        let payload = data_lines.join("\n");
-        let trimmed = payload.trim();
+    fn process_event(&mut self, ev: &SseEvent, out: &mut Vec<AssistantEvent>) {
+        let trimmed = ev.data.trim();
         if trimmed.is_empty() || trimmed == "[DONE]" {
             return;
         }
@@ -224,15 +197,17 @@ impl SseResponsesParser {
     }
 }
 
-fn find_sse_delimiter(buf: &[u8]) -> Option<(usize, usize)> {
-    let crlf = buf.windows(4).position(|w| w == b"\r\n\r\n");
-    let lf = buf.windows(2).position(|w| w == b"\n\n");
-    match (crlf, lf) {
-        (Some(a), Some(b)) if a < b => Some((a, 4)),
-        (Some(_), Some(b)) => Some((b, 2)),
-        (Some(a), None) => Some((a, 4)),
-        (None, Some(b)) => Some((b, 2)),
-        (None, None) => None,
+impl SseParser for SseResponsesParser {
+    fn push(&mut self, bytes: &[u8]) -> Vec<AssistantEvent> {
+        Self::push(self, bytes)
+    }
+
+    fn finish(&mut self) -> Vec<AssistantEvent> {
+        Self::finish(self)
+    }
+
+    fn finish_with_error(&mut self, error: &str) -> Vec<AssistantEvent> {
+        Self::finish_with_error(self, Some(error))
     }
 }
 
@@ -365,148 +340,48 @@ impl<D: Dialer + Clone> LlmSession for OpenRouterSession<D> {
         timestamp: Timestamp,
     ) -> EventStream {
         let client = self.client.clone();
-        let settings = self.settings.clone();
         let body = build_request_body_with_cache(
-            &settings,
+            &self.settings,
             transcript,
             &mut self.input_cache,
         );
+        let model = self.settings.model.clone();
+        let turn = SseTurn::new(
+            model.clone(),
+            timestamp,
+            SseResponsesParser::new(model, timestamp),
+            classify_http_error,
+        );
+        let dialer = client.auth.dialer.clone();
+        let last_refusal = client.last_refusal.clone();
 
-        let stream_fut = async move {
-            *client.last_refusal.lock().expect("not poisoned") = None;
-            let model = settings.model.clone();
-            let api_key = match client.auth.api_key(&client.account).await {
-                Ok(key) => key,
-                Err(error) => {
-                    if let Some(refusal) = error.to_refusal() {
-                        *client.last_refusal.lock().expect("not poisoned") =
-                            Some(refusal);
-                    }
-                    return single_error_stream(
-                        model,
-                        timestamp,
-                        error.to_string(),
-                        Class::Fatal,
-                    );
-                }
-            };
-
+        drive_sse_turn(dialer, last_refusal, turn, "OpenRouter", move || async move {
+            let api_key = client
+                .auth
+                .api_key(&client.account)
+                .await
+                .map_err(|error| {
+                    (error.to_string(), Class::Fatal, error.to_refusal())
+                })?;
             let base = client
                 .auth
                 .endpoints()
                 .api_base_url
                 .as_str()
                 .trim_end_matches('/');
-            let Ok(url) = url::Url::parse(&format!("{base}/responses")) else {
-                return single_error_stream(
-                    model,
-                    timestamp,
-                    "invalid OpenRouter Responses API URL".into(),
-                    Class::Fatal,
-                );
-            };
-
-            let req = Request::post_json(url, &body)
+            let url = url::Url::parse(&format!("{base}/responses")).map_err(
+                |_| {
+                    (
+                        "invalid OpenRouter Responses API URL".to_owned(),
+                        Class::Fatal,
+                        None,
+                    )
+                },
+            )?;
+            Ok(Request::post_json(url, &body)
                 .bearer(&api_key)
                 .header("HTTP-Referer", APP_REFERER)
-                .header("X-Title", APP_TITLE);
-
-            let mut streaming = match http::open(&client.auth.dialer, &req)
-                .await
-            {
-                Ok(streaming) => streaming,
-                Err(error) => {
-                    return single_error_stream(
-                        model,
-                        timestamp,
-                        format!("OpenRouter request failed: {error}"),
-                        Class::Retryable,
-                    );
-                }
-            };
-
-            if !streaming.is_success() {
-                let status = streaming.status;
-                let request_id = streaming.request_id().map(str::to_owned);
-                let mut err_body = Vec::new();
-                while let Ok(Some(chunk)) = streaming.chunk().await {
-                    err_body.extend_from_slice(&chunk);
-                }
-                let text = String::from_utf8_lossy(&err_body).into_owned();
-                let (class, message, mut refusal) =
-                    classify_http_error(status, &text);
-                if let Some(ref mut refusal) = refusal {
-                    refusal.request_id = request_id;
-                    *client.last_refusal.lock().expect("not poisoned") =
-                        Some(refusal.clone());
-                }
-                return single_error_stream(model, timestamp, message, class);
-            }
-
-            let parser = SseResponsesParser::new(model, timestamp);
-            let s = stream::unfold(
-                (
-                    streaming,
-                    parser,
-                    VecDeque::<AssistantEvent>::new(),
-                    false,
-                ),
-                |(mut streaming, mut parser, mut pending, mut done)| async move {
-                    loop {
-                        if let Some(ev) = pending.pop_front() {
-                            return Some((
-                                ev,
-                                (streaming, parser, pending, done),
-                            ));
-                        }
-                        if done {
-                            return None;
-                        }
-                        match streaming.chunk().await {
-                            Ok(Some(chunk)) => {
-                                pending.extend(parser.push(&chunk));
-                            }
-                            Ok(None) => {
-                                done = true;
-                                pending.extend(parser.finish());
-                            }
-                            Err(err) => {
-                                done = true;
-                                pending.extend(
-                                    parser.finish_with_error(Some(
-                                        &err.to_string(),
-                                    )),
-                                );
-                            }
-                        }
-                    }
-                },
-            );
-            Box::pin(s) as BoxStream<'static, AssistantEvent>
-        };
-
-        stream_fut.flatten_stream().boxed()
+                .header("X-Title", APP_TITLE))
+        })
     }
-}
-
-fn single_error_stream(
-    model: String,
-    timestamp: Timestamp,
-    message: String,
-    class: Class,
-) -> BoxStream<'static, AssistantEvent> {
-    let events = vec![
-        AssistantEvent::Start {
-            model,
-            timestamp,
-            response_id: None,
-        },
-        AssistantEvent::Error {
-            reason: ErrorReason::Error,
-            message,
-            usage: Usage::default(),
-            class,
-        },
-    ];
-    stream::iter(events).boxed()
 }

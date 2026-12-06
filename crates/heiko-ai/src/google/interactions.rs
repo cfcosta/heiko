@@ -4,18 +4,13 @@
 
 use std::sync::{Arc, Mutex};
 
-use futures_util::{
-    FutureExt,
-    StreamExt,
-    future::BoxFuture,
-    stream::{self, BoxStream},
-};
+use futures_util::{FutureExt, future::BoxFuture};
 use serde_json::{Map, Value, json};
 
 use super::{AccountId, GoogleAuth};
 use crate::{
     event::{AssistantEvent, DoneReason, ErrorReason},
-    http::{self, Dialer, Request, Tls},
+    http::{Dialer, Request, Tls},
     llm::{EventStream, Llm, LlmError, LlmSession},
     message::{
         AssistantBlock,
@@ -32,6 +27,7 @@ use crate::{
     refusal::Refusal,
     responses::request::{ReasoningEffort, Settings},
     retry::Class,
+    sse::{SseDecoder, SseEvent, SseParser, SseTurn, drive_sse_turn},
 };
 
 /// `Api-Revision` header required by Google's Interactions per-user-quota API.
@@ -386,7 +382,7 @@ pub struct InteractionsParser {
     active: Option<ActiveBlock>,
     pending_signature: Option<String>,
     latest_usage: Usage,
-    buffer: Vec<u8>,
+    decoder: SseDecoder,
 }
 
 impl InteractionsParser {
@@ -402,7 +398,7 @@ impl InteractionsParser {
             active: None,
             pending_signature: None,
             latest_usage: Usage::default(),
-            buffer: Vec::new(),
+            decoder: SseDecoder::new(),
         }
     }
 
@@ -411,15 +407,9 @@ impl InteractionsParser {
         if self.finished {
             return Vec::new();
         }
-        self.buffer.extend_from_slice(bytes);
         let mut out = Vec::new();
-        while let Some((frame_end, delim_len)) =
-            find_sse_delimiter(&self.buffer)
-        {
-            let frame_bytes = self.buffer[..frame_end].to_vec();
-            self.buffer.drain(..frame_end + delim_len);
-            let frame = String::from_utf8_lossy(&frame_bytes);
-            self.handle_frame(&frame, &mut out);
+        for ev in self.decoder.push(bytes) {
+            self.handle_event(&ev, &mut out);
             if self.finished {
                 break;
             }
@@ -430,16 +420,18 @@ impl InteractionsParser {
     /// Flushes any trailing frame at EOF and guarantees a terminal event
     /// (`Done` or `Error`) if the stream ended prematurely.
     pub fn finish(&mut self) -> Vec<AssistantEvent> {
+        self.finish_with_reason(
+            "Google Interactions stream ended before completion",
+        )
+    }
+
+    fn finish_with_reason(&mut self, reason: &str) -> Vec<AssistantEvent> {
         if self.finished {
             return Vec::new();
         }
         let mut out = Vec::new();
-        if !self.buffer.is_empty() {
-            let tail = String::from_utf8_lossy(&self.buffer).into_owned();
-            self.buffer.clear();
-            if tail.contains('\n') || tail.starts_with("data:") {
-                self.handle_frame(&tail, &mut out);
-            }
+        if let Some(ev) = self.decoder.finish() {
+            self.handle_event(&ev, &mut out);
         }
         if !self.finished {
             self.ensure_started(None, &mut out);
@@ -447,8 +439,7 @@ impl InteractionsParser {
             self.finished = true;
             out.push(AssistantEvent::Error {
                 reason: ErrorReason::Error,
-                message: "Google Interactions stream ended before completion"
-                    .into(),
+                message: reason.to_owned(),
                 usage: self.latest_usage.clone(),
                 class: Class::Retryable,
             });
@@ -602,16 +593,8 @@ impl InteractionsParser {
         });
     }
 
-    fn handle_frame(&mut self, frame: &str, out: &mut Vec<AssistantEvent>) {
-        let data: String = frame
-            .lines()
-            .filter_map(|line| {
-                let line = line.trim_end_matches('\r');
-                line.strip_prefix("data:").map(|rest| rest.trim_start())
-            })
-            .collect::<Vec<_>>()
-            .join("\n");
-        let data = data.trim();
+    fn handle_event(&mut self, ev: &SseEvent, out: &mut Vec<AssistantEvent>) {
+        let data = ev.data.trim();
         if data.is_empty() || data == "[DONE]" {
             return;
         }
@@ -869,15 +852,19 @@ impl InteractionsParser {
     }
 }
 
-fn find_sse_delimiter(buf: &[u8]) -> Option<(usize, usize)> {
-    let crlf = buf.windows(4).position(|w| w == b"\r\n\r\n");
-    let lf = buf.windows(2).position(|w| w == b"\n\n");
-    match (crlf, lf) {
-        (Some(a), Some(b)) if a < b => Some((a, 4)),
-        (Some(_), Some(b)) => Some((b, 2)),
-        (Some(a), None) => Some((a, 4)),
-        (None, Some(b)) => Some((b, 2)),
-        (None, None) => None,
+impl SseParser for InteractionsParser {
+    fn push(&mut self, bytes: &[u8]) -> Vec<AssistantEvent> {
+        self.feed(bytes)
+    }
+
+    fn finish(&mut self) -> Vec<AssistantEvent> {
+        Self::finish(self)
+    }
+
+    fn finish_with_error(&mut self, error: &str) -> Vec<AssistantEvent> {
+        self.finish_with_reason(&format!(
+            "Google Interactions stream read error: {error}"
+        ))
     }
 }
 
@@ -1005,154 +992,58 @@ impl<D: Dialer + Clone> LlmSession for GoogleSession<D> {
         timestamp: Timestamp,
     ) -> EventStream {
         let client = self.client.clone();
-        let settings = self.settings.clone();
-        let body = build_request_body(&settings, transcript);
-
-        let stream_fut = async move {
-            let model = settings.model.clone();
-            let token = match client.auth.access_token(&client.account).await {
-                Ok(token) => token,
-                Err(error) => {
-                    if let Some(refusal) = error.to_refusal() {
-                        *client.last_refusal.lock().expect("not poisoned") =
-                            Some(refusal);
-                    }
-                    return single_error_stream(
-                        model,
-                        timestamp,
-                        error.to_string(),
-                        Class::Fatal,
-                    );
-                }
-            };
-
-            let base = client
-                .auth
-                .endpoints()
-                .api_base_url
-                .as_str()
-                .trim_end_matches('/');
-            let Ok(url) = url::Url::parse(&format!(
-                "{base}/interactions:createPerUserQuota"
-            )) else {
-                return single_error_stream(
-                    model,
-                    timestamp,
-                    "invalid Google Interactions API URL".into(),
-                    Class::Fatal,
-                );
-            };
-
-            let req = Request::post_json(url, &body)
-                .bearer(&token)
-                .header("Api-Revision", API_REVISION);
-
-            let mut streaming = match http::open(&client.auth.dialer, &req)
-                .await
-            {
-                Ok(streaming) => streaming,
-                Err(error) => {
-                    return single_error_stream(
-                        model,
-                        timestamp,
-                        format!("Google Interactions request failed: {error}"),
-                        Class::Retryable,
-                    );
-                }
-            };
-
-            if !streaming.is_success() {
-                let status = streaming.status;
-                let mut err_body = Vec::new();
-                while let Ok(Some(chunk)) = streaming.chunk().await {
-                    err_body.extend_from_slice(&chunk);
-                }
-                let text = String::from_utf8_lossy(&err_body).into_owned();
-                let (class, refusal) =
-                    classify_http_error(status, &text, &model);
-                if let Some(refusal) = refusal {
-                    *client.last_refusal.lock().expect("not poisoned") =
-                        Some(refusal);
-                }
-                return single_error_stream(
-                    model,
-                    timestamp,
-                    format!(
-                        "Google Interactions API error HTTP {status}: {text}"
-                    ),
-                    class,
-                );
-            }
-
-            // Clear any stale refusal once a request succeeds.
-            *client.last_refusal.lock().expect("not poisoned") = None;
-
-            let parser = InteractionsParser::new(model, timestamp);
-            let s = stream::unfold(
-                (streaming, parser, Vec::<AssistantEvent>::new(), false),
-                |(mut streaming, mut parser, mut queue, mut done)| async move {
-                    loop {
-                        if !queue.is_empty() {
-                            let next = queue.remove(0);
-                            return Some((
-                                next,
-                                (streaming, parser, queue, done),
-                            ));
-                        }
-                        if done {
-                            return None;
-                        }
-                        match streaming.chunk().await {
-                            Ok(Some(chunk)) => {
-                                queue = parser.feed(&chunk);
-                            }
-                            Ok(None) => {
-                                queue = parser.finish();
-                                done = true;
-                            }
-                            Err(error) => {
-                                queue = parser.finish();
-                                if queue.is_empty() {
-                                    queue.push(AssistantEvent::Error {
-                                        reason: ErrorReason::Error,
-                                        message: format!(
-                                            "Google Interactions stream read error: {error}"
-                                        ),
-                                        usage: Usage::default(),
-                                        class: Class::Retryable,
-                                    });
-                                }
-                                done = true;
-                            }
-                        }
-                    }
-                },
-            );
-            s.boxed()
-        };
-
-        stream::once(stream_fut).flatten().boxed()
-    }
-}
-
-fn single_error_stream(
-    model: String,
-    timestamp: Timestamp,
-    message: String,
-    class: Class,
-) -> BoxStream<'static, AssistantEvent> {
-    stream::iter([
-        AssistantEvent::Start {
-            model,
-            response_id: None,
+        let body = build_request_body(&self.settings, transcript);
+        let model = self.settings.model.clone();
+        let model_for_classify = model.clone();
+        let turn = SseTurn::new(
+            model.clone(),
             timestamp,
-        },
-        AssistantEvent::Error {
-            reason: ErrorReason::Error,
-            message,
-            usage: Usage::default(),
-            class,
-        },
-    ])
-    .boxed()
+            InteractionsParser::new(model, timestamp),
+            move |status, text| {
+                let (class, refusal) =
+                    classify_http_error(status, text, &model_for_classify);
+                let message = format!(
+                    "Google Interactions API error HTTP {status}: {text}"
+                );
+                (class, message, refusal)
+            },
+        );
+        let dialer = client.auth.dialer.clone();
+        let last_refusal = client.last_refusal.clone();
+
+        drive_sse_turn(
+            dialer,
+            last_refusal,
+            turn,
+            "Google Interactions",
+            move || async move {
+                let token = client
+                    .auth
+                    .access_token(&client.account)
+                    .await
+                    .map_err(|error| {
+                        (error.to_string(), Class::Fatal, error.to_refusal())
+                    })?;
+                let base = client
+                    .auth
+                    .endpoints()
+                    .api_base_url
+                    .as_str()
+                    .trim_end_matches('/');
+                let url = url::Url::parse(&format!(
+                    "{base}/interactions:createPerUserQuota"
+                ))
+                .map_err(|_| {
+                    (
+                        "invalid Google Interactions API URL".to_owned(),
+                        Class::Fatal,
+                        None,
+                    )
+                })?;
+                Ok(Request::post_json(url, &body)
+                    .bearer(&token)
+                    .header("Api-Revision", API_REVISION))
+            },
+        )
+    }
 }
