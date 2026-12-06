@@ -671,8 +671,10 @@ function heiko._actor(plugin, model)
 		if type(hook) ~= "function" then
 			return json.null
 		end
-		-- A copy of plain tables, frozen: a list read back from JSON has a
-		-- metatable `table.freeze` refuses.
+		-- A copy of plain tables, frozen. A list read back from JSON has the
+		-- host's mark, which `table.freeze` refuses: its copy keeps the
+		-- mark and stays unfrozen (a copy all the same, so the model is
+		-- safe), so an empty list a view hands back is still `[]`.
 		local function freeze(value)
 			if type(value) ~= "table" then
 				return value
@@ -680,6 +682,9 @@ function heiko._actor(plugin, model)
 			local copy = {}
 			for key, item in pairs(value) do
 				copy[key] = freeze(item)
+			end
+			if getmetatable(value) ~= nil then
+				return array(copy)
 			end
 			return table.freeze(copy)
 		end

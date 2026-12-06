@@ -262,6 +262,63 @@ mod host {
         );
     }
 
+    /// A view hands back the model's lists as lists, empty ones too: what
+    /// it draws from is a copy of the model, which keeps each list's
+    /// mark, so its JSON has `[]` where the model has `[]`.
+    #[hegel::test(test_cases = 50)]
+    fn a_view_hands_back_the_models_lists_as_lists(tc: hegel::TestCase) {
+        use hegel::generators as gs;
+        let lists: Vec<Vec<i64>> = tc.draw(
+            gs::vecs(
+                gs::vecs(gs::integers::<i64>().min_value(0).max_value(9))
+                    .max_size(2),
+            )
+            .min_size(1)
+            .max_size(3),
+        );
+        let model = json!({ "lists": lists, "nested": { "empty": [] } });
+        let files = Files {
+            source: r#"
+local heiko = require("heiko")
+return heiko.plugin({
+  view = function(model) return { lists = model.lists, nested = model.nested } end,
+})
+"#
+            .into(),
+            ..Files::named("actors")
+        };
+        let actor =
+            Actor::new(&files.modules().unwrap(), "plugin", &model).unwrap();
+        let drawn = actor
+            .draw(&["view".to_owned()], None, &Value::Null, LIMIT)
+            .unwrap();
+        assert_eq!(drawn, model);
+    }
+
+    /// The case found: a view that handed back an empty list of its model
+    /// drew `{}`.
+    #[test]
+    fn an_empty_list_a_view_hands_back_is_a_list() {
+        let files = Files {
+            source: r#"
+local heiko = require("heiko")
+return heiko.plugin({ view = function(model) return model.items end })
+"#
+            .into(),
+            ..Files::named("actors")
+        };
+        let actor = Actor::new(
+            &files.modules().unwrap(),
+            "plugin",
+            &json!({ "items": [] }),
+        )
+        .unwrap();
+        let drawn = actor
+            .draw(&["view".to_owned()], None, &Value::Null, LIMIT)
+            .unwrap();
+        assert_eq!(drawn, json!([]));
+    }
+
     /// A step has no clock nor randomness, and one that runs past its
     /// limit fails, keeping nothing.
     #[test]
