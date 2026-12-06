@@ -120,6 +120,19 @@ impl Root {
         Ok(resolved)
     }
 
+    /// Where to open `resolved`, a path this root resolved: beneath the
+    /// root's directory when confined ([`crate::beneath`]), else at the
+    /// path.
+    pub fn place(
+        &self,
+        resolved: &Path,
+    ) -> std::io::Result<crate::beneath::Place> {
+        if !self.confined {
+            return Ok(crate::beneath::Place::Free(resolved.to_owned()));
+        }
+        crate::beneath::Place::beneath(&self.canonical_root(), resolved)
+    }
+
     pub fn is_confined(&self) -> bool {
         self.confined
     }

@@ -251,3 +251,69 @@ fn tool_metadata_matches_the_ported_pi_strings() {
         "Content to write to the file"
     );
 }
+
+/// A run's process flips a folder of the workspace between a real
+/// folder and a symlink out of it while the confined write tool writes
+/// into that folder, over and over: no write ever lands outside, and a
+/// write either goes into the real folder or fails.
+#[hegel::test(test_cases = 10)]
+fn a_folder_swapped_for_a_symlink_never_leads_a_write_out(tc: TestCase) {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let writes = tc.draw(gs::integers::<usize>().min_value(20).max_value(200));
+    let base = tempfile::tempdir().unwrap();
+    let root = base.path().join("root");
+    let outside = base.path().join("outside");
+    std::fs::create_dir_all(root.join("d")).unwrap();
+    std::fs::create_dir_all(&outside).unwrap();
+    let stop = Arc::new(AtomicBool::new(false));
+    let flipper = {
+        let (root, outside, stop) =
+            (root.clone(), outside.clone(), stop.clone());
+        std::thread::spawn(move || {
+            let (d, aside) = (root.join("d"), root.join("d-real"));
+            while !stop.load(Ordering::Relaxed) {
+                if std::fs::rename(&d, &aside).is_ok() {
+                    let _ = std::os::unix::fs::symlink(&outside, &d);
+                    std::thread::yield_now();
+                    let _ = std::fs::remove_file(&d);
+                    let _ = std::fs::rename(&aside, &d);
+                }
+            }
+        })
+    };
+    let write = Write::new(Root::confined(&root));
+    for n in 0..writes {
+        let _ = heiko_testing::block_on(write.call(
+            json!({ "path": "d/f", "content": format!("{n}") }),
+            ToolCtx::detached(),
+        ));
+    }
+    stop.store(true, Ordering::Relaxed);
+    flipper.join().unwrap();
+    assert!(
+        !outside.join("f").exists(),
+        "a write landed outside the workspace"
+    );
+}
+
+/// The case found: the path was checked while `d` was a folder, then `d`
+/// became a symlink out of the workspace before the file was opened, and
+/// the write followed it.
+#[test]
+fn a_symlink_swapped_in_after_the_check_is_not_followed() {
+    let base = tempfile::tempdir().unwrap();
+    let root = base.path().join("root");
+    let outside = base.path().join("outside");
+    std::fs::create_dir_all(root.join("d")).unwrap();
+    std::fs::create_dir_all(&outside).unwrap();
+    let confined = Root::confined(&root);
+    let resolved = confined.resolve_checked("d/f").unwrap();
+
+    std::fs::remove_dir(root.join("d")).unwrap();
+    std::os::unix::fs::symlink(&outside, root.join("d")).unwrap();
+    let wrote = confined
+        .place(&resolved)
+        .and_then(|place| place.write(b"escaped"));
+    assert!(wrote.is_err(), "{wrote:?}");
+    assert!(!outside.join("f").exists());
+}

@@ -11,7 +11,7 @@ use schemars::JsonSchema;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use crate::{ABORTED, lock, path::Root};
+use crate::{ABORTED, beneath, lock, path::Root};
 
 const DESCRIPTION: &str = "Write content to a file. Creates the file if it doesn't exist, overwrites if it does. Automatically creates parent directories.";
 
@@ -72,22 +72,21 @@ impl AgentTool for Write {
             return Err(ToolError::from(ABORTED));
         }
 
-        if let Some(parent) = resolved.parent() {
-            tokio::fs::create_dir_all(parent).await?;
-        }
-        if ctx.cancel.is_cancelled() {
-            return Err(ToolError::from(ABORTED));
-        }
-
+        let place = self.root.place(&resolved)?;
+        let content = args.content.clone();
         // What the file held, for the diff its card shows: nothing for a
         // new file, or one that is not text.
-        let before = match tokio::fs::read(&resolved).await {
-            Ok(bytes) => String::from_utf8(bytes).ok(),
-            Err(_) => None,
-        };
-        let created = !tokio::fs::try_exists(&resolved).await.unwrap_or(false);
-
-        tokio::fs::write(&resolved, args.content.as_bytes()).await?;
+        let (before, created) = beneath::blocking(move || {
+            place.create_parent()?;
+            let before = place
+                .read()
+                .ok()
+                .and_then(|bytes| String::from_utf8(bytes).ok());
+            let created = !place.exists();
+            place.write(content.as_bytes())?;
+            Ok((before, created))
+        })
+        .await?;
         if ctx.cancel.is_cancelled() {
             return Err(ToolError::from(ABORTED));
         }

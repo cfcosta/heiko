@@ -12,6 +12,7 @@ publish.workspace = true
 anyhow.workspace = true
 async-trait.workspace = true
 base64.workspace = true
+cap-std.workspace = true
 globset.workspace = true
 grep-regex.workspace = true
 # `http`, an agent's requests (ADR 0037), with heiko's TLS.
@@ -41,6 +42,7 @@ which.workspace = true
 heiko-store-sqlite.workspace = true
 heiko-ui-plugin = { workspace = true, features = ["testing"] }
 base64.workspace = true
+cap-std.workspace = true
 serde_json.workspace = true
 heiko-store.workspace = true
 hegeltest.workspace = true

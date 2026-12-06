@@ -22,7 +22,7 @@ use serde_json::{Value, json};
 use similar::{ChangeTag, TextDiff};
 use unicode_normalization::UnicodeNormalization;
 
-use crate::{ABORTED, lock, path::Root};
+use crate::{ABORTED, beneath, lock, path::Root};
 
 const DESCRIPTION: &str = "Edit a single file using exact text replacement. Every edits[].oldText must match a unique, non-overlapping region of the original file. If two changes affect the same block or nearby lines, merge them into one edit instead of emitting overlapping edits. Do not include large unchanged regions just to connect distant changes.";
 
@@ -104,9 +104,17 @@ impl AgentTool for Edit {
             return Err(ToolError::from(ABORTED));
         }
 
-        let raw = tokio::fs::read(&resolved)
-            .await
-            .map_err(|err| edit_io_error(&args.path, &err))?;
+        let place = std::sync::Arc::new(
+            self.root
+                .place(&resolved)
+                .map_err(|err| edit_io_error(&args.path, &err))?,
+        );
+        let raw = {
+            let place = place.clone();
+            beneath::blocking(move || place.read())
+                .await
+                .map_err(|err| edit_io_error(&args.path, &err))?
+        };
         if ctx.cancel.is_cancelled() {
             return Err(ToolError::from(ABORTED));
         }
@@ -129,7 +137,7 @@ impl AgentTool for Edit {
             "{bom}{}",
             restore_line_endings(&applied.new_content, ending)
         );
-        tokio::fs::write(&resolved, final_content.as_bytes())
+        beneath::blocking(move || place.write(final_content.as_bytes()))
             .await
             .map_err(|err| edit_io_error(&args.path, &err))?;
         if ctx.cancel.is_cancelled() {

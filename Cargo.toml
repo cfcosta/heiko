@@ -22,6 +22,9 @@ publish = false
 aho-corasick = "1.1.5"
 anyhow = "1.0.104"
 async-trait = "0.1.92"
+# Opens the file tools' files beneath a confined root, through no
+# symlink out of it.
+cap-std = "3"
 constant_time_eq = "0.6.2"
 futures-util = { version = "0.3.34", default-features = false, features = [
   "sink",
