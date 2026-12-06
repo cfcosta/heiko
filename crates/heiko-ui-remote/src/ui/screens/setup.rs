@@ -935,6 +935,33 @@ fn plugin_step(
                         );
                     };
                     let selector = format!("setup-provider-{other_plugin}");
+                    if let Some(reason) = &other_view.disabled {
+                        let note = div()
+                            .typeset(Type::CAPTION)
+                            .text_color(t.muted)
+                            .child(reason.clone())
+                            .into_any_element();
+                        return div()
+                            .id(SharedString::from(selector.clone()))
+                            .debug_selector(move || selector.clone())
+                            .opacity(0.55)
+                            .child(
+                                ui::tab_with(
+                                    None,
+                                    provider_name(&other_view),
+                                    Some(note),
+                                    false,
+                                    compact,
+                                    t,
+                                )
+                                .cursor_default()
+                                .hover(|tab| {
+                                    tab.bg(gpui::transparent_black())
+                                        .text_color(t.dim)
+                                }),
+                            )
+                            .into_any_element();
+                    }
                     div()
                         .id(SharedString::from(selector.clone()))
                         .debug_selector(move || selector.clone())

@@ -186,14 +186,26 @@ fn primary(label: &str, what: Do) -> Node {
 
 fn step(_: &AtSetup, view: &mut ViewCx<'_, GoogleUi>) -> Option<SetupView> {
     let data = &view.data;
-    // Hide the Google onboarding step until OAuth client credentials are
-    // configured (or an account/sign-in state already exists) so fresh
-    // installs do not show an unusable env-var prompt.
+    // Show Google as a disabled "Soon" choice in onboarding until OAuth
+    // client credentials are configured (or an account/sign-in state already
+    // exists), so people see it is on the roadmap without hitting an unusable
+    // env-var screen.
     if !data.configured
         && data.accounts.is_empty()
         && matches!(data.sign_in, SignIn::None)
     {
-        return None;
+        return Some(SetupView {
+            step: STEP,
+            at: SetupAt::Model,
+            title: "Google".into(),
+            tab: None,
+            heading: "Connect Google AI Ultra".into(),
+            detail: "Coming soon — pending Google OAuth approval.".into(),
+            body: Node::stack(Vec::new()),
+            required: false,
+            link: None,
+            disabled: Some("Soon".into()),
+        });
     }
     let (heading, detail, link, body) = match &data.sign_in {
         SignIn::None => {
@@ -305,6 +317,7 @@ fn step(_: &AtSetup, view: &mut ViewCx<'_, GoogleUi>) -> Option<SetupView> {
         body: Node::stack(body),
         required: false,
         link,
+        disabled: None,
     })
 }
 
@@ -328,18 +341,19 @@ fn section(_: &AtApp, view: &mut ViewCx<'_, GoogleUi>) -> Option<Node> {
             format!("Google sign-in failed: {error}"),
             status(State::Stopped, "Failed"),
         ),
-        (SignIn::None, None) => (
+        (SignIn::None, None) => {
             if data.configured {
-                "Not signed in to Google AI Ultra".into()
-            } else {
-                format!(
-                    "Set {} and {} to sign in with Google AI Ultra",
-                    heiko_ai::google::CLIENT_ID_ENV,
-                    heiko_ai::google::CLIENT_SECRET_ENV
+                (
+                    "Not signed in to Google AI Ultra".into(),
+                    status(State::Idle, "Not signed in"),
                 )
-            },
-            status(State::Idle, "Not signed in"),
-        ),
+            } else {
+                (
+                    "Coming soon — pending Google OAuth approval".into(),
+                    status(State::Idle, "Coming soon"),
+                )
+            }
+        }
     };
 
     let add = data.configured.then(|| {

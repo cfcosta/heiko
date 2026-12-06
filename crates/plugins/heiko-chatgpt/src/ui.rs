@@ -422,6 +422,7 @@ fn step(_: &AtSetup, view: &mut ViewCx<'_, ChatGptUi>) -> Option<SetupView> {
         body: Node::stack(body),
         required: true,
         link,
+        disabled: None,
     })
 }
 

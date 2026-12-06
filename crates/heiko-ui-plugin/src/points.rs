@@ -130,6 +130,10 @@ pub struct SetupView {
     /// How heiko's link to the service the step connects stands, for the
     /// handshake drawn above it; none draws it plain.
     pub link: Option<SetupLink>,
+    /// When set, the step is shown as disabled in the provider switcher with
+    /// this short note (for example, `"Soon"`) and skipped during onboarding
+    /// navigation.
+    pub disabled: Option<String>,
 }
 
 /// How heiko's link to a service stands in a setup step ([`SetupView`]):

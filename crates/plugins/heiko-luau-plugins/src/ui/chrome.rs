@@ -94,6 +94,7 @@ pub(super) fn setup_steps(
                 body,
                 required: false,
                 link: None,
+                disabled: None,
             })
         })
         .collect()

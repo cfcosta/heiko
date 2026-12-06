@@ -111,6 +111,11 @@ impl Workspace {
                     && view.at == heiko_ui_plugin::points::SetupAt::Model
             })
         };
+        let is_disabled = |step: SetupStep| {
+            plugin_steps
+                .iter()
+                .any(|(found, view)| *found == step && view.disabled.is_some())
+        };
         let sequence: Vec<SetupStep> = Stage::all(
             plugin_steps
                 .iter()
@@ -135,6 +140,9 @@ impl Workspace {
         let skip_models =
             skip_remaining_models || self.catalog.models.access.signed_in;
         let next = sequence.into_iter().skip(start).find(|step| {
+            if is_disabled(*step) {
+                return false;
+            }
             if *step == SetupStep::Repos && !repos_to_pick {
                 return false;
             }
@@ -157,6 +165,13 @@ impl Workspace {
         step: SetupStep,
         cx: &mut Context<Self>,
     ) {
+        let disabled = self
+            .plugin_setup_steps()
+            .into_iter()
+            .any(|(found, view)| found == step && view.disabled.is_some());
+        if disabled {
+            return;
+        }
         if self.route != Route::Setup(step) {
             self.route = Route::Setup(step);
             self.entered(cx);

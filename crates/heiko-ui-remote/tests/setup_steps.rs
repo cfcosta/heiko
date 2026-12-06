@@ -126,6 +126,7 @@ impl UiPlugin for SecondProvider {
                     },
                     required: false,
                     link: None,
+                    disabled: None,
                 })
             },
         )
@@ -183,6 +184,7 @@ impl UiPlugin for Before {
                     },
                     required: false,
                     link: None,
+                    disabled: None,
                 })
             },
         )
@@ -256,6 +258,7 @@ fn step(at: &AtSetup, view: &mut ViewCx<'_, Stepper>) -> Option<SetupView> {
         body,
         required: false,
         link: None,
+        disabled: None,
     })
 }
 
@@ -817,4 +820,46 @@ fn new_project_can_be_created_with_zero_repositories(cx: &mut TestAppContext) {
         "expected CreateProject event, got {:?}",
         events.borrow()
     );
+}
+
+/// An unconfigured Google provider appears as a disabled "Soon" tab in
+/// onboarding so users see it is coming, cannot be selected, and is skipped
+/// when advancing through setup.
+#[gpui::test]
+fn unconfigured_google_is_shown_disabled_and_skipped(cx: &mut TestAppContext) {
+    let (workspace, mut cx, _events) = open(false, cx);
+    cx.update(|_, cx| heiko_ui_kit::probe::install(cx));
+    workspace.update(&mut cx, |ws, cx| {
+        ws.set_setup(Setup::default(), cx);
+        ws.start_setup(SetupStep::Welcome, cx);
+        ws.start_setup_steps(cx);
+    });
+    cx.run_until_parked();
+    assert_eq!(route(&workspace, &mut cx), Route::Setup(MODEL_STEP));
+    let tabs: Vec<String> = cx.update(|_, cx| {
+        heiko_ui_kit::probe::snapshot(cx)
+            .into_iter()
+            .filter(|el| el.kind == "tab")
+            .map(|el| el.text)
+            .collect()
+    });
+    assert!(tabs.contains(&"ChatGPT".to_owned()), "{tabs:?}");
+    assert!(tabs.contains(&"Google".to_owned()), "{tabs:?}");
+    assert!(cx.debug_bounds("setup-provider-heiko-google").is_some());
+
+    // Selecting the disabled Google step keeps ChatGPT open.
+    let google_step = SetupStep::Plugin {
+        plugin: "heiko-google",
+        step: "sign-in",
+    };
+    workspace.update(&mut cx, |ws, cx| {
+        ws.select_setup_step(google_step, cx);
+    });
+    assert_eq!(route(&workspace, &mut cx), Route::Setup(MODEL_STEP));
+
+    // Skipping ChatGPT skips past disabled Google (never lands on Google).
+    workspace.update(&mut cx, |ws, cx| {
+        ws.skip_plugin_setup_step(heiko_chatgpt::NAME, cx);
+    });
+    assert_ne!(route(&workspace, &mut cx), Route::Setup(google_step));
 }
