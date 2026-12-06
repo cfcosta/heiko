@@ -12,6 +12,10 @@ on 2026-09-26. Re-check it before M1 starts; the mode is recent.
   from Sign in with ChatGPT ([`chatgpt-sign-in.md`](chatgpt-sign-in.md)),
   refreshed before each connection. heiko takes no API key
   ([0012](../decisions/0012-chatgpt-sign-in-only.md)).
+- **Session affinity:** `session_id: <uuid>` (one UUID v4 per
+  `ChatGptConnector`) is sent on every upgrade request so rotated,
+  reconnected, and parallel sub-agent connections route to the same
+  backend prompt-cache shard.
 - **Lifetime:** at most 60 minutes per connection. heiko-agent rotates at
   55 minutes, which is the same margin pi uses.
 
@@ -148,7 +152,10 @@ before ([compaction.md](compaction.md), "Idle compaction").
   `previous_response_id` of an older one fails with
   `previous_response_not_found`.
 - `prompt_cache_key` does not route to a cache on this route; heiko sends
-  it (each run's path) all the same.
+  it (each run's path) all the same, and `ChatGptConnector` sends
+  `session_id` on the WebSocket upgrade (above) so new connections route
+  to the same backend shard instead of missing at random as in the
+  2026-10-03 probe above.
 - So heiko keeps a conversation on its connection (see "Connection
   pool"), gives every run of a repository the same tools and
   instructions, and keeps a long conversation's effort (heiko-reasoning,
