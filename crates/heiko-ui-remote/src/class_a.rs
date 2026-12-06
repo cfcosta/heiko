@@ -555,6 +555,34 @@ mod tests {
         a
     }
 
+    /// Stripping what phones may not see is a homomorphism of the join:
+    /// stripping two states and joining them is joining and then
+    /// stripping, and the computer joining its own stripped state back
+    /// changes nothing.
+    #[hegel::test(test_cases = 200)]
+    fn stripping_for_phones_commutes_with_the_join(tc: TestCase) {
+        let computer_only = |plugin: &str| plugin == "plugin-a";
+        let mut base = ClassAState::new();
+        let mut c0 = HlcClock::new(replica(0));
+        apply_random_ops(&tc, &mut base, &mut c0, 4);
+        let (mut a, mut b) = (base.clone(), base);
+        let mut c1 = HlcClock::new(replica(1));
+        let mut c2 = HlcClock::new(replica(2));
+        apply_random_ops(&tc, &mut a, &mut c1, 6);
+        apply_random_ops(&tc, &mut b, &mut c2, 6);
+        let stripped = |state: &ClassAState| {
+            let mut state = state.clone();
+            state.strip_for_phones(computer_only);
+            state
+        };
+        assert_eq!(
+            stripped(&joined(a.clone(), b.clone())),
+            joined(stripped(&a), stripped(&b)),
+            "strip(a ⊔ b) = strip(a) ⊔ strip(b)"
+        );
+        assert_eq!(joined(a.clone(), stripped(&a)), a, "a ⊔ strip(a) = a");
+    }
+
     /// Formal CvRDT & delta-CRDT laws for `ClassAState`:
     /// commutativity, associativity, idempotence, delta equivalence,
     /// canonical BLAKE3 root-hash convergence, and JSON/CBOR round-trips.
