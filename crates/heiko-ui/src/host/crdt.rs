@@ -65,7 +65,7 @@ impl Host {
                     if persisted.version
                         == heiko_ui_remote::class_a::FORMAT_VERSION =>
                 {
-                    persisted
+                    persisted.reopened()
                 }
                 Ok(persisted) => {
                     let error = format!(

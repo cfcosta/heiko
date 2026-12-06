@@ -1768,8 +1768,6 @@ fn offline_phone_cold_start_restores_replica_views_and_blake3_blobs() {
     };
     let pic = Picture::of(&img);
     assert!(cache.put_verified(&pic.key, &raw_png).unwrap());
-    let replica_id =
-        parity.phones[0].read(|ws| ws.persisted_class_a().hlc.replica());
     let persisted = parity.phones[0].read(Workspace::persisted_replica);
     persisted.store(dir.path()).unwrap();
     let expected_views = persisted.views.clone();
@@ -1786,7 +1784,7 @@ fn offline_phone_cold_start_restores_replica_views_and_blake3_blobs() {
     let mut cold_cx = VisualTestContext::from_window(window.into(), &app_cx);
     let pic_requests = Rc::new(RefCell::new(0usize));
     let pic_counter = pic_requests.clone();
-    let loaded = PersistedReplica::load(dir.path(), replica_id).unwrap();
+    let loaded = PersistedReplica::load(dir.path()).unwrap();
     let reopened_blobs = BlobCache::open(&blob_dir);
     cold_cx.update(|_, cx| {
         cx.subscribe(&cold_ws, move |_, event: &WorkspaceEvent, _| {

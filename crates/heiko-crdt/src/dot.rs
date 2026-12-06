@@ -476,6 +476,23 @@ impl HlcClock {
         self.last.replica
     }
 
+    /// The same time under a new random replica id.
+    ///
+    /// A replica that loads its state from disk cannot know which dots it
+    /// minted and sent after its last save: a crash forgets them, and
+    /// minting from the saved context would hand their counters out
+    /// again with other payloads, which every peer then drops. Taking a
+    /// fresh id at each load means no dot it mints was ever minted before.
+    pub fn with_fresh_replica(self) -> Self {
+        Self {
+            last: Hlc::new(
+                self.last.millis,
+                self.last.logical,
+                ReplicaId::random(),
+            ),
+        }
+    }
+
     /// Generates a fresh local stamp strictly greater than `self.last()`
     /// (saturating at `(u64::MAX, u32::MAX)` rather than wrapping backwards).
     pub fn tick(&mut self, wall_millis: u64) -> Hlc {

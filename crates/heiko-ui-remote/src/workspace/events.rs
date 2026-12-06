@@ -133,6 +133,9 @@ impl Workspace {
     /// computer so the previous computer's state never merges into the new one.
     pub fn reset_crdt(&mut self) {
         self.crdt = ClassAState::new();
+        // The new computer may hold dots this phone minted when it was
+        // paired before: an empty context would mint them again.
+        self.hlc = self.hlc.with_fresh_replica();
     }
 
     pub fn crdt(&self) -> &ClassAState {

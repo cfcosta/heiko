@@ -4,6 +4,7 @@
 mod activity;
 mod agents;
 mod attention;
+mod class_a_crash_model;
 mod composer_hint;
 mod core_names_no_plugin;
 mod design;

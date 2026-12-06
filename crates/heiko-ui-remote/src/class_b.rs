@@ -14,7 +14,7 @@ use std::{
 use heiko_agent::tool::RunId;
 use heiko_crdt::{
     canonical::{self, CanonicalError},
-    dot::{DotContext, Hlc, HlcClock, ReplicaId},
+    dot::{DotContext, HlcClock},
     merkle::{MerkleMap, NibblePrefix, NodeSummary, RootDigest},
     sync::Domain,
 };
@@ -394,10 +394,12 @@ pub struct PersistedReplica {
 }
 
 impl PersistedReplica {
-    /// Loads `replica.cbor` from `dir`, preserving the phone's `ReplicaId` on
-    /// its monotonic `HlcClock`. Returns `None` if absent or unreadable
-    /// (backing up corrupt files to `replica.cbor.corrupt`).
-    pub fn load(dir: &Path, replica: ReplicaId) -> Option<Self> {
+    /// Loads `replica.cbor` from `dir`, keeping its clock's time under a
+    /// fresh replica id ([`HlcClock::with_fresh_replica`]): the phone may
+    /// have minted and sent dots after this file was last written. Returns
+    /// `None` if absent or unreadable (backing up corrupt files to
+    /// `replica.cbor.corrupt`).
+    pub fn load(dir: &Path) -> Option<Self> {
         let path = dir.join(REPLICA_FILE);
         let bytes = std::fs::read(&path).ok()?;
         let mut persisted = match canonical::decode::<Self>(&bytes) {
@@ -407,14 +409,7 @@ impl PersistedReplica {
                 return None;
             }
         };
-        if persisted.hlc.replica() != replica {
-            let last = persisted.hlc.last();
-            persisted.hlc = HlcClock::from_last(Hlc::new(
-                last.millis,
-                last.logical,
-                replica,
-            ));
-        }
+        persisted.hlc = persisted.hlc.with_fresh_replica();
         Some(persisted)
     }
 
@@ -444,7 +439,7 @@ impl PersistedReplica {
 #[cfg(test)]
 mod tests {
     use hegel::{TestCase, generators as gs};
-    use heiko_crdt::sync::reconcile_merkle_reply;
+    use heiko_crdt::{dot::ReplicaId, sync::reconcile_merkle_reply};
     use heiko_ui_plugin::wire::{Contributed, Layout, View};
     use serde_json::json;
 
@@ -546,8 +541,18 @@ mod tests {
             views,
         };
         persisted.store(dir.path()).unwrap();
-        let loaded = PersistedReplica::load(dir.path(), replica).unwrap();
-        assert_eq!(loaded, persisted);
+        let loaded = PersistedReplica::load(dir.path()).unwrap();
+        // Everything but the replica id, which is new at each load.
+        assert_eq!(loaded.hlc.last().millis, persisted.hlc.last().millis);
+        assert_eq!(loaded.hlc.last().logical, persisted.hlc.last().logical);
+        assert_ne!(loaded.hlc.replica(), replica);
+        assert_eq!(
+            PersistedReplica {
+                hlc: persisted.hlc,
+                ..loaded.clone()
+            },
+            persisted
+        );
         assert_eq!(
             loaded.root_digest(&DotContext::new()).root_hash(),
             persisted.root_digest(&DotContext::new()).root_hash()
@@ -725,7 +730,7 @@ mod tests {
             views: views_out,
         };
         persisted.store(dir.path()).unwrap();
-        let loaded = PersistedReplica::load(dir.path(), replica).unwrap();
+        let loaded = PersistedReplica::load(dir.path()).unwrap();
         assert_eq!(
             loaded.root_digest(&DotContext::new()).root_hash(),
             host.root_digest(&ClassAState::new(), &DotContext::new())

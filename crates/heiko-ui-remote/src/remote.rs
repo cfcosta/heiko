@@ -469,17 +469,18 @@ pub fn connect(
     let switched = credentials
         .as_ref()
         .is_some_and(|creds| outbox.bind_host(creds.host_id));
-    let replica = outbox.replica();
     let blobs = BlobCache::open(platform.dir.join(BLOBS_DIR));
     let persisted_replica = (!switched)
-        .then(|| PersistedReplica::load(&platform.dir, replica))
+        .then(|| PersistedReplica::load(&platform.dir))
         .flatten();
     workspace.update(cx, |ws, cx| {
         ws.set_blob_cache(blobs);
         if let Some(replica) = persisted_replica {
             ws.restore_replica(replica, cx);
         } else {
-            ws.restore_class_a(PersistedClassA::new(replica), cx);
+            // A fresh replica id: the outbox may still hold dots this
+            // phone minted under an earlier one.
+            ws.restore_class_a(PersistedClassA::new(ReplicaId::random()), cx);
         }
     });
     let unsent = outbox.len();

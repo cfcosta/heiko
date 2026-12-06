@@ -419,6 +419,18 @@ impl PersistedClassA {
             hlc: HlcClock::new(replica),
         }
     }
+
+    /// This state as a process takes it back from disk: the same state
+    /// and time under a fresh replica id, since the dots it minted after
+    /// the save may already be on other replicas
+    /// ([`HlcClock::with_fresh_replica`]).
+    #[must_use]
+    pub fn reopened(self) -> Self {
+        Self {
+            hlc: self.hlc.with_fresh_replica(),
+            ..self
+        }
+    }
 }
 
 #[cfg(test)]
