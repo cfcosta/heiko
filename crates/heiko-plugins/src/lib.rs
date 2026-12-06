@@ -11,6 +11,7 @@ pub fn plugins() -> Registry {
     Registry::new()
         .with(heiko_agents::AgentsUi)
         .with(heiko_chatgpt::ChatGptUi)
+        .with(heiko_openrouter::OpenRouterUi)
         .with(heiko_google::GoogleUi)
         .with(heiko_codemode::CodemodeUi)
         .with(heiko_direnv::DirenvUi)
@@ -26,7 +27,11 @@ pub fn plugins() -> Registry {
         .slot_order(&heiko_ui_plugin::vcs::VCS, &[heiko_vcs::ui::NAME])
         .slot_order(
             &heiko_ui_plugin::provider::PROVIDER,
-            &[heiko_chatgpt::NAME, heiko_google::NAME],
+            &[
+                heiko_chatgpt::NAME,
+                heiko_openrouter::NAME,
+                heiko_google::NAME,
+            ],
         )
         // heiko-titles, heiko-compaction-chain, heiko-compaction, heiko-github and
         // heiko-notify

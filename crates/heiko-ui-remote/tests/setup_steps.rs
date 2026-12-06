@@ -737,7 +737,16 @@ fn skipping_first_provider_offers_second_when_signed_out(
         ws.start_setup(MODEL_STEP, cx);
         ws.skip_plugin_setup_step(heiko_chatgpt::NAME, cx);
     });
-    // Built-in `heiko-google` comes right after `heiko-chatgpt`.
+    // Built-in `heiko-openrouter` comes right after `heiko-chatgpt`.
+    assert_eq!(
+        route(&workspace, &mut cx),
+        Route::Setup(SetupStep::Plugin {
+            plugin: "heiko-openrouter",
+            step: "sign-in",
+        })
+    );
+    // Skipping `heiko-openrouter` offers `heiko-google` (configured above).
+    click("setup-skip", &mut cx);
     assert_eq!(
         route(&workspace, &mut cx),
         Route::Setup(SetupStep::Plugin {
@@ -745,7 +754,7 @@ fn skipping_first_provider_offers_second_when_signed_out(
             step: "sign-in",
         })
     );
-    // Skipping `heiko-google` offers the third provider (`SecondProvider`).
+    // Skipping `heiko-google` offers the next provider (`SecondProvider`).
     click("setup-skip", &mut cx);
     assert_eq!(
         route(&workspace, &mut cx),
@@ -797,6 +806,7 @@ fn the_provider_choice_names_each_provider_as_its_plugin_says(
             .collect()
     });
     assert!(tabs.contains(&"ChatGPT".to_owned()), "{tabs:?}");
+    assert!(tabs.contains(&"OpenRouter".to_owned()), "{tabs:?}");
     assert!(tabs.contains(&"Google".to_owned()), "{tabs:?}");
     // The link of the provider's sign-in names the service the same way.
     assert!(cx.debug_bounds("setup-link").is_some());
@@ -844,6 +854,7 @@ fn unconfigured_google_is_shown_disabled_and_skipped(cx: &mut TestAppContext) {
             .collect()
     });
     assert!(tabs.contains(&"ChatGPT".to_owned()), "{tabs:?}");
+    assert!(tabs.contains(&"OpenRouter".to_owned()), "{tabs:?}");
     assert!(tabs.contains(&"Google".to_owned()), "{tabs:?}");
     assert!(cx.debug_bounds("setup-provider-heiko-google").is_some());
 

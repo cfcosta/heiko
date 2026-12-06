@@ -4285,6 +4285,7 @@ dependencies = [
  "heiko-google",
  "heiko-luau-plugins-host",
  "heiko-mcp-host",
+ "heiko-openrouter",
  "heiko-perf",
  "heiko-phones",
  "heiko-plugins",
@@ -4823,6 +4824,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "heiko-openrouter"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "heiko-agent",
+ "heiko-ai",
+ "heiko-ui-plugin",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+]
+
+[[package]]
 name = "heiko-output-pruning-eval"
 version = "0.1.0"
 dependencies = [
@@ -4919,6 +4934,7 @@ dependencies = [
  "heiko-google",
  "heiko-luau-plugins",
  "heiko-mcp",
+ "heiko-openrouter",
  "heiko-phones",
  "heiko-sqlite",
  "heiko-tools",

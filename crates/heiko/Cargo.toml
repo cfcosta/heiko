@@ -14,6 +14,7 @@ gpui = { package = "gpui-pre", version = "=0.3.7" }
 heiko-ai.workspace = true
 heiko-agents-host.workspace = true
 heiko-chatgpt.workspace = true
+heiko-openrouter.workspace = true
 heiko-google.workspace = true
 heiko-codemode-host.workspace = true
 heiko-decide.workspace = true
