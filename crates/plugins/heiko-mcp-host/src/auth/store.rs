@@ -266,6 +266,7 @@ impl TokenStore {
             store: self.clone(),
             key,
             sign_in,
+            loaded: Arc::default(),
         }
     }
 
@@ -330,6 +331,27 @@ pub(crate) struct GrantCredentials {
     key: GrantKey,
     /// For a sign-in: the grant its tokens complete.
     sign_in: Option<Pending>,
+    /// For a connection: the sign-in its tokens were loaded under, once
+    /// loaded. A refresh saves, and a rejected one clears, only while
+    /// the grant is still under that sign-in: a sign-out or another
+    /// sign-in since is not undone by tokens refreshed before it.
+    loaded: Arc<Mutex<Option<Option<String>>>>,
+}
+
+impl GrantCredentials {
+    /// Whether this connection's tokens still belong to `grant`'s
+    /// sign-in: always, before they were loaded.
+    fn owns(&self, grant: Option<&Grant>) -> bool {
+        match &*self.loaded.lock().expect("not poisoned") {
+            None => true,
+            Some(loaded) => {
+                let now = grant
+                    .filter(|grant| grant.is_signed_in())
+                    .and_then(|grant| grant.signed_in.as_ref());
+                loaded.is_some() && now == loaded.as_ref()
+            }
+        }
+    }
 }
 
 fn store_error(error: impl fmt::Display) -> AuthError {
@@ -339,9 +361,16 @@ fn store_error(error: impl fmt::Display) -> AuthError {
 #[async_trait]
 impl CredentialStore for GrantCredentials {
     async fn load(&self) -> Result<Option<StoredCredentials>, AuthError> {
-        let Some(grant) =
-            self.store.get(&self.key).await.map_err(store_error)?
-        else {
+        let grant = self.store.get(&self.key).await.map_err(store_error)?;
+        if self.sign_in.is_none() {
+            *self.loaded.lock().expect("not poisoned") = Some(
+                grant
+                    .as_ref()
+                    .filter(|grant| grant.is_signed_in())
+                    .and_then(|grant| grant.signed_in.clone()),
+            );
+        }
+        let Some(grant) = grant else {
             return Ok(None);
         };
         let Some(tokens) = grant.tokens else {
@@ -377,6 +406,11 @@ impl CredentialStore for GrantCredentials {
         let fresh = base.is_some();
         self.store
             .update(&self.key, |old| {
+                // A refresh of a sign-in that is gone keeps what is
+                // there now.
+                if !fresh && !self.owns(old.as_ref()) {
+                    return old;
+                }
                 let mut grant = base.or(old).unwrap_or_default();
                 grant.client_id = credentials.client_id.clone();
                 if credentials.issuer.is_some() {
@@ -400,9 +434,14 @@ impl CredentialStore for GrantCredentials {
 
     async fn clear(&self) -> Result<(), AuthError> {
         self.store
-            .sign_out(&self.key)
+            .update(&self.key, |grant| {
+                let mut grant = grant?;
+                if self.owns(Some(&grant)) {
+                    grant.sign_out();
+                }
+                Some(grant)
+            })
             .await
-            .map(drop)
             .map_err(store_error)
     }
 
@@ -432,4 +471,201 @@ pub(crate) fn random_id() -> String {
     let mut bytes = [0u8; 16];
     getrandom::fill(&mut bytes).expect("the system has randomness");
     crate::config::hex(&bytes)
+}
+
+#[cfg(test)]
+#[allow(
+    clippy::disallowed_methods,
+    reason = "a test is a synchronous entry point (ADR 0028)"
+)]
+mod tests {
+    use hegel::{TestCase, generators as gs};
+
+    use super::*;
+
+    fn key() -> GrantKey {
+        GrantKey {
+            url: "https://mcp.example".into(),
+            client: None,
+        }
+    }
+
+    fn tokens(n: u64) -> StoredCredentials {
+        let response: OAuthTokenResponse =
+            serde_json::from_value(serde_json::json!({
+                "access_token": format!("access-{n}"),
+                "token_type": "bearer",
+                "refresh_token": format!("refresh-{n}"),
+            }))
+            .unwrap();
+        StoredCredentials::new(
+            "client".into(),
+            Some(response),
+            Vec::new(),
+            Some(n),
+        )
+    }
+
+    fn access(grant: &Grant) -> Option<String> {
+        Some(
+            grant
+                .tokens
+                .as_ref()?
+                .get("access_token")?
+                .as_str()?
+                .to_owned(),
+        )
+    }
+
+    /// Connections that loaded their tokens, refresh them late, and have
+    /// a refresh rejected, while the person signs in and out: a refresh
+    /// never brings back a sign-in that is gone, and the grant is signed
+    /// in exactly when it has a sign-in to show.
+    struct Refreshes {
+        runtime: tokio::runtime::Runtime,
+        _dir: tempfile::TempDir,
+        store: TokenStore,
+        /// Each connection, with the sign-in it loaded under.
+        connections: Vec<(GrantCredentials, Option<String>)>,
+        /// The model: the sign-in now, and its tokens.
+        signed_in: Option<String>,
+        access: Option<String>,
+        next: u64,
+    }
+
+    impl Refreshes {
+        fn grant(&self) -> Option<Grant> {
+            self.runtime.block_on(self.store.get(&key())).unwrap()
+        }
+
+        fn number(&mut self) -> u64 {
+            self.next += 1;
+            self.next
+        }
+    }
+
+    #[hegel::state_machine]
+    impl Refreshes {
+        #[rule(weight = 2)]
+        fn sign_in(&mut self, _tc: TestCase) {
+            let n = self.number();
+            let pending: Pending = Arc::new(Mutex::new(Some(Grant::default())));
+            let flow = self.store.credentials(key(), Some(pending));
+            self.runtime.block_on(flow.save(tokens(n))).unwrap();
+            self.signed_in = self.grant().and_then(|grant| grant.signed_in);
+            self.access = Some(format!("access-{n}"));
+        }
+
+        #[rule]
+        fn sign_out(&mut self, _tc: TestCase) {
+            self.runtime.block_on(self.store.sign_out(&key())).unwrap();
+            self.signed_in = None;
+            self.access = None;
+        }
+
+        #[rule(weight = 2)]
+        fn connect(&mut self, _tc: TestCase) {
+            let connection = self.store.credentials(key(), None);
+            self.runtime.block_on(connection.load()).unwrap();
+            self.connections.push((connection, self.signed_in.clone()));
+        }
+
+        /// A connection saves the tokens a refresh gave it, maybe long
+        /// after it loaded.
+        #[rule(weight = 3)]
+        fn refresh_lands(&mut self, tc: TestCase) {
+            if self.connections.is_empty() {
+                return;
+            }
+            let at = tc.draw(
+                gs::integers::<usize>().max_value(self.connections.len() - 1),
+            );
+            let n = self.number();
+            let (connection, under) = self.connections[at].clone();
+            self.runtime.block_on(connection.save(tokens(n))).unwrap();
+            if under.is_some() && under == self.signed_in {
+                self.access = Some(format!("access-{n}"));
+            }
+        }
+
+        /// A connection's refresh is rejected, and rmcp clears its
+        /// credentials.
+        #[rule]
+        fn refresh_rejected(&mut self, tc: TestCase) {
+            if self.connections.is_empty() {
+                return;
+            }
+            let at = tc.draw(
+                gs::integers::<usize>().max_value(self.connections.len() - 1),
+            );
+            let (connection, under) = self.connections[at].clone();
+            self.runtime.block_on(connection.clear()).unwrap();
+            if under.is_some() && under == self.signed_in {
+                self.signed_in = None;
+                self.access = None;
+            }
+        }
+
+        #[invariant]
+        fn the_grant_is_the_model(&mut self, _tc: TestCase) {
+            let grant = self.grant();
+            let fingerprint =
+                self.runtime.block_on(self.store.fingerprint(&key()));
+            let signed_in = grant.as_ref().is_some_and(Grant::is_signed_in);
+            assert_eq!(signed_in, fingerprint.is_some(), "{grant:?}");
+            assert_eq!(fingerprint, self.signed_in, "the sign-in now");
+            assert_eq!(
+                grant.as_ref().and_then(access),
+                self.access,
+                "the tokens of the sign-in now"
+            );
+        }
+    }
+
+    #[hegel::test(test_cases = 100)]
+    fn a_late_refresh_never_brings_back_a_gone_sign_in(tc: TestCase) {
+        let dir = tempfile::tempdir().unwrap();
+        let store = TokenStore::in_dir(dir.path());
+        hegel::stateful::machine(Refreshes {
+            runtime: tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .unwrap(),
+            _dir: dir,
+            store,
+            connections: Vec::new(),
+            signed_in: None,
+            access: None,
+            next: 0,
+        })
+        .steps(20)
+        .run(tc);
+    }
+
+    /// The case found: a refresh under way while the person signed out
+    /// wrote its tokens back, signed in with no sign-in to show.
+    #[test]
+    fn a_refresh_after_a_sign_out_stays_signed_out() {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let store = TokenStore::in_dir(dir.path());
+        runtime.block_on(async {
+            let pending: Pending = Arc::new(Mutex::new(Some(Grant::default())));
+            store
+                .credentials(key(), Some(pending))
+                .save(tokens(1))
+                .await
+                .unwrap();
+            let connection = store.credentials(key(), None);
+            connection.load().await.unwrap();
+            store.sign_out(&key()).await.unwrap();
+            connection.save(tokens(2)).await.unwrap();
+            let grant = store.get(&key()).await.unwrap().unwrap();
+            assert!(!grant.is_signed_in(), "{grant:?}");
+            assert_eq!(store.fingerprint(&key()).await, None);
+        });
+    }
 }
