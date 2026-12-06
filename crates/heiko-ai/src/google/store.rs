@@ -128,6 +128,11 @@ impl AccountRecord {
     }
 }
 
+/// An account's lock, held until dropped ([`Store::lock`]).
+pub(crate) struct AccountLock {
+    _file: std::fs::File,
+}
+
 /// Directory-backed store for Google AI Ultra accounts.
 #[derive(Debug, Clone)]
 pub struct Store {
@@ -166,6 +171,35 @@ impl Store {
 
     fn reconsent_path(&self) -> PathBuf {
         self.root.join("reconsent")
+    }
+
+    /// Holds `id`'s lock file until the guard drops: instances and
+    /// processes that refresh or sign out the same account take turns,
+    /// so one refresh token is never sent twice. Polls `try_lock` with
+    /// an async sleep, as the lock is held across a network refresh.
+    pub(crate) async fn lock(
+        &self,
+        id: &AccountId,
+    ) -> Result<AccountLock, GoogleError> {
+        create_private_dir_async(&self.accounts_dir()).await?;
+        let path = self.accounts_dir().join(format!("{}.lock", id.as_str()));
+        let mut options = tokio::fs::OpenOptions::new();
+        options.read(true).write(true).create(true).truncate(false);
+        #[cfg(unix)]
+        options.mode(0o600);
+        let file = options.open(&path).await?.into_std().await;
+        loop {
+            match file.try_lock() {
+                Ok(()) => return Ok(AccountLock { _file: file }),
+                Err(std::fs::TryLockError::WouldBlock) => {
+                    tokio::time::sleep(std::time::Duration::from_millis(20))
+                        .await;
+                }
+                Err(std::fs::TryLockError::Error(error)) => {
+                    return Err(error.into());
+                }
+            }
+        }
     }
 
     /// Atomically saves `record` with `0600` permissions.

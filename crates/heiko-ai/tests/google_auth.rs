@@ -624,3 +624,136 @@ async fn sign_out_revokes_without_dpop_and_clears_local_credentials() {
     assert!(!saved.is_signed_in());
     assert_eq!(store.active_async().await.unwrap(), None);
 }
+
+/// A token endpoint that rotates the refresh token on every refresh and
+/// refuses one already used, as Google's reuse detection does. Answers
+/// `refreshes` requests, then stops.
+async fn spawn_rotating_server(
+    first: &str,
+    scope: &'static str,
+) -> (u16, Arc<Mutex<Vec<String>>>) {
+    let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let sent = Arc::new(Mutex::new(Vec::new()));
+    let seen = sent.clone();
+    let mut current = first.to_owned();
+    tokio::spawn(async move {
+        let mut n = 0;
+        loop {
+            let Ok((mut socket, _)) = listener.accept().await else {
+                return;
+            };
+            let req = read_http_request(&mut socket).await;
+            let given = url::form_urlencoded::parse(req.body.as_bytes())
+                .find(|(k, _)| k == "refresh_token")
+                .map(|(_, v)| v.into_owned())
+                .unwrap_or_default();
+            seen.lock().unwrap().push(given.clone());
+            let (status, body) = if given == current {
+                n += 1;
+                current = format!("1//rotated-{n}");
+                (
+                    200,
+                    json!({
+                        "access_token": format!("ya29.fresh-{n}"),
+                        "refresh_token": current,
+                        "expires_in": 3600,
+                        "scope": scope,
+                    }),
+                )
+            } else {
+                (400, json!({ "error": "invalid_grant" }))
+            };
+            let body = body.to_string();
+            let head = format!(
+                "HTTP/1.1 {status} X\r\nContent-Type: application/json\r\n\
+                 Content-Length: {}\r\nConnection: close\r\n\r\n",
+                body.len()
+            );
+            socket.write_all(head.as_bytes()).await.unwrap();
+            socket.write_all(body.as_bytes()).await.unwrap();
+            let _ = socket.shutdown().await;
+        }
+    });
+    (port, sent)
+}
+
+async fn expired_account(store: &Store) -> heiko_ai::google::AccountId {
+    let key = DpopKey::generate().unwrap();
+    let record = heiko_ai::google::AccountRecord {
+        subject: "sub-rotate".into(),
+        email: None,
+        label: "rotate".into(),
+        client_id: "cid".into(),
+        tokens: Some(heiko_ai::google::Tokens {
+            access_token: "ya29.old".into(),
+            refresh_token: "1//first".into(),
+            expires_at_ms: 0,
+            refresh_expires_at_ms: None,
+            scope: SCOPES.into(),
+        }),
+        dpop: Some(heiko_ai::google::DpopBinding {
+            pkcs8_b64: key.to_pkcs8_b64(),
+            nonce: None,
+        }),
+    };
+    store.save_account(&record).await.unwrap();
+    record.id()
+}
+
+/// Several runs on one account, each with its own `GoogleAuth`, ask
+/// for an access token at once as it expires: one refresh goes to
+/// Google, and every run gets its token, so Google's reuse detection
+/// never sees a refresh token twice.
+#[hegel::test(test_cases = 20)]
+fn concurrent_refreshes_send_each_refresh_token_once(tc: TestCase) {
+    let callers = tc.draw(gs::integers::<usize>().min_value(2).max_value(5));
+    heiko_testing::block_on_io(async {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open_async(dir.path()).await.unwrap();
+        let id = expired_account(&store).await;
+        let (port, sent) = spawn_rotating_server("1//first", PLAN_SCOPE).await;
+        let tokens = futures_util::future::join_all((0..callers).map(|_| {
+            let auth = GoogleAuth::with_endpoints(
+                store.clone(),
+                OAuthClientConfig::new("cid", "csec"),
+                mock_endpoints(port),
+                PlainTcp,
+            );
+            let id = id.clone();
+            async move { auth.access_token(&id).await }
+        }))
+        .await;
+        for token in &tokens {
+            assert_eq!(
+                token.as_deref().ok(),
+                Some("ya29.fresh-1"),
+                "{tokens:?}"
+            );
+        }
+        assert_eq!(*sent.lock().unwrap(), ["1//first"], "one refresh");
+    });
+}
+
+/// The case found: a refresh whose grant lacked the plan's scope
+/// returned before saving, losing the refresh token Google rotated.
+#[tokio::test]
+async fn a_refresh_without_the_plan_scope_keeps_the_rotated_token() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::open_async(dir.path()).await.unwrap();
+    let id = expired_account(&store).await;
+    let (port, _) = spawn_rotating_server("1//first", "openid").await;
+    let auth = GoogleAuth::with_endpoints(
+        store.clone(),
+        OAuthClientConfig::new("cid", "csec"),
+        mock_endpoints(port),
+        PlainTcp,
+    );
+    let refreshed = auth.access_token(&id).await;
+    assert!(
+        matches!(refreshed, Err(heiko_ai::google::GoogleError::ScopeMissing)),
+        "{refreshed:?}"
+    );
+    let saved = store.load_account(&id).await.unwrap().unwrap();
+    assert_eq!(saved.tokens.unwrap().refresh_token, "1//rotated-1");
+}

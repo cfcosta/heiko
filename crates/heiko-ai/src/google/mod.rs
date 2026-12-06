@@ -341,10 +341,11 @@ impl<D: Dialer> GoogleAuth<D> {
             tokens: Some(Tokens {
                 access_token: token.access_token,
                 refresh_token,
-                expires_at_ms: now.saturating_add(token.expires_in * 1000),
+                expires_at_ms: now
+                    .saturating_add(token.expires_in.saturating_mul(1000)),
                 refresh_expires_at_ms: token
                     .refresh_token_expires_in
-                    .map(|secs| now.saturating_add(secs * 1000)),
+                    .map(|secs| now.saturating_add(secs.saturating_mul(1000))),
                 scope,
             }),
             // Sign-in and refresh use separate server nonces, so the exchange
@@ -379,7 +380,15 @@ impl<D: Dialer> GoogleAuth<D> {
         {
             return Ok(tokens.access_token.clone());
         }
-        let refreshed = self.refresh_account(account).await?;
+        let _lock = self.store.lock(account).await?;
+        // Another instance may have refreshed while this one waited.
+        if let Some(record) = self.store.load_account(account).await?
+            && let Some(tokens) = &record.tokens
+            && tokens.expires_at_ms > now_ms().saturating_add(REFRESH_SKEW_MS)
+        {
+            return Ok(tokens.access_token.clone());
+        }
+        let refreshed = self.refresh_locked(account).await?;
         refreshed
             .tokens
             .map(|t| t.access_token)
@@ -389,6 +398,15 @@ impl<D: Dialer> GoogleAuth<D> {
     /// Refreshes the DPoP-bound grant for `account`, retrying at most once on
     /// `use_dpop_nonce` or `invalid_dpop_proof` (clock skew).
     pub async fn refresh_account(
+        &self,
+        account: &AccountId,
+    ) -> Result<AccountRecord, GoogleError> {
+        let _lock = self.store.lock(account).await?;
+        self.refresh_locked(account).await
+    }
+
+    /// [`Self::refresh_account`], with `account`'s lock held.
+    async fn refresh_locked(
         &self,
         account: &AccountId,
     ) -> Result<AccountRecord, GoogleError> {
@@ -467,23 +485,24 @@ impl<D: Dialer> GoogleAuth<D> {
             .map(ToOwned::to_owned)
             .or(nonce);
         let token = parse_token_response(&response, true)?;
+        let scope_missing = token
+            .scope
+            .as_deref()
+            .is_some_and(|scope| !has_plan_scope(scope));
 
-        if let Some(scope) = &token.scope
-            && !has_plan_scope(scope)
-        {
-            return Err(GoogleError::ScopeMissing);
-        }
-
+        // Saved even when the plan's scope is missing: Google may have
+        // rotated the refresh token, and the old one no longer works.
         let now = now_ms();
         record.tokens = Some(Tokens {
             access_token: token.access_token,
             refresh_token: token
                 .refresh_token
                 .unwrap_or(existing_tokens.refresh_token),
-            expires_at_ms: now.saturating_add(token.expires_in * 1000),
+            expires_at_ms: now
+                .saturating_add(token.expires_in.saturating_mul(1000)),
             refresh_expires_at_ms: token
                 .refresh_token_expires_in
-                .map(|secs| now.saturating_add(secs * 1000))
+                .map(|secs| now.saturating_add(secs.saturating_mul(1000)))
                 .or(existing_tokens.refresh_expires_at_ms),
             scope: token.scope.unwrap_or(existing_tokens.scope),
         });
@@ -492,6 +511,9 @@ impl<D: Dialer> GoogleAuth<D> {
             nonce: rotated_nonce,
         });
         self.store.save_account(&record).await?;
+        if scope_missing {
+            return Err(GoogleError::ScopeMissing);
+        }
         Ok(record)
     }
 
@@ -501,6 +523,9 @@ impl<D: Dialer> GoogleAuth<D> {
         &self,
         account: &AccountId,
     ) -> Result<Revocation, GoogleError> {
+        // Not while a refresh of it is under way, whose save would bring
+        // its tokens back.
+        let _lock = self.store.lock(account).await?;
         let Some(mut record) = self.store.load_account(account).await? else {
             return Ok(Revocation::Revoked);
         };
