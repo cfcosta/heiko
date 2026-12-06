@@ -824,3 +824,75 @@ fn a_ref_left_behind_is_written_before_the_workspace_goes() {
         committed.commit_id
     );
 }
+
+/// Files a run's process writes into its workspace after its last turn,
+/// unrecorded, any number of them (none too): forgetting the workspace
+/// commits them onto the run's head, so each reads back there; with
+/// none, the head stays where the turn left it.
+#[hegel::test(test_cases = 20)]
+fn forgetting_a_workspace_keeps_what_it_held(tc: TestCase) {
+    let stray: BTreeMap<String, String> = tc
+        .draw(
+            gs::vecs(hegel::tuples!(
+                gs::sampled_from(vec!["a.txt", "b.txt", "dir/c.txt"]),
+                gs::text().alphabet("xyz\n").max_size(12),
+            ))
+            .max_size(3),
+        )
+        .into_iter()
+        .map(|(path, text)| (path.to_owned(), text))
+        .collect();
+    let home = tempfile::tempdir().unwrap();
+    let checkout = common::checkout(home.path());
+    let trunk = checkout.trunk().unwrap();
+    let vcs = checkout.add_workspace("r0", &trunk).unwrap();
+    let dir = checkout.workspace_dir("r0");
+    std::fs::write(dir.join("run.txt"), "x\n").unwrap();
+    let committed =
+        block_on(vcs.commit_all("feat: run", run_head("r0"))).unwrap();
+    for (path, text) in &stray {
+        let file = dir.join(path);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(file, text).unwrap();
+    }
+
+    checkout.forget_workspace("r0").unwrap();
+    assert!(!dir.exists());
+    let head = checkout.head(&run_head("r0")).unwrap().unwrap();
+    if stray.is_empty() {
+        assert_eq!(head, committed.commit_id, "nothing to keep");
+    }
+    for (path, text) in &stray {
+        let kept = checkout.file_at(&head, path).unwrap();
+        assert_eq!(
+            kept.map(|(bytes, _)| bytes),
+            Some(text.as_bytes().to_vec()),
+            "{path} at the run's head"
+        );
+    }
+    assert_eq!(
+        checkout.file_at(&head, "run.txt").unwrap().map(|(b, _)| b),
+        Some(b"x\n".to_vec())
+    );
+}
+
+/// The case found: a file written after the sub-agent's last check was
+/// deleted with its workspace, recorded nowhere.
+#[test]
+fn a_file_written_after_the_last_turn_outlives_the_workspace() {
+    let home = tempfile::tempdir().unwrap();
+    let checkout = common::checkout(home.path());
+    let trunk = checkout.trunk().unwrap();
+    let vcs = checkout.add_workspace("r0", &trunk).unwrap();
+    let dir = checkout.workspace_dir("r0");
+    std::fs::write(dir.join("run.txt"), "x\n").unwrap();
+    block_on(vcs.commit_all("feat: run", run_head("r0"))).unwrap();
+    std::fs::write(dir.join("out.txt"), "late\n").unwrap();
+
+    checkout.forget_workspace("r0").unwrap();
+    let head = checkout.head(&run_head("r0")).unwrap().unwrap();
+    assert_eq!(
+        checkout.file_at(&head, "out.txt").unwrap().map(|(b, _)| b),
+        Some(b"late\n".to_vec())
+    );
+}

@@ -325,6 +325,16 @@ pub(crate) struct Worker {
 }
 
 impl Worker {
+    /// A worker on the workspace at `root`, loaded on first use: for a
+    /// job run where the caller already is, outside any [`Vcs`].
+    pub(crate) fn new(root: PathBuf, identity: Identity) -> Self {
+        Self {
+            root,
+            identity,
+            workspace: None,
+        }
+    }
+
     /// The workspace, loaded if needed.
     pub(crate) fn workspace(&mut self) -> Result<&mut Workspace, VcsError> {
         if self.workspace.is_none() {

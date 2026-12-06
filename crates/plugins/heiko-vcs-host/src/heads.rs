@@ -78,7 +78,7 @@ pub const RUN_HEAD_PREFIX: &str = "refs/heiko/runs/";
 
 /// The file in a workspace's `.jj` that names the run whose head the
 /// workspace's `@-` is.
-const CLAIM: &str = "heiko-run";
+pub(crate) const CLAIM: &str = "heiko-run";
 
 /// What runs' heads were named when they were bookmarks, before
 /// [`CheckoutRepo::move_run_heads`].

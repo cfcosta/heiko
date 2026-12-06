@@ -1545,6 +1545,33 @@ impl CheckoutRepo {
         })
     }
 
+    /// Commits what run workspace `name` holds that no turn recorded (a
+    /// file a process of its run wrote after its last turn) onto the
+    /// run's head, so forgetting the folder loses nothing: everything a
+    /// workspace held is tracked. One no run claims, or with nothing to
+    /// commit, is left as it is.
+    fn commit_unrecorded(&self, name: &str) -> Result<(), VcsError> {
+        let dir = self.workspace_dir(name);
+        let Ok(run) =
+            std::fs::read_to_string(dir.join(".jj").join(crate::heads::CLAIM))
+        else {
+            return Ok(());
+        };
+        let mut worker =
+            crate::vcs::Worker::new(dir, self.inner.identity.clone());
+        if crate::ops::working_copy(&mut worker)?.is_committed() {
+            return Ok(());
+        }
+        let head =
+            crate::Head::Run(heiko_agent::tool::RunId(run.trim().into()));
+        crate::ops::commit_all(
+            &mut worker,
+            "heiko: what the workspace held as it was forgotten".into(),
+            &head,
+        )?;
+        Ok(())
+    }
+
     /// Removes run `name`'s workspace, as `jj workspace remove` does: jj
     /// forgets it, the workspace store drops it, its Git worktree goes
     /// (`crate::worktree::unlink`, never another's), and its directory
@@ -1552,11 +1579,13 @@ impl CheckoutRepo {
     /// workspace goes: the main chat's stays, and so does one heiko did
     /// not make ([`Self::workspaces`]), and the directory of a workspace
     /// the person put where a run's would be. A removal cut off part way
-    /// is finished by the next.
+    /// is finished by the next. What it held that no turn recorded is
+    /// committed first ([`Self::commit_unrecorded`]).
     pub fn forget_workspace(&self, name: &str) -> Result<(), VcsError> {
         if name == self.main_workspace() {
             return Ok(());
         }
+        self.commit_unrecorded(name)?;
         let lock = self.lock()?;
         let git = lock.git()?;
         let repo = self.load_to_write(&git)?;
