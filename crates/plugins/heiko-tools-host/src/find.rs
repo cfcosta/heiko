@@ -222,11 +222,16 @@ fn run(
     let glob = glob(&pattern)?;
 
     let is_dir = search_path.is_dir();
-    let (files, skipped) = if is_dir {
+    let (mut files, skipped) = if is_dir {
         walk_files(&search_path, cancel)?
     } else {
         (vec![search_path.clone()], 0)
     };
+    // Only what is still beneath a confined root: a folder swapped for a
+    // symlink while the walk ran lists nothing outside.
+    if root.is_confined() {
+        files.retain(|file| root.place(file).is_ok_and(|place| place.exists()));
+    }
 
     let mut matched: Vec<String> = Vec::new();
     let mut limit_reached = false;

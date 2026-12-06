@@ -337,11 +337,14 @@ fn files_under(
 /// The match and context lines of one file, or `None` when it cannot be
 /// read or is not UTF-8.
 fn search_file(
+    root: &Root,
     searcher: &mut Searcher,
     matcher: &RegexMatcher,
     file: &Path,
 ) -> std::io::Result<Option<Vec<LineEntry>>> {
-    let Ok(bytes) = std::fs::read(file) else {
+    // Read beneath a confined root: a folder swapped for a symlink while
+    // the walk ran reads nothing outside.
+    let Ok(bytes) = root.place(file).and_then(|place| place.read()) else {
         return Ok(None);
     };
     if std::str::from_utf8(&bytes).is_err() {
@@ -376,6 +379,7 @@ enum FileSearch {
 }
 
 fn search_files(
+    root: &Root,
     files: &[PathBuf],
     matcher: &RegexMatcher,
     context: usize,
@@ -412,7 +416,8 @@ fn search_files(
             let Some(file) = files.get(index) else {
                 return Ok(());
             };
-            let result = match search_file(&mut searcher, matcher, file)? {
+            let result = match search_file(root, &mut searcher, matcher, file)?
+            {
                 Some(lines) => FileSearch::Searched(lines),
                 None => FileSearch::Skipped,
             };
@@ -509,7 +514,7 @@ fn run(
 
     let workers = std::thread::available_parallelism().map_or(1, |n| n.get());
     let results =
-        search_files(&files, &matcher, context, limit, workers, cancel)?;
+        search_files(root, &files, &matcher, context, limit, workers, cancel)?;
     let skipped = results.iter().fold(walker_skipped, |count, result| {
         count + usize::from(matches!(result, FileSearch::Skipped))
     });
@@ -693,6 +698,7 @@ mod tests {
         let matcher = RegexMatcherBuilder::new().build("NEEDLE").unwrap();
         let searched = |limit| {
             search_files(
+                &Root::new(dir.path()),
                 &files,
                 &matcher,
                 0,

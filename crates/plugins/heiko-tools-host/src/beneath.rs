@@ -92,3 +92,119 @@ pub async fn blocking<T: Send + 'static>(
         .await
         .map_err(io::Error::other)?
 }
+
+/// A folder to list, opened at a plain path or beneath a confined root:
+/// what `ls` reads of it never leaves the root when confined.
+pub enum Folder {
+    Free(PathBuf),
+    Beneath(Dir),
+}
+
+/// What a folder's entry is, as `ls` shows it (symlinks followed).
+pub struct Stat {
+    pub is_dir: bool,
+    pub is_file: bool,
+    pub len: u64,
+    pub modified: Option<std::time::SystemTime>,
+}
+
+impl Place {
+    /// The folder at this place.
+    pub fn folder(&self) -> io::Result<Folder> {
+        match self {
+            Self::Free(path) => Ok(Folder::Free(path.clone())),
+            Self::Beneath { dir, path } if path.as_os_str().is_empty() => {
+                Ok(Folder::Beneath(dir.try_clone()?))
+            }
+            Self::Beneath { dir, path } => {
+                Ok(Folder::Beneath(dir.open_dir(path)?))
+            }
+        }
+    }
+}
+
+impl Folder {
+    /// Its entries' names, each `None` when it could not be read.
+    pub fn names(&self) -> io::Result<Vec<Option<String>>> {
+        let name =
+            |name: std::ffi::OsString| name.to_string_lossy().into_owned();
+        Ok(match self {
+            Self::Free(path) => std::fs::read_dir(path)?
+                .map(|entry| entry.ok().map(|entry| name(entry.file_name())))
+                .collect(),
+            Self::Beneath(dir) => dir
+                .entries()?
+                .map(|entry| entry.ok().map(|entry| name(entry.file_name())))
+                .collect(),
+        })
+    }
+
+    /// What entry `name` is, symlinks followed (beneath the root only,
+    /// when confined).
+    pub fn stat(&self, name: &str) -> io::Result<Stat> {
+        Ok(match self {
+            Self::Free(path) => {
+                let meta = std::fs::metadata(path.join(name))?;
+                Stat {
+                    is_dir: meta.is_dir(),
+                    is_file: meta.is_file(),
+                    len: meta.len(),
+                    modified: meta.modified().ok(),
+                }
+            }
+            Self::Beneath(dir) => {
+                let meta = dir.metadata(name)?;
+                Stat {
+                    is_dir: meta.is_dir(),
+                    is_file: meta.is_file(),
+                    len: meta.len(),
+                    modified: meta.modified().ok().map(|time| time.into_std()),
+                }
+            }
+        })
+    }
+
+    /// Where entry `name` points when it is a symlink.
+    pub fn link_target(&self, name: &str) -> io::Result<Option<PathBuf>> {
+        match self {
+            Self::Free(path) => {
+                let full = path.join(name);
+                if std::fs::symlink_metadata(&full)?.file_type().is_symlink() {
+                    std::fs::read_link(full).map(Some)
+                } else {
+                    Ok(None)
+                }
+            }
+            Self::Beneath(dir) => {
+                if dir.symlink_metadata(name)?.file_type().is_symlink() {
+                    dir.read_link_contents(name).map(Some)
+                } else {
+                    Ok(None)
+                }
+            }
+        }
+    }
+
+    /// How many entries folder `name` holds, and whether every one
+    /// could be read.
+    pub fn count(&self, name: &str) -> io::Result<(u64, bool)> {
+        let tally = |entries: &mut dyn Iterator<Item = bool>| {
+            let mut count = 0u64;
+            let mut whole = true;
+            for ok in entries {
+                count += 1;
+                whole &= ok;
+            }
+            (count, whole)
+        };
+        Ok(match self {
+            Self::Free(path) => tally(
+                &mut std::fs::read_dir(path.join(name))?
+                    .map(|entry| entry.is_ok()),
+            ),
+            Self::Beneath(dir) => {
+                tally(&mut dir.read_dir(name)?.map(|entry| entry.is_ok()))
+            }
+        })
+    }
+}

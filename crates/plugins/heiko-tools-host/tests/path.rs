@@ -383,3 +383,84 @@ fn confined_root_rejects_home_parent_absolute_and_symlink_escapes() {
     let new_file = root.resolve_checked("sub/brand-new.txt").unwrap();
     assert!(new_file.starts_with(std::fs::canonicalize(&workspace).unwrap()));
 }
+
+/// A run's process flips a folder of a confined workspace between a real
+/// folder and a symlink to one outside, holding a secret, while `grep`,
+/// `ls` and `find` read the workspace over and over: no output ever shows
+/// the secret or the name of the file beside it.
+#[hegel::test(test_cases = 6)]
+fn read_only_tools_never_read_through_a_swapped_folder(tc: hegel::TestCase) {
+    use std::sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    };
+
+    use heiko_agent::tool::{AgentTool, ToolCtx};
+    use heiko_tools_host::{find::Find, grep::Grep, ls::Ls, path::Root};
+    let rounds = tc.draw(
+        hegel::generators::integers::<usize>()
+            .min_value(20)
+            .max_value(80),
+    );
+    let base = tempfile::tempdir().unwrap();
+    let root = base.path().join("root");
+    let outside = base.path().join("outside");
+    std::fs::create_dir_all(root.join("d")).unwrap();
+    std::fs::write(root.join("d").join("inside.txt"), "plain\n").unwrap();
+    std::fs::create_dir_all(&outside).unwrap();
+    std::fs::write(outside.join("leaked.txt"), "SECRET\n").unwrap();
+    let stop = Arc::new(AtomicBool::new(false));
+    let flipper = {
+        let (root, outside, stop) =
+            (root.clone(), outside.clone(), stop.clone());
+        std::thread::spawn(move || {
+            let (d, aside) = (root.join("d"), root.join("d-real"));
+            while !stop.load(Ordering::Relaxed) {
+                if std::fs::rename(&d, &aside).is_ok() {
+                    let _ = std::os::unix::fs::symlink(&outside, &d);
+                    std::thread::yield_now();
+                    let _ = std::fs::remove_file(&d);
+                    let _ = std::fs::rename(&aside, &d);
+                }
+            }
+        })
+    };
+    let confined = Root::confined(&root);
+    let tools: Vec<(Box<dyn AgentTool>, serde_json::Value)> = vec![
+        (
+            Box::new(Grep::new(confined.clone())),
+            serde_json::json!({ "pattern": "SECRET|leaked", "path": "d" }),
+        ),
+        (
+            Box::new(Ls::new(confined.clone())),
+            serde_json::json!({ "path": "d" }),
+        ),
+        (
+            Box::new(Find::new(confined.clone())),
+            serde_json::json!({ "pattern": "*", "path": "d" }),
+        ),
+    ];
+    for _ in 0..rounds {
+        for (tool, args) in &tools {
+            let args = tool.prepare_arguments(args.clone());
+            if let Ok(output) =
+                heiko_testing::block_on(tool.call(args, ToolCtx::detached()))
+            {
+                let shown =
+                    format!("{:?} {:?}", output.content, output.details);
+                assert!(
+                    !shown.contains("SECRET"),
+                    "{} read the secret: {shown}",
+                    tool.name()
+                );
+                assert!(
+                    !shown.contains("leaked"),
+                    "{} listed outside: {shown}",
+                    tool.name()
+                );
+            }
+        }
+    }
+    stop.store(true, Ordering::Relaxed);
+    flipper.join().unwrap();
+}

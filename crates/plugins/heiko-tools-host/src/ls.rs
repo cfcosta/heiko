@@ -3,7 +3,7 @@
 //! [`Listing`] in the details, with each entry's kind, size, age and
 //! whether `.gitignore` leaves it out.
 
-use std::{collections::HashSet, fs::Metadata, path::Path, time::UNIX_EPOCH};
+use std::{collections::HashSet, path::Path, time::UNIX_EPOCH};
 
 use async_trait::async_trait;
 use heiko_agent::{
@@ -18,6 +18,7 @@ use tokio_util::sync::CancellationToken;
 
 use crate::{
     ABORTED,
+    beneath::{Folder, Stat},
     details::{Entry, EntryKind, Listing},
     path::Root,
     truncate::{MAX_BYTES, format_size, truncate_head},
@@ -156,8 +157,19 @@ fn run(
     }
     let limit = args.limit.unwrap_or(DEFAULT_LIMIT) as usize;
 
-    let read_dir = match std::fs::read_dir(&dir_path) {
-        Ok(read_dir) => read_dir,
+    // Read through a handle on the folder, beneath the root when
+    // confined: a folder swapped for a symlink after the check lists
+    // nothing outside.
+    let folder = match root.place(&dir_path).and_then(|place| place.folder()) {
+        Ok(folder) => folder,
+        Err(err) => {
+            return Err(ToolError::from(format!(
+                "Cannot read directory: {err}"
+            )));
+        }
+    };
+    let listed = match folder.names() {
+        Ok(listed) => listed,
         Err(err) => {
             return Err(ToolError::from(format!(
                 "Cannot read directory: {err}"
@@ -166,12 +178,10 @@ fn run(
     };
     let mut complete = true;
     let mut names = Vec::new();
-    for result in read_dir {
-        match result {
-            Ok(entry) => {
-                names.push(entry.file_name().to_string_lossy().into_owned())
-            }
-            Err(_) => complete = false,
+    for name in listed {
+        match name {
+            Some(name) => names.push(name),
+            None => complete = false,
         }
     }
     // Case-insensitively, and names equal but for case in byte order,
@@ -197,17 +207,16 @@ fn run(
             limit_reached = true;
             break;
         }
-        let full = dir_path.join(name);
-        let meta = match std::fs::metadata(&full) {
+        let meta = match folder.stat(name) {
             Ok(meta) => meta,
             Err(_) => {
                 complete = false;
                 continue;
             }
         };
-        let suffix = if meta.is_dir() { "/" } else { "" };
+        let suffix = if meta.is_dir { "/" } else { "" };
         results.push(format!("{name}{suffix}"));
-        let (record, entry_complete) = entry(name, &full, &meta, &kept);
+        let (record, entry_complete) = entry(name, &folder, &meta, &kept);
         complete &= entry_complete;
         entries.push(record);
     }
@@ -266,48 +275,34 @@ fn run(
 /// model's `/` does.
 fn entry(
     name: &str,
-    full: &Path,
-    meta: &Metadata,
+    folder: &Folder,
+    meta: &Stat,
     kept: &Option<HashSet<String>>,
 ) -> (Entry, bool) {
     let mut complete = true;
-    let target = match std::fs::symlink_metadata(full) {
-        Ok(link) if link.file_type().is_symlink() => {
-            match std::fs::read_link(full) {
-                Ok(target) => Some(target.to_string_lossy().into_owned()),
-                Err(_) => {
-                    complete = false;
-                    None
-                }
-            }
+    let target = match folder.link_target(name) {
+        Ok(target) => {
+            target.map(|target| target.to_string_lossy().into_owned())
         }
-        Ok(_) => None,
         Err(_) => {
             complete = false;
             None
         }
     };
-    let kind = match (&target, meta.is_dir()) {
+    let kind = match (&target, meta.is_dir) {
         (Some(_), true) => EntryKind::SymlinkDir,
         (Some(_), false) => EntryKind::Symlink,
         (None, true) => EntryKind::Dir,
         (None, false) => EntryKind::File,
     };
     let modified = meta
-        .modified()
-        .ok()
+        .modified
         .and_then(|time| time.duration_since(UNIX_EPOCH).ok())
         .and_then(|age| i64::try_from(age.as_secs()).ok());
-    let items = if meta.is_dir() {
-        match std::fs::read_dir(full) {
-            Ok(read_dir) => {
-                let mut count = 0;
-                for child in read_dir {
-                    count += 1;
-                    if child.is_err() {
-                        complete = false;
-                    }
-                }
+    let items = if meta.is_dir {
+        match folder.count(name) {
+            Ok((count, whole)) => {
+                complete &= whole;
                 Some(count)
             }
             Err(_) => {
@@ -322,7 +317,7 @@ fn entry(
         Entry {
             name: name.to_owned(),
             kind,
-            size: meta.is_file().then_some(meta.len()),
+            size: meta.is_file.then_some(meta.len),
             modified,
             items,
             target,
