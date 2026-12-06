@@ -441,3 +441,86 @@ fn resizing_keeps_the_text() {
     assert_eq!(terminal.size(), Size { cols: 20, rows: 5 });
     assert_eq!(terminal.text().unwrap(), "0123456789abcdef\nx\n");
 }
+
+/// What a program writes that moves rows into the scrollback, besides
+/// text: line feeds, index (`ESC D`) and scroll up (`CSI n S`), which
+/// scrolls up to a whole screen in a few bytes.
+fn scrolling_output(tc: &TestCase, rows: u16) -> Vec<u8> {
+    let ops = tc.draw(gs::vecs(gs::integers::<u8>().max_value(4)).max_size(60));
+    let mut out = Vec::new();
+    for (i, op) in ops.into_iter().enumerate() {
+        match op {
+            0 => out.extend(format!("line {i}\r\n").bytes()),
+            1 => out.extend(b"\x1bD"),
+            2 => {
+                let n =
+                    tc.draw(gs::integers::<u16>().min_value(1).max_value(rows));
+                let times = tc.draw(gs::integers::<usize>().max_value(1500));
+                for _ in 0..times {
+                    out.extend(format!("\x1b[{n}S").bytes());
+                }
+            }
+            3 => out.extend(b"\x1b[S"),
+            _ => out.extend(format!("w{i}").bytes()),
+        }
+    }
+    out
+}
+
+/// A recording terminal with no scrollback to speak of reads the same as
+/// one that keeps every row: its recorded text then `text` is the
+/// keeping terminal's `text`, for output that scrolls rows away in every
+/// way, even thousands of rows in one write.
+#[hegel::test(test_cases = 100)]
+fn recording_keeps_what_an_unbounded_scrollback_keeps(tc: TestCase) {
+    let size = Size { cols: 12, rows: 5 };
+    let output = scrolling_output(&tc, size.rows);
+    let mut keeping = Terminal::new(Options {
+        size,
+        scrollback: usize::MAX >> 4,
+        record: false,
+    })
+    .unwrap();
+    keeping.write(&output).unwrap();
+
+    let mut recording = Terminal::new(Options {
+        size,
+        scrollback: 0,
+        record: true,
+    })
+    .unwrap();
+    let mut seen = String::new();
+    for chunk in chunks(&output, &tc) {
+        recording.write(&chunk).unwrap();
+        seen.push_str(&recording.take_recorded());
+    }
+    seen.push_str(&recording.text().unwrap());
+    assert_eq!(seen, keeping.text().unwrap());
+}
+
+/// The case found: thousands of scroll ups in one write moved more
+/// rows by than the scrollback held between two recordings, and blank
+/// rows they scrolled away were lost from the recording.
+#[test]
+fn scrolling_a_screen_at_a_time_loses_no_row() {
+    let size = Size { cols: 12, rows: 5 };
+    let mut output = b"line 0\r\nline 1\r\n".to_vec();
+    output.extend(b"\x1b[1S".repeat(383));
+    output.extend(b"\x1b[5S".repeat(1352));
+    let mut keeping = Terminal::new(Options {
+        size,
+        scrollback: usize::MAX >> 4,
+        record: false,
+    })
+    .unwrap();
+    keeping.write(&output).unwrap();
+    let mut recording = Terminal::new(Options {
+        size,
+        scrollback: 0,
+        record: true,
+    })
+    .unwrap();
+    recording.write(&output).unwrap();
+    let all = recording.take_recorded() + &recording.text().unwrap();
+    assert_eq!(all, keeping.text().unwrap());
+}

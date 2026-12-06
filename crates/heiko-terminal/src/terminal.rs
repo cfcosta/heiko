@@ -81,11 +81,29 @@ pub enum Scroll {
     Delta(isize),
 }
 
-/// While recording, [`Terminal::write`] feeds bytes in pieces of at
-/// most this many, recording after each. One byte moves the cursor down
-/// at most one row, so at most this many rows can scroll into the
-/// scrollback between two recordings.
-const RECORD_PIECE: usize = 4096;
+/// While recording, at most this many rows scroll into the scrollback
+/// between two recordings: [`Terminal::write`] feeds bytes in pieces
+/// small enough ([`record_piece`]).
+const RECORD_ROWS: usize = 4096;
+
+/// How many bytes [`Terminal::write`] feeds between two recordings on a
+/// screen `rows` high, so no more than [`RECORD_ROWS`] rows scroll by.
+/// A line feed scrolls one row a byte, but a scroll up (`CSI n S`)
+/// scrolls up to a whole screen in as few as three bytes (`CSI S` is
+/// one row; a count of `rows` takes its digits too).
+fn record_piece(rows: u16) -> usize {
+    let rows_per_byte = usize::from(rows).div_ceil(3).max(1);
+    (RECORD_ROWS / rows_per_byte).max(1)
+}
+
+/// The scrollback a recording terminal of `size` keeps, at least
+/// `asked`: room for the rows that scroll by between two recordings.
+fn record_scrollback(size: Size, asked: usize) -> usize {
+    let needed = (RECORD_ROWS + usize::from(size.rows))
+        * usize::from(size.cols)
+        * RECORD_BYTES_PER_CELL;
+    asked.max(needed)
+}
 
 /// Bytes of scrollback per cell to allow for when recording: libghostty
 /// takes about 9 per cell, and this leaves room for styles and
@@ -105,6 +123,8 @@ pub struct Terminal {
     // Declared before `inner`, so they are dropped first.
     mark: Option<TrackedGridRef>,
     recording: bool,
+    /// The scrollback asked for, which recording may raise.
+    scrollback: usize,
     recorded: String,
     render: RenderState<'static>,
     rows_iter: RowIterator<'static>,
@@ -126,10 +146,7 @@ impl Terminal {
     pub fn new(options: Options) -> Result<Self, Error> {
         let Size { cols, rows } = options.size;
         let scrollback = if options.record {
-            let needed = (RECORD_PIECE + usize::from(rows))
-                * usize::from(cols)
-                * RECORD_BYTES_PER_CELL;
-            options.scrollback.max(needed)
+            record_scrollback(options.size, options.scrollback)
         } else {
             options.scrollback
         };
@@ -138,6 +155,7 @@ impl Terminal {
         Ok(Self {
             mark: None,
             recording: options.record,
+            scrollback: options.scrollback,
             recorded: String::new(),
             render: RenderState::new()?,
             rows_iter: RowIterator::new()?,
@@ -166,7 +184,7 @@ impl Terminal {
             self.inner.vt_write(bytes);
             return Ok(());
         }
-        for piece in bytes.chunks(RECORD_PIECE) {
+        for piece in bytes.chunks(record_piece(self.size().rows)) {
             self.inner.vt_write(piece);
             self.record()?;
         }
@@ -176,6 +194,12 @@ impl Terminal {
     /// Resizes to `size`. The primary screen reflows its soft-wrapped
     /// lines; the alternate screen does not.
     pub fn resize(&mut self, size: Size) -> Result<(), Error> {
+        if self.recording {
+            self.inner.set_scrollback_max_bytes(Some(record_scrollback(
+                size,
+                self.scrollback,
+            )))?;
+        }
         self.inner.resize(size.cols, size.rows, 1, 1)?;
         Ok(())
     }
