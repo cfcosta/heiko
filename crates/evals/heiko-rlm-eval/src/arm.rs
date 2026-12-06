@@ -166,6 +166,12 @@ pub async fn agent(
         .plugin(CodingTools::new(Root::new(repo.to_owned())));
     if arm.codemode() {
         let mut codemode = Codemode::new(None);
+        if heiko_ai::model::family_version(model)
+            .is_some_and(|(family, _)| family == "luna")
+        {
+            codemode = codemode
+                .with_direct_tools(heiko_codemode_host::FAST_TIER_DIRECT_TOOLS);
+        }
         if arm.wide() {
             codemode = codemode.with_inference_limits(wide_limits());
         }

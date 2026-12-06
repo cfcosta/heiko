@@ -233,7 +233,10 @@ async fn drive(
     let thread = match setup {
         Ok(thread) => thread,
         Err(error @ mlua::Error::SyntaxError { .. }) => {
-            return Err(Failure::Error(error_text(&error)));
+            return Err(Failure::Error(with_syntax_hints(
+                code,
+                error_text(&error),
+            )));
         }
         Err(error) => return Err(Failure::Sandbox(error_text(&error))),
     };
@@ -388,6 +391,41 @@ fn with_line(message: String, traceback: &str) -> String {
         Some(line) => format!("{CHUNK}:{line}: {message}"),
         None => message,
     }
+}
+
+/// Appends targeted Luau syntax hints when a compile error exhibits a common
+/// JavaScript/Python-ism (`{ key: value }`, backtick raw strings, or `!=`).
+fn with_syntax_hints(code: &str, mut message: String) -> String {
+    let error_line = message
+        .split_once(':')
+        .and_then(|(_, rest)| rest.split_once(':'))
+        .and_then(|(line, _)| line.parse::<usize>().ok())
+        .and_then(|n| n.checked_sub(1))
+        .and_then(|idx| code.lines().nth(idx))
+        .unwrap_or("");
+
+    let mut hints = Vec::new();
+    if message.contains("Expected identifier when parsing method name")
+        || message.contains("got ':'")
+        || (error_line.contains('{') && error_line.contains(':'))
+    {
+        hints.push(
+            "Luau table value literals use '=' (`{ key = value }`), not ':' (`:` is method-call / type syntax).",
+        );
+    }
+    if code.contains('`') {
+        hints.push(
+            "Luau backtick strings (`` `...` ``) interpolate `{expr}` and backslash escapes; use `[=[ ... ]=]` for raw shell commands, regexes, or multi-line text.",
+        );
+    }
+    if message.contains("'!='") || error_line.contains("!=") {
+        hints.push("Luau inequality is `~=`, not `!=`.");
+    }
+    if !hints.is_empty() {
+        message.push_str("\nHint: ");
+        message.push_str(&hints.join(" "));
+    }
+    message
 }
 
 /// Everything a script's globals share.

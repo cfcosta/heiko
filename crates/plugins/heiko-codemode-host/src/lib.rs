@@ -14,7 +14,7 @@ mod module_tools;
 pub mod plugin;
 pub mod repository_modules;
 
-pub use half::CodemodeHost;
+pub use half::{CodemodeHost, FAST_TIER_DIRECT_TOOLS};
 // What a script returns, as the interface half reads it.
 pub use heiko_codemode::{
     CallRow,

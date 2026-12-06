@@ -265,3 +265,100 @@ fn luau_engine_preempts_timeout_cancel_and_memory_exhaustion() {
         "expected memory limit failure, got Ok"
     );
 }
+
+fn syntax_error(code: &str) -> String {
+    let outcome = block_on(run(
+        Arc::new(EmptyHost),
+        Request {
+            call_id: "syn".into(),
+            source: Source {
+                code: code.to_owned(),
+                options: Options::default(),
+            },
+            store: Snapshot::default(),
+            cancel: CancellationToken::new(),
+            inputs: Vec::new(),
+        },
+    ));
+    match outcome.failure {
+        Some(Failure::Error(message)) => message,
+        other => {
+            panic!("expected syntax Failure::Error for `{code}`, got {other:?}")
+        }
+    }
+}
+
+/// Pin: common JS/Python-isms observed in live model traces (`{ cmd: '...' }`,
+/// `{ cmd: `...{f}...` }`, and `a != b`) produce actionable Luau syntax hints,
+/// whereas ordinary Luau syntax errors carry no spurious hint.
+#[test]
+fn syntax_errors_surface_targeted_luau_hints_without_false_positives() {
+    let colon =
+        syntax_error("return tools.exec_command({ cmd: 'head -60 a.txt' })");
+    assert!(colon.starts_with("codemode:1: "), "{colon}");
+    assert!(
+        colon.contains("Hint: Luau table value literals use '='"),
+        "missing colon hint: {colon}"
+    );
+    assert!(
+        !colon.contains("backtick"),
+        "unexpected backtick hint: {colon}"
+    );
+
+    let both = syntax_error(
+        "return tools.exec_command({ cmd: `python -c \"print(f'{1:03}')\"` })",
+    );
+    assert!(
+        both.contains("Luau table value literals use '='")
+            && both.contains("Luau backtick strings"),
+        "expected both colon and backtick hints on combined JS-ism: {both}"
+    );
+
+    let neq = syntax_error("local x = 1\nif x != 2 then return x end");
+    assert!(neq.starts_with("codemode:2: "), "{neq}");
+    assert!(
+        neq.contains("Hint: Luau inequality is `~=`, not `!=`."),
+        "missing != hint: {neq}"
+    );
+
+    let plain = syntax_error("local x =\n\nreturn 1 +");
+    assert!(plain.starts_with("codemode:3: "), "{plain}");
+    assert!(
+        !plain.contains("Hint:"),
+        "unexpected hint on plain syntax error: {plain}"
+    );
+}
+
+/// Property: across generated identifier/value pairs, JS-style `{ k: v }`,
+/// malformed backtick templates, and `!=` comparisons always attach their
+/// corresponding hint while preserving the `codemode:<line>:` prefix.
+#[hegel::test(test_cases = 60)]
+fn syntax_hints_cover_js_colon_backtick_and_bang_eq_forms(tc: TestCase) {
+    let key =
+        tc.draw(gs::sampled_from(vec!["cmd", "path", "pattern", "limit"]));
+    let prefix_lines =
+        tc.draw(gs::integers::<usize>().min_value(0).max_value(3));
+    let pad = "local _ = 0\n".repeat(prefix_lines);
+    let expected_prefix = format!("codemode:{}: ", prefix_lines + 1);
+
+    let form = tc.draw(gs::integers::<u8>().min_value(0).max_value(2));
+    match form {
+        0 => {
+            let msg = syntax_error(&format!("{pad}return {{ {key}: 'val' }}"));
+            assert!(msg.starts_with(&expected_prefix), "{msg}");
+            assert!(msg.contains("Luau table value literals use '='"), "{msg}");
+        }
+        1 => {
+            let msg = syntax_error(&format!("{pad}return `bad {{1:03}}`"));
+            assert!(msg.starts_with(&expected_prefix), "{msg}");
+            assert!(msg.contains("Luau backtick strings"), "{msg}");
+        }
+        _ => {
+            let msg = syntax_error(&format!(
+                "{pad}if {key} != nil then return 1 end"
+            ));
+            assert!(msg.starts_with(&expected_prefix), "{msg}");
+            assert!(msg.contains("Luau inequality is `~=`"), "{msg}");
+        }
+    }
+}

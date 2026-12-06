@@ -84,8 +84,9 @@ add it with `Agent::plugin(Codemode::new(..))`";
 
 /// The heading of the signatures `start` puts in the run's context.
 pub const CONTEXT_HEADING: &str = "Tools a `codemode` script can call, as \
-Luau signatures. Others may be callable too: find them with \
-`search_tools(query)`.";
+Luau signatures (types write `{ key: T }`, but table literals MUST use `=`, \
+as in `{ key = [=[raw]=] }`, never `:` or backticks). Others may be callable \
+too: find them with `search_tools(query)`.";
 
 /// The Codemode plugin: adds the `codemode` tool, and lists the run's
 /// direct tools' signatures in its context.

@@ -14,11 +14,22 @@ use crate::{
     task::{Kind, Score},
 };
 
+/// One recorded tool call in an evaluation trial.
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+pub struct CallTrace {
+    pub id: String,
+    pub tool: String,
+    pub nested: bool,
+    pub is_error: bool,
+    pub args: serde_json::Value,
+    pub output_preview: String,
+}
+
 /// Follows a run's events.
 #[derive(Debug, Default)]
 pub struct Meter {
     turns: u32,
-    calls: Vec<(String, String, bool, bool)>,
+    calls: Vec<CallTrace>,
     usage: Usage,
 }
 
@@ -32,21 +43,29 @@ impl Meter {
             RunEvent::ToolStart {
                 call_id,
                 tool,
+                args,
                 parent,
                 ..
-            } => self.calls.push((
-                call_id.clone(),
-                tool.to_string(),
-                parent.is_some(),
-                false,
-            )),
+            } => self.calls.push(CallTrace {
+                id: call_id.clone(),
+                tool: tool.to_string(),
+                nested: parent.is_some(),
+                is_error: false,
+                args: args.clone(),
+                output_preview: String::new(),
+            }),
             RunEvent::ToolEnd {
-                call_id, is_error, ..
+                call_id,
+                output,
+                is_error,
+                ..
             } => {
                 if let Some(call) =
-                    self.calls.iter_mut().rev().find(|c| &c.0 == call_id)
+                    self.calls.iter_mut().rev().find(|c| c.id == *call_id)
                 {
-                    call.3 = *is_error;
+                    call.is_error = *is_error;
+                    call.output_preview =
+                        output.text_content().chars().take(600).collect();
                 }
             }
             _ => {}
@@ -69,16 +88,22 @@ impl Meter {
             }
         };
         let tool_calls = |nested: bool| {
-            self.calls.iter().filter(|c| c.2 == nested).count() as u32
+            self.calls.iter().filter(|c| c.nested == nested).count() as u32
         };
+        let tool_errors = self
+            .calls
+            .iter()
+            .filter(|c| !c.nested && c.is_error)
+            .count() as u32;
         let infer: Vec<_> =
-            self.calls.iter().filter(|c| c.1 == "infer").collect();
+            self.calls.iter().filter(|c| c.tool == "infer").collect();
         Run {
             turns: self.turns,
             tool_calls: tool_calls(false),
+            tool_errors,
             nested_calls: tool_calls(true),
             infer_calls: infer.len() as u32,
-            infer_failed: infer.iter().filter(|c| c.3).count() as u32,
+            infer_failed: infer.iter().filter(|c| c.is_error).count() as u32,
             input_tokens: usage.input,
             output_tokens: usage.output,
             cached_tokens: usage.cache_read,
@@ -86,6 +111,7 @@ impl Meter {
             wall_ms: wall.as_millis() as u64,
             stop,
             reply,
+            trace: self.calls.clone(),
         }
     }
 }
@@ -104,6 +130,7 @@ fn stop_name(stop: &StopReason) -> String {
 pub struct Run {
     pub turns: u32,
     pub tool_calls: u32,
+    pub tool_errors: u32,
     /// Calls tools made through the loop (a script's).
     pub nested_calls: u32,
     /// Sub-model calls from scripts (`tools.infer`).
@@ -117,6 +144,7 @@ pub struct Run {
     pub wall_ms: u64,
     pub stop: String,
     pub reply: String,
+    pub trace: Vec<CallTrace>,
 }
 
 /// One trial: a task at a size, under an arm.
