@@ -255,6 +255,57 @@ mod tests {
 
     use super::*;
 
+    /// A JSON value within what a Luau double holds: integers within
+    /// ±2^53, finite floats, empty arrays, keys that look like indexes.
+    fn json(tc: &hegel::TestCase, depth: usize) -> Value {
+        let leaf = depth == 0 || tc.draw(gs::booleans());
+        if leaf {
+            return match tc.draw(gs::integers::<u8>().max_value(4)) {
+                0 => Value::Null,
+                1 => Value::Bool(tc.draw(gs::booleans())),
+                2 => Value::from(
+                    tc.draw(
+                        gs::integers::<i64>()
+                            .min_value(-(1 << 53))
+                            .max_value(1 << 53),
+                    ),
+                ),
+                3 => number(tc.draw(
+                    gs::floats::<f64>().allow_nan(false).allow_infinity(false),
+                )),
+                _ => Value::String(tc.draw(gs::text().max_size(4))),
+            };
+        }
+        if tc.draw(gs::booleans()) {
+            let n = tc.draw(gs::integers::<usize>().max_value(3));
+            Value::Array((0..n).map(|_| json(tc, depth - 1)).collect())
+        } else {
+            let keys = tc.draw(
+                gs::vecs(gs::sampled_from(vec![
+                    "1", "2", "0", "a", "-1", "1.5", "",
+                ]))
+                .max_size(3),
+            );
+            Value::Object(
+                keys.into_iter()
+                    .map(|key| (key.to_owned(), json(tc, depth - 1)))
+                    .collect(),
+            )
+        }
+    }
+
+    /// What goes into Luau comes back as it was: `from_lua(to_lua(v))`
+    /// is `v` for any JSON a Luau double can hold.
+    #[hegel::test(test_cases = 300)]
+    fn json_round_trips_through_luau(tc: hegel::TestCase) {
+        let value = json(&tc, 3);
+        let lua = Lua::new();
+        let back = to_lua(&lua, &value)
+            .map_err(|error| error.to_string())
+            .and_then(|lua_value| from_lua(&lua, &lua_value));
+        assert_eq!(back, Ok(value));
+    }
+
     fn measure(value: &Value) -> (usize, usize) {
         match value {
             Value::Null | Value::Bool(_) | Value::Number(_) => (1, 0),
