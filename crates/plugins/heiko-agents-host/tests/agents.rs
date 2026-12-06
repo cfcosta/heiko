@@ -54,6 +54,8 @@ return heiko.agent { triggers = {
 struct Conversation {
     running: AtomicBool,
     refuse: AtomicBool,
+    /// The agent's chat cannot be had, as when its repository is gone.
+    no_chat: AtomicBool,
     listed: Mutex<Vec<String>>,
     turns: Mutex<Vec<Turn>>,
 }
@@ -74,7 +76,13 @@ impl Conversations for Conversation {
         _run: Option<&str>,
     ) -> HostFuture<'_, anyhow::Result<String>> {
         let chat = format!("chat-of-{repo}");
-        Box::pin(async move { Ok(chat) })
+        let gone = self.no_chat.load(Ordering::SeqCst);
+        Box::pin(async move {
+            if gone {
+                anyhow::bail!("no chat for {chat}");
+            }
+            Ok(chat)
+        })
     }
 
     fn running(&self, _run: &str) -> bool {
@@ -1705,6 +1713,7 @@ struct AgentsLifecycleMachine {
     paused: bool,
     running: bool,
     refuse: bool,
+    no_chat: bool,
     retry_at: Option<i64>,
     /// Total tokens recorded in host charges today.
     charged_today: u64,
@@ -1740,6 +1749,7 @@ impl AgentsLifecycleMachine {
             paused: false,
             running: false,
             refuse: false,
+            no_chat: false,
             retry_at: None,
             charged_today: 0,
             observed_used: 0,
@@ -1808,6 +1818,18 @@ impl AgentsLifecycleMachine {
             .store(self.refuse, Ordering::SeqCst);
     }
 
+    /// The agent's chat comes and goes: while it is gone, a turn due
+    /// waits and is tried again later, nothing taken from the queue.
+    #[rule]
+    fn chat_comes_or_goes(&mut self, tc: hegel::TestCase) {
+        self.no_chat = tc.draw(hegel::generators::booleans());
+        self.fixture
+            .host
+            .conversation
+            .no_chat
+            .store(self.no_chat, Ordering::SeqCst);
+    }
+
     #[rule]
     fn charge_tokens(&mut self, tc: hegel::TestCase) {
         let tokens =
@@ -1856,7 +1878,7 @@ impl AgentsLifecycleMachine {
             && self.observed_used < self.cap_today;
 
         let turns = self.fixture.turns();
-        if should_try && !self.refuse {
+        if should_try && !self.refuse && !self.no_chat {
             assert_eq!(
                 turns.len(),
                 before + 1,
@@ -1886,7 +1908,7 @@ impl AgentsLifecycleMachine {
                 self.observed_used,
                 self.cap_today
             );
-            if should_try && self.refuse {
+            if should_try && (self.refuse || self.no_chat) {
                 self.retry_at = Some(now + 30);
             }
         }
