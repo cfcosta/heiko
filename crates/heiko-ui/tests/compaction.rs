@@ -429,7 +429,15 @@ fn a_large_output_is_pruned_into_heiko_s_archive() {
                    echo \"::::::::::::::::::::::::: line $i\"; done";
     let llm = ScriptedModel::new()
         .turn(|t| {
-            t.tool_call("exec_command", serde_json::json!({ "cmd": command }))
+            t.tool_call(
+                "codemode",
+                serde_json::json!({
+                    "code": format!(
+                        "-- @options: {{\"max_output_tokens\": 50000}}\n\
+                         return tools.exec_command({{ cmd = [=[{command}]=] }}).output"
+                    ),
+                }),
+            )
         })
         .turn(|t| t.text("built"));
     let runtime = tokio::runtime::Builder::new_multi_thread()
@@ -479,12 +487,12 @@ fn a_large_output_is_pruned_into_heiko_s_archive() {
     wait_until_done(&host, &view.id);
     let cut_of = |view: &heiko_ui_remote::view::RunView| {
         view.items.iter().find_map(|item| match item {
-            Item::Tool(card) if card.tool == "exec_command" => card.cut.clone(),
+            Item::Tool(card) if card.tool == "codemode" => card.cut.clone(),
             _ => None,
         })
     };
     let cut = cut_of(&view).expect("the card says what was cut");
-    assert_eq!(cut.lines, 1200);
+    assert_eq!(cut.lines, 1203);
     assert!(cut.kept < cut.lines / 10, "{cut:?}");
     let archive = Path::new(&cut.archive);
     assert!(

@@ -786,6 +786,10 @@ impl AgentTool for Spawn {
         ExecutionMode::Grouped
     }
 
+    fn exposure(&self) -> heiko_agent::tool::Exposure {
+        heiko_agent::tool::Exposure::ModelOnly
+    }
+
     async fn call(
         &self,
         args: Value,
@@ -899,6 +903,10 @@ impl AgentTool for RefusingSpawn {
 
     fn execution_mode(&self) -> ExecutionMode {
         ExecutionMode::Grouped
+    }
+
+    fn exposure(&self) -> heiko_agent::tool::Exposure {
+        heiko_agent::tool::Exposure::ModelOnly
     }
 
     async fn call(
@@ -1075,6 +1083,17 @@ mod tests {
         life.handle_with_context(&Event::Stop, &mut answer);
         assert!(!answer.stopped && !answer.cancel, "{answer:?}");
         assert!(matches!(life.state(), State::Checking { stopped: false }));
+    }
+
+    #[test]
+    fn spawn_and_refusing_spawn_are_model_only() {
+        use heiko_agent::tool::{AgentTool as _, Exposure};
+        let notes = SpawnNotes {
+            commit_first: "commit first".into(),
+            kept: "kept".into(),
+        };
+        let refused = RefusingSpawn::new(&notes, &[]);
+        assert_eq!(refused.exposure(), Exposure::ModelOnly);
     }
 
     #[hegel::test(test_cases = 100)]

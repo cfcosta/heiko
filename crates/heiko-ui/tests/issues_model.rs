@@ -493,12 +493,15 @@ impl Hosts {
         self.said += 1;
         let file = format!("main-{}.txt", self.said);
         let write = serde_json::json!({ "path": file, "content": "x\n" });
-        let commit = serde_json::json!({ "message": format!("feat: {file}") });
+        let commit = crate::common::script_call(
+            "vcs_commit",
+            &serde_json::json!({ "message": format!("feat: {file}") }),
+        );
         let _ = self
             .llm
             .clone()
             .turn(|t| t.tool_call("write", write))
-            .turn(|t| t.tool_call("vcs_commit", commit))
+            .turn(|t| t.tool_call("codemode", commit))
             .turn(|t| t.text("done"));
         let main = self.main.id.clone();
         let host = self.host();
@@ -538,11 +541,14 @@ impl Hosts {
         let llm = self.llm.clone();
         let llm = match &opens {
             Some(id) => {
-                let args = match id {
-                    Some(id) => serde_json::json!({ "id": id }),
-                    None => serde_json::json!({}),
-                };
-                llm.turn(|t| t.tool_call("issue_open", args))
+                let args = crate::common::script_call(
+                    "issue_open",
+                    &match id {
+                        Some(id) => serde_json::json!({ "id": id }),
+                        None => serde_json::json!({}),
+                    },
+                );
+                llm.turn(|t| t.tool_call("codemode", args))
             }
             None => llm,
         };
@@ -602,11 +608,14 @@ impl Hosts {
         let llm = self.llm.clone();
         let llm = match &opens {
             Some(id) => {
-                let args = match id {
-                    Some(id) => serde_json::json!({ "id": id }),
-                    None => serde_json::json!({}),
-                };
-                llm.turn(|t| t.tool_call("issue_open", args))
+                let args = crate::common::script_call(
+                    "issue_open",
+                    &match id {
+                        Some(id) => serde_json::json!({ "id": id }),
+                        None => serde_json::json!({}),
+                    },
+                );
+                llm.turn(|t| t.tool_call("codemode", args))
             }
             None => llm,
         };
@@ -908,12 +917,15 @@ fn a_fork_of_a_run_with_an_issue_has_it_from_the_start() {
     let mut hosts = Hosts::new();
     book().mode = Mode::Kept;
     let write = serde_json::json!({ "path": "a.txt", "content": "x\n" });
-    let commit = serde_json::json!({ "message": "feat: a.txt" });
+    let commit = crate::common::script_call(
+        "vcs_commit",
+        &serde_json::json!({ "message": "feat: a.txt" }),
+    );
     let _ = hosts
         .llm
         .clone()
         .turn(|t| t.tool_call("write", write))
-        .turn(|t| t.tool_call("vcs_commit", commit))
+        .turn(|t| t.tool_call("codemode", commit))
         .turn(|t| t.text("done"));
     let host = hosts.host();
     let parent = host
@@ -1026,13 +1038,16 @@ fn a_landing_tells_the_plugins_once() {
     let mut hosts = Hosts::new();
     book().mode = Mode::Kept;
     let write = serde_json::json!({ "path": "a.txt", "content": "x\n" });
-    let commit = serde_json::json!({ "message": "feat: a.txt" });
+    let commit = crate::common::script_call(
+        "vcs_commit",
+        &serde_json::json!({ "message": "feat: a.txt" }),
+    );
     let _ = hosts
         .llm
         .clone()
         .turn(|t| t.text("started"))
         .turn(|t| t.tool_call("write", write))
-        .turn(|t| t.tool_call("vcs_commit", commit))
+        .turn(|t| t.tool_call("codemode", commit))
         .turn(|t| t.text("done"));
     let host = hosts.host();
     let parent = host

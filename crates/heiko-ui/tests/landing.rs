@@ -160,18 +160,21 @@ fn forks_land_on_their_parent(cx: &mut TestAppContext) {
     // A run's repository is mounted in its workspace as `hello/`.
     let readme =
         |text: &str| json!({ "path": "hello/README.md", "content": text });
-    let commit = |message: &str| json!({ "message": message });
+    let commit = |message: &str| {
+        crate::common::script_call("vcs_commit", &json!({ "message": message }))
+    };
+    let land = crate::common::script_call("vcs_land", &json!({}));
     let llm = ScriptedModel::new()
         // The top-level run the forks come from.
         .turn(|t| t.text("started"))
         // The first fork commits, and proposes its landing.
         .turn(|t| t.tool_call("write", readme("one\n")))
-        .turn(|t| t.tool_call("vcs_commit", commit("docs: one")))
-        .turn(|t| t.tool_call("vcs_land", json!({})))
+        .turn(|t| t.tool_call("codemode", commit("docs: one")))
+        .turn(move |t| t.tool_call("codemode", land))
         .turn(|t| t.text("one is done"))
         // The second changes the same line.
         .turn(|t| t.tool_call("write", readme("two\n")))
-        .turn(|t| t.tool_call("vcs_commit", commit("docs: two")))
+        .turn(|t| t.tool_call("codemode", commit("docs: two")))
         .turn(|t| t.text("two is done"));
 
     cx.update(heiko_ui_remote::init);

@@ -172,6 +172,25 @@ fn the_plugin_picks_tools_in_pis_order() {
         all.tools().last().unwrap().exposure(),
         heiko_agent::tool::Exposure::Nested
     );
+    let all_tools = all.tools();
+    let exposures: Vec<(&str, heiko_agent::tool::Exposure)> = all_tools
+        .iter()
+        .map(|tool| (tool.name(), tool.exposure()))
+        .collect();
+    assert_eq!(
+        exposures,
+        [
+            ("read", heiko_agent::tool::Exposure::Direct),
+            ("exec_command", heiko_agent::tool::Exposure::Direct),
+            ("write_stdin", heiko_agent::tool::Exposure::Direct),
+            ("edit", heiko_agent::tool::Exposure::ModelOnly),
+            ("write", heiko_agent::tool::Exposure::ModelOnly),
+            ("grep", heiko_agent::tool::Exposure::Direct),
+            ("find", heiko_agent::tool::Exposure::Direct),
+            ("ls", heiko_agent::tool::Exposure::Direct),
+            ("artifact_read", heiko_agent::tool::Exposure::Nested),
+        ]
+    );
     let picked = CodingTools::new(root.clone()).only(&[
         Tool::Ls,
         Tool::Read,

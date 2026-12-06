@@ -215,6 +215,7 @@ impl Fold for State {
                 }
             }
             Record::Inference(record) => self.inference.push(record),
+            Record::Context { .. } => {}
         }
     }
 }
@@ -293,6 +294,8 @@ pub struct Row {
     pub progress: Option<String>,
     /// What plugins decided about it.
     pub marks: Vec<NestedMark>,
+    /// What came of work it left going after returning.
+    pub later: Option<heiko_ui_plugin::Later>,
     /// What an ok call returned, as its tool's plugin draws it; none
     /// past the result's cap on what its rows keep.
     pub result: Option<CallResult>,
@@ -355,6 +358,7 @@ pub fn live_rows(call_id: &str, data: &CallData) -> Vec<Row> {
                     .then(|| call.partial.clone())
                     .flatten(),
                 marks: Vec::new(),
+                later: None,
                 // A failed call's row draws from its error.
                 result: call.result.clone().filter(|result| !result.error),
                 value: None,
@@ -427,6 +431,7 @@ fn row_of(row: &Value) -> Option<Row> {
             .unwrap_or(false),
         progress: None,
         marks: Vec::new(),
+        later: None,
         value: returned.as_ref().map(|returned| returned.value.clone()),
         result: returned.map(|returned| CallResult {
             text: returned.text,
@@ -468,6 +473,7 @@ pub fn calls(call_id: &str, data: &CallData) -> Calls {
         });
     for row in &mut calls.rows {
         row.marks = data.marks_of(&row.id).cloned().collect();
+        row.later = data.later_of(&row.id);
     }
     calls
 }
@@ -640,6 +646,7 @@ pub fn inner(row: &Row) -> Call {
         subject,
         went,
         result,
+        later: row.later.clone(),
     }
 }
 
@@ -683,10 +690,16 @@ impl UiPlugin for CodemodeUi {
 
     fn declaration(&self) -> heiko_ui_plugin::Declaration {
         // Its `start` lists the Luau signatures of the tools in the run's
-        // plan, so a plugin that adds tools in its own (heiko-mcp, for its
-        // servers' direct tools) comes first.
+        // plan and nests `Direct` tools under `codemode`, so every plugin
+        // that adds tools comes first.
         heiko_ui_plugin::Declaration::new()
-            .after(&["heiko-mcp"])
+            .after(&[
+                "heiko-agents",
+                "heiko-luau-plugins",
+                "heiko-mcp",
+                "heiko-tools",
+                "heiko-vcs",
+            ])
             .seams(&[
                 heiko_ui_plugin::Seam::Tools,
                 heiko_ui_plugin::Seam::Start,
@@ -1001,7 +1014,7 @@ fn store_section(state: &State, run: Option<&RunId>) -> Node {
                 .iter()
                 .map(|(key, value)| KeyValue {
                     key: key.clone(),
-                    value: preview(&value.to_string(), MAX_ARGS_CHARS),
+                    value: preview(&value.to_string(), 200),
                 })
                 .collect(),
         }

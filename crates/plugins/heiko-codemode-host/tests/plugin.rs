@@ -601,6 +601,14 @@ fn start_lists_the_direct_tools_signatures() {
         );
         assert!(!first.contains("tools.hidden"), "{first}");
         assert!(!first.contains("tools.codemode"), "{first}");
+        let requests = llm.requests();
+        let declared: Vec<&str> = requests[0]
+            .settings
+            .tools
+            .iter()
+            .map(|tool| tool.name.as_str())
+            .collect();
+        assert_eq!(declared, ["codemode"]);
     });
 }
 
@@ -930,5 +938,151 @@ fn context_is_not_duplicated_on_resume_or_fork() {
         assert_eq!(heading_count(&requests[0]), 1, "first turn has catalog");
         assert_eq!(heading_count(&requests[1]), 1, "resume does not duplicate");
         assert_eq!(heading_count(&requests[2]), 1, "fork does not duplicate");
+    });
+}
+
+#[test]
+fn model_only_tools_stay_top_level_and_cannot_be_called_from_codemode() {
+    block_on(async {
+        let store = heiko_store_sqlite::memory().await.unwrap();
+        let mut edit = Echo::new("edit");
+        edit.exposure = Exposure::ModelOnly;
+        let mut write = Echo::new("write");
+        write.exposure = Exposure::ModelOnly;
+        let mut spawn = Echo::new("spawn");
+        spawn.exposure = Exposure::ModelOnly;
+
+        let script = r#"
+local cmd_out = tools.exec_command({ text = [=[printf 'raw "quotes" & \slashes']=] })
+return {
+    cmd = cmd_out,
+    has_edit = tools.edit ~= nil,
+    has_write = tools.write ~= nil,
+    has_spawn = tools.spawn ~= nil,
+}
+"#;
+        let scripted = ScriptedModel::new()
+            .turn(|t| t.tool_call("codemode", json!({ "code": script })))
+            .turn(|t| t.tool_call("edit", json!({ "text": "patched" })))
+            .turn(|t| t.text("done"));
+
+        let agent = Agent::new(scripted.clone())
+            .tool(Echo::new("read"))
+            .tool(Echo::new("exec_command"))
+            .tool(edit)
+            .tool(write)
+            .tool(spawn)
+            .plugin(Codemode::new(None));
+        let outcome = agent.run("work", &store).await.unwrap();
+        assert_eq!(outcome.text, "done");
+
+        let requests = scripted.requests();
+        let req = &requests[0];
+        let declared: Vec<&str> = req
+            .settings
+            .tools
+            .iter()
+            .map(|tool| tool.name.as_str())
+            .collect();
+        assert_eq!(declared, ["edit", "write", "spawn", "codemode"]);
+
+        let first = serde_json::to_string(&req.transcript).unwrap();
+        assert!(first.contains("function tools.read("), "{first}");
+        assert!(first.contains("function tools.exec_command("), "{first}");
+        assert!(!first.contains("function tools.edit("), "{first}");
+        assert!(!first.contains("function tools.write("), "{first}");
+        assert!(!first.contains("function tools.spawn("), "{first}");
+
+        let results = results(&store, &outcome.run.0).await;
+        assert_eq!(results.len(), 2);
+        assert!(!results[0].is_error, "{:?}", results[0]);
+        let val: Value = serde_json::from_str(&items(&results[0])[0]).unwrap();
+        assert_eq!(
+            val,
+            json!({
+                "cmd": "printf 'raw \"quotes\" & \\slashes'",
+                "has_edit": false,
+                "has_write": false,
+                "has_spawn": false,
+            })
+        );
+        assert!(!results[1].is_error, "{:?}", results[1]);
+        assert_eq!(results[1].tool_name, "edit");
+    });
+}
+
+#[hegel::test(test_cases = 80)]
+fn codemode_partitions_exposures_between_top_level_and_scripts(
+    tc: hegel::TestCase,
+) {
+    const NAMES: [&str; 6] = ["t0", "t1", "t2", "t3", "t4", "t5"];
+    let modes: Vec<u8> = tc.draw(
+        gs::vecs(gs::integers::<u8>().max_value(2))
+            .min_size(1)
+            .max_size(NAMES.len()),
+    );
+    block_on(async {
+        let store = heiko_store_sqlite::memory().await.unwrap();
+        let scripted = ScriptedModel::new()
+            .turn(|t| {
+                t.tool_call(
+                    "codemode",
+                    json!({
+                        "code": "local out = array({}); for _, x in ipairs(ALL_TOOLS) do table.insert(out, x.name) end; table.sort(out); return out"
+                    }),
+                )
+            })
+            .turn(|t| t.text("ok"));
+
+        let mut agent = Agent::new(scripted.clone());
+        let mut expected_top = Vec::new();
+        let mut expected_script = vec![
+            "infer".to_owned(),
+            "module_define".to_owned(),
+            "module_inspect".to_owned(),
+            "module_list".to_owned(),
+            "module_promote".to_owned(),
+            "module_select".to_owned(),
+            "module_test".to_owned(),
+        ];
+        for (idx, mode) in modes.iter().enumerate() {
+            let name = NAMES[idx];
+            let mut tool = Echo::new(name);
+            tool.exposure = match mode {
+                0 => {
+                    expected_script.push(name.to_owned());
+                    Exposure::Direct
+                }
+                1 => {
+                    expected_script.push(name.to_owned());
+                    Exposure::Nested
+                }
+                _ => {
+                    expected_top.push(name.to_owned());
+                    Exposure::ModelOnly
+                }
+            };
+            agent = agent.tool(tool);
+        }
+        expected_top.push("codemode".to_owned());
+        expected_script.sort();
+
+        let outcome = agent
+            .plugin(Codemode::new(None))
+            .run("go", &store)
+            .await
+            .unwrap();
+        let declared: Vec<String> = scripted.requests()[0]
+            .settings
+            .tools
+            .iter()
+            .map(|t| t.name.clone())
+            .collect();
+        assert_eq!(declared, expected_top);
+
+        let result = only_result(&store, &outcome.run.0).await;
+        let callable: Vec<String> =
+            serde_json::from_str(&items(&result)[0]).unwrap();
+        assert_eq!(callable, expected_script);
     });
 }

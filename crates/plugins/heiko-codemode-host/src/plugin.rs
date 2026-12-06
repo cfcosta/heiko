@@ -644,6 +644,7 @@ impl Plugin for Codemode {
             })
             .map(|tool| entry(tool.as_ref(), &[]))
             .collect();
+        plan.nest_direct_tools();
         if let Some(text) = context(&tools) {
             let digest = context_digest(&text);
             if last_context_digest(&records).as_deref() != Some(digest.as_str())
@@ -665,6 +666,14 @@ impl Plugin for Codemode {
             )));
         }
         Ok(Box::new(CodemodeRun))
+    }
+
+    async fn start_idle(
+        &self,
+        _plan: &RunPlan,
+        _ctx: &PluginCtx,
+    ) -> Result<Option<Box<dyn PluginRun>>, PluginError> {
+        Ok(Some(Box::new(CodemodeRun)))
     }
 }
 
@@ -719,10 +728,16 @@ pub fn context(tools: &[ToolEntry]) -> Option<String> {
     if catalog.listed.is_empty() {
         return None;
     }
-    Some(format!(
-        "{CONTEXT_HEADING}\n\n```luau\n{}\n```",
-        catalog.text
-    ))
+    let mut body = catalog.text;
+    if !catalog.omitted.is_empty() {
+        let mut omitted = catalog.omitted;
+        omitted.sort();
+        body.push_str(&format!(
+            "\n\n-- Also on tools (use describe_tool(name)): {}",
+            omitted.join(", ")
+        ));
+    }
+    Some(format!("{CONTEXT_HEADING}\n\n```luau\n{body}\n```"))
 }
 
 /// The `codemode` tool. Made by [`Codemode`]; it needs the plugin's

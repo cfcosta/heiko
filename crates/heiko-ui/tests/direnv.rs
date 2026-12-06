@@ -132,8 +132,11 @@ fn host(
 
 /// A turn running `command` with `exec_command`, then one answering.
 fn exec_then_done(llm: ScriptedModel, command: &str) -> ScriptedModel {
-    let command = command.to_owned();
-    llm.turn(move |t| t.tool_call("exec_command", json!({ "cmd": command })))
+    let args = crate::common::script_call(
+        "exec_command",
+        &json!({ "cmd": command }),
+    );
+    llm.turn(move |t| t.tool_call("codemode", args))
         .turn(|t| t.text("done"))
 }
 
@@ -209,7 +212,7 @@ fn exec_output(
     view.items
         .iter()
         .find_map(|item| match item {
-            Item::Tool(card) if card.tool == "exec_command" => {
+            Item::Tool(card) if card.tool == "codemode" => {
                 card.data.result.as_ref().map(|result| result.text.clone())
             }
             _ => None,

@@ -760,8 +760,11 @@ impl LlmSession for Session {
                 }),
             ),
             Reply::Commit(file) => turn.tool_call(
-                "vcs_commit",
-                serde_json::json!({ "message": format!("feat: {file}") }),
+                "codemode",
+                crate::common::script_call(
+                    "vcs_commit",
+                    &serde_json::json!({ "message": format!("feat: {file}") }),
+                ),
             ),
             Reply::Spawn(file) => turn.tool_call(
                 "spawn",

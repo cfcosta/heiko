@@ -205,7 +205,12 @@ pub(crate) fn until_end(
 /// request instead (ADR 0077), and trunk stays where it was.
 #[test]
 fn chats_are_top_level_and_forks_fork_the_run_chosen() {
-    let commit = |message: &str| serde_json::json!({ "message": message });
+    let commit = |message: &str| {
+        common::script_call(
+            "vcs_commit",
+            &serde_json::json!({ "message": message }),
+        )
+    };
     let llm = ScriptedModel::new()
         .turn(|t| t.text("first"))
         .turn(|t| t.text("hello back"))
@@ -216,7 +221,7 @@ fn chats_are_top_level_and_forks_fork_the_run_chosen() {
                 serde_json::json!({ "path": "repo/a.txt", "content": "a.txt\n" }),
             )
         })
-        .turn(|t| t.tool_call("vcs_commit", commit("feat: a")))
+        .turn(|t| t.tool_call("codemode", commit("feat: a")))
         .turn(|t| t.text("wrote a"));
     let (host, mut events) = host(llm.clone());
     let first = host
@@ -643,14 +648,19 @@ fn forks_start_from_a_turn_and_come_back_in_history() {
     .unwrap();
 
     let write = |content: &str| serde_json::json!({ "path": format!("{REPO}/a.txt"), "content": content });
-    let commit = |message: &str| serde_json::json!({ "message": message });
+    let commit = |message: &str| {
+        common::script_call(
+            "vcs_commit",
+            &serde_json::json!({ "message": message }),
+        )
+    };
     let llm = ScriptedModel::new()
         .turn(|t| t.tool_call("write", write("one\n")))
         .turn(|t| t.tool_call("write", write("two\n")))
-        .turn(|t| t.tool_call("vcs_commit", commit("feat: a.txt says two")))
+        .turn(|t| t.tool_call("codemode", commit("feat: a.txt says two")))
         .turn(|t| t.text("done"))
         // The fork starts on turn 1's files, uncommitted, and keeps them.
-        .turn(|t| t.tool_call("vcs_commit", commit("feat: a.txt says one")))
+        .turn(|t| t.tool_call("codemode", commit("feat: a.txt says one")))
         .turn(|t| t.text("forked"));
     let (host, mut events) = host_on(llm.clone(), src.path());
     let host = host.with_repository(
@@ -790,14 +800,19 @@ fn a_fork_lands_on_its_parent_and_closes() {
 
     let write =
         |path: &str| serde_json::json!({ "path": path, "content": "x\n" });
-    let commit = |message: &str| serde_json::json!({ "message": message });
+    let commit = |message: &str| {
+        common::script_call(
+            "vcs_commit",
+            &serde_json::json!({ "message": message }),
+        )
+    };
     let llm = ScriptedModel::new()
         .turn(|t| t.tool_call("write", write("repo/a.txt")))
         .turn(|t| t.tool_call("write", write("repo/b.txt")))
-        .turn(|t| t.tool_call("vcs_commit", commit("feat: a and b")))
+        .turn(|t| t.tool_call("codemode", commit("feat: a and b")))
         .turn(|t| t.text("done"))
         .turn(|t| t.tool_call("write", write("repo/c.txt")))
-        .turn(|t| t.tool_call("vcs_commit", commit("feat: a and c")))
+        .turn(|t| t.tool_call("codemode", commit("feat: a and c")))
         .turn(|t| t.text("forked"));
     let (host, mut events) = host_on(llm, src.path());
     let host = host.with_repository(
@@ -924,13 +939,18 @@ fn a_chat_after_an_update() -> AfterUpdate {
 
     let write =
         |path: &str| serde_json::json!({ "path": path, "content": "x\n" });
-    let commit = |message: &str| serde_json::json!({ "message": message });
+    let commit = |message: &str| {
+        common::script_call(
+            "vcs_commit",
+            &serde_json::json!({ "message": message }),
+        )
+    };
     let llm = ScriptedModel::new()
         .turn(|t| t.tool_call("write", write("repo/a.txt")))
-        .turn(|t| t.tool_call("vcs_commit", commit("feat: a")))
+        .turn(|t| t.tool_call("codemode", commit("feat: a")))
         .turn(|t| t.text("done"))
         .turn(|t| t.tool_call("write", write("repo/c.txt")))
-        .turn(|t| t.tool_call("vcs_commit", commit("feat: c")))
+        .turn(|t| t.tool_call("codemode", commit("feat: c")))
         .turn(|t| t.text("done too"));
     let (host, mut events) = host_on(llm, src.path());
     let host = host.with_repository(
@@ -1003,10 +1023,15 @@ fn a_chat_lands_after_an_update() {
 fn asking_where_a_top_level_run_lands_makes_no_run() {
     let write =
         |path: &str| serde_json::json!({ "path": path, "content": "x\n" });
-    let commit = |message: &str| serde_json::json!({ "message": message });
+    let commit = |message: &str| {
+        common::script_call(
+            "vcs_commit",
+            &serde_json::json!({ "message": message }),
+        )
+    };
     let llm = ScriptedModel::new()
         .turn(|t| t.tool_call("write", write("repo/a.txt")))
-        .turn(|t| t.tool_call("vcs_commit", commit("feat: a")))
+        .turn(|t| t.tool_call("codemode", commit("feat: a")))
         .turn(|t| t.text("done"));
     let (host, mut events) = host(llm.clone());
     let run = top_level(&host, "write a");
@@ -1049,11 +1074,16 @@ fn asking_where_a_top_level_run_lands_makes_no_run() {
 fn a_fork_landed_while_its_parent_runs_waits_and_lands_after() {
     let write =
         |path: &str| serde_json::json!({ "path": path, "content": "x\n" });
-    let commit = |message: &str| serde_json::json!({ "message": message });
+    let commit = |message: &str| {
+        common::script_call(
+            "vcs_commit",
+            &serde_json::json!({ "message": message }),
+        )
+    };
     let llm = ScriptedModel::new()
         .turn(|t| t.text("started"))
         .turn(|t| t.tool_call("write", write("repo/c.txt")))
-        .turn(|t| t.tool_call("vcs_commit", commit("feat: c")))
+        .turn(|t| t.tool_call("codemode", commit("feat: c")))
         .turn(|t| t.text("done"))
         // The parent goes on, slowly, so the landing finds it going.
         .turn(|t| t.text("still at it").delay(Duration::from_millis(800)));
@@ -1273,8 +1303,11 @@ fn a_sub_agent_nobody_waits_for_lands_and_is_reported() {
                 serde_json::json!({ "path": "c.txt", "content": "c\n" }),
             )
             .tool_call(
-                "vcs_commit",
-                serde_json::json!({ "message": "feat: add c.txt" }),
+                "codemode",
+                common::script_call(
+                    "vcs_commit",
+                    &serde_json::json!({ "message": "feat: add c.txt" }),
+                ),
             )
         })
         .turn(|t| t.text("wrote c.txt"));
@@ -1459,8 +1492,11 @@ fn hand_off() -> (ScriptedModel, ScriptedModel) {
                 serde_json::json!({ "path": "c.txt", "content": "c\n" }),
             )
             .tool_call(
-                "vcs_commit",
-                serde_json::json!({ "message": "feat: add c.txt" }),
+                "codemode",
+                common::script_call(
+                    "vcs_commit",
+                    &serde_json::json!({ "message": "feat: add c.txt" }),
+                ),
             )
         })
         .turn(|t| t.text("wrote c.txt"));
@@ -1550,8 +1586,14 @@ fn a_message_for_a_sub_agent_that_ended_goes_to_main() {
     let main_llm = main_llm
         // Main goes on, slowly, so the next message finds it going.
         .turn(|t| {
-            t.tool_call("read", serde_json::json!({ "path": "README.md" }))
-                .delay(Duration::from_millis(500))
+            t.tool_call(
+                "codemode",
+                common::script_call(
+                    "read",
+                    &serde_json::json!({ "path": "README.md" }),
+                ),
+            )
+            .delay(Duration::from_millis(500))
         })
         .turn(|t| t.text("on it"));
     let (host, mut events, main, child, _dirs) =
@@ -2230,13 +2272,18 @@ fn a_finished_run_goes_on_in_its_workspace() {
     .unwrap();
     let write =
         |path: &str| serde_json::json!({ "path": path, "content": "x\n" });
-    let commit = |message: &str| serde_json::json!({ "message": message });
+    let commit = |message: &str| {
+        common::script_call(
+            "vcs_commit",
+            &serde_json::json!({ "message": message }),
+        )
+    };
     let llm = ScriptedModel::new()
         .turn(|t| t.tool_call("write", write("repo/a.txt")))
-        .turn(|t| t.tool_call("vcs_commit", commit("feat: a")))
+        .turn(|t| t.tool_call("codemode", commit("feat: a")))
         .turn(|t| t.text("wrote a"))
         .turn(|t| t.tool_call("write", write("repo/b.txt")))
-        .turn(|t| t.tool_call("vcs_commit", commit("feat: b")))
+        .turn(|t| t.tool_call("codemode", commit("feat: b")))
         .turn(|t| t.text("wrote b"));
     let (host, mut events) = host_on(llm.clone(), src.path());
     let host = host.with_repository(
@@ -2349,9 +2396,13 @@ fn memory_notes_are_kept_shown_and_marked_stale_by_commits() {
     });
     let exec = serde_json::json!({ "cmd": "echo two > repo/a.txt" });
     let llm = ScriptedModel::new()
-        .turn(|t| t.tool_call("memory_write", note.clone()))
+        .turn(|t| {
+            t.tool_call("codemode", common::script_call("memory_write", &note))
+        })
         .turn(|t| t.text("noted"))
-        .turn(|t| t.tool_call("exec_command", exec.clone()))
+        .turn(|t| {
+            t.tool_call("codemode", common::script_call("exec_command", &exec))
+        })
         .turn(|t| t.text("changed"));
     let (host, mut events) = host_on(llm, src.path());
     let host = host.with_repository(
@@ -2441,7 +2492,15 @@ fn landing_keeps_a_chat_whose_final_commit_failed() {
     let llm = ScriptedModel::new()
         .turn(|t| t.text("started"))
         .turn(|t| t.tool_call("write", serde_json::json!({"path": "repo/committed.txt", "content": "committed\n"})))
-        .turn(|t| t.tool_call("vcs_commit", serde_json::json!({"message": "feat: committed"})))
+        .turn(|t| {
+            t.tool_call(
+                "codemode",
+                common::script_call(
+                    "vcs_commit",
+                    &serde_json::json!({"message": "feat: committed"}),
+                ),
+            )
+        })
         .turn(|t| t.tool_call("write", serde_json::json!({"path": "repo/pending.txt", "content": "pending\n"})))
         .turn(|t| t.text("done"))
         .turn(|t| t.text("still done"))
@@ -2555,8 +2614,11 @@ fn a_run_reads_the_repository_s_agents_file() {
         .turn(|t| t.tool_call("write", rules))
         .turn(|t| {
             t.tool_call(
-                "vcs_commit",
-                serde_json::json!({ "message": "docs: tabs" }),
+                "codemode",
+                common::script_call(
+                    "vcs_commit",
+                    &serde_json::json!({ "message": "docs: tabs" }),
+                ),
             )
         })
         .turn(|t| t.text("the rules say tabs"))
@@ -2627,17 +2689,22 @@ fn a_chat_lands_and_goes_on() {
     use heiko_ui::host::LandingStep;
     let write =
         |path: &str| serde_json::json!({ "path": path, "content": "x\n" });
-    let commit = |message: &str| serde_json::json!({ "message": message });
+    let commit = |message: &str| {
+        common::script_call(
+            "vcs_commit",
+            &serde_json::json!({ "message": message }),
+        )
+    };
     let llm = ScriptedModel::new()
         .turn(|t| t.text("started"))
         .turn(|t| t.tool_call("write", write("repo/a.txt")))
-        .turn(|t| t.tool_call("vcs_commit", commit("feat: a")))
+        .turn(|t| t.tool_call("codemode", commit("feat: a")))
         .turn(|t| t.text("wrote a"))
         .turn(|t| t.tool_call("write", write("repo/b.txt")))
-        .turn(|t| t.tool_call("vcs_commit", commit("feat: b")))
+        .turn(|t| t.tool_call("codemode", commit("feat: b")))
         .turn(|t| t.text("wrote b"))
         .turn(|t| t.tool_call("write", write("repo/c.txt")))
-        .turn(|t| t.tool_call("vcs_commit", commit("feat: c")))
+        .turn(|t| t.tool_call("codemode", commit("feat: c")))
         .turn(|t| t.text("wrote c"));
     let src = tempfile::tempdir().unwrap();
     let (host, mut events) = host_on(llm.clone(), src.path());
@@ -2740,14 +2807,19 @@ fn a_landed_or_dropped_chat_takes_no_more_messages() {
     use heiko_ui_remote::view::Ending;
     let write =
         |path: &str| serde_json::json!({ "path": path, "content": "x\n" });
-    let commit = |message: &str| serde_json::json!({ "message": message });
+    let commit = |message: &str| {
+        common::script_call(
+            "vcs_commit",
+            &serde_json::json!({ "message": message }),
+        )
+    };
     let llm = ScriptedModel::new()
         .turn(|t| t.text("started"))
         .turn(|t| t.tool_call("write", write("repo/a.txt")))
-        .turn(|t| t.tool_call("vcs_commit", commit("feat: a")))
+        .turn(|t| t.tool_call("codemode", commit("feat: a")))
         .turn(|t| t.text("wrote a"))
         .turn(|t| t.tool_call("write", write("repo/b.txt")))
-        .turn(|t| t.tool_call("vcs_commit", commit("feat: b")))
+        .turn(|t| t.tool_call("codemode", commit("feat: b")))
         .turn(|t| t.text("wrote b"));
     let src = tempfile::tempdir().unwrap();
     let (host, mut events) = host_on(llm.clone(), src.path());
@@ -2879,15 +2951,23 @@ fn main_chats_and_sub_agents_send_the_same_prefix() {
             .collect()
     };
     assert!(names(main).iter().any(|name| name == "spawn"));
+    assert!(names(main).iter().any(|name| name == "edit"));
+    assert!(names(main).iter().any(|name| name == "write"));
+    assert!(names(main).iter().any(|name| name == "codemode"));
     assert!(!names(main).iter().any(|name| name == "wait"));
-    assert!(names(main).iter().any(|name| name == "vcs_land"));
+    assert!(!names(main).iter().any(|name| name == "vcs_land"));
     let first = |request: &heiko_testing::scripted::Request| {
         format!("{:?}", request.transcript.first())
     };
     assert!(first(main).contains("work as an orchestrator"));
+    assert!(first(main).contains("function tools.vcs_land("));
     for (kind, other) in [("sub-agent", sub_agent), ("chat", chat)] {
         assert_eq!(names(other), names(main), "{kind}'s tool order");
         assert_eq!(other.settings.tools, main.settings.tools, "{kind}'s tools");
+        assert!(
+            first(other).contains("function tools.vcs_land("),
+            "{kind}'s codemode catalog"
+        );
         assert_eq!(
             other.settings.instructions, main.settings.instructions,
             "{kind}'s instructions"
@@ -3188,10 +3268,12 @@ impl heiko_agent::tool::AgentTool for ProbeHttp {
 #[test]
 fn only_an_agent_s_runs_have_http() {
     let came = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let probe = common::script_call("probe_http", &serde_json::json!({}));
+    let probe_again = probe.clone();
     let llm = ScriptedModel::new()
-        .turn(|turn| turn.tool_call("probe_http", serde_json::json!({})))
+        .turn(move |turn| turn.tool_call("codemode", probe))
         .turn(|turn| turn.text("done"))
-        .turn(|turn| turn.tool_call("probe_http", serde_json::json!({})))
+        .turn(move |turn| turn.tool_call("codemode", probe_again))
         .turn(|turn| turn.text("done"));
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
@@ -3279,17 +3361,23 @@ fn a_command_left_running_goes_on_in_the_next_turn() {
     let llm = ScriptedModel::new()
         .turn(|t| {
             t.tool_call(
-                "exec_command",
-                serde_json::json!({ "cmd": "cat", "tty": true,
-                                    "yield_time_ms": 250 }),
+                "codemode",
+                common::script_call(
+                    "exec_command",
+                    &serde_json::json!({ "cmd": "cat", "tty": true,
+                                         "yield_time_ms": 250 }),
+                ),
             )
         })
         .turn(|t| t.text("cat runs"))
         .turn(|t| {
             t.tool_call(
-                "write_stdin",
-                serde_json::json!({ "process_id": 1, "chars": "hello\n",
-                                    "yield_time_ms": 500 }),
+                "codemode",
+                common::script_call(
+                    "write_stdin",
+                    &serde_json::json!({ "process_id": 1, "chars": "hello\n",
+                                         "yield_time_ms": 500 }),
+                ),
             )
         })
         .turn(|t| t.text("it answered"));
@@ -3311,7 +3399,7 @@ fn a_command_left_running_goes_on_in_the_next_turn() {
         .iter()
         .filter_map(|message| match message {
             heiko_ai::message::Message::ToolResult(result)
-                if result.tool_name == "write_stdin" =>
+                if result.tool_name == "codemode" =>
             {
                 Some(result.content.iter().filter_map(|block| match block {
                     heiko_ai::message::InputBlock::Text(text) => {

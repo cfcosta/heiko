@@ -233,6 +233,9 @@ done when the call returns keeps running, and a second tool reads it.
 
 ## edit: `{ path, edits: [{ oldText, newText }] }`
 
+- **Exposure:** `ModelOnly` (also on `write`): declared directly to the
+  model and never callable from `codemode` scripts, so file contents and
+  replacements avoid double Luau + JSON string escaping.
 - **Argument repair** (`prepare_arguments`) fixes common model mistakes:
   - `edits` sent as a JSON string is parsed;
   - a single object instead of a list is wrapped in a list;

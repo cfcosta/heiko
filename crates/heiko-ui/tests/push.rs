@@ -156,7 +156,10 @@ fn write(path: &str, text: &str) -> serde_json::Value {
 }
 
 fn commit(message: &str) -> serde_json::Value {
-    serde_json::json!({ "message": message })
+    crate::common::script_call(
+        "vcs_commit",
+        &serde_json::json!({ "message": message }),
+    )
 }
 
 /// The repository as the sidebar lists it.
@@ -174,10 +177,10 @@ fn a_chat_pull_request_carries_only_its_commits() {
     let data = tempfile::tempdir().unwrap();
     let llm = ScriptedModel::new()
         .turn(|t| t.tool_call("write", write(&mounted("c.txt"), "chat\n")))
-        .turn(|t| t.tool_call("vcs_commit", commit("feat: add c")))
+        .turn(|t| t.tool_call("codemode", commit("feat: add c")))
         .turn(|t| t.text("Wrote c.txt. cargo test: 3 passed."))
         .turn(|t| t.tool_call("write", write(&mounted("d.txt"), "chat\n")))
-        .turn(|t| t.tool_call("vcs_commit", commit("feat: add d")))
+        .turn(|t| t.tool_call("codemode", commit("feat: add d")))
         .turn(|t| t.text("Added d.txt."));
     let forge = github.forge();
     let (host, mut events) = host(llm, forge.clone(), data.path());
@@ -321,63 +324,50 @@ fn multi_repo_project_ships_prs_and_local_bookmarks_tracks_issues_and_merges_wit
     let forge =
         std::sync::Arc::new(FakeForge::at(web_url).signed_in("cfcosta"));
 
+    let commit_in = |repo: &str, message: &str| {
+        crate::common::script_call(
+            "vcs_commit",
+            &serde_json::json!({ "repository": repo, "message": message }),
+        )
+    };
     let llm = ScriptedModel::new()
         // Root run turn 1: open issue, link GitHub issue, write & commit across all 3 repos.
         .turn(|t| {
             t.tool_call(
-                "issue_open",
-                serde_json::json!({ "title": "Ship multi-repo auth" }),
+                "codemode",
+                crate::common::script_call(
+                    "issue_open",
+                    &serde_json::json!({ "title": "Ship multi-repo auth" }),
+                ),
             )
         })
         .turn(|t| {
             t.tool_call(
-                "issue_link_github",
-                serde_json::json!({
-                    "repo": "cfcosta/api",
-                    "number": 19,
-                    "title": "Auth token race"
-                }),
+                "codemode",
+                crate::common::script_call(
+                    "issue_link_github",
+                    &serde_json::json!({
+                        "repo": "cfcosta/api",
+                        "number": 19,
+                        "title": "Auth token race"
+                    }),
+                ),
             )
         })
         .turn(|t| t.tool_call("write", write("@api/auth.rs", "pub fn auth() {}\n")))
-        .turn(|t| {
-            t.tool_call(
-                "vcs_commit",
-                serde_json::json!({ "repository": "api", "message": "feat(api): add auth" }),
-            )
-        })
+        .turn(|t| t.tool_call("codemode", commit_in("api", "feat(api): add auth")))
         .turn(|t| t.tool_call("write", write("@web/login.ts", "export const login = 1;\n")))
-        .turn(|t| {
-            t.tool_call(
-                "vcs_commit",
-                serde_json::json!({ "repository": "web", "message": "feat(web): add login" }),
-            )
-        })
+        .turn(|t| t.tool_call("codemode", commit_in("web", "feat(web): add login")))
         .turn(|t| t.tool_call("write", write("@notes/plan.md", "shipped\n")))
-        .turn(|t| {
-            t.tool_call(
-                "vcs_commit",
-                serde_json::json!({ "repository": "notes", "message": "docs(notes): record plan" }),
-            )
-        })
+        .turn(|t| t.tool_call("codemode", commit_in("notes", "docs(notes): record plan")))
         .turn(|t| t.text("Implemented auth across api, web, and notes. 8 passed."))
         // Follow-up turn while In review:
         .turn(|t| t.tool_call("write", write("@api/refresh.rs", "pub fn refresh() {}\n")))
-        .turn(|t| {
-            t.tool_call(
-                "vcs_commit",
-                serde_json::json!({ "repository": "api", "message": "fix(api): refresh token" }),
-            )
-        })
+        .turn(|t| t.tool_call("codemode", commit_in("api", "fix(api): refresh token")))
         .turn(|t| t.text("Added token refresh."))
         // Stacked fork turn:
         .turn(|t| t.tool_call("write", write("@web/logout.ts", "export const logout = 1;\n")))
-        .turn(|t| {
-            t.tool_call(
-                "vcs_commit",
-                serde_json::json!({ "repository": "web", "message": "feat(web): add logout" }),
-            )
-        })
+        .turn(|t| t.tool_call("codemode", commit_in("web", "feat(web): add logout")))
         .turn(|t| t.text("Added logout in fork."));
 
     let data = tempfile::tempdir().unwrap();

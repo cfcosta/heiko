@@ -155,4 +155,34 @@ mod tests {
              {violations:?}"
         );
     }
+
+    /// `heiko-codemode` must run after every tool-providing plugin so
+    /// `Codemode::start` renders and nests all `Direct` tools.
+    #[test]
+    fn codemode_is_ordered_after_all_tool_providers() {
+        let registry = super::plugins();
+        let order: Vec<&str> =
+            registry.plugins().map(|plugin| plugin.name()).collect();
+        let codemode = order
+            .iter()
+            .position(|&name| name == "heiko-codemode")
+            .expect("heiko-codemode registered");
+        for earlier in [
+            "heiko-agents",
+            "heiko-luau-plugins",
+            "heiko-mcp",
+            "heiko-tools",
+            "heiko-vcs",
+        ] {
+            let pos = order
+                .iter()
+                .position(|&name| name == earlier)
+                .unwrap_or_else(|| panic!("{earlier} registered"));
+            assert!(
+                pos < codemode,
+                "{earlier} ({pos}) must precede heiko-codemode ({codemode}): \
+                 {order:?}"
+            );
+        }
+    }
 }

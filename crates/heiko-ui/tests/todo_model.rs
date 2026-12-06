@@ -227,6 +227,14 @@ impl Todo {
                     _ => None,
                 },
             )),
+            Item::Tool(card) if card.tool == "codemode" => {
+                heiko_codemode::ui::calls(&card.call_id, &card.data)
+                    .rows
+                    .into_iter()
+                    .rev()
+                    .find(|row| row.name == tool)
+                    .map(|row| (row.id, row.error))
+            }
             _ => None,
         })
     }

@@ -181,6 +181,19 @@ impl Builds {
                 {
                     Some((**card).clone())
                 }
+                Item::Tool(card) if card.tool == "codemode" => {
+                    heiko_codemode::ui::calls(&card.call_id, &card.data)
+                        .rows
+                        .iter()
+                        .find_map(|row| {
+                            let inner = ToolCard::inner(
+                                &heiko_codemode::ui::inner(row),
+                            );
+                            (inner.tool == "exec_command"
+                                && inner.args()["cmd"] == json!(cmd))
+                            .then_some(inner)
+                        })
+                }
                 _ => None,
             })
             .expect("its call shows")
@@ -317,28 +330,59 @@ impl Builds {
         let others = chat
             .items
             .iter()
-            .filter(|item| match item {
-                Item::Tool(card) => {
+            .map(|item| match item {
+                Item::Tool(card) if card.tool == "codemode" => {
+                    usize::from(
+                        card.data
+                            .later
+                            .as_ref()
+                            .and_then(Later::ended)
+                            .is_some(),
+                    ) + heiko_codemode::ui::calls(&card.call_id, &card.data)
+                        .rows
+                        .iter()
+                        .filter(|row| {
+                            row.name != "exec_command"
+                                && row
+                                    .later
+                                    .as_ref()
+                                    .and_then(Later::ended)
+                                    .is_some()
+                        })
+                        .count()
+                }
+                Item::Tool(card) => usize::from(
                     card.tool != "exec_command"
                         && card
                             .data
                             .later
                             .as_ref()
                             .and_then(Later::ended)
-                            .is_some()
-                }
-                _ => false,
+                            .is_some(),
+                ),
+                _ => 0,
             })
-            .count();
+            .sum::<usize>();
         assert_eq!(others, 0, "an end in another call's row");
         let held = chat
             .items
             .iter()
-            .filter(|item| {
-                matches!(item, Item::Tool(card)
-                    if card.data.later.as_ref().and_then(Later::ended).is_some())
+            .map(|item| match item {
+                Item::Tool(card) if card.tool == "codemode" => {
+                    heiko_codemode::ui::calls(&card.call_id, &card.data)
+                        .rows
+                        .iter()
+                        .filter(|row| {
+                            row.later.as_ref().and_then(Later::ended).is_some()
+                        })
+                        .count()
+                }
+                Item::Tool(card) => usize::from(
+                    card.data.later.as_ref().and_then(Later::ended).is_some(),
+                ),
+                _ => 0,
             })
-            .count();
+            .sum::<usize>();
         assert_eq!(held, ends, "one end in each row, in no other");
         // An idle run read every note heiko woke it with, word for word.
         if !self.working {

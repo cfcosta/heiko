@@ -151,15 +151,17 @@ fn a_finished_fork_is_forecast_again_when_its_parent_moves(
     // A chat's repository is mounted in its workspace as `hello/`.
     let readme =
         |text: &str| json!({ "path": "hello/README.md", "content": text });
-    let commit = |message: &str| json!({ "message": message });
+    let commit = |message: &str| {
+        crate::common::script_call("vcs_commit", &json!({ "message": message }))
+    };
     // A top-level run, then two forks of it that change the same line.
     let llm = ScriptedModel::new()
         .turn(|t| t.text("started"))
         .turn(|t| t.tool_call("write", readme("one\n")))
-        .turn(|t| t.tool_call("vcs_commit", commit("docs: one")))
+        .turn(|t| t.tool_call("codemode", commit("docs: one")))
         .turn(|t| t.text("one is done"))
         .turn(|t| t.tool_call("write", readme("two\n")))
-        .turn(|t| t.tool_call("vcs_commit", commit("docs: two")))
+        .turn(|t| t.tool_call("codemode", commit("docs: two")))
         .turn(|t| t.text("two is done"));
 
     cx.update(heiko_ui_remote::init);

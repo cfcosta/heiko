@@ -295,6 +295,12 @@ impl LlmSession for GatedSession {
             })
             .unwrap_or_default();
         self.gate.waiting.lock().unwrap().push((first, answer));
+        let declared: Vec<String> = self
+            .settings
+            .tools
+            .iter()
+            .map(|tool| tool.name.clone())
+            .collect();
         let (model, inner, transcript, script) = (
             self.gate.model.clone(),
             self.inner.clone(),
@@ -314,7 +320,16 @@ impl LlmSession for GatedSession {
                 Reply::Delegate { task } => {
                     turn.tool_call("spawn", serde_json::json!({ "task": task }))
                 }
-                Reply::Tool { name, args } => turn.tool_call(&name, args),
+                Reply::Tool { name, args } => {
+                    if declared.iter().any(|tool| tool == &name) {
+                        turn.tool_call(&name, args)
+                    } else {
+                        turn.tool_call(
+                            "codemode",
+                            crate::common::script_call(&name, &args),
+                        )
+                    }
+                }
             });
             inner.lock().unwrap().respond(&transcript, timestamp)
         };

@@ -538,6 +538,66 @@ impl<T: TypedTool> AgentTool for TypedAdapter<T> {
     }
 }
 
+/// Wraps `tool` with a different [`Exposure`], delegating every other
+/// [`AgentTool`] method unchanged.
+pub fn with_exposure(
+    tool: Arc<dyn AgentTool>,
+    exposure: Exposure,
+) -> Arc<dyn AgentTool> {
+    if tool.exposure() == exposure {
+        return tool;
+    }
+    Arc::new(WithExposure { tool, exposure })
+}
+
+struct WithExposure {
+    tool: Arc<dyn AgentTool>,
+    exposure: Exposure,
+}
+
+#[async_trait]
+impl AgentTool for WithExposure {
+    fn name(&self) -> &str {
+        self.tool.name()
+    }
+
+    fn description(&self) -> &str {
+        self.tool.description()
+    }
+
+    fn parameters(&self) -> &Value {
+        self.tool.parameters()
+    }
+
+    fn execution_mode(&self) -> ExecutionMode {
+        self.tool.execution_mode()
+    }
+
+    fn exposure(&self) -> Exposure {
+        self.exposure
+    }
+
+    fn output_schema(&self) -> Option<&Value> {
+        self.tool.output_schema()
+    }
+
+    fn prepare_arguments(&self, raw: Value) -> Value {
+        self.tool.prepare_arguments(raw)
+    }
+
+    fn mutates(&self, args: &Value) -> Option<std::path::PathBuf> {
+        self.tool.mutates(args)
+    }
+
+    async fn call(
+        &self,
+        args: Value,
+        ctx: ToolCtx,
+    ) -> Result<ToolOutput, ToolError> {
+        self.tool.call(args, ctx).await
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

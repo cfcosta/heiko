@@ -406,9 +406,12 @@ fn wait_until_done(host: &Host, run: &RunId) {
 /// workspace as `hello/` (ADR 0076), and commits it.
 fn writes(llm: ScriptedModel, file: &str) -> ScriptedModel {
     let write = json!({ "path": format!("hello/{file}"), "content": "x\n" });
-    let commit = json!({ "message": format!("feat: {file}") });
+    let commit = crate::common::script_call(
+        "vcs_commit",
+        &json!({ "message": format!("feat: {file}") }),
+    );
     llm.turn(|t| t.tool_call("write", write))
-        .turn(|t| t.tool_call("vcs_commit", commit))
+        .turn(|t| t.tool_call("codemode", commit))
         .turn(|t| t.text("done"))
 }
 

@@ -178,9 +178,12 @@ fn forked(
 fn writes(llm: ScriptedModel, file: &str) -> ScriptedModel {
     let path = format!("{REPO}/{file}");
     let write = serde_json::json!({ "path": path, "content": "x\n" });
-    let commit = serde_json::json!({ "message": format!("feat: {file}") });
+    let commit = crate::common::script_call(
+        "vcs_commit",
+        &serde_json::json!({ "message": format!("feat: {file}") }),
+    );
     llm.turn(|t| t.tool_call("write", write))
-        .turn(|t| t.tool_call("vcs_commit", commit))
+        .turn(|t| t.tool_call("codemode", commit))
         .turn(|t| t.text("done"))
 }
 
@@ -297,10 +300,13 @@ fn a_run_cut_off_by_a_restart_is_interrupted_and_resumes() {
     std::fs::write(dir.join(REPO).join("half.txt"), "the cut-off turn's\n")
         .unwrap();
 
-    let commit = serde_json::json!({ "message": "feat: the cut-off turn" });
+    let commit = crate::common::script_call(
+        "vcs_commit",
+        &serde_json::json!({ "message": "feat: the cut-off turn" }),
+    );
     let llm = ScriptedModel::new()
         .turn(|t| t.text("picking up"))
-        .turn(|t| t.tool_call("vcs_commit", commit))
+        .turn(|t| t.tool_call("codemode", commit))
         .turn(|t| t.text("done"));
     let (host, mut events) = disk.start(llm.clone());
     assert_eq!(disk.record(&run).status, heiko_store::Status::Interrupted);

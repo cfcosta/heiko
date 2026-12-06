@@ -25,6 +25,7 @@ tokio-util.workspace = true
 # The plugins whose data and records the tests read.
 heiko-agents.workspace = true
 heiko-chatgpt.workspace = true
+heiko-codemode.workspace = true
 heiko-decide.workspace = true
 heiko-direnv.workspace = true
 heiko-luau-plugins.workspace = true

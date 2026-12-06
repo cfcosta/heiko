@@ -94,13 +94,18 @@ fn run_call<'a>(
 fn landing_calls_at_once_leave_what_a_landing_may(tc: TestCase) {
     let calls: Vec<Call> = tc.draw(gs::vecs(call()).min_size(1).max_size(8));
     let write = |path: &str| serde_json::json!({ "path": format!("repo/{path}"), "content": "x\n" });
-    let commit = |message: &str| serde_json::json!({ "message": message });
+    let commit = |message: &str| {
+        crate::common::script_call(
+            "vcs_commit",
+            &serde_json::json!({ "message": message }),
+        )
+    };
     let llm = ScriptedModel::new()
         .turn(|t| t.tool_call("write", write("m.txt")))
-        .turn(|t| t.tool_call("vcs_commit", commit("feat: m")))
+        .turn(|t| t.tool_call("codemode", commit("feat: m")))
         .turn(|t| t.text("done"))
         .turn(|t| t.tool_call("write", write("c.txt")))
-        .turn(|t| t.tool_call("vcs_commit", commit("feat: c")))
+        .turn(|t| t.tool_call("codemode", commit("feat: c")))
         .turn(|t| t.text("done too"));
     let (host, mut events) = host(llm);
     let top = top_level(&host, "write m");
@@ -195,14 +200,19 @@ fn concurrent_land_and_drop_on_the_same_fork_never_both_succeed() {
     let write = |path: &str| {
         serde_json::json!({ "path": format!("repo/{path}"), "content": "x\n" })
     };
-    let commit = |message: &str| serde_json::json!({ "message": message });
+    let commit = |message: &str| {
+        crate::common::script_call(
+            "vcs_commit",
+            &serde_json::json!({ "message": message }),
+        )
+    };
     for round in 0..8 {
         let llm = ScriptedModel::new()
             .turn(|t| t.tool_call("write", write("m.txt")))
-            .turn(|t| t.tool_call("vcs_commit", commit("feat: m")))
+            .turn(|t| t.tool_call("codemode", commit("feat: m")))
             .turn(|t| t.text("done"))
             .turn(|t| t.tool_call("write", write("c.txt")))
-            .turn(|t| t.tool_call("vcs_commit", commit("feat: c")))
+            .turn(|t| t.tool_call("codemode", commit("feat: c")))
             .turn(|t| t.text("done too"));
         let (host, mut events) = host(llm);
         let top = top_level(&host, "write m");

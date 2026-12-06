@@ -26,7 +26,7 @@ pub const MAX_REF_EXPANSIONS: usize = 32;
 pub const MAX_INPUT_TYPE_CHARS: usize = 16_000;
 
 /// Tokens (chars / 4) the run's context spends on signatures.
-pub const CATALOG_BUDGET_TOKENS: usize = 3_000;
+pub const CATALOG_BUDGET_TOKENS: usize = 6_000;
 
 /// How deep a schema is followed before the rest is `any`.
 const MAX_DEPTH: usize = 32;

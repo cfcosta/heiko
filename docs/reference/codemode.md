@@ -313,7 +313,8 @@ prompt cache holds across runs and as servers connect. It is pi's
 ```
 Run Luau code to orchestrate and compose tool calls
 - Evaluates the provided Luau code in a fresh sandbox as the body of a function: `return` works.
-- Every callable tool is a function on the global `tools` table, for example `tools.read({ path = "a.txt" })`. MCP tools are named like `tools.mcp__linear__list_issues`.
+- Every callable tool is a function on the global `tools` table, for example `tools.read({ path = "a.txt" })` or `tools.exec_command({ cmd = [=[ls -la]=] })`. MCP tools are named like `tools.mcp__linear__list_issues`.
+- File-editing (`edit`, `write`), sub-agent (`spawn`), and user-question (`ask`) tools are top-level only and not on `tools`: call them directly outside `codemode`.
 - Tool functions take one table as their argument.
 - Tool functions return a table or a string, as their signature says.
 - A tool call that fails, is blocked, or gets invalid arguments raises an error carrying the tool's error text. Use pcall to catch it.
@@ -322,6 +323,7 @@ Run Luau code to orchestrate and compose tool calls
 - `tools.module_define`, `tools.module_list`, `tools.module_inspect`, and `tools.module_select` manage immutable module definitions and the selected version. `tools.module_test` runs isolated assertions with fake calls. See [module tools](codemode-module-tools.md) and [module tests](codemode-module-tests.md).
 - Runs plain Luau: no files, no processes, no network, no timers, or file-based imports.
 - Accepts raw Luau source, not JSON, quoted strings, or markdown code fences.
+- Use Luau long bracket strings `[=[ ... ]=]` (or `[==[ ... ]==]` if the text contains `]=]`) for shell commands, regexes, and multi-line strings so quotes and backslashes need no Luau escaping.
 - You may start the code with a line like `-- @options: {"max_output_tokens": 1000, "timeout_ms": 60000}`.
 - `max_output_tokens` sets the token budget for the script's output. Defaults to 10000 tokens.
 - `timeout_ms` sets a hard deadline for the whole script. By default there is none.
@@ -349,7 +351,7 @@ Then, when the plugin has the decider, a `Decide:` section with the `decide`
 functions and their Luau types. Then:
 
 ```
-Some tools may not be declared to you, such as MCP tools that are only for scripts. They are still callable on `tools` and listed in `ALL_TOOLS`. Find one with `search_tools(query)`, and read a server's instructions with `describe_namespace(name)`.
+Workspace, shell, version-control, skill, issue, memory, todo, and MCP tools run through scripts on `tools` rather than as top-level tools: their signatures are listed in the run's context, and every callable tool appears in `ALL_TOOLS`. Find unlisted tools with `search_tools(query)`, inspect one with `describe_tool(name)`, and read a server's instructions with `describe_namespace(name)`.
 ```
 
 ### Independent inference
@@ -387,16 +389,19 @@ and run accounting rules below.
 ### Signatures in the run's context
 
 At `start`, the plugin puts the Luau signatures of the run's `Direct`
-tools (`RunPlan::tools`) in `plan.context`, within 3,000 tokens
+tools (`RunPlan::tools`) in `plan.context`, within 6,000 tokens
 (chars / 4), shared round-robin across namespaces, cheapest first, as
-pi's `selectCatalog` does. Tools that do not fit are left to
-`search_tools`. The text is a heading (``Tools a `codemode` script can
-call, as Luau signatures. Others may be callable too: find them with
-`search_tools(query)`.``) and the signatures in a `luau` fence; a run
-with no direct tool gets none. Only the tools in the plan when
-Codemode starts are listed, so a plugin that adds tools (heiko-mcp)
-goes before it. `Nested` tools are never listed: there are many, and
-they change as servers connect.
+pi's `selectCatalog` does, and then nests those `Direct` tools
+(`RunPlan::nest_direct_tools`) so only `ModelOnly` tools (`codemode`,
+`edit`, `write`, `ask`, `spawn`) are declared in `Settings::tools`.
+Tools that do not fit the budget are named in a trailing comment and
+left to `describe_tool(name)` and `search_tools`. The text is a heading
+(``Tools a `codemode` script can call, as Luau signatures. Others may
+be callable too: find them with `search_tools(query)`.``) and the
+signatures in a `luau` fence; a run with no direct tool gets none. Only
+the tools in the plan when Codemode starts are listed and nested, so
+every plugin that adds tools goes before it. Tools already `Nested` are
+never listed: there are many, and they change as servers connect.
 
 ### Luau signatures from JSON Schema
 

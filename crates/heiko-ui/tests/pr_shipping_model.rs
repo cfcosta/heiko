@@ -327,11 +327,14 @@ impl PrShippingMachine {
             })
             .turn(move |t| {
                 t.tool_call(
-                    "vcs_commit",
-                    serde_json::json!({
-                        "repository": repo_name,
-                        "message": msg,
-                    }),
+                    "codemode",
+                    crate::common::script_call(
+                        "vcs_commit",
+                        &serde_json::json!({
+                            "repository": repo_name,
+                            "message": msg,
+                        }),
+                    ),
                 )
             })
             .turn(|t| t.text("committed"));
@@ -399,11 +402,14 @@ impl PrShippingMachine {
             })
             .turn(move |t| {
                 t.tool_call(
-                    "vcs_commit",
-                    serde_json::json!({
-                        "repository": repo_name,
-                        "message": msg,
-                    }),
+                    "codemode",
+                    crate::common::script_call(
+                        "vcs_commit",
+                        &serde_json::json!({
+                            "repository": repo_name,
+                            "message": msg,
+                        }),
+                    ),
                 )
             })
             .turn(|t| t.text("fork committed"));
@@ -658,11 +664,14 @@ fn follow_up_push_after_external_pr_commit_and_refresh_fetches_before_replaying(
         })
         .turn(|t| {
             t.tool_call(
-                "vcs_commit",
-                serde_json::json!({
-                    "repository": "api",
-                    "message": "feat(api): first",
-                }),
+                "codemode",
+                crate::common::script_call(
+                    "vcs_commit",
+                    &serde_json::json!({
+                        "repository": "api",
+                        "message": "feat(api): first",
+                    }),
+                ),
             )
         })
         .turn(|t| t.text("committed"));
@@ -735,11 +744,14 @@ fn follow_up_push_after_external_pr_commit_and_refresh_fetches_before_replaying(
         })
         .turn(|t| {
             t.tool_call(
-                "vcs_commit",
-                serde_json::json!({
-                    "repository": "api",
-                    "message": "feat(api): second",
-                }),
+                "codemode",
+                crate::common::script_call(
+                    "vcs_commit",
+                    &serde_json::json!({
+                        "repository": "api",
+                        "message": "feat(api): second",
+                    }),
+                ),
             )
         })
         .turn(|t| t.text("committed second"));

@@ -533,6 +533,21 @@ impl RunPlan {
         &self.tools
     }
 
+    /// Converts every [`Exposure::Direct`] tool currently in the plan to
+    /// [`Exposure::Nested`], keeping its owning plugin and compiled
+    /// schema intact so it remains callable from tools (`codemode`)
+    /// without being declared in `Settings::tools`.
+    pub fn nest_direct_tools(&mut self) {
+        for tool in &mut self.tools {
+            if tool.exposure() == crate::tool::Exposure::Direct {
+                *tool = crate::tool::with_exposure(
+                    Arc::clone(tool),
+                    crate::tool::Exposure::Nested,
+                );
+            }
+        }
+    }
+
     pub(crate) fn push_tool(
         &mut self,
         tool: Arc<dyn AgentTool>,

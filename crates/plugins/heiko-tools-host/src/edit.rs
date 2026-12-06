@@ -75,6 +75,13 @@ impl AgentTool for Edit {
         &self.parameters
     }
 
+    /// Declared directly to the model and blocked inside scripts so
+    /// multi-line replacements never pass through double Luau + JSON
+    /// string escaping.
+    fn exposure(&self) -> heiko_agent::tool::Exposure {
+        heiko_agent::tool::Exposure::ModelOnly
+    }
+
     fn prepare_arguments(&self, raw: Value) -> Value {
         prepare_edit_arguments(raw)
     }

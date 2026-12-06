@@ -53,6 +53,12 @@ impl AgentTool for Write {
         &self.parameters
     }
 
+    /// Declared directly to the model and blocked inside scripts so file
+    /// contents never pass through double Luau + JSON string escaping.
+    fn exposure(&self) -> heiko_agent::tool::Exposure {
+        heiko_agent::tool::Exposure::ModelOnly
+    }
+
     /// The file it changes, as its path resolves: calls on one file run
     /// in the order the model made them.
     fn mutates(&self, args: &Value) -> Option<std::path::PathBuf> {

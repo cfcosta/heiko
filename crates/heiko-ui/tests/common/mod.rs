@@ -57,6 +57,22 @@ impl LuauSettings for Host {
     }
 }
 
+/// Arguments to `codemode` that call the nested tool `name` with `args`
+/// and return its value.
+#[allow(dead_code)]
+pub fn script_call(name: &str, args: &serde_json::Value) -> serde_json::Value {
+    let encoded = args.to_string();
+    let mut eq = "=".to_owned();
+    while encoded.contains(&format!("]{eq}]")) {
+        eq.push('=');
+    }
+    serde_json::json!({
+        "code": format!(
+            "return tools.{name}(json.decode([{eq}[{encoded}]{eq}]))"
+        ),
+    })
+}
+
 /// Enables every built-in Luau plugin in `dir` before a test host starts,
 /// for tests that exercise plugins shipped disabled by default.
 #[allow(dead_code)]
