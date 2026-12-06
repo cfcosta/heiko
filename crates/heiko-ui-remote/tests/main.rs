@@ -13,6 +13,7 @@ mod inbox;
 mod issues;
 mod landed_itself;
 mod live_reload_laws;
+mod merkle_fixed_point;
 mod markdown;
 mod mirror_convergence_laws;
 mod own_repo;
