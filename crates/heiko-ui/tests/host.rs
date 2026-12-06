@@ -554,6 +554,37 @@ fn heiko_s_message_is_heiko_s_in_a_stored_run() {
     assert_eq!(said, [(false, "hello"), (true, report), (false, report)]);
 }
 
+/// Two resumes of an idle chat at once, a person's message and heiko's
+/// (a plugin's turn): one starts its turn, the other is refused, and the
+/// chat runs until that one turn ends.
+#[test]
+fn two_resumes_of_an_idle_chat_start_one_turn() {
+    let llm = ScriptedModel::new()
+        .turn(|t| t.text("hi"))
+        .turn(|t| t.text("one").stall(Duration::from_millis(300)))
+        .turn(|t| t.text("two").stall(Duration::from_millis(300)));
+    let (host, mut events) = host(llm.clone());
+    let main = top_level(&host, "hello");
+    until_end(&mut events);
+    wait_until_done(&host, &main);
+
+    let choice = ModelChoice::default();
+    let (person, heiko) = host.block_on(async {
+        tokio::join!(
+            host.resume(&main, "from the person", &choice),
+            host.resume_by_heiko(&main, "from heiko", &choice),
+        )
+    });
+    assert!(
+        person.is_ok() != heiko.is_ok(),
+        "{person:?} and {heiko:?}: exactly one starts"
+    );
+    assert!(host.is_running(&main));
+    until_end(&mut events);
+    wait_until_done(&host, &main);
+    assert_eq!(llm.requests().len(), 2, "one turn after the first");
+}
+
 pub(crate) fn wait_until_done(host: &Host, run: &heiko_agent::tool::RunId) {
     let deadline = std::time::Instant::now() + WAIT;
     while host.is_running(run) && std::time::Instant::now() < deadline {

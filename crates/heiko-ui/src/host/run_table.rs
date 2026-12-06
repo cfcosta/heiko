@@ -17,7 +17,7 @@ use statig::{
 };
 
 use super::{
-    Going,
+    Turn,
     entering,
     idle,
     pull_request::OpenPr,
@@ -362,8 +362,9 @@ pub(super) use self::follow_up::RunFollowUp;
 pub(super) struct RunEntry {
     pub(super) session: SessionRun,
     pub(super) working: Option<entering::Working>,
-    /// Live turn control + `statig` `Live -> Ending` state machine.
-    pub(super) going: Option<Going>,
+    /// The turn going on, with its `statig` `Live -> Ending` machine,
+    /// or the resume about to start one.
+    pub(super) turn: Turn,
     /// Pull request shipping `statig` state machine.
     pub(super) shipping: RunShipping,
     /// Sequential follow-up `statig` state machine for `Say` bursts.
@@ -407,7 +408,7 @@ impl RunTable {
         let Some(entry) = self.entries.get_mut(run) else {
             return;
         };
-        if entry.going.is_none() {
+        if entry.turn.is_free() {
             self.entries.remove(run);
             return;
         }

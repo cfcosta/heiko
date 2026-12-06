@@ -1186,7 +1186,7 @@ impl Host {
         let running: Vec<String> = self
             .run_table()
             .iter()
-            .filter(|(_, entry)| entry.going.is_some())
+            .filter(|(_, entry)| entry.turn.going().is_some())
             .map(|(run, _)| run.0.to_string())
             .collect();
         let record = store

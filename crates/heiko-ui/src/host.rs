@@ -568,7 +568,7 @@ impl Host {
         let runs: Vec<RunId> = self
             .run_table()
             .iter()
-            .filter(|(_, e)| e.going.is_some())
+            .filter(|(_, e)| e.turn.going().is_some())
             .map(|(id, _)| id.clone())
             .collect();
         for run in runs {
@@ -938,7 +938,7 @@ impl Host {
             let run_ending = matches!(
                 self.run_table()
                     .get(run)
-                    .and_then(|entry| entry.going.as_ref()),
+                    .and_then(|entry| entry.turn.going()),
                 Some(going) if going.is_ending()
             );
             if run_ending {
@@ -964,10 +964,26 @@ impl Host {
         Job(self.jobs.clone())
     }
 
+    /// Takes `run` for a resume about to start a turn, or says it is
+    /// still going.
+    fn claim(&self, run: &RunId) -> anyhow::Result<Claim> {
+        let number = going::number();
+        let claimed = !self.sub_agent_running(run)
+            && self.run_table().entry(run).turn.claim(number);
+        if !claimed {
+            anyhow::bail!("The run is still going; steer it instead");
+        }
+        Ok(Claim {
+            run_table: self.run_table.clone(),
+            run: run.clone(),
+            number,
+        })
+    }
+
     pub fn is_running(&self, run: &RunId) -> bool {
         self.run_table()
             .get(run)
-            .is_some_and(|entry| entry.going.is_some())
+            .is_some_and(|entry| entry.turn.going().is_some())
             || self.sub_agent_running(run)
     }
 
@@ -1884,9 +1900,9 @@ impl Host {
         // teardown in `self.runs`; wait for it to settle before checking
         // whether it is still running.
         self.settle(run).await;
-        if self.is_running(run) {
-            anyhow::bail!("The run is still going; steer it instead");
-        }
+        // Held until its turn starts: another resume of the run, here
+        // in the meantime, is refused rather than starting a second.
+        let _claim = self.claim(run)?;
         self.refuse_ended(run).await?;
         // Its message is heiko's: the record says so before the turn
         // stores it.
@@ -2139,6 +2155,7 @@ impl Host {
         repo: &str,
     ) -> (RunId, Started) {
         let id = run.id();
+        let turn = going::number();
         {
             let mut rt = self.run_table();
             let entry = rt.entry(&id);
@@ -2152,7 +2169,7 @@ impl Host {
                 issue,
             };
             entry.working = Some(built.working);
-            entry.going = Some(Going::live(run.control()));
+            entry.turn.start(turn, run.control());
         }
         let events = self.events.clone();
         let pushes = self.pushes.clone();
@@ -2178,13 +2195,12 @@ impl Host {
                     match &event {
                         RunEvent::RunEnd { run, .. } if *run == id => {
                             ended_sent = true;
-                            if let Some(going) = run_table
+                            if let Some(entry) = run_table
                                 .lock()
                                 .expect("not poisoned")
                                 .get_mut(&id)
-                                .and_then(|e| e.going.as_mut())
                             {
-                                going.end();
+                                entry.turn.end(turn);
                             }
                         }
                         RunEvent::TurnEnd { run, usage, .. } if *run == id => {
@@ -2232,10 +2248,12 @@ impl Host {
                     }
                 }
             }
+            // Only this turn: a resume may have started the next one
+            // since its end went by.
             if let Some(entry) =
                 run_table.lock().expect("not poisoned").get_mut(&id)
             {
-                entry.going = None;
+                entry.turn.finish(turn);
             }
             settled.notify_waiters();
         });
@@ -2320,7 +2338,7 @@ impl Host {
         let control = self
             .run_table()
             .get(run)
-            .and_then(|e| e.going.as_ref())
+            .and_then(|e| e.turn.going())
             .and_then(Going::steerable)
             .cloned();
         let Some(control) = control.or_else(|| self.sub_agent_control(run))
@@ -2358,7 +2376,7 @@ impl Host {
     ) -> bool {
         let mut rt = self.run_table();
         let entry = rt.entry(run);
-        let is_running = entry.going.is_some();
+        let is_running = entry.turn.going().is_some();
         entry.follow_up.begin_or_queue(is_running, prompt, model)
     }
 
@@ -2530,7 +2548,7 @@ impl Host {
     /// Stops `run`: one of the host's, or a sub-agent going on.
     pub fn cancel(&self, run: &RunId) {
         if let Some(going) =
-            self.run_table().get(run).and_then(|e| e.going.as_ref())
+            self.run_table().get(run).and_then(|e| e.turn.going())
         {
             going.control().cancel();
             return;
@@ -2541,6 +2559,31 @@ impl Host {
 
 /// A run going on in this session ([`going::Run`]).
 pub(crate) type Going = going::Run<RunControl>;
+
+/// Who has a run of this session ([`going::Turn`]).
+pub(crate) type Turn = going::Turn<RunControl>;
+
+/// A resume's hold on a run until it starts its turn
+/// ([`going::Turn::claim`]): dropped without a turn started, it lets the
+/// run go.
+struct Claim {
+    run_table: Arc<Mutex<RunTable>>,
+    run: RunId,
+    number: u64,
+}
+
+impl Drop for Claim {
+    fn drop(&mut self) {
+        if let Some(entry) = self
+            .run_table
+            .lock()
+            .expect("not poisoned")
+            .get_mut(&self.run)
+        {
+            entry.turn.release(self.number);
+        }
+    }
+}
 
 /// A run [`Host::track`] follows, until it stored what it was asked.
 pub(crate) struct Started(
