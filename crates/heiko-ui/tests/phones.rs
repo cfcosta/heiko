@@ -496,3 +496,142 @@ fn sync_class_a_over_mirror_converges_host_and_phone(cx: &mut TestAppContext) {
     phone_crdt.join(*joined);
     assert_eq!(phone_crdt.root_hash(), desktop_hash);
 }
+
+/// What a phone may ask of a plugin, aimed at `plugin`.
+fn plugin_event(
+    tc: &hegel::TestCase,
+    plugin: &str,
+) -> heiko_ui_remote::WorkspaceEvent {
+    use hegel::generators as gs;
+    use heiko_ui_remote::WorkspaceEvent;
+    let plugin = plugin.to_owned();
+    let value = serde_json::json!({
+        "n": tc.draw(gs::integers::<u8>()),
+    });
+    match tc.draw(gs::integers::<u8>().max_value(4)) {
+        0 => WorkspaceEvent::PluginAct {
+            plugin,
+            action: value,
+            asker: tc.draw(gs::optional(gs::integers::<u64>())),
+        },
+        1 => WorkspaceEvent::PluginFetch {
+            plugin,
+            key: "key".into(),
+            action: value,
+        },
+        2 => WorkspaceEvent::PluginSettings {
+            plugin,
+            project: tc.draw(gs::booleans()).then(|| "project".to_owned()),
+            settings: tc.draw(gs::booleans()).then_some(value),
+        },
+        3 => WorkspaceEvent::PluginRecord {
+            run: heiko_agent::tool::RunId("run".into()),
+            plugin,
+            body: value,
+            class_a: None,
+        },
+        _ => WorkspaceEvent::Ui {
+            event: heiko_ui_plugin::UiEvent {
+                plugin,
+                key: "key".into(),
+                value: Some(value),
+            },
+            class_a: None,
+        },
+    }
+}
+
+fn sent_up(up: &heiko_ui_remote::phones::PhoneUp) -> Vec<u8> {
+    heiko_crdt::canonical::encode(up).unwrap()
+}
+
+/// A phone reaches a plugin only the computer may reach in no way: no
+/// action, fetch, settings, record or UI key gets through to it, while
+/// the same request to a plugin phones may reach does.
+#[hegel::test(test_cases = 100)]
+fn a_phone_asks_nothing_of_a_computer_only_plugin(tc: hegel::TestCase) {
+    use heiko_ui_remote::phones::PhoneUp;
+    heiko::install();
+    let blocked = plugin_event(&tc, heiko_chatgpt::NAME);
+    assert_eq!(
+        mirror::from_phone(sent_up(&PhoneUp::Event(blocked.clone()))),
+        None,
+        "{blocked:?}"
+    );
+    let allowed = plugin_event(&tc, heiko_luau_plugins::NAME);
+    assert_eq!(
+        mirror::from_phone(sent_up(&PhoneUp::Event(allowed.clone()))),
+        Some(PhoneUp::Event(allowed))
+    );
+}
+
+/// A phone's Class A state reaches the computer without the entries of
+/// plugins only the computer may reach, however it is sent.
+#[hegel::test(test_cases = 50)]
+fn a_phone_s_class_a_state_carries_no_computer_only_entries(
+    tc: hegel::TestCase,
+) {
+    use hegel::generators as gs;
+    use heiko_crdt::{HlcClock, ReplicaId};
+    use heiko_ui_remote::{
+        WorkspaceEvent,
+        class_a::ClassAState,
+        phones::PhoneUp,
+    };
+    heiko::install();
+    let replica = ReplicaId::random();
+    let mut clock = HlcClock::new(replica);
+    let mut state = ClassAState::new();
+    let edits = tc.draw(gs::integers::<usize>().min_value(1).max_value(6));
+    for n in 0..edits {
+        let plugin = if tc.draw(gs::booleans()) {
+            heiko_chatgpt::NAME
+        } else {
+            heiko_luau_plugins::NAME
+        };
+        let stamp = clock.tick(1_000);
+        state.set_ui(
+            plugin,
+            format!("k{n}"),
+            Some(serde_json::json!(n)),
+            replica,
+            stamp,
+        );
+    }
+    let mut expected = state.clone();
+    expected.strip_for_phones(|plugin| plugin == heiko_chatgpt::NAME);
+    let ups = [
+        PhoneUp::SyncClassA(Box::new(state.clone())),
+        PhoneUp::Event(WorkspaceEvent::SyncClassA(Box::new(state))),
+    ];
+    for up in ups {
+        let got = match mirror::from_phone(sent_up(&up)) {
+            Some(
+                PhoneUp::SyncClassA(got)
+                | PhoneUp::Event(WorkspaceEvent::SyncClassA(got)),
+            ) => got,
+            other => panic!("{other:?}"),
+        };
+        assert!(
+            got.ui
+                .iter()
+                .all(|((plugin, _), _)| plugin != heiko_chatgpt::NAME),
+            "{got:?}"
+        );
+        assert_eq!(*got, expected);
+    }
+}
+
+/// The case found: a phone's `PluginFetch` ran heiko-chatgpt's host
+/// half, though only its reply was kept from the phone.
+#[test]
+fn a_phone_s_fetch_never_reaches_a_computer_only_plugin() {
+    use heiko_ui_remote::{WorkspaceEvent, phones::PhoneUp};
+    heiko::install();
+    let fetch = PhoneUp::Event(WorkspaceEvent::PluginFetch {
+        plugin: heiko_chatgpt::NAME.into(),
+        key: "accounts".into(),
+        action: serde_json::json!({ "action": "sign_out" }),
+    });
+    assert_eq!(mirror::from_phone(sent_up(&fetch)), None);
+}

@@ -20,7 +20,7 @@ use tokio::sync::mpsc;
 
 use crate::{
     phones::PhoneUp,
-    update::HostUpdate,
+    update::{HostUpdate, computer_only},
     workspace::{Workspace, WorkspaceEvent},
 };
 
@@ -455,23 +455,23 @@ pub fn snapshot(workspace: &Workspace) -> Vec<Vec<u8>> {
     to_phones_owned(workspace.snapshot()).into_iter().collect()
 }
 
-/// What a phone sent, if it is something a phone may ask.
+/// What a phone sent, if it is something a phone may ask. Nothing of a
+/// plugin only the computer may reach gets through: no request to it,
+/// and none of its entries in a phone's Class A state.
 pub fn from_phone(body: Vec<u8>) -> Option<PhoneUp> {
     let blocked = |event: &WorkspaceEvent| {
-        !event.from_phone()
-            || matches!(
-                event,
-                WorkspaceEvent::PluginAct { plugin, .. }
-                    | WorkspaceEvent::PluginCall { plugin, .. }
-                    if heiko_ui_remote::plugins::registry()
-                        .get(plugin)
-                        .is_some_and(|erased| {
-                            erased.declaration().reach.computer_only
-                        })
-            )
+        !event.from_phone() || event.plugin().is_some_and(computer_only)
     };
     match canonical::decode::<PhoneUp>(&body) {
         Ok(PhoneUp::Event(ref event)) if blocked(event) => None,
+        Ok(PhoneUp::SyncClassA(mut state)) => {
+            state.strip_for_phones(computer_only);
+            Some(PhoneUp::SyncClassA(state))
+        }
+        Ok(PhoneUp::Event(WorkspaceEvent::SyncClassA(mut state))) => {
+            state.strip_for_phones(computer_only);
+            Some(PhoneUp::Event(WorkspaceEvent::SyncClassA(state)))
+        }
         Ok(up) => Some(up),
         Err(error) => {
             eprintln!("heiko-ui: a phone sent what heiko cannot read: {error}");

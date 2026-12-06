@@ -51,6 +51,20 @@ impl PhoneUp {
 }
 
 impl WorkspaceEvent {
+    /// The plugin this asks something of, if it asks one: what decides
+    /// whether a phone may ask it (`Declaration::computer_only`).
+    pub fn plugin(&self) -> Option<&str> {
+        match self {
+            Self::PluginAct { plugin, .. }
+            | Self::PluginCall { plugin, .. }
+            | Self::PluginFetch { plugin, .. }
+            | Self::PluginSettings { plugin, .. }
+            | Self::PluginRecord { plugin, .. } => Some(plugin),
+            Self::Ui { event, .. } => Some(&event.plugin),
+            _ => None,
+        }
+    }
+
     /// Whether a phone may ask for this. Pairing and paths on the
     /// computer stay with the computer. Every event is named here, so a
     /// new one is decided before it builds.
