@@ -1612,14 +1612,19 @@ fn a_phone_that_closed_mid_pairing_keeps_nothing_of_the_other_computer() {
     m.settle();
     m.pair_and_close_with(0);
     m.settle();
-    let theirs = m.computers[0]
+    // Killed as the computer saved the pairing, the phone may not have
+    // written its new credentials yet: then it is still the first
+    // computer's, and keeps that one's state. Either way it shows the
+    // state of the computer it is paired with, and none of the other's.
+    let paired = m.paired.as_ref().expect("paired").computer;
+    let theirs = m.computers[paired]
         .workspace
-        .read_with(&m.computers[0].cx, |ws, _| ws.synced().crdt);
+        .read_with(&m.computers[paired].cx, |ws, _| ws.synced().crdt);
     let phone = m.phone();
-    let hidden = phone
+    let shown = phone
         .workspace
         .read_with(&phone.cx, |ws, _| ws.synced().crdt == theirs);
-    assert!(hidden, "the phone kept the other computer's state");
+    assert!(shown, "the phone kept the other computer's state");
 }
 
 /// The phone goes from one computer to the other, as a person does when
