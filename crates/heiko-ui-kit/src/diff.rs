@@ -75,7 +75,7 @@ pub fn numbered(
             lang,
         )
     });
-    let context = t.syntax.faded(CONTEXT_OPACITY);
+    let context = t.syntax.map(|color| color.opacity(CONTEXT_OPACITY));
     // The widest number's digits, so the code lines up.
     let digits = numbers
         .and_then(|numbers| numbers.iter().max())

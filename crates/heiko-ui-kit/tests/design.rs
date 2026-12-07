@@ -9,7 +9,7 @@ fn only_the_design_files_hold_design_values() {
     // theme; `components.rs` still scales the brand by a caller's size.
     let found = heiko_ui_kit::design::check_strict(
         &src,
-        &["theme.rs", "components.rs", "design.rs", "terminal.rs"],
+        &["theme.rs", "components.rs", "terminal.rs"],
     );
     assert!(
         found.is_empty(),

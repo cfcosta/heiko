@@ -79,8 +79,8 @@ pub fn push(
     }
 }
 
-/// The kind of a container that scrolls sideways.
-pub const SCROLLER: &str = "scroller";
+pub use heiko_ui_data::probe::SCROLLER;
+use heiko_ui_data::probe::{ProbeRect, in_scroller_rect, runs_out_rect};
 
 /// Wraps `scrolling`, an element that scrolls sideways, in a box of
 /// its size that the probe records as a [`SCROLLER`]. The box is a
@@ -103,31 +103,45 @@ pub fn scroller(
     .child(scrolling)
 }
 
+/// `bounds` as a toolkit-free rect, in px.
+fn probe_rect(bounds: &Bounds<Pixels>) -> ProbeRect {
+    ProbeRect {
+        x: bounds.origin.x.into(),
+        y: bounds.origin.y.into(),
+        width: bounds.size.width.into(),
+        height: bounds.size.height.into(),
+    }
+}
+
+fn kinds_and_rects(
+    elements: &[ProbedElement],
+) -> impl Iterator<Item = (&str, ProbeRect)> {
+    elements.iter().map(|el| (el.kind, probe_rect(&el.bounds)))
+}
+
 /// Whether `el` is inside one of the sideways scrollers among
 /// `elements`: between the top and the bottom of one. Where it is
-/// along the row says nothing, since the row scrolls.
+/// along the row says nothing, since the row scrolls
+/// ([`in_scroller_rect`]).
 pub fn in_scroller(el: &ProbedElement, elements: &[ProbedElement]) -> bool {
-    let slack = gpui::px(1.);
-    el.kind != SCROLLER
-        && elements.iter().any(|scroller| {
-            scroller.kind == SCROLLER
-                && el.bounds.top() >= scroller.bounds.top() - slack
-                && el.bounds.bottom() <= scroller.bounds.bottom() + slack
-        })
+    in_scroller_rect(el.kind, probe_rect(&el.bounds), kinds_and_rects(elements))
 }
 
 /// The layout law of the screen's sides: whether `el` runs out of a
 /// screen `width` wide, by more than a pixel. What is inside a
 /// sideways scroller does not, wherever it is; the scroller itself is
-/// held to the law.
+/// held to the law ([`runs_out_rect`]).
 pub fn runs_out(
     el: &ProbedElement,
     elements: &[ProbedElement],
     width: f32,
 ) -> bool {
-    let x: f32 = el.bounds.origin.x.into();
-    let w: f32 = el.bounds.size.width.into();
-    (x < -1. || x + w > width + 1.) && !in_scroller(el, elements)
+    runs_out_rect(
+        el.kind,
+        probe_rect(&el.bounds),
+        kinds_and_rects(elements),
+        width,
+    )
 }
 
 /// Attaches a prepaint bounds probe to `el` when UI probing is enabled.

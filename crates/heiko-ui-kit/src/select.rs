@@ -11,7 +11,9 @@
 //! A text is known across frames by its contents and how many texts
 //! with the same contents were drawn before it, so callers name none.
 //! A selection only covers what is drawn: one end scrolled out of a
-//! list is taken as being before the texts drawn.
+//! list is taken as being before the texts drawn. Those rules, and the
+//! words a double-click takes, are [`heiko_ui_data::selection`]'s; this
+//! module adds where the texts are on the screen.
 
 use std::{cell::RefCell, rc::Rc};
 
@@ -43,41 +45,20 @@ use gpui::{
     fill,
     point,
 };
-use unicode_segmentation::UnicodeSegmentation;
+use heiko_ui_data::selection::{Document, Drawn, End};
 
-mod selection;
-
-use selection::{Input, Selection};
-
-/// Where a text is, across frames: a hash of its contents and how many
-/// texts with those contents were drawn before it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-struct Key {
-    hash: u64,
-    nth: usize,
-}
-
-/// One end of a selection: a text and a byte offset in it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct End {
-    key: Key,
-    index: usize,
-}
-
-/// A text drawn this frame.
-struct Drawn {
-    key: Key,
+/// What GPUI keeps of a text drawn this frame: its layout and where it
+/// was drawn.
+struct Laid {
     layout: TextLayout,
-    text: String,
     bounds: Bounds<Pixels>,
 }
 
 /// What a scope knows: the texts drawn this frame, in order, and the
-/// selection.
+/// selection ([`Document`]).
 #[derive(Default)]
 pub struct State {
-    drawn: Vec<Drawn>,
-    selection: Selection<End>,
+    document: Document<Laid>,
     /// The color the selection paints in.
     color: Option<Hsla>,
 }
@@ -97,107 +78,50 @@ fn set_current(state: Option<Rc<RefCell<State>>>, cx: &mut App) {
     cx.set_global(Current(state));
 }
 
-fn hash(text: &str) -> u64 {
-    use std::hash::{Hash as _, Hasher as _};
-    let mut hasher = std::collections::hash_map::DefaultHasher::new();
-    text.hash(&mut hasher);
-    hasher.finish()
-}
-
 impl State {
-    /// Where `end` is in this frame's order: its text's place and its
-    /// offset. A text not drawn is taken as before every drawn one.
-    fn place(&self, end: End) -> (isize, usize) {
-        match self.drawn.iter().position(|drawn| drawn.key == end.key) {
-            Some(at) => (at as isize, end.index),
-            None => (-1, 0),
-        }
-    }
-
-    /// The selection, in order, when it selects anything.
-    fn ordered(&self) -> Option<((isize, usize), (isize, usize))> {
-        let (anchor, head) = self.selection.ends()?;
-        let (a, b) = (self.place(anchor), self.place(head));
-        let (start, end) = if a <= b { (a, b) } else { (b, a) };
-        (start != end).then_some((start, end))
-    }
-
-    /// The bytes of the `at`th drawn text that are selected.
-    fn range_of(&self, at: usize) -> Option<std::ops::Range<usize>> {
-        let ((start_at, start), (end_at, end)) = self.ordered()?;
-        let at = at as isize;
-        if at < start_at || at > end_at {
-            return None;
-        }
-        let len = self.drawn[at as usize].text.len();
-        let from = if at == start_at { start.min(len) } else { 0 };
-        let to = if at == end_at { end.min(len) } else { len };
-        (from < to).then_some(from..to)
-    }
-
-    /// What is selected, as text: the selected part of each text, a line
-    /// apart.
-    fn selected_text(&self) -> Option<String> {
-        let parts: Vec<&str> = (0..self.drawn.len())
-            .filter_map(|at| {
-                let range = self.range_of(at)?;
-                self.drawn[at].text.get(range)
-            })
-            .collect();
-        (!parts.is_empty()).then(|| parts.join("\n"))
-    }
-
     /// The text under `position`, and the offset there.
     fn hit(&self, position: Point<Pixels>) -> Option<End> {
-        let drawn = self
-            .drawn
+        let at = self
+            .document
+            .drawn()
             .iter()
-            .find(|drawn| drawn.bounds.contains(&position))?;
-        Some(End {
-            key: drawn.key,
-            index: index_at(drawn, position),
-        })
+            .position(|drawn| drawn.laid.bounds.contains(&position))?;
+        Some(self.end_at(at, position))
     }
 
     /// The place nearest `position`, for a drag that leaves the texts:
     /// in a text level with it, the nearest across; above every text,
     /// the first's start; else the end of the lowest text above it.
     fn nearest(&self, position: Point<Pixels>) -> Option<End> {
-        let level = self
-            .drawn
-            .iter()
-            .filter(|drawn| {
-                drawn.bounds.top() <= position.y
-                    && position.y <= drawn.bounds.bottom()
+        let drawn = self.document.drawn();
+        let level = (0..drawn.len())
+            .filter(|&at| {
+                let bounds = drawn[at].laid.bounds;
+                bounds.top() <= position.y && position.y <= bounds.bottom()
             })
-            .min_by(|a, b| {
-                distance_x(a.bounds, position.x)
-                    .total_cmp(&distance_x(b.bounds, position.x))
+            .min_by(|&a, &b| {
+                distance_x(drawn[a].laid.bounds, position.x)
+                    .total_cmp(&distance_x(drawn[b].laid.bounds, position.x))
             });
-        if let Some(drawn) = level {
-            return Some(End {
-                key: drawn.key,
-                index: index_at(drawn, position),
-            });
+        if let Some(at) = level {
+            return Some(self.end_at(at, position));
         }
-        let above = self
-            .drawn
-            .iter()
-            .filter(|drawn| drawn.bounds.bottom() < position.y)
-            .max_by(|a, b| {
-                f32::from(a.bounds.bottom())
-                    .total_cmp(&f32::from(b.bounds.bottom()))
+        let above = (0..drawn.len())
+            .filter(|&at| drawn[at].laid.bounds.bottom() < position.y)
+            .max_by(|&a, &b| {
+                f32::from(drawn[a].laid.bounds.bottom())
+                    .total_cmp(&f32::from(drawn[b].laid.bounds.bottom()))
             });
         match above {
-            Some(drawn) => Some(End {
-                key: drawn.key,
-                index: drawn.text.len(),
-            }),
-            None => self.drawn.first().map(|drawn| End {
-                key: drawn.key,
-                index: 0,
-            }),
+            Some(at) => Some(self.document.end_in(at, drawn[at].text.len())),
+            None => (!drawn.is_empty()).then(|| self.document.end_in(0, 0)),
         }
+    }
+
+    /// The end in the `at`th drawn text nearest `position`.
+    fn end_at(&self, at: usize, position: Point<Pixels>) -> End {
+        let index = index_at(&self.document.drawn()[at], position);
+        self.document.end_in(at, index)
     }
 }
 
@@ -212,60 +136,19 @@ fn distance_x(bounds: Bounds<Pixels>, x: Pixels) -> f32 {
     }
 }
 
-/// The offset in `drawn` nearest `position`, clamped into its lines.
-fn index_at(drawn: &Drawn, position: Point<Pixels>) -> usize {
-    let bounds = drawn.bounds;
+/// The byte offset in `drawn` nearest `position`, clamped into its
+/// lines; [`Document::end_in`] moves it to a character boundary.
+fn index_at(drawn: &Drawn<Laid>, position: Point<Pixels>) -> usize {
+    let bounds = drawn.laid.bounds;
     let inside = point(
         position.x.clamp(bounds.left(), bounds.right()),
         position
             .y
             .clamp(bounds.top(), bounds.bottom() - gpui::px(1.)),
     );
-    let index = match drawn.layout.index_for_position(inside) {
+    match drawn.laid.layout.index_for_position(inside) {
         Ok(index) | Err(index) => index,
-    };
-    floor_boundary(&drawn.text, index)
-}
-
-/// `index`, moved back to a character boundary of `text`.
-fn floor_boundary(text: &str, index: usize) -> usize {
-    let mut index = index.min(text.len());
-    while !text.is_char_boundary(index) {
-        index -= 1;
     }
-    index
-}
-
-/// The word around `index` in `text`: a run of graphemes that begin
-/// with a letter, digit or underscore, else the one grapheme there, so
-/// an accent or a joined emoji goes with what it is part of.
-fn word_at(text: &str, index: usize) -> std::ops::Range<usize> {
-    let is_word = |grapheme: &str| {
-        grapheme
-            .chars()
-            .next()
-            .is_some_and(|c| c.is_alphanumeric() || c == '_')
-    };
-    let Some((at, here)) = text
-        .grapheme_indices(true)
-        .find(|(at, grapheme)| index < at + grapheme.len())
-    else {
-        return text.len()..text.len();
-    };
-    if !is_word(here) {
-        return at..at + here.len();
-    }
-    let start = text[..at]
-        .grapheme_indices(true)
-        .rev()
-        .take_while(|(_, grapheme)| is_word(grapheme))
-        .last()
-        .map_or(at, |(start, _)| start);
-    let end = text[at..]
-        .grapheme_indices(true)
-        .find(|(_, grapheme)| !is_word(grapheme))
-        .map_or(text.len(), |(end, _)| at + end);
-    start..end
 }
 
 /// The rectangles covering bytes `range` of a laid out text.
@@ -374,7 +257,7 @@ impl Element for SelectionScope {
                 (kept.0.clone(), kept)
             },
         );
-        state.borrow_mut().drawn.clear();
+        state.borrow_mut().document.begin_frame();
         let outer = current(cx);
         set_current(Some(state.clone()), cx);
         self.child.prepaint(window, cx);
@@ -412,36 +295,18 @@ impl Element for SelectionScope {
                     .contains(&event.position)
                     .then(|| state.hit(event.position))
                     .flatten();
-                let had = state.ordered().is_some();
+                let had = state.document.has_selection();
                 match hit {
-                    Some(end) if event.click_count >= 2 => {
-                        let drawn = state
-                            .drawn
-                            .iter()
-                            .find(|drawn| drawn.key == end.key);
-                        let word =
-                            drawn.map_or(end.index..end.index, |drawn| {
-                                if event.click_count >= 3 {
-                                    0..drawn.text.len()
-                                } else {
-                                    word_at(&drawn.text, end.index)
-                                }
-                            });
-                        state.selection.take(Input::Pick(
-                            End {
-                                index: word.start,
-                                ..end
-                            },
-                            End {
-                                index: word.end,
-                                ..end
-                            },
-                        ));
+                    Some(end) if event.click_count >= 3 => {
+                        state.document.pick_text(end);
                     }
-                    Some(end) => state.selection.take(Input::Press(end)),
-                    None => state.selection.take(Input::Clear),
+                    Some(end) if event.click_count >= 2 => {
+                        state.document.pick_word(end);
+                    }
+                    Some(end) => state.document.press(end),
+                    None => state.document.clear(),
                 }
-                let has = state.ordered().is_some();
+                let has = state.document.has_selection();
                 drop(state);
                 mark(&down, has, cx);
                 if had || has {
@@ -456,18 +321,18 @@ impl Element for SelectionScope {
                     return;
                 }
                 let mut state = moved.borrow_mut();
-                if !state.selection.is_dragging() {
+                if !state.document.is_dragging() {
                     return;
                 }
                 if event.pressed_button != Some(MouseButton::Left) {
-                    state.selection.take(Input::Lift);
+                    state.document.lift();
                     return;
                 }
-                let before = state.selection.ends();
+                let before = state.document.ends();
                 let nearest = state.nearest(event.position);
-                state.selection.take(Input::Move(nearest));
-                if state.selection.ends() != before {
-                    let has = state.ordered().is_some();
+                state.document.drag(nearest);
+                if state.document.ends() != before {
+                    let has = state.document.has_selection();
                     drop(state);
                     mark(&moved, has, cx);
                     window.refresh();
@@ -479,7 +344,7 @@ impl Element for SelectionScope {
             if phase == DispatchPhase::Bubble
                 && event.button == MouseButton::Left
             {
-                up.borrow_mut().selection.take(Input::Lift);
+                up.borrow_mut().document.lift();
             }
         });
     }
@@ -524,7 +389,8 @@ pub fn init(cx: &mut App) {
         let state = cx
             .try_global::<Selected>()
             .and_then(|selected| selected.0.as_ref()?.upgrade());
-        let Some(text) = state.and_then(|state| state.borrow().selected_text())
+        let Some(text) =
+            state.and_then(|state| state.borrow().document.selected_text())
         else {
             return;
         };
@@ -621,22 +487,15 @@ impl Element for Selectable {
                 hitbox: None,
             };
         };
-        let text = self.layout.text();
-        let hash = hash(&text);
-        let mut state = state.borrow_mut();
-        let nth = state
-            .drawn
-            .iter()
-            .filter(|drawn| drawn.key.hash == hash)
-            .count();
-        state.drawn.push(Drawn {
-            key: Key { hash, nth },
-            layout: self.layout.clone(),
-            text,
-            bounds,
-        });
+        let at = state.borrow_mut().document.register(
+            self.layout.text(),
+            Laid {
+                layout: self.layout.clone(),
+                bounds,
+            },
+        );
         Placed {
-            at: Some(state.drawn.len() - 1),
+            at: Some(at),
             hitbox: self
                 .cursor
                 .then(|| window.insert_hitbox(bounds, HitboxBehavior::Normal)),
@@ -656,7 +515,7 @@ impl Element for Selectable {
         if let (Some(at), Some(state)) = (placed.at, current(cx)) {
             let (range, color) = {
                 let state = state.borrow();
-                (state.range_of(at), state.color)
+                (state.document.range_of(at), state.color)
             };
             if let (Some(range), Some(color)) = (range, color) {
                 for rect in rects(&self.layout, bounds, range) {
@@ -668,104 +527,5 @@ impl Element for Selectable {
             window.set_cursor_style(CursorStyle::IBeam, hitbox);
         }
         self.child.paint(window, cx);
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use hegel::{TestCase, generators as gs};
-
-    use super::*;
-
-    /// Pieces of text: word characters, a space and a comma, a letter
-    /// with a combining accent, an emoji with a skin tone, a family
-    /// joined with zero width joiners, and a flag.
-    const PIECES: [&str; 9] = [
-        "a",
-        "_",
-        "7",
-        " ",
-        ",",
-        "e\u{301}",
-        "👍🏽",
-        "👩\u{200d}👩\u{200d}👧",
-        "🇧🇷",
-    ];
-
-    /// The word around `index` as graphemes read it: a run of graphemes
-    /// that begin with a letter, digit or underscore, else the one
-    /// grapheme there.
-    fn grapheme_word(text: &str, index: usize) -> std::ops::Range<usize> {
-        let starts_word = |grapheme: &str| {
-            grapheme
-                .chars()
-                .next()
-                .is_some_and(|c| c.is_alphanumeric() || c == '_')
-        };
-        let graphemes: Vec<(usize, &str)> =
-            text.grapheme_indices(true).collect();
-        let Some(here) = graphemes
-            .iter()
-            .position(|(at, grapheme)| index < at + grapheme.len())
-        else {
-            return text.len()..text.len();
-        };
-        let end_of = |i: usize| graphemes[i].0 + graphemes[i].1.len();
-        if !starts_word(graphemes[here].1) {
-            return graphemes[here].0..end_of(here);
-        }
-        let first = (0..here)
-            .rev()
-            .take_while(|&i| starts_word(graphemes[i].1))
-            .last()
-            .unwrap_or(here);
-        let last = (here..graphemes.len())
-            .take_while(|&i| starts_word(graphemes[i].1))
-            .last()
-            .unwrap_or(here);
-        graphemes[first].0..end_of(last)
-    }
-
-    /// A double-click on an `e` with a combining accent selects both:
-    /// the accent is no letter, so the word ended before it.
-    #[test]
-    fn a_double_click_takes_the_accent_with_its_letter() {
-        assert_eq!(word_at("e\u{301}", 0), 0..3);
-    }
-
-    /// A double-click anywhere in a text selects the word as graphemes
-    /// read it: it holds the place clicked, begins and ends between
-    /// graphemes, and a click anywhere in it selects it again.
-    #[hegel::test(test_cases = 500)]
-    fn a_double_click_selects_whole_characters(tc: TestCase) {
-        let pieces: Vec<&str> =
-            tc.draw(gs::vecs(gs::sampled_from(PIECES.to_vec())).max_size(6));
-        let text = pieces.concat();
-        let index = tc.draw(gs::integers::<usize>().max_value(text.len()));
-        let word = word_at(&text, index);
-        assert_eq!(word, grapheme_word(&text, index), "{text:?} {index}");
-        assert!(word.start <= index && index <= word.end, "{text:?}");
-        let boundaries: Vec<usize> = text
-            .grapheme_indices(true)
-            .map(|(at, _)| at)
-            .chain([text.len()])
-            .collect();
-        assert!(boundaries.contains(&word.start), "{text:?} {word:?}");
-        assert!(boundaries.contains(&word.end), "{text:?} {word:?}");
-        for again in word.clone() {
-            assert_eq!(word_at(&text, again), word, "{text:?} {again}");
-        }
-    }
-
-    #[test]
-    fn a_word_is_letters_digits_and_underscores() {
-        let text = "copy the snake_case2 word, é ok";
-        let at = text.find("snake").unwrap() + 3;
-        assert_eq!(&text[word_at(text, at)], "snake_case2");
-        let comma = text.find(',').unwrap();
-        assert_eq!(&text[word_at(text, comma)], ",");
-        let accent = text.find('é').unwrap();
-        assert_eq!(&text[word_at(text, accent + 1)], "é");
-        assert_eq!(word_at(text, text.len()), text.len()..text.len());
     }
 }

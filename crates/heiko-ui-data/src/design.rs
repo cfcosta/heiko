@@ -1,10 +1,14 @@
 //! Keeps a crate's look in the design language: only the files a
 //! crate names may write raw design values (a font size or weight, a
 //! color literal, a numeric radius or spacing). Everything else takes
-//! them from [`crate::theme`] and [`crate::components`]. `heiko-ui` and
-//! every plugin's UI run [`check`] in a test. The kit holds itself to
-//! [`check_strict`], which also refuses a raw `rems(...)` and GPUI's own
-//! white and black; the other crates move to it as they are redrawn.
+//! them from the kit's `theme` and `components`, whose values come from
+//! [`crate::theme`]. `heiko-ui` and every plugin's UI run [`check`] in a
+//! test. The kit holds itself to [`check_strict`], which also refuses a
+//! raw `rems(...)` and GPUI's own white and black; the other crates move
+//! to it as they are redrawn.
+//!
+//! It reads source files as text, so it needs no toolkit: the kit
+//! re-exports it as `heiko_ui_kit::design`.
 
 use std::path::{Path, PathBuf};
 

@@ -3,7 +3,7 @@
 //! itself.
 
 use hegel::generators::{self as gs, Generator as _};
-use heiko_ui_kit::markdown::{Align, Block, Inline, Span, blocks};
+use heiko_ui_data::markdown::{Align, Block, Inline, Span, blocks, plain};
 
 /// Whether `blocks`, and every block in them, are in normal form: no
 /// span is empty, no two neighbouring spans share a style, and a
@@ -23,7 +23,14 @@ fn assert_normal(blocks: &[Block], text: &str) {
     };
     for block in blocks {
         match block {
-            Block::Paragraph(spans) | Block::Heading(_, spans) => inline(spans),
+            Block::Paragraph(spans) => inline(spans),
+            Block::Heading(level, spans) => {
+                assert!(
+                    (1..=6).contains(level),
+                    "invalid heading level {level} in {text:?}"
+                );
+                inline(spans);
+            }
             Block::List { items, .. } => {
                 items.iter().for_each(|item| assert_normal(item, text))
             }
@@ -48,9 +55,10 @@ fn same_style(a: &Span, b: &Span) -> bool {
 /// Pieces of markdown that start, end or cut through its constructs:
 /// marks left open, tables whose rows are wider or narrower than their
 /// head, empty code spans and links, HTML, list markers and quotes.
-const PIECES: [&str; 26] = [
+const PIECES: [&str; 31] = [
     "a",
     "b c",
+    "é 並行 🦀",
     " ",
     "\n",
     "\n\n",
@@ -60,12 +68,16 @@ const PIECES: [&str; 26] = [
     "~~",
     "`",
     "``",
+    "```rs\n",
+    "```\n",
+    "~~~\n",
     "[a](u)",
     "[](u)",
     "![a](i)",
     "<b>",
     "</b>",
     "- ",
+    "- [x] ",
     "1. ",
     "> ",
     "# ",
@@ -77,16 +89,18 @@ const PIECES: [&str; 26] = [
     "  \n",
 ];
 
-/// Markdown blocks come out in normal form, with rectangular tables:
-/// whatever the text, no span is empty or could merge with the one
-/// beside it, and a table's head, its alignments and each of its rows
-/// have one width.
+/// Markdown blocks come out deterministically in normal form, with
+/// rectangular tables: whatever the text, no span is empty or could
+/// merge with the one beside it, and a table's head, its alignments and
+/// each of its rows have one width.
 #[hegel::test(test_cases = 1000)]
 fn markdown_blocks_come_out_in_normal_form(tc: hegel::TestCase) {
     let pieces: Vec<&str> =
         tc.draw(gs::vecs(gs::sampled_from(PIECES.to_vec())).max_size(16));
     let text = pieces.concat();
-    assert_normal(&blocks(&text), &text);
+    let parsed = blocks(&text);
+    assert_eq!(parsed, blocks(&text));
+    assert_normal(&parsed, &text);
 }
 
 /// The styles a generated span takes, each printed by its marks.
@@ -293,4 +307,160 @@ fn printed_blocks_read_back_as_themselves(tc: hegel::TestCase) {
     let read = blocks(&text);
     assert_eq!(read, tree, "{text}");
     assert_normal(&read, &text);
+}
+
+fn longest_backtick_run(text: &str) -> usize {
+    let (mut best, mut run) = (0, 0);
+    for ch in text.chars() {
+        if ch == '`' {
+            run += 1;
+            best = best.max(run);
+        } else {
+            run = 0;
+        }
+    }
+    best
+}
+
+/// Fenced code blocks preserve their body verbatim (markdown syntax,
+/// backticks shorter than the fence, blank lines, trailing newlines and
+/// multibyte UTF-8), stripping only the closing fence's newline.
+#[hegel::test(test_cases = 300)]
+fn fenced_code_blocks_preserve_arbitrary_body_verbatim(tc: hegel::TestCase) {
+    let lang: Option<String> = tc.draw(gs::optional(
+        gs::text()
+            .alphabet("rustpyluau-_01")
+            .min_size(1)
+            .max_size(8),
+    ));
+    let body: String = tc.draw(
+        gs::text()
+            .alphabet("ab09 *#|-_~`[]()<>é並🦀\n\t")
+            .max_size(120),
+    );
+    let fence = "`".repeat(3.max(longest_backtick_run(&body) + 1));
+    let tag = lang.as_deref().unwrap_or("");
+    let markdown = if body.is_empty() {
+        format!("{fence}{tag}\n{fence}")
+    } else {
+        format!("{fence}{tag}\n{body}\n{fence}")
+    };
+    assert_eq!(
+        blocks(&markdown),
+        vec![Block::Code { lang, text: body }],
+        "{markdown:?}"
+    );
+}
+
+/// GFM tables whose body rows have fewer or more cells than the header
+/// normalize every row to the header/alignment column count.
+#[hegel::test(test_cases = 300)]
+fn ragged_gfm_tables_normalize_every_row_to_header_width(tc: hegel::TestCase) {
+    let cols = tc.draw(gs::integers::<usize>().min_value(1).max_value(6));
+    let aligns: Vec<Align> =
+        tc.draw(gs::vecs(align()).min_size(cols).max_size(cols));
+    let row_widths: Vec<usize> = tc.draw(
+        gs::vecs(gs::integers::<usize>().min_value(1).max_value(8)).max_size(6),
+    );
+    let head_line = (0..cols).map(|c| format!(" h{c} |")).fold(
+        String::from("|"),
+        |mut acc, s| {
+            acc.push_str(&s);
+            acc
+        },
+    );
+    let delim_line = aligns
+        .iter()
+        .map(|a| match a {
+            Align::Left => " :--- |",
+            Align::Center => " :---: |",
+            Align::Right => " ---: |",
+        })
+        .fold(String::from("|"), |mut acc, s| {
+            acc.push_str(s);
+            acc
+        });
+    let mut lines = vec![head_line, delim_line];
+    for (r, &w) in row_widths.iter().enumerate() {
+        let row = (0..w).map(|c| format!(" r{r}c{c} |")).fold(
+            String::from("|"),
+            |mut acc, s| {
+                acc.push_str(&s);
+                acc
+            },
+        );
+        lines.push(row);
+    }
+    let text = lines.join("\n");
+    let parsed = blocks(&text);
+    assert_normal(&parsed, &text);
+    assert_eq!(parsed.len(), 1, "{text}");
+    let Block::Table { align, head, rows } = &parsed[0] else {
+        panic!("expected Block::Table, got {parsed:?}");
+    };
+    assert_eq!(align, &aligns);
+    assert_eq!(head.len(), cols);
+    assert_eq!(rows.len(), row_widths.len());
+    for (r, (row, &w)) in rows.iter().zip(&row_widths).enumerate() {
+        assert_eq!(row.len(), cols);
+        for (c, cell) in row.iter().enumerate() {
+            let expected = if c < w {
+                format!("r{r}c{c}")
+            } else {
+                String::new()
+            };
+            assert_eq!(plain(cell), expected);
+        }
+    }
+}
+
+#[test]
+fn fenced_code_keeps_markdown_syntax_and_strips_only_closing_newline() {
+    let md = "````rust\n# not a heading\n| not | a | table |\n```\nstill code\n\n````";
+    assert_eq!(
+        blocks(md),
+        vec![Block::Code {
+            lang: Some("rust".to_owned()),
+            text: "# not a heading\n| not | a | table |\n```\nstill code\n"
+                .to_owned(),
+        }]
+    );
+}
+
+#[test]
+fn ragged_table_pads_short_rows_and_truncates_wide_rows() {
+    let md = "| a | b | c |\n|---|:-:|--:|\n| 1 |\n| 1 | 2 | 3 | 4 |\n";
+    let parsed = blocks(md);
+    let [Block::Table { align, head, rows }] = parsed.as_slice() else {
+        panic!("expected table, got {parsed:?}");
+    };
+    assert_eq!(align, &[Align::Left, Align::Center, Align::Right]);
+    assert_eq!(head.len(), 3);
+    assert_eq!(rows.len(), 2);
+    assert_eq!(
+        rows[0].iter().map(|c| plain(c)).collect::<Vec<_>>(),
+        vec!["1", "", ""]
+    );
+    assert_eq!(
+        rows[1].iter().map(|c| plain(c)).collect::<Vec<_>>(),
+        vec!["1", "2", "3"]
+    );
+}
+
+#[test]
+fn streaming_table_without_delimiter_stays_a_paragraph() {
+    let parsed = blocks("| col1 | col2 |");
+    assert_eq!(
+        parsed,
+        vec![Block::Paragraph(vec![Span::plain("| col1 | col2 |")])]
+    );
+}
+
+#[test]
+fn inline_plain_strips_styles_and_preserves_hard_and_soft_breaks() {
+    let parsed = blocks("hello **bold** and *italic*\nnext  \nhard");
+    let [Block::Paragraph(spans)] = parsed.as_slice() else {
+        panic!("expected paragraph, got {parsed:?}");
+    };
+    assert_eq!(plain(spans), "hello bold and italic next\nhard");
 }

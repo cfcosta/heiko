@@ -1,6 +1,7 @@
 [package]
+autotests = false
 name = "heiko-ui-data"
-description = "Plain UI values shared by plugins and the interface without gpui (ADR 0055): tones, tool kinds, icon names, formatting, unified diffs, language names, and tickers."
+description = "Plain UI values shared by plugins and the interface without gpui (ADR 0055): design tokens, tones, tool kinds, icon names, formatting, unified diffs, markdown blocks, syntax highlighting, text selection, layout laws, and tickers."
 version.workspace = true
 edition.workspace = true
 repository.workspace = true
@@ -8,7 +9,27 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+lru.workspace = true
+pulldown-cmark.workspace = true
 serde.workspace = true
+statig.workspace = true
+unicode-segmentation = "1.12.0"
+tree-sitter-highlight.workspace = true
+tree-sitter-bash.workspace = true
+tree-sitter-go.workspace = true
+tree-sitter-javascript.workspace = true
+tree-sitter-json.workspace = true
+tree-sitter-luau.workspace = true
+tree-sitter-nix.workspace = true
+tree-sitter-md.workspace = true
+tree-sitter-python.workspace = true
+tree-sitter-rust.workspace = true
+tree-sitter-toml-ng.workspace = true
+tree-sitter-typescript.workspace = true
 
 [dev-dependencies]
 hegeltest.workspace = true
+
+[[test]]
+name = "tests"
+path = "tests/main.rs"

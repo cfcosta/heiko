@@ -7,11 +7,9 @@
 
 pub mod assets;
 pub mod components;
-pub mod design;
 pub mod diff;
-pub use heiko_ui_data::{format, ticker};
+pub use heiko_ui_data::{design, format, markdown, ticker};
 pub mod input;
-pub mod markdown;
 pub mod pieces;
 pub mod probe;
 pub mod prose;

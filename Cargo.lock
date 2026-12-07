@@ -5251,27 +5251,10 @@ name = "heiko-ui-data"
 version = "0.1.0"
 dependencies = [
  "hegeltest",
- "serde",
-]
-
-[[package]]
-name = "heiko-ui-kit"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "gpui-pre",
- "gpui-pre-platform",
- "hegeltest",
- "heiko-terminal",
- "heiko-ui-data",
  "lru",
  "pulldown-cmark",
- "qrcode",
  "serde",
- "serde_json",
- "similar",
  "statig",
- "tokio",
  "tree-sitter-bash",
  "tree-sitter-go",
  "tree-sitter-highlight",
@@ -5284,6 +5267,23 @@ dependencies = [
  "tree-sitter-rust",
  "tree-sitter-toml-ng",
  "tree-sitter-typescript",
+ "unicode-segmentation",
+]
+
+[[package]]
+name = "heiko-ui-kit"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "gpui-pre",
+ "gpui-pre-platform",
+ "hegeltest",
+ "heiko-terminal",
+ "heiko-ui-data",
+ "qrcode",
+ "serde_json",
+ "similar",
+ "tokio",
  "unicode-segmentation",
 ]
 
