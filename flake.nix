@@ -151,6 +151,7 @@
                 lockFile = ./Cargo.lock;
                 outputHashes = {
                   "libghostty-vt-0.2.1" = "sha256-e5YkGJxvKF6kNaFlRC9M1VCftcKrk3YgnirkW/EXlCQ=";
+                  "rune-0.0.1" = "sha256-bH5q5gi6SRBGoITko26pBdmshDGFo4ZpXSftdDn66Oo=";
                 };
               };
 

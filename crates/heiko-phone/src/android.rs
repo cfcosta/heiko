@@ -50,7 +50,10 @@ fn start() {
         scan: Arc::new(scan),
         name: device_name(),
     };
-    crate::rune_phone::phone_app(platform).run();
+    match crate::rune_phone::phone_app(platform) {
+        Ok(app) => app.run(),
+        Err(error) => log::error!("heiko: could not start phone app: {error}"),
+    }
 }
 
 /// Called by `HeikoActivity.onCreate()` before `super.onCreate()` so Rust has
@@ -70,7 +73,8 @@ pub extern "system" fn Java_dev_cfcosta_heiko_HeikoActivity_nativeAttach<
             if let Ok(vm) = env.get_java_vm() {
                 let _ = JAVA_VM.set(vm);
             }
-            if let Ok(dir) = files_dir.to_string() {
+            let dir = files_dir.to_string();
+            if !dir.is_empty() {
                 let _ = FILES_DIR.set(PathBuf::from(dir));
             }
             if let Ok(global) = env.new_global_ref(&activity) {
@@ -112,33 +116,41 @@ fn with_env<T>(
     let vm = JAVA_VM
         .get()
         .ok_or_else(|| "Android JavaVM not attached".to_owned())?;
-    vm.attach_current_thread(|env| f(env))
-        .map_err(|e| format!("JNI attach failed: {e}"))?
+    vm.attach_current_thread(|env| -> jni::errors::Result<Result<T, String>> {
+        Ok(f(env))
+    })
+    .map_err(|e| format!("JNI attach failed: {e}"))?
 }
 
 fn jstring_to_string(env: &mut Env<'_>, obj: &JObject<'_>) -> String {
     let jstr = unsafe { JString::from_raw(env, obj.as_raw()) };
-    let out = jstr.to_string().unwrap_or_default();
+    let out = jstr.to_string();
     std::mem::forget(jstr);
     out
+}
+
+fn current_activity<'local>(
+    env: &mut Env<'local>,
+) -> Result<JObject<'local>, String> {
+    let guard = ACTIVITY.lock().expect("activity lock");
+    let global = guard
+        .as_ref()
+        .ok_or_else(|| "Android activity not available".to_owned())?;
+    env.new_local_ref(global.as_obj())
+        .map_err(|e| e.to_string())
 }
 
 /// Opens heiko's viewfinder and waits for the computer's pairing code in it.
 /// Blocks until the viewfinder closes.
 fn scan() -> Result<Option<String>, String> {
     with_env(|env| {
-        let activity = ACTIVITY
-            .lock()
-            .expect("activity lock")
-            .as_ref()
-            .map(|g| g.as_obj())
-            .ok_or_else(|| "Android activity not available".to_owned())?;
+        let activity = current_activity(env)?;
         let class = SCANNER_CLASS
             .get()
             .ok_or_else(|| "HeikoScanner class not loaded".to_owned())?;
         let code = env
             .call_static_method(
-                class.as_obj(),
+                class,
                 jni::jni_str!("scan"),
                 jni::jni_sig!("(Landroid/app/Activity;)Ljava/lang/String;"),
                 &[JValue::Object(&activity)],
@@ -191,12 +203,7 @@ pub(crate) fn show_notice(
     body: &str,
 ) -> Result<(), String> {
     with_env(|env| {
-        let activity = ACTIVITY
-            .lock()
-            .expect("activity lock")
-            .as_ref()
-            .map(|g| g.as_obj())
-            .ok_or_else(|| "Android activity not available".to_owned())?;
+        let activity = current_activity(env)?;
         let class = NOTICES_CLASS
             .get()
             .ok_or_else(|| "HeikoNotices class not loaded".to_owned())?;
@@ -205,7 +212,7 @@ pub(crate) fn show_notice(
         let title = JString::from_str(env, title).map_err(|e| e.to_string())?;
         let body = JString::from_str(env, body).map_err(|e| e.to_string())?;
         env.call_static_method(
-            class.as_obj(),
+            class,
             jni::jni_str!("show"),
             jni::jni_sig!(
                 "(Landroid/app/Activity;Ljava/lang/String;Ljava/lang/String;\
@@ -232,7 +239,7 @@ fn device_name() -> String {
             .ok_or_else(|| "HeikoScanner class not loaded".to_owned())?;
         let name = env
             .call_static_method(
-                class.as_obj(),
+                class,
                 jni::jni_str!("deviceName"),
                 jni::jni_sig!("()Ljava/lang/String;"),
                 &[],
