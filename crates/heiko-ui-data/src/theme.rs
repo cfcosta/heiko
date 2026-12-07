@@ -15,6 +15,26 @@ pub enum Tone {
     Quiet,
 }
 
+impl Tone {
+    /// The tone its Luau name says: `good`, `warn`, `bad` or `danger`,
+    /// `info`, `quiet` or `neutral`.
+    pub fn named(name: &str) -> Option<Self> {
+        Some(match name {
+            "good" => Self::Good,
+            "warn" => Self::Warn,
+            "bad" | "danger" => Self::Danger,
+            "info" => Self::Info,
+            "quiet" | "neutral" => Self::Quiet,
+            _ => return None,
+        })
+    }
+
+    /// [`Self::named`], falling back to [`Self::Quiet`] when unknown.
+    pub fn from_luau_name(name: &str) -> Self {
+        Self::named(name).unwrap_or(Self::Quiet)
+    }
+}
+
 /// Semantic accent token a plugin declares for its name and notes
 /// (ADR 0068). Maps onto the theme's curated palette rather than raw
 /// colors so light/dark contrast stays consistent.
@@ -127,5 +147,23 @@ impl ToolKind {
             _ if tool.starts_with("mcp__") => Self::Reach,
             _ => return None,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn luau_tone_names_parse_danger_info_and_unknown_cleanly() {
+        assert_eq!(Tone::from_luau_name("good"), Tone::Good);
+        assert_eq!(Tone::from_luau_name("warn"), Tone::Warn);
+        assert_eq!(Tone::from_luau_name("bad"), Tone::Danger);
+        assert_eq!(Tone::from_luau_name("danger"), Tone::Danger);
+        assert_eq!(Tone::from_luau_name("info"), Tone::Info);
+        assert_eq!(Tone::from_luau_name("quiet"), Tone::Quiet);
+        assert_eq!(Tone::from_luau_name("neutral"), Tone::Quiet);
+        assert_eq!(Tone::named("other"), None);
+        assert_eq!(Tone::from_luau_name("other"), Tone::Quiet);
     }
 }

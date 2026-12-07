@@ -96,38 +96,7 @@ impl Receipt {
     }
 }
 
-/// `n noun`, the number grouped and the noun's last word in the plural
-/// unless `n` is one: `1 line`, `1,204 lines`, `3 new lines`, `2
-/// matches`, `4 entries`.
-pub fn counted(n: usize, noun: &str) -> String {
-    let n_text = heiko_ui_data::format::grouped(n);
-    if n == 1 {
-        return format!("{n_text} {noun}");
-    }
-    format!("{n_text} {}", plural(noun))
-}
-
-/// The noun's last word in the plural, by English's regular rules.
-pub fn plural(noun: &str) -> String {
-    let (lead, word) = match noun.rsplit_once(' ') {
-        Some((lead, word)) => (format!("{lead} "), word),
-        None => (String::new(), noun),
-    };
-    let vowel = |c: char| "aeiou".contains(c);
-    let word = if ["s", "x", "z", "ch", "sh"]
-        .iter()
-        .any(|end| word.ends_with(end))
-    {
-        format!("{word}es")
-    } else if let Some(stem) = word.strip_suffix('y')
-        && stem.chars().last().is_some_and(|c| !vowel(c))
-    {
-        format!("{stem}ies")
-    } else {
-        format!("{word}s")
-    };
-    format!("{lead}{word}")
-}
+pub use heiko_ui_data::format::{counted, plural};
 
 /// A step's body: one of the forms, which the host draws, folds and
 /// cuts short, or a tree the plugin draws itself.

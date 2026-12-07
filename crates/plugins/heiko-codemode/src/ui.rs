@@ -653,15 +653,12 @@ pub fn inner(row: &Row) -> Call {
 /// A small ghost button at the card's foot that opens what `key` names,
 /// or closes it.
 fn foot_button(key: &str, open: bool, show: &str, hide: &str) -> Node {
-    Node::Button {
-        label: if open { hide } else { show }.into(),
-        action: OPEN.into(),
-        args: json!({ "key": open_key(key), "open": !open }),
-        kind: Kind::Ghost,
-        icon: None,
-        size: ButtonSize::Small,
-        wide: false,
-    }
+    Node::ghost_button(
+        if open { hide } else { show },
+        ButtonSize::Small,
+        OPEN,
+        json!({ "key": open_key(key), "open": !open }),
+    )
 }
 
 /// The action of the card's buttons: set the UI state `key` to `open`.
@@ -721,8 +718,10 @@ impl UiPlugin for CodemodeUi {
                 let keys = view.state.map_or(0, |state| state.store.len());
                 let state = match (scripts, keys) {
                     (0, 0) => "no scripts yet".to_owned(),
-                    (1, keys) => format!("1 script · {keys} stored"),
-                    (n, keys) => format!("{n} scripts · {keys} stored"),
+                    (n, keys) => format!(
+                        "{} · {keys} stored",
+                        heiko_ui_data::format::counted(n, "script")
+                    ),
                 };
                 Some(PluginStatus {
                     name: PLUGIN.into(),
@@ -766,15 +765,13 @@ const ACT: &str = "act";
 
 /// A button that asks the host half for `action`.
 fn button(label: &str, action: &Action) -> Node {
-    Node::Button {
-        label: label.into(),
-        action: ACT.into(),
-        args: serde_json::to_value(action).unwrap_or(Value::Null),
-        kind: Kind::Plain,
-        icon: None,
-        size: ButtonSize::Small,
-        wide: false,
-    }
+    Node::button(
+        label,
+        Kind::Plain,
+        ButtonSize::Small,
+        ACT,
+        serde_json::to_value(action).unwrap_or(Value::Null),
+    )
 }
 
 fn icon(name: &str, tone: Tone) -> Node {
@@ -782,14 +779,6 @@ fn icon(name: &str, tone: Tone) -> Node {
         name: name.into(),
         tone,
     }
-}
-
-fn mono(text: impl Into<String>) -> Node {
-    Node::Mono { text: text.into() }
-}
-
-fn heading(text: impl Into<String>) -> Node {
-    Node::Heading { text: text.into() }
 }
 
 fn code(lang: &str, text: impl AsRef<str>) -> Node {
@@ -802,7 +791,7 @@ fn code(lang: &str, text: impl AsRef<str>) -> Node {
 
 /// A line marked by an icon in its tone: an error, a verdict.
 fn marked(name: &str, tone: Tone, text: impl Into<String>) -> Node {
-    Node::row([icon(name, tone), mono(text)])
+    Node::row([icon(name, tone), Node::mono(text)])
 }
 
 /// Its entry on the Plugins screen: the decider is optional.
@@ -1003,8 +992,10 @@ pub fn inspector_tree(state: &State, run: Option<&RunId>) -> Node {
 /// inference traces, each a section that opens to what it holds.
 fn store_section(state: &State, run: Option<&RunId>) -> Node {
     let run = run.map_or(String::new(), ToString::to_string);
-    let mut section =
-        vec![heading(format!("Codemode store · {}", state.store.len()))];
+    let mut section = vec![Node::heading(format!(
+        "Codemode store · {}",
+        state.store.len()
+    ))];
     section.push(if state.store.is_empty() {
         Node::text("Its scripts deleted everything they stored.")
     } else {
@@ -1021,7 +1012,7 @@ fn store_section(state: &State, run: Option<&RunId>) -> Node {
     });
     let inference = inference_traces(state);
     if !inference.is_empty() {
-        section.push(heading("Inference traces"));
+        section.push(Node::heading("Inference traces"));
         section.extend(inference.into_iter().map(|(id, trace)| {
             Node::Section {
                 small: false,
@@ -1033,7 +1024,7 @@ fn store_section(state: &State, run: Option<&RunId>) -> Node {
                     .into_iter()
                     .flat_map(|(name, value)| {
                         [
-                            heading(name),
+                            Node::heading(name),
                             Node::Code {
                                 lang: None,
                                 text: value,
@@ -1050,7 +1041,7 @@ fn store_section(state: &State, run: Option<&RunId>) -> Node {
 
 /// The selected version first, followed by each previous immutable version.
 fn modules_section(library: &modules::Library, run: Option<&RunId>) -> Node {
-    let mut section = vec![heading(format!(
+    let mut section = vec![Node::heading(format!(
         "Codemode modules · {}",
         library.selected().len()
     ))];
@@ -1062,7 +1053,7 @@ fn modules_section(library: &modules::Library, run: Option<&RunId>) -> Node {
         return Node::stack(section);
     };
     for (name, selected) in library.selected() {
-        section.push(heading(name.clone()));
+        section.push(Node::heading(name.clone()));
         if let Some(definition) = library.versions().get(selected) {
             section.push(version_row(
                 definition,
@@ -1095,13 +1086,13 @@ fn modules_section(library: &modules::Library, run: Option<&RunId>) -> Node {
 
 /// Draw only definitions captured in this run's persisted repository pin.
 fn repository_section(pin: &modules::RepositoryPin, run: &RunId) -> Node {
-    let mut section = vec![heading(format!(
+    let mut section = vec![Node::heading(format!(
         "Repository modules · {} selected",
         pin.selected.len()
     ))];
     for (name, version) in &pin.selected {
         if let Some(definition) = pin.resolve(name, Some(version)) {
-            section.push(heading(name.clone()));
+            section.push(Node::heading(name.clone()));
             section.push(version_row(definition, true, &[], Scope::Pin(run)));
         }
     }
@@ -1113,7 +1104,7 @@ fn repository_section(pin: &modules::RepositoryPin, run: &RunId) -> Node {
         {
             continue;
         }
-        section.push(heading(definition.name().to_owned()));
+        section.push(Node::heading(definition.name().to_owned()));
         section.push(version_row(definition, false, &[], Scope::Pin(run)));
     }
     Node::stack(section)
@@ -1274,7 +1265,7 @@ fn inbox_item(request: &promotion::Request, run: &RunId) -> InboxItem {
 
 fn promotions_section(records: &[promotion::Record], run: &RunId) -> Node {
     let requests = requests_of(records, run);
-    let mut section = vec![heading(format!(
+    let mut section = vec![Node::heading(format!(
         "Repository promotion requests · {}",
         requests.len()
     ))];
@@ -1286,7 +1277,7 @@ fn promotions_section(records: &[promotion::Record], run: &RunId) -> Node {
             _ => "Conflicting",
         };
         let mut card = vec![
-            mono(format!(
+            Node::mono(format!(
                 "{status} · {}@{} · {}",
                 request.root.name(),
                 request.root.version(),
@@ -1355,7 +1346,7 @@ fn version_row(
             if own { "run" } else { "pin" }
         )
     };
-    let mut header = vec![mono(format!(
+    let mut header = vec![Node::mono(format!(
         "{} · {}",
         if selected { "Selected" } else { "Version" },
         version
@@ -1412,7 +1403,7 @@ fn version_row(
         },
     ];
     if own {
-        row.push(mono(format!("Controlled tests · {}", tests.len())));
+        row.push(Node::mono(format!("Controlled tests · {}", tests.len())));
         row.push(Node::text(
             "Tests use supplied fake calls and exact module versions; \
              passing is evidence for those inputs, not proof of live \

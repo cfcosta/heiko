@@ -5,7 +5,7 @@
 use heiko_ui_plugin::{
     ViewCx,
     points::{AtMessage, AtRun},
-    tree::{Kind, Node, State, Tone},
+    tree::{ButtonSize, Kind, Node, State, Tone},
 };
 use serde_json::Value;
 
@@ -18,14 +18,10 @@ use super::{
     act_button,
     allowance_bars,
     allowance_share,
-    button,
     events,
     gap,
-    num,
-    page::ruled,
     small,
     state_mark,
-    status,
     told,
 };
 use crate::{Act, Agent, Status, event::Message};
@@ -52,21 +48,15 @@ pub fn banner_tree(agent: &Agent, compact: bool) -> Node {
     }
     let mut head = vec![
         state_mark(&agent.status),
-        Node::Mono {
-            text: agent.name.clone(),
-        },
-        Node::Toned {
-            text: line,
-            tone: Tone::Neutral,
-            mono: true,
-        },
+        Node::mono(agent.name.clone()),
+        Node::quiet_mono(line),
         Node::Spacer,
     ];
     let waits = agent.waits_on_you();
     if compact && waits > 0 {
-        head.push(button(
-            &format!("{waits} for you"),
-            Kind::Primary,
+        head.push(Node::primary_button(
+            format!("{waits} for you"),
+            ButtonSize::default(),
             DETAILS,
             Value::Null,
         ));
@@ -112,7 +102,11 @@ pub fn panel_tree(
     };
     // The same, with a count when there is one.
     let section = |title: &str, count: usize, children: Vec<Node>| {
-        headed(title, (count > 0).then(|| num(count.to_string())), children)
+        headed(
+            title,
+            (count > 0).then(|| Node::num(count.to_string())),
+            children,
+        )
     };
     let mut panel = Vec::new();
     let left = super::notices::rows(agent, false, draft);
@@ -122,7 +116,7 @@ pub fn panel_tree(
             text: left.len().to_string(),
             hot: true,
         };
-        panel.push(headed("For you", Some(count), ruled(left)));
+        panel.push(headed("For you", Some(count), Node::ruled(left)));
         panel.push(gap());
     }
     // Today: the share of the allowance at the head's end, over its
@@ -130,7 +124,7 @@ pub fn panel_tree(
     let mut today = vec![
         Node::Header {
             title: "Today".into(),
-            meta: vec![num(format!(
+            meta: vec![Node::num(format!(
                 "{} of today's allowance",
                 allowance_share(agent)
             ))],
@@ -162,7 +156,7 @@ pub fn panel_tree(
         panel.push(section(
             "Versions",
             0,
-            ruled(agent.versions.iter().map(version_row).collect()),
+            Node::ruled(agent.versions.iter().map(version_row)),
         ));
     }
     if let Some(problem) = &agent.sandbox {
@@ -174,11 +168,7 @@ pub fn panel_tree(
         panel.push(section(
             "Broken",
             0,
-            vec![Node::Toned {
-                text: error.clone(),
-                tone: Tone::Bad,
-                mono: true,
-            }],
+            vec![Node::toned_mono(error.clone(), Tone::Bad)],
         ));
     }
     Node::Stack { children: panel }
@@ -200,11 +190,7 @@ const DROP_ROOM: usize = 6;
 
 /// What kind of thing wakes it, in mono: bad when it is `failing`.
 fn kind(label: &str, failing: bool) -> Node {
-    Node::Toned {
-        text: label.into(),
-        tone: if failing { Tone::Bad } else { Tone::Info },
-        mono: true,
-    }
+    Node::toned_mono(label, if failing { Tone::Bad } else { Tone::Info })
 }
 
 /// The kind at the head of a row of what wakes the agent: on one line,
@@ -263,7 +249,7 @@ pub(super) fn wakes(agent: &Agent, room: usize) -> Vec<Node> {
             // when they fire next or fired last.
             let when = match (trigger.connection(), trigger.next, trigger.last)
             {
-                (Some(connection), ..) => Some(status(
+                (Some(connection), ..) => Some(Node::status(
                     if trigger.live == Some(true) {
                         State::Met
                     } else {
@@ -283,13 +269,13 @@ pub(super) fn wakes(agent: &Agent, room: usize) -> Vec<Node> {
             };
             // A poll or a stream that failed has the stopped icon, and
             // says why under it.
-            let error = trigger.error.as_ref().map(|error| Node::Toned {
-                text: error.clone(),
-                tone: Tone::Bad,
-                mono: true,
-            });
-            let failing =
-                error.as_ref().map(|_| status(State::Stopped, "failing"));
+            let error = trigger
+                .error
+                .as_ref()
+                .map(|error| Node::toned_mono(error.clone(), Tone::Bad));
+            let failing = error
+                .as_ref()
+                .map(|_| Node::status(State::Stopped, "failing"));
             wake(
                 wake_kind(trigger.kind_label()),
                 &trigger.label(),
@@ -305,7 +291,7 @@ pub(super) fn wakes(agent: &Agent, room: usize) -> Vec<Node> {
             text: "Nothing yet.".into(),
         }];
     }
-    ruled(rows)
+    Node::ruled(rows)
 }
 
 /// What `agent` scheduled for itself, soonest first, a row each:
@@ -324,11 +310,7 @@ fn scheduled(agent: &Agent, room: usize) -> Vec<Node> {
                 }
                 (false, _) => scheduled.note.clone(),
             };
-            let under = (!note.is_empty()).then(|| Node::Toned {
-                text: note,
-                tone: Tone::Neutral,
-                mono: false,
-            });
+            let under = (!note.is_empty()).then(|| Node::quiet(note));
             wake(
                 wake_kind(if repeats { "repeats" } else { "once" }),
                 &scheduled.name,
@@ -361,36 +343,28 @@ fn scheduled(agent: &Agent, room: usize) -> Vec<Node> {
 /// to save one: heiko's secret store holds the values, which never come
 /// back here.
 pub(super) fn secrets(agent: &Agent) -> Vec<Node> {
-    let mut rows: Vec<Node> = ruled(
-        agent
-            .secrets
-            .iter()
-            .map(|secret| {
-                let mut row = vec![
-                    if secret.set {
-                        status(State::Met, "set")
-                    } else {
-                        status(State::Ask, "missing")
-                    },
-                    Node::Mono {
-                        text: secret.name.clone(),
-                    },
-                ];
-                if secret.set {
-                    row.push(Node::Spacer);
-                    row.push(small(act_button(
-                        "Remove",
-                        Kind::Ghost,
-                        &Act::RemoveSecret {
-                            agent: agent.name.clone(),
-                            name: secret.name.clone(),
-                        },
-                    )));
-                }
-                Node::Row { children: row }
-            })
-            .collect(),
-    );
+    let mut rows: Vec<Node> = Node::ruled(agent.secrets.iter().map(|secret| {
+        let mut row = vec![
+            if secret.set {
+                Node::status(State::Met, "set")
+            } else {
+                Node::status(State::Ask, "missing")
+            },
+            Node::mono(secret.name.clone()),
+        ];
+        if secret.set {
+            row.push(Node::Spacer);
+            row.push(small(act_button(
+                "Remove",
+                Kind::Ghost,
+                &Act::RemoveSecret {
+                    agent: agent.name.clone(),
+                    name: secret.name.clone(),
+                },
+            )));
+        }
+        Node::Row { children: row }
+    }));
     if agent.secrets.is_empty() {
         rows.push(Node::Empty {
             text: "Its src/agent.luau names none yet.".into(),
@@ -423,32 +397,27 @@ pub(super) fn secrets(agent: &Agent) -> Vec<Node> {
 fn version_row(version: &crate::Version) -> Node {
     let passed = version.tests.iter().filter(|test| test.passed).count();
     let state = if version.live {
-        status(State::Met, "live")
+        Node::status(State::Met, "live")
     } else if version.error.is_some() {
-        status(State::Stopped, "never live")
+        Node::status(State::Stopped, "never live")
     } else {
-        status(State::Done, "one before")
+        Node::status(State::Done, "one before")
     };
     let short: String = version.commit.chars().take(8).collect();
     let mut row = vec![Node::row([
         state,
         Node::text(version.summary.clone()),
-        Node::Toned {
-            text: short,
-            tone: Tone::Neutral,
-            mono: true,
-        },
+        Node::quiet_mono(short),
     ])];
     if !version.tests.is_empty() {
-        row.push(Node::Toned {
-            text: format!("{passed} of {} tests", version.tests.len()),
-            tone: if passed == version.tests.len() {
+        row.push(Node::toned_mono(
+            format!("{passed} of {} tests", version.tests.len()),
+            if passed == version.tests.len() {
                 Tone::Good
             } else {
                 Tone::Bad
             },
-            mono: true,
-        });
+        ));
     }
     Node::Stack { children: row }
 }
@@ -469,46 +438,25 @@ const EVENT: [f32; 3] = [1., 7., 1.4];
 /// The event card's tree.
 pub fn event_tree(message: &Message) -> Node {
     let head = Node::row([
-        Node::Rich {
-            text: format!("**{}**", events(message.events.len())),
-        },
+        Node::rich(format!("**{}**", events(message.events.len()))),
         Node::Spacer,
-        Node::Toned {
-            text: message.span.clone(),
-            tone: Tone::Neutral,
-            mono: true,
-        },
+        Node::quiet_mono(message.span.clone()),
     ]);
     let rows = message
         .events
         .iter()
         .map(|event| {
             let mut what = vec![
-                Node::Mono {
-                    text: event.trigger.clone(),
-                },
-                Node::Toned {
-                    text: event.id.clone(),
-                    tone: Tone::Neutral,
-                    mono: true,
-                },
+                Node::mono(event.trigger.clone()),
+                Node::quiet_mono(event.id.clone()),
             ];
             if !event.data.is_empty() && event.data != "null" {
-                what.push(Node::Mono {
-                    text: event.data.clone(),
-                });
+                what.push(Node::mono(event.data.clone()));
             }
             vec![
                 kind(event.kind.as_str(), false),
                 Node::Row { children: what },
-                Node::row([
-                    Node::Spacer,
-                    Node::Toned {
-                        text: event.time.clone(),
-                        tone: Tone::Neutral,
-                        mono: true,
-                    },
-                ]),
+                Node::row([Node::Spacer, Node::quiet_mono(event.time.clone())]),
             ]
         })
         .collect();

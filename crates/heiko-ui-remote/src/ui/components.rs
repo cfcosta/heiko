@@ -1,7 +1,7 @@
 //! The components that know heiko's own types. The rest are
 //! `heiko-ui-kit`'s, re-exported here.
 
-use gpui::{Context, Div, SharedString, div, prelude::*};
+use gpui::{AnyElement, Context, Div, SharedString, div, prelude::*};
 pub use heiko_ui_kit::components::*;
 
 use crate::{theme::Theme, workspace::Workspace};
@@ -11,6 +11,17 @@ use crate::{theme::Theme, workspace::Workspace};
 pub fn phone_bar(
     ws: &Workspace,
     title: impl Into<SharedString>,
+    t: &Theme,
+    cx: &mut Context<Workspace>,
+) -> Div {
+    phone_bar_with(ws, title, Vec::new(), t, cx)
+}
+
+/// [`phone_bar`] with `trailing` items at the bar's right end.
+pub fn phone_bar_with(
+    ws: &Workspace,
+    title: impl Into<SharedString>,
+    trailing: Vec<AnyElement>,
     t: &Theme,
     cx: &mut Context<Workspace>,
 ) -> Div {
@@ -29,7 +40,7 @@ pub fn phone_bar(
     phone_top_bar(
         leading,
         Some(div().truncate().child(title).into_any_element()),
-        Vec::new(),
+        trailing,
         t,
     )
 }

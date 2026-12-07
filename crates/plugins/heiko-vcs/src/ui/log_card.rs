@@ -12,8 +12,6 @@ use super::{
     change_log::{Change, ChangeLog},
     change_row,
     pick,
-    quiet,
-    status,
 };
 
 /// The log: every change, newest first, a row each, with the detail of
@@ -29,7 +27,8 @@ pub fn body(card: &Card, log: &ChangeLog, picked: Option<&str>) -> Node {
         });
     }
     if log.more {
-        column.push(quiet("older changes are past the call's limit"));
+        column
+            .push(Node::quiet_mono("older changes are past the call's limit"));
     }
     Node::stack(column)
 }
@@ -89,7 +88,7 @@ pub fn stack(changes: &[Change]) -> Node {
             .iter()
             .enumerate()
             .map(|(n, change)| {
-                let tip = (n == 0).then(|| status(State::Ready, "Lands"));
+                let tip = (n == 0).then(|| Node::status(State::Ready, "Lands"));
                 change_row(change, tip, None)
             })
             .collect(),

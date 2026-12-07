@@ -10,7 +10,6 @@ use heiko_ui_plugin::vcs::LAND;
 use serde_json::Value;
 
 use super::{
-    CallData,
     CallResult,
     ChildKind,
     ChildRun,
@@ -129,20 +128,11 @@ impl RunView {
                 tool,
                 args,
                 ..
-            } => self.items.push(Item::Tool(Box::new(ToolCard {
-                call_id: call_id.clone(),
-                tool: tool.to_string(),
-                summary: summarize_args(args),
-                state: ToolState::Running,
-                data: std::sync::Arc::new(CallData {
-                    args: args.clone(),
-                    ..CallData::default()
-                }),
-                dropped: None,
-                cut: None,
-                anchors: Vec::new(),
-                size: 0,
-            }))),
+            } => self.items.push(Item::Tool(Box::new(ToolCard::new(
+                call_id.clone(),
+                tool.to_string(),
+                args.clone(),
+            )))),
             // What the call reports while it runs, for its plugin to
             // draw: a command's screen, the output so far.
             RunEvent::ToolUpdate {

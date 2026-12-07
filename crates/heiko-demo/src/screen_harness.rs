@@ -43,7 +43,7 @@ use serde_json::{Value, json};
 
 static PLUGINS_INSTALLED: Once = Once::new();
 
-fn ensure_plugins_installed() {
+pub(crate) fn ensure_plugins_installed() {
     PLUGINS_INSTALLED.call_once(|| {
         if !heiko_ui_remote::plugins::installed() {
             heiko_ui_remote::plugins::install(

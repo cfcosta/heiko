@@ -45,7 +45,7 @@ pub struct DemoHost {
     built_in: Vec<heiko_luau_plugins_host::runtime::Loaded>,
     settings: Arc<Mutex<BTreeMap<String, Value>>>,
     /// The projects' own copies, by project id, then plugin.
-    repo_settings: Mutex<BTreeMap<String, BTreeMap<String, Value>>>,
+    repo_settings: Arc<Mutex<BTreeMap<String, BTreeMap<String, Value>>>>,
     pushed: Mutex<Option<mpsc::UnboundedReceiver<Push>>>,
     /// Whether the run that is ready to land has landed: it proposes
     /// moving its issue only then.
@@ -112,16 +112,41 @@ impl DemoHost {
             })
             .collect();
         let settings: Arc<Mutex<BTreeMap<String, Value>>> = Arc::default();
-        let (read, save) = (settings.clone(), settings.clone());
-        // The demo keeps no repository's own copy: one is the plugin's.
+        let repo_settings: Arc<
+            Mutex<BTreeMap<String, BTreeMap<String, Value>>>,
+        > = Arc::default();
+        let (read, read_repos) = (settings.clone(), repo_settings.clone());
+        let (save, save_repos) = (settings.clone(), repo_settings.clone());
         let saved = SavedSettings::new(
-            move |plugin, _repo| {
-                read.lock().expect("not poisoned").get(plugin).cloned()
+            move |plugin, repo| {
+                repo.and_then(|repo| {
+                    read_repos
+                        .lock()
+                        .expect("not poisoned")
+                        .get(repo)?
+                        .get(plugin)
+                        .cloned()
+                })
+                .or_else(|| {
+                    read.lock().expect("not poisoned").get(plugin).cloned()
+                })
             },
-            move |plugin, _repo, value| {
-                save.lock()
-                    .expect("not poisoned")
-                    .insert(plugin.to_owned(), value);
+            move |plugin, repo, value| {
+                match repo {
+                    Some(repo) => {
+                        save_repos
+                            .lock()
+                            .expect("not poisoned")
+                            .entry(repo.to_owned())
+                            .or_default()
+                            .insert(plugin.to_owned(), value);
+                    }
+                    None => {
+                        save.lock()
+                            .expect("not poisoned")
+                            .insert(plugin.to_owned(), value);
+                    }
+                }
                 Box::pin(std::future::ready(Ok(())))
             },
         );
@@ -169,7 +194,7 @@ impl DemoHost {
             hosted,
             built_in,
             settings,
-            repo_settings: Mutex::default(),
+            repo_settings,
             pushed: Mutex::new(Some(pushed)),
             landed: std::sync::atomic::AtomicBool::new(false),
             pinned: Mutex::default(),
@@ -683,3 +708,62 @@ pub const INVESTIGATING_RUN: &str = "last-day-audit";
 /// What the person asked [`INVESTIGATING_RUN`].
 pub const INVESTIGATING_ASKED: &str =
     "Hey, I want you to do an audit of the last 24h of changes.";
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+
+    #[test]
+    fn saved_settings_isolate_per_project_copies_and_fall_back_to_global() {
+        crate::screen_harness::ensure_plugins_installed();
+        let host = DemoHost::new(&Catalog::default()).expect("demo host");
+        let saved = host
+            .cx
+            .services
+            .get::<SavedSettings>()
+            .expect("SavedSettings service");
+
+        host.save_settings("heiko-direnv", None, Some(json!({ "global": 1 })));
+        assert_eq!(
+            saved.read("heiko-direnv", None),
+            Some(json!({ "global": 1 }))
+        );
+        assert_eq!(
+            saved.read("heiko-direnv", Some("proj-a")),
+            Some(json!({ "global": 1 })),
+            "project without its own copy falls back to global settings"
+        );
+
+        let scoped = host.cx.scoped("heiko-direnv", &[]);
+        host.runtime
+            .block_on(scoped.save_settings_in(
+                "heiko-direnv",
+                "proj-a",
+                &json!({ "project": "a" }),
+            ))
+            .unwrap();
+        assert_eq!(
+            saved.read("heiko-direnv", Some("proj-a")),
+            Some(json!({ "project": "a" }))
+        );
+        assert_eq!(
+            saved.read("heiko-direnv", Some("proj-b")),
+            Some(json!({ "global": 1 })),
+            "another project does not inherit proj-a's override"
+        );
+        assert_eq!(
+            saved.read("heiko-direnv", None),
+            Some(json!({ "global": 1 })),
+            "global settings remain untouched by project save"
+        );
+
+        host.save_settings("heiko-direnv", Some("proj-a"), None);
+        assert_eq!(
+            saved.read("heiko-direnv", Some("proj-a")),
+            Some(json!({ "global": 1 })),
+            "clearing project copy falls back to global again"
+        );
+    }
+}

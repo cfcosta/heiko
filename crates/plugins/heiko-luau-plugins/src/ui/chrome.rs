@@ -583,13 +583,10 @@ pub(super) fn app_run_status<'a>(
                 .and_then(Value::as_str)
                 .unwrap_or(&entry.name)
                 .to_owned();
-            let tone = match status.get("tone").and_then(Value::as_str) {
-                Some("good") => heiko_ui_data::theme::Tone::Good,
-                Some("warn") => heiko_ui_data::theme::Tone::Warn,
-                Some("bad" | "danger") => heiko_ui_data::theme::Tone::Danger,
-                Some("info") => heiko_ui_data::theme::Tone::Info,
-                _ => heiko_ui_data::theme::Tone::Quiet,
-            };
+            let tone = status.get("tone").and_then(Value::as_str).map_or(
+                heiko_ui_data::theme::Tone::Quiet,
+                heiko_ui_data::theme::Tone::from_luau_name,
+            );
             Some(heiko_ui_plugin::PluginStatus { name, state, tone })
         })
 }

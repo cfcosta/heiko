@@ -5,7 +5,7 @@
 use heiko_ui_plugin::tree::{ButtonSize, Kind, Node, State, draft_key};
 use serde_json::json;
 
-use super::{ANSWER, act_button, answer_input, small, status};
+use super::{ANSWER, act_button, answer_input, small};
 use crate::{Act, Agent, Notice};
 
 /// One notice, in the parts a row is laid out from.
@@ -32,9 +32,9 @@ fn left(agent: &Agent, draft: &dyn Fn(&str) -> Option<String>) -> Vec<Left> {
             Left {
                 // Its icon says whether it asks or only says.
                 mark: if notice.asks() {
-                    status(State::Ask, "asks")
+                    Node::status(State::Ask, "asks")
                 } else {
-                    status(State::Idle, "says")
+                    Node::status(State::Idle, "says")
                 },
                 when: vec![Node::Ago {
                     id: format!("notice-{}-{}", agent.name, notice.id),
@@ -66,9 +66,7 @@ pub fn rows(
         .map(|left| {
             let mut head = vec![left.mark];
             if named {
-                head.push(Node::Rich {
-                    text: format!("**{}**", agent.name),
-                });
+                head.push(Node::rich(format!("**{}**", agent.name)));
             }
             head.extend(left.when);
             // A note's way out is at its head's end; a question's
@@ -108,9 +106,7 @@ pub fn lines(
             vec![
                 Node::row([
                     left.mark,
-                    Node::Rich {
-                        text: format!("**{}**", agent.name),
-                    },
+                    Node::rich(format!("**{}**", agent.name)),
                 ]),
                 Node::Row {
                     children: left.when,
@@ -174,15 +170,12 @@ fn actions(
                 focus: None,
             }];
             if !answer.trim().is_empty() {
-                row.push(Node::Button {
-                    label: "Answer".into(),
-                    action: ANSWER.into(),
-                    args: json!({ "agent": name, "notice": key, "answer": answer }),
-                    kind: Kind::Primary,
-                    icon: None,
-                    size: ButtonSize::Small,
-                    wide: false,
-                });
+                row.push(Node::primary_button(
+                    "Answer",
+                    ButtonSize::Small,
+                    ANSWER,
+                    json!({ "agent": name, "notice": key, "answer": answer }),
+                ));
             }
             (Vec::new(), Some(Node::Row { children: row }))
         }

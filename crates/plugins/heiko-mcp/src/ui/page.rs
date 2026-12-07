@@ -8,6 +8,7 @@
 
 use std::collections::BTreeSet;
 
+use heiko_ui_data::format::counted;
 use heiko_ui_plugin::{
     Handle,
     ViewCx,
@@ -296,10 +297,10 @@ pub fn tree(project: Option<&str>, servers: &Servers, held: &Held) -> Node {
         .collect::<Vec<_>>()
         .join(", ");
     if !files.is_empty() {
-        page.push(num(files));
+        page.push(Node::num(files));
     }
     page.extend(servers.pending.iter().map(|row| pending(project, row)));
-    page.extend(servers.errors.iter().map(|error| problem(error)));
+    page.extend(servers.errors.iter().map(Node::problem));
     if servers.servers.is_empty() {
         page.push(Node::Empty {
             text:
@@ -318,72 +319,14 @@ pub fn tree(project: Option<&str>, servers: &Servers, held: &Held) -> Node {
     Node::stack(page)
 }
 
-/// A state's icon, named `label` for who cannot see it.
-fn status(state: State, label: &str) -> Node {
-    Node::Status {
-        state,
-        count: None,
-        label: Some(label.into()),
-    }
-}
-
-/// What went wrong, after the icon that says something did.
-fn problem(text: &str) -> Node {
-    Node::row([status(State::Stopped, "Failed"), Node::text(text)])
-}
-
-/// A number, or a name, that is data.
-fn num(text: impl Into<String>) -> Node {
-    Node::Num { text: text.into() }
-}
-
-/// A line that matters less than its neighbors.
-fn quiet(text: impl Into<String>) -> Node {
-    Node::Toned {
-        text: text.into(),
-        tone: Tone::Neutral,
-        mono: false,
-    }
-}
-
-fn mono(text: impl Into<String>) -> Node {
-    Node::Mono { text: text.into() }
-}
-
-fn button(
-    label: &str,
-    kind: Kind,
-    size: ButtonSize,
-    action: &str,
-    args: Value,
-) -> Node {
-    Node::Button {
-        label: label.into(),
-        action: action.into(),
-        args,
-        kind,
-        icon: None,
-        size,
-        wide: false,
-    }
-}
-
 /// An action on a server's row.
 fn row_button(label: &str, action: &str, args: Value) -> Node {
-    button(label, Kind::Ghost, ButtonSize::Small, action, args)
+    Node::ghost_button(label, ButtonSize::Small, action, args)
 }
 
 /// What asking the host half for `act` sends.
 fn sent(act: &Act) -> Value {
     serde_json::to_value(act).unwrap_or(Value::Null)
-}
-
-/// `1 server`, `2 servers`: `one` or `many` after a count.
-fn counted(count: usize, one: &str, many: &str) -> String {
-    match count {
-        1 => format!("1 {one}"),
-        n => format!("{n} {many}"),
-    }
 }
 
 /// The page's head, for the top bar: its title, and what can be done:
@@ -400,7 +343,7 @@ fn header(project: Option<&str>, servers: &Servers) -> Node {
         wide: false,
     }];
     if !servers.started && !servers.servers.is_empty() {
-        actions.push(button(
+        actions.push(Node::button(
             "Connect now",
             Kind::Plain,
             ButtonSize::default(),
@@ -426,15 +369,14 @@ fn editor_card(editor: &Editor, held: &Held) -> Node {
         None => "Add server",
     };
     let mut body = vec![
-        Node::Rich {
-            text: "The entry as mcp.json writes it: `command` and `args` for \
-                   a program, or `url` and `headers` for HTTP; `exposure`, \
-                   `toolExposure`, `description`, `timeout`. `${VAR}` reads \
-                   heiko's environment."
-                .into(),
-        },
+        Node::rich(
+            "The entry as mcp.json writes it: `command` and `args` for \
+             a program, or `url` and `headers` for HTTP; `exposure`, \
+             `toolExposure`, `description`, `timeout`. `${VAR}` reads \
+             heiko's environment.",
+        ),
         match &editor.editing {
-            Some(editing) => mono(editing.clone()),
+            Some(editing) => Node::mono(editing.clone()),
             None => Node::Input {
                 id: NAME_INPUT.into(),
                 placeholder: Some("linear".into()),
@@ -459,19 +401,17 @@ fn editor_card(editor: &Editor, held: &Held) -> Node {
         },
     ];
     if let Some(why) = &editor.problem {
-        body.push(problem(why));
+        body.push(Node::problem(why));
     }
     body.push(Node::row([
-        button(
+        Node::ghost_button(
             "Cancel",
-            Kind::Ghost,
             ButtonSize::default(),
             CANCEL,
             Value::Null,
         ),
-        button(
+        Node::primary_button(
             "Save",
-            Kind::Primary,
             ButtonSize::default(),
             SAVE,
             json!({
@@ -493,16 +433,15 @@ fn editor_card(editor: &Editor, held: &Held) -> Node {
 /// project, the way to approve it. Approving runs what the entry says.
 fn pending(project: Option<&str>, row: &PendingRow) -> Node {
     let mut answer = vec![
-        quiet(
+        Node::quiet(
             "The project's .heiko/mcp.json starts it. It asks again if the \
              entry changes.",
         ),
         Node::Spacer,
     ];
     if let Some(project) = project {
-        answer.push(button(
+        answer.push(Node::primary_button(
             "Approve",
-            Kind::Primary,
             ButtonSize::Large,
             ACT,
             sent(&Act::Approve {
@@ -645,13 +584,12 @@ fn server_actions(
         ));
     }
     if waiting && server.auth.is_some() {
-        actions.push(button(
+        actions.push(Node::primary_button(
             if signed_in {
                 "Sign in again"
             } else {
                 "Sign in"
             },
-            Kind::Primary,
             ButtonSize::Small,
             ACT,
             sent(&Act::SignIn {
@@ -679,20 +617,13 @@ fn server_node(
         children.push(Node::text(description.clone()));
     }
     if let Some(line) = sign_in_line(server) {
-        children.push(num(line));
+        children.push(Node::num(line));
     }
     // Its last error, or its tools, and at the row's end whether it is
     // on.
     let mut last = tool_names(server);
     if let Some(error) = &server.error {
-        last.insert(
-            0,
-            Node::Toned {
-                text: error.clone(),
-                tone: Tone::Bad,
-                mono: true,
-            },
-        );
+        last.insert(0, Node::toned_mono(error.clone(), Tone::Bad));
     }
     last.extend(toggle(project, server));
     children.push(Node::row(last));
@@ -720,7 +651,7 @@ fn tool_names(server: &ServerRow) -> Vec<Node> {
         })
         .collect();
     if more > 0 {
-        names.push(num(format!("+{more}")));
+        names.push(Node::num(format!("+{more}")));
     }
     names
 }
@@ -758,7 +689,7 @@ pub fn reach(server: &ServerRow, project: Option<&str>) -> &'static str {
 /// raised. They stand at the end of the row they are put in.
 fn toggle(project: Option<&str>, server: &ServerRow) -> Vec<Node> {
     if let Some(why) = locked(server, project.is_some()) {
-        return vec![Node::Spacer, quiet(why)];
+        return vec![Node::Spacer, Node::quiet(why)];
     }
     let choice = |label: &str, value: bool| Segment {
         label: label.into(),
@@ -766,7 +697,7 @@ fn toggle(project: Option<&str>, server: &ServerRow) -> Vec<Node> {
     };
     vec![
         Node::Spacer,
-        quiet(reach(server, project)),
+        Node::quiet(reach(server, project)),
         Node::Segments {
             choices: vec![choice("Off", false), choice("On", true)],
             picked: Value::Bool(server.enabled),
@@ -823,22 +754,20 @@ fn first_line(text: &str) -> String {
 /// tools whole, then its resources, resource templates and prompts.
 fn details(server: &ServerRow) -> Vec<Node> {
     let mut counts = vec![
-        num(origin(server)),
-        num(counted(server.tools.len(), "tool", "tools")),
+        Node::num(origin(server)),
+        Node::num(counted(server.tools.len(), "tool")),
     ];
-    let mut count = |count: usize, one: &str, many: &str| {
-        if count > 0 {
-            counts.push(num(counted(count, one, many)));
+    let mut count = |n: usize, noun: &str| {
+        if n > 0 {
+            counts.push(Node::num(counted(n, noun)));
         }
     };
-    count(server.resources.len(), "resource", "resources");
-    count(server.templates.len(), "template", "templates");
-    count(server.prompts.len(), "prompt", "prompts");
+    count(server.resources.len(), "resource");
+    count(server.templates.len(), "template");
+    count(server.prompts.len(), "prompt");
     let mut details = vec![Node::row(counts)];
     if !server.tools.is_empty() {
-        details.push(Node::Heading {
-            text: "Tools".into(),
-        });
+        details.push(Node::heading("Tools"));
         details.push(Node::Table {
             head: vec![
                 "Tool".into(),
@@ -857,7 +786,7 @@ fn details(server: &ServerRow) -> Vec<Node> {
 /// One of a server's tools: its name and description, exposure, hints,
 /// and the name tools call it by.
 fn tool_row(tool: &ToolRow) -> Vec<Node> {
-    let mut named = vec![mono(tool.tool.clone())];
+    let mut named = vec![Node::mono(tool.tool.clone())];
     if let Some(description) = &tool.description {
         named.push(Node::text(first_line(description)));
     }
@@ -865,7 +794,7 @@ fn tool_row(tool: &ToolRow) -> Vec<Node> {
         Node::stack(named),
         pill(&tool.exposure),
         Node::row(hints(&tool.annotations).into_iter().map(pill)),
-        mono(tool.name.clone().unwrap_or_default()),
+        Node::mono(tool.name.clone().unwrap_or_default()),
     ]
 }
 
@@ -930,13 +859,13 @@ fn listed(
     rows: impl Iterator<Item = Node>,
 ) -> Vec<Node> {
     let mut list = vec![
-        Node::Heading { text: title.into() },
+        Node::heading(title),
         Node::List {
             items: rows.take(LIST_ROWS).collect(),
         },
     ];
     if count > LIST_ROWS {
-        list.push(num(format!("{} more", count - LIST_ROWS)));
+        list.push(Node::num(format!("{} more", count - LIST_ROWS)));
     }
     list
 }
@@ -944,9 +873,9 @@ fn listed(
 /// One resource, template or prompt: what names it, what is said of it
 /// beside, and its description's first line.
 fn listed_row(name: String, beside: String, description: Option<&str>) -> Node {
-    let mut line = vec![mono(name)];
+    let mut line = vec![Node::mono(name)];
     if !beside.is_empty() {
-        line.push(mono(beside));
+        line.push(Node::mono(beside));
     }
     let mut row = vec![Node::row(line)];
     if let Some(description) = description {

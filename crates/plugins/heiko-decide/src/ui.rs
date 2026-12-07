@@ -9,7 +9,7 @@ use heiko_ui_plugin::{
     UiPlugin,
     ViewCx,
     points::{self, AtApp},
-    tree::{ButtonSize, Kind, Node, State, Tone},
+    tree::{ButtonSize, Node, State},
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -150,39 +150,24 @@ fn key_card(data: &Data) -> Vec<Node> {
          are not checked"
     };
     let mut head = vec![
-        Node::Status {
-            state: if data.keyed { State::Met } else { State::Idle },
-            count: None,
-            label: Some(if data.keyed { "Key saved" } else { "No key" }.into()),
-        },
-        Node::Rich {
-            text: "**TypeSafe**".into(),
-        },
+        Node::status(
+            if data.keyed { State::Met } else { State::Idle },
+            if data.keyed { "Key saved" } else { "No key" },
+        ),
+        Node::rich("**TypeSafe**"),
         Node::Spacer,
     ];
     if data.keyed {
-        head.push(Node::Button {
-            label: "Remove".into(),
-            action: FORGET.into(),
-            args: Value::Null,
-            kind: Kind::Ghost,
-            icon: None,
-            size: ButtonSize::Small,
-            wide: false,
-        });
+        head.push(Node::ghost_button(
+            "Remove",
+            ButtonSize::Small,
+            FORGET,
+            Value::Null,
+        ));
     }
-    let mut children = vec![
-        Node::row(head),
-        Node::Toned {
-            text: line.into(),
-            tone: Tone::Neutral,
-            mono: false,
-        },
-    ];
+    let mut children = vec![Node::row(head), Node::quiet(line)];
     match (&data.stats, data.keyed) {
-        (Some(stats), true) => children.push(Node::Num {
-            text: stats_line(stats),
-        }),
+        (Some(stats), true) => children.push(Node::num(stats_line(stats))),
         (_, false) => children.push(Node::Input {
             id: "typesafe-key".into(),
             placeholder: Some("TypeSafe key, then Enter".into()),

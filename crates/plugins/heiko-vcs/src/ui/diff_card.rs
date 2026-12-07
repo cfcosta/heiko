@@ -6,7 +6,7 @@
 //! parents, then its files, each on a row with the lines it adds and
 //! removes.
 
-use heiko_ui_plugin::tree::{ButtonSize, KeyValue, Kind, Node};
+use heiko_ui_plugin::tree::{ButtonSize, KeyValue, Node, Tone};
 use serde_json::json;
 
 use super::{
@@ -17,7 +17,6 @@ use super::{
     file_row,
     file_rows,
     first_line,
-    quiet,
 };
 
 /// A diff's header: which change, and how many files.
@@ -62,19 +61,18 @@ pub(super) fn message(change: &Change) -> Vec<Node> {
 pub fn commit_body(diff: &ChangeDiff) -> Node {
     let change = &diff.change;
     let info = &change.info;
-    let mono = |text: &str| Node::Mono { text: text.into() };
     let mut ids = vec![
-        quiet("change"),
-        mono(change.short_id()),
-        quiet("commit"),
-        mono(&info.commit_id[..info.commit_id.len().min(7)]),
-        quiet(change.state().join(" · ")),
+        Node::quiet_mono("change"),
+        Node::mono(change.short_id()),
+        Node::quiet_mono("commit"),
+        Node::mono(&info.commit_id[..info.commit_id.len().min(7)]),
+        Node::quiet_mono(change.state().join(" · ")),
     ];
-    ids.extend(info.bookmarks.iter().map(|name| Node::Toned {
-        text: name.clone(),
-        tone: heiko_ui_plugin::tree::Tone::Good,
-        mono: true,
-    }));
+    ids.extend(
+        info.bookmarks
+            .iter()
+            .map(|name| Node::toned_mono(name.clone(), Tone::Good)),
+    );
     let mut column = vec![Node::row(ids)];
     column.extend(message(change));
     let field = |key: &str, value: String| KeyValue {
@@ -133,18 +131,15 @@ pub fn file_list(
     let mut list = Vec::new();
     for file in files {
         let open = open(&file.path);
-        let path = Node::Button {
-            label: file.path.clone(),
-            action: SET.into(),
-            args: json!({
+        let path = Node::ghost_button(
+            file.path.clone(),
+            ButtonSize::Small,
+            SET,
+            json!({
                 "key": card.file_key(&file.path),
                 "value": (!open).then_some(true),
             }),
-            kind: Kind::Ghost,
-            icon: None,
-            size: ButtonSize::Small,
-            wide: false,
-        };
+        );
         list.push(file_row(file, path, conflicted(&file.path)));
         if open {
             list.push(hunks(file));
@@ -156,7 +151,9 @@ pub fn file_list(
         });
     }
     if truncated {
-        list.push(quiet("cut at 50 KB: files past the cut are not listed"));
+        list.push(Node::quiet_mono(
+            "cut at 50 KB: files past the cut are not listed",
+        ));
     }
     Node::stack(list)
 }

@@ -437,6 +437,54 @@ fn wrong_run_repository_duplicate_and_store_payload_cannot_authorize() {
     assert!(f.selected().is_empty());
 }
 
+#[test]
+fn resumed_run_with_same_home_and_issue_record_can_approve_promotion() {
+    let f = Fixture::new();
+    f.append(
+        HOST_RECORD,
+        serde_json::to_value(heiko_ui_plugin::IssueRecord {
+            issue: "ISS-42".into(),
+        })
+        .unwrap(),
+    );
+    f.append(
+        HOST_RECORD,
+        serde_json::to_value(HostRecord {
+            project: heiko_ui_plugin::ProjectId("project".into()),
+            repos: vec![
+                heiko_ui_plugin::RepoId("repo".into()),
+                heiko_ui_plugin::RepoId("extra".into()),
+            ],
+            ..Default::default()
+        })
+        .unwrap(),
+    );
+    let root = definition("resumed_math", "return 7", BTreeMap::new());
+    let expected_version = root.version().to_owned();
+    let request = f.request(root, &[]);
+    assert!(
+        f.act(&request, Decision::Approved).is_none(),
+        "resumed run sharing the same home repository must approve cleanly"
+    );
+    assert_eq!(f.selected()["resumed_math"], expected_version);
+
+    // A conflicting home on a subsequent record is rejected.
+    f.append(
+        HOST_RECORD,
+        serde_json::to_value(HostRecord {
+            project: heiko_ui_plugin::ProjectId("project".into()),
+            repos: vec![heiko_ui_plugin::RepoId("other-home".into())],
+            ..Default::default()
+        })
+        .unwrap(),
+    );
+    let second = f.request(
+        definition("conflict_math", "return 8", BTreeMap::new()),
+        &[],
+    );
+    assert!(f.act(&second, Decision::Approved).is_some());
+}
+
 /// Where a request stands in the authorization model.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Standing {

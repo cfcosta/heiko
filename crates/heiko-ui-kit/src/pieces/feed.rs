@@ -147,8 +147,23 @@ pub fn feed_row_saying(
 
 /// The line icon of a tool's row, from its name and what it does: a
 /// note for memory, a file for a read, a folder for a listing, a
-/// magnifier for a search, a pencil for a change, a terminal for a
-/// command, a branch for version control.
+/// The line icon of a [`ToolKind`](crate::theme::ToolKind), or
+/// [`Icon::Spark`] when none is known.
+pub fn tool_kind_icon(kind: Option<crate::theme::ToolKind>) -> Icon {
+    match kind {
+        Some(crate::theme::ToolKind::Look) => Icon::File,
+        Some(crate::theme::ToolKind::Search) => Icon::Search,
+        Some(crate::theme::ToolKind::Change) => Icon::Pencil,
+        Some(crate::theme::ToolKind::Run) => Icon::Terminal,
+        Some(crate::theme::ToolKind::Reach) => Icon::External,
+        Some(crate::theme::ToolKind::People) => Icon::Chat,
+        None => Icon::Spark,
+    }
+}
+
+/// The line icon of a tool call (`.ev .i`, ADR 0074): a file for a
+/// read, a folder for a listing, a magnifier for a search, a pencil for
+/// a change, a terminal for a command, a branch for version control.
 pub fn tool_icon(tool: &str, kind: Option<crate::theme::ToolKind>) -> Icon {
     if tool.contains("memory") {
         return Icon::Note;
@@ -168,15 +183,7 @@ pub fn tool_icon(tool: &str, kind: Option<crate::theme::ToolKind>) -> Icon {
         "ask" => return Icon::Question,
         _ => {}
     }
-    match kind {
-        Some(crate::theme::ToolKind::Look) => Icon::File,
-        Some(crate::theme::ToolKind::Search) => Icon::Search,
-        Some(crate::theme::ToolKind::Change) => Icon::Pencil,
-        Some(crate::theme::ToolKind::Run) => Icon::Terminal,
-        Some(crate::theme::ToolKind::Reach) => Icon::External,
-        Some(crate::theme::ToolKind::People) => Icon::Chat,
-        None => Icon::Spark,
-    }
+    tool_kind_icon(kind)
 }
 
 /// A line icon for a [`feed_row`], in the quiet color the feed draws

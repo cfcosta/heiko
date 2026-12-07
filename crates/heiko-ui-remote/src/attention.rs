@@ -296,11 +296,7 @@ pub fn time(started: &str) -> String {
 
 /// `1 change`, `2 changes`.
 pub fn count(n: usize, what: &str) -> String {
-    if n == 1 {
-        format!("1 {what}")
-    } else {
-        format!("{n} {what}s")
-    }
+    heiko_ui_kit::format::counted(n, what)
 }
 
 impl Workspace {

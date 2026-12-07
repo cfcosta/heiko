@@ -315,6 +315,29 @@ pub enum ToolState {
 }
 
 impl ToolCard {
+    /// A running call's card, before it reports or finishes.
+    pub fn new(
+        call_id: impl Into<String>,
+        tool: impl Into<String>,
+        args: Value,
+    ) -> Self {
+        let summary = super::summarize_args(&args);
+        Self {
+            call_id: call_id.into(),
+            tool: tool.into(),
+            summary,
+            state: ToolState::Running,
+            data: std::sync::Arc::new(CallData {
+                args,
+                ..CallData::default()
+            }),
+            dropped: None,
+            cut: None,
+            size: 0,
+            anchors: Vec::new(),
+        }
+    }
+
     /// The arguments the model sent.
     pub fn args(&self) -> &Value {
         &self.data.args

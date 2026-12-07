@@ -118,33 +118,13 @@ pub(crate) fn act_button(
     kind: tree::Kind,
     act: &Act,
 ) -> tree::Node {
-    tree::Node::Button {
-        label: label.to_owned(),
-        action: ACT.into(),
-        args: serde_json::to_value(act).unwrap_or(Value::Null),
+    tree::Node::button(
+        label,
         kind,
-        icon: None,
-        size: Default::default(),
-        wide: false,
-    }
-}
-
-/// A button that carries out `action` with `args`.
-pub(crate) fn button(
-    label: &str,
-    kind: tree::Kind,
-    action: &str,
-    args: Value,
-) -> tree::Node {
-    tree::Node::Button {
-        label: label.to_owned(),
-        action: action.to_owned(),
-        args,
-        kind,
-        icon: None,
-        size: Default::default(),
-        wide: false,
-    }
+        tree::ButtonSize::default(),
+        ACT,
+        serde_json::to_value(act).unwrap_or(Value::Null),
+    )
 }
 
 /// `button` at the size of a row's or a list's actions.
@@ -153,15 +133,6 @@ pub(crate) fn small(mut button: tree::Node) -> tree::Node {
         *size = tree::ButtonSize::Small;
     }
     button
-}
-
-/// A state as its icon, named `label` for who cannot see it.
-pub(crate) fn status(state: tree::State, label: &str) -> tree::Node {
-    tree::Node::Status {
-        state,
-        count: None,
-        label: Some(label.to_owned()),
-    }
 }
 
 /// A sentence the person should read, after the icon of the `state`
@@ -175,11 +146,6 @@ pub(crate) fn told(state: tree::State, text: &str) -> tree::Node {
         },
         tree::Node::text(text),
     ])
-}
-
-/// A count of things with what they are: `3 agents`.
-pub(crate) fn num(text: impl Into<String>) -> tree::Node {
-    tree::Node::Num { text: text.into() }
 }
 
 /// A choice among `choices`, each what it says and its value, the one
@@ -707,10 +673,8 @@ pub fn inbox_items(agent: &Agent, project: &str) -> Vec<InboxItem> {
         };
         let rows = missing.iter().map(|name| {
             Node::row([
-                status(tree::State::Ask, "Not set"),
-                Node::Mono {
-                    text: (*name).to_owned(),
-                },
+                Node::status(tree::State::Ask, "Not set"),
+                Node::mono(*name),
             ])
         });
         items.push(item(
@@ -718,7 +682,7 @@ pub fn inbox_items(agent: &Agent, project: &str) -> Vec<InboxItem> {
             InboxMark::Icon(Icon::Key),
             line,
             Node::Card {
-                children: page::ruled(rows.collect()),
+                children: Node::ruled(rows),
             },
             InboxOpen {
                 label: "Keys".into(),
@@ -755,8 +719,8 @@ fn row_end(agent: &Agent) -> Option<Node> {
             text: waits.to_string(),
             hot: true,
         },
-        Status::Working => status(tree::State::Working, "Working"),
-        Status::Paused => status(tree::State::Held, "Paused"),
+        Status::Working => Node::status(tree::State::Working, "Working"),
+        Status::Paused => Node::status(tree::State::Held, "Paused"),
         _ => Node::Due {
             id: format!("next-{}", agent.name),
             at: agent.next()? * 1000,
@@ -862,24 +826,22 @@ pub(crate) fn tone(status: &Status) -> Tone {
 /// An agent's state, as its icon: at work, waiting for what wakes it,
 /// paused, stopped at its cap or stopped because nothing loads.
 pub(crate) fn state_mark(status: &Status) -> tree::Node {
-    tree::Node::Status {
-        state: match status {
+    tree::Node::status(
+        match status {
             Status::Working => tree::State::Working,
             Status::Waiting => tree::State::Idle,
             Status::Paused => tree::State::Held,
             Status::AtCap | Status::Broken { .. } => tree::State::Stopped,
         },
-        count: None,
-        label: Some(status.label().to_owned()),
-    }
+        status.label(),
+    )
 }
 
 /// `n events`, said as a count.
 pub(crate) fn events(count: usize) -> String {
     match count {
         0 => "no events".to_owned(),
-        1 => "1 event".to_owned(),
-        n => format!("{n} events"),
+        n => heiko_ui_data::format::counted(n, "event"),
     }
 }
 
@@ -926,14 +888,8 @@ pub(crate) fn allowance_bars(agent: &Agent) -> tree::Node {
 pub(crate) fn allowance(agent: &Agent) -> [tree::Node; 2] {
     [
         tree::Node::row([
-            tree::Node::Rich {
-                text: format!("**{}**", allowance_share(agent)),
-            },
-            tree::Node::Toned {
-                text: "of today's allowance".into(),
-                tone: tree::Tone::Neutral,
-                mono: false,
-            },
+            tree::Node::rich(format!("**{}**", allowance_share(agent))),
+            tree::Node::quiet("of today's allowance"),
         ]),
         allowance_bars(agent),
     ]

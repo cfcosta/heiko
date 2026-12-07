@@ -628,7 +628,48 @@ impl IssueRecord {
     }
 }
 
+/// Why a run's [`HOST_RECORD`] bodies name no single home
+/// ([`HostRecord::home_of`]).
+#[derive(Debug)]
+pub enum NoHome {
+    /// The run has no [`HostRecord`].
+    Missing,
+    /// Its first non-issue record is not a valid [`HostRecord`].
+    Malformed(serde_json::Error),
+    /// Its records name no home, or more than one.
+    Ambiguous,
+}
+
 impl HostRecord {
+    /// The run's home repository: the first repository of its first
+    /// [`HOST_RECORD`] body, verified against any later start records
+    /// (`bodies` are oldest first). Resumed turns or extra allowed
+    /// repositories keep the same home first; [`IssueRecord`] entries are
+    /// ignored wherever they appear.
+    pub fn home_of<'a>(
+        bodies: impl IntoIterator<Item = &'a str>,
+    ) -> Result<RepoId, NoHome> {
+        let mut bodies = bodies
+            .into_iter()
+            .filter(|body| IssueRecord::of(body).is_none());
+        let start: Self =
+            serde_json::from_str(bodies.next().ok_or(NoHome::Missing)?)
+                .map_err(NoHome::Malformed)?;
+        let home = start
+            .repos
+            .into_iter()
+            .next()
+            .filter(|home| !home.0.is_empty())
+            .ok_or(NoHome::Ambiguous)?;
+        for body in bodies {
+            match serde_json::from_str::<Self>(body) {
+                Ok(later) if later.repos.first() == Some(&home) => {}
+                _ => return Err(NoHome::Ambiguous),
+            }
+        }
+        Ok(home)
+    }
+
     /// How the run whose [`HOST_RECORD`] bodies are `bodies`, oldest
     /// first, started, with every repository it works in. Its issue is
     /// the first any body names, whichever was stored first.
@@ -1739,5 +1780,91 @@ mod tests {
             owner == target,
             "owner={owner} target={target} repo_scoped={repo_scoped}"
         );
+    }
+
+    #[test]
+    fn home_of_resolves_unique_home_across_resumes_and_ignores_issue_records() {
+        let issue = r#"{"issue":"ISS-1"}"#;
+        let first = r#"{"project":"p","repos":["alpha","beta"]}"#;
+        let resumed = r#"{"project":"p","repos":["alpha"]}"#;
+        assert_eq!(
+            HostRecord::home_of([issue, first, resumed]).expect("resolved"),
+            RepoId("alpha".into())
+        );
+        assert!(matches!(
+            HostRecord::home_of(std::iter::empty()),
+            Err(NoHome::Missing)
+        ));
+        assert!(matches!(HostRecord::home_of([issue]), Err(NoHome::Missing)));
+        assert!(matches!(
+            HostRecord::home_of(["not-json"]),
+            Err(NoHome::Malformed(_))
+        ));
+        assert!(matches!(
+            HostRecord::home_of([r#"{"project":"p","repos":[]}"#]),
+            Err(NoHome::Ambiguous)
+        ));
+        assert!(matches!(
+            HostRecord::home_of([r#"{"project":"p","repos":[""]}"#]),
+            Err(NoHome::Ambiguous)
+        ));
+        assert!(matches!(
+            HostRecord::home_of([first, r#"{"project":"p","repos":["beta"]}"#]),
+            Err(NoHome::Ambiguous)
+        ));
+    }
+
+    #[hegel::test(test_cases = 100)]
+    fn home_of_accepts_resumed_records_iff_all_share_non_empty_first_repo(
+        tc: hegel::TestCase,
+    ) {
+        use hegel::generators as gs;
+
+        let homes = ["", "alpha", "beta"];
+        let entries: Vec<(bool, &'static str, Vec<&'static str>)> = tc.draw(
+            gs::vecs(hegel::tuples!(
+                gs::booleans(),
+                gs::sampled_from(homes.to_vec()),
+                gs::vecs(gs::sampled_from(vec!["alpha", "beta", "gamma"]))
+                    .max_size(3),
+            ))
+            .max_size(6),
+        );
+
+        let mut bodies = Vec::new();
+        let mut host_homes = Vec::new();
+        for (is_issue, home, extras) in &entries {
+            if *is_issue {
+                bodies.push(
+                    serde_json::to_string(&IssueRecord {
+                        issue: format!("ISS-{}", bodies.len()),
+                    })
+                    .unwrap(),
+                );
+            } else {
+                let mut repos = vec![RepoId((*home).into())];
+                repos.extend(extras.iter().map(|r| RepoId((*r).into())));
+                host_homes.push(*home);
+                bodies.push(
+                    serde_json::to_string(&HostRecord {
+                        project: ProjectId("proj".into()),
+                        repos,
+                        ..Default::default()
+                    })
+                    .unwrap(),
+                );
+            }
+        }
+
+        let result = HostRecord::home_of(bodies.iter().map(String::as_str));
+        match host_homes.as_slice() {
+            [] => assert!(matches!(result, Err(NoHome::Missing))),
+            [first, rest @ ..]
+                if !first.is_empty() && rest.iter().all(|h| h == first) =>
+            {
+                assert_eq!(result.unwrap(), RepoId((*first).into()));
+            }
+            _ => assert!(matches!(result, Err(NoHome::Ambiguous))),
+        }
     }
 }

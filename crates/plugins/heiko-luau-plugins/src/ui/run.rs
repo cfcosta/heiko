@@ -323,13 +323,10 @@ pub(super) fn card_stat(
                 .filter(|v| !v.is_null())?;
             let name = stat.get("name")?.as_str()?.to_owned();
             let state = stat.get("state")?.as_str()?.to_owned();
-            let tone = match stat.get("tone").and_then(Value::as_str) {
-                Some("good") => heiko_ui_data::theme::Tone::Good,
-                Some("warn") => heiko_ui_data::theme::Tone::Warn,
-                Some("bad" | "danger") => heiko_ui_data::theme::Tone::Danger,
-                Some("info") => heiko_ui_data::theme::Tone::Info,
-                _ => heiko_ui_data::theme::Tone::Quiet,
-            };
+            let tone = stat.get("tone").and_then(Value::as_str).map_or(
+                heiko_ui_data::theme::Tone::Quiet,
+                heiko_ui_data::theme::Tone::from_luau_name,
+            );
             Some(heiko_ui_plugin::PluginStatus { name, state, tone })
         })
 }
@@ -371,12 +368,10 @@ pub(super) fn row(state: &State) -> Option<RowNote> {
                     .as_str()
                     .and_then(Icon::named)
                     .unwrap_or(Icon::Plug),
-                tone: match row["tone"].as_str() {
-                    Some("good") => heiko_ui_data::theme::Tone::Good,
-                    Some("warn") => heiko_ui_data::theme::Tone::Warn,
-                    Some("bad") => heiko_ui_data::theme::Tone::Danger,
-                    _ => heiko_ui_data::theme::Tone::Quiet,
-                },
+                tone: row["tone"].as_str().map_or(
+                    heiko_ui_data::theme::Tone::Quiet,
+                    heiko_ui_data::theme::Tone::from_luau_name,
+                ),
                 waits: row_waits(name, &row["waits"]),
             })
         })

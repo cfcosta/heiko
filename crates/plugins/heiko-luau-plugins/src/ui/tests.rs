@@ -2201,3 +2201,94 @@ fn a_note_that_names_its_icon_or_state_is_a_step() {
     let plain = step(json!({ "text": "Kept" }));
     assert!(!matches!(plain, Node::Step { .. }), "{plain:?}");
 }
+
+#[test]
+fn run_row_preserves_danger_and_info_tones() {
+    use heiko_ui_data::theme::Tone;
+
+    for (name, expected) in [
+        ("good", Tone::Good),
+        ("warn", Tone::Warn),
+        ("bad", Tone::Danger),
+        ("danger", Tone::Danger),
+        ("info", Tone::Info),
+        ("quiet", Tone::Quiet),
+        ("unknown", Tone::Quiet),
+    ] {
+        let state = with_views(&[(
+            "p",
+            json!({ "row": { "line": "status", "tone": name } }),
+        )]);
+        assert_eq!(row(&state).unwrap().tone, expected, "tone={name}");
+    }
+}
+
+#[hegel::test(test_cases = 100)]
+fn luau_tone_names_agree_across_row_card_stat_and_app_run_status(
+    tc: hegel::TestCase,
+) {
+    use hegel::generators as gs;
+    use heiko_ui_data::theme::Tone;
+
+    let name: Option<String> = tc.draw(gs::optional(hegel::one_of!(
+        gs::sampled_from(vec![
+            "good".to_owned(),
+            "warn".to_owned(),
+            "bad".to_owned(),
+            "danger".to_owned(),
+            "info".to_owned(),
+            "quiet".to_owned(),
+            "neutral".to_owned(),
+        ]),
+        gs::text().max_size(12),
+    )));
+    let expected = name.as_deref().map_or(Tone::Quiet, Tone::from_luau_name);
+    let tone_json = match &name {
+        Some(name) => json!(name),
+        None => Value::Null,
+    };
+
+    let state = with_views(&[(
+        "p",
+        json!({
+            "row": { "line": "status", "tone": tone_json },
+            "calls": {
+                "c1": {
+                    "stat": {
+                        "name": "p",
+                        "state": "ok",
+                        "tone": tone_json,
+                    }
+                }
+            },
+        }),
+    )]);
+    assert_eq!(row(&state).unwrap().tone, expected);
+    assert_eq!(run::card_stat(&state, "c1").unwrap().tone, expected);
+
+    let overview = Overview {
+        plugins: vec![Entry {
+            name: "p".into(),
+            description: String::new(),
+            version: "0.1.0".into(),
+            standing: Standing::Active,
+            declaration: Some(Declaration::named("p")),
+            tests: Vec::new(),
+            keeps_earlier: false,
+            built_in: false,
+            overrides_built_in: false,
+            app: Some(crate::AppView {
+                value: json!({
+                    "run_status": {
+                        "proj-1": { "state": "ok", "tone": tone_json }
+                    }
+                }),
+                ..Default::default()
+            }),
+        }],
+        ..Default::default()
+    };
+    let statuses: Vec<_> =
+        chrome::app_run_status(&overview, "proj-1").collect();
+    assert_eq!(statuses[0].tone, expected);
+}

@@ -211,16 +211,6 @@ fn phone_bar(
     cx: &mut Context<Workspace>,
 ) -> Div {
     let at = step.stage(stages);
-    let leading = if ws.can_go_back() {
-        div()
-            .id("task-back")
-            .cursor_pointer()
-            .child(ui::phone_back("Back", t))
-            .on_click(cx.listener(|ws, _, _, cx| ws.back(cx)))
-            .into_any_element()
-    } else {
-        ui::brand_mark(t).into_any_element()
-    };
     let title =
         at.map_or_else(|| "Setup".to_owned(), |at| stages[at].name.clone());
     let place = at.map(|at| {
@@ -228,13 +218,7 @@ fn phone_bar(
             .text_color(t.dim)
             .into_any_element()
     });
-    ui::phone_top_bar(
-        leading,
-        Some(div().truncate().child(title).into_any_element()),
-        place.into_iter().collect(),
-        t,
-    )
-    .pr(sp(4.))
+    ui::phone_bar_with(ws, title, place.into_iter().collect(), t, cx).pr(sp(4.))
 }
 
 // The link.

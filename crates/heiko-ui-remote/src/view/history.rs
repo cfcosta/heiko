@@ -8,7 +8,6 @@ use heiko_ai::message::{AssistantBlock, Message};
 use serde_json::Value;
 
 use super::{
-    CallData,
     ContextWindow,
     HEIKO_MESSAGE_RECORD,
     Item,
@@ -23,11 +22,9 @@ use super::{
     RunView,
     Stored,
     ToolCard,
-    ToolState,
     Totals,
     events::finish_tool,
     pictures,
-    summarize_args,
     user_words,
 };
 
@@ -282,20 +279,13 @@ impl RunView {
                         }
                         AssistantBlock::ToolCall(call) => {
                             let args = Value::Object(call.arguments.clone());
-                            view.items.push(Item::Tool(Box::new(ToolCard {
-                                call_id: call.id.clone(),
-                                tool: call.name.clone(),
-                                summary: summarize_args(&args),
-                                state: ToolState::Running,
-                                data: std::sync::Arc::new(CallData {
+                            view.items.push(Item::Tool(Box::new(
+                                ToolCard::new(
+                                    call.id.clone(),
+                                    call.name.clone(),
                                     args,
-                                    ..CallData::default()
-                                }),
-                                dropped: None,
-                                cut: None,
-                                anchors: Vec::new(),
-                                size: 0,
-                            })))
+                                ),
+                            )))
                         }
                     }
                 }

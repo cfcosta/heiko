@@ -120,15 +120,6 @@ pub(crate) fn first_line(change: &Change) -> String {
     }
 }
 
-/// A state as its icon, named `label` for who cannot see it.
-pub(crate) fn status(state: tree::State, label: &str) -> Node {
-    Node::Status {
-        state,
-        count: None,
-        label: Some(label.into()),
-    }
-}
-
 /// A change as a row of a list of changes: its short id, its first
 /// line, and at its end `mark` (what the card says of it), its states
 /// and its bookmarks. A click carries out `SET` with `pick`, when
@@ -155,25 +146,16 @@ pub(crate) fn change_row(
 
 /// A file that holds conflict markers, as the stopped icon.
 pub(crate) fn conflict() -> Node {
-    status(tree::State::Stopped, "Conflict")
+    Node::status(tree::State::Stopped, "Conflict")
 }
 
 /// Each of the change's bookmarks, such as `main`.
 pub(crate) fn bookmarks(change: &Change) -> impl Iterator<Item = Node> + '_ {
-    change.info.bookmarks.iter().map(|name| Node::Toned {
-        text: name.clone(),
-        tone: Tone::Good,
-        mono: true,
-    })
-}
-
-/// A line that matters less than the ones around it.
-pub(crate) fn quiet(text: impl Into<String>) -> Node {
-    Node::Toned {
-        text: text.into(),
-        tone: Tone::Neutral,
-        mono: true,
-    }
+    change
+        .info
+        .bookmarks
+        .iter()
+        .map(|name| Node::toned_mono(name.clone(), Tone::Good))
 }
 
 /// The files a card lists before it says how many more there are.
@@ -183,18 +165,13 @@ pub(crate) const FILES_PEEK: usize = 12;
 /// and at the end that it holds a conflict, when `conflicted`, and the
 /// lines it adds and removes.
 pub(crate) fn file_row(file: &FileDiff, name: Node, conflicted: bool) -> Node {
-    let toned = |text: String, tone| Node::Toned {
-        text,
-        tone,
-        mono: true,
-    };
     let tone = match file.kind {
         ChangeKind::Added => Tone::Good,
         ChangeKind::Modified => Tone::Info,
         ChangeKind::Removed => Tone::Bad,
     };
     let mut row = vec![
-        toned(file.kind.letter().to_string(), tone),
+        Node::toned_mono(file.kind.letter().to_string(), tone),
         name,
         Node::Spacer,
     ];
@@ -202,10 +179,10 @@ pub(crate) fn file_row(file: &FileDiff, name: Node, conflicted: bool) -> Node {
         row.push(conflict());
     }
     if file.binary {
-        row.push(quiet("binary"));
+        row.push(Node::quiet_mono("binary"));
     } else {
-        row.push(toned(format!("+{}", file.added), Tone::Good));
-        row.push(toned(format!("−{}", file.removed), Tone::Bad));
+        row.push(Node::toned_mono(format!("+{}", file.added), Tone::Good));
+        row.push(Node::toned_mono(format!("−{}", file.removed), Tone::Bad));
     }
     Node::row(row)
 }
@@ -221,18 +198,24 @@ pub(crate) fn file_rows(
         .iter()
         .take(FILES_PEEK)
         .map(|file| {
-            let path = Node::Mono {
-                text: file.path.clone(),
-            };
-            file_row(file, path, conflicted(&file.path))
+            file_row(
+                file,
+                Node::mono(file.path.clone()),
+                conflicted(&file.path),
+            )
         })
         .collect();
     let more = files.len().saturating_sub(FILES_PEEK);
     if more > 0 {
-        rows.push(quiet(format!("+ {}", count(more, "more file"))));
+        rows.push(Node::quiet_mono(format!(
+            "+ {}",
+            heiko_ui_data::format::counted(more, "more file")
+        )));
     }
     if truncated {
-        rows.push(quiet("cut at 50 KB: files past the cut are not listed"));
+        rows.push(Node::quiet_mono(
+            "cut at 50 KB: files past the cut are not listed",
+        ));
     }
     rows
 }
@@ -257,15 +240,6 @@ pub(crate) fn flags(change: &Change) -> Vec<Node> {
         flags.push(kind("empty"));
     }
     flags
-}
-
-/// `n noun`, or `n nouns`.
-pub(crate) fn count(n: usize, noun: &str) -> String {
-    if n == 1 {
-        format!("1 {noun}")
-    } else {
-        format!("{n} {noun}s")
-    }
 }
 
 impl UiPlugin for VcsUi {

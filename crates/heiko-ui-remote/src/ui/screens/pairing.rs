@@ -80,22 +80,7 @@ fn title_bar(
             .child(ui::brand(t).mb(size::NONE))
             .child(ui::crumbs(None, &["Phone".into(), title.into()], t));
     }
-    let leading = if ws.can_go_back() {
-        div()
-            .id("task-back")
-            .cursor_pointer()
-            .child(ui::phone_back("Back", t))
-            .on_click(cx.listener(|ws, _, _, cx| ws.back(cx)))
-            .into_any_element()
-    } else {
-        ui::brand_mark(t).into_any_element()
-    };
-    ui::phone_top_bar(
-        leading,
-        Some(div().truncate().child(title).into_any_element()),
-        Vec::new(),
-        t,
-    )
+    ui::phone_bar(ws, title, t, cx)
 }
 
 /// A screen's title and the sentence under it.

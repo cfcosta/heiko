@@ -88,25 +88,7 @@ pub struct LandingRecord {
     pub repo: Option<String>,
 }
 
-/// How a path changed between two trees.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum ChangeKind {
-    Added,
-    Modified,
-    Removed,
-}
-
-impl ChangeKind {
-    /// The one-letter code `jj status` uses.
-    pub fn letter(self) -> char {
-        match self {
-            ChangeKind::Added => 'A',
-            ChangeKind::Modified => 'M',
-            ChangeKind::Removed => 'D',
-        }
-    }
-}
+pub use heiko_ui_data::diff::ChangeKind;
 
 /// One changed path.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

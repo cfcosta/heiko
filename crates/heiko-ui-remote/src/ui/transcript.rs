@@ -1391,13 +1391,15 @@ fn body_lines(
             let (shown, rest) = cut(lines.len(), peek::MATCHES, whole, "line");
             (match_lines(&lines[..shown], t), rest)
         }
-        // The row names the file; its lines are plain (`.dl`).
-        Body::Diff { text, .. } => {
+        Body::Diff { text, path } => {
             let lines = heiko_ui_kit::diff::parse(text);
             let (shown, rest) = cut(lines.len(), peek::DIFF, whole, "line");
+            let lang = path
+                .as_deref()
+                .and_then(heiko_ui_kit::syntax::Lang::of_path);
             (
                 vec![
-                    heiko_ui_kit::diff::view(&lines[..shown], None, t)
+                    heiko_ui_kit::diff::view(&lines[..shown], lang, t)
                         .into_any_element(),
                 ],
                 rest,

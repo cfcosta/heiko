@@ -23,6 +23,8 @@ use heiko_ui_plugin::{
     AgentRepo,
     HostCx,
     HostHalf,
+    HostRecord,
+    NoHome,
     PluginHost,
     PluginInfo,
     Prompt,
@@ -37,7 +39,6 @@ use heiko_ui_plugin::{
 };
 use serde_json::Value;
 
-use crate::artifact_prune::NoHome;
 #[cfg(unix)]
 use crate::{
     exec::{Ended, Processes},
@@ -263,7 +264,7 @@ impl HostHalf for ToolsHost {
                 .await?;
             // Its artifacts are kept in its home, whichever other
             // repositories it entered since.
-            let home = match crate::artifact_prune::home_of(
+            let home = match HostRecord::home_of(
                 starts.iter().map(|(_, body)| body.as_str()),
             ) {
                 Ok(home) => home,

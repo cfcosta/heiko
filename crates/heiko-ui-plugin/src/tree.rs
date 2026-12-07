@@ -950,6 +950,106 @@ impl Node {
         Self::Text { text: text.into() }
     }
 
+    pub fn mono(text: impl Into<String>) -> Self {
+        Self::Mono { text: text.into() }
+    }
+
+    pub fn num(text: impl Into<String>) -> Self {
+        Self::Num { text: text.into() }
+    }
+
+    pub fn heading(text: impl Into<String>) -> Self {
+        Self::Heading { text: text.into() }
+    }
+
+    pub fn rich(text: impl Into<String>) -> Self {
+        Self::Rich { text: text.into() }
+    }
+
+    pub fn toned(text: impl Into<String>, tone: Tone) -> Self {
+        Self::Toned {
+            text: text.into(),
+            tone,
+            mono: false,
+        }
+    }
+
+    pub fn toned_mono(text: impl Into<String>, tone: Tone) -> Self {
+        Self::Toned {
+            text: text.into(),
+            tone,
+            mono: true,
+        }
+    }
+
+    pub fn quiet(text: impl Into<String>) -> Self {
+        Self::toned(text, Tone::Neutral)
+    }
+
+    pub fn quiet_mono(text: impl Into<String>) -> Self {
+        Self::toned_mono(text, Tone::Neutral)
+    }
+
+    pub fn status(state: State, label: impl Into<String>) -> Self {
+        Self::Status {
+            state,
+            count: None,
+            label: Some(label.into()),
+        }
+    }
+
+    pub fn problem(text: impl Into<String>) -> Self {
+        Self::row([Self::status(State::Stopped, "Failed"), Self::text(text)])
+    }
+
+    /// `rows` with a [`Node::Rule`] between each two.
+    pub fn ruled(rows: impl IntoIterator<Item = Node>) -> Vec<Node> {
+        let mut ruled = Vec::new();
+        for (at, row) in rows.into_iter().enumerate() {
+            if at > 0 {
+                ruled.push(Self::Rule);
+            }
+            ruled.push(row);
+        }
+        ruled
+    }
+
+    pub fn button(
+        label: impl Into<String>,
+        kind: Kind,
+        size: ButtonSize,
+        action: impl Into<String>,
+        args: Value,
+    ) -> Self {
+        Self::Button {
+            label: label.into(),
+            action: action.into(),
+            args,
+            kind,
+            icon: None,
+            size,
+            wide: false,
+        }
+    }
+
+    pub fn ghost_button(
+        label: impl Into<String>,
+        size: ButtonSize,
+        action: impl Into<String>,
+        args: Value,
+    ) -> Self {
+        Self::button(label, Kind::Ghost, size, action, args)
+    }
+
+    pub fn primary_button(
+        label: impl Into<String>,
+        size: ButtonSize,
+        action: impl Into<String>,
+        args: Value,
+    ) -> Self {
+        Self::button(label, Kind::Primary, size, action, args)
+    }
+
     pub fn stack(children: impl IntoIterator<Item = Node>) -> Self {
         Self::Stack {
             children: children.into_iter().collect(),
@@ -2229,5 +2329,44 @@ mod tests {
         let sent = tc.draw(wire(3));
         let read = Node::read(&sent);
         assert_eq!(Node::read(&read.value()), read, "{sent}");
+    }
+
+    #[test]
+    fn flat_node_constructors_round_trip_and_rule_between_rows() {
+        let pieces = vec![
+            Node::mono("src/lib.rs"),
+            Node::num("3 files"),
+            Node::heading("Tools"),
+            Node::rich("**bold**"),
+            Node::toned("warn", Tone::Warn),
+            Node::toned_mono("err", Tone::Bad),
+            Node::quiet("note"),
+            Node::quiet_mono("7a8d41b"),
+            Node::status(State::Met, "Saved"),
+            Node::problem("broken"),
+            Node::button(
+                "Run",
+                Kind::Plain,
+                ButtonSize::Small,
+                "run",
+                json!(1),
+            ),
+            Node::ghost_button(
+                "Cancel",
+                ButtonSize::Medium,
+                "cancel",
+                Value::Null,
+            ),
+            Node::primary_button("Save", ButtonSize::Large, "save", json!({})),
+        ];
+        for piece in &pieces {
+            assert_eq!(Node::read(&piece.value()), *piece);
+        }
+        assert!(Node::ruled(std::iter::empty()).is_empty());
+        assert_eq!(Node::ruled([Node::text("a")]), vec![Node::text("a")]);
+        assert_eq!(
+            Node::ruled([Node::text("a"), Node::text("b")]),
+            vec![Node::text("a"), Node::Rule, Node::text("b")]
+        );
     }
 }

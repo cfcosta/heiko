@@ -3,10 +3,7 @@
 //! agent keeps them as its repository's copy, in heiko's data, where the
 //! agent cannot change them. A view tree (ADR 0045).
 
-use heiko_ui_plugin::{
-    ViewCx,
-    tree::{Node, Tone},
-};
+use heiko_ui_plugin::{ViewCx, tree::Node};
 use serde_json::{Value, json};
 
 use super::{AgentsUi, SETTINGS, segments};
@@ -47,11 +44,7 @@ fn pane(settings: &Settings, overview: &crate::Overview) -> Node {
                     json!({ "field": field }),
                 )],
             },
-            Node::Toned {
-                text: caption.into(),
-                tone: Tone::Neutral,
-                mono: false,
-            },
+            Node::quiet(caption),
         ])
     };
     let model = settings
@@ -76,7 +69,7 @@ fn pane(settings: &Settings, overview: &crate::Overview) -> Node {
         .map(|(seconds, label)| (label.to_owned(), json!(seconds)))
         .collect();
     Node::Card {
-        children: vec![
+        children: Node::ruled([
             row(
                 "Model",
                 "What its turns run on.",
@@ -84,7 +77,6 @@ fn pane(settings: &Settings, overview: &crate::Overview) -> Node {
                 models,
                 json!(model),
             ),
-            Node::Rule,
             row(
                 "Effort",
                 "How hard each turn thinks.",
@@ -92,7 +84,6 @@ fn pane(settings: &Settings, overview: &crate::Overview) -> Node {
                 efforts,
                 json!(settings.effort()),
             ),
-            Node::Rule,
             row(
                 "Most it may use a day",
                 "At the cap it stops until tomorrow, or until you allow more.",
@@ -100,7 +91,6 @@ fn pane(settings: &Settings, overview: &crate::Overview) -> Node {
                 caps,
                 json!(settings.daily_cap),
             ),
-            Node::Rule,
             row(
                 "Gather events for",
                 "An event waits this long for others, so a burst is one turn.",
@@ -108,7 +98,7 @@ fn pane(settings: &Settings, overview: &crate::Overview) -> Node {
                 windows,
                 json!(settings.window_secs),
             ),
-        ],
+        ]),
     }
 }
 

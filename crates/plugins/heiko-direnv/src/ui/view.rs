@@ -12,7 +12,7 @@ use heiko_ui_plugin::{
     RunInfo,
     ViewCx,
     points::{AtProject, AtRun, InboxAction, InboxItem, InboxMark},
-    tree::{self, ButtonSize, Kind, Node, Tone},
+    tree::{self, ButtonSize, Node},
 };
 use serde_json::Value;
 
@@ -25,15 +25,7 @@ const ACT: &str = "act";
 
 /// A quiet button, `size` tall, that asks the host half for `act`.
 fn button(label: &str, size: ButtonSize, act: &Act) -> Node {
-    Node::Button {
-        label: label.into(),
-        action: ACT.into(),
-        args: args(act),
-        kind: Kind::Ghost,
-        icon: None,
-        size,
-        wide: false,
-    }
+    Node::ghost_button(label, size, ACT, args(act))
 }
 
 fn args(act: &Act) -> Value {
@@ -74,11 +66,7 @@ pub fn question_tree(repo: &str, envrc: &str) -> Node {
     Node::stack([
         Node::Header {
             title: format!("Load {repo}'s .envrc?"),
-            meta: vec![Node::Toned {
-                text: "asked once".into(),
-                tone: Tone::Neutral,
-                mono: false,
-            }],
+            meta: vec![Node::quiet("asked once")],
             actions: vec![],
         },
         Node::stack([
@@ -93,15 +81,12 @@ pub fn question_tree(repo: &str, envrc: &str) -> Node {
             },
         ]),
         Node::row([
-            Node::Button {
-                label: "Load it".into(),
-                action: ACT.into(),
-                args: args(&decide(true)),
-                kind: Kind::Primary,
-                icon: None,
-                size: ButtonSize::Medium,
-                wide: false,
-            },
+            Node::primary_button(
+                "Load it",
+                ButtonSize::Medium,
+                ACT,
+                args(&decide(true)),
+            ),
             button("Run without it", ButtonSize::Medium, &decide(false)),
         ]),
     ])
@@ -202,14 +187,9 @@ pub fn card(at: &AtRun, view: &mut ViewCx<'_, DirenvUi>) -> Option<Node> {
 /// is live, with a clock from when it started, or failed, with what
 /// direnv said and a way to try again; nothing otherwise.
 pub fn card_tree(now: &Record, live: bool, run: &str) -> Option<Node> {
-    let status = |state, label: &str| Node::Status {
-        state,
-        count: None,
-        label: Some(label.into()),
-    };
     match now {
         Record::Loading { since } if live => Some(Node::row([
-            status(tree::State::Working, "Loading"),
+            Node::status(tree::State::Working, "Loading"),
             Node::text("Loading .envrc"),
             Node::Ticker {
                 id: format!("envrc-loading-{run}"),
@@ -217,11 +197,7 @@ pub fn card_tree(now: &Record, live: bool, run: &str) -> Option<Node> {
                 until: None,
             },
             Node::Spacer,
-            Node::Toned {
-                text: "commands wait for it".into(),
-                tone: Tone::Neutral,
-                mono: false,
-            },
+            Node::quiet("commands wait for it"),
         ])),
         Record::Failed {
             status: exit,
@@ -229,10 +205,8 @@ pub fn card_tree(now: &Record, live: bool, run: &str) -> Option<Node> {
         } => Some(Node::Card {
             children: vec![
                 Node::row([
-                    status(tree::State::Stopped, "Failed"),
-                    Node::Rich {
-                        text: "**.envrc did not load**".into(),
-                    },
+                    Node::status(tree::State::Stopped, "Failed"),
+                    Node::rich("**.envrc did not load**"),
                     Node::Pill {
                         text: exit.clone(),
                         mono: true,
@@ -251,11 +225,7 @@ pub fn card_tree(now: &Record, live: bool, run: &str) -> Option<Node> {
                     text: output.clone(),
                     first_line: None,
                 },
-                Node::Toned {
-                    text: "commands run without it".into(),
-                    tone: Tone::Neutral,
-                    mono: false,
-                },
+                Node::quiet("commands run without it"),
             ],
         }),
         _ => None,
@@ -292,11 +262,7 @@ pub fn menu_tree(repos: &[(String, bool)], direnv: bool) -> Option<Node> {
     if !direnv {
         return Some(Node::stack([
             Node::text(LABEL),
-            Node::Toned {
-                text: "direnv is not installed".into(),
-                tone: Tone::Neutral,
-                mono: false,
-            },
+            Node::quiet("direnv is not installed"),
         ]));
     }
     if let [(repo, on)] = repos {
@@ -362,12 +328,8 @@ pub fn settings_tree(repos: &[(String, bool)], direnv: bool) -> Node {
                 )
             } else {
                 Node::stack([
-                    Node::Mono { text: repo.clone() },
-                    Node::Toned {
-                        text: "direnv is not installed.".into(),
-                        tone: Tone::Neutral,
-                        mono: false,
-                    },
+                    Node::mono(repo.clone()),
+                    Node::quiet("direnv is not installed."),
                 ])
             }
         })
@@ -377,14 +339,9 @@ pub fn settings_tree(repos: &[(String, bool)], direnv: bool) -> Node {
             text: "No repository has an .envrc.".into(),
         };
     }
-    let mut children = Vec::with_capacity(rows.len() * 2);
-    for (index, row) in rows.into_iter().enumerate() {
-        if index > 0 {
-            children.push(Node::Rule);
-        }
-        children.push(row);
+    Node::Stack {
+        children: Node::ruled(rows),
     }
-    Node::Stack { children }
 }
 
 #[cfg(test)]

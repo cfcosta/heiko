@@ -2,19 +2,11 @@
 //! size and age, whether `.gitignore` leaves them out, and, with the
 //! vcs plugin, what `@` changes in them.
 
+pub use heiko_ui_data::{diff::ChangeKind, format::counted as count};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::details::Entry;
-
-/// How the run's change touches a path, as the vcs plugin marks it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum ChangeKind {
-    Added,
-    Modified,
-    Removed,
-}
 
 /// The tool whose results read as a [`DirListing`].
 pub const TOOL: &str = "ls";
@@ -102,14 +94,6 @@ impl DirListing {
             return "empty".into();
         }
         parts.join(" · ")
-    }
-}
-
-pub fn count(n: usize, noun: &str) -> String {
-    if n == 1 {
-        format!("1 {noun}")
-    } else {
-        format!("{n} {noun}s")
     }
 }
 

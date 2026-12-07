@@ -65,7 +65,7 @@ fn btn_size(size: ButtonSize, compact: bool) -> BtnSize {
 }
 
 /// The kit's icon of a state.
-fn glyph(state: State) -> Glyph {
+pub fn state_glyph(state: State) -> Glyph {
     match state {
         State::Working => Glyph::Working,
         State::Done | State::Idle => Glyph::Idle,
@@ -89,15 +89,8 @@ pub fn step_glyph(
 ) -> AnyElement {
     match state {
         StepState::Done => feed_icon(
-            icon.and_then(Icon::named).unwrap_or(match kind {
-                Some(theme::ToolKind::Look) => Icon::File,
-                Some(theme::ToolKind::Search) => Icon::Search,
-                Some(theme::ToolKind::Change) => Icon::Pencil,
-                Some(theme::ToolKind::Run) => Icon::Terminal,
-                Some(theme::ToolKind::Reach) => Icon::Plug,
-                Some(theme::ToolKind::People) => Icon::SubAgent,
-                None => Icon::Braces,
-            }),
+            icon.and_then(Icon::named)
+                .unwrap_or_else(|| heiko_ui_kit::pieces::tool_kind_icon(kind)),
             t,
         )
         .into_any_element(),
@@ -936,13 +929,13 @@ impl<'a> Draw<'a> {
                 // one says nothing the icon does not.
                 let drawn = match count {
                     Some(count) if *count > 1 => {
-                        state_count(glyph(*state), *count as usize, t)
+                        state_count(state_glyph(*state), *count as usize, t)
                     }
                     _ => div()
                         .flex()
                         .items_center()
                         .flex_shrink_0()
-                        .child(status_icon(glyph(*state), t)),
+                        .child(status_icon(state_glyph(*state), t)),
                 };
                 let name = label
                     .clone()
@@ -1355,7 +1348,7 @@ impl<'a> Draw<'a> {
                     example.clone().map(SharedString::from),
                     thresholds(total, &marks, &labels, t),
                     state_count(
-                        glyph(*state),
+                        state_glyph(*state),
                         count.unwrap_or_default() as usize,
                         t,
                     ),
@@ -1375,7 +1368,7 @@ impl<'a> Draw<'a> {
                     self.children(actions, depth, &format!("{path}:act"), cx);
                 let body = self.children(children, depth, path, cx);
                 server_row(
-                    status_icon(glyph(*state), t),
+                    status_icon(state_glyph(*state), t),
                     name.clone(),
                     command.clone(),
                     actions,

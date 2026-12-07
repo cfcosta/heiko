@@ -3,7 +3,7 @@
 
 use heiko_ui_plugin::{
     ViewCx,
-    tree::{Kind, Node, State, Tone},
+    tree::{ButtonSize, Kind, Node, State, Tone},
 };
 use serde_json::{Value, json};
 
@@ -30,10 +30,8 @@ use super::{
     allowance,
     allowance_bars,
     allowance_share,
-    button,
     events,
     gap,
-    num,
     open,
     segments,
     small,
@@ -107,7 +105,7 @@ pub fn section_tree(agent: &Agent, section: &str) -> Option<Node> {
     let mut page = vec![Node::Header {
         title: format!("{} / {title}", agent.name),
         meta: (count > 0)
-            .then(|| num(count.to_string()))
+            .then(|| Node::num(count.to_string()))
             .into_iter()
             .collect(),
         actions: vec![],
@@ -136,10 +134,10 @@ pub fn overview_tree(
     // things wait on the person, and the page's one block.
     let mut meta = Vec::new();
     if !overview.agents.is_empty() {
-        meta.push(num(match overview.agents.len() {
-            1 => "1 agent".to_owned(),
-            n => format!("{n} agents"),
-        }));
+        meta.push(Node::num(heiko_ui_data::format::counted(
+            overview.agents.len(),
+            "agent",
+        )));
     }
     if waits > 0 {
         meta.push(Node::Status {
@@ -154,9 +152,9 @@ pub fn overview_tree(
     let mut page = vec![Node::Header {
         title: "Agents".into(),
         meta,
-        actions: vec![button(
+        actions: vec![Node::primary_button(
             "New agent",
-            Kind::Primary,
+            ButtonSize::default(),
             GO,
             json!({ "page": NEW }),
         )],
@@ -164,9 +162,7 @@ pub fn overview_tree(
     if !waiting.is_empty() {
         page.extend(needs_you(&waiting, waits, compact, draft));
         page.push(gap());
-        page.push(Node::Heading {
-            text: "Every agent".into(),
-        });
+        page.push(Node::heading("Every agent"));
     }
     if overview.agents.is_empty() {
         page.push(Node::Empty {
@@ -181,11 +177,10 @@ pub fn overview_tree(
         .map(|(at, agent)| agent_column(agent, runs.get(at).cloned().flatten()))
         .collect();
     if compact {
-        page.extend(ruled(
+        page.extend(Node::ruled(
             columns
                 .into_iter()
-                .map(|[top, foot]| Node::stack([top, foot]))
-                .collect(),
+                .map(|[top, foot]| Node::stack([top, foot])),
         ));
     } else {
         // A row each: the agent, what it is for, what wakes it, what it
@@ -209,18 +204,6 @@ pub fn overview_tree(
     Node::Stack { children: page }
 }
 
-/// `rows` with a hairline between each two.
-pub(super) fn ruled(rows: Vec<Node>) -> Vec<Node> {
-    let mut ruled = Vec::with_capacity(rows.len() * 2);
-    for (at, row) in rows.into_iter().enumerate() {
-        if at > 0 {
-            ruled.push(Node::Rule);
-        }
-        ruled.push(row);
-    }
-    ruled
-}
-
 /// The shares of the width a "Needs you" row gives the agent, when, what
 /// it says, and what the person can do.
 const NEEDS_YOU: [f32; 4] = [1.6, 1., 6., 2.4];
@@ -235,9 +218,7 @@ fn needs_you(
     compact: bool,
     draft: &dyn Fn(&str) -> Option<String>,
 ) -> Vec<Node> {
-    let name = |agent: &Agent| Node::Rich {
-        text: format!("**{}**", agent.name),
-    };
+    let name = |agent: &Agent| Node::rich(format!("**{}**", agent.name));
     // An agent's own state, when that is what waits: what to say of
     // it, after its icon, and what the person can do.
     let own = |agent: &Agent| match &agent.status {
@@ -284,7 +265,7 @@ fn needs_you(
             rows.extend(super::notices::rows(agent, true, draft));
         }
         let mut section = vec![head];
-        section.extend(ruled(rows));
+        section.extend(Node::ruled(rows));
         return section;
     }
     let mut rows = Vec::new();
@@ -320,13 +301,13 @@ const AGENT_CELLS: [f32; 6] = [1.3, 2.2, 1.8, 1.6, 1., 0.5];
 /// to its conversation, `run`.
 fn agent_cells(agent: &Agent, run: Option<String>) -> Vec<Node> {
     let caption = match (&agent.status, agent.next()) {
-        (Status::Working, _) => vec![num(events(agent.queued))],
+        (Status::Working, _) => vec![Node::num(events(agent.queued))],
         (Status::Waiting, Some(next)) => vec![Node::Due {
             id: format!("agent-{}-next", agent.name),
             at: next * 1000,
         }],
         (Status::Paused | Status::AtCap, _) => {
-            vec![num(format!("{} waiting", events(agent.queued)))]
+            vec![Node::num(format!("{} waiting", events(agent.queued)))]
         }
         (Status::Waiting, None) | (Status::Broken { .. }, _) => vec![],
     };
@@ -335,19 +316,13 @@ fn agent_cells(agent: &Agent, run: Option<String>) -> Vec<Node> {
     let mut name = vec![Node::Line {
         children: vec![
             state_mark(&agent.status),
-            Node::Rich {
-                text: format!("**{}**", agent.name),
-            },
+            Node::rich(format!("**{}**", agent.name)),
         ],
     }];
     if !caption.is_empty() {
         name.push(Node::Line { children: caption });
     }
-    let mut does = vec![Node::Toned {
-        text: agent.purpose.clone(),
-        tone: Tone::Neutral,
-        mono: false,
-    }];
+    let mut does = vec![Node::quiet(agent.purpose.clone())];
     if let Some(problem) = &agent.sandbox {
         does.push(told(State::Flagged, problem));
     }
@@ -356,18 +331,15 @@ fn agent_cells(agent: &Agent, run: Option<String>) -> Vec<Node> {
         .iter()
         .map(|trigger| Node::Line {
             children: vec![
-                Node::Toned {
-                    text: trigger.kind_label().into(),
-                    tone: if trigger.error.is_some() {
+                Node::toned_mono(
+                    trigger.kind_label(),
+                    if trigger.error.is_some() {
                         Tone::Bad
                     } else {
                         Tone::Info
                     },
-                    mono: true,
-                },
-                Node::Mono {
-                    text: trigger.label(),
-                },
+                ),
+                Node::mono(trigger.label()),
             ],
         })
         .collect();
@@ -379,18 +351,17 @@ fn agent_cells(agent: &Agent, run: Option<String>) -> Vec<Node> {
                 at: last.at * 1000,
             },
         ]),
-        None => Node::Toned {
-            text: "Nothing yet".into(),
-            tone: Tone::Neutral,
-            mono: false,
-        },
+        None => Node::quiet("Nothing yet"),
     };
     let today =
-        Node::stack([num(allowance_share(agent)), allowance_bars(agent)]);
+        Node::stack([Node::num(allowance_share(agent)), allowance_bars(agent)]);
     let open = match run {
-        Some(run) => {
-            small(button("Open", Kind::Ghost, OPEN, json!({ "run": run })))
-        }
+        Some(run) => Node::ghost_button(
+            "Open",
+            ButtonSize::Small,
+            OPEN,
+            json!({ "run": run }),
+        ),
         None => Node::Stack { children: vec![] },
     };
     vec![
@@ -410,15 +381,11 @@ fn agent_cells(agent: &Agent, run: Option<String>) -> Vec<Node> {
 fn agent_column(agent: &Agent, run: Option<String>) -> [Node; 2] {
     // The icon says where it stands: beside it, only what is counted or
     // timed.
-    let waiting = || num(format!("{} waiting", events(agent.queued)));
+    let waiting = || Node::num(format!("{} waiting", events(agent.queued)));
     let caption = match (&agent.status, agent.next()) {
-        (Status::Working, _) => vec![num(events(agent.queued))],
+        (Status::Working, _) => vec![Node::num(events(agent.queued))],
         (Status::Waiting, Some(next)) => vec![
-            Node::Toned {
-                text: "next".into(),
-                tone: Tone::Neutral,
-                mono: false,
-            },
+            Node::quiet("next"),
             Node::Due {
                 id: format!("agent-{}-next", agent.name),
                 at: next * 1000,
@@ -429,19 +396,17 @@ fn agent_column(agent: &Agent, run: Option<String>) -> [Node; 2] {
     };
     let mut head = vec![
         state_mark(&agent.status),
-        Node::Rich {
-            text: format!("**{}**", agent.name),
-        },
+        Node::rich(format!("**{}**", agent.name)),
     ];
     head.extend(caption);
     head.push(Node::Spacer);
     if let Some(run) = run {
-        head.push(small(button(
+        head.push(Node::ghost_button(
             "Open",
-            Kind::Ghost,
+            ButtonSize::Small,
             OPEN,
             json!({ "run": run }),
-        )));
+        ));
     }
     let mut column = vec![
         Node::Row { children: head },
@@ -455,18 +420,15 @@ fn agent_column(agent: &Agent, run: Option<String>) -> [Node; 2] {
     for trigger in &agent.triggers {
         column.push(Node::Rule);
         let mut row = vec![
-            Node::Toned {
-                text: trigger.kind_label().into(),
-                tone: if trigger.error.is_some() {
+            Node::toned_mono(
+                trigger.kind_label(),
+                if trigger.error.is_some() {
                     Tone::Bad
                 } else {
                     Tone::Info
                 },
-                mono: true,
-            },
-            Node::Mono {
-                text: trigger.label(),
-            },
+            ),
+            Node::mono(trigger.label()),
             Node::Spacer,
         ];
         if let Some(next) = trigger.next {
@@ -479,21 +441,13 @@ fn agent_column(agent: &Agent, run: Option<String>) -> [Node; 2] {
     }
     let mut foot = vec![match &agent.last {
         Some(last) => Node::row([
-            Node::Toned {
-                text: format!("{} ·", last.line),
-                tone: Tone::Neutral,
-                mono: false,
-            },
+            Node::quiet(format!("{} ·", last.line)),
             Node::Ago {
                 id: format!("agent-{}-last", agent.name),
                 at: last.at * 1000,
             },
         ]),
-        None => Node::Toned {
-            text: "nothing yet".into(),
-            tone: Tone::Neutral,
-            mono: false,
-        },
+        None => Node::quiet("nothing yet"),
     }];
     foot.extend(allowance(agent));
     [
@@ -549,7 +503,6 @@ fn new_agent_tree(
             children: vec![segments(choices, on, SET, json!({ "key": key }))],
         }
     };
-    let label = |text: &str| Node::Heading { text: text.into() };
     let suggested = form.suggested();
     let name = form.chosen_name();
     let mut page = vec![
@@ -558,7 +511,7 @@ fn new_agent_tree(
             meta: vec![],
             actions: vec![],
         },
-        label("Name"),
+        Node::heading("Name"),
         Node::Input {
             id: NAME_INPUT.into(),
             placeholder: Some(if suggested.is_empty() {
@@ -574,9 +527,9 @@ fn new_agent_tree(
         },
     ];
     if form.name.trim().is_empty() && !suggested.is_empty() {
-        page.push(Node::Rich {
-            text: format!("Left empty, it is named `{suggested}`."),
-        });
+        page.push(Node::rich(format!(
+            "Left empty, it is named `{suggested}`."
+        )));
     }
     if !name.is_empty() && !crate::valid_name(&name) {
         page.push(told(
@@ -587,7 +540,7 @@ fn new_agent_tree(
     if taken {
         page.push(told(State::Stopped, "An agent has this name already."));
     }
-    page.push(label("What it should do"));
+    page.push(Node::heading("What it should do"));
     page.push(Node::Input {
         id: PURPOSE_INPUT.into(),
         placeholder: Some(
@@ -635,7 +588,7 @@ fn new_agent_tree(
         WINDOW,
     ));
     if !servers.is_empty() {
-        page.push(label("MCP servers it starts with"));
+        page.push(Node::heading("MCP servers it starts with"));
         page.extend(servers.iter().map(|server| {
             let on = form.servers.contains(server);
             let mut next = form.servers.clone();
@@ -665,14 +618,19 @@ fn new_agent_tree(
     }
     page.push(Node::row([
         Node::Spacer,
-        button("Cancel", Kind::Ghost, GO, json!({ "page": OVERVIEW })),
-        button(
+        Node::ghost_button(
+            "Cancel",
+            ButtonSize::default(),
+            GO,
+            json!({ "page": OVERVIEW }),
+        ),
+        Node::primary_button(
             if form.making.is_some() {
                 "Starting it…"
             } else {
                 "Start it"
             },
-            Kind::Primary,
+            ButtonSize::default(),
             START,
             Value::Null,
         ),

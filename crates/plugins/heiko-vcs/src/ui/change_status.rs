@@ -60,8 +60,12 @@ impl ChangeStatus {
     pub fn summary(&self) -> String {
         match self.files.len() {
             0 => "clean".into(),
-            1 => "1 file changed".into(),
-            count => format!("{count} files changed"),
+            count => {
+                format!(
+                    "{} changed",
+                    heiko_ui_data::format::counted(count, "file")
+                )
+            }
         }
     }
 

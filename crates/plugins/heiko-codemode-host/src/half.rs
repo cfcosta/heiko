@@ -114,27 +114,31 @@ async fn approve_or_decline(
     request_id: &str,
     decision: promotion::Decision,
 ) -> Result<(), String> {
-    use heiko_ui_plugin::{HOST_RECORD, HostRecord, IssueRecord};
+    use heiko_ui_plugin::{HOST_RECORD, HostRecord, NoHome};
 
-    // The run's issue is recorded beside its start: it names no home.
-    let own_hosts: Vec<String> = cx
+    let host_bodies = cx
         .store
         .records(&run.0, HOST_RECORD)
         .await
-        .map_err(|error| error.to_string())?
-        .into_iter()
-        .filter(|body| IssueRecord::of(body).is_none())
-        .collect();
-    if own_hosts.len() != 1 {
-        return Err("run has no unique persisted host record".into());
-    }
-    let host: HostRecord = serde_json::from_str(&own_hosts[0])
-        .map_err(|_| "run host record is malformed".to_owned())?;
+        .map_err(|error| error.to_string())?;
+    let home = match HostRecord::home_of(host_bodies.iter().map(String::as_str))
+    {
+        Ok(home) => home,
+        Err(NoHome::Missing) => {
+            return Err("run has no persisted host record".into());
+        }
+        Err(NoHome::Malformed(_)) => {
+            return Err("run host record is malformed".into());
+        }
+        Err(NoHome::Ambiguous) => {
+            return Err("run has no unique persisted home repository".into());
+        }
+    };
     // The run's home: where its promoted modules are kept.
-    let repo = host
+    let repo = cx
         .repos
-        .first()
-        .and_then(|home| cx.repos.iter().find(|repo| repo.id == *home))
+        .iter()
+        .find(|repo| repo.id == home)
         .ok_or("run repository is not configured on this host")?;
     let repository = crate::repository_modules::RepositoryModules::new(
         repo.dir.join("codemode-modules"),

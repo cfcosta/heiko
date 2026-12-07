@@ -29,3 +29,54 @@ pub fn clock(duration: Duration) -> String {
     let secs = duration.as_secs();
     format!("{}:{:02}", secs / 60, secs % 60)
 }
+
+/// `n noun`, the number grouped and the noun's last word in the plural
+/// unless `n` is one: `1 line`, `1,204 lines`, `3 new lines`, `2
+/// matches`, `4 entries`.
+pub fn counted(n: usize, noun: &str) -> String {
+    let n_text = grouped(n);
+    if n == 1 {
+        return format!("{n_text} {noun}");
+    }
+    format!("{n_text} {}", plural(noun))
+}
+
+/// The noun's last word in the plural, by English's regular rules.
+pub fn plural(noun: &str) -> String {
+    let (lead, word) = match noun.rsplit_once(' ') {
+        Some((lead, word)) => (format!("{lead} "), word),
+        None => (String::new(), noun),
+    };
+    let vowel = |c: char| "aeiou".contains(c);
+    let word = if ["s", "x", "z", "ch", "sh"]
+        .iter()
+        .any(|end| word.ends_with(end))
+    {
+        format!("{word}es")
+    } else if let Some(stem) = word.strip_suffix('y')
+        && stem.chars().last().is_some_and(|c| !vowel(c))
+    {
+        format!("{stem}ies")
+    } else {
+        format!("{word}s")
+    };
+    format!("{lead}{word}")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The last word takes the plural, by the regular rules.
+    #[test]
+    fn a_count_writes_its_noun_in_the_plural() {
+        assert_eq!(counted(1, "line"), "1 line");
+        assert_eq!(counted(0, "line"), "0 lines");
+        assert_eq!(counted(1204, "line"), "1,204 lines");
+        assert_eq!(counted(2, "match"), "2 matches");
+        assert_eq!(counted(4, "entry"), "4 entries");
+        assert_eq!(counted(2, "key"), "2 keys");
+        assert_eq!(counted(3, "new line"), "3 new lines");
+        assert_eq!(counted(2, "more line"), "2 more lines");
+    }
+}

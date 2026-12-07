@@ -5,6 +5,7 @@
 //! only some paths shows what went into the change and what stayed in
 //! `@`.
 
+use heiko_ui_data::format::counted;
 use heiko_ui_plugin::tree::{Node, State};
 use serde::Deserialize;
 use serde_json::Value;
@@ -16,7 +17,6 @@ use super::{
     diff_card::message,
     file_rows,
     first_line,
-    status,
 };
 use crate::{ChangeInfo, FileChange};
 
@@ -76,17 +76,13 @@ impl Commit {
     /// The closed card's count: `2 files`, or `1 of 3 files committed`
     /// when some stayed in `@`.
     pub fn label(&self) -> String {
-        let files = |count: usize| match count {
-            1 => "1 file".to_owned(),
-            count => format!("{count} files"),
-        };
         if self.left.is_empty() {
-            files(self.files.len())
+            counted(self.files.len(), "file")
         } else {
             format!(
                 "{} of {} committed",
                 self.files.len(),
-                files(self.files.len() + self.left.len())
+                counted(self.files.len() + self.left.len(), "file")
             )
         }
     }
@@ -117,8 +113,7 @@ pub fn body(commit: &Commit) -> Node {
             .then(|| commit.working_copy.short_id().to_owned()),
         title: match commit.left.len() {
             0 => "new working copy · empty".to_owned(),
-            1 => "working copy · still holds 1 file".to_owned(),
-            n => format!("working copy · still holds {n} files"),
+            n => format!("working copy · still holds {}", counted(n, "file")),
         },
         mono: false,
         named: false,
@@ -133,7 +128,7 @@ pub fn body(commit: &Commit) -> Node {
     );
     let mut holds = message(change);
     holds.extend(file_rows(&commit.files, commit.truncated, &|_| false));
-    let committed = status(State::Met, "Committed");
+    let committed = Node::status(State::Met, "Committed");
     steps.extend(step(change_row(change, Some(committed), None), holds));
     if let Some(parent) = &commit.parent {
         steps.push(change_row(parent, None, None));

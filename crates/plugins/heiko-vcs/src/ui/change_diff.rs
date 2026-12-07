@@ -3,12 +3,19 @@
 //! lines carry their old and new line numbers. `vcs_show` adds the
 //! author and parents.
 
-use heiko_ui_data::diff::DiffKind;
+pub use heiko_ui_data::diff::{
+    DiffKind,
+    FileDiff,
+    Hunk,
+    HunkLine,
+    parse_files,
+};
+use heiko_ui_data::format::counted;
 use serde::Deserialize;
 use serde_json::Value;
 
 use super::change_log::Change;
-use crate::{ChangeInfo, ChangeKind, FileChange, details};
+use crate::{ChangeInfo, FileChange, details};
 
 /// The tool whose results read as a [`ChangeDiff`] of the files alone.
 pub const DIFF_TOOL: &str = details::DIFF;
@@ -32,56 +39,6 @@ pub struct ChangeDiff {
 pub struct Author {
     pub name: String,
     pub email: String,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub struct FileDiff {
-    pub path: String,
-    pub kind: ChangeKind,
-    pub hunks: Vec<Hunk>,
-    pub added: usize,
-    pub removed: usize,
-    /// Git said the file is binary, so it has no hunks.
-    pub binary: bool,
-}
-
-impl FileDiff {
-    /// Its hunks as unified diff text again, each under its `@@` line:
-    /// what the tree's diff piece draws.
-    pub fn unified(&self) -> String {
-        let mut text = String::new();
-        for hunk in &self.hunks {
-            text.push_str(&hunk.header);
-            text.push('\n');
-            for line in &hunk.lines {
-                text.push(match line.kind {
-                    DiffKind::Added => '+',
-                    DiffKind::Removed => '-',
-                    DiffKind::Context => ' ',
-                });
-                text.push_str(&line.text);
-                text.push('\n');
-            }
-        }
-        text
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub struct Hunk {
-    /// `@@ -38,7 +38,12 @@`.
-    pub header: String,
-    pub lines: Vec<HunkLine>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub struct HunkLine {
-    pub kind: DiffKind,
-    /// The line's number before the change; none for an added line.
-    pub old: Option<u32>,
-    /// The line's number after the change; none for a removed line.
-    pub new: Option<u32>,
-    pub text: String,
 }
 
 #[derive(Deserialize)]
@@ -125,10 +82,7 @@ impl ChangeDiff {
 
     /// `4 files`.
     pub fn file_count(&self) -> String {
-        match self.files.len() {
-            1 => "1 file".into(),
-            count => format!("{count} files"),
-        }
+        counted(self.files.len(), "file")
     }
 }
 
@@ -158,114 +112,12 @@ pub fn files_of(
     files
 }
 
-/// Reads unified diff text, as `git diff` writes it, file by file.
-pub fn parse_files(diff: &str) -> Vec<FileDiff> {
-    let mut files: Vec<FileDiff> = Vec::new();
-    // The next old and new line numbers in the current hunk.
-    let (mut old, mut new) = (0, 0);
-    // Lines end at `\n` only: a `\r` before it is the line's own, as in
-    // a file with CRLF line ends.
-    let lines = diff.split_inclusive('\n');
-    for line in lines.map(|line| line.strip_suffix('\n').unwrap_or(line)) {
-        if let Some(paths) = line.strip_prefix("diff --git a/") {
-            let path = same_path(paths)
-                .or_else(|| paths.split_once(" b/").map(|(path, _)| path))
-                .unwrap_or(paths)
-                .to_owned();
-            files.push(FileDiff {
-                path,
-                kind: ChangeKind::Modified,
-                hunks: Vec::new(),
-                added: 0,
-                removed: 0,
-                binary: false,
-            });
-            continue;
-        }
-        let Some(file) = files.last_mut() else {
-            continue;
-        };
-        if line.starts_with("new file mode") {
-            file.kind = ChangeKind::Added;
-        } else if line.starts_with("deleted file mode") {
-            file.kind = ChangeKind::Removed;
-        } else if line.starts_with("Binary files ") {
-            file.binary = true;
-        } else if line.starts_with("@@") {
-            (old, new) = hunk_starts(line);
-            file.hunks.push(Hunk {
-                header: line.to_owned(),
-                lines: Vec::new(),
-            });
-        } else if let Some(hunk) = file.hunks.last_mut() {
-            let (kind, text) = match line.split_at_checked(1) {
-                Some(("+", text)) => (DiffKind::Added, text),
-                Some(("-", text)) => (DiffKind::Removed, text),
-                Some((" ", text)) => (DiffKind::Context, text),
-                // `\ No newline at end of file`, or an empty context
-                // line an editor trimmed.
-                Some(("\\", _)) => continue,
-                _ => (DiffKind::Context, ""),
-            };
-            let (old_no, new_no) = match kind {
-                DiffKind::Added => {
-                    file.added += 1;
-                    (None, Some(bump(&mut new)))
-                }
-                DiffKind::Removed => {
-                    file.removed += 1;
-                    (Some(bump(&mut old)), None)
-                }
-                DiffKind::Context => {
-                    (Some(bump(&mut old)), Some(bump(&mut new)))
-                }
-            };
-            hunk.lines.push(HunkLine {
-                kind,
-                old: old_no,
-                new: new_no,
-                text: text.to_owned(),
-            });
-        }
-        // `---`, `+++` and mode lines before the first hunk say nothing
-        // the rest does not.
-    }
-    files
-}
-
-/// The path of `{path} b/{path}`, the rest of a `diff --git a/` line
-/// for a file that kept its name: the halves agree, so a ` b/` inside
-/// the path (`plan b/x.md`) does not cut it.
-fn same_path(paths: &str) -> Option<&str> {
-    let half = paths.len().checked_sub(3)? / 2;
-    let path = paths.get(..half)?;
-    (paths.get(half..)? == format!(" b/{path}")).then_some(path)
-}
-
-fn bump(number: &mut u32) -> u32 {
-    let current = *number;
-    *number += 1;
-    current
-}
-
-/// The first old and new line numbers of `@@ -38,7 +38,12 @@`. An
-/// empty side (`-0,0`) starts at 1, where its first line would be.
-fn hunk_starts(header: &str) -> (u32, u32) {
-    let start = |sign: char| {
-        header
-            .split_whitespace()
-            .find_map(|part| part.strip_prefix(sign))
-            .and_then(|range| range.split(',').next()?.parse::<u32>().ok())
-            .map_or(1, |start| start.max(1))
-    };
-    (start('-'), start('+'))
-}
-
 #[cfg(test)]
 mod tests {
     use serde_json::json;
 
     use super::*;
+    use crate::ChangeKind;
 
     const DIFF: &str = "\
 diff --git a/src/retry.rs b/src/retry.rs
@@ -444,6 +296,40 @@ Binary files a/logo.png and b/logo.png differ
         assert!(mode.files[0].hunks.is_empty());
     }
 
+    #[test]
+    fn header_like_added_and_removed_lines_stay_inside_their_hunk() {
+        let diff = "\
+--- a/first.sql
++++ b/first.sql
+@@ -1,2 +1,2 @@
+--- bar
++++ foo
+ keep
+--- a/second.sql
++++ b/second.sql
+@@ -1 +1 @@
+-x
++y
+";
+        let files = parse_files(diff);
+        assert_eq!(files.len(), 2);
+        assert_eq!(files[0].path, "first.sql");
+        let lines: Vec<_> = files[0].hunks[0]
+            .lines
+            .iter()
+            .map(|l| (l.kind, l.text.as_str()))
+            .collect();
+        assert_eq!(
+            lines,
+            [
+                (DiffKind::Removed, "-- bar"),
+                (DiffKind::Added, "++ foo"),
+                (DiffKind::Context, "keep"),
+            ]
+        );
+        assert_eq!(files[1].path, "second.sql");
+    }
+
     #[hegel::test(test_cases = 100)]
     fn parse_files_numbers_lines_monotonically_and_never_panics_on_truncation(
         tc: hegel::TestCase,
@@ -456,7 +342,8 @@ Binary files a/logo.png and b/logo.png differ
         let mut expected_added = Vec::new();
         let mut expected_removed = Vec::new();
         for f in 0..file_count {
-            let path = if tc.draw(gs::booleans()) {
+            let use_git = tc.draw(gs::booleans());
+            let path = if use_git && tc.draw(gs::booleans()) {
                 format!("dir b/file_{f}.rs")
             } else {
                 format!("src/f{f}.rs")
@@ -471,26 +358,45 @@ Binary files a/logo.png and b/logo.png differ
             let (mut old_n, mut new_n, mut added, mut removed) =
                 (0u32, 0u32, 0usize, 0usize);
             for l in 0..line_count {
+                let header_like = tc.draw(gs::booleans());
                 match tc.draw(gs::integers::<u8>().max_value(2)) {
                     0 => {
-                        body.push_str(&format!(" ctx {l}\n"));
+                        let text = if header_like {
+                            format!("@@ -{l},1 +{l},1 @@")
+                        } else {
+                            format!("ctx {l}")
+                        };
+                        body.push_str(&format!(" {text}\n"));
                         old_n += 1;
                         new_n += 1;
                     }
                     1 => {
-                        body.push_str(&format!("+add {l}\n"));
+                        let text = if header_like {
+                            format!("++ b/fake_{l}.rs")
+                        } else {
+                            format!("add {l}")
+                        };
+                        body.push_str(&format!("+{text}\n"));
                         new_n += 1;
                         added += 1;
                     }
                     _ => {
-                        body.push_str(&format!("-del {l}\n"));
+                        let text = if header_like {
+                            format!("-- a/fake_{l}.rs")
+                        } else {
+                            format!("del {l}")
+                        };
+                        body.push_str(&format!("-{text}\n"));
                         old_n += 1;
                         removed += 1;
                     }
                 }
             }
+            if use_git {
+                diff.push_str(&format!("diff --git a/{path} b/{path}\n"));
+            }
             diff.push_str(&format!(
-                "diff --git a/{path} b/{path}\n--- a/{path}\n+++ b/{path}\n@@ -{old_start},{old_n} +{new_start},{new_n} @@\n{body}"
+                "--- a/{path}\n+++ b/{path}\n@@ -{old_start},{old_n} +{new_start},{new_n} @@\n{body}"
             ));
             expected_added.push(added);
             expected_removed.push(removed);

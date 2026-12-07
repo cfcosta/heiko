@@ -9,7 +9,7 @@ use heiko_ui_plugin::{
     tree::{Node, Tone},
 };
 
-use super::{change_status::ChangeStatus, conflict, file_rows, quiet};
+use super::{change_status::ChangeStatus, conflict, file_rows};
 
 /// A stamp on the line: bad while a file holds conflict markers, a
 /// warning while a file is left out, else none.
@@ -26,19 +26,14 @@ pub fn warning(status: &ChangeStatus) -> Option<Receipt> {
 /// What `@` holds: the conflicts its files do not list, the files left
 /// out, then the files it changes. None when it holds nothing.
 pub fn body(status: &ChangeStatus) -> Option<Node> {
-    let letter = |text: &str, tone| Node::Toned {
-        text: text.into(),
-        tone,
-        mono: true,
-    };
     let mut rows: Vec<Node> = status
         .conflicts
         .iter()
         .filter(|path| !status.files.iter().any(|file| &file.path == *path))
         .map(|path| {
             Node::row([
-                letter("!", Tone::Bad),
-                Node::Mono { text: path.clone() },
+                Node::toned_mono("!", Tone::Bad),
+                Node::mono(path.clone()),
                 Node::Spacer,
                 conflict(),
             ])
@@ -46,12 +41,10 @@ pub fn body(status: &ChangeStatus) -> Option<Node> {
         .collect();
     rows.extend(status.too_large.iter().map(|file| {
         Node::row([
-            letter("?", Tone::Warn),
-            Node::Mono {
-                text: file.path.clone(),
-            },
+            Node::toned_mono("?", Tone::Warn),
+            Node::mono(file.path.clone()),
             Node::Spacer,
-            quiet(format!(
+            Node::quiet_mono(format!(
                 "left out · {} over {}",
                 crate::byte_size(file.size),
                 crate::byte_size(file.max_size)
