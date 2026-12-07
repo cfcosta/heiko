@@ -8,6 +8,10 @@ repository.workspace = true
 license.workspace = true
 publish.workspace = true
 
+[[test]]
+name = "tests"
+path = "tests/main.rs"
+
 [dependencies]
 heiko-terminal.workspace = true
 heiko-ui-data.workspace = true
