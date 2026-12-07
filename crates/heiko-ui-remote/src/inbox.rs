@@ -18,7 +18,7 @@
 //! computer saves it and every phone shows it. The device the person
 //! answered on writes it once the item has left Waiting.
 
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 
 use gpui::Context;
 use heiko_agent::{event::StopReason, tool::RunId};
@@ -351,7 +351,7 @@ impl Workspace {
             return Vec::new();
         }
         let left = self.left_in(project);
-        let mut runs: Vec<(Rank, &RunView, Item)> = self
+        let mut runs: Vec<(Rank, _, Item)> = self
             .runs_of(project)
             .filter(|run| {
                 !self.is_closed(&run.id)
@@ -360,15 +360,14 @@ impl Workspace {
             })
             .filter_map(|run| {
                 let item = self.run_item(run)?;
-                Some((item.run.as_ref()?.1, run, item))
+                Some((
+                    item.run.as_ref()?.1,
+                    attention::when(&run.started),
+                    item,
+                ))
             })
             .collect();
-        // By what they wait for, the newest first.
-        runs.sort_by(|(a_rank, a, _), (b_rank, b, _)| {
-            a_rank.cmp(b_rank).then_with(|| {
-                attention::when(&b.started).cmp(&attention::when(&a.started))
-            })
-        });
+        sort_by_rank_newest_first(&mut runs);
         let mut items: Vec<Item> =
             runs.into_iter().map(|(_, _, item)| item).collect();
         let book = self.issue_book_of(project);
@@ -446,10 +445,7 @@ impl Workspace {
                 mark: item.mark.into(),
                 title: item.title.clone(),
                 line: item.line.clone(),
-                time: item
-                    .at
-                    .map(|at| self.time_of_day(at))
-                    .unwrap_or_default(),
+                time: item.at.map(time_of_day).unwrap_or_default(),
                 run: run.map(|run| (run, Rank::Held)),
                 issue: item.issue.clone(),
                 about: About::Plugin {
@@ -713,12 +709,6 @@ impl Workspace {
         })
     }
 
-    /// A time in seconds since the epoch, as a time of day: `14:02`.
-    fn time_of_day(&self, at: i64) -> String {
-        let secs = at.rem_euclid(86_400);
-        format!("{:02}:{:02}", secs / 3600, secs % 3600 / 60)
-    }
-
     /// The ids of `project`'s items the person left as they are.
     fn left_in(&self, project: &ProjectId) -> HashSet<String> {
         let prefix = left_key(project, "");
@@ -732,18 +722,7 @@ impl Workspace {
 
     /// What the person answered in `project`, the newest first.
     pub fn done_in(&self, project: &ProjectId) -> Vec<Done> {
-        let prefix = format!("done/{project}/");
-        let mut done: Vec<(&String, Done)> = self
-            .ui_state
-            .of(STATE)
-            .iter()
-            .filter(|(key, _)| key.starts_with(&prefix))
-            .filter_map(|(key, value)| {
-                Some((key, serde_json::from_value(value.clone()).ok()?))
-            })
-            .collect();
-        done.sort_by(|(a, _), (b, _)| b.cmp(a));
-        done.into_iter().map(|(_, done)| done).collect()
+        done_of(self.ui_state.of(STATE), project)
     }
 
     /// How many things wait on the person in `project`: what the
@@ -799,13 +778,7 @@ impl Workspace {
         if item.is_none() && self.compact() {
             return None;
         }
-        let rows = self.inbox_rows();
-        let last = rows.len().checked_sub(1)?;
-        Some(
-            item.as_ref()
-                .and_then(|id| rows.iter().position(|row| row == id))
-                .unwrap_or_else(|| self.inbox_at.get().min(last)),
-        )
+        selected_row(&self.inbox_rows(), item.as_deref(), self.inbox_at.get())
     }
 
     /// The waiting item that is selected.
@@ -892,7 +865,7 @@ impl Workspace {
         let Some(at) = self.inbox_selected() else {
             return false;
         };
-        let to = at.saturating_add_signed(by).min(rows.saturating_sub(1));
+        let to = moved_row(at, by, rows);
         if to != at {
             self.select_inbox(to, cx);
         }
@@ -919,7 +892,8 @@ impl Workspace {
         let item = if self.compact() {
             None
         } else {
-            self.inbox_selected().and_then(|at| rows.get(at).cloned())
+            selected_row(&rows, Some(id), self.inbox_at.get())
+                .and_then(|at| rows.get(at).cloned())
         };
         self.route = Route::Inbox { done, item };
         if self.compact() {
@@ -1028,9 +1002,7 @@ impl Workspace {
         else {
             return;
         };
-        self.answers
-            .retain(|(of, waiting, _)| !(of == project && waiting.id == id));
-        self.answers.push((project.clone(), item, answer));
+        put_answer(&mut self.answers, project, item, answer);
         self.settle_inbox(cx);
     }
 
@@ -1064,9 +1036,7 @@ impl Workspace {
 
     /// Forgets the answer to `run`'s item.
     pub(crate) fn forget_answer_of(&mut self, run: &RunId) {
-        self.answers.retain(
-            |(_, item, _)| !matches!(&item.run, Some((of, _)) if of == run),
-        );
+        forget_answers_of(&mut self.answers, run);
     }
 
     /// Writes to Done each answered item that left Waiting since, and
@@ -1076,15 +1046,13 @@ impl Workspace {
             return;
         }
         let answers = std::mem::take(&mut self.answers);
-        for (project, item, answer) in answers {
-            let waits = self
-                .waiting_in(&project)
-                .into_iter()
-                .any(|waiting| waiting.id == item.id);
-            if waits {
-                self.answers.push((project, item, answer));
-                continue;
-            }
+        let (pending, settled) = settle_answers(answers, |project, id| {
+            self.waiting_in(project)
+                .iter()
+                .any(|waiting| waiting.id == id)
+        });
+        self.answers = pending;
+        for (project, item, answer) in settled {
             let line = match answer {
                 Answer::Said(line) => line,
                 Answer::Landed => self.landed_line(&item),
@@ -1168,17 +1136,7 @@ impl Workspace {
         };
         let key = done_key(project, self.now(), &item.id);
         self.set_inbox_state(key, Some(value), cx);
-        let prefix = format!("done/{project}/");
-        let mut keys: Vec<String> = self
-            .ui_state
-            .of(STATE)
-            .keys()
-            .filter(|key| key.starts_with(&prefix))
-            .cloned()
-            .collect();
-        keys.sort();
-        let over = keys.len().saturating_sub(DONE_KEPT);
-        for key in keys.into_iter().take(over) {
+        for key in done_keys_past_kept(self.ui_state.of(STATE), project) {
             self.set_inbox_state(key, None, cx);
         }
         cx.notify();
@@ -1315,6 +1273,109 @@ pub fn ready_issues(book: &points::IssueBook) -> Vec<&points::IssueHead> {
                 .collect()
         })
         .unwrap_or_default()
+}
+
+/// An answer the person gave here, until its item leaves Waiting: the
+/// project, the item as it waited, and how they answered it.
+pub type Answered = (ProjectId, Item, Answer);
+
+/// The row selected among `rows`: the one `item` names while it is
+/// there; else row `at`, where the selection last stood, or the last
+/// row once the list is shorter. None for no rows.
+pub fn selected_row(
+    rows: &[String],
+    item: Option<&str>,
+    at: usize,
+) -> Option<usize> {
+    let last = rows.len().checked_sub(1)?;
+    Some(
+        item.and_then(|id| rows.iter().position(|row| row == id))
+            .unwrap_or_else(|| at.min(last)),
+    )
+}
+
+/// The row `by` rows from row `at` of `rows`, staying within them.
+pub fn moved_row(at: usize, by: isize, rows: usize) -> usize {
+    at.saturating_add_signed(by).min(rows.saturating_sub(1))
+}
+
+/// Puts the person's `answer` to `item` of `project` among `answers`,
+/// last, in place of an earlier answer to it.
+pub fn put_answer(
+    answers: &mut Vec<Answered>,
+    project: &ProjectId,
+    item: Item,
+    answer: Answer,
+) {
+    answers
+        .retain(|(of, waiting, _)| !(of == project && waiting.id == item.id));
+    answers.push((project.clone(), item, answer));
+}
+
+/// Forgets the answers to `run`'s items.
+pub fn forget_answers_of(answers: &mut Vec<Answered>, run: &RunId) {
+    answers.retain(
+        |(_, item, _)| !matches!(&item.run, Some((of, _)) if of == run),
+    );
+}
+
+/// Splits `answers` by what the synced Waiting list says (`waits`
+/// tells whether a project's item still waits there): those whose item
+/// waits stay pending; the rest left Waiting and go to Done. Each part
+/// keeps the order of `answers`.
+pub fn settle_answers(
+    answers: Vec<Answered>,
+    mut waits: impl FnMut(&ProjectId, &str) -> bool,
+) -> (Vec<Answered>, Vec<Answered>) {
+    answers
+        .into_iter()
+        .partition(|(project, item, _)| waits(project, &item.id))
+}
+
+/// Puts runs' items in the inbox's order: by what they wait for
+/// ([`Rank`]), then the newest (the greatest `when`) first. Alike ones
+/// keep their order.
+pub fn sort_by_rank_newest_first<W: Ord>(runs: &mut [(Rank, W, Item)]) {
+    runs.sort_by(|(a_rank, a, _), (b_rank, b, _)| {
+        a_rank.cmp(b_rank).then_with(|| b.cmp(a))
+    });
+}
+
+/// A time in seconds since the epoch, as a time of day: `14:02`.
+pub fn time_of_day(at: i64) -> String {
+    let secs = at.rem_euclid(86_400);
+    format!("{:02}:{:02}", secs / 3600, secs % 3600 / 60)
+}
+
+/// What Done keeps of `project` in the inbox's `state`, the newest
+/// first. A value that is no answer is skipped.
+pub fn done_of(
+    state: &BTreeMap<String, serde_json::Value>,
+    project: &ProjectId,
+) -> Vec<Done> {
+    let prefix = format!("done/{project}/");
+    // Done's keys sort by when they were written.
+    state
+        .iter()
+        .rev()
+        .filter(|(key, _)| key.starts_with(&prefix))
+        .filter_map(|(_, value)| serde_json::from_value(value.clone()).ok())
+        .collect()
+}
+
+/// The keys of `project`'s answers in the inbox's `state` past the
+/// newest [`DONE_KEPT`], the oldest first: what Done forgets.
+pub fn done_keys_past_kept(
+    state: &BTreeMap<String, serde_json::Value>,
+    project: &ProjectId,
+) -> Vec<String> {
+    let prefix = format!("done/{project}/");
+    let keys: Vec<&String> = state
+        .keys()
+        .filter(|key| key.starts_with(&prefix))
+        .collect();
+    let over = keys.len().saturating_sub(DONE_KEPT);
+    keys.into_iter().take(over).cloned().collect()
 }
 
 #[cfg(test)]
@@ -1479,5 +1540,457 @@ mod tests {
         assert_eq!(names(&["a"]), "a");
         assert_eq!(names(&["a", "b"]), "a and b");
         assert_eq!(names(&["a", "b", "c"]), "a, b and c");
+    }
+
+    fn rows(ids: &[&str]) -> Vec<String> {
+        ids.iter().map(|id| (*id).to_owned()).collect()
+    }
+
+    /// Whatever the rows, the item named and where the selection last
+    /// stood, the selection is a row: the first named by the item while
+    /// one is, else the one it stood on or the last; none for no rows.
+    #[hegel::test(test_cases = 300)]
+    fn the_selection_is_always_a_row(tc: TestCase) {
+        let pool = vec!["a", "b", "c", "d"];
+        let rows: Vec<String> = tc
+            .draw(gs::vecs(gs::sampled_from(pool.clone())).max_size(8))
+            .into_iter()
+            .map(str::to_owned)
+            .collect();
+        let item = tc.draw(gs::optional(gs::sampled_from(pool)));
+        let at = tc.draw(gs::integers::<usize>().max_value(12));
+        let selected = selected_row(&rows, item, at);
+        let Some(row) = selected else {
+            assert!(rows.is_empty(), "nothing selected in {rows:?}");
+            return;
+        };
+        assert!(row < rows.len(), "{row} of {rows:?}");
+        match item.filter(|id| rows.iter().any(|row| row == id)) {
+            Some(id) => {
+                assert_eq!(rows[row], id);
+                assert!(!rows[..row].iter().any(|earlier| earlier == id));
+            }
+            None => assert_eq!(row, at.min(rows.len() - 1)),
+        }
+    }
+
+    /// A move of the selection lands where a move on the whole numbers,
+    /// held to the rows, does: no step overflows or leaves the list.
+    #[hegel::test(test_cases = 500)]
+    fn a_move_stays_within_the_rows(tc: TestCase) {
+        let rows = tc.draw(gs::integers::<usize>().min_value(1).max_value(30));
+        let at = tc.draw(gs::integers::<usize>().max_value(40));
+        let by = tc.draw(gs::integers::<isize>());
+        let expected = (at as i128 + by as i128).clamp(0, rows as i128 - 1);
+        assert_eq!(moved_row(at, by, rows) as i128, expected);
+    }
+
+    /// The projects, items and runs the answer model draws from.
+    const PROJECTS: [&str; 2] = ["p", "q"];
+    const ITEMS: [(&str, Option<&str>); 3] =
+        [("a", Some("ra")), ("b", Some("rb")), ("c", None)];
+
+    /// Answers given while items wait, items leaving and coming back
+    /// to the synced Waiting list, a run's answers forgotten, and
+    /// settles, against a model of the last answer to each item: an
+    /// item has at most one pending answer; a settle releases exactly
+    /// those whose item left, each with the last answer given to it,
+    /// and keeps only answers whose item still waits; once nothing
+    /// waits, nothing stays pending.
+    #[hegel::test(test_cases = 300)]
+    fn answers_settle_into_what_the_synced_list_says(tc: TestCase) {
+        use std::collections::HashMap;
+
+        let mut answers: Vec<Answered> = Vec::new();
+        let mut waiting: HashSet<(usize, usize)> = (0..PROJECTS.len())
+            .flat_map(|p| (0..ITEMS.len()).map(move |i| (p, i)))
+            .collect();
+        let mut last: HashMap<(usize, usize), String> = HashMap::new();
+        let key = |(project, item, _): &Answered| {
+            let p = PROJECTS.iter().position(|of| *of == project.0).unwrap();
+            let i = ITEMS.iter().position(|(id, _)| *id == item.id).unwrap();
+            (p, i)
+        };
+        let settle = |answers: Vec<Answered>,
+                      waiting: &HashSet<(usize, usize)>,
+                      last: &mut HashMap<(usize, usize), String>|
+         -> Vec<Answered> {
+            let (pending, settled) = settle_answers(answers, |project, id| {
+                let p = PROJECTS.iter().position(|of| *of == project.0);
+                let i = ITEMS.iter().position(|(of, _)| *of == id);
+                waiting.contains(&(p.unwrap(), i.unwrap()))
+            });
+            for answer in &settled {
+                let at = key(answer);
+                assert!(!waiting.contains(&at), "{at:?} still waits");
+                let given = last.remove(&at);
+                assert_eq!(Some(&answer.2), given.map(Answer::Said).as_ref());
+            }
+            for answer in &pending {
+                assert!(waiting.contains(&key(answer)));
+            }
+            pending
+        };
+        let steps = tc.draw(gs::integers::<usize>().max_value(24));
+        for step in 0..steps {
+            let p = tc.draw(gs::integers::<usize>().max_value(1));
+            let i = tc.draw(gs::integers::<usize>().max_value(2));
+            match tc.draw(gs::integers::<u8>().max_value(4)) {
+                // An answer, to an item that waits.
+                0 if waiting.contains(&(p, i)) => {
+                    let (id, run) = ITEMS[i];
+                    let said = format!("answer {step}");
+                    put_answer(
+                        &mut answers,
+                        &ProjectId(PROJECTS[p].into()),
+                        item(id, run.map(|run| (run, Rank::Ask))),
+                        Answer::Said(said.clone()),
+                    );
+                    last.insert((p, i), said);
+                }
+                0 => {}
+                1 => {
+                    waiting.remove(&(p, i));
+                }
+                2 => {
+                    waiting.insert((p, i));
+                }
+                3 => {
+                    let Some(run) = ITEMS[i].1 else { continue };
+                    forget_answers_of(&mut answers, &RunId(run.into()));
+                    last.retain(|(_, of), _| ITEMS[*of].1 != Some(run));
+                }
+                _ => answers = settle(answers, &waiting, &mut last),
+            }
+            let keys: Vec<(usize, usize)> = answers.iter().map(key).collect();
+            let unique: HashSet<(usize, usize)> =
+                keys.iter().copied().collect();
+            assert_eq!(keys.len(), unique.len(), "{keys:?}");
+            let modelled: HashSet<(usize, usize)> =
+                last.keys().copied().collect();
+            assert_eq!(unique, modelled);
+        }
+        waiting.clear();
+        let pending = settle(answers, &waiting, &mut last);
+        assert!(pending.is_empty(), "{pending:?}");
+        assert!(last.is_empty(), "{last:?}");
+    }
+
+    /// A settle splits the answers as two filters would, each part in
+    /// order, and settling what stayed pending again releases nothing.
+    #[hegel::test(test_cases = 300)]
+    fn a_settle_splits_answers_in_order(tc: TestCase) {
+        let count = tc.draw(gs::integers::<usize>().max_value(10));
+        let answers: Vec<Answered> = (0..count)
+            .map(|n| {
+                (
+                    ProjectId("p".into()),
+                    item(&n.to_string(), None),
+                    Answer::Landed,
+                )
+            })
+            .collect();
+        let still: HashSet<String> = tc
+            .draw(gs::vecs(gs::integers::<usize>().max_value(10)).max_size(10))
+            .into_iter()
+            .map(|n| n.to_string())
+            .collect();
+        let waits = |_: &ProjectId, id: &str| still.contains(id);
+        let (pending, settled) = settle_answers(answers.clone(), waits);
+        let filtered = |keep: bool| -> Vec<Answered> {
+            answers
+                .iter()
+                .filter(|(_, item, _)| still.contains(&item.id) == keep)
+                .cloned()
+                .collect()
+        };
+        assert_eq!(pending, filtered(true));
+        assert_eq!(settled, filtered(false));
+        let (again, none) = settle_answers(pending.clone(), waits);
+        assert_eq!(again, pending);
+        assert!(none.is_empty());
+    }
+
+    /// The inbox's order holds every run's item once, by rank, the
+    /// newest first among one rank, alike ones as they came; and it is
+    /// the same order whatever order they came in.
+    #[hegel::test(test_cases = 300)]
+    fn runs_are_ordered_by_rank_then_newest(tc: TestCase) {
+        let drawn = tc.draw(
+            gs::vecs(hegel::tuples!(
+                gs::integers::<usize>().max_value(RANKS.len() - 1),
+                gs::integers::<u8>().max_value(4)
+            ))
+            .max_size(12),
+        );
+        let mut runs: Vec<(Rank, u8, Item)> = drawn
+            .iter()
+            .enumerate()
+            .map(|(n, (rank, when))| {
+                (RANKS[*rank], *when, item(&n.to_string(), None))
+            })
+            .collect();
+        let mut reversed = runs.clone();
+        reversed.reverse();
+        sort_by_rank_newest_first(&mut runs);
+        sort_by_rank_newest_first(&mut reversed);
+        let mut ids: Vec<usize> = runs
+            .iter()
+            .map(|(_, _, item)| item.id.parse().unwrap())
+            .collect();
+        for pair in runs.windows(2) {
+            let ((a_rank, a_when, a), (b_rank, b_when, b)) =
+                (&pair[0], &pair[1]);
+            assert!(a_rank <= b_rank, "{a_rank:?} before {b_rank:?}");
+            if a_rank == b_rank {
+                assert!(a_when >= b_when, "{a_when} before {b_when}");
+                if a_when == b_when {
+                    assert!(
+                        a.id.parse::<usize>().unwrap()
+                            < b.id.parse::<usize>().unwrap()
+                    );
+                }
+            }
+        }
+        let keys = |runs: &[(Rank, u8, Item)]| -> Vec<(Rank, u8)> {
+            runs.iter().map(|(rank, when, _)| (*rank, *when)).collect()
+        };
+        assert_eq!(keys(&runs), keys(&reversed));
+        ids.sort_unstable();
+        assert_eq!(ids, (0..drawn.len()).collect::<Vec<_>>());
+    }
+
+    /// Any time is a clock reading: hours under 24, minutes under 60,
+    /// the minute it falls in, the same a day later.
+    #[hegel::test(test_cases = 300)]
+    fn a_time_of_day_is_a_clock_reading(tc: TestCase) {
+        let at = tc.draw(
+            gs::integers::<i64>()
+                .min_value(-(1 << 40))
+                .max_value(1 << 40),
+        );
+        let said = time_of_day(at);
+        let (hours, minutes) = said.split_once(':').unwrap();
+        assert_eq!((hours.len(), minutes.len()), (2, 2), "{said}");
+        let (hours, minutes): (i64, i64) =
+            (hours.parse().unwrap(), minutes.parse().unwrap());
+        assert!(hours < 24 && minutes < 60, "{said}");
+        let into_day = at.rem_euclid(86_400);
+        let minute = hours * 3600 + minutes * 60;
+        assert!((minute..minute + 60).contains(&into_day), "{at} is {said}");
+        assert_eq!(time_of_day(at + 86_400), said);
+    }
+
+    fn done(id: &str) -> Done {
+        Done {
+            id: id.to_owned(),
+            mark: Mark::Icon(Icon::Note).name(),
+            title: id.to_owned(),
+            line: "You allowed it".to_owned(),
+            run: None,
+            issue: None,
+            at: 0,
+        }
+    }
+
+    /// Answers of two projects under Done's keys, with now and then a
+    /// value that is no answer: a project's Done lists its own answers,
+    /// the newest first; what it forgets is its oldest past
+    /// [`DONE_KEPT`], and nothing of another project.
+    #[hegel::test(test_cases = 100)]
+    fn done_keeps_a_projects_newest_answers(tc: TestCase) {
+        let entries = tc.draw(
+            gs::vecs(hegel::tuples!(
+                gs::integers::<usize>().max_value(1),
+                gs::integers::<u64>().max_value(1_000),
+                gs::booleans()
+            ))
+            .max_size(DONE_KEPT + 20),
+        );
+        let (p, q) = (ProjectId("p".into()), ProjectId("q".into()));
+        let mut state = BTreeMap::new();
+        for (n, (of, stamp, answer)) in entries.iter().enumerate() {
+            let project = [&p, &q][*of];
+            let id = n.to_string();
+            let value = if *answer {
+                serde_json::to_value(done(&id)).unwrap()
+            } else {
+                serde_json::Value::Bool(true)
+            };
+            state.insert(done_key(project, *stamp, &id), value);
+        }
+        let of = |project: &ProjectId| -> Vec<String> {
+            let prefix = format!("done/{project}/");
+            state
+                .keys()
+                .filter(|key| key.starts_with(&prefix))
+                .cloned()
+                .collect()
+        };
+        // Newest first: the ids in the order of their keys, reversed.
+        let listed: Vec<String> = done_of(&state, &p)
+            .into_iter()
+            .map(|done| done.id)
+            .collect();
+        let expected: Vec<String> = of(&p)
+            .iter()
+            .rev()
+            .filter(|key| state[*key].is_object())
+            .map(|key| key.rsplit('/').next().unwrap().to_owned())
+            .collect();
+        assert_eq!(listed, expected);
+        let forgotten = done_keys_past_kept(&state, &p);
+        let kept: Vec<String> = of(&p)
+            .into_iter()
+            .filter(|key| !forgotten.contains(key))
+            .collect();
+        assert_eq!(kept.len(), of(&p).len().min(DONE_KEPT));
+        if let (Some(newest_forgotten), Some(oldest_kept)) =
+            (forgotten.last(), kept.first())
+        {
+            assert!(newest_forgotten < oldest_kept);
+        }
+        assert!(forgotten.iter().all(|key| of(&p).contains(key)));
+        assert!(!forgotten.iter().any(|key| of(&q).contains(key)));
+    }
+
+    #[test]
+    fn no_rows_select_nothing() {
+        assert_eq!(selected_row(&[], None, 0), None);
+        assert_eq!(selected_row(&[], Some("a"), 3), None);
+    }
+
+    #[test]
+    fn the_named_row_is_selected_wherever_it_moved() {
+        assert_eq!(selected_row(&rows(&["a"]), None, 0), Some(0));
+        assert_eq!(
+            selected_row(&rows(&["a", "b", "c"]), Some("c"), 0),
+            Some(2)
+        );
+    }
+
+    /// Once the selected item left, the row it stood on is selected, or
+    /// the last when the list is now shorter.
+    #[test]
+    fn a_gone_row_leaves_the_selection_where_it_stood() {
+        let rows = rows(&["a", "b", "c"]);
+        assert_eq!(selected_row(&rows, Some("gone"), 1), Some(1));
+        assert_eq!(selected_row(&rows, Some("gone"), 9), Some(2));
+        assert_eq!(selected_row(&rows, None, 9), Some(2));
+    }
+
+    #[test]
+    fn a_move_stops_at_the_ends() {
+        assert_eq!(moved_row(0, -1, 5), 0);
+        assert_eq!(moved_row(4, 1, 5), 4);
+        assert_eq!(moved_row(2, isize::MAX, 5), 4);
+        assert_eq!(moved_row(2, isize::MIN, 5), 0);
+        assert_eq!(moved_row(7, 0, 5), 4);
+        assert_eq!(moved_row(0, 1, 0), 0);
+    }
+
+    /// A second answer to an item takes the first's place, last; an
+    /// answer to the same id in another project is another's.
+    #[test]
+    fn a_new_answer_replaces_the_old() {
+        let (p, q) = (ProjectId("p".into()), ProjectId("q".into()));
+        let mut answers = Vec::new();
+        put_answer(
+            &mut answers,
+            &p,
+            item("a", None),
+            Answer::Said("one".into()),
+        );
+        put_answer(&mut answers, &q, item("a", None), Answer::Landed);
+        put_answer(&mut answers, &p, item("b", None), Answer::Landed);
+        put_answer(
+            &mut answers,
+            &p,
+            item("a", None),
+            Answer::Said("two".into()),
+        );
+        let said: Vec<(&str, &str, &Answer)> = answers
+            .iter()
+            .map(|(project, item, answer)| (&*project.0, &*item.id, answer))
+            .collect();
+        assert_eq!(
+            said,
+            [
+                ("q", "a", &Answer::Landed),
+                ("p", "b", &Answer::Landed),
+                ("p", "a", &Answer::Said("two".into())),
+            ]
+        );
+    }
+
+    #[test]
+    fn forgetting_a_run_forgets_only_its_answers() {
+        let p = ProjectId("p".into());
+        let mut answers = Vec::new();
+        put_answer(
+            &mut answers,
+            &p,
+            item("a", Some(("ra", Rank::Ask))),
+            Answer::Landed,
+        );
+        put_answer(
+            &mut answers,
+            &p,
+            item("b", Some(("rb", Rank::Land))),
+            Answer::Landed,
+        );
+        put_answer(&mut answers, &p, item("c", None), Answer::Landed);
+        forget_answers_of(&mut answers, &RunId("ra".into()));
+        let ids: Vec<&str> =
+            answers.iter().map(|(_, item, _)| &*item.id).collect();
+        assert_eq!(ids, ["b", "c"]);
+    }
+
+    #[test]
+    fn nothing_settles_while_everything_waits() {
+        let answers =
+            vec![(ProjectId("p".into()), item("a", None), Answer::Landed)];
+        let (pending, settled) = settle_answers(answers.clone(), |_, _| true);
+        assert_eq!(pending, answers);
+        assert!(settled.is_empty());
+        assert_eq!(
+            settle_answers(Vec::new(), |_, _| false),
+            (Vec::new(), Vec::new())
+        );
+    }
+
+    #[test]
+    fn times_of_day_at_the_edges_of_a_day() {
+        assert_eq!(time_of_day(0), "00:00");
+        assert_eq!(time_of_day(50_520), "14:02");
+        assert_eq!(time_of_day(86_399), "23:59");
+        assert_eq!(time_of_day(86_400), "00:00");
+        assert_eq!(time_of_day(-60), "23:59");
+    }
+
+    /// One answer past [`DONE_KEPT`]: the oldest is forgotten, and a
+    /// project whose name starts another's keeps its own.
+    #[test]
+    fn done_forgets_the_oldest_past_what_it_keeps() {
+        let (p, p2) = (ProjectId("p".into()), ProjectId("p2".into()));
+        let mut state = BTreeMap::new();
+        for stamp in 0..=DONE_KEPT as u64 {
+            let id = stamp.to_string();
+            state.insert(
+                done_key(&p, stamp, &id),
+                serde_json::to_value(done(&id)).unwrap(),
+            );
+        }
+        state.insert(
+            done_key(&p2, 0, "x"),
+            serde_json::to_value(done("x")).unwrap(),
+        );
+        assert_eq!(done_keys_past_kept(&state, &p), [done_key(&p, 0, "0")]);
+        assert!(done_keys_past_kept(&state, &p2).is_empty());
+        let listed = done_of(&state, &p);
+        assert_eq!(listed.len(), DONE_KEPT + 1);
+        assert_eq!(listed[0].id, DONE_KEPT.to_string());
+        assert_eq!(done_of(&state, &p2), [done("x")]);
+        assert!(done_of(&BTreeMap::new(), &p).is_empty());
     }
 }

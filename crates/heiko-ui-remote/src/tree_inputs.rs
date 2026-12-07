@@ -2,13 +2,27 @@
 //! interface's state; the editor only edits it. Each edit goes back as
 //! the draft, and a draft changed on another interface replaces what
 //! the editor shows once this one's own edits have come back.
+//!
+//! What an editor does with a draw or an edit is decided by a
+//! [`DraftEditorMachine`], which knows nothing of the toolkit: it answers
+//! with [`DraftEffect`]s, which the editor's `TextInput` carries out.
 
-use std::{cell::RefCell, rc::Rc};
+use std::{
+    cell::RefCell,
+    collections::VecDeque,
+    rc::Rc,
+    time::{Duration, Instant},
+};
 
 use gpui::{App, AppContext as _, Entity};
 use heiko_ui_kit::input::{InputEvent, TextInput};
 use heiko_ui_tree::{InputSpec, OnSubmit};
 use serde_json::Value;
+use statig::{
+    Outcome::{self, Handled, Transition},
+    blocking::{InitializedStateMachine, IntoStateMachineExt as _},
+    state_machine,
+};
 
 use crate::{plugins::Asker, tree_widgets::LruMap};
 
@@ -20,20 +34,242 @@ const MAX_SENT: usize = 32;
 
 /// How long an unacknowledged local draft blocks incoming remote updates
 /// before expiring (so a dropped or rejected edit never wedges the editor).
-const SENT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
+const SENT_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// What the editor is to do after a draw or an edit.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DraftEffect {
+    /// Show this text in place of what the editor shows.
+    ReplaceInputText(String),
+    /// Send this as the draft: none once the editor is emptied.
+    EmitUiDraft(Option<String>),
+    /// Take the keys.
+    RequestFocus,
+}
+
+/// What an editor's draft is told.
+enum DraftInput<'a> {
+    /// The tree drew the input again, with this draft and focus number.
+    Drawn {
+        draft: &'a str,
+        focus: Option<u64>,
+        now: Instant,
+    },
+    /// The editor's text became this.
+    Edited { text: &'a str, now: Instant },
+}
+
+/// What every state of a draft knows.
+struct Draft {
+    /// What the editor showed last: an edit is a change from it.
+    shown: String,
+    /// The focus number it last took the keys for.
+    focused: Option<u64>,
+}
+
+#[state_machine(
+    initial = "DraftState::synced()",
+    state(name = "DraftState", derive(Debug, Clone, PartialEq, Eq)),
+    superstate(name = "DraftSuperstate")
+)]
+impl Draft {
+    /// Every edit it sent came back (or expired): a draft changed
+    /// elsewhere is shown at once.
+    #[state]
+    fn synced(
+        &mut self,
+        context: &mut Vec<DraftEffect>,
+        event: &DraftInput<'_>,
+    ) -> Outcome<DraftState> {
+        match *event {
+            DraftInput::Drawn { draft, focus, .. } => {
+                self.follow_focus(focus, context);
+                self.show(draft, context);
+                Handled
+            }
+            DraftInput::Edited { text, now } => {
+                if !self.send(text, context) {
+                    return Handled;
+                }
+                Transition(DraftState::awaiting_echo(VecDeque::from([(
+                    text.to_owned(),
+                    now,
+                )])))
+            }
+        }
+    }
+
+    /// Some of its edits have not come back yet, oldest first, each with
+    /// when it was sent: the drafts drawn meanwhile are its own, late.
+    #[state]
+    fn awaiting_echo(
+        &mut self,
+        sent: &mut VecDeque<(String, Instant)>,
+        context: &mut Vec<DraftEffect>,
+        event: &DraftInput<'_>,
+    ) -> Outcome<DraftState> {
+        match *event {
+            DraftInput::Drawn { draft, focus, now } => {
+                self.follow_focus(focus, context);
+                sent.retain(|(_, at)| {
+                    now.saturating_duration_since(*at) < SENT_TIMEOUT
+                });
+                match sent.iter().position(|(text, _)| text == draft) {
+                    // Its own edits came back, up to this one.
+                    Some(at) => {
+                        sent.drain(..=at);
+                    }
+                    // Changed elsewhere, once its own are all back.
+                    None if sent.is_empty() => self.show(draft, context),
+                    None => {}
+                }
+                if sent.is_empty() {
+                    Transition(DraftState::synced())
+                } else {
+                    Handled
+                }
+            }
+            DraftInput::Edited { text, now } => {
+                if self.send(text, context) {
+                    while sent.len() >= MAX_SENT {
+                        sent.pop_front();
+                    }
+                    sent.push_back((text.to_owned(), now));
+                }
+                Handled
+            }
+        }
+    }
+
+    /// A secret: only ever what this editor holds. Nothing is sent, and
+    /// no draft from elsewhere replaces it.
+    #[state]
+    fn secret_local(
+        &mut self,
+        context: &mut Vec<DraftEffect>,
+        event: &DraftInput<'_>,
+    ) -> Outcome<DraftState> {
+        match *event {
+            DraftInput::Drawn { focus, .. } => {
+                self.follow_focus(focus, context);
+            }
+            DraftInput::Edited { text, .. } => text.clone_into(&mut self.shown),
+        }
+        Handled
+    }
+}
+
+impl Draft {
+    /// Takes the keys for a new focus number.
+    fn follow_focus(
+        &mut self,
+        focus: Option<u64>,
+        effects: &mut Vec<DraftEffect>,
+    ) {
+        if focus.is_some() && focus != self.focused {
+            effects.push(DraftEffect::RequestFocus);
+        }
+        self.focused = focus;
+    }
+
+    /// Shows `draft` when it is not what the editor shows.
+    fn show(&mut self, draft: &str, effects: &mut Vec<DraftEffect>) {
+        if self.shown != draft {
+            draft.clone_into(&mut self.shown);
+            effects.push(DraftEffect::ReplaceInputText(draft.to_owned()));
+        }
+    }
+
+    /// Sends `text` as the draft when it is an edit, not the editor
+    /// showing what it was told to; says whether it was.
+    fn send(&mut self, text: &str, effects: &mut Vec<DraftEffect>) -> bool {
+        if self.shown == text {
+            return false;
+        }
+        text.clone_into(&mut self.shown);
+        effects.push(DraftEffect::EmitUiDraft(
+            (!text.is_empty()).then(|| text.to_owned()),
+        ));
+        true
+    }
+}
+
+/// One input's draft, apart from the toolkit: what the editor shows,
+/// which of its edits have not come back, and the focus number it took
+/// the keys for. Times are passed in, so it is driven without a clock.
+pub struct DraftEditorMachine(InitializedStateMachine<Draft>);
+
+impl DraftEditorMachine {
+    /// An editor opened on `draft`: a secret's stays local. It takes the
+    /// keys at once when drawn with a focus number.
+    pub fn open(
+        draft: String,
+        secret: bool,
+        focus: Option<u64>,
+    ) -> (Self, Vec<DraftEffect>) {
+        let mut machine = Draft {
+            shown: draft,
+            focused: focus,
+        }
+        .uninitialized_state_machine();
+        if secret {
+            *machine.state_mut() = DraftState::secret_local();
+        }
+        let mut effects = Vec::new();
+        let machine = machine.init_with_context(&mut effects);
+        if focus.is_some() {
+            effects.push(DraftEffect::RequestFocus);
+        }
+        (Self(machine), effects)
+    }
+
+    /// The tree drew the input again with `draft` and `focus`, at `now`.
+    pub fn drawn(
+        &mut self,
+        draft: &str,
+        focus: Option<u64>,
+        now: Instant,
+    ) -> Vec<DraftEffect> {
+        self.tell(&DraftInput::Drawn { draft, focus, now })
+    }
+
+    /// The editor's text became `text`, at `now`.
+    pub fn edited(&mut self, text: &str, now: Instant) -> Vec<DraftEffect> {
+        self.tell(&DraftInput::Edited { text, now })
+    }
+
+    fn tell(&mut self, input: &DraftInput<'_>) -> Vec<DraftEffect> {
+        let mut effects = Vec::new();
+        self.0.handle_with_context(input, &mut effects);
+        effects
+    }
+
+    /// What the editor shows.
+    pub fn shown(&self) -> &str {
+        &self.0.inner().shown
+    }
+
+    #[cfg(test)]
+    fn state(&self) -> &DraftState {
+        self.0.state()
+    }
+
+    /// How many sent edits have not come back.
+    #[cfg(test)]
+    fn unacknowledged(&self) -> usize {
+        match self.0.state() {
+            DraftState::AwaitingEcho { sent } => sent.len(),
+            DraftState::Synced {} | DraftState::SecretLocal {} => 0,
+        }
+    }
+}
 
 /// One input's editor, and what it knows of its draft.
 struct Editor {
     input: Entity<TextInput>,
-    /// What the editor showed last: an edit is a change from it.
-    shown: String,
-    /// The drafts it sent that the state has not come back with yet,
-    /// oldest first, each paired with when it was sent.
-    sent: Vec<(String, std::time::Instant)>,
+    draft: DraftEditorMachine,
     /// What its Enter does, as the tree drew it last.
     on_submit: Option<OnSubmit>,
-    /// The focus number it last took the keys for.
-    focused: Option<u64>,
     /// Dropped automatically when this editor is evicted.
     _subscriptions: [gpui::Subscription; 2],
 }
@@ -64,64 +300,54 @@ pub fn editor(
         let mut all = inputs.borrow_mut();
         all.editors.get_touch(&id).map(|editor| {
             editor.on_submit = spec.on_submit.clone();
-            let refocus = spec.focus.is_some() && spec.focus != editor.focused;
-            editor.focused = spec.focus;
-            let now_instant = std::time::Instant::now();
-            editor.sent.retain(|(_, sent_at)| {
-                now_instant.saturating_duration_since(*sent_at) < SENT_TIMEOUT
-            });
-            let replace = match editor
-                .sent
-                .iter()
-                .position(|(sent, _)| *sent == spec.draft)
-            {
-                // Its own edits came back, up to this one.
-                Some(at) => {
-                    editor.sent.drain(..=at);
-                    None
-                }
-                // Changed elsewhere, once its own are all back; a
-                // secret is only ever what this editor holds.
-                None if !spec.secret
-                    && editor.sent.is_empty()
-                    && editor.shown != spec.draft =>
-                {
-                    editor.shown = spec.draft.clone();
-                    Some(spec.draft.clone())
-                }
-                None => None,
-            };
-            (editor.input.clone(), replace, refocus)
+            let effects =
+                editor.draft.drawn(&spec.draft, spec.focus, Instant::now());
+            (editor.input.clone(), effects)
         })
     };
-    let (input, refocus) = match found {
-        Some((input, Some(draft), refocus)) => {
-            input.update(cx, |input, cx| input.set_text(draft, cx));
-            (input, refocus)
-        }
-        Some((input, None, refocus)) => (input, refocus),
-        None => {
-            let refocus = spec.focus.is_some();
-            (make(inputs, handle, &id, spec, cx), refocus)
-        }
+    let key = spec.key.clone();
+    let (input, effects) = match found {
+        Some(found) => found,
+        None => make(inputs, handle, &id, spec, cx),
     };
-    if refocus {
-        use gpui::Focusable as _;
-        let focus = input.read(cx).focus_handle(cx);
-        handle.focus(&focus, cx);
-    }
+    carry_out(&input, handle, &key, effects, cx);
     input
 }
 
+/// Carries out what `input`'s draft answered.
+fn carry_out(
+    input: &Entity<TextInput>,
+    handle: &Asker,
+    key: &str,
+    effects: Vec<DraftEffect>,
+    cx: &mut App,
+) {
+    for effect in effects {
+        match effect {
+            DraftEffect::ReplaceInputText(text) => {
+                input.update(cx, |input, cx| input.set_text(text, cx));
+            }
+            DraftEffect::EmitUiDraft(text) => {
+                handle.set_ui(key.to_owned(), text.map(Value::String), cx);
+            }
+            DraftEffect::RequestFocus => {
+                use gpui::Focusable as _;
+                let focus = input.read(cx).focus_handle(cx);
+                handle.focus(&focus, cx);
+            }
+        }
+    }
+}
+
 /// Makes the editor `id`, showing `spec`'s draft, that sends its edits
-/// as the draft and carries out its Enter.
+/// as the draft and carries out its Enter; with what it does first.
 fn make(
     inputs: &Rc<RefCell<TreeInputs>>,
     handle: &Asker,
     id: &str,
     spec: InputSpec,
     cx: &mut App,
-) -> Entity<TextInput> {
+) -> (Entity<TextInput>, Vec<DraftEffect>) {
     let InputSpec {
         key,
         draft,
@@ -154,28 +380,14 @@ fn make(
                 return;
             };
             let text = input.read(cx).text().to_owned();
-            {
+            let effects = {
                 let mut all = inputs.borrow_mut();
                 let Some(editor) = all.editors.get_mut_untouched(&id) else {
                     return;
                 };
-                if editor.shown == text {
-                    return;
-                }
-                // A secret's draft stays in this editor.
-                if secret {
-                    editor.shown = text;
-                    return;
-                }
-                editor.shown = text.clone();
-                if editor.sent.len() >= MAX_SENT {
-                    let drop = editor.sent.len() + 1 - MAX_SENT;
-                    editor.sent.drain(..drop);
-                }
-                editor.sent.push((text.clone(), std::time::Instant::now()));
-            }
-            let value = (!text.is_empty()).then(|| Value::String(text));
-            handle.set_ui(key.clone(), value, cx);
+                editor.draft.edited(&text, Instant::now())
+            };
+            carry_out(&input, &handle, &key, effects, cx);
         })
     };
     let subscribe = {
@@ -195,22 +407,22 @@ fn make(
             }
         })
     };
+    let (draft, effects) = DraftEditorMachine::open(draft, secret, focus);
     inputs.borrow_mut().editors.insert(
         id.to_owned(),
         Editor {
             input: input.clone(),
-            shown: draft,
-            sent: Vec::new(),
+            draft,
             on_submit,
-            focused: focus,
             _subscriptions: [observe, subscribe],
         },
     );
-    input
+    (input, effects)
 }
 
 #[cfg(test)]
 mod tests {
+    use hegel::{TestCase, generators as gs};
     use heiko_ui_plugin::Request;
     use serde_json::json;
 
@@ -228,6 +440,14 @@ mod tests {
             focus: None,
             on_submit: None,
         }
+    }
+
+    fn emit(text: &str) -> DraftEffect {
+        DraftEffect::EmitUiDraft(Some(text.to_owned()))
+    }
+
+    fn replace(text: &str) -> DraftEffect {
+        DraftEffect::ReplaceInputText(text.to_owned())
     }
 
     /// A secret's editor sends nothing as its draft: what is typed in it
@@ -314,5 +534,275 @@ mod tests {
                 value: None,
             })
         );
+    }
+
+    /// An editor opened with a focus number takes the keys at once; one
+    /// without does not; a secret opens local.
+    #[test]
+    fn an_editor_opens_on_its_draft() {
+        let (draft, effects) =
+            DraftEditorMachine::open("hi".into(), false, None);
+        assert_eq!(effects, []);
+        assert_eq!(draft.shown(), "hi");
+        assert_eq!(draft.state(), &DraftState::Synced {});
+        let (draft, effects) =
+            DraftEditorMachine::open("".into(), true, Some(3));
+        assert_eq!(effects, [DraftEffect::RequestFocus]);
+        assert_eq!(draft.state(), &DraftState::SecretLocal {});
+    }
+
+    /// An echo that comes back out of order acknowledges every edit sent
+    /// before it, and a stale echo of an older edit replaces nothing.
+    #[test]
+    fn an_out_of_order_echo_acknowledges_the_edits_before_it() {
+        let t0 = Instant::now();
+        let (mut draft, _) =
+            DraftEditorMachine::open(String::new(), false, None);
+        assert_eq!(draft.edited("a", t0), [emit("a")]);
+        assert_eq!(draft.edited("ab", t0), [emit("ab")]);
+        assert_eq!(draft.edited("abc", t0), [emit("abc")]);
+        assert_eq!(draft.drawn("ab", None, t0), []);
+        assert_eq!(draft.unacknowledged(), 1);
+        // The older echo, late: its own, already acknowledged, and still
+        // waiting on "abc": nothing replaces what it shows.
+        assert_eq!(draft.drawn("a", None, t0), []);
+        assert_eq!(draft.shown(), "abc");
+        assert_eq!(draft.drawn("abc", None, t0), []);
+        assert_eq!(draft.state(), &DraftState::Synced {});
+    }
+
+    /// An edit whose echo was dropped blocks drafts from elsewhere only
+    /// until [`SENT_TIMEOUT`]; then the next draw shows them.
+    #[test]
+    fn a_dropped_echo_expires_after_the_timeout() {
+        let t0 = Instant::now();
+        let (mut draft, _) =
+            DraftEditorMachine::open(String::new(), false, None);
+        draft.edited("mine", t0);
+        let just_before = t0 + SENT_TIMEOUT - Duration::from_millis(1);
+        assert_eq!(draft.drawn("theirs", None, just_before), []);
+        assert_eq!(draft.shown(), "mine");
+        assert_eq!(
+            draft.drawn("theirs", None, t0 + SENT_TIMEOUT),
+            [replace("theirs")]
+        );
+        assert_eq!(draft.state(), &DraftState::Synced {});
+    }
+
+    /// At most [`MAX_SENT`] edits wait for their echo: the oldest go.
+    #[test]
+    fn the_edits_waiting_for_their_echo_are_bounded() {
+        let t0 = Instant::now();
+        let (mut draft, _) =
+            DraftEditorMachine::open(String::new(), false, None);
+        for n in 0..(MAX_SENT + 5) {
+            draft.edited(&n.to_string(), t0);
+        }
+        assert_eq!(draft.unacknowledged(), MAX_SENT);
+        // The first edits fell out: their echo is a draft from elsewhere,
+        // which waits for the rest.
+        assert_eq!(draft.drawn("0", None, t0), []);
+        assert_eq!(draft.unacknowledged(), MAX_SENT);
+    }
+
+    /// Emptying the editor sends no draft at all, not an empty one; the
+    /// editor showing what it was told to sends nothing.
+    #[test]
+    fn an_emptied_editor_sends_no_draft() {
+        let t0 = Instant::now();
+        let (mut draft, _) = DraftEditorMachine::open("x".into(), false, None);
+        assert_eq!(draft.edited("", t0), [DraftEffect::EmitUiDraft(None)]);
+        assert_eq!(draft.edited("", t0), []);
+        assert_eq!(draft.drawn("", None, t0), []);
+        assert_eq!(draft.drawn("y", None, t0), [replace("y")]);
+        // The editor showing "y" is no edit.
+        assert_eq!(draft.edited("y", t0), []);
+    }
+
+    /// The keys are taken for each new focus number, and only then.
+    #[test]
+    fn a_new_focus_number_takes_the_keys() {
+        let t0 = Instant::now();
+        let (mut draft, _) =
+            DraftEditorMachine::open("".into(), false, Some(1));
+        assert_eq!(draft.drawn("", Some(1), t0), []);
+        assert_eq!(draft.drawn("", Some(2), t0), [DraftEffect::RequestFocus]);
+        assert_eq!(draft.drawn("", None, t0), []);
+        assert_eq!(draft.drawn("", Some(2), t0), [DraftEffect::RequestFocus]);
+    }
+
+    /// The texts edits and drafts are drawn from: few, so echoes,
+    /// repeats and collisions between edits and drafts are common.
+    fn texts() -> Vec<&'static str> {
+        vec!["", "a", "ab", "abc", "b", "x", "xy"]
+    }
+
+    /// The reference: the draft protocol written plainly over a list,
+    /// next to the machine, which an editor's `TextInput` would follow.
+    struct DraftModel {
+        machine: DraftEditorMachine,
+        /// What the editor's `TextInput` shows, moved only by effects and
+        /// the person's edits.
+        input: String,
+        secret: bool,
+        start: Instant,
+        clock: Duration,
+        shown: String,
+        sent: VecDeque<(String, Duration)>,
+        focused: Option<u64>,
+        /// Every draft sent, so echoes come back late, twice, or never.
+        history: Vec<String>,
+    }
+
+    impl DraftModel {
+        fn new(draft: &str, secret: bool, focus: Option<u64>) -> Self {
+            let (machine, effects) =
+                DraftEditorMachine::open(draft.to_owned(), secret, focus);
+            assert_eq!(
+                effects,
+                focus
+                    .map(|_| DraftEffect::RequestFocus)
+                    .into_iter()
+                    .collect::<Vec<_>>()
+            );
+            Self {
+                machine,
+                input: draft.to_owned(),
+                secret,
+                start: Instant::now(),
+                clock: Duration::ZERO,
+                shown: draft.to_owned(),
+                sent: VecDeque::new(),
+                focused: focus,
+                history: Vec::new(),
+            }
+        }
+
+        fn now(&self) -> Instant {
+            self.start + self.clock
+        }
+
+        fn apply(&mut self, effects: &[DraftEffect]) {
+            for effect in effects {
+                if let DraftEffect::ReplaceInputText(text) = effect {
+                    self.input.clone_from(text);
+                }
+            }
+        }
+
+        /// The tree draws `draft` with `focus`: what the reference says
+        /// the editor does, against what the machine answers.
+        fn draw(&mut self, draft: &str, focus: Option<u64>) {
+            let mut expected = Vec::new();
+            if focus.is_some() && focus != self.focused {
+                expected.push(DraftEffect::RequestFocus);
+            }
+            self.focused = focus;
+            if !self.secret {
+                let clock = self.clock;
+                self.sent.retain(|(_, at)| clock - *at < SENT_TIMEOUT);
+                if let Some(at) = self.sent.iter().position(|(s, _)| s == draft)
+                {
+                    self.sent.drain(..=at);
+                } else if self.sent.is_empty() && self.shown != draft {
+                    self.shown = draft.to_owned();
+                    expected.push(replace(draft));
+                }
+            }
+            let effects = self.machine.drawn(draft, focus, self.now());
+            assert_eq!(effects, expected, "drawing {draft:?}");
+            self.apply(&effects);
+        }
+    }
+
+    #[hegel::state_machine]
+    impl DraftModel {
+        /// The person types: the editor's text becomes one of the texts.
+        #[rule(weight = 3)]
+        fn edit(&mut self, tc: TestCase) {
+            let text: &str = tc.draw(gs::sampled_from(texts()));
+            let mut expected = Vec::new();
+            if text != self.shown {
+                self.shown = text.to_owned();
+                if !self.secret {
+                    while self.sent.len() >= MAX_SENT {
+                        self.sent.pop_front();
+                    }
+                    self.sent.push_back((text.to_owned(), self.clock));
+                    self.history.push(text.to_owned());
+                    expected.push(DraftEffect::EmitUiDraft(
+                        (!text.is_empty()).then(|| text.to_owned()),
+                    ));
+                }
+            }
+            self.input = text.to_owned();
+            let effects = self.machine.edited(text, self.now());
+            assert_eq!(effects, expected, "editing to {text:?}");
+            self.apply(&effects);
+        }
+
+        /// The state comes back with one of the drafts sent: in order,
+        /// late, twice, or after a newer one.
+        #[rule(weight = 3)]
+        fn echo(&mut self, tc: TestCase) {
+            // Before anything was sent, an echo is any draft at all.
+            let sent = if self.history.is_empty() {
+                texts().into_iter().map(str::to_owned).collect()
+            } else {
+                self.history.clone()
+            };
+            let draft = tc.draw(gs::sampled_from(sent));
+            let focus = self.focused;
+            self.draw(&draft, focus);
+        }
+
+        /// Another interface changed the draft, or the tree drew the
+        /// input again with a new focus number.
+        #[rule(weight = 2)]
+        fn draw_from_elsewhere(&mut self, tc: TestCase) {
+            let draft: &str = tc.draw(gs::sampled_from(texts()));
+            let focus =
+                tc.draw(gs::optional(gs::integers::<u64>().max_value(3)));
+            self.draw(draft, focus);
+        }
+
+        /// Time goes by: sometimes past the timeout.
+        #[rule]
+        fn wait(&mut self, tc: TestCase) {
+            let millis = tc.draw(gs::integers::<u64>().max_value(7_000));
+            self.clock += Duration::from_millis(millis);
+        }
+
+        /// The machine agrees with the reference on what it shows and
+        /// waits for, and the editor's text is what the machine shows.
+        #[invariant]
+        fn agrees_with_the_reference(&self, _tc: TestCase) {
+            assert_eq!(self.machine.shown(), self.shown);
+            assert_eq!(self.input, self.shown, "the input follows the draft");
+            assert!(self.sent.len() <= MAX_SENT);
+            assert_eq!(self.machine.unacknowledged(), self.sent.len());
+            let state = self.machine.state();
+            if self.secret {
+                assert_eq!(state, &DraftState::SecretLocal {});
+            } else if self.sent.is_empty() {
+                assert_eq!(state, &DraftState::Synced {});
+            } else {
+                assert!(matches!(state, DraftState::AwaitingEcho { .. }));
+            }
+        }
+    }
+
+    /// Edits, echoes delayed, dropped, repeated or out of order, drafts
+    /// from elsewhere, focus numbers and time: the machine does what the
+    /// plain protocol does, a secret never leaves the editor, and what
+    /// the editor shows is what the machine shows.
+    #[hegel::test(test_cases = 300)]
+    fn the_draft_machine_follows_the_protocol(tc: TestCase) {
+        let draft: &str = tc.draw(gs::sampled_from(texts()));
+        let secret = tc.draw(gs::booleans());
+        let focus = tc.draw(gs::optional(gs::integers::<u64>().max_value(3)));
+        hegel::stateful::machine(DraftModel::new(draft, secret, focus))
+            .steps(60)
+            .run(tc);
     }
 }

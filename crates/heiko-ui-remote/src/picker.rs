@@ -231,17 +231,7 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) -> Vec<crate::ui::Phrase> {
         let choice = self.choice_for(&target);
-        // A word is never empty: with no model chosen yet, it says so.
-        let model = if choice.model.is_empty() {
-            "a model".to_owned()
-        } else {
-            choice.model.clone()
-        };
-        let words = [
-            ("model", model),
-            ("effort", choice.effort.label().to_owned()),
-        ];
-        words
+        choice_words(&choice)
             .into_iter()
             .map(|(part, text)| {
                 let target = target.clone();
@@ -301,48 +291,21 @@ impl Workspace {
             .next()
             .unwrap_or_else(|| "Auto leaves the effort to the model.".into());
         let models = &self.catalog.models;
-        // Group by provider when more than one provider offers models;
-        // single-provider setups keep one flat list.
         let shown = models.shown(&filter);
-        let multi_provider = {
-            let mut first: Option<&str> = None;
-            shown.iter().any(|option| {
-                let p = option.provider_label.as_str();
-                if p.is_empty() {
-                    return false;
-                }
-                match first {
-                    None => {
-                        first = Some(p);
-                        false
-                    }
-                    Some(prev) => prev != p,
+        let rows: Vec<AnyElement> = picker_rows(&shown)
+            .into_iter()
+            .map(|row| match row {
+                PickerRow::Provider(label) => div()
+                    .px(sp(3.5))
+                    .pt(sp(2.5))
+                    .pb(sp(1.))
+                    .child(ui::text(label.to_owned(), Type::LABEL, t.dim))
+                    .into_any_element(),
+                PickerRow::Model(option) => {
+                    model_row(option, &choice, phone, t, cx)
                 }
             })
-        };
-        let mut rows: Vec<AnyElement> = Vec::with_capacity(shown.len());
-        let mut current_provider: Option<&str> = None;
-        for option in shown {
-            if multi_provider
-                && !option.provider_label.is_empty()
-                && current_provider != Some(option.provider_label.as_str())
-            {
-                current_provider = Some(option.provider_label.as_str());
-                rows.push(
-                    div()
-                        .px(sp(3.5))
-                        .pt(sp(2.5))
-                        .pb(sp(1.))
-                        .child(ui::text(
-                            option.provider_label.clone(),
-                            Type::LABEL,
-                            t.dim,
-                        ))
-                        .into_any_element(),
-                );
-            }
-            rows.push(model_row(option, &choice, phone, t, cx));
-        }
+            .collect();
         let empty = rows.is_empty();
         let offered = models.efforts(&choice.model);
         let columns = if phone { 4 } else { offered.len() as u16 };
@@ -463,15 +426,7 @@ impl Workspace {
                                     .flex_1(),
                             )
                             .child(ui::text(
-                                match (&target, live) {
-                                    (PickerTarget::Run(_), true) => {
-                                        "from your next message, once this run stops"
-                                    }
-                                    (PickerTarget::Run(_), false) => {
-                                        "from your next message"
-                                    }
-                                    _ => "for the run",
-                                },
+                                effort_scope(&target, live),
                                 Type::CAPTION,
                                 t.dim,
                             )),
@@ -634,4 +589,330 @@ fn model_row(
         .hover(|style| style.bg(gpui::white().opacity(0.04)))
         .on_click(cx.listener(move |ws, _, _, cx| ws.pick_model(&id, cx)))
         .into_any_element()
+}
+
+/// One row of the picker's list.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum PickerRow<'a> {
+    /// A provider's name, over the models it offers.
+    Provider(&'a str),
+    Model(&'a ModelOption),
+}
+
+/// The picker's rows for the models `shown`, in their order. When more
+/// than one provider offers them, a provider's name heads each run of
+/// its models; a model of no named provider stays where it is, under
+/// no heading of its own. Models of one provider are one flat list.
+pub fn picker_rows<'a>(shown: &[&'a ModelOption]) -> Vec<PickerRow<'a>> {
+    let mut providers = shown
+        .iter()
+        .map(|option| option.provider_label.as_str())
+        .filter(|provider| !provider.is_empty());
+    let first = providers.next();
+    let many_providers = providers.any(|provider| Some(provider) != first);
+    let mut rows = Vec::with_capacity(shown.len());
+    let mut heading: Option<&str> = None;
+    for option in shown {
+        let provider = option.provider_label.as_str();
+        if many_providers && !provider.is_empty() && heading != Some(provider) {
+            heading = Some(provider);
+            rows.push(PickerRow::Provider(provider));
+        }
+        rows.push(PickerRow::Model(option));
+    }
+    rows
+}
+
+/// When an effort picked for `target` takes effect, as the picker says
+/// beside "Reasoning": a run's from its next message, and once it stops
+/// when it is `live`.
+pub fn effort_scope(target: &PickerTarget, live: bool) -> &'static str {
+    match (target, live) {
+        (PickerTarget::Run(_), true) => {
+            "from your next message, once this run stops"
+        }
+        (PickerTarget::Run(_), false) => "from your next message",
+        _ => "for the run",
+    }
+}
+
+/// The two words that name `choice` in the composer's sentence: the
+/// model (never empty: `"a model"` when none is chosen yet) and its
+/// effort.
+pub fn choice_words(choice: &ModelChoice) -> [(&'static str, String); 2] {
+    let model = if choice.model.is_empty() {
+        "a model".to_owned()
+    } else {
+        choice.model.clone()
+    };
+    [
+        ("model", model),
+        ("effort", choice.effort.label().to_owned()),
+    ]
+}
+
+#[cfg(test)]
+mod tests {
+    use hegel::{TestCase, generators as gs};
+    use heiko_agent::tool::RunId;
+
+    use super::*;
+
+    const PROVIDERS: [&str; 4] = ["", "ChatGPT plan", "Google AI", "Ünïcode"];
+
+    fn option(id: &str, provider_label: &str) -> ModelOption {
+        ModelOption {
+            id: id.to_owned(),
+            name: None,
+            context: 0,
+            reasoning: false,
+            efforts: Vec::new(),
+            provider: String::new(),
+            provider_label: provider_label.to_owned(),
+            tier: None,
+        }
+    }
+
+    /// Models numbered by where they stand, each of a provider drawn
+    /// from [`PROVIDERS`] (the first is no named provider).
+    fn draw_options(tc: &TestCase) -> Vec<ModelOption> {
+        let providers = tc.draw(
+            gs::vecs(gs::integers::<usize>().max_value(PROVIDERS.len() - 1))
+                .max_size(12),
+        );
+        providers
+            .into_iter()
+            .enumerate()
+            .map(|(n, provider)| option(&n.to_string(), PROVIDERS[provider]))
+            .collect()
+    }
+
+    fn models<'a>(rows: &[PickerRow<'a>]) -> Vec<&'a str> {
+        rows.iter()
+            .filter_map(|row| match row {
+                PickerRow::Model(option) => Some(option.id.as_str()),
+                PickerRow::Provider(_) => None,
+            })
+            .collect()
+    }
+
+    fn headings<'a>(rows: &[PickerRow<'a>]) -> Vec<&'a str> {
+        rows.iter()
+            .filter_map(|row| match row {
+                PickerRow::Provider(provider) => Some(*provider),
+                PickerRow::Model(_) => None,
+            })
+            .collect()
+    }
+
+    /// Headings only add rows: every model shown is listed once, in the
+    /// order it was shown.
+    #[hegel::test(test_cases = 300)]
+    fn the_picker_lists_every_model_in_order(tc: TestCase) {
+        let options = draw_options(&tc);
+        let shown: Vec<&ModelOption> = options.iter().collect();
+        let rows = picker_rows(&shown);
+        let ids: Vec<&str> =
+            options.iter().map(|option| option.id.as_str()).collect();
+        assert_eq!(models(&rows), ids);
+    }
+
+    /// With models of at most one named provider the list is flat; with
+    /// more, the headings are the fewest that put every model of a named
+    /// provider under its name: each heading names the model right under
+    /// it, two in a row never name the same provider, and there is one
+    /// per change of provider among the named ones (a reference count).
+    #[hegel::test(test_cases = 300)]
+    fn the_picker_heads_each_run_of_a_providers_models(tc: TestCase) {
+        let options = draw_options(&tc);
+        let shown: Vec<&ModelOption> = options.iter().collect();
+        let rows = picker_rows(&shown);
+        let named: Vec<&str> = options
+            .iter()
+            .map(|option| option.provider_label.as_str())
+            .filter(|provider| !provider.is_empty())
+            .collect();
+        let mut distinct = named.clone();
+        distinct.sort_unstable();
+        distinct.dedup();
+        if distinct.len() <= 1 {
+            assert!(headings(&rows).is_empty(), "{rows:?}");
+            return;
+        }
+        let changes = 1 + named.windows(2).filter(|w| w[0] != w[1]).count();
+        assert_eq!(headings(&rows).len(), changes, "{rows:?}");
+        assert!(headings(&rows).windows(2).all(|w| w[0] != w[1]), "{rows:?}");
+        let mut under: Option<&str> = None;
+        for (at, row) in rows.iter().enumerate() {
+            match row {
+                PickerRow::Provider(provider) => {
+                    assert!(
+                        matches!(rows.get(at + 1), Some(PickerRow::Model(next))
+                            if next.provider_label == *provider),
+                        "{provider} heads no model of its own: {rows:?}"
+                    );
+                    under = Some(provider);
+                }
+                PickerRow::Model(option)
+                    if !option.provider_label.is_empty() =>
+                {
+                    assert_eq!(
+                        under,
+                        Some(option.provider_label.as_str()),
+                        "{rows:?}"
+                    );
+                }
+                PickerRow::Model(_) => {}
+            }
+        }
+    }
+
+    #[test]
+    fn the_picker_lists_nothing_for_no_models() {
+        assert!(picker_rows(&[]).is_empty());
+    }
+
+    #[test]
+    fn one_model_is_listed_with_no_heading() {
+        let one = option("gpt", "ChatGPT plan");
+        assert_eq!(picker_rows(&[&one]), [PickerRow::Model(&one)]);
+    }
+
+    /// One named provider, with models of none among its own, is still a
+    /// flat list.
+    #[test]
+    fn one_named_provider_is_a_flat_list() {
+        let (a, b, c) = (
+            option("a", "Google AI"),
+            option("b", ""),
+            option("c", "Google AI"),
+        );
+        let rows = picker_rows(&[&a, &b, &c]);
+        assert!(headings(&rows).is_empty(), "{rows:?}");
+    }
+
+    /// A provider whose models come back after others is headed again;
+    /// a model of no named provider between two of one provider's does
+    /// not break their run.
+    #[test]
+    fn a_provider_is_headed_again_after_another() {
+        let options = [
+            option("a", "ChatGPT plan"),
+            option("b", ""),
+            option("c", "ChatGPT plan"),
+            option("d", "Google AI"),
+            option("e", "ChatGPT plan"),
+        ];
+        let shown: Vec<&ModelOption> = options.iter().collect();
+        let rows = picker_rows(&shown);
+        assert_eq!(
+            headings(&rows),
+            ["ChatGPT plan", "Google AI", "ChatGPT plan"]
+        );
+        assert_eq!(rows[0], PickerRow::Provider("ChatGPT plan"));
+        assert_eq!(rows[3], PickerRow::Model(&options[2]));
+        assert_eq!(rows[4], PickerRow::Provider("Google AI"));
+    }
+
+    #[test]
+    fn the_effort_scope_names_when_a_pick_takes_effect() {
+        let run = PickerTarget::Run(RunId("r".into()));
+        assert_eq!(
+            effort_scope(&run, true),
+            "from your next message, once this run stops"
+        );
+        assert_eq!(effort_scope(&run, false), "from your next message");
+        for target in [
+            PickerTarget::Next,
+            PickerTarget::Fork,
+            PickerTarget::Default("coder".into()),
+        ] {
+            assert_eq!(effort_scope(&target, true), "for the run");
+            assert_eq!(effort_scope(&target, false), "for the run");
+        }
+    }
+
+    /// A run's plan may hold fields a plugin set and fields someone
+    /// chose: only the first `reasoning` field nobody set on the
+    /// person's behalf (`set_by` is `None`) decides the effort; a
+    /// plugin's (`set_by` is `Some`) or an unknown word falls back to
+    /// `Effort::Auto`.
+    #[hegel::test(test_cases = 300)]
+    fn a_runs_model_keeps_only_an_effort_someone_chose(tc: TestCase) {
+        use crate::view::PlanField;
+
+        let model = tc.draw(gs::text().max_size(12));
+        let names = vec!["reasoning", "model", "temperature"];
+        let values =
+            vec!["auto", "low", "medium", "high", "xhigh", "none", "bogus"];
+        let setters = vec![None, Some("scorer"), Some("policy")];
+        let plan: Vec<PlanField> = tc
+            .draw(
+                gs::vecs(hegel::tuples!(
+                    gs::sampled_from(names),
+                    gs::sampled_from(values),
+                    gs::sampled_from(setters),
+                ))
+                .max_size(8),
+            )
+            .into_iter()
+            .map(|(name, value, set_by)| PlanField {
+                name: name.to_owned(),
+                value: value.to_owned(),
+                set_by: set_by.map(str::to_owned),
+            })
+            .collect();
+        let mut run = RunView::new(RunId("r".into()), "title", "coder", &model);
+        run.set_plan(plan.clone());
+
+        let expected_effort = plan
+            .iter()
+            .find(|field| field.name == "reasoning" && field.set_by.is_none())
+            .and_then(|field| Effort::parse(&field.value))
+            .unwrap_or(Effort::Auto);
+        assert_eq!(
+            Workspace::model_of(&run),
+            ModelChoice::new(model, expected_effort)
+        );
+    }
+
+    #[test]
+    fn an_unchosen_model_reads_as_a_model_in_the_sentence() {
+        use crate::view::PlanField;
+
+        let blank = ModelChoice::new("", Effort::Auto);
+        assert_eq!(
+            choice_words(&blank),
+            [
+                ("model", "a model".to_owned()),
+                ("effort", Effort::Auto.label().to_owned()),
+            ]
+        );
+        let chosen = ModelChoice::new("gpt-5", Effort::High);
+        assert_eq!(
+            choice_words(&chosen),
+            [
+                ("model", "gpt-5".to_owned()),
+                ("effort", Effort::High.label().to_owned()),
+            ]
+        );
+
+        let mut run = RunView::new(RunId("r".into()), "t", "coder", "gpt-5");
+        run.set_plan(vec![
+            PlanField {
+                name: "reasoning".into(),
+                value: "high".into(),
+                set_by: Some("auto-effort".into()),
+            },
+            PlanField {
+                name: "reasoning".into(),
+                value: "low".into(),
+                set_by: None,
+            },
+        ]);
+        assert_eq!(
+            Workspace::model_of(&run),
+            ModelChoice::new("gpt-5", Effort::Low)
+        );
+    }
 }

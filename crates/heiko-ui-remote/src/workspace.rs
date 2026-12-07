@@ -634,11 +634,9 @@ pub struct Workspace {
     pub(crate) setup_motion: crate::motion::SetupMotion,
     /// The user asked for less motion: no loops, and plain fades.
     reduce_motion: bool,
-    /// The composer popover's selected row, the text it was dismissed
-    /// for (Esc), and the text it last saw.
-    pub(crate) slash_selected: usize,
-    pub(crate) slash_dismissed: Option<String>,
-    pub(crate) slash_seen: String,
+    /// The composer's slash popover: its selected row, and the text it
+    /// was dismissed for (Esc).
+    pub(crate) slash_popover: crate::slash::SlashPopoverMachine,
     /// The text last loaded into or read from `composer` for the active
     /// collaborative draft key, preventing echo loops on remote CRDT merges.
     pub(crate) composer_draft_shown: String,
@@ -951,9 +949,7 @@ impl Workspace {
             composer_replaced: std::cell::Cell::new(false),
             composer_back: std::cell::Cell::new(false),
             plugin_keys: Vec::new(),
-            slash_selected: 0,
-            slash_dismissed: None,
-            slash_seen: String::new(),
+            slash_popover: crate::slash::SlashPopoverMachine::default(),
             composer_draft_shown: String::new(),
             composer_draft_key_loaded: Some("draft.new".to_owned()),
             transcript: ListState::new(0, ListAlignment::Top, px(600.)),

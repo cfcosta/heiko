@@ -19,7 +19,7 @@ use crate::{
     route::Route,
     theme::{Design as _, IconSize, Theme, Type, size, sp},
     ui,
-    view::Origin,
+    view::{Origin, RunView},
     workspace::Workspace,
 };
 
@@ -53,58 +53,28 @@ impl Workspace {
     /// match. A hidden project's runs, and those of a repository removed
     /// from its project, are History's alone.
     pub fn search_hits(&self, query: &str) -> Vec<Hit> {
-        let query = query.trim().to_lowercase();
-        let words: Vec<&str> = query.split_whitespace().collect();
-        let matches = |text: &str| {
-            let text = text.to_lowercase();
-            words.iter().all(|word| text.contains(word))
-        };
-        let mut hits = Vec::new();
-        if !words.is_empty() {
-            let open = self.open_project();
-            for run in &self.runs {
-                if Some(self.project_of(run)) != open.as_ref()
-                    || self.in_removed_repo(run)
-                {
-                    continue;
-                }
+        let query = Query::new(query);
+        let open = self.open_project();
+        let runs = self
+            .runs
+            .iter()
+            .filter(|run| {
+                Some(self.project_of(run)) == open.as_ref()
+                    && !self.in_removed_repo(run)
+            })
+            .map(|run| {
                 let repo = self.repo_of(run);
-                if !matches(&format!("{} {repo} {}", run.title, run.agent)) {
-                    continue;
-                }
-                let kind = match run.origin {
-                    // Runs nest one level: a fork is a chat of the main
-                    // chat (ADR 0016).
-                    Origin::Fork { .. } => "chat",
-                    Origin::SubAgent { .. } => "sub-agent",
-                    Origin::Root => "run",
-                };
-                let closed = if self.is_closed(&run.id) {
-                    " · closed"
-                } else {
-                    ""
-                };
-                hits.push(Hit {
-                    label: run.title.clone(),
-                    detail: format!("{kind} in {repo}{closed}"),
-                    glyph: match run.origin {
-                        Origin::Fork { .. } => Icon::Fork,
-                        _ => Icon::Chat,
-                    },
-                    pick: Pick::Run(run.id.clone()),
-                });
-            }
-        }
-        for project in self.catalog.listed_projects() {
-            if words.is_empty() || matches(&project.name) {
-                hits.push(Hit {
-                    label: project.name.clone(),
-                    detail: "project".into(),
-                    glyph: Icon::Repo,
-                    pick: Pick::Project(project.id.clone()),
-                });
-            }
-        }
+                (
+                    format!("{} {repo} {}", run.title, run.agent),
+                    run_hit(run, repo, self.is_closed(&run.id)),
+                )
+            });
+        let projects = self.catalog.listed_projects().map(|project| Hit {
+            label: project.name.clone(),
+            detail: "project".into(),
+            glyph: Icon::Repo,
+            pick: Pick::Project(project.id.clone()),
+        });
         let mut actions: Vec<Hit> = self
             .catalog
             .listed_projects()
@@ -135,25 +105,10 @@ impl Workspace {
                     ),
                     detail: "screen".into(),
                     glyph: entry.icon,
-                    pick: Pick::Screen(self.link_route(&entry.to, None).map(
-                        |route| match route {
-                            Route::Plugin {
-                                plugin,
-                                page,
-                                mut params,
-                            } => {
-                                params
-                                    .entry(crate::route::PROJECT_PARAM.into())
-                                    .or_insert_with(|| repo.id.0.clone());
-                                Route::Plugin {
-                                    plugin,
-                                    page,
-                                    params,
-                                }
-                            }
-                            route => route,
-                        },
-                    )?),
+                    pick: Pick::Screen(
+                        self.link_route(&entry.to, None)
+                            .map(|route| under_project(route, &repo.id))?,
+                    ),
                 })
             }));
         }
@@ -198,13 +153,7 @@ impl Workspace {
                 pick: Pick::NewProject,
             },
         ]);
-        hits.extend(
-            actions
-                .into_iter()
-                .filter(|hit| words.is_empty() || matches(&hit.label)),
-        );
-        hits.truncate(SHOWN);
-        hits
+        matching_hits(&query, runs, projects, actions)
     }
 
     /// Opens the palette, empty.
@@ -392,5 +341,474 @@ fn screen(label: &str, glyph: Icon, route: Route) -> Hit {
         detail: "screen".into(),
         glyph,
         pick: Pick::Screen(route),
+    }
+}
+
+/// What the person typed into the palette: words a match must all
+/// contain, whatever their case.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Query {
+    /// The typed words, lowercased.
+    words: Vec<String>,
+}
+
+impl Query {
+    pub fn new(typed: &str) -> Self {
+        Self {
+            words: typed
+                .to_lowercase()
+                .split_whitespace()
+                .map(str::to_owned)
+                .collect(),
+        }
+    }
+
+    /// Whether nothing but blanks was typed.
+    pub fn is_blank(&self) -> bool {
+        self.words.is_empty()
+    }
+
+    /// Whether `text` contains every typed word, whatever its case: a
+    /// blank query matches anything.
+    pub fn matches(&self, text: &str) -> bool {
+        let text = text.to_lowercase();
+        self.words.iter().all(|word| text.contains(word.as_str()))
+    }
+}
+
+/// `route`, when it leads to a plugin's page, under `project` unless it
+/// names a project of its own; any other route as it is.
+pub fn under_project(
+    route: Route,
+    project: &heiko_ui_plugin::ProjectId,
+) -> Route {
+    match route {
+        Route::Plugin {
+            plugin,
+            page,
+            mut params,
+        } => {
+            params
+                .entry(crate::route::PROJECT_PARAM.into())
+                .or_insert_with(|| project.0.clone());
+            Route::Plugin {
+                plugin,
+                page,
+                params,
+            }
+        }
+        route => route,
+    }
+}
+
+/// A conversation's row in the palette.
+pub fn run_hit(run: &RunView, repo: &str, closed: bool) -> Hit {
+    let kind = match run.origin {
+        // Runs nest one level: a fork is a chat of the main chat (ADR 0016).
+        Origin::Fork { .. } => "chat",
+        Origin::SubAgent { .. } => "sub-agent",
+        Origin::Root => "run",
+    };
+    let closed = if closed { " · closed" } else { "" };
+    Hit {
+        label: run.title.clone(),
+        detail: format!("{kind} in {repo}{closed}"),
+        glyph: match run.origin {
+            Origin::Fork { .. } => Icon::Fork,
+            _ => Icon::Chat,
+        },
+        pick: Pick::Run(run.id.clone()),
+    }
+}
+
+/// What `query` matches, best first, up to [`SHOWN`]: the open project's
+/// conversations when something was typed (each paired with the words it
+/// matches on: title, repository and agent), then projects, then things
+/// to do. Within each group, matches keep the order they came in.
+pub fn matching_hits(
+    query: &Query,
+    runs: impl IntoIterator<Item = (String, Hit)>,
+    projects: impl IntoIterator<Item = Hit>,
+    actions: impl IntoIterator<Item = Hit>,
+) -> Vec<Hit> {
+    let mut hits = Vec::new();
+    if !query.is_blank() {
+        hits.extend(
+            runs.into_iter()
+                .filter(|(words, _)| query.matches(words))
+                .map(|(_, hit)| hit),
+        );
+    }
+    hits.extend(projects.into_iter().filter(|hit| query.matches(&hit.label)));
+    hits.extend(actions.into_iter().filter(|hit| query.matches(&hit.label)));
+    hits.truncate(SHOWN);
+    hits
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeMap;
+
+    use hegel::{TestCase, generators as gs};
+    use heiko_ui_plugin::ProjectId;
+
+    use super::*;
+    use crate::route::PROJECT_PARAM;
+
+    /// A query of nothing but blanks is blank and matches any text.
+    #[hegel::test(test_cases = 200)]
+    fn a_blank_query_matches_anything(tc: TestCase) {
+        let blanks = tc.draw(
+            gs::vecs(gs::sampled_from(vec![' ', '\t', '\n', '\u{3000}']))
+                .max_size(6),
+        );
+        let typed: String = blanks.into_iter().collect();
+        let text = tc.draw(gs::text().max_size(24));
+        let query = Query::new(&typed);
+        assert!(query.is_blank());
+        assert!(query.matches(&text));
+    }
+
+    /// Words cut out of a text, in any order, match it: whatever is
+    /// typed of what a row says finds the row.
+    #[hegel::test(test_cases = 300)]
+    fn words_cut_from_a_text_match_it(tc: TestCase) {
+        let text = tc.draw(gs::text().max_size(32));
+        let lower: Vec<char> = text.to_lowercase().chars().collect();
+        let cuts = tc.draw(gs::integers::<usize>().max_value(3));
+        let mut words = Vec::new();
+        for _ in 0..cuts {
+            let from = tc.draw(gs::integers::<usize>().max_value(lower.len()));
+            let to = tc.draw(
+                gs::integers::<usize>()
+                    .min_value(from)
+                    .max_value(lower.len()),
+            );
+            let word: String = lower[from..to]
+                .iter()
+                .take_while(|c| !c.is_whitespace())
+                .collect();
+            words.push(word);
+        }
+        words.reverse();
+        let query = Query::new(&words.join(" "));
+        assert!(query.matches(&text), "{words:?} in {text:?}");
+    }
+
+    /// Typing two queries as one matches what both match, and only
+    /// that, in either order.
+    #[hegel::test(test_cases = 300)]
+    fn more_words_narrow_what_matches(tc: TestCase) {
+        let pieces = || gs::text().max_size(4);
+        let a = tc.draw(pieces());
+        let b = tc.draw(pieces());
+        let text = tc.draw(gs::text().max_size(16));
+        let both = Query::new(&format!("{a} {b}")).matches(&text);
+        let reversed = Query::new(&format!("{b} {a}")).matches(&text);
+        let each =
+            Query::new(&a).matches(&text) && Query::new(&b).matches(&text);
+        assert_eq!(both, each, "{a:?} {b:?} in {text:?}");
+        assert_eq!(reversed, each, "{b:?} {a:?} in {text:?}");
+    }
+
+    /// For ASCII, the case of the query and of the text never changes
+    /// whether one matches the other.
+    #[hegel::test(test_cases = 300)]
+    fn case_never_changes_a_match(tc: TestCase) {
+        let ascii = || {
+            gs::vecs(gs::sampled_from(vec!['a', 'B', 'c', 'D', ' ', '1']))
+                .max_size(10)
+        };
+        let typed: String = tc.draw(ascii()).into_iter().collect();
+        let text: String = tc.draw(ascii()).into_iter().collect();
+        let expected = Query::new(&typed).matches(&text);
+        for (typed, text) in [
+            (typed.to_uppercase(), text.to_lowercase()),
+            (typed.to_lowercase(), text.to_uppercase()),
+        ] {
+            assert_eq!(Query::new(&typed).matches(&text), expected);
+        }
+    }
+
+    #[test]
+    fn an_empty_query_is_blank_and_matches_everything() {
+        let query = Query::new("");
+        assert!(query.is_blank());
+        assert!(query.matches(""));
+        assert!(query.matches("anything"));
+        assert!(Query::new("  \t ").is_blank());
+    }
+
+    #[test]
+    fn every_word_must_match() {
+        let query = Query::new("  fix   LOGIN ");
+        assert!(!query.is_blank());
+        assert!(query.matches("Login page: fix the redirect"));
+        assert!(query.matches("prefixed loginless"));
+        assert!(!query.matches("fix the signup"));
+        assert!(!query.matches(""));
+    }
+
+    #[test]
+    fn unicode_case_is_folded_both_ways() {
+        assert!(Query::new("ÉCOLE").matches("une école"));
+        assert!(Query::new("école").matches("UNE ÉCOLE"));
+        // Lowercased, not case-folded: ß is not ss.
+        assert!(!Query::new("Straße").matches("STRASSE"));
+        assert!(!Query::new("ü").matches("u"));
+    }
+
+    #[hegel::test(test_cases = 200)]
+    fn a_plugin_page_is_under_one_project(tc: TestCase) {
+        let keys = vec![PROJECT_PARAM, "issue", "tab"];
+        let params: BTreeMap<String, String> = tc
+            .draw(
+                gs::vecs(hegel::tuples!(
+                    gs::sampled_from(keys),
+                    gs::text().max_size(6)
+                ))
+                .max_size(4),
+            )
+            .into_iter()
+            .map(|(key, value)| (key.to_owned(), value))
+            .collect();
+        let project = ProjectId(tc.draw(gs::text().max_size(6)));
+        let other = ProjectId(tc.draw(gs::text().max_size(6)));
+        let route = Route::Plugin {
+            plugin: "board".into(),
+            page: "issues".into(),
+            params: params.clone(),
+        };
+        let under = under_project(route, &project);
+        let Route::Plugin {
+            params: ref after,
+            ref plugin,
+            ref page,
+        } = under
+        else {
+            panic!("{under:?} is no plugin page");
+        };
+        assert_eq!((plugin.as_str(), page.as_str()), ("board", "issues"));
+        // The project it names is its own, else `project`.
+        let named = params.get(PROJECT_PARAM).unwrap_or(&project.0);
+        assert_eq!(after.get(PROJECT_PARAM), Some(named));
+        // Nothing else changes.
+        let rest = |params: &BTreeMap<String, String>| {
+            params
+                .iter()
+                .filter(|(key, _)| key.as_str() != PROJECT_PARAM)
+                .map(|(key, value)| (key.clone(), value.clone()))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(rest(after), rest(&params));
+        // Once under a project, it stays there.
+        assert_eq!(under_project(under.clone(), &other), under);
+    }
+
+    #[test]
+    fn a_route_to_no_plugin_page_is_under_no_project() {
+        let project = ProjectId("p".into());
+        for route in [Route::History, Route::Plugins, Route::Models] {
+            assert_eq!(under_project(route.clone(), &project), route);
+        }
+    }
+
+    #[test]
+    fn a_plugin_page_keeps_the_project_it_names() {
+        let route = |params: &[(&str, &str)]| Route::Plugin {
+            plugin: "board".into(),
+            page: "issues".into(),
+            params: params
+                .iter()
+                .map(|(key, value)| ((*key).to_owned(), (*value).to_owned()))
+                .collect(),
+        };
+        let project = ProjectId("here".into());
+        assert_eq!(
+            under_project(route(&[]), &project),
+            route(&[(PROJECT_PARAM, "here")])
+        );
+        assert_eq!(
+            under_project(route(&[(PROJECT_PARAM, "there")]), &project),
+            route(&[(PROJECT_PARAM, "there")])
+        );
+    }
+
+    /// Whatever conversations, projects and actions are offered, the
+    /// palette lists at most [`SHOWN`] of them, each from the input,
+    /// conversations first (and none on a blank query), then projects,
+    /// then actions, keeping the order each group came in.
+    #[hegel::test(test_cases = 300)]
+    fn matching_hits_keeps_tiers_and_order_up_to_the_cap(tc: TestCase) {
+        let vocab = vec![
+            "",
+            "   ",
+            "fix",
+            "login",
+            "fix login",
+            "repo",
+            "history",
+            "coder",
+        ];
+        let typed = tc.draw(gs::sampled_from(vocab.clone()));
+        let draw_labels =
+            || tc.draw(gs::vecs(gs::sampled_from(vocab.clone())).max_size(10));
+        let run_words = draw_labels();
+        let project_labels = draw_labels();
+        let action_labels = draw_labels();
+
+        let runs: Vec<(String, Hit)> = run_words
+            .iter()
+            .enumerate()
+            .map(|(n, words)| {
+                (
+                    (*words).to_owned(),
+                    Hit {
+                        label: format!("run-{n}"),
+                        detail: "run in repo".into(),
+                        glyph: Icon::Chat,
+                        pick: Pick::Run(RunId(n.to_string().into())),
+                    },
+                )
+            })
+            .collect();
+        let projects: Vec<Hit> = project_labels
+            .iter()
+            .enumerate()
+            .map(|(n, label)| Hit {
+                label: (*label).to_owned(),
+                detail: format!("project-{n}"),
+                glyph: Icon::Repo,
+                pick: Pick::Project(ProjectId(n.to_string())),
+            })
+            .collect();
+        let actions: Vec<Hit> = action_labels
+            .iter()
+            .enumerate()
+            .map(|(n, label)| Hit {
+                label: (*label).to_owned(),
+                detail: format!("action-{n}"),
+                glyph: Icon::Plus,
+                pick: Pick::NewRunIn(ProjectId(n.to_string())),
+            })
+            .collect();
+
+        let query = Query::new(typed);
+        let hits = matching_hits(
+            &query,
+            runs.clone(),
+            projects.clone(),
+            actions.clone(),
+        );
+        assert!(hits.len() <= SHOWN, "{} > {SHOWN}", hits.len());
+        if query.is_blank() {
+            assert!(
+                !hits.iter().any(|hit| matches!(hit.pick, Pick::Run(_))),
+                "blank query listed a conversation: {hits:?}"
+            );
+        }
+
+        // Differential check against a flat reference sequence.
+        let mut expected: Vec<Hit> = Vec::new();
+        if !query.is_blank() {
+            for (words, hit) in &runs {
+                if query.matches(words) {
+                    expected.push(hit.clone());
+                }
+            }
+        }
+        for hit in projects.iter().chain(actions.iter()) {
+            if query.matches(&hit.label) {
+                expected.push(hit.clone());
+            }
+        }
+        expected.truncate(SHOWN);
+        assert_eq!(hits, expected);
+    }
+
+    #[test]
+    fn a_blank_query_skips_conversations_and_caps_the_list() {
+        let blank = Query::new("  ");
+        assert!(
+            matching_hits(
+                &blank,
+                Vec::<(String, Hit)>::new(),
+                Vec::new(),
+                Vec::new()
+            )
+            .is_empty()
+        );
+        let runs = vec![(
+            "fix auth".to_owned(),
+            Hit {
+                label: "fix auth".into(),
+                detail: "run in core".into(),
+                glyph: Icon::Chat,
+                pick: Pick::Run(RunId("r0".into())),
+            },
+        )];
+        let projects: Vec<Hit> = (0..5)
+            .map(|n| Hit {
+                label: format!("proj-{n}"),
+                detail: "project".into(),
+                glyph: Icon::Repo,
+                pick: Pick::Project(ProjectId(format!("p{n}"))),
+            })
+            .collect();
+        let actions: Vec<Hit> = (0..6)
+            .map(|n| Hit {
+                label: format!("act-{n}"),
+                detail: "action".into(),
+                glyph: Icon::Plus,
+                pick: Pick::AddRepo,
+            })
+            .collect();
+
+        let on_blank =
+            matching_hits(&blank, runs.clone(), projects.clone(), actions);
+        assert_eq!(on_blank.len(), SHOWN);
+        assert!(matches!(on_blank[0].pick, Pick::Project(_)));
+        assert_eq!(on_blank[4].label, "proj-4");
+        assert_eq!(on_blank[5].label, "act-0");
+
+        let on_fix =
+            matching_hits(&Query::new("fix"), runs, projects, Vec::new());
+        assert_eq!(on_fix.len(), 1);
+        assert_eq!(on_fix[0].pick, Pick::Run(RunId("r0".into())));
+    }
+
+    #[test]
+    fn a_runs_hit_names_its_kind_and_whether_it_closed() {
+        let mut root =
+            RunView::new(RunId("r".into()), "Ship search", "coder", "m");
+        assert_eq!(
+            run_hit(&root, "app", false),
+            Hit {
+                label: "Ship search".into(),
+                detail: "run in app".into(),
+                glyph: Icon::Chat,
+                pick: Pick::Run(RunId("r".into())),
+            }
+        );
+
+        root.origin = Origin::Fork {
+            from: RunId("main".into()),
+            turn: 2,
+        };
+        assert_eq!(
+            run_hit(&root, "app", true),
+            Hit {
+                label: "Ship search".into(),
+                detail: "chat in app · closed".into(),
+                glyph: Icon::Fork,
+                pick: Pick::Run(RunId("r".into())),
+            }
+        );
+
+        root.origin = Origin::SubAgent {
+            parent: RunId("main".into()),
+        };
+        assert_eq!(run_hit(&root, "app", false).detail, "sub-agent in app");
+        assert_eq!(run_hit(&root, "app", false).glyph, Icon::Chat);
     }
 }

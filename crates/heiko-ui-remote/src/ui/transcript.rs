@@ -86,7 +86,7 @@ fn hang(compact: bool) -> Hang {
 
 /// What an item is, for the room above it and for the turn's line.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-enum Kind {
+pub enum ItemKind {
     /// What the person wrote, or heiko in their place: it breaks the
     /// line.
     Message,
@@ -98,8 +98,8 @@ enum Kind {
     Gap,
 }
 
-impl Kind {
-    fn of(item: &Item) -> Self {
+impl ItemKind {
+    pub fn of(item: &Item) -> Self {
         match item {
             Item::User(_) | Item::Heiko(_) | Item::Pictures(_) => Self::Message,
             Item::Text(_) => Self::Said,
@@ -113,42 +113,125 @@ impl Kind {
     }
 
     /// Whether the turn's line runs beside it.
-    fn on_line(self) -> bool {
+    pub fn on_line(self) -> bool {
         matches!(self, Self::Said | Self::Row)
     }
 }
 
-/// The room between an item and the one before it: rows that follow one
-/// another touch, what is said stands apart from rows, and a message
-/// stands apart from everything, by the column's gap (20 px, a phone's
-/// 16).
-fn room(before: Option<Kind>, kind: Kind, compact: bool) -> gpui::Rems {
+/// The room between an item and the one before it, in `sp` steps: rows
+/// that follow one another touch, what is said stands apart from rows,
+/// and a message stands apart from everything, by the column's gap
+/// (20 px, a phone's 16).
+pub fn room_steps(
+    before: Option<ItemKind>,
+    kind: ItemKind,
+    compact: bool,
+) -> f32 {
     match (before, kind) {
-        (None, _) | (_, Kind::Gap) | (Some(Kind::Row), Kind::Row) => sp(0.),
-        (Some(Kind::Message), _) | (_, Kind::Message) => {
-            sp(if compact { 4. } else { 5. })
+        (None, _)
+        | (_, ItemKind::Gap)
+        | (Some(ItemKind::Row), ItemKind::Row) => 0.,
+        (Some(ItemKind::Message), _) | (_, ItemKind::Message) => {
+            if compact {
+                4.
+            } else {
+                5.
+            }
         }
-        _ => sp(3.5),
+        _ => 3.5,
     }
 }
 
 /// How the turn's line runs beside one thing on it.
-#[derive(Clone, Copy, Default)]
-struct Line {
+#[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
+pub struct LineJoin {
     /// Up through the room above, to the item before; else it starts at
     /// the content's first icon.
-    joined: bool,
+    pub joined: bool,
     /// The last thing on the line before a message or the end of the
     /// chat: the line stops short of its foot, as a feed's does
     /// (`.feed`'s 8 px).
-    last: bool,
+    pub last: bool,
+}
+
+/// Where one item stands on the transcript's spine (ADR 0074), planned
+/// before anything is drawn.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct RowPlan {
+    /// What the item is, as drawn.
+    pub kind: ItemKind,
+    /// The room above it, in `sp` steps.
+    pub room_steps: f32,
+    /// How the turn's line runs beside it.
+    pub line: LineJoin,
+}
+
+/// Plans the item at `at` of a transcript of `len` items from the items
+/// around it, nearest first, so a list that builds only the items in
+/// view reads only their neighbours.
+///
+/// `kind_at` says what each item is as drawn: a call folded away draws
+/// nothing, a [`ItemKind::Gap`], and gaps neither take room nor break
+/// the line. When `closing_stop`, the last item is a stop the end card
+/// draws, and the line does not look ahead to it. `ending_draws` says
+/// whether the end of the chat draws something for the line to run on
+/// into; it is asked only when nothing on the line follows the item.
+pub fn plan_row(
+    at: usize,
+    len: usize,
+    kind_at: impl Fn(usize) -> ItemKind,
+    closing_stop: bool,
+    ending_draws: impl FnOnce() -> bool,
+    compact: bool,
+) -> RowPlan {
+    let kind = kind_at(at);
+    let before = (0..at)
+        .rev()
+        .map(&kind_at)
+        .find(|kind| *kind != ItemKind::Gap);
+    let ahead = if closing_stop {
+        len.saturating_sub(1)
+    } else {
+        len
+    };
+    let after = (at + 1..ahead)
+        .map(&kind_at)
+        .find(|kind| *kind != ItemKind::Gap);
+    RowPlan {
+        kind,
+        room_steps: room_steps(before, kind, compact),
+        line: LineJoin {
+            joined: before.is_some_and(ItemKind::on_line),
+            last: !after.map_or_else(ending_draws, ItemKind::on_line),
+        },
+    }
+}
+
+/// Plans where every item of `items` stands on the transcript's spine
+/// (ADR 0074) before anything is drawn, when no call is folded away by
+/// a plugin and no end card follows the items.
+pub fn plan_transcript_rows(items: &[Item], compact: bool) -> Vec<RowPlan> {
+    let len = items.len();
+    let closing_stop = matches!(items.last(), Some(Item::Stop { .. }));
+    (0..len)
+        .map(|at| {
+            plan_row(
+                at,
+                len,
+                |i| ItemKind::of(&items[i]),
+                closing_stop,
+                || false,
+                compact,
+            )
+        })
+        .collect()
 }
 
 /// `content` on the turn's line, `above` under what came before.
 fn on_line(
     content: AnyElement,
     above: gpui::Rems,
-    line: Line,
+    line: LineJoin,
     t: &Theme,
 ) -> Div {
     let drawn = feed_line(line.joined, t)
@@ -293,8 +376,27 @@ pub fn item(
         Some(Item::Tool(card)) => folded(ws, run, card),
         _ => None,
     };
+    // Where the item stands on the turn's line, planned from the items
+    // around it: a call folded away is a gap, and the run's last stop
+    // is the end card's. At the chat's end, the line runs on into what
+    // the end draws, when it is drawn.
+    let plan = plan_row(
+        index,
+        run.items.len(),
+        |at| {
+            if folded_at(at) == Some(Folded::Away) {
+                ItemKind::Gap
+            } else {
+                ItemKind::of(&run.items[at])
+            }
+        },
+        matches!(run.items.last(), Some(Item::Stop { .. })),
+        || ended && Ending::of(ws, run, compact, t, cx).draws(),
+        compact,
+    );
     let nothing = match item {
-        Item::Tool(_) => folded_at(index) == Some(Folded::Away),
+        // A call is a gap only when it is folded away.
+        Item::Tool(_) => plan.kind == ItemKind::Gap,
         Item::Thinking {
             text,
             secs: Some(_),
@@ -310,36 +412,13 @@ pub fn item(
             .map_or("", |(_, card)| card.call_id.as_str());
         ws.stretch_folded(&run.id, first, default)
     });
-    let kind = Kind::of(item);
-    let before = (0..index)
-        .rev()
-        .filter(|at| folded_at(*at) != Some(Folded::Away))
-        .map(|at| Kind::of(&run.items[at]))
-        .find(|kind| *kind != Kind::Gap);
-    let above = room(before, kind, compact);
-    let joined = before.is_some_and(Kind::on_line);
-    // What comes next on the line: a message, or nothing at the end of
-    // the chat, and the line stops short of this item's foot.
-    let last_at = run.items.len().saturating_sub(1);
-    let last = !(index + 1..run.items.len())
-        .filter(|at| folded_at(*at) != Some(Folded::Away))
-        .filter(|at| {
-            !(*at == last_at && matches!(run.items[*at], Item::Stop { .. }))
-        })
-        .map(|at| Kind::of(&run.items[at]))
-        .find(|kind| *kind != Kind::Gap)
-        .map_or_else(
-            // At the chat's end, the line runs on into what the end
-            // draws, when it is drawn.
-            || ended && Ending::of(ws, run, compact, t, cx).draws(),
-            Kind::on_line,
-        );
+    let above = sp(plan.room_steps);
     let parts = shown.len();
     let mut drawn: Vec<AnyElement> = Vec::new();
     for (at, part) in shown.into_iter().enumerate() {
-        let line = Line {
-            joined,
-            last: last && at + 1 == parts,
+        let line = LineJoin {
+            last: plan.line.last && at + 1 == parts,
+            ..plan.line
         };
         match part {
             Shown::Item(_) if nothing => {}
@@ -349,7 +428,7 @@ pub fn item(
                 else {
                     continue;
                 };
-                drawn.push(if kind.on_line() {
+                drawn.push(if plan.kind.on_line() {
                     on_line(content, above, line, t).into_any_element()
                 } else {
                     div().w_full().pt(above).child(content).into_any_element()
@@ -363,7 +442,7 @@ pub fn item(
                 on_line(
                     more_row(run, stretch, hidden, folded, t, cx),
                     sp(0.),
-                    Line {
+                    LineJoin {
                         joined: true,
                         ..line
                     },
@@ -490,15 +569,15 @@ fn end(
         .items
         .iter()
         .rev()
-        .map(Kind::of)
-        .find(|kind| *kind != Kind::Gap);
-    let joined = before.is_some_and(Kind::on_line);
+        .map(ItemKind::of)
+        .find(|kind| *kind != ItemKind::Gap);
+    let joined = before.is_some_and(ItemKind::on_line);
     let Ending { waited, cards } = Ending::of(ws, run, compact, t, cx);
     let waiting = waited.map(|waited| {
         on_line(
             reasoning_row("", None, Some(waited), None, false, t),
-            room(before, Kind::Row, compact),
-            Line {
+            sp(room_steps(before, ItemKind::Row, compact)),
+            LineJoin {
                 joined,
                 last: cards.is_empty(),
             },
@@ -523,7 +602,7 @@ fn end(
             on_line(
                 cards,
                 above,
-                Line {
+                LineJoin {
                     joined: joined || waiting.is_some(),
                     last: true,
                 },
@@ -598,7 +677,7 @@ pub fn tail(
                         (true, true) => 4.,
                         (true, false) => 5.,
                     }),
-                    Line::default(),
+                    LineJoin::default(),
                     t,
                 ),
                 compact,
@@ -618,7 +697,7 @@ pub fn tail(
 pub fn tail_from(items: &[Item], after: usize, take: usize) -> usize {
     let last = items.len().saturating_sub(1);
     let drawn = |at: usize, item: &Item| {
-        Kind::of(item) != Kind::Gap
+        ItemKind::of(item) != ItemKind::Gap
             && !(matches!(item, Item::Stop { .. }) && at == last)
     };
     let mut left = take;
@@ -2134,9 +2213,388 @@ fn rewrite(
 }
 
 #[cfg(test)]
-mod line_tests {
-    use super::{Kind, room, short};
-    use crate::{theme::sp, view::Item};
+mod tests {
+    use std::{cell::Cell, sync::Arc, time::Duration};
+
+    use hegel::{
+        TestCase,
+        generators::{self as gs},
+    };
+    use heiko_agent::event::StopReason;
+    use heiko_ui_plugin::CallData;
+
+    use super::{
+        ItemKind,
+        LineJoin,
+        RowPlan,
+        plan_row,
+        plan_transcript_rows,
+        room_steps,
+        short,
+        split_attachments,
+    };
+    use crate::view::{Item, ToolCard, ToolState};
+
+    hegel::pretty_print_as_debug!(ItemKind);
+    hegel::pretty_print_as_debug!(Item);
+
+    /// A transcript as the spine plan reads it.
+    struct Spine<'a> {
+        kinds: &'a [ItemKind],
+        closing_stop: bool,
+        ending_draws: bool,
+        compact: bool,
+    }
+
+    impl Spine<'_> {
+        /// Every item's plan, as the renderer asks for each one.
+        fn plan(&self) -> Vec<RowPlan> {
+            (0..self.kinds.len())
+                .map(|at| self.plan_at(at, &Cell::new(0)))
+                .collect()
+        }
+
+        /// The plan of the item at `at`, counting in `asked` how often
+        /// it asked whether the ending draws.
+        fn plan_at(&self, at: usize, asked: &Cell<usize>) -> RowPlan {
+            plan_row(
+                at,
+                self.kinds.len(),
+                |at| self.kinds[at],
+                self.closing_stop,
+                || {
+                    asked.set(asked.get() + 1);
+                    self.ending_draws
+                },
+                self.compact,
+            )
+        }
+
+        /// The plan as ADR 0074 says it, in two passes: down the chat
+        /// for what stands above each item, then up it for what follows.
+        fn reference(&self) -> Vec<RowPlan> {
+            let message_room = if self.compact { 4. } else { 5. };
+            let mut above: Option<ItemKind> = None;
+            let mut plans = Vec::new();
+            for &kind in self.kinds {
+                let room = if kind == ItemKind::Gap || above.is_none() {
+                    0.
+                } else if kind == ItemKind::Message
+                    || above == Some(ItemKind::Message)
+                {
+                    message_room
+                } else if kind == ItemKind::Row && above == Some(ItemKind::Row)
+                {
+                    0.
+                } else {
+                    3.5
+                };
+                plans.push(RowPlan {
+                    kind,
+                    room_steps: room,
+                    line: LineJoin {
+                        joined: matches!(
+                            above,
+                            Some(ItemKind::Said | ItemKind::Row)
+                        ),
+                        last: false,
+                    },
+                });
+                if kind != ItemKind::Gap {
+                    above = Some(kind);
+                }
+            }
+            // Past the last item, the line breaks unless the ending
+            // draws; the closing stop is the end card's, not the line's.
+            let mut breaks_after = !self.ending_draws;
+            let looked_at = if self.closing_stop {
+                self.kinds.len().saturating_sub(1)
+            } else {
+                self.kinds.len()
+            };
+            for at in (0..self.kinds.len()).rev() {
+                plans[at].line.last = breaks_after;
+                let kind = self.kinds[at];
+                if at < looked_at && kind != ItemKind::Gap {
+                    breaks_after = kind == ItemKind::Message;
+                }
+            }
+            plans
+        }
+    }
+
+    fn sample_call() -> Item {
+        Item::Tool(Box::new(ToolCard {
+            call_id: "c-1".into(),
+            tool: "read".into(),
+            summary: String::new(),
+            state: ToolState::Done { summary: None },
+            data: Arc::new(CallData::default()),
+            dropped: None,
+            cut: None,
+            size: 0,
+            anchors: Vec::new(),
+        }))
+    }
+
+    fn sample_stop(stop: StopReason) -> Item {
+        Item::Stop {
+            stop,
+            turns: 1,
+            tokens: 10,
+            cost: 0.0,
+            plugin_cost: 0.0,
+        }
+    }
+
+    #[hegel::composite]
+    fn transcript_items(tc: &TestCase) -> Vec<Item> {
+        let palette = vec![
+            Item::User("go".into()),
+            Item::Heiko("conflict".into()),
+            Item::Pictures(Vec::new()),
+            Item::Text("done".into()),
+            Item::TurnEnd { turn: 1 },
+            sample_stop(StopReason::Stop),
+            sample_stop(StopReason::Cancelled),
+            sample_stop(StopReason::Error("boom".into())),
+            sample_call(),
+            Item::Thinking {
+                text: "hm".into(),
+                secs: Some(1),
+            },
+            Item::Retry {
+                attempt: 1,
+                delay: Duration::from_secs(1),
+                error: "timeout".into(),
+            },
+            Item::Rewrite {
+                plugin: "compact".into(),
+                tokens: Some((100, 40)),
+                key: None,
+                idle: false,
+            },
+            Item::Anchor {
+                plugin: "luau-plugins".into(),
+                key: "note-0".into(),
+                by: None,
+            },
+        ];
+        tc.draw(gs::vecs(gs::sampled_from(palette)).max_size(24))
+    }
+
+    #[hegel::composite]
+    fn kinds(tc: &TestCase) -> Vec<ItemKind> {
+        tc.draw(
+            gs::vecs(gs::sampled_from(vec![
+                ItemKind::Row,
+                ItemKind::Said,
+                ItemKind::Message,
+                ItemKind::Gap,
+            ]))
+            .max_size(24),
+        )
+    }
+
+    /// `plan_transcript_rows` projects any `Item` slice onto ADR 0074's
+    /// two-pass reference spine: `Message` items break the line, `Gap`
+    /// items never double-space or break continuity, `joined` holds iff
+    /// the preceding non-gap item was on the line, and `last` holds iff
+    /// the next non-gap item (before any closing `Item::Stop`) breaks the
+    /// line or the transcript ends.
+    #[hegel::test(test_cases = 400)]
+    fn plan_transcript_rows_keeps_adr_0074s_laws(tc: TestCase) {
+        let items = tc.draw(transcript_items());
+        let compact = tc.draw(gs::booleans());
+        let plans = plan_transcript_rows(&items, compact);
+        assert_eq!(plans.len(), items.len());
+
+        let mapped_kinds: Vec<ItemKind> =
+            items.iter().map(ItemKind::of).collect();
+        let closing_stop = matches!(items.last(), Some(Item::Stop { .. }));
+        let reference = Spine {
+            kinds: &mapped_kinds,
+            closing_stop,
+            ending_draws: false,
+            compact,
+        }
+        .reference();
+        assert_eq!(plans, reference);
+
+        let looked_at = items.len() - usize::from(closing_stop);
+        for (at, plan) in plans.iter().enumerate() {
+            assert_eq!(plan.kind, mapped_kinds[at]);
+            if plan.kind == ItemKind::Gap {
+                assert_eq!(plan.room_steps, 0.);
+            }
+            let prev_non_gap = mapped_kinds[..at]
+                .iter()
+                .copied()
+                .rfind(|k| *k != ItemKind::Gap);
+            assert_eq!(
+                plan.line.joined,
+                prev_non_gap.is_some_and(ItemKind::on_line),
+                "joined law at {at}"
+            );
+            let next_non_gap = mapped_kinds[(at + 1).min(looked_at)..looked_at]
+                .iter()
+                .copied()
+                .find(|k| *k != ItemKind::Gap);
+            assert_eq!(
+                plan.line.last,
+                next_non_gap.is_none_or(|k| !k.on_line()),
+                "last law at {at}"
+            );
+        }
+    }
+
+    /// Every item's plan is what ADR 0074's laws say, read off an
+    /// independent two-pass reference: a message breaks the line, gaps
+    /// take no room and break nothing, an item is joined iff the item on
+    /// the line above it is on the line, and it is last iff what follows
+    /// it is a message or an ending that draws nothing. The ending is
+    /// asked only when nothing follows on the line.
+    #[hegel::test(test_cases = 400)]
+    fn the_spine_plan_keeps_adr_0074s_laws(tc: TestCase) {
+        let kinds = tc.draw(kinds());
+        let closing_stop = tc.draw(gs::booleans()) && !kinds.is_empty();
+        let spine = Spine {
+            kinds: &kinds,
+            closing_stop,
+            ending_draws: tc.draw(gs::booleans()),
+            compact: tc.draw(gs::booleans()),
+        };
+        let reference = spine.reference();
+        assert_eq!(spine.plan(), reference);
+        let looked_at = kinds.len() - usize::from(closing_stop);
+        for (at, plan) in reference.iter().enumerate() {
+            // A message breaks the line: nothing after it joins up
+            // through it, and what stands above it is the line's last.
+            let above = kinds[..at].iter().rfind(|k| **k != ItemKind::Gap);
+            if above == Some(&ItemKind::Message) {
+                assert!(!plan.line.joined, "joined through a message at {at}");
+            }
+            let next = kinds[(at + 1).min(looked_at)..looked_at]
+                .iter()
+                .find(|k| **k != ItemKind::Gap);
+            if next == Some(&ItemKind::Message) {
+                assert!(plan.line.last, "line runs into a message at {at}");
+            }
+            let asked = Cell::new(0);
+            spine.plan_at(at, &asked);
+            assert_eq!(asked.get(), usize::from(next.is_none()), "at {at}");
+        }
+    }
+
+    /// Gaps never double the room or break the line: putting gaps
+    /// anywhere before the closing stop leaves every other item's plan
+    /// as it was.
+    #[hegel::test(test_cases = 400)]
+    fn gaps_change_no_other_items_plan(tc: TestCase) {
+        let kinds = tc.draw(kinds());
+        let closing_stop = tc.draw(gs::booleans()) && !kinds.is_empty();
+        let ending_draws = tc.draw(gs::booleans());
+        let compact = tc.draw(gs::booleans());
+        // How many gaps go before each item, and after the last one
+        // unless the last is the closing stop.
+        let slots = kinds.len() + usize::from(!closing_stop);
+        let gaps = tc.draw(
+            gs::vecs(gs::integers::<usize>().max_value(3))
+                .min_size(slots)
+                .max_size(slots),
+        );
+        let mut spaced = Vec::new();
+        let mut moved = Vec::new();
+        for (at, kind) in kinds.iter().enumerate() {
+            spaced.extend(std::iter::repeat_n(ItemKind::Gap, gaps[at]));
+            moved.push(spaced.len());
+            spaced.push(*kind);
+        }
+        if !closing_stop {
+            spaced
+                .extend(std::iter::repeat_n(ItemKind::Gap, gaps[kinds.len()]));
+        }
+        let plan = |kinds: &[ItemKind]| {
+            Spine {
+                kinds,
+                closing_stop,
+                ending_draws,
+                compact,
+            }
+            .plan()
+        };
+        let plain = plan(&kinds);
+        let spaced = plan(&spaced);
+        for (at, to) in moved.into_iter().enumerate() {
+            assert_eq!(spaced[to], plain[at], "item {at} moved to {to}");
+        }
+    }
+
+    fn plan_of(
+        kinds: &[ItemKind],
+        closing_stop: bool,
+        ending_draws: bool,
+    ) -> Vec<RowPlan> {
+        Spine {
+            kinds,
+            closing_stop,
+            ending_draws,
+            compact: false,
+        }
+        .plan()
+    }
+
+    #[test]
+    fn a_message_breaks_the_line() {
+        use ItemKind::{Message, Row};
+        let plans = plan_of(&[Row, Message, Row], false, false);
+        assert!(plans[0].line.last);
+        assert!(!plans[2].line.joined);
+        assert_eq!(plans[1].room_steps, 5.);
+        assert_eq!(plans[2].room_steps, 5.);
+    }
+
+    #[test]
+    fn gaps_take_no_room_and_keep_the_line() {
+        use ItemKind::{Gap, Row, Said};
+        let plans = plan_of(&[Said, Gap, Gap, Row], false, false);
+        assert_eq!(plans[1].room_steps, 0.);
+        assert_eq!(plans[2].room_steps, 0.);
+        assert!(!plans[0].line.last && plans[3].line.joined);
+        assert_eq!(plans[3].room_steps, 3.5);
+        // A gap above the first item does not join it to anything.
+        let plans = plan_of(&[Gap, Row], false, false);
+        assert!(!plans[1].line.joined);
+        assert_eq!(plans[1].room_steps, 0.);
+    }
+
+    #[test]
+    fn the_line_runs_on_into_an_ending_that_draws() {
+        use ItemKind::{Gap, Row};
+        assert!(!plan_of(&[Row, Gap], false, true)[0].line.last);
+        assert!(plan_of(&[Row, Gap], false, false)[0].line.last);
+    }
+
+    /// The run's last stop is the end card's: the line does not run
+    /// into it, though it is itself a row on the line.
+    #[test]
+    fn a_closing_stop_is_left_to_the_end_card() {
+        use ItemKind::Row;
+        let plans = plan_of(&[Row, Row], true, false);
+        assert!(plans[0].line.last);
+        assert!(plans[1].line.joined && plans[1].line.last);
+        assert!(!plan_of(&[Row, Row], false, false)[0].line.last);
+    }
+
+    /// What the agent said after a message stands under it, on a line
+    /// of its own that starts there.
+    #[test]
+    fn words_after_a_message_start_the_line() {
+        use ItemKind::{Message, Said};
+        let plans = plan_of(&[Message, Said], false, false);
+        assert_eq!(plans[0].room_steps, 0.);
+        assert!(!plans[1].line.joined && plans[1].line.last);
+    }
 
     #[test]
     fn a_row_says_a_plugins_name_without_heikos() {
@@ -2148,44 +2606,68 @@ mod line_tests {
     /// did is on it, and what draws nothing takes no room.
     #[test]
     fn items_are_messages_words_rows_or_gaps() {
-        assert_eq!(Kind::of(&Item::User("go".into())), Kind::Message);
-        assert_eq!(Kind::of(&Item::Text("done".into())), Kind::Said);
-        assert_eq!(Kind::of(&Item::TurnEnd { turn: 1 }), Kind::Gap);
+        assert_eq!(ItemKind::of(&Item::User("go".into())), ItemKind::Message);
+        assert_eq!(ItemKind::of(&Item::Text("done".into())), ItemKind::Said);
+        assert_eq!(ItemKind::of(&Item::TurnEnd { turn: 1 }), ItemKind::Gap);
         let reasoning = Item::Thinking {
             text: String::new(),
             secs: Some(1),
         };
-        assert_eq!(Kind::of(&reasoning), Kind::Row);
+        assert_eq!(ItemKind::of(&reasoning), ItemKind::Row);
         let anchor = Item::Anchor {
             plugin: "luau-plugins".into(),
             key: "note-0".into(),
             by: Some("heiko-goal".into()),
         };
-        assert_eq!(Kind::of(&anchor), Kind::Row);
-        assert!(!Kind::Message.on_line());
-        assert!(Kind::Said.on_line() && Kind::Row.on_line());
+        assert_eq!(ItemKind::of(&anchor), ItemKind::Row);
+        assert!(!ItemKind::Message.on_line());
+        assert!(ItemKind::Said.on_line() && ItemKind::Row.on_line());
     }
 
     /// Rows that follow one another touch; anything else stands apart.
     #[test]
     fn rows_touch_and_words_stand_apart() {
+        use ItemKind::{Message, Row, Said};
         for compact in [false, true] {
-            assert_eq!(room(Some(Kind::Row), Kind::Row, compact), sp(0.));
-            assert_eq!(room(Some(Kind::Said), Kind::Row, compact), sp(3.5));
-            assert_eq!(room(Some(Kind::Row), Kind::Said, compact), sp(3.5));
-            assert_eq!(room(None, Kind::Message, compact), sp(0.));
+            assert_eq!(room_steps(Some(Row), Row, compact), 0.);
+            assert_eq!(room_steps(Some(Said), Row, compact), 3.5);
+            assert_eq!(room_steps(Some(Row), Said, compact), 3.5);
+            assert_eq!(room_steps(None, Message, compact), 0.);
         }
-        assert_eq!(room(Some(Kind::Message), Kind::Row, false), sp(5.));
-        assert_eq!(room(Some(Kind::Row), Kind::Message, false), sp(5.));
+        assert_eq!(room_steps(Some(Message), Row, false), 5.);
+        assert_eq!(room_steps(Some(Row), Message, false), 5.);
         // A phone's column has a 16 px gap (`.pbody.pad`).
-        assert_eq!(room(Some(Kind::Message), Kind::Row, true), sp(4.));
-        assert_eq!(room(Some(Kind::Row), Kind::Message, true), sp(4.));
+        assert_eq!(room_steps(Some(Message), Row, true), 4.);
+        assert_eq!(room_steps(Some(Row), Message, true), 4.);
     }
-}
 
-#[cfg(test)]
-mod attachment_tests {
-    use super::split_attachments;
+    #[test]
+    fn empty_transcript_plans_no_rows() {
+        assert_eq!(plan_transcript_rows(&[], false), Vec::<RowPlan>::new());
+        assert_eq!(plan_transcript_rows(&[], true), Vec::<RowPlan>::new());
+    }
+
+    /// A non-quiet `Item::Stop` mid-transcript draws as a row and keeps
+    /// the line going, whereas at the very end `content` yields `None` so
+    /// the end card draws it instead — and the item before it ends the
+    /// line when no end card follows.
+    #[test]
+    fn plan_transcript_rows_leaves_a_trailing_stop_to_the_end_card() {
+        let mid_stop = vec![
+            sample_call(),
+            sample_stop(StopReason::Error("rate limit".into())),
+            Item::Text("recovered".into()),
+        ];
+        let mid_plans = plan_transcript_rows(&mid_stop, false);
+        assert!(!mid_plans[0].line.last);
+        assert!(mid_plans[1].line.joined && !mid_plans[1].line.last);
+        assert!(mid_plans[2].line.joined && mid_plans[2].line.last);
+
+        let end_stop =
+            vec![sample_call(), sample_stop(StopReason::Error("boom".into()))];
+        let end_plans = plan_transcript_rows(&end_stop, false);
+        assert!(end_plans[0].line.last);
+    }
 
     #[test]
     fn attached_files_are_named_not_shown() {
