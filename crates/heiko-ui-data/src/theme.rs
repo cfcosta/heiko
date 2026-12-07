@@ -1,7 +1,7 @@
 //! The design language as plain values (ADR 0055, ADR 0060, ADR 0075):
 //! semantic tones and tool kinds, and every color, type size, radius,
-//! spacing step and control size the interface uses. `heiko-ui-kit`
-//! builds its GPUI theme from these, and any other renderer can too, so
+//! spacing step and control size the interface uses. `heiko-ui-kit-rune`
+//! builds its Rune theme from these, and any other renderer can too, so
 //! both draw from one source.
 //!
 //! - Colors are [`Color`]s, `0xRRGGBBAA`, gathered in [`Palette::HEIKO`].

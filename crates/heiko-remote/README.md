@@ -4,7 +4,7 @@ What crosses between heiko on a phone and the heiko running on a computer. The
 phone runs no agent: it pairs with the computer, shows its runs and steers
 them. This crate holds the pairing code, the TLS identity the phone trusts
 by fingerprint, the paired devices, the wire frames, and both sides of the
-connection. It has no GPUI in it, so a host without a window could serve it.
+connection. It has no UI toolkit in it, so a host without a window could serve it.
 
 ## What it provides
 

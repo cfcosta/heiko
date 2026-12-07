@@ -1,6 +1,6 @@
 //! Toolkit-free UI state, view models, CRDTs, headless workspace, and remote
-//! state machine shared by heiko's GPUI (`heiko-ui-remote`) and Rune
-//! (`heiko-ui-rune`) frontends.
+//! state machine shared by heiko's Rune (`heiko-ui-rune`) and headless
+//! (`heiko-ui`) frontends.
 
 pub mod attention;
 pub mod blobs;

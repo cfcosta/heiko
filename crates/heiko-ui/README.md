@@ -19,7 +19,7 @@ It is a library: the `heiko` app (`crates/heiko`) is the binary.
 | `notify`      | When to notify while the window is not focused (`Notifier`), through the `heiko.notify` slot (`Slotted`) |
 | `metered`     | decider requests counted for the Plugins screen: `Metered`                                               |
 
-`Host` owns a tokio runtime beside GPUI's executor. A new run starts on that
+`Host` owns a tokio runtime beside the UI event loop. A new run starts on that
 runtime; a task reads its events and sends them to the workspace on the UI
 thread. Each repository is cloned into a checkout under
 `$XDG_DATA_HOME/heiko/repos`, and each run gets a jj workspace there with a
@@ -89,7 +89,7 @@ Pushing runs `git` through jj-lib, so `git` must be on `PATH`.
 cargo nextest run --release -p heiko-ui
 ```
 
-The tests drive the real host and the workspace in GPUI's test app, with
+The tests drive the real host and the workspace in headless tests, with
 scripted models, so they need no sign-in and no network:
 
 - `tests/host.rs`, `tests/landing.rs`, `tests/forecast.rs` and

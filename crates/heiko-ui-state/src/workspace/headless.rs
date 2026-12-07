@@ -2,7 +2,7 @@
 //! written as a plain function of state (`fn view(s: &State, cx) -> El`)
 //! reads, and the verbs it calls.
 //!
-//! [`HeadlessWorkspace`] mirrors what the GPUI [`super::Workspace`] keeps
+//! [`HeadlessWorkspace`] mirrors what a frontend workspace keeps
 //! and does for navigation, onboarding, the project switcher and the
 //! collaborative composer draft. It never emits: every verb returns the
 //! [`WorkspaceEvent`]s the host should carry out. Text fields are

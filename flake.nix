@@ -113,7 +113,7 @@
                   includeSystemImages = false;
                 }).androidsdk;
 
-              # heiko (GPUI) links xcb and xkbcommon, and loads Vulkan,
+              # heiko (Rune) links xcb and xkbcommon, and loads Vulkan,
               # Wayland and X11 at runtime.
               guiLibs = pkgs.lib.optionals pkgs.stdenv.hostPlatform.isLinux (
                 with pkgs;
@@ -237,7 +237,7 @@
                   done
                 '';
 
-                # GPUI opens Vulkan, Wayland and X11 with dlopen, so the
+                # Rune opens Vulkan, Wayland and X11 with dlopen, so the
                 # binary needs them on its library path. jj-lib's push
                 # runs `git`, the one thing heiko runs it for (ADR 0023).
                 # An agent's commands run in `bwrap` (ADR 0037).
@@ -268,7 +268,7 @@
                 '';
 
                 meta = {
-                  description = "A GPUI interface for heiko agents";
+                  description = "A Rune interface for heiko agents";
                   homepage = "https://github.com/cfcosta/heiko";
                   license = pkgs.lib.licenses.mit;
                   mainProgram = "heiko";

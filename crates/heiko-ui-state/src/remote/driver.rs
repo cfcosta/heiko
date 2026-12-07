@@ -1,5 +1,5 @@
 //! Pure-Tokio channel driver (`remote::drive` / [`RemoteChannels`]) with zero
-//! GPUI dependency (ADR 0028, symmetric to `Host::drive`).
+//! UI-toolkit dependency (ADR 0028, symmetric to `Host::drive`).
 //!
 //! Runs [`RemoteMachine`] on a dedicated Tokio runtime, executing network
 //! handshakes (`heiko_remote::client`), camera QR scans, and coalesced
@@ -450,7 +450,7 @@ impl Drop for RemoteHandle {
     }
 }
 
-/// Channels and lifecycle handle connecting any frontend (GPUI [`super::connect`]
+/// Channels and lifecycle handle connecting any frontend (Rune or headless
 /// or a headless Tokio client) to a running [`drive`] loop.
 pub struct RemoteChannels {
     /// Sender for [`WorkspaceEvent`]s, [`PairRequest`]s, anti-entropy
@@ -859,7 +859,7 @@ async fn run_connection_reader(
     ));
 }
 
-/// Starts the pure-Tokio phone remote channel driver with zero GPUI
+/// Starts the pure-Tokio phone remote channel driver with zero UI-toolkit
 /// dependency, symmetric to `Host::drive`.
 ///
 /// Cold-start restoration outputs (`RestoreReplica` or `RestoreClassA`,

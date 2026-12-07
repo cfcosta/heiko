@@ -1,6 +1,6 @@
 # A hosted runner starts with about 14 GB free on /, where the nix
 # store and the target directory both go; a build of the workspace
-# with GPUI and its tests needs more. This drops the toolchains heiko
+# with Rune and its tests needs more. This drops the toolchains heiko
 # never uses, before nix is installed. That includes the runner's own
 # rustup: Rust comes from the dev shell, and rust-cache hashes every
 # rustup toolchain it finds into its key, so the runner's, updated

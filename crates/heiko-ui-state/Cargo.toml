@@ -1,6 +1,6 @@
 [package]
 name = "heiko-ui-state"
-description = "Toolkit-free UI state, view models, CRDTs, headless workspace, and remote state machine shared by heiko's GPUI and Rune frontends."
+description = "Toolkit-free UI state, view models, CRDTs, headless workspace, and remote state machine shared by heiko's desktop, mobile, and headless frontends."
 version.workspace = true
 edition.workspace = true
 repository.workspace = true

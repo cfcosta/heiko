@@ -296,7 +296,7 @@ impl<P: UiPlugin> Manifest<P> {
         }
     }
 
-    /// Binds `key`, as gpui spells it (`ctrl-2`), in the workspace:
+    /// Binds `key`, using a key spec (`ctrl-2`), in the workspace:
     /// pressing it runs `press` with the project the person is in,
     /// which navigates to a page ([`crate::Handle::navigate`]) or asks the host
     /// half ([`crate::Handle::act`]). A key heiko binds itself stays heiko's,
@@ -315,7 +315,7 @@ impl<P: UiPlugin> Manifest<P> {
     }
 
     /// Keys that come and go with what the plugin knows (ADR 0068):
-    /// `list` gives the key specs (as gpui spells them, e.g. `ctrl-2`,
+    /// `list` gives the key specs (e.g. `ctrl-2`,
     /// `alt-g`) from the plugin's data, and `press` runs when one is
     /// pressed. A static [`Self::key`] wins over a listed key of the
     /// same stroke.

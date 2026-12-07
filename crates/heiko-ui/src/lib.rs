@@ -4,7 +4,7 @@
 //! carries it (heiko-phones).
 //!
 //! [`host::Host`] is the wiring for a real coding agent: a tokio runtime
-//! beside GPUI, every plugin through the registry with its host half
+//! beside the Rune frontend, every plugin through the registry with its host half
 //! (installed by the `heiko` app), models through what fills
 //! `heiko.provider`, and the run store. The `heiko` app (`cargo run -p heiko`) always starts it,
 //! and opens setup to sign in while there is no model to run on

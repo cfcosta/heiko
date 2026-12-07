@@ -53,7 +53,7 @@ pub mod rune_phone;
 #[cfg(target_os = "android")]
 mod android;
 
-/// Unpacks `(top_px << 32) | bottom_px` from `GpuiInputActivity.gpuiSystemBarInsetsPx()`
+/// Unpacks `(top_px << 32) | bottom_px` physical inset pixels into logical dp.
 /// into logical `(top, bottom)` dp using `scale_factor`.
 pub fn unpack_system_bar_insets(packed: i64, scale_factor: f32) -> (f32, f32) {
     let bits = packed as u64;

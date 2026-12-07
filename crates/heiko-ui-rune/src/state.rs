@@ -369,7 +369,7 @@ pub struct ShellStateSnapshot {
     pub pending_commands: usize,
 }
 
-/// Complete Rune shell state (zero GPUI dependencies).
+/// Complete Rune shell state (Rune frontend state).
 #[derive(Clone)]
 pub struct RuneShellState {
     pub route: ShellRoute,

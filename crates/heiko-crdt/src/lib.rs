@@ -1,7 +1,7 @@
 //! Causal delta-state CRDTs, BLAKE3 Radix-16 Merkle trees, and canonical
 //! binary CBOR sync for offline-first heiko replicas (ADR 0072).
 //!
-//! Pure Rust, zero GPUI, zero SQLite — links cleanly on both desktop hosts
+//! Pure Rust, zero UI toolkit, zero SQLite — links cleanly on both desktop hosts
 //! and Android arm64 phones.
 
 pub mod canonical;

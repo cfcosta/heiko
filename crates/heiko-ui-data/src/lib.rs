@@ -1,4 +1,4 @@
-//! Plain UI values shared by plugins and the interface without gpui
+//! Plain UI values shared by plugins and the interface without a UI toolkit
 //! (ADR 0055): design tokens, tones, tool kinds, icon names, number
 //! formatting, unified diff parsing, markdown blocks, syntax
 //! highlighting, text selection across texts, the probe's layout laws,

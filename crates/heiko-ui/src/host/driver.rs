@@ -1,7 +1,7 @@
 //! Pure-Tokio [`Host`] event loop (`WorkspaceEvent` in, [`HostOut`] out) with
-//! zero GPUI dependency (ADR 0028).
+//! zero UI-toolkit dependency (ADR 0028).
 //!
-//! Both the desktop GPUI [`Workspace`] ([`Host::attach`]) and headless
+//! Both the desktop Rune frontend and headless
 //! `heiko serve` drive the exact same [`Host::drive`] engine.
 
 use std::sync::{Arc, Mutex};
@@ -15,7 +15,7 @@ use tokio::sync::{mpsc, oneshot};
 
 use super::*;
 
-/// What a running [`Host`] emits to its attached frontend (desktop GPUI
+/// What a running [`Host`] emits to its attached frontend (desktop Rune
 /// [`Workspace`] or headless `heiko serve` mirror).
 pub enum HostOut {
     Update(HostUpdate),
@@ -111,7 +111,7 @@ pub(super) async fn recv_until_closed<T>(
 }
 
 /// Runs `job` on `host`'s Tokio runtime, then runs `done` or `failed` on the
-/// runtime as well, emitting [`HostOut`]s over `out` without touching GPUI.
+/// runtime as well, emitting [`HostOut`]s over `out` without touching any UI toolkit.
 fn spawn_host_job<T, F>(
     host: &Arc<Host>,
     out: &OutTx,
@@ -1769,7 +1769,7 @@ fn handle_workspace_event(
 }
 
 impl Host {
-    /// Starts the pure-Tokio host event loop without any GPUI dependency.
+    /// Starts the pure-Tokio host event loop without any UI-toolkit dependency.
     ///
     /// Returns the shared [`Arc<Host>`] and [`HostChannels`] (`events_tx` in,
     /// `updates_rx` out, optional `mirrored`, and `closed` cancellation token).
@@ -1833,7 +1833,7 @@ impl Host {
         let slots = host.catalog_state().repos.clone();
         recover_in_background(&host, slots, &out_tx);
 
-        // Incoming WorkspaceEvents (from desktop GPUI or headless mirror).
+        // Incoming WorkspaceEvents (from desktop Rune or headless mirror).
         {
             let (host_weak, out, closed) =
                 (Arc::downgrade(&host), out_tx.clone(), closed.clone());

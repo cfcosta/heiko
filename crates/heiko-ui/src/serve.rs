@@ -1,5 +1,5 @@
 //! Headless server mode (`heiko serve`): drives [`Host::drive`] and
-//! [`Mirrored`] on pure Tokio without GPUI or any display server.
+//! [`Mirrored`] on pure Tokio without any UI or display server.
 
 use std::{sync::Arc, time::Duration};
 
@@ -70,7 +70,7 @@ impl Default for ServeConfig {
     }
 }
 
-/// Pure-Rust, GPUI-free replicated workspace state maintained by `heiko serve`
+/// Pure-Rust, Toolkit-free replicated workspace state maintained by `heiko serve`
 /// for mirroring snapshots, live updates, and Class B BLAKE3 Merkle probes to
 /// connected phones.
 pub struct HeadlessState {
@@ -517,7 +517,7 @@ pub fn list_paired_devices(
 }
 
 /// Entry point for CLI `heiko serve`: runs [`serve`] directly on `host`'s own
-/// Tokio runtime without initializing GPUI or spinning up a second runtime.
+/// Tokio runtime without initializing a UI or spinning up a second runtime.
 #[allow(
     clippy::disallowed_methods,
     reason = "CLI entry point for `heiko serve` drives `host`'s own runtime"

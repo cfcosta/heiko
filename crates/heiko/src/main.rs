@@ -2,7 +2,7 @@
 //!
 //! Supports both `--demo` (scripted sample workspace, zero host startup) and
 //! live host mode wired directly to [`heiko_ui::host::Host::drive`] with
-//! zero GPUI dependencies.
+//! zero legacy toolkit dependencies.
 //!
 //! Headless snapshot example:
 //! ```text

@@ -1,7 +1,7 @@
 //! Runs real agents behind the workspace: the seams from
 //! [`crate::workspace`] wired to `heiko-agent`.
 //!
-//! The host owns a tokio runtime beside GPUI's executor. A new run starts
+//! The host owns a tokio runtime beside the UI event loop. A new run starts
 //! on that runtime; a task reads its events and sends them over a channel
 //! the workspace drains on the UI thread. Steering and cancelling go the
 //! other way through each run's [`RunControl`].

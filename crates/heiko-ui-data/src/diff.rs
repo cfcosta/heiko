@@ -1,5 +1,5 @@
 //! A diff's lines: read from a unified diff and counted (ADR 0055).
-//! Highlighting and GPUI rendering live in `heiko-ui-kit::diff`.
+//! Highlighting and Rune rendering live in `heiko-ui-kit-rune`.
 
 use serde::{Deserialize, Serialize};
 

@@ -2,7 +2,7 @@
 //!
 //! Wires [`heiko_ui_state::remote::drive`] (`RemoteChannels`), QR pairing frame
 //! decoding ([`crate::qr::pairing_code`]), and [`heiko_ui_rune`] at phone
-//! geometry (`390×844`, [`ShellLayout::Phone`]) with zero GPUI dependencies.
+//! geometry (`390×844`, [`ShellLayout::Phone`]) for mobile and desktop testing.
 //!
 //! Unlike `android.rs`, this module compiles and tests natively on desktop
 //! Linux as well as Android/iOS.

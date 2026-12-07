@@ -3,7 +3,7 @@
 //! Executes JSON commands (`open`, `resize`, `click`, `elements`, `events`,
 //! `state`) and projects Rune's presented elements into
 //! [`heiko_ui_data::probe::ProbedBox`] so `runs_out_rect` layout-law checks
-//! run natively without Sway or GPUI.
+//! run natively without a display server.
 
 use heiko_ui_data::probe::{ProbeRect, ProbedBox, SCROLLER, runs_out_rect};
 use rune::{ClickError, ElementInfo, Env, KeyEvent, Runtime};

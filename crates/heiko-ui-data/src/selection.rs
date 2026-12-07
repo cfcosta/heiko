@@ -2,7 +2,7 @@
 //! browser, without a toolkit: the texts drawn in a frame form one
 //! [`Document`], a drag runs from one text to another in the order they
 //! were drawn, and a double-click takes a word (`heiko_ui_kit::select`
-//! draws it with GPUI).
+//! draws it with Rune).
 //!
 //! A text is known across frames by its [`Key`]: its contents and how
 //! many texts with the same contents were drawn before it, so callers

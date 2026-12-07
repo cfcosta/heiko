@@ -30,7 +30,7 @@ use statig::{
 };
 use tokio::sync::mpsc;
 
-/// Notifying from a workspace without GPUI: `host::attach`'s.
+/// Notifying from a workspace without a UI toolkit: `host::attach`'s.
 pub use crate::host::attach::{conflicts_on_main, follow};
 
 /// What a notice is about.

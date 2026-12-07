@@ -64,7 +64,7 @@ jobs:
         run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
 
       # In the release-tests profile (Cargo.toml), as developers run
-      # them: the debug test binaries, each with GPUI or jj-lib linked
+      # them: the debug test binaries, each with Rune or jj-lib linked
       # in, come to over 40 GB and fill the runner's disk; the release
       # ones come to about 8 GB. The model tests run nightly: the `ci`
       # profile leaves them out.

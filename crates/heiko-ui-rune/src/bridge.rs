@@ -1,6 +1,6 @@
 //! Live bridge connecting [`HeadlessWorkspace`] (`heiko-ui-state`),
 //! [`heiko_ui_tree_rune::Draw`], and `remote::drive` channels to
-//! [`RuneShellState`] with zero GPUI dependency (ADR 0028, ADR 0045, ADR 0075).
+//! [`RuneShellState`] for the Rune frontend (ADR 0028, ADR 0045, ADR 0075).
 
 use heiko_agent::{
     event::{RunEvent, StopReason},

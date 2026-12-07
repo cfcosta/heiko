@@ -4,7 +4,7 @@
 //! through the [`App`] service this offers (heiko-phones).
 //!
 //! Nothing here touches the toolkit: the window's half, which answers
-//! what phones ask from a GPUI workspace, is `host::attach`'s.
+//! what phones ask from a workspace, is `host::attach`'s.
 
 use std::{
     collections::{BTreeMap, BTreeSet},

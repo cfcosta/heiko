@@ -1,6 +1,6 @@
 //! heiko on a phone connects to a heiko running on a computer (decision
 //! 0013, 0072). This crate carries what crosses between the two, with no
-//! GPUI in it:
+//! UI toolkit in it:
 //!
 //! - [`clock`]: the time both sides go by, which tests set;
 //! - [`pairing`]: the code the computer shows as a QR code;

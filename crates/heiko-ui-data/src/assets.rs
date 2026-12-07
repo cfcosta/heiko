@@ -1,7 +1,7 @@
 //! Icon names shared by plugins and the interface (ADR 0055).
-//! The SVG artwork and GPUI `AssetSource` live in `heiko-ui-kit::assets`.
+//! The SVG artwork and Rune asset helpers live in `heiko-ui-kit-rune::assets`.
 
-/// The icons the interface draws. Each is a 24×24 stroke icon; GPUI
+/// The icons the interface draws. Each is a 24×24 stroke icon; the renderer
 /// paints it in the element's text color.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Icon {

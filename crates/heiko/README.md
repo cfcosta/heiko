@@ -40,7 +40,7 @@ then `"reduce_motion": true` in `interface.json`, then the desktop's
 
 It is the top of the stack and nothing depends on it. It builds on
 `heiko-ui` (the host), `heiko-ui-remote` (the interface), `heiko-ui-plugin` (the
-registry) and GPUI. `heiko_ui::hosted::halves` gives most plugins their host
+registry) and Rune. `heiko_ui::hosted::halves` gives most plugins their host
 halves. This crate adds the two Luau ones, `heiko-codemode-host` and
 `heiko-luau-plugins-host`, which are linked here and nowhere above, so
 `heiko-ui` builds while Luau's C++ does (ADR 0030).
@@ -60,7 +60,7 @@ cargo run --release -p heiko -- --demo --phone      # the phone layout
 nix run                                           # the packaged app
 ```
 
-The nix package wraps the binary with GPUI's libraries on its library path
+The nix package wraps the binary with Rune's graphics libraries on its library path
 and `git` and `bwrap` (`bubblewrap`) on its `PATH`, since jj-lib's push runs
 `git` (ADR 0023) and agent shell commands run in a `bwrap` sandbox. Under
 plain `cargo run`, both must be on `PATH`.

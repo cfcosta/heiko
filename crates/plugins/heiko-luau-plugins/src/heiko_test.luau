@@ -37,7 +37,7 @@ function test.loop(name, spec, check)
 	table.insert(loops, { name = tostring(name), spec = spec, check = check })
 end
 
--- Screen tests: the host boots a headless GPUI Workspace and passes an
+-- Screen tests: the host boots a headless Rune runner and passes an
 -- `app` driver into `check(app)` for clicks, keystrokes, HostUpdates, and
 -- desktop/phone layout checks.
 local screens = array({})
@@ -1583,7 +1583,7 @@ function heiko._check_loop(name, run)
 	return { passed = false, error = "there is no loop " .. name }
 end
 
--- Every screen test's name, for the host to run in a headless GPUI window.
+-- Every screen test's name, for the host to run in a headless Rune runner.
 function heiko._screens()
 	local out = array({})
 	for _, screen in ipairs(screens) do
@@ -1701,7 +1701,7 @@ local function make_app()
 	return app
 end
 
--- Runs the screen test `name` with the host's GPUI `app` driver.
+-- Runs the screen test `name` with the host's Rune `app` driver.
 function heiko._run_screen(name)
 	for _, screen in ipairs(screens) do
 		if screen.name == name then
@@ -1712,8 +1712,8 @@ function heiko._run_screen(name)
 	return { passed = false, error = "there is no screen test " .. name }
 end
 
--- A Hegel property test backed by a live headless GPUI `app` session.
--- One GPUI session is reused across cases and reset before each case.
+-- A Hegel property test backed by a live headless Rune `app` session.
+-- One Rune session is reused across cases and reset before each case.
 function test.screen_property(name, check, opts)
 	local app = make_app()
 	test.property(name, function(draw)

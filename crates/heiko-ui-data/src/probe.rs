@@ -1,7 +1,7 @@
 //! The layout laws a UI probe checks, without a toolkit: where painted
 //! boxes sit, and whether one runs out of the screen's sides.
 //!
-//! A renderer records each painted box as a [`ProbedBox`] (GPUI does so
+//! A renderer records each painted box as a [`ProbedBox`] (the renderer does so
 //! in `heiko_ui_kit::probe`). A container that scrolls sideways is
 //! recorded too, as a [`SCROLLER`]: what is inside one may run past the
 //! screen's side, since the person scrolls to it, while the container

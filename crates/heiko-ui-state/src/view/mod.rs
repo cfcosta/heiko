@@ -1,4 +1,4 @@
-//! The run as the interface shows it, kept apart from GPUI so it can be
+//! The run as the interface shows it, kept apart from any UI toolkit so it can be
 //! built and tested without a window.
 //!
 //! A [`RunView`] is fed the same [`RunEvent`]s a [`heiko_agent::agent::Run`]

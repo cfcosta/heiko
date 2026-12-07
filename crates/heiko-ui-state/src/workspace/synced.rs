@@ -111,7 +111,7 @@ pub struct Synced {
 }
 
 impl Synced {
-    /// Authoritative GPUI-free [`HostUpdate`] reducer over [`Synced`],
+    /// Authoritative toolkit-free [`HostUpdate`] reducer over [`Synced`],
     /// [`RunFlows`], and [`HlcClock`] for [`ReplicaRole::Computer`] (such as
     /// `heiko serve`).
     pub fn apply_update(
@@ -150,7 +150,7 @@ impl Synced {
         out
     }
 
-    /// Authoritative GPUI-free [`RunEvent`] reducer over [`Synced`],
+    /// Authoritative toolkit-free [`RunEvent`] reducer over [`Synced`],
     /// [`RunFlows`], and [`HlcClock`] for [`ReplicaRole::Computer`] (such as
     /// `heiko serve`).
     pub fn apply_event(
@@ -186,7 +186,7 @@ impl Synced {
     }
 }
 
-/// Borrowed, GPUI-free view over the replicated core shared by [`Workspace`]
+/// Borrowed, toolkit-free view over the replicated core shared by [`super::headless::HeadlessWorkspace`]
 /// and [`Synced`].
 pub struct Replica<'a> {
     pub runs: &'a mut Vec<RunView>,

@@ -2,7 +2,7 @@
 //! on canonical CBOR, optimal $\delta$-CRDT deltas, exactly-once intents, and
 //! interactive BLAKE3 Merkle reconciliation (ADR 0072).
 //!
-//! No sockets, no GPUI, no Tokio — pure state transitions that `heiko-remote`
+//! No sockets, no UI toolkit, no Tokio — pure state transitions that `heiko-remote`
 //! drives over TLS WebSockets and Hegel models drive directly in process.
 
 use std::collections::BTreeSet;

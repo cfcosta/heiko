@@ -1,7 +1,7 @@
 //! Pure sans-IO `statig` pairing and session lifecycle machine for the phone
 //! remote (decision 0013, ADR 0028, ADR 0072).
 //!
-//! Owns all protocol lifecycle decisions without GPUI, Tokio, sockets, or
+//! Owns all protocol lifecycle decisions without any UI toolkit, Tokio, sockets, or
 //! filesystem I/O:
 //! - Orthogonal `statig` state machines for active pairing (`PairingFlow`) and
 //!   the paired computer's session (`SessionFlow`), so starting, failing, or
@@ -250,7 +250,7 @@ pub enum MachineEvent {
 }
 
 /// Toolkit-free updates emitted by [`RemoteMachine`] and [`super::drive`] to an
-/// attached frontend (GPUI [`crate::Workspace`] or headless Tokio client).
+/// attached frontend (Rune or headless Tokio client).
 #[derive(Debug, Clone, PartialEq)]
 pub enum RemoteOut {
     /// Initial phone name configured from [`super::Platform::name`].

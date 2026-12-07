@@ -45,7 +45,7 @@ This is the interface half (decisions 0017 and 0030). Its partner is
 run, signs in with OAuth and answers the page's actions. It re-exports
 `NAME` and reads `config`, `info` and `names` from here.
 
-It builds on `heiko-ui-plugin` and `heiko-ui-kit`, and draws with gpui. It
+It builds on `heiko-ui-plugin` and `heiko-ui-kit-rune`, and draws with Rune. It
 has no heiko-agent or rmcp dependency.
 
 Used by:

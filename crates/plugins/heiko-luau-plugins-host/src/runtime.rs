@@ -1478,7 +1478,7 @@ pub struct Made {
     pub value: Value,
 }
 
-/// One active headless GPUI screen-test session driven by `t.screen` Luau
+/// One active headless Rune screen-test session driven by `t.screen` Luau
 /// tests through the `tools.ui` bridge.
 pub trait ScreenSession: Send {
     /// Handles a single synchronous `tools.ui(args)` call from Luau.
@@ -1494,11 +1494,11 @@ pub trait ScreenSession: Send {
     }
 }
 
-/// Factory injected into [`TestOptions`] by callers that link GPUI (such as
+/// Factory injected into [`TestOptions`] by callers that link Rune (such as
 /// `heiko-plugin` and `heiko-built-in-tests`), keeping `heiko-luau-plugins-host`
-/// GPUI-free.
+/// UI-toolkit-free.
 pub trait ScreenRunner: Send + Sync {
-    /// Starts a fresh headless GPUI session for one `t.screen` test.
+    /// Starts a fresh headless Rune session for one `t.screen` test.
     fn start(&self) -> Result<Box<dyn ScreenSession>, String>;
 }
 
@@ -1516,7 +1516,7 @@ pub struct TestOptions {
     pub reproduce: Option<String>,
     /// Override the per-property timeout (defaults to `PROPERTY_LIMIT`).
     pub timeout: Option<Duration>,
-    /// Optional headless GPUI runner for `t.screen` UI tests.
+    /// Optional headless Rune runner for `t.screen` UI tests.
     pub screen_runner: Option<Arc<dyn ScreenRunner>>,
 }
 
@@ -1829,7 +1829,7 @@ pub async fn run_all_with(
                         name: screen_name,
                         passed: false,
                         error: Some(
-                            "screen tests require a GPUI harness (run via \
+                            "screen tests require a Rune harness (run via \
                          heiko-plugin test)"
                                 .into(),
                         ),
@@ -1911,7 +1911,7 @@ struct Property {
     reproduce: Option<String>,
     /// A property, or a machine registered as one.
     kind: TestKind,
-    /// Whether the property drives a headless GPUI screen session.
+    /// Whether the property drives a headless Rune screen session.
     screen: bool,
 }
 
@@ -1942,7 +1942,7 @@ fn screen_script(source: &str, module: &str, subject: &str) -> String {
     )
 }
 
-/// Runs one `t.screen` test against a fresh headless GPUI session.
+/// Runs one `t.screen` test against a fresh headless Rune session.
 async fn run_screen(
     name: &str,
     modules: Arc<Modules>,
@@ -2150,7 +2150,7 @@ async fn run_property(
     let screen_session = if property.screen {
         let Some(runner) = options.screen_runner.as_ref() else {
             return result(Some(
-                "screen properties require a GPUI harness (run via \
+                "screen properties require a Rune harness (run via \
                  heiko-plugin test)"
                     .into(),
             ));
@@ -2278,7 +2278,7 @@ impl Host for TestHost {
         if self.screen.is_some() {
             entries.push(ToolEntry {
                 name: "ui".into(),
-                description: "Drive a headless GPUI screen test session."
+                description: "Drive a headless Rune screen test session."
                     .into(),
                 input_schema: json!({ "type": "object" }),
                 output_schema: None,

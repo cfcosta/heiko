@@ -1,7 +1,7 @@
 //! Headless Rune [`ScreenRunner`] for Luau `t.screen` UI tests.
 //!
 //! Runs directly on [`heiko_ui_rune::RuneScreenRunner`] and
-//! [`heiko_ui_tree_rune`] with zero GPUI or display-server dependencies.
+//! [`heiko_ui_tree_rune`] with zero display-server dependencies.
 
 use std::sync::{Arc, Once, mpsc};
 

@@ -629,7 +629,7 @@ pub struct Declaration {
     /// again as what one holds changes.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub drafts: Vec<String>,
-    /// The keys it binds, as gpui spells them (e.g. `ctrl-2`, `alt-g`),
+    /// The keys it binds, using key specs (e.g. `ctrl-2`, `alt-g`),
     /// each to one of its pages of the project the person is in
     /// (`keys`, ADR 0068).
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
