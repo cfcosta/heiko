@@ -36,38 +36,40 @@
 
 pub mod attach;
 pub mod attention;
-pub mod blobs;
-pub mod catalog;
-pub mod class_a;
-pub mod class_b;
 pub mod crew;
 pub mod inbox;
-pub mod models;
 pub mod motion;
-pub mod pairing;
-pub mod phones;
 pub mod picker;
 pub mod pictures;
 pub mod plugins;
-pub mod pull_request;
-pub mod queue;
 pub mod remote;
 pub mod repos;
-pub mod route;
 pub mod search;
-pub mod setup;
 pub mod slash;
-pub mod titles;
 pub mod tree_inputs;
 pub mod tree_widgets;
 pub mod ui;
-pub mod update;
-pub mod view;
 pub mod views;
 pub mod workspace;
 
 use gpui::App;
 pub use heiko_ui_kit::{assets, input, markdown, theme};
+pub use heiko_ui_state::{
+    blobs,
+    catalog,
+    class_a,
+    class_b,
+    models,
+    pairing,
+    phones,
+    pull_request,
+    queue,
+    route,
+    setup,
+    titles,
+    update,
+    view,
+};
 pub use workspace::{SystemBars, Workspace, WorkspaceEvent};
 
 /// Sets up what the interface needs once per app: fonts, the theme and

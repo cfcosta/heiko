@@ -192,7 +192,7 @@ impl LandingCard {
 ///
 /// Closed cards are pruned automatically so the map holds only active cards.
 #[derive(Default)]
-pub(crate) struct LandingCards {
+pub struct LandingCards {
     entries: HashMap<RunId, LandingCard>,
 }
 
@@ -205,11 +205,11 @@ impl LandingCards {
         }
     }
 
-    pub(crate) fn request_preview(&mut self, run: &RunId) {
+    pub fn request_preview(&mut self, run: &RunId) {
         self.apply(run, CardInput::RequestPreview);
     }
 
-    pub(crate) fn preview_arrived(
+    pub fn preview_arrived(
         &mut self,
         run: &RunId,
         preview: Result<Landing, String>,
@@ -217,13 +217,13 @@ impl LandingCards {
         self.apply(run, CardInput::PreviewArrived(preview));
     }
 
-    pub(crate) fn start_landing(&mut self, run: &RunId) {
+    pub fn start_landing(&mut self, run: &RunId) {
         self.apply(run, CardInput::StartLanding);
     }
 
     /// Marks `run`'s landing complete and returns whether this window had
     /// actively initiated it (`LandingState::Landing`).
-    pub(crate) fn finish_landing_ok(&mut self, run: &RunId) -> bool {
+    pub fn finish_landing_ok(&mut self, run: &RunId) -> bool {
         let asked = matches!(self.get(run), Some(LandingState::Landing));
         if let Some(card) = self.entries.get_mut(run) {
             card.0.handle(&CardInput::FinishLandingOk);
@@ -234,21 +234,21 @@ impl LandingCards {
         asked
     }
 
-    pub(crate) fn finish_landing_err(&mut self, run: &RunId, error: String) {
+    pub fn finish_landing_err(&mut self, run: &RunId, error: String) {
         self.apply(run, CardInput::FinishLandingErr(error));
     }
 
-    pub(crate) fn ask_drop(&mut self, run: &RunId) {
+    pub fn ask_drop(&mut self, run: &RunId) {
         self.apply(run, CardInput::AskDrop);
     }
 
-    pub(crate) fn start_dropping(&mut self, run: &RunId) {
+    pub fn start_dropping(&mut self, run: &RunId) {
         self.apply(run, CardInput::StartDropping);
     }
 
     /// Marks `run`'s drop complete and returns whether this window had
     /// actively initiated it (`LandingState::Dropping`).
-    pub(crate) fn finish_dropping_ok(&mut self, run: &RunId) -> bool {
+    pub fn finish_dropping_ok(&mut self, run: &RunId) -> bool {
         let asked = matches!(self.get(run), Some(LandingState::Dropping));
         if let Some(card) = self.entries.get_mut(run) {
             card.0.handle(&CardInput::FinishDroppingOk);
@@ -259,11 +259,11 @@ impl LandingCards {
         asked
     }
 
-    pub(crate) fn finish_dropping_err(&mut self, run: &RunId, error: String) {
+    pub fn finish_dropping_err(&mut self, run: &RunId, error: String) {
         self.apply(run, CardInput::FinishDroppingErr(error));
     }
 
-    pub(crate) fn cancel(&mut self, run: &RunId) {
+    pub fn cancel(&mut self, run: &RunId) {
         if let Some(card) = self.entries.get_mut(run) {
             card.0.handle(&CardInput::Cancel);
             if card.is_closed() {
@@ -272,15 +272,15 @@ impl LandingCards {
         }
     }
 
-    pub(crate) fn retain_live(&mut self, live: &HashSet<&RunId>) {
+    pub fn retain_live(&mut self, live: &HashSet<&RunId>) {
         self.entries.retain(|id, _| live.contains(id));
     }
 
-    pub(crate) fn contains(&self, run: &RunId) -> bool {
+    pub fn contains(&self, run: &RunId) -> bool {
         self.entries.contains_key(run)
     }
 
-    pub(crate) fn get(&self, run: &RunId) -> Option<&LandingState> {
+    pub fn get(&self, run: &RunId) -> Option<&LandingState> {
         self.entries.get(run).and_then(LandingCard::as_state)
     }
 }

@@ -25,24 +25,6 @@ use crate::{
     view::{RunUpdate, RunView},
 };
 
-impl WorkspaceEvent {
-    /// Returns the causal Class A `(stamp, delta)` carried on this event, if
-    /// any.
-    pub fn class_a_stamp(&self) -> Option<(Hlc, Option<ClassAState>)> {
-        let stamp = match self {
-            Self::Ui { class_a, .. }
-            | Self::PluginRecord { class_a, .. }
-            | Self::CloseRun { class_a, .. }
-            | Self::Say { class_a, .. }
-            | Self::SetDefaultModel { class_a, .. }
-            | Self::HideModel { class_a, .. }
-            | Self::HideProject { class_a, .. } => class_a.as_ref()?,
-            _ => return None,
-        };
-        Some((stamp.stamp, stamp.delta.as_deref().cloned()))
-    }
-}
-
 impl Workspace {
     pub fn runs(&self) -> &[RunView] {
         &self.runs
@@ -329,12 +311,7 @@ impl Workspace {
     /// `ThinkingDelta`, or `ToolCallDelta`) that does not alter run lifecycle,
     /// composer placeholder, reply counts, or remote plugin views.
     pub fn is_streaming_delta(event: &RunEvent) -> bool {
-        matches!(
-            event,
-            RunEvent::TextDelta { .. }
-                | RunEvent::ThinkingDelta { .. }
-                | RunEvent::ToolCallDelta { .. }
-        )
+        heiko_ui_state::workspace::is_streaming_delta(event)
     }
 
     /// Adds a run at the top of the list and opens it. A fork is listed

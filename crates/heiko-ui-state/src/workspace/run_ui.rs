@@ -18,94 +18,94 @@ use crate::models::ModelChoice;
 
 /// All device-local presentation state for a single run.
 #[derive(Debug, Default)]
-pub(crate) struct RunUiState {
+pub struct RunUiState {
     /// Replies of this run the user has seen (the rest are unread).
-    pub(crate) seen: usize,
+    pub seen: usize,
     /// Model override picked for this run's next message.
-    pub(crate) model: Option<ModelChoice>,
+    pub model: Option<ModelChoice>,
     /// Whether this run's plugin pane is currently open.
-    pub(crate) pane_open: bool,
+    pub pane_open: bool,
     /// Latest freshness counter observed on this run's plugin pane.
-    pub(crate) pane_seen: Option<u64>,
+    pub pane_seen: Option<u64>,
     /// Folded tool cards explicitly opened, by call id.
-    pub(crate) open_cards: HashSet<String>,
+    pub open_cards: HashSet<String>,
     /// Tool cards expanded past their peek (`+ N more`), by call id.
-    pub(crate) whole_cards: HashSet<String>,
+    pub whole_cards: HashSet<String>,
     /// Explicit fold/unfold overrides for stretches of tool calls, by first
     /// call id.
-    pub(crate) stretch_folds: HashMap<String, bool>,
+    pub stretch_folds: HashMap<String, bool>,
     /// Whether this run's child rows are folded in the sidebar.
-    pub(crate) folded: bool,
+    pub folded: bool,
     /// When the current turn asked the model, for the live reasoning timer.
-    pub(crate) asked: Option<Instant>,
+    pub asked: Option<Instant>,
 }
 
 /// Normalized per-run device-local UI state table.
 #[derive(Debug, Default)]
-pub(crate) struct RunUiTable {
+pub struct RunUiTable {
     entries: HashMap<RunId, RunUiState>,
 }
 
 impl RunUiTable {
-    pub(crate) fn get(&self, run: &RunId) -> Option<&RunUiState> {
+    pub fn get(&self, run: &RunId) -> Option<&RunUiState> {
         self.entries.get(run)
     }
 
-    pub(crate) fn get_mut(&mut self, run: &RunId) -> Option<&mut RunUiState> {
+    pub fn get_mut(&mut self, run: &RunId) -> Option<&mut RunUiState> {
         self.entries.get_mut(run)
     }
 
-    pub(crate) fn entry(&mut self, run: &RunId) -> &mut RunUiState {
+    pub fn entry(&mut self, run: &RunId) -> &mut RunUiState {
         self.entries.entry(run.clone()).or_default()
     }
 
     /// Prunes all presentation state for runs no longer in `live` in one step.
-    pub(crate) fn retain_live(&mut self, live: &HashSet<&RunId>) {
+    pub fn retain_live(&mut self, live: &HashSet<&RunId>) {
         self.entries.retain(|id, _| live.contains(id));
     }
 
-    pub(crate) fn seen(&self, run: &RunId) -> usize {
+    pub fn seen(&self, run: &RunId) -> usize {
         self.get(run).map_or(0, |row| row.seen)
     }
 
-    pub(crate) fn set_seen(&mut self, run: &RunId, count: usize) {
+    pub fn set_seen(&mut self, run: &RunId, count: usize) {
         self.entry(run).seen = count;
     }
 
-    pub(crate) fn model(&self, run: &RunId) -> Option<ModelChoice> {
+    pub fn model(&self, run: &RunId) -> Option<ModelChoice> {
         self.get(run).and_then(|row| row.model.clone())
     }
 
-    pub(crate) fn set_model(&mut self, run: &RunId, choice: ModelChoice) {
+    pub fn set_model(&mut self, run: &RunId, choice: ModelChoice) {
         self.entry(run).model = Some(choice);
     }
 
-    pub(crate) fn take_model(&mut self, run: &RunId) -> Option<ModelChoice> {
+    pub fn take_model(&mut self, run: &RunId) -> Option<ModelChoice> {
         self.get_mut(run)?.model.take()
     }
 
-    pub(crate) fn pane_is_open(&self, run: &RunId) -> bool {
+    pub fn pane_is_open(&self, run: &RunId) -> bool {
         self.get(run).is_some_and(|row| row.pane_open)
     }
 
-    pub(crate) fn open_pane(&mut self, run: &RunId) {
+    pub fn open_pane(&mut self, run: &RunId) {
         self.entry(run).pane_open = true;
     }
 
-    pub(crate) fn close_pane(&mut self, run: &RunId) {
+    pub fn close_pane(&mut self, run: &RunId) {
         if let Some(row) = self.get_mut(run) {
             row.pane_open = false;
         }
     }
 
-    pub(crate) fn toggle_pane(&mut self, run: &RunId) {
+    pub fn toggle_pane(&mut self, run: &RunId) {
         let row = self.entry(run);
         row.pane_open = !row.pane_open;
     }
 
     /// Records the pane's current freshness counter and opens the pane if it
     /// grew strictly newer than what was previously observed.
-    pub(crate) fn observe_pane_fresh(&mut self, run: &RunId, fresh: u64) {
+    pub fn observe_pane_fresh(&mut self, run: &RunId, fresh: u64) {
         let row = self.entry(run);
         if row
             .pane_seen
@@ -116,31 +116,31 @@ impl RunUiTable {
         }
     }
 
-    pub(crate) fn toggle_card(&mut self, run: &RunId, call_id: &str) {
+    pub fn toggle_card(&mut self, run: &RunId, call_id: &str) {
         let cards = &mut self.entry(run).open_cards;
         if !cards.remove(call_id) {
             cards.insert(call_id.to_owned());
         }
     }
 
-    pub(crate) fn card_open(&self, run: &RunId, call_id: &str) -> bool {
+    pub fn card_open(&self, run: &RunId, call_id: &str) -> bool {
         self.get(run)
             .is_some_and(|row| row.open_cards.contains(call_id))
     }
 
-    pub(crate) fn toggle_card_whole(&mut self, run: &RunId, call_id: &str) {
+    pub fn toggle_card_whole(&mut self, run: &RunId, call_id: &str) {
         let cards = &mut self.entry(run).whole_cards;
         if !cards.remove(call_id) {
             cards.insert(call_id.to_owned());
         }
     }
 
-    pub(crate) fn card_whole(&self, run: &RunId, call_id: &str) -> bool {
+    pub fn card_whole(&self, run: &RunId, call_id: &str) -> bool {
         self.get(run)
             .is_some_and(|row| row.whole_cards.contains(call_id))
     }
 
-    pub(crate) fn set_stretch_folded(
+    pub fn set_stretch_folded(
         &mut self,
         run: &RunId,
         first_call: &str,
@@ -151,7 +151,7 @@ impl RunUiTable {
             .insert(first_call.to_owned(), folded);
     }
 
-    pub(crate) fn stretch_folded(
+    pub fn stretch_folded(
         &self,
         run: &RunId,
         first_call: &str,
@@ -163,28 +163,28 @@ impl RunUiTable {
             .unwrap_or(default)
     }
 
-    pub(crate) fn is_folded(&self, run: &RunId) -> bool {
+    pub fn is_folded(&self, run: &RunId) -> bool {
         self.get(run).is_some_and(|row| row.folded)
     }
 
-    pub(crate) fn toggle_folded(&mut self, run: &RunId) {
+    pub fn toggle_folded(&mut self, run: &RunId) {
         let row = self.entry(run);
         row.folded = !row.folded;
     }
 
-    pub(crate) fn start_asked(&mut self, run: &RunId, now: Instant) {
+    pub fn start_asked(&mut self, run: &RunId, now: Instant) {
         self.entry(run).asked = Some(now);
     }
 
-    pub(crate) fn take_asked(&mut self, run: &RunId) -> Option<Instant> {
+    pub fn take_asked(&mut self, run: &RunId) -> Option<Instant> {
         self.get_mut(run)?.asked.take()
     }
 
-    pub(crate) fn asked_elapsed(&self, run: &RunId) -> Option<Duration> {
+    pub fn asked_elapsed(&self, run: &RunId) -> Option<Duration> {
         self.get(run)?.asked.map(|since| since.elapsed())
     }
 
-    pub(crate) fn any_asked(&self) -> bool {
+    pub fn any_asked(&self) -> bool {
         self.entries.values().any(|row| row.asked.is_some())
     }
 }

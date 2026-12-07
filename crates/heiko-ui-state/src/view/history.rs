@@ -347,7 +347,7 @@ impl RunView {
             self.plugins.push(PluginStatus {
                 name: "workspace".into(),
                 state: "a commit per turn".into(),
-                tone: heiko_ui_kit::theme::Tone::Quiet,
+                tone: heiko_ui_data::theme::Tone::Quiet,
             });
         }
     }

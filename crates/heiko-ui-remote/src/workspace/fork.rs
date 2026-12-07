@@ -8,21 +8,7 @@ use crate::{route::Route, view::RunView};
 
 /// How many replies `run` has: its texts from the model.
 pub(super) fn replies(run: &RunView) -> usize {
-    run.items
-        .iter()
-        .filter(|item| matches!(item, crate::view::Item::Text(_)))
-        .count()
-}
-
-/// `run`'s transcript up to the end of `turn`, for a fork after it.
-pub(super) fn inherited_items(
-    run: &RunView,
-    turn: u32,
-) -> Vec<crate::view::Item> {
-    let end = run.items.iter().position(|item| {
-        matches!(item, crate::view::Item::TurnEnd { turn: t } if *t == turn)
-    });
-    end.map_or_else(Vec::new, |end| run.items[..=end].to_vec())
+    heiko_ui_state::workspace::replies(run)
 }
 
 impl Workspace {

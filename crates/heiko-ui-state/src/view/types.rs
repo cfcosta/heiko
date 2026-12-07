@@ -388,7 +388,7 @@ pub struct PluginNote {
     pub tone: Tone,
 }
 
-use heiko_ui_kit::{diff::DiffLine, theme::Tone};
+use heiko_ui_data::{diff::DiffLine, theme::Tone};
 use heiko_ui_plugin::{CallData, Dropped, OutputCut, PlanField, PluginStatus};
 
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]

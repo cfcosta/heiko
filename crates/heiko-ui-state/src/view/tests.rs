@@ -650,7 +650,7 @@ mod cases {
         assert!(matches!(card.state, ToolState::Done { .. }));
         // heiko-tools draws the diff the result carries.
         let lines = heiko_tools::ui::diff_of(&card.data).expect("a diff");
-        assert_eq!(heiko_ui_kit::diff::stat(&lines), "+2 −1");
+        assert_eq!(heiko_ui_data::diff::stat(&lines), "+2 −1");
         assert_eq!(lines.len(), 3);
         assert_eq!(lines[0].kind, DiffKind::Removed);
     }

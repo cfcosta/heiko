@@ -2,9 +2,6 @@
 
 use super::*;
 
-/// Maximum number of cached branch-comparison diffs held in memory.
-pub(super) const MAX_BRANCH_CODE: usize = 16;
-
 impl Workspace {
     /// The code of a comparison, as the host found it.
     pub fn set_branch_code(

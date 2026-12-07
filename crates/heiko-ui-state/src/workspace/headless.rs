@@ -23,7 +23,7 @@ use super::{
     SetupGoal,
     Synced,
     WorkspaceEvent,
-    fork::replies,
+    replies,
     run_ui::RunUiTable,
 };
 use crate::{

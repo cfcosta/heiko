@@ -1,0 +1,27 @@
+//! Toolkit-free UI state, view models, CRDTs, headless workspace, and remote
+//! state machine shared by heiko's GPUI (`heiko-ui-remote`) and Rune
+//! (`heiko-ui-rune`) frontends.
+
+pub mod attention;
+pub mod blobs;
+pub mod catalog;
+pub mod class_a;
+pub mod class_b;
+pub mod crew;
+pub mod models;
+pub mod pairing;
+pub mod phones;
+pub mod plugins;
+pub mod pull_request;
+pub mod queue;
+pub mod remote;
+pub mod route;
+pub mod setup;
+pub mod stretch;
+pub mod titles;
+pub mod update;
+pub mod view;
+pub mod workspace;
+
+pub use heiko_ui_data::{assets, theme};
+pub use workspace::{SystemBars, WorkspaceEvent};

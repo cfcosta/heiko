@@ -2217,6 +2217,7 @@ mod tests {
     use std::{cell::Cell, sync::Arc, time::Duration};
 
     use hegel::{
+        Generator as _,
         TestCase,
         generators::{self as gs},
     };
@@ -2235,8 +2236,11 @@ mod tests {
     };
     use crate::view::{Item, ToolCard, ToolState};
 
+    #[derive(Debug, Clone)]
+    struct SampleItem(Item);
+
     hegel::pretty_print_as_debug!(ItemKind);
-    hegel::pretty_print_as_debug!(Item);
+    hegel::pretty_print_as_debug!(SampleItem);
 
     /// A transcript as the spine plan reads it.
     struct Spine<'a> {
@@ -2380,7 +2384,12 @@ mod tests {
                 by: None,
             },
         ];
+        let palette: Vec<SampleItem> =
+            palette.into_iter().map(SampleItem).collect();
         tc.draw(gs::vecs(gs::sampled_from(palette)).max_size(24))
+            .into_iter()
+            .map(|s| s.0)
+            .collect()
     }
 
     #[hegel::composite]
@@ -2404,7 +2413,7 @@ mod tests {
     /// line or the transcript ends.
     #[hegel::test(test_cases = 400)]
     fn plan_transcript_rows_keeps_adr_0074s_laws(tc: TestCase) {
-        let items = tc.draw(transcript_items());
+        let items = tc.draw(transcript_items().print_as_debug());
         let compact = tc.draw(gs::booleans());
         let plans = plan_transcript_rows(&items, compact);
         assert_eq!(plans.len(), items.len());

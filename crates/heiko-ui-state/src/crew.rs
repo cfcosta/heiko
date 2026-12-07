@@ -1,0 +1,74 @@
+//! A main chat's crew (ADR 0031): the sub-agents it spawned, as its
+//! chat's tray shows them. Sub-agents are disposable: they live in the
+//! tray while they work and leave it as soon as they finish. The
+//! sidebar lists them under main as it lists the forks the person made,
+//! and history keeps them all.
+
+use heiko_agent::event::StopReason;
+
+use crate::view::{Ending, Item, RunStatus, RunView};
+
+/// Where a sub-agent in the tray stands.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Standing {
+    /// It works: on its `turn`, its latest tool call `doing`, at `cost`
+    /// so far.
+    Working {
+        turn: u32,
+        doing: Option<String>,
+        cost: f64,
+    },
+    /// It finished and waits in main's queue.
+    WaitingToLand,
+    /// Its `changes` landed on main.
+    Landed { changes: usize },
+    /// It failed, or heiko closed while it ran: its changes were dropped.
+    Failed,
+    /// The person stopped it: its changes were dropped.
+    Stopped,
+}
+
+impl Standing {
+    pub fn is_working(&self) -> bool {
+        matches!(self, Self::Working { .. })
+    }
+}
+
+/// One sub-agent in the tray.
+pub struct Member<'a> {
+    pub run: &'a RunView,
+    pub standing: Standing,
+}
+
+/// Where `run`, a sub-agent, stands.
+pub fn standing(run: &RunView) -> Standing {
+    match (&run.ending, &run.status) {
+        (Some(Ending::Landed { changes, .. }), _) => {
+            Standing::Landed { changes: *changes }
+        }
+        (Some(Ending::Merged { prs }), _) => Standing::Landed { changes: *prs },
+        (Some(Ending::Dropped), RunStatus::Finished(StopReason::Cancelled)) => {
+            Standing::Stopped
+        }
+        (Some(Ending::Dropped), _) => Standing::Failed,
+        (None, status) if status.is_live() => Standing::Working {
+            turn: run.turn,
+            doing: run.items.iter().rev().find_map(|item| match item {
+                Item::Tool(card) if card.summary.is_empty() => {
+                    Some(card.tool.clone())
+                }
+                Item::Tool(card) => {
+                    Some(format!("{} {}", card.tool, card.summary))
+                }
+                _ => None,
+            }),
+            cost: run.usage.cost,
+        },
+        (
+            None,
+            RunStatus::Finished(StopReason::Stop | StopReason::Limit(_)),
+        ) => Standing::WaitingToLand,
+        (None, RunStatus::Finished(StopReason::Cancelled)) => Standing::Stopped,
+        (None, _) => Standing::Failed,
+    }
+}

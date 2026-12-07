@@ -99,24 +99,43 @@ actions!(
 mod cards;
 mod composer;
 pub(crate) mod events;
-mod flow;
 mod fork;
-pub mod headless;
 pub mod issues;
 mod keys;
 mod landing;
-mod landing_card;
 mod layout;
 mod navigation;
 mod onboarding;
 mod pairing;
 mod pull_request;
 mod reasoning;
-mod run_ui;
 mod submit;
 mod synced;
 
-pub use flow::RunFlows;
+pub use heiko_ui_state::workspace::{
+    AddTo,
+    AppliedEvent,
+    AppliedUpdate,
+    ClassAStamp,
+    Dialog,
+    LandingCards,
+    LandingState,
+    NEW_RUN_PLACEHOLDER,
+    PickerTarget,
+    Replica,
+    ReplicaRole,
+    RunFlows,
+    RunUiState,
+    RunUiTable,
+    SetupGoal,
+    Synced,
+    SystemBars,
+    WorkspaceEvent,
+    flow,
+    headless,
+    landing_card,
+    run_ui,
+};
 use keys::CONTEXT;
 pub use keys::{
     ResolvedPluginKey,
@@ -124,336 +143,9 @@ pub use keys::{
     reserved_keystrokes,
     resolve_plugin_keys,
 };
-pub use synced::{AppliedEvent, AppliedUpdate, ReplicaRole, Synced};
-
-/// Causal Class A metadata carried directly on a Class A [`WorkspaceEvent`].
-#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
-pub struct ClassAStamp {
-    pub stamp: heiko_crdt::dot::Hlc,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub delta: Option<Box<crate::class_a::ClassAState>>,
-}
-
-impl ClassAStamp {
-    pub fn new(
-        stamp: heiko_crdt::dot::Hlc,
-        delta: Option<crate::class_a::ClassAState>,
-    ) -> Self {
-        Self {
-            stamp,
-            delta: delta.map(Box::new),
-        }
-    }
-}
-
-/// What the user asked for. The host subscribes and acts on these.
-#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
-pub enum WorkspaceEvent {
-    /// A plugin's UI state changed here: the host keeps it, and every
-    /// interface shows it (ADR 0045).
-    Ui {
-        event: heiko_ui_plugin::UiEvent,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        class_a: Option<ClassAStamp>,
-    },
-    /// Remote peer's full Class A CRDT state received for heartbeat
-    /// anti-entropy reconciliation (ADR 0072).
-    SyncClassA(Box<crate::class_a::ClassAState>),
-    /// Start a new run with this prompt, on this model, in `project`
-    /// (ADR 0076).
-    NewRun {
-        prompt: String,
-        model: ModelChoice,
-        project: heiko_ui_plugin::ProjectId,
-        /// Images that go with the prompt.
-        #[serde(default)]
-        images: Vec<heiko_ai::message::ImageContent>,
-        /// The id of the issue the run works on (ADR 0075); none starts
-        /// it on none.
-        #[serde(default)]
-        issue: Option<String>,
-    },
-    /// The projects the sidebar shows open, to open them the same way
-    /// next time.
-    OpenProjects(Vec<heiko_ui_plugin::ProjectId>),
-    /// Stop listing the project. Its runs and its repositories'
-    /// checkouts stay.
-    HideProject {
-        project: heiko_ui_plugin::ProjectId,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        class_a: Option<ClassAStamp>,
-    },
-    /// Create a new project with 0 repositories (ADR 0076).
-    CreateProject {
-        name: String,
-    },
-    /// Give the project another name. Its id stays.
-    RenameProject {
-        project: heiko_ui_plugin::ProjectId,
-        name: String,
-    },
-    /// Remove the repository from its project, which keeps another. Its
-    /// runs and checkout stay.
-    RemoveRepo {
-        repo: String,
-    },
-    /// Move the repository into another project: it leaves the one it
-    /// was in, which goes with its last repository.
-    MoveRepo {
-        repo: String,
-        project: heiko_ui_plugin::ProjectId,
-    },
-    /// Bring new commits into the repository from its source.
-    UpdateRepo {
-        repo: String,
-    },
-    /// A plugin's UI asks its host half to carry out `action`.
-    PluginAct {
-        plugin: String,
-        action: serde_json::Value,
-        /// The phone's call that asked, if one did (ADR 0046).
-        asker: Option<u64>,
-    },
-    /// A phone's click, command or key for a plugin, which the computer
-    /// carries out where the phone drew it (ADR 0046).
-    PluginCall {
-        id: u64,
-        plugin: String,
-        origin: crate::plugins::Origin,
-        layout: heiko_ui_plugin::wire::Layout,
-        call: crate::plugins::PluginCall,
-    },
-    /// A phone asks the computer for the plugins' views it drew without
-    /// (ADR 0046).
-    AskViews(Vec<heiko_ui_plugin::wire::ViewKey>),
-    /// A phone no longer draws these views (ADR 0046).
-    DropViews(Vec<heiko_ui_plugin::wire::ViewKey>),
-    /// A tree's image asks its plugin's host half for the picture `key`
-    /// with `action` (ADR 0045).
-    PluginFetch {
-        plugin: String,
-        key: String,
-        action: serde_json::Value,
-    },
-    /// Save a plugin's settings: everywhere, or as `project`'s own copy.
-    /// No settings drops the project's copy (ADR 0029).
-    PluginSettings {
-        plugin: String,
-        project: Option<String>,
-        settings: Option<serde_json::Value>,
-    },
-    /// Store `body` as `plugin`'s record with `run`; every interface
-    /// folds it once stored.
-    PluginRecord {
-        run: RunId,
-        plugin: String,
-        body: serde_json::Value,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        class_a: Option<ClassAStamp>,
-    },
-    /// Close the conversation: it leaves the sidebar (History keeps it),
-    /// and stops if it is going. A message to it opens it again.
-    CloseRun {
-        run: RunId,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        class_a: Option<ClassAStamp>,
-    },
-    /// The person's message to a run. The host decides what it does,
-    /// as the run is when it arrives: a run that is going reads it
-    /// before its next turn (`Run::steer`); a finished one goes on with
-    /// it, on `model`.
-    Say {
-        run: RunId,
-        text: String,
-        model: ModelChoice,
-        /// Images that go with the text.
-        #[serde(default)]
-        images: Vec<heiko_ai::message::ImageContent>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        class_a: Option<ClassAStamp>,
-    },
-    /// The bytes of an image the person sent `run`, which an interface
-    /// draws ([`crate::pictures`]). The host answers with
-    /// [`HostUpdate::Picture`].
-    Picture {
-        run: RunId,
-        picture: crate::view::Picture,
-    },
-    Cancel {
-        run: RunId,
-    },
-    /// Fork the run after `turn` (its latest turn when `None`): a new
-    /// run on `prompt`, from that turn's conversation and code.
-    Fork {
-        run: RunId,
-        turn: Option<u32>,
-        prompt: String,
-        model: ModelChoice,
-        /// Images that go with the prompt.
-        #[serde(default)]
-        images: Vec<heiko_ai::message::ImageContent>,
-    },
-    /// Make `choice` `agent`'s model when a run does not pick one.
-    SetDefaultModel {
-        agent: String,
-        choice: ModelChoice,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        class_a: Option<ClassAStamp>,
-    },
-    /// Leave the model out of the picker, or show it again.
-    HideModel {
-        id: String,
-        hidden: bool,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        class_a: Option<ClassAStamp>,
-    },
-    /// Keep this branch of a fork and drop the others.
-    KeepBranch {
-        run: RunId,
-    },
-    /// Say what landing this child run on its parent would do.
-    PreviewLanding {
-        run: RunId,
-    },
-    /// Land this child run on its parent, then close it (ADR 0009):
-    /// one that works in several repositories lands in each at once
-    /// (ADR 0076).
-    Land {
-        run: RunId,
-    },
-    /// Drop this child run: abandon its own changes and close it.
-    DropChild {
-        run: RunId,
-    },
-    /// Take this chat out of its parent's landing queue.
-    Unqueue {
-        run: RunId,
-    },
-    /// Start heiko's turn on this main chat again, to resolve what its
-    /// last turn left in conflict.
-    ResolveAgain {
-        main: RunId,
-    },
-    /// The person will resolve this main chat's conflicts themselves:
-    /// the card goes, and the mark stays until main is clean.
-    DismissConflicts {
-        main: RunId,
-    },
-    /// Run a query against the store.
-    Query {
-        sql: String,
-    },
-    /// Pair this phone with the heiko on a computer, or reach it again;
-    /// answer with [`Workspace::update_pairing`].
-    /// Handled on the phone, never sent up.
-    #[serde(skip)]
-    Pair(PairRequest),
-    /// Go on with a run heiko closing cut off, in its workspace, with
-    /// heiko's message saying so. The host answers with a
-    /// [`HostUpdate::HeikoTurn`], or [`Workspace::resume_failed`].
-    ResumeCutOff {
-        run: RunId,
-    },
-    /// Fetch the forge's repository list again during setup.
-    RefreshRepos,
-    /// Clone these repositories (`owner/name`) into heiko's storage,
-    /// each into the project `into` says.
-    CloneRepos {
-        repos: Vec<String>,
-        into: AddTo,
-    },
-    /// The person reached the end of first-run setup, with these
-    /// repositories picked: plugins' host halves hear it
-    /// (`HostHalf::setup_finished`). Said once.
-    SetupFinished {
-        repos: Vec<heiko_ui_plugin::points::SetupRepo>,
-    },
-    /// Write a pull request draft from the run, for
-    /// [`Workspace::set_pull_request`].
-    PreparePullRequest {
-        run: RunId,
-    },
-    /// Diff the code of a run and its fork, for
-    /// [`Workspace::set_branch_code`].
-    CompareCode {
-        main: RunId,
-        fork: RunId,
-    },
-    /// Push the run's branch(es) and open the pull request set (or ship
-    /// local bookmarks).
-    CreatePullRequest {
-        run: RunId,
-        title: String,
-        body: String,
-        draft: bool,
-        keep_pushing: bool,
-        reviewers: Vec<String>,
-        #[serde(default, skip_serializing_if = "Vec::is_empty")]
-        sibling_edits: Vec<crate::pull_request::PrDraftEdit>,
-    },
-    /// Merge all open pull requests in `run`'s PR set on the forge (ADR 0077).
-    MergePullRequest {
-        run: RunId,
-    },
-}
-
-/// The project a repository being added goes into.
-#[derive(
-    Debug, Clone, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize,
-)]
-pub enum AddTo {
-    /// A project of its own, under the repository's name.
-    #[default]
-    Own,
-    /// A new project of this name, which the repositories added
-    /// together share: the first is its home.
-    New(String),
-    /// A project there already.
-    Project(heiko_ui_plugin::ProjectId),
-}
-
-/// What an onboarding step opened from the app is for.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum SetupGoal {
-    /// Clone repositories from where they are hosted, into the project
-    /// [`Workspace::adding_to`] says.
-    Repos,
-}
-
-/// A dialog over the app.
-#[derive(Debug, Clone, PartialEq)]
-pub struct Dialog {
-    pub title: String,
-    pub message: String,
-}
-
-/// Where a model picker's choice goes.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum PickerTarget {
-    /// The next run the composer starts.
-    Next,
-    /// The fork being written.
-    Fork,
-    /// An open conversation's next message.
-    Run(RunId),
-    /// An agent's default.
-    Default(String),
-}
-
-/// What the composer says while its message starts a run.
-const NEW_RUN_PLACEHOLDER: &str =
-    "Describe a change, paste an issue, or @ a file";
 
 /// How long a plugin's note stays over the composer.
 const COMPOSER_NOTE_FOR: Duration = Duration::from_secs(4);
-
-/// How far the system's bars reach into the window, in pixels: a
-/// phone's status bar from the top, its navigation bar from the bottom.
-#[derive(Debug, Clone, Copy, Default, PartialEq)]
-pub struct SystemBars {
-    pub top: f32,
-    pub bottom: f32,
-}
 
 pub struct Workspace {
     pub(crate) name: String,
@@ -993,21 +685,6 @@ impl Workspace {
         workspace.sync_placeholder(cx);
         workspace
     }
-}
-
-/// Where landing a child run stands.
-#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
-pub enum LandingState {
-    /// Waiting for the host's preview.
-    Previewing,
-    /// What landing would do, or why it cannot.
-    Preview(Result<Landing, String>),
-    /// Landing now.
-    Landing,
-    /// Asking before dropping the child.
-    ConfirmDrop,
-    /// Dropping now.
-    Dropping,
 }
 
 /// A plugin's pane of the run in view, drawn: what its bar calls it, and

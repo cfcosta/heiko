@@ -5569,6 +5569,7 @@ dependencies = [
  "heiko-tools",
  "heiko-ui-kit",
  "heiko-ui-plugin",
+ "heiko-ui-state",
  "heiko-ui-tree",
  "heiko-vcs",
  "lru",
@@ -5599,6 +5600,32 @@ dependencies = [
  "serde",
  "serde_json",
  "tokio",
+]
+
+[[package]]
+name = "heiko-ui-state"
+version = "0.1.0"
+dependencies = [
+ "base64 0.23.1",
+ "hegeltest",
+ "heiko-agent",
+ "heiko-ai",
+ "heiko-codemode",
+ "heiko-crdt",
+ "heiko-luau-plugins",
+ "heiko-plugins",
+ "heiko-remote",
+ "heiko-store",
+ "heiko-tools",
+ "heiko-ui-data",
+ "heiko-ui-plugin",
+ "lru",
+ "serde",
+ "serde_json",
+ "statig",
+ "tempfile",
+ "tokio",
+ "url",
 ]
 
 [[package]]

@@ -691,7 +691,7 @@ mod tests {
                                 name: secret.into(),
                                 hint: secret.into(),
                                 args: String::new(),
-                                icon: heiko_ui_kit::assets::Icon::Plug,
+                                icon: heiko_ui_data::assets::Icon::Plug,
                                 popover: false,
                             },
                         )],

@@ -15,7 +15,7 @@ mod tests;
 mod types;
 
 use heiko_agent::{event::LimitKind, tool::RunId};
-pub use heiko_ui_kit::{
+pub use heiko_ui_data::{
     diff::{DiffKind, DiffLine},
     format::{clock, grouped, tokens},
     theme::Tone,
@@ -289,8 +289,8 @@ impl RunView {
                 let diff = result.details.as_ref()?.get("diff")?.as_str()?;
                 Some((
                     &**card,
-                    heiko_ui_kit::diff::parse(diff),
-                    heiko_ui_kit::diff::line_numbers(diff),
+                    heiko_ui_data::diff::parse(diff),
+                    heiko_ui_data::diff::line_numbers(diff),
                 ))
             }
             _ => None,

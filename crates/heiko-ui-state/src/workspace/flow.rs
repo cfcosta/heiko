@@ -180,11 +180,11 @@ pub struct RunFlows {
 }
 
 impl RunFlows {
-    pub(crate) fn start_resuming(&mut self, run: RunId, prev: RunStatus) {
+    pub fn start_resuming(&mut self, run: RunId, prev: RunStatus) {
         self.entries.entry(run).or_default().start_resuming(prev);
     }
 
-    pub(crate) fn run_started(&mut self, run: &RunId) {
+    pub fn run_started(&mut self, run: &RunId) {
         if let Some(flow) = self.entries.get_mut(run) {
             flow.run_started();
             if flow.is_idle() {
@@ -193,11 +193,11 @@ impl RunFlows {
         }
     }
 
-    pub(crate) fn steer(&mut self, run: RunId, text: String) {
+    pub fn steer(&mut self, run: RunId, text: String) {
         self.entries.entry(run).or_default().steer(text);
     }
 
-    pub(crate) fn steered(&mut self, run: &RunId, text: &str) {
+    pub fn steered(&mut self, run: &RunId, text: &str) {
         if let Some(flow) = self.entries.get_mut(run) {
             flow.steered(text);
             if flow.is_idle() {
@@ -206,7 +206,7 @@ impl RunFlows {
         }
     }
 
-    pub(crate) fn run_ended(&mut self, run: &RunId) {
+    pub fn run_ended(&mut self, run: &RunId) {
         if let Some(flow) = self.entries.get_mut(run) {
             flow.run_ended();
             if flow.is_idle() {
@@ -215,7 +215,7 @@ impl RunFlows {
         }
     }
 
-    pub(crate) fn resume_failed(&mut self, run: &RunId) -> Option<RunStatus> {
+    pub fn resume_failed(&mut self, run: &RunId) -> Option<RunStatus> {
         let flow = self.entries.get_mut(run)?;
         let prev = flow.resume_failed();
         if flow.is_idle() {
@@ -224,13 +224,13 @@ impl RunFlows {
         prev
     }
 
-    pub(crate) fn queued(&self, run: &RunId) -> Option<&[String]> {
+    pub fn queued(&self, run: &RunId) -> Option<&[String]> {
         self.entries.get(run).and_then(RunFlow::queued)
     }
 
     /// Projects back to the wire-compatible `(queued, resuming)` maps for
     /// [`super::Synced`].
-    pub(crate) fn to_synced_maps(
+    pub fn to_synced_maps(
         &self,
     ) -> (HashMap<RunId, Vec<String>>, HashMap<RunId, RunStatus>) {
         let mut queued = HashMap::new();
@@ -247,7 +247,7 @@ impl RunFlows {
     }
 
     /// Rebuilds the normalized flow table from a [`super::Synced`] snapshot.
-    pub(crate) fn from_synced_maps(
+    pub fn from_synced_maps(
         queued: HashMap<RunId, Vec<String>>,
         resuming: HashMap<RunId, RunStatus>,
     ) -> Self {

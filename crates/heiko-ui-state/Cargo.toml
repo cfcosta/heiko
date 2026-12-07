@@ -1,0 +1,32 @@
+[package]
+name = "heiko-ui-state"
+description = "Toolkit-free UI state, view models, CRDTs, headless workspace, and remote state machine shared by heiko's GPUI and Rune frontends."
+version.workspace = true
+edition.workspace = true
+repository.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+base64.workspace = true
+lru.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+statig.workspace = true
+tokio = { workspace = true, features = ["rt-multi-thread", "time"] }
+url.workspace = true
+heiko-agent = { workspace = true, features = ["serde"] }
+heiko-ai.workspace = true
+heiko-crdt.workspace = true
+heiko-remote.workspace = true
+heiko-store.workspace = true
+heiko-ui-data.workspace = true
+heiko-ui-plugin.workspace = true
+
+[dev-dependencies]
+hegeltest.workspace = true
+tempfile.workspace = true
+heiko-plugins.workspace = true
+heiko-codemode.workspace = true
+heiko-luau-plugins.workspace = true
+heiko-tools.workspace = true
