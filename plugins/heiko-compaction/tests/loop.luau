@@ -473,3 +473,40 @@ t.loop("context_compact checkpoints older turns in a real loop", {
 	t.equal(run.rewrites[1].plugin, "heiko-compaction")
 	t.equal(run.rewrites[1].details.read_files, { "src/lib.rs" })
 end)
+
+-- Surgical `replace_calls` / `drop_calls` condenses bloated tool outputs and
+-- removes dead-end probes in place without summarizing or dropping the
+-- surrounding conversation prefix.
+t.loop("surgical context_compact prunes specific calls in a real loop", {
+	settings = WIDE_SETTINGS,
+	prompt = "fix the test failure",
+	tools = TOOLS,
+	model = {
+		{ tool = "read", args = { path = "huge.log" } },
+		{ tool = "read", args = { path = "dead_end.rs" } },
+		{
+			tool = "context_compact",
+			args = {
+				-- Exercises both full `call_0|fc_0` IDs and short `call_1` prefixes!
+				replace_calls = { ["call_0|fc_0"] = "Failed at line 42: expected 1, got 2" },
+				drop_calls = { "call_1" },
+			},
+		},
+		{ text = "fixed line 42" },
+	},
+}, function(run)
+	t.equal(run.outcome.stop, "Stop")
+	t.equal(run.outcome.text, "fixed line 42")
+	t.equal(#run.requests, 4, "no side infer request")
+	local events = rewritten(run)
+	t.equal(#events, 1, "one surgical rewrite")
+	local seen = run.requests[4].messages
+	-- [1] user("fix the test failure"),
+	-- [2] assistant(read call_big), [3] toolResult("[pruned read result]\n..."),
+	-- (call_dead assistant + toolResult dropped!),
+	-- [4] assistant(context_compact), [5] toolResult(scheduled)
+	t.equal(#seen, 5, "dead-end pair dropped while prefix stays intact")
+	t.equal(text(seen[1]), "fix the test failure")
+	t.equal(seen[3].role, "toolResult")
+	t.equal(seen[3].content[1].text, "[pruned read result]\nFailed at line 42: expected 1, got 2")
+end)

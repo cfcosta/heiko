@@ -313,4 +313,128 @@ t.case("context_compact rejects an empty summary or negative keep_recent_tokens"
 	end)
 	t.equal(ok_neg, false)
 	t.equal(why_neg, "keep_recent_tokens must be a non-negative integer")
+	local ok_none, why_none = pcall(function()
+		return run:tool("context_compact", {})
+	end)
+	t.equal(ok_none, false)
+	t.equal(why_none, "context_compact requires summary, replace_calls, or drop_calls")
 end)
+
+t.case("context_status surfaces largest_results and surgical context_compact prunes in place", function()
+	local run, asked = compacting({}, { settings = { idle = true, reserve_tokens = 100, keep_recent_tokens = 20000, window = 200000 } })
+	run:start({ input = "debug test failure" })
+
+	local turn1 = {
+		user("debug test failure", 20),
+		read("call_log", "build.log", 25),
+		{ role = "toolResult", text = string.rep("x", 18000), tokens = 4500, call = "call_log", name = "exec_command", ok = false },
+		read("call_img", "shot.png", 15),
+		{ role = "toolResult", text = "[image]", tokens = 40, images = 1, call = "call_img", name = "read", ok = true },
+		read("call_dead", "wrong.rs", 15),
+		{ role = "toolResult", text = string.rep("y", 1200), tokens = 300, call = "call_dead", name = "grep", ok = true },
+		{ role = "assistant", text = "inspected", tokens = 15 },
+	}
+	t.equal(run:rewrite_context(view(turn1, { turn = 1, tokens = 5000, window = 200000 })), nil)
+	local status1 = run:tool("context_status", {})
+	t.equal(status1.largest_results, {
+		{ call_id = "call_log", tool = "exec_command", tokens = 4500 },
+		{ call_id = "call_dead", tool = "grep", tokens = 300 },
+		{ call_id = "call_img", tool = "read", tokens = 40, images = 1 },
+	})
+
+	t.equal(
+		run:tool("context_compact", {
+			replace_calls = {
+				call_log = "Panic at crates/foo/src/lib.rs:42",
+				call_img = "Header misaligned by 4px on mobile",
+			},
+			drop_calls = { "call_dead" },
+		}),
+		{
+			scheduled = true,
+			replace_calls = 2,
+			drop_calls = 1,
+		}
+	)
+
+	local turn2 = {
+		turn1[1],
+		turn1[2],
+		turn1[3],
+		turn1[4],
+		turn1[5],
+		turn1[6],
+		turn1[7],
+		{
+			role = "assistant",
+			text = "",
+			tokens = 20,
+			calls = { { id = "call_prune", name = "context_compact", args = {}, order = {}, json = "{}" } },
+		},
+		{ role = "toolResult", text = '{"scheduled":true}', tokens = 10, call = "call_prune", name = "context_compact", ok = true },
+	}
+	local pruned = run:rewrite_context(view(turn2, { turn = 2, tokens = 5030, window = 200000 }))
+	t.equal(#asked, 0, "surgical pruning makes no side infer call")
+	t.equal(pruned.rewrite.drops_conversation, false, "prefix stays intact")
+	t.equal(run.state.compacted, nil, "compacted record untouched by surgical prune")
+	t.equal(pruned.rewrite.drop_calls, { "call_dead" })
+	t.equal(pruned.rewrite.texts, {
+		{ index = 3, text = "[pruned exec_command result]\nPanic at crates/foo/src/lib.rs:42" },
+		{ index = 5, text = "[pruned read result]\nHeader misaligned by 4px on mobile" },
+	})
+	t.equal(pruned.rewrite.says, "Pruned 3 tool results from working context")
+	t.equal(pruned.rewrite.body.piece, "stack")
+
+	-- After pruning, none of the pruned calls remain above the heavy/image threshold.
+	local status2 = run:tool("context_status", {})
+	t.equal(status2.largest_results, nil)
+end)
+
+t.property("surgical context_compact never drops the conversation prefix or touches the final message", function(draw)
+	local g = t.gen
+	local count = draw(g.integers({ min = 1, max = 5 }))
+	local run = compacting({}, { settings = { idle = true, reserve_tokens = 100, keep_recent_tokens = 20000, window = 200000 } })
+	local messages = { user("start", 10) }
+	local replace_calls, drop_calls = {}, {}
+	for i = 1, count do
+		local id = "c" .. i
+		local tok = draw(g.integers({ min = 50, max = 2000 }))
+		table.insert(messages, read(id, "f" .. i .. ".rs", 5))
+		table.insert(messages, {
+			role = "toolResult",
+			text = string.rep("z", tok * 4),
+			tokens = tok,
+			call = id,
+			name = "read",
+			ok = true,
+		})
+		if i < count then
+			if draw(g.booleans()) then
+				replace_calls[id] = "summary for " .. id
+			else
+				table.insert(drop_calls, id)
+			end
+		else
+			-- Attempt to target even the final message (`c` .. count): must stay protected!
+			table.insert(drop_calls, id)
+		end
+	end
+	run:tool("context_compact", {
+		replace_calls = next(replace_calls) ~= nil and replace_calls or nil,
+		drop_calls = #drop_calls > 0 and drop_calls or nil,
+	})
+	local out = run:rewrite_context(view(messages, { turn = 1, tokens = 5000, window = 200000 }))
+	if count == 1 then
+		-- Only the final message existed, which is protected.
+		t.equal(out, nil)
+	else
+		t.equal(out ~= nil, true)
+		t.equal(out.rewrite.drops_conversation, false)
+		for _, id in ipairs(heiko.values.opt(out.rewrite.drop_calls) or {}) do
+			t.equal(id ~= ("c" .. count), true, "final call is never dropped")
+		end
+		for _, entry in ipairs(heiko.values.opt(out.rewrite.texts) or {}) do
+			t.equal(entry.index < #messages, true, "final message is never replaced")
+		end
+	end
+end, { cases = 80 })

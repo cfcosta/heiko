@@ -42,23 +42,34 @@
   "tools": [
     {
       "name": "context_compact",
-      "description": "Checkpoints older messages in the working context into `summary` at the end of this turn, keeping the active turn (and optional `keep_recent_tokens`) intact while preserving the full run history on disk. Use after finishing a large investigation, log/test run, or image-heavy subtask to free working context.",
+      "description": "Prunes specific bloated tool results/images (`replace_calls`, `drop_calls`) or checkpoints older messages into `summary` at the end of this turn while preserving the full run history on disk. Prefer `replace_calls` / `drop_calls` (using `call_id`s from `context_status`) to condense large logs or screenshots in place without losing the surrounding conversation; pass `summary` for a full subtask checkpoint.",
       "parameters": {
         "additionalProperties": false,
         "properties": {
+          "drop_calls": {
+            "description": "Tool `call_id`s whose call and result should be removed outright (e.g., dead-end probes or noisy retries).",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
           "keep_recent_tokens": {
-            "description": "Approximate tokens of newest messages to keep verbatim after the checkpoint (default 0: keep only the active turn).",
+            "description": "Approximate tokens of newest messages to keep verbatim after `summary` (default 0: keep only the active turn).",
             "minimum": 0,
             "type": "integer"
           },
+          "replace_calls": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "Map of `{ [call_id] = concise_summary }` replacing bloated tool results or already-inspected images in place while keeping the surrounding conversation intact.",
+            "type": "object"
+          },
           "summary": {
-            "description": "Concise checkpoint of the user's goal, constraints, completed work, key findings and file paths, and next steps.",
+            "description": "Optional checkpoint of the user's goal, constraints, completed work, key findings and file paths, and next steps. Omit when only pruning specific calls.",
             "type": "string"
           }
         },
-        "required": [
-          "summary"
-        ],
         "type": "object"
       },
       "step": false,
@@ -67,7 +78,7 @@
     },
     {
       "name": "context_status",
-      "description": "Estimated context size, model window, fill percentage, and message count as of the last completed turn.",
+      "description": "Estimated context size, model window, fill percentage, message count, and largest prunable tool results (`largest_results`) as of the last completed turn.",
       "parameters": {
         "additionalProperties": false,
         "properties": {},

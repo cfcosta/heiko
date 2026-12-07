@@ -26,15 +26,19 @@ shows the switch for idle chats.
 
 ## When it triggers
 
-- **Model checkpoint (`context_compact` / `context_status`).** Inside
-  `codemode`, the model can inspect `tools.context_status({})` (turn,
-  estimated tokens, window, fill percentage, message count) and call
-  `tools.context_compact({ summary, keep_recent_tokens? })` at subtask
-  boundaries. At `turn_end`, `heiko-compaction` replaces older messages
-  before the kept tail (defaulting `keep_recent_tokens` to `0`, keeping
-  only the active turn) with `summary` and tracked file lists without an
-  extra summarization request, while leaving the full run history stored
-  on disk for the UI and phones.
+- **Model pruning & checkpoint (`context_compact` / `context_status`).**
+  Inside `codemode`, the model can inspect `tools.context_status({})`
+  (turn, estimated tokens, window, fill percentage, message count, and
+  `largest_results` listing heavy tool outputs or attached images by
+  `call_id`, tool name, tokens, and image count) and call
+  `tools.context_compact({ replace_calls?, drop_calls?, summary?,
+  keep_recent_tokens? })`. Passing `replace_calls` (map of `call_id` to
+  concise summary) and/or `drop_calls` prunes specific bloated outputs or
+  already-inspected images in place (`drops_conversation = false`) while
+  leaving surrounding turns intact; passing `summary` checkpoints older
+  messages before the kept tail (defaulting `keep_recent_tokens` to `0`,
+  keeping only the active turn) without an extra summarization request,
+  while leaving the full run history stored on disk for the UI and phones.
 - **Threshold.** After a turn, compaction runs if
   `estimated_tokens > context_window - reserve_tokens`.
   - `reserve_tokens` defaults to 16,384.
