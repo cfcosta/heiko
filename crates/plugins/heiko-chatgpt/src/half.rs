@@ -21,7 +21,6 @@ use heiko_ai::{
     },
     client::OpenAi,
     llm::Llm,
-    oauth::SignInMachine,
 };
 use heiko_ui_plugin::{
     Group,
@@ -30,11 +29,19 @@ use heiko_ui_plugin::{
     PluginHost,
     PluginInfo,
     RunCtx,
-    provider::{Lapse, ModelOption, PROVIDER, Provider, Stopped},
+    provider::{
+        Lapse,
+        ModelOption,
+        OAUTH_CANCELLED,
+        OAuthSignInTracker,
+        PROVIDER,
+        Provider,
+        Stopped,
+        hydrate_connected_sign_in,
+    },
     slots::Fills,
 };
 use serde_json::Value;
-use tokio::sync::oneshot;
 
 use crate::{
     LABEL,
@@ -51,18 +58,8 @@ pub struct ChatGptHost;
 pub struct Host {
     provider: Arc<Plan>,
     cx: HostCx,
-    state: Arc<Mutex<SignInMachine<SignIn, Pending>>>,
+    state: OAuthSignInTracker<SignIn>,
 }
-
-/// Handles for a sign-in waiting on the browser; dropping cancels it.
-struct Pending {
-    /// Takes a redirect pasted instead, once.
-    paste: Option<oneshot::Sender<String>>,
-    _cancel: oneshot::Sender<()>,
-}
-
-/// What a cancelled sign-in ends with.
-const CANCELLED: &str = "sign-in cancelled";
 
 impl PluginHost for Host {
     async fn new(cx: &HostCx) -> anyhow::Result<Self> {
@@ -73,7 +70,7 @@ impl PluginHost for Host {
                 client: Mutex::new(None),
             }),
             cx: cx.clone(),
-            state: Arc::default(),
+            state: OAuthSignInTracker::default(),
         })
     }
 }
@@ -132,7 +129,7 @@ impl Host {
     }
 
     fn set(&self, sign_in: SignIn) {
-        self.state.lock().expect("not poisoned").reset(sign_in);
+        self.state.reset(sign_in);
         self.cx.refresh();
     }
 
@@ -152,27 +149,20 @@ impl Host {
             .start_sign_in(account.as_ref(), loopback.redirect_uri(), consent)
             .await
             .map_err(|e| e.to_string())?;
-        let (paste, pasted) = oneshot::channel::<String>();
-        let (cancel, cancelled) = oneshot::channel::<()>();
         let url = attempt.url().to_owned();
         // A new sign-in replaces one still waiting.
-        let number = self.state.lock().expect("not poisoned").begin(
-            SignIn::Waiting { url: url.clone() },
-            Pending {
-                paste: Some(paste),
-                _cancel: cancel,
-            },
-        );
+        let (number, pasted, cancelled) =
+            self.state.begin(SignIn::Waiting { url: url.clone() });
         self.cx.open_url(url);
         self.cx.refresh();
-        let (state_lock, cx, provider) =
+        let (state, cx, provider) =
             (self.state.clone(), self.cx.clone(), self.provider.clone());
         self.cx.runtime.spawn(async move {
             let done: Result<SignedIn, String> = async {
                 let callback = tokio::select! {
                     callback = loopback.wait(&attempt) => callback,
                     Ok(url) = pasted => attempt.callback(&url),
-                    _ = cancelled => return Err(CANCELLED.to_owned()),
+                    _ = cancelled => return Err(OAUTH_CANCELLED.to_owned()),
                 };
                 let callback = callback.map_err(|e| e.to_string())?;
                 chatgpt
@@ -184,7 +174,7 @@ impl Host {
             let next = match done {
                 // A cancelled attempt, or one a newer sign-in replaced,
                 // has nothing to say.
-                Err(error) if error == CANCELLED => return,
+                Err(error) if error == OAUTH_CANCELLED => return,
                 Err(error) => SignIn::Failed { error },
                 Ok(signed_in) => match signed_in.plan_usage {
                     PlanUsage::Disabled => SignIn::PlanDisabled {
@@ -207,11 +197,8 @@ impl Host {
             provider.client.lock().expect("not poisoned").take();
             // Replaced or cancelled while it finished: what it did is
             // kept, but the sign-in going on says how things stand.
-            {
-                let mut state = state_lock.lock().expect("not poisoned");
-                if !state.finish(number, next) {
-                    return;
-                }
+            if !state.finish(number, next) {
+                return;
             }
             cx.refresh();
         });
@@ -307,22 +294,20 @@ impl HostHalf for ChatGptHost {
     }
 
     async fn data(&self, host: &Host, _: &HostCx) -> Data {
-        let mut sign_in =
-            host.state.lock().expect("not poisoned").state().clone();
         let accounts = host.accounts().await;
-        // As the host starts, or after a switch: what the store says.
-        if matches!(sign_in, SignIn::None)
-            && let Some(account) = host.provider.account_async().await
-        {
-            let label = accounts
-                .iter()
-                .find(|saved| saved.id == account.to_string())
-                .map_or_else(
-                    || account.to_string(),
-                    |saved| saved.label.clone(),
-                );
-            sign_in = SignIn::Connected { account: label };
-        }
+        let active = host.provider.account_async().await;
+        let sign_in = hydrate_connected_sign_in(
+            host.state.state(),
+            active.as_ref().map(AccountId::as_str),
+            |s| matches!(s, SignIn::None),
+            |id| {
+                accounts
+                    .iter()
+                    .find(|saved| saved.id == id)
+                    .map(|saved| saved.label.clone())
+            },
+            |account| SignIn::Connected { account },
+        );
         Data { sign_in, accounts }
     }
 
@@ -340,22 +325,11 @@ impl HostHalf for ChatGptHost {
                 }
             }
             Act::Callback { url } => {
-                let paste = host
-                    .state
-                    .lock()
-                    .expect("not poisoned")
-                    .in_flight_handle_mut()
-                    .and_then(|pending| pending.paste.take());
-                if let Some(paste) = paste {
-                    let _ = paste.send(url);
-                }
+                host.state.paste(url);
             }
             Act::Cancel => {
                 // Dropping the in-flight handle stops its listener.
-                host.state
-                    .lock()
-                    .expect("not poisoned")
-                    .cancel(SignIn::None);
+                host.state.cancel(SignIn::None);
             }
             Act::Switch { account } => {
                 let id = AccountId::parse(&account).ok_or_else(|| {
@@ -519,39 +493,23 @@ pub fn plan_models() -> Vec<ModelOption> {
 
 #[cfg(test)]
 mod tests {
-    use heiko_ai::oauth::SignInMachine;
-    use tokio::sync::oneshot;
+    use heiko_ui_plugin::provider::OAuthSignInTracker;
 
-    use super::Pending;
     use crate::ui::SignIn;
-
-    fn pending() -> Pending {
-        Pending {
-            paste: None,
-            _cancel: oneshot::channel().0,
-        }
-    }
 
     /// A sign-in that finishes while a newer one waits leaves the newer
     /// one waiting, and says nothing; the one waiting finishes it.
     #[test]
     fn only_the_sign_in_waiting_finishes_it() {
-        let mut machine: SignInMachine<SignIn, Pending> =
-            SignInMachine::default();
-        let first = machine.begin(
-            SignIn::Waiting {
-                url: "https://one".into(),
-            },
-            pending(),
-        );
-        let second = machine.begin(
-            SignIn::Waiting {
-                url: "https://two".into(),
-            },
-            pending(),
-        );
+        let tracker: OAuthSignInTracker<SignIn> = OAuthSignInTracker::default();
+        let (first, _, _) = tracker.begin(SignIn::Waiting {
+            url: "https://one".into(),
+        });
+        let (second, _, _) = tracker.begin(SignIn::Waiting {
+            url: "https://two".into(),
+        });
         assert!(
-            !machine.finish(
+            !tracker.finish(
                 first,
                 SignIn::Connected {
                     account: "old".into(),
@@ -559,29 +517,29 @@ mod tests {
             ),
             "replaced: it says nothing"
         );
-        assert_eq!(machine.in_flight_attempt(), Some(second));
-        assert!(machine.finish(
+        assert!(tracker.finish(
             second,
             SignIn::Connected {
                 account: "new".into(),
             },
         ));
-        assert_eq!(machine.in_flight_attempt(), None);
+        assert_eq!(
+            tracker.state(),
+            SignIn::Connected {
+                account: "new".into(),
+            }
+        );
     }
 
     /// One cancelled while it finished says nothing either.
     #[test]
     fn a_cancelled_sign_in_says_nothing() {
-        let mut machine: SignInMachine<SignIn, Pending> =
-            SignInMachine::default();
-        let attempt = machine.begin(
-            SignIn::Waiting {
-                url: "https://one".into(),
-            },
-            pending(),
-        );
-        machine.cancel(SignIn::None);
-        assert!(!machine.finish(
+        let tracker: OAuthSignInTracker<SignIn> = OAuthSignInTracker::default();
+        let (attempt, _, _) = tracker.begin(SignIn::Waiting {
+            url: "https://one".into(),
+        });
+        tracker.cancel(SignIn::None);
+        assert!(!tracker.finish(
             attempt,
             SignIn::Connected {
                 account: "old".into(),

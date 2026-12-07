@@ -14,54 +14,11 @@ use std::{
 };
 
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
 
 use super::GoogleError;
-use crate::files::{
-    create_private_dir_async,
-    write_private_async,
-    write_private_temp_async,
-};
-
-/// Stable, filesystem-safe identifier for a saved Google account, derived from
-/// the validated OIDC `sub` claim.
-#[derive(
-    Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize,
-)]
-#[serde(transparent)]
-pub struct AccountId(String);
-
-impl AccountId {
-    /// Derives a collision-resistant, filename-safe id from a Google OIDC `sub`.
-    pub fn from_subject(subject: &str) -> Self {
-        let digest = Sha256::digest(subject.as_bytes());
-        let hex: String =
-            digest[..12].iter().map(|b| format!("{b:02x}")).collect();
-        Self(format!("google-{hex}"))
-    }
-
-    /// Parses an id from user input or disk; rejects path separators, dots,
-    /// and empty strings.
-    pub fn parse(text: &str) -> Option<Self> {
-        let text = text.trim();
-        (!text.is_empty()
-            && text.len() <= 128
-            && text
-                .chars()
-                .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-'))
-        .then(|| Self(text.to_owned()))
-    }
-
-    pub fn as_str(&self) -> &str {
-        &self.0
-    }
-}
-
-impl fmt::Display for AccountId {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(&self.0)
-    }
-}
+pub use crate::files::AccountId;
+pub(crate) use crate::files::AccountLock;
+use crate::files::{create_private_dir_async, write_private_async};
 
 /// OAuth tokens for a signed-in Google AI Ultra account.
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -128,11 +85,6 @@ impl AccountRecord {
     }
 }
 
-/// An account's lock, held until dropped ([`Store::lock`]).
-pub(crate) struct AccountLock {
-    _file: std::fs::File,
-}
-
 /// Directory-backed store for Google AI Ultra accounts.
 #[derive(Debug, Clone)]
 pub struct Store {
@@ -175,31 +127,13 @@ impl Store {
 
     /// Holds `id`'s lock file until the guard drops: instances and
     /// processes that refresh or sign out the same account take turns,
-    /// so one refresh token is never sent twice. Polls `try_lock` with
-    /// an async sleep, as the lock is held across a network refresh.
+    /// so one refresh token is never sent twice.
     pub(crate) async fn lock(
         &self,
         id: &AccountId,
     ) -> Result<AccountLock, GoogleError> {
-        create_private_dir_async(&self.accounts_dir()).await?;
         let path = self.accounts_dir().join(format!("{}.lock", id.as_str()));
-        let mut options = tokio::fs::OpenOptions::new();
-        options.read(true).write(true).create(true).truncate(false);
-        #[cfg(unix)]
-        options.mode(0o600);
-        let file = options.open(&path).await?.into_std().await;
-        loop {
-            match file.try_lock() {
-                Ok(()) => return Ok(AccountLock { _file: file }),
-                Err(std::fs::TryLockError::WouldBlock) => {
-                    tokio::time::sleep(std::time::Duration::from_millis(20))
-                        .await;
-                }
-                Err(std::fs::TryLockError::Error(error)) => {
-                    return Err(error.into());
-                }
-            }
-        }
+        Ok(AccountLock::acquire(&path).await?)
     }
 
     /// Atomically saves `record` with `0600` permissions.
@@ -207,13 +141,23 @@ impl Store {
         &self,
         record: &AccountRecord,
     ) -> Result<(), GoogleError> {
-        create_private_dir_async(&self.accounts_dir()).await?;
         let bytes = serde_json::to_vec_pretty(record)?;
         let path = self.account_path(&record.id());
-        let tmp =
-            write_private_temp_async(&self.accounts_dir(), &bytes).await?;
-        tokio::fs::rename(&tmp, &path).await?;
+        write_private_async(&path, &bytes).await?;
         Ok(())
+    }
+
+    /// Synchronously loads one account record by `id`, or `None` if not found.
+    pub fn load(
+        &self,
+        id: &AccountId,
+    ) -> Result<Option<AccountRecord>, GoogleError> {
+        let path = self.account_path(id);
+        match std::fs::read(&path) {
+            Ok(bytes) => Ok(Some(serde_json::from_slice(&bytes)?)),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+            Err(error) => Err(error.into()),
+        }
     }
 
     /// Loads one account record by `id`, or `None` if not found.
@@ -258,6 +202,15 @@ impl Store {
                 .then_with(|| a.subject.cmp(&b.subject))
         });
         Ok(records)
+    }
+
+    /// Synchronously returns the active account id, if one is set and valid.
+    pub fn active(&self) -> Result<Option<AccountId>, GoogleError> {
+        match std::fs::read_to_string(self.active_path()) {
+            Ok(contents) => Ok(AccountId::parse(&contents)),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+            Err(error) => Err(error.into()),
+        }
     }
 
     /// Returns the active account id, if one is set and valid.

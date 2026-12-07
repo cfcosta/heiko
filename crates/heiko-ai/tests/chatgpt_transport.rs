@@ -9,7 +9,7 @@ use hegel::{
     generators::{self as gs, Generator as _},
 };
 use heiko_ai::{
-    chatgpt::{AccountId, ChatGpt, Config, RedirectUri, Store},
+    chatgpt::{AccountId, CALLBACK_PATH, ChatGpt, Config, RedirectUri, Store},
     client::OpenAi,
     event::AssistantEvent,
     message::{Message, UserContent, UserMessage},
@@ -56,7 +56,7 @@ where
             config(&chat),
         );
         let sign_in = chatgpt
-            .start_sign_in(None, RedirectUri { port: 1455 }, false)
+            .start_sign_in(None, RedirectUri::new(1455, CALLBACK_PATH), false)
             .await
             .unwrap();
         let callback = sign_in.callback(&chat.approve(sign_in.url())).unwrap();

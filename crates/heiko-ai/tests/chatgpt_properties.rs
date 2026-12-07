@@ -14,6 +14,7 @@ use heiko_ai::chatgpt::{
     AccountStatus,
     ApiError,
     AuthorizeParams,
+    CALLBACK_PATH,
     Callback,
     ChatGptError,
     Credentials,
@@ -154,9 +155,10 @@ fn authorize_params(tc: &TestCase) -> AuthorizeParams {
     AuthorizeParams {
         client_id,
         host_id: HostId::new_uuid(),
-        redirect_uri: RedirectUri {
-            port: tc.draw(gs::integers::<u16>().min_value(1)),
-        },
+        redirect_uri: RedirectUri::new(
+            tc.draw(gs::integers::<u16>().min_value(1)),
+            CALLBACK_PATH,
+        ),
         state: tc.draw(some_text()),
         nonce: tc.draw(some_text()),
         code_challenge: tc
@@ -218,7 +220,8 @@ fn the_authorize_url_carries_every_parameter_back(tc: TestCase) {
 
 /// A redirect URL carrying `pairs`, as OpenAI would build it.
 fn redirect(port: u16, pairs: &[(&str, &str)]) -> String {
-    let mut url = Url::parse(&RedirectUri { port }.to_string()).unwrap();
+    let mut url =
+        Url::parse(&RedirectUri::new(port, CALLBACK_PATH).to_string()).unwrap();
     url.query_pairs_mut().extend_pairs(pairs);
     url.into()
 }

@@ -1,10 +1,132 @@
-//! Files only their owner may read: credentials, keys, tokens.
+//! Files only their owner may read: credentials, keys, tokens, and shared
+//! filesystem-safe account identifiers and per-account file locks.
 
 use std::{
+    fmt,
     fs,
     io::{self, Write as _},
     path::{Path, PathBuf},
+    time::Duration,
 };
+
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+
+/// Resolves heiko's user config directory (`$XDG_CONFIG_HOME/heiko` when set to
+/// an absolute path, otherwise `~/.config/heiko`).
+pub fn default_config_dir() -> Option<PathBuf> {
+    use etcetera::BaseStrategy as _;
+    let config = etcetera::base_strategy::Xdg::new()
+        .map(|xdg| xdg.config_dir())
+        .ok()
+        .or_else(|| {
+            std::env::var_os("XDG_CONFIG_HOME")
+                .map(PathBuf::from)
+                .filter(|path| path.is_absolute())
+        })?;
+    Some(config.join("heiko"))
+}
+
+/// A saved account's stable, filesystem-safe identifier (`[A-Za-z0-9_-]+`).
+#[derive(
+    Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize,
+)]
+#[serde(transparent)]
+pub struct AccountId(String);
+
+impl AccountId {
+    /// Derives a collision-resistant filename-safe id from an OAuth `client_id`
+    /// and validated OIDC `subject` (ChatGPT registrations).
+    pub fn new(client_id: &str, subject: &str) -> Self {
+        let client: String = client_id
+            .chars()
+            .map(|c| {
+                if c.is_ascii_alphanumeric() || c == '_' {
+                    c
+                } else {
+                    '-'
+                }
+            })
+            .take(64)
+            .collect();
+        let subject_hex = hex_digest_prefix(subject, 6);
+        Self(format!("{client}-{subject_hex}"))
+    }
+
+    /// Derives a collision-resistant filename-safe id from a Google OIDC `sub`.
+    pub fn from_subject(subject: &str) -> Self {
+        Self(format!("google-{}", hex_digest_prefix(subject, 12)))
+    }
+
+    /// Derives a deterministic filename-safe hex digest id from `seed`.
+    pub fn from_seed(seed: &str) -> Self {
+        Self(hex_digest_prefix(seed, 12))
+    }
+
+    /// Parses an id from user input or disk; rejects path separators, dots,
+    /// whitespace, and empty strings.
+    pub fn parse(text: &str) -> Option<Self> {
+        let text = text.trim();
+        (!text.is_empty()
+            && text
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-'))
+        .then(|| Self(text.to_owned()))
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl fmt::Display for AccountId {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+fn hex_digest_prefix(input: &str, bytes: usize) -> String {
+    let digest = Sha256::digest(input.as_bytes());
+    let mut hex = String::with_capacity(bytes * 2);
+    for byte in &digest[..bytes] {
+        use std::fmt::Write as _;
+        let _ = write!(&mut hex, "{byte:02x}");
+    }
+    hex
+}
+
+/// An account's lock file, locked via OS `flock`; dropping it unlocks.
+#[derive(Debug)]
+pub struct AccountLock {
+    _file: fs::File,
+}
+
+impl AccountLock {
+    /// Opens (creating `0600` owner-only if missing) and locks `path`.
+    ///
+    /// Uses `try_lock` + async sleep rather than blocking a `spawn_blocking`
+    /// thread in `flock`, because account locks are held across network token
+    /// refreshes and blocking OS threads would starve Tokio's blocking pool.
+    pub async fn acquire(path: &Path) -> io::Result<Self> {
+        if let Some(parent) = path.parent() {
+            create_private_dir_async(parent).await?;
+        }
+        let mut options = tokio::fs::OpenOptions::new();
+        options.read(true).write(true).create(true).truncate(false);
+        #[cfg(unix)]
+        options.mode(0o600);
+        let file = options.open(path).await?.into_std().await;
+        loop {
+            match file.try_lock() {
+                Ok(()) => return Ok(Self { _file: file }),
+                Err(fs::TryLockError::WouldBlock) => {
+                    tokio::time::sleep(Duration::from_millis(20)).await;
+                }
+                Err(fs::TryLockError::Error(error)) => return Err(error),
+            }
+        }
+    }
+}
 
 /// Creates `dir` and its missing parents, each readable by its owner
 /// only (0700).

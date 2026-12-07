@@ -7,6 +7,7 @@ use std::{future::Future, path::PathBuf, time::Duration};
 use heiko_ai::chatgpt::{
     AccountId,
     AccountStatus,
+    CALLBACK_PATH,
     ChatGpt,
     ChatGptError,
     IdTokenError,
@@ -52,7 +53,7 @@ fn client(fake: &FakeChatGpt, dir: &std::path::Path) -> Client {
     ChatGpt::with_dialer(Store::open(dir).unwrap(), SimDialer, fake.config())
 }
 
-const REDIRECT: RedirectUri = RedirectUri { port: 1455 };
+const REDIRECT: RedirectUri = RedirectUri::new(1455, CALLBACK_PATH);
 
 /// The whole browser round trip, through a pasted redirect URL.
 async fn sign_in(

@@ -1,8 +1,9 @@
 //! Reusable OAuth 2.0 browser-sign-in primitives shared across model
-//! providers (ChatGPT, Google, etc.): PKCE S256 generation, cryptographic
-//! random tokens, and a loopback HTTP callback listener.
+//! providers and MCP servers: PKCE S256 generation, cryptographic random
+//! tokens, state-aware callback query validation, and a loopback HTTP callback
+//! listener.
 
-use std::{fmt, io};
+use std::{fmt, io, net::SocketAddr};
 
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use sha2::{Digest, Sha256};
@@ -15,6 +16,7 @@ use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::TcpListener,
 };
+use url::Url;
 
 /// Cryptographically random bytes from the OS CSPRNG.
 pub fn random_bytes<const N: usize>() -> [u8; N] {
@@ -26,6 +28,22 @@ pub fn random_bytes<const N: usize>() -> [u8; N] {
 /// URL-safe base64 (no padding) token of `N` random bytes.
 pub fn random_token<const N: usize>() -> String {
     URL_SAFE_NO_PAD.encode(random_bytes::<N>())
+}
+
+/// PKCE's S256 challenge of `verifier` (RFC 7636 §4.2):
+/// `BASE64URL(SHA256(verifier))`, unpadded.
+pub fn pkce_challenge(verifier: &str) -> String {
+    URL_SAFE_NO_PAD.encode(Sha256::digest(verifier.as_bytes()))
+}
+
+/// Whether `verifier` is a PKCE code verifier (RFC 7636 §4.1): 43 to 128
+/// unreserved characters, `[A-Za-z0-9-._~]`.
+pub fn valid_verifier(verifier: &str) -> bool {
+    (43..=128).contains(&verifier.len())
+        && verifier.bytes().all(|byte| {
+            byte.is_ascii_alphanumeric()
+                || matches!(byte, b'-' | b'.' | b'_' | b'~')
+        })
 }
 
 /// A PKCE verifier and its RFC 7636 S256 challenge.
@@ -49,8 +67,7 @@ impl Pkce {
     }
 
     pub fn from_verifier(verifier: String) -> Self {
-        let challenge =
-            URL_SAFE_NO_PAD.encode(Sha256::digest(verifier.as_bytes()));
+        let challenge = pkce_challenge(&verifier);
         Self {
             verifier,
             challenge,
@@ -62,6 +79,216 @@ impl Default for Pkce {
     fn default() -> Self {
         Self::new()
     }
+}
+
+/// Loopback OAuth redirect URI: `http://127.0.0.1:<port><path>` (never
+/// `localhost`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RedirectUri {
+    pub port: u16,
+    pub path: &'static str,
+}
+
+impl RedirectUri {
+    pub const fn new(port: u16, path: &'static str) -> Self {
+        Self { port, path }
+    }
+}
+
+impl fmt::Display for RedirectUri {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "http://127.0.0.1:{}{}", self.port, self.path)
+    }
+}
+
+/// What a valid OAuth callback query gave.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Callback {
+    pub code: String,
+    /// The authorization server's `iss` (RFC 9207), when it sent one.
+    pub issuer: Option<String>,
+    /// Issued `client_id`, when returned on dynamic registration.
+    pub client_id: Option<String>,
+    /// Granted `scope`, when returned on the callback.
+    pub scope: Option<String>,
+}
+
+impl fmt::Debug for Callback {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        // The code is a credential until it is exchanged.
+        f.debug_struct("Callback")
+            .field("issuer", &self.issuer)
+            .field("client_id", &self.client_id)
+            .field("scope", &self.scope)
+            .finish_non_exhaustive()
+    }
+}
+
+/// Why a request to an OAuth callback is not a valid answer for this sign-in.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CallbackError {
+    /// Not the callback's path.
+    WrongPath,
+    /// Its `state` is missing, duplicated, or not this attempt's: not an
+    /// answer to this sign-in.
+    StateMismatch,
+    /// A callback query parameter (`code`, `error`, `error_description`,
+    /// `iss`, `client_id`, `scope`) was given more than once.
+    DuplicateParameter(&'static str),
+    /// The authorization server said no: `error` and its description.
+    Denied {
+        error: String,
+        description: Option<String>,
+    },
+    /// No `code`.
+    NoCode,
+}
+
+impl fmt::Display for CallbackError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::WrongPath => f.write_str("not the sign-in's callback"),
+            Self::StateMismatch => f.write_str(
+                "the answer is not for this sign-in: its state does not match",
+            ),
+            Self::DuplicateParameter(name) => {
+                write!(f, "the callback carries duplicate `{name}` parameters")
+            }
+            Self::Denied {
+                error,
+                description: Some(description),
+            } => write!(f, "the sign-in was refused ({error}): {description}"),
+            Self::Denied { error, .. } => {
+                write!(f, "the sign-in was refused ({error})")
+            }
+            Self::NoCode => f.write_str("the answer carries no code"),
+        }
+    }
+}
+
+impl std::error::Error for CallbackError {}
+
+/// Errors returned by OAuth callback validators that distinguish a stray
+/// request for another attempt (`StateMismatch`) from a terminal failure of
+/// the active attempt.
+pub trait CallbackFailure: fmt::Display {
+    /// When `true`, [`LoopbackListener`] replies `400 Bad Request` and keeps
+    /// listening for the active sign-in attempt's real callback.
+    fn is_state_mismatch(&self) -> bool {
+        false
+    }
+}
+
+impl CallbackFailure for CallbackError {
+    fn is_state_mismatch(&self) -> bool {
+        matches!(self, Self::StateMismatch)
+    }
+}
+
+impl CallbackFailure for String {}
+
+impl CallbackFailure for &str {}
+
+impl CallbackFailure for crate::chatgpt::ChatGptError {
+    fn is_state_mismatch(&self) -> bool {
+        matches!(self, Self::StateMismatch)
+    }
+}
+
+impl CallbackFailure for crate::google::GoogleError {
+    fn is_state_mismatch(&self) -> bool {
+        matches!(self, Self::StateMismatch)
+    }
+}
+
+impl CallbackFailure for crate::openrouter::AuthError {}
+
+/// Extracts query key-value pairs from a full redirect URL, an HTTP request
+/// target (`/callback?…`), or a bare query string, stripping surrounding
+/// whitespace and any `#fragment`.
+pub fn query_pairs(returned: &str) -> Vec<(String, String)> {
+    let returned = returned.trim();
+    let query = if let Ok(url) = Url::parse(returned) {
+        url.query().unwrap_or("").to_owned()
+    } else if let Some((_, query)) = returned.split_once('?') {
+        query.to_owned()
+    } else {
+        returned.to_owned()
+    };
+    let query = query.split('#').next().unwrap_or("");
+    url::form_urlencoded::parse(query.as_bytes())
+        .into_owned()
+        .collect()
+}
+
+fn unique_param<'a>(
+    pairs: &'a [(String, String)],
+    name: &'static str,
+) -> Result<Option<&'a str>, CallbackError> {
+    let mut found = pairs.iter().filter(|(key, _)| key == name);
+    match (found.next(), found.next()) {
+        (None, _) => Ok(None),
+        (Some((_, value)), None) => Ok(Some(value.as_str())),
+        (Some(_), Some(_)) => Err(CallbackError::DuplicateParameter(name)),
+    }
+}
+
+/// Validates parsed query pairs from an OAuth redirect in strict order:
+/// 1. `state` (when `expected_state` is `Some`), rejecting missing, mismatched,
+///    empty, or duplicate `state` parameters with [`CallbackError::StateMismatch`];
+/// 2. duplicate parameter check and OAuth `error` / `error_description`;
+/// 3. single non-empty `code` plus optional unique `iss`, `client_id`, `scope`.
+pub fn read_callback_pairs(
+    pairs: &[(String, String)],
+    expected_state: Option<&str>,
+) -> Result<Callback, CallbackError> {
+    if let Some(state) = expected_state
+        && (state.is_empty()
+            || !matches!(unique_param(pairs, "state"), Ok(Some(got)) if got == state))
+    {
+        return Err(CallbackError::StateMismatch);
+    }
+    let error = unique_param(pairs, "error")?;
+    let description = unique_param(pairs, "error_description")?;
+    if let Some(error) = error {
+        return Err(CallbackError::Denied {
+            error: error.to_owned(),
+            description: description.map(str::to_owned),
+        });
+    }
+    let code = unique_param(pairs, "code")?
+        .filter(|code| !code.is_empty())
+        .ok_or(CallbackError::NoCode)?;
+    let issuer = unique_param(pairs, "iss")?.map(str::to_owned);
+    let client_id = unique_param(pairs, "client_id")?
+        .filter(|id| !id.is_empty())
+        .map(str::to_owned);
+    let scope = unique_param(pairs, "scope")?.map(str::to_owned);
+    Ok(Callback {
+        code: code.to_owned(),
+        issuer,
+        client_id,
+        scope,
+    })
+}
+
+/// Checks an HTTP request target against `path` and `state` in order: path,
+/// `state` (even on an error), OAuth error, and single `code`.
+pub fn read_callback(
+    target: &str,
+    path: &str,
+    state: &str,
+) -> Result<Callback, CallbackError> {
+    let (at, query) = target.split_once('?').unwrap_or((target, ""));
+    if at != path {
+        return Err(CallbackError::WrongPath);
+    }
+    let query = query.split('#').next().unwrap_or("");
+    let pairs: Vec<(String, String)> =
+        url::form_urlencoded::parse(query.as_bytes())
+            .into_owned()
+            .collect();
+    read_callback_pairs(&pairs, Some(state))
 }
 
 /// Loopback TCP listener (`127.0.0.1:<port>`) for OAuth browser redirects.
@@ -83,7 +310,12 @@ impl LoopbackListener {
 
     /// Binds `127.0.0.1:port` (`0` for any ephemeral port).
     pub async fn bind_port(port: u16) -> io::Result<Self> {
-        let listener = TcpListener::bind(("127.0.0.1", port)).await?;
+        Self::bind_addr(SocketAddr::from(([127, 0, 0, 1], port))).await
+    }
+
+    /// Binds an explicit loopback `SocketAddr` (`port == 0` for any free port).
+    pub async fn bind_addr(addr: SocketAddr) -> io::Result<Self> {
+        let listener = TcpListener::bind(addr).await?;
         let port = listener.local_addr()?.port();
         Ok(Self { listener, port })
     }
@@ -97,10 +329,19 @@ impl LoopbackListener {
         format!("http://127.0.0.1:{}{callback_path}", self.port)
     }
 
+    /// Typed [`RedirectUri`] on this listener's bound port.
+    pub fn redirect_uri_for(&self, callback_path: &'static str) -> RedirectUri {
+        RedirectUri::new(self.port, callback_path)
+    }
+
     /// Waits for a `GET` on `callback_path`, validates the request target via
     /// `check`, replies to the browser with an HTML status page, and returns
-    /// the checked result. Non-matching paths (e.g. `/favicon.ico`) receive
-    /// `404 Not Found` and the listener keeps waiting.
+    /// the checked result.
+    ///
+    /// Non-matching paths (e.g. `/favicon.ico`) receive `404 Not Found` and
+    /// callbacks for another attempt ([`CallbackFailure::is_state_mismatch`])
+    /// receive `400 Bad Request` while the listener keeps waiting for this
+    /// sign-in's real callback.
     pub async fn wait_for_callback<T, E, F>(
         &self,
         callback_path: &str,
@@ -108,7 +349,7 @@ impl LoopbackListener {
         mut check: F,
     ) -> Result<Result<T, E>, io::Error>
     where
-        E: fmt::Display,
+        E: CallbackFailure,
         F: FnMut(&str) -> Result<T, E>,
     {
         loop {
@@ -122,6 +363,14 @@ impl LoopbackListener {
                 continue;
             }
             let outcome = check(&target);
+            if let Err(error) = &outcome
+                && error.is_state_mismatch()
+            {
+                let _ =
+                    reply(&mut socket, "400 Bad Request", &error.to_string())
+                        .await;
+                continue;
+            }
             let (status, page) = match &outcome {
                 Ok(_) => ("200 OK", success_page.to_owned()),
                 Err(error) => ("400 Bad Request", error.to_string()),
@@ -393,5 +642,70 @@ mod tests {
             .unwrap();
         client.await.unwrap();
         assert_eq!(got, "/oauth/cb?code=abc");
+    }
+
+    #[test]
+    fn read_callback_rejects_duplicate_query_parameters() {
+        assert_eq!(
+            read_callback("/cb?state=s1&state=s1&code=c1", "/cb", "s1"),
+            Err(CallbackError::StateMismatch)
+        );
+        assert_eq!(
+            read_callback("/cb?state=s1&code=c1&code=c2", "/cb", "s1"),
+            Err(CallbackError::DuplicateParameter("code"))
+        );
+        assert_eq!(
+            read_callback(
+                "/cb?state=s1&error=e1&error=e2&code=c1",
+                "/cb",
+                "s1",
+            ),
+            Err(CallbackError::DuplicateParameter("error"))
+        );
+    }
+
+    #[tokio::test]
+    async fn loopback_replies_400_on_state_mismatch_and_keeps_listening() {
+        let loopback = LoopbackListener::bind_port(0).await.unwrap();
+        let port = loopback.port();
+
+        let client = tokio::spawn(async move {
+            // Stray stale-tab callback with mismatched state gets 400 and does
+            // not abort the active listener.
+            let mut s1 = tokio::net::TcpStream::connect(("127.0.0.1", port))
+                .await
+                .unwrap();
+            s1.write_all(
+                b"GET /oauth/cb?code=stale&state=old HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n",
+            )
+            .await
+            .unwrap();
+            let mut resp1 = String::new();
+            s1.read_to_string(&mut resp1).await.unwrap();
+            assert!(resp1.starts_with("HTTP/1.1 400 Bad Request"), "{resp1}");
+
+            // Subsequent valid callback for this attempt succeeds with 200 OK.
+            let mut s2 = tokio::net::TcpStream::connect(("127.0.0.1", port))
+                .await
+                .unwrap();
+            s2.write_all(
+                b"GET /oauth/cb?code=fresh&state=expected HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n",
+            )
+            .await
+            .unwrap();
+            let mut resp2 = String::new();
+            s2.read_to_string(&mut resp2).await.unwrap();
+            assert!(resp2.starts_with("HTTP/1.1 200 OK"), "{resp2}");
+        });
+
+        let got = loopback
+            .wait_for_callback("/oauth/cb", "Signed in.", |target| {
+                read_callback(target, "/oauth/cb", "expected")
+            })
+            .await
+            .unwrap()
+            .unwrap();
+        client.await.unwrap();
+        assert_eq!(got.code, "fresh");
     }
 }

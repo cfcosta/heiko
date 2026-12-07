@@ -600,3 +600,26 @@ async fn plan_403_not_entitled_sets_restricted_refusal() {
     let refusal = google.last_refusal().expect("entitlement refusal recorded");
     assert_eq!(refusal.recovery, Recovery::Restricted);
 }
+
+#[test]
+fn google_classify_http_error_recognizes_shared_context_overflow_patterns() {
+    use heiko_ai::{google::classify_http_error, retry::Class};
+
+    for body in [
+        r#"{"error":{"message":"The input token count exceeds the maximum number of tokens allowed"}}"#,
+        r#"{"error":{"message":"prompt is too long: 1100000 tokens > 1048576 maximum"}}"#,
+        r#"{"error":{"code":"context_length_exceeded"}}"#,
+    ] {
+        let (class, refusal) =
+            classify_http_error(400, body, "gemini-4-hydrogen");
+        assert_eq!(class, Class::ContextOverflow, "{body}");
+        assert!(refusal.is_none());
+    }
+
+    let (class, _) = classify_http_error(
+        400,
+        r#"{"error":{"message":"Invalid tool parameter schema"}}"#,
+        "gemini-4-hydrogen",
+    );
+    assert_eq!(class, Class::Fatal);
+}

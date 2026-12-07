@@ -12,8 +12,7 @@ use std::path::Path;
 #[cfg(feature = "host")]
 pub use half::GoogleHost;
 #[cfg(feature = "host")]
-use heiko_ai::google::{AccountId, AccountRecord, has_plan_scope};
-use heiko_ai::llm::ReasoningEffort;
+use heiko_ai::google::{AccountId, Store, has_plan_scope};
 use heiko_ui_plugin::provider::{ModelOption, ModelTier};
 pub use ui::GoogleUi;
 
@@ -24,12 +23,6 @@ pub const LABEL: &str = "Google AI Ultra";
 
 /// The fixed Google AI Ultra release model catalog with semantic tiers.
 pub fn plan_models() -> Vec<ModelOption> {
-    let efforts = vec![
-        ReasoningEffort::Minimal,
-        ReasoningEffort::Low,
-        ReasoningEffort::Medium,
-        ReasoningEffort::High,
-    ];
     heiko_ai::google::PLAN_MODELS
         .iter()
         .map(|model| {
@@ -38,16 +31,7 @@ pub fn plan_models() -> Vec<ModelOption> {
                 "gemini-4-neon" => Some(ModelTier::Balanced),
                 _ => Some(ModelTier::Fast),
             };
-            ModelOption {
-                id: model.id.to_owned(),
-                name: Some(model.name.to_owned()),
-                context: model.context_window,
-                reasoning: model.reasoning,
-                efforts: efforts.clone(),
-                provider: NAME.to_owned(),
-                provider_label: LABEL.to_owned(),
-                tier,
-            }
+            ModelOption::from_plan_model(model, NAME, LABEL, tier)
         })
         .collect()
 }
@@ -58,16 +42,9 @@ pub fn plan_models() -> Vec<ModelOption> {
 #[cfg(feature = "host")]
 pub fn plan_account(config: &Path) -> Option<AccountId> {
     let dir = config.join("google");
-    if !dir.is_dir() {
-        return None;
-    }
-    let active_text = std::fs::read_to_string(dir.join("active")).ok()?;
-    let id = AccountId::parse(&active_text)?;
-    let bytes = std::fs::read(
-        dir.join("accounts").join(format!("{}.json", id.as_str())),
-    )
-    .ok()?;
-    let record: AccountRecord = serde_json::from_slice(&bytes).ok()?;
+    let store = dir.is_dir().then(|| Store::at(dir))?;
+    let id = store.active().ok()??;
+    let record = store.load(&id).ok()??;
     let tokens = record.tokens.as_ref()?;
     (record.dpop.is_some() && has_plan_scope(&tokens.scope)).then_some(id)
 }
@@ -78,7 +55,14 @@ pub fn plan_account(config: &Path) -> Option<AccountId> {
     reason = "a test is a synchronous entry point (ADR 0028)"
 )]
 mod tests {
-    use heiko_ai::google::{DpopBinding, DpopKey, SCOPES, Store, Tokens};
+    use heiko_ai::google::{
+        AccountRecord,
+        DpopBinding,
+        DpopKey,
+        SCOPES,
+        Store,
+        Tokens,
+    };
 
     use super::*;
 

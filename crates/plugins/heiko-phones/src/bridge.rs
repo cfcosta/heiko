@@ -4,9 +4,14 @@
 //! host's runtime; nothing here waits on the window.
 
 use std::{
+    io::Write as _,
     net::{IpAddr, SocketAddr},
     path::{Path, PathBuf},
-    sync::{Arc, Mutex},
+    sync::{
+        Arc,
+        Mutex,
+        atomic::{AtomicU64, Ordering},
+    },
     time::{SystemTime, UNIX_EPOCH},
 };
 
@@ -61,16 +66,44 @@ impl Settings {
     }
 
     async fn save(&self, dir: &Path) -> std::io::Result<()> {
-        tokio::fs::create_dir_all(dir).await?;
-        let text = serde_json::to_string_pretty(self)?;
-        let target = Self::path(dir);
-        let temp = dir.join(format!(".settings-{}.tmp", std::process::id()));
-        tokio::fs::write(&temp, text).await?;
-        if let Err(error) = tokio::fs::rename(&temp, &target).await {
-            let _ = tokio::fs::remove_file(&temp).await;
-            return Err(error);
-        }
-        Ok(())
+        static TEMP_SEQ: AtomicU64 = AtomicU64::new(0);
+        let bytes = serde_json::to_vec_pretty(self).map_err(|e| {
+            std::io::Error::new(std::io::ErrorKind::InvalidData, e)
+        })?;
+        let dir = dir.to_path_buf();
+        let seq = TEMP_SEQ.fetch_add(1, Ordering::Relaxed);
+        tokio::task::spawn_blocking(move || {
+            if !dir.is_dir() {
+                let mut builder = std::fs::DirBuilder::new();
+                builder.recursive(true);
+                #[cfg(unix)]
+                std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+                builder.create(&dir)?;
+            }
+            let target = Self::path(&dir);
+            let temp =
+                dir.join(format!(".settings-{}-{seq}.tmp", std::process::id()));
+            let mut options = std::fs::OpenOptions::new();
+            options.write(true).create_new(true);
+            #[cfg(unix)]
+            std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+            let write_res = (|| -> std::io::Result<()> {
+                let mut file = options.open(&temp)?;
+                file.write_all(&bytes)?;
+                file.sync_all()
+            })();
+            if let Err(error) = write_res {
+                let _ = std::fs::remove_file(&temp);
+                return Err(error);
+            }
+            if let Err(error) = std::fs::rename(&temp, &target) {
+                let _ = std::fs::remove_file(&temp);
+                return Err(error);
+            }
+            Ok(())
+        })
+        .await
+        .map_err(std::io::Error::other)?
     }
 }
 
@@ -693,5 +726,109 @@ mod tests {
         ]);
         let ips: Vec<&str> = listed.iter().map(|a| a.ip.as_str()).collect();
         assert_eq!(ips, ["192.168.1.4", "10.0.0.2"]);
+    }
+
+    #[test]
+    fn settings_save_writes_private_file_without_colliding_or_leaking_temps() {
+        #[cfg(unix)]
+        use std::os::unix::fs::PermissionsExt as _;
+
+        let dir = tempfile::tempdir().unwrap();
+        let nested = dir.path().join("phones");
+        heiko_testing::block_on_io(async {
+            let a = Settings {
+                allow: true,
+                listen: Some("100.84.12.7".into()),
+                port: 8443,
+            };
+            let b = Settings {
+                allow: false,
+                listen: None,
+                port: 9443,
+            };
+            // Concurrent saves in the same process must never clobber a shared
+            // `.settings-<pid>.tmp` filename.
+            let (ra, rb) = tokio::join!(a.save(&nested), b.save(&nested));
+            ra.unwrap();
+            rb.unwrap();
+            let loaded = Settings::load(&nested).await;
+            assert!(loaded == a || loaded == b);
+        });
+
+        let entries: Vec<String> = std::fs::read_dir(&nested)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().into_string().unwrap())
+            .collect();
+        assert_eq!(entries, ["settings.json"]);
+        #[cfg(unix)]
+        {
+            assert_eq!(
+                std::fs::metadata(&nested).unwrap().permissions().mode()
+                    & 0o777,
+                0o700
+            );
+            assert_eq!(
+                std::fs::metadata(Settings::path(&nested))
+                    .unwrap()
+                    .permissions()
+                    .mode()
+                    & 0o777,
+                0o600
+            );
+        }
+    }
+
+    #[hegel::test(test_cases = 60)]
+    fn settings_keeper_persists_last_setting_privately_with_no_temps(
+        tc: hegel::TestCase,
+    ) {
+        #[cfg(unix)]
+        use std::os::unix::fs::PermissionsExt as _;
+
+        use hegel::generators as gs;
+
+        let writes = tc.draw(
+            gs::vecs(gs::tuples!(
+                gs::booleans(),
+                gs::optional(gs::sampled_from(vec![
+                    "100.84.12.7".to_owned(),
+                    "192.168.1.4".to_owned(),
+                ])),
+                gs::integers::<u16>().min_value(1024).max_value(65535),
+            ))
+            .min_size(1)
+            .max_size(10),
+        );
+
+        let dir = tempfile::tempdir().unwrap();
+        let nested = dir.path().join("phones");
+        let keeper = Keeper::default();
+        let mut expected = Settings::default();
+        heiko_testing::block_on_io(async {
+            for (allow, listen, port) in writes {
+                expected = Settings {
+                    allow,
+                    listen,
+                    port,
+                };
+                keeper.save(&nested, expected.clone()).await.unwrap();
+            }
+            assert_eq!(Settings::load(&nested).await, expected);
+        });
+
+        let entries: Vec<String> = std::fs::read_dir(&nested)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().into_string().unwrap())
+            .collect();
+        assert_eq!(entries, ["settings.json"]);
+        #[cfg(unix)]
+        assert_eq!(
+            std::fs::metadata(Settings::path(&nested))
+                .unwrap()
+                .permissions()
+                .mode()
+                & 0o777,
+            0o600
+        );
     }
 }

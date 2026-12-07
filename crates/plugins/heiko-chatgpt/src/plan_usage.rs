@@ -6,8 +6,13 @@
 //! model. The alert says what to do instead: manage usage, sign in
 //! again, enable plan use, or read why it stopped.
 
-use heiko_ai::{refusal::Refusal, retry::Recovery};
-use heiko_ui_plugin::provider::{StopAction, Stopped};
+use heiko_ai::refusal::Refusal;
+use heiko_ui_plugin::provider::{
+    StopAction,
+    Stopped,
+    StoppingRecovery,
+    refusal_stopped,
+};
 use serde::{Deserialize, Serialize};
 
 use crate::ui::USAGE_SETTINGS_URL;
@@ -18,11 +23,9 @@ pub const MANAGE_USAGE: &str = "Manage usage";
 /// What the interface says once the plan refused a run as `refusal`;
 /// none for a temporary refusal, which the run's retries went through.
 pub fn stopped(refusal: &Refusal) -> Option<Stopped> {
-    let alert = PlanAlert::of(refusal)?;
-    Some(Stopped {
-        title: alert.title().to_owned(),
-        message: alert.message(),
-        action: alert.primary().map(|(label, action)| {
+    refusal_stopped(refusal, |stopping, refusal| {
+        let alert = PlanAlert::from_stopping(stopping, refusal.message.clone());
+        let action = alert.primary().map(|(label, action)| {
             let action = match action {
                 PlanAction::ManageUsage => {
                     StopAction::Open(USAGE_SETTINGS_URL.to_owned())
@@ -30,7 +33,8 @@ pub fn stopped(refusal: &Refusal) -> Option<Stopped> {
                 _ => StopAction::Models,
             };
             (label.to_owned(), action)
-        }),
+        });
+        (alert.title().to_owned(), alert.message(), action)
     })
 }
 
@@ -63,16 +67,19 @@ impl PlanAlert {
     /// The alert for `refusal`; `None` for a temporary one, which the
     /// run's retries already went through.
     pub fn of(refusal: &Refusal) -> Option<Self> {
-        let detail = refusal.message.clone();
-        Some(match refusal.recovery {
-            Recovery::RetryLater => return None,
-            Recovery::UsageLimit => Self::UsageLimit,
-            Recovery::SignInAgain => Self::SignInAgain { detail },
-            Recovery::EnablePlanUsage => Self::EnablePlanUsage,
-            Recovery::Restricted
-            | Recovery::FixRequest
-            | Recovery::FixClient => Self::Stopped { detail },
-        })
+        let stopping = StoppingRecovery::of(refusal.recovery)?;
+        Some(Self::from_stopping(stopping, refusal.message.clone()))
+    }
+
+    fn from_stopping(stopping: StoppingRecovery, detail: String) -> Self {
+        match stopping {
+            StoppingRecovery::UsageLimit => Self::UsageLimit,
+            StoppingRecovery::SignInAgain => Self::SignInAgain { detail },
+            StoppingRecovery::EnablePlanUsage => Self::EnablePlanUsage,
+            StoppingRecovery::Restricted
+            | StoppingRecovery::FixRequest
+            | StoppingRecovery::FixClient => Self::Stopped { detail },
+        }
     }
 
     pub fn title(&self) -> &'static str {
@@ -120,6 +127,8 @@ impl PlanAlert {
 
 #[cfg(test)]
 mod tests {
+    use heiko_ai::retry::Recovery;
+
     use super::*;
 
     /// What the interface is told: the alert's words, and its button as

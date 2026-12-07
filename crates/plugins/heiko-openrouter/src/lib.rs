@@ -11,7 +11,6 @@ use std::path::Path;
 
 #[cfg(feature = "host")]
 pub use half::OpenRouterHost;
-use heiko_ai::llm::ReasoningEffort;
 #[cfg(feature = "host")]
 use heiko_ai::openrouter::{AccountId, Store};
 use heiko_ui_plugin::provider::{ModelOption, ModelTier};
@@ -24,12 +23,6 @@ pub const LABEL: &str = "OpenRouter";
 
 /// Curated OpenRouter coding models with semantic tiers.
 pub fn plan_models() -> Vec<ModelOption> {
-    let reasoning_efforts = vec![
-        ReasoningEffort::Minimal,
-        ReasoningEffort::Low,
-        ReasoningEffort::Medium,
-        ReasoningEffort::High,
-    ];
     heiko_ai::openrouter::PLAN_MODELS
         .iter()
         .map(|model| {
@@ -39,20 +32,7 @@ pub fn plan_models() -> Vec<ModelOption> {
                 "google/gemini-2.5-flash" => Some(ModelTier::Fast),
                 _ => None,
             };
-            ModelOption {
-                id: model.id.to_owned(),
-                name: Some(model.name.to_owned()),
-                context: model.context_window,
-                reasoning: model.reasoning,
-                efforts: if model.reasoning {
-                    reasoning_efforts.clone()
-                } else {
-                    Vec::new()
-                },
-                provider: NAME.to_owned(),
-                provider_label: LABEL.to_owned(),
-                tier,
-            }
+            ModelOption::from_plan_model(model, NAME, LABEL, tier)
         })
         .collect()
 }

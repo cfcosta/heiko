@@ -6,25 +6,13 @@ use std::{fmt, io};
 use url::Url;
 
 use super::{GoogleError, SCOPES};
-use crate::oauth::LoopbackListener;
-pub use crate::oauth::Pkce;
+use crate::oauth::{CallbackError, LoopbackListener, read_callback_pairs};
+pub use crate::oauth::{Pkce, RedirectUri};
 
 /// The loopback callback path Google redirects to. Only the port may vary.
 pub const CALLBACK_PATH: &str = "/oauth2callback";
 /// Preferred loopback port (falls back to any ephemeral port if taken).
 pub const PREFERRED_PORT: u16 = 8787;
-
-/// `http://127.0.0.1:<port>/oauth2callback`: never `localhost`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct RedirectUri {
-    pub port: u16,
-}
-
-impl fmt::Display for RedirectUri {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "http://127.0.0.1:{}{CALLBACK_PATH}", self.port)
-    }
-}
 
 /// Parameters for one Google AI Ultra OAuth 2.0 authorization request.
 #[derive(Clone, PartialEq, Eq)]
@@ -134,6 +122,11 @@ impl SignIn {
     /// extracts the single-use authorization code.
     pub fn callback(&self, raw: &str) -> Result<Callback, GoogleError> {
         let trimmed = raw.trim();
+        if trimmed.is_empty() {
+            return Err(GoogleError::InvalidCallback(
+                "could not parse callback URL".into(),
+            ));
+        }
         let parsed = Url::parse(trimmed)
             .or_else(|_| Url::parse(&format!("http://127.0.0.1{trimmed}")))
             .map_err(|_| {
@@ -141,40 +134,27 @@ impl SignIn {
                     "could not parse callback URL".into(),
                 )
             })?;
-
-        let mut code: Option<String> = None;
-        let mut state: Option<String> = None;
-        let mut error: Option<String> = None;
-        let mut description: Option<String> = None;
-        for (key, value) in parsed.query_pairs() {
-            match key.as_ref() {
-                "code" => code = Some(value.into_owned()),
-                "state" => state = Some(value.into_owned()),
-                "error" => error = Some(value.into_owned()),
-                "error_description" => description = Some(value.into_owned()),
-                _ => {}
-            }
-        }
-
-        if let Some(error) = error {
-            return Err(GoogleError::AuthorizationDenied {
-                error,
-                description,
-            });
-        }
-
-        match state.as_deref() {
-            Some(found) if found == self.state => {}
-            _ => return Err(GoogleError::StateMismatch),
-        }
-
-        let code = code.filter(|c| !c.trim().is_empty()).ok_or_else(|| {
-            GoogleError::InvalidCallback(
+        let pairs: Vec<(String, String)> =
+            parsed.query_pairs().into_owned().collect();
+        let checked =
+            read_callback_pairs(&pairs, Some(&self.state)).map_err(|err| {
+                match err {
+                    CallbackError::StateMismatch => GoogleError::StateMismatch,
+                    CallbackError::Denied { error, description } => {
+                        GoogleError::AuthorizationDenied { error, description }
+                    }
+                    CallbackError::NoCode => GoogleError::InvalidCallback(
+                        "callback URL is missing `code`".into(),
+                    ),
+                    other => GoogleError::InvalidCallback(other.to_string()),
+                }
+            })?;
+        if checked.code.trim().is_empty() {
+            return Err(GoogleError::InvalidCallback(
                 "callback URL is missing `code`".into(),
-            )
-        })?;
-
-        Ok(Callback { code })
+            ));
+        }
+        Ok(Callback { code: checked.code })
     }
 }
 
@@ -200,9 +180,7 @@ impl Loopback {
     }
 
     pub fn redirect_uri(&self) -> RedirectUri {
-        RedirectUri {
-            port: self.inner.port(),
-        }
+        self.inner.redirect_uri_for(CALLBACK_PATH)
     }
 
     /// Waits for Google's redirect on `/oauth2callback` and validates it

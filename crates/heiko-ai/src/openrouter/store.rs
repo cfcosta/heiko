@@ -8,49 +8,9 @@ use std::{
 };
 
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
 
-use crate::files::{create_private_dir, write_private};
-
-/// Identifier for one saved OpenRouter account (filename-safe hex digest).
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
-pub struct AccountId(String);
-
-impl AccountId {
-    /// Derives a deterministic, filename-safe account id from `seed`.
-    pub fn from_seed(seed: &str) -> Self {
-        let digest = Sha256::digest(seed.as_bytes());
-        let mut hex = String::with_capacity(24);
-        for byte in &digest[..12] {
-            use std::fmt::Write as _;
-            let _ = write!(&mut hex, "{byte:02x}");
-        }
-        Self(hex)
-    }
-
-    /// Parses an existing filename-safe account id.
-    pub fn parse(raw: &str) -> Option<Self> {
-        let trimmed = raw.trim();
-        if trimmed.is_empty()
-            || !trimmed
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
-        {
-            return None;
-        }
-        Some(Self(trimmed.to_owned()))
-    }
-
-    pub fn as_str(&self) -> &str {
-        &self.0
-    }
-}
-
-impl fmt::Display for AccountId {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(&self.0)
-    }
-}
+pub use crate::files::AccountId;
+use crate::files::{create_private_dir_async, write_private_async};
 
 /// One saved OpenRouter sign-in record.
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -96,10 +56,7 @@ impl Store {
 
     pub async fn open_async(root: impl Into<PathBuf>) -> io::Result<Self> {
         let root = root.into();
-        let dir = root.clone();
-        tokio::task::spawn_blocking(move || create_private_dir(&dir))
-            .await
-            .map_err(io::Error::other)??;
+        create_private_dir_async(&root).await?;
         Ok(Self { root })
     }
 
@@ -194,15 +151,9 @@ impl Store {
         path: PathBuf,
         value: &T,
     ) -> io::Result<()> {
-        let dir = self.root.clone();
         let bytes = serde_json::to_vec_pretty(value)
             .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
-        tokio::task::spawn_blocking(move || {
-            create_private_dir(&dir)?;
-            write_private(&path, &bytes)
-        })
-        .await
-        .map_err(io::Error::other)?
+        write_private_async(&path, &bytes).await
     }
 }
 

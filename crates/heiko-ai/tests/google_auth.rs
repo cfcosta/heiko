@@ -18,6 +18,7 @@ use hegel::{TestCase, generators as gs};
 use heiko_ai::{
     google::{
         AccountId,
+        CALLBACK_PATH,
         DpopKey,
         Endpoints,
         GoogleAuth,
@@ -260,7 +261,7 @@ fn callback_validation_accepts_matching_state_and_rejects_mismatched(
         .build()
         .unwrap();
     let sign_in = rt.block_on(auth.start_sign_in(
-        RedirectUri { port: 8787 },
+        RedirectUri::new(8787, CALLBACK_PATH),
         None,
         false,
     ));
@@ -311,7 +312,7 @@ async fn full_sign_in_exchanges_code_with_dpop_and_persists_account() {
     );
     let sign_in = auth_preview
         .start_sign_in(
-            RedirectUri { port: 8787 },
+            RedirectUri::new(8787, CALLBACK_PATH),
             Some("me@example.com".into()),
             false,
         )
@@ -417,7 +418,7 @@ async fn short_grant_sets_reconsent_and_next_sign_in_prompts_consent() {
         PlainTcp,
     );
     let attempt1 = auth
-        .start_sign_in(RedirectUri { port: 8787 }, None, false)
+        .start_sign_in(RedirectUri::new(8787, CALLBACK_PATH), None, false)
         .await;
     assert_eq!(extract_query_param(attempt1.url(), "prompt"), None);
     let state = extract_query_param(attempt1.url(), "state").unwrap();
@@ -431,7 +432,7 @@ async fn short_grant_sets_reconsent_and_next_sign_in_prompts_consent() {
 
     // Next sign-in automatically asks for consent again.
     let attempt2 = auth
-        .start_sign_in(RedirectUri { port: 8787 }, None, false)
+        .start_sign_in(RedirectUri::new(8787, CALLBACK_PATH), None, false)
         .await;
     assert_eq!(
         extract_query_param(attempt2.url(), "prompt").as_deref(),
@@ -756,4 +757,147 @@ async fn a_refresh_without_the_plan_scope_keeps_the_rotated_token() {
     );
     let saved = store.load_account(&id).await.unwrap().unwrap();
     assert_eq!(saved.tokens.unwrap().refresh_token, "1//rotated-1");
+}
+
+#[tokio::test]
+async fn store_save_account_leaves_no_temp_files_and_supports_sync_reads() {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("google");
+    let store = Store::at(&root);
+    let key = DpopKey::generate().unwrap();
+    let record = heiko_ai::google::AccountRecord {
+        subject: "sub-atomic".into(),
+        email: Some("atomic@example.com".into()),
+        label: "atomic@example.com".into(),
+        client_id: "cid".into(),
+        tokens: Some(heiko_ai::google::Tokens {
+            access_token: "ya29.atomic".into(),
+            refresh_token: "1//atomic".into(),
+            expires_at_ms: i64::MAX,
+            refresh_expires_at_ms: None,
+            scope: SCOPES.into(),
+        }),
+        dpop: Some(heiko_ai::google::DpopBinding {
+            pkcs8_b64: key.to_pkcs8_b64(),
+            nonce: None,
+        }),
+    };
+    let id = record.id();
+
+    store.save_account(&record).await.unwrap();
+    store.set_active_async(&id).await.unwrap();
+
+    // Sync active() and load() match async active_async() and load_account().
+    assert_eq!(store.active().unwrap(), Some(id.clone()));
+    assert_eq!(store.active_async().await.unwrap(), Some(id.clone()));
+    assert_eq!(store.load(&id).unwrap().as_ref(), Some(&record));
+    assert_eq!(
+        store.load_account(&id).await.unwrap().as_ref(),
+        Some(&record)
+    );
+
+    // No leaked `.accounts.*.tmp` in root or accounts directory, and 0700/0600 modes.
+    for entry in std::fs::read_dir(&root).unwrap() {
+        let name = entry.unwrap().file_name().into_string().unwrap();
+        assert!(
+            !name.ends_with(".tmp"),
+            "leaked temp file in store root: {name}"
+        );
+    }
+    let accounts_dir = root.join("accounts");
+    assert_eq!(
+        std::fs::metadata(&accounts_dir)
+            .unwrap()
+            .permissions()
+            .mode()
+            & 0o077,
+        0
+    );
+    for entry in std::fs::read_dir(&accounts_dir).unwrap() {
+        let entry = entry.unwrap();
+        let name = entry.file_name().into_string().unwrap();
+        assert!(!name.ends_with(".tmp"), "leaked temp file: {name}");
+        assert_eq!(
+            entry.metadata().unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+    }
+}
+
+#[hegel::test(test_cases = 60)]
+fn google_store_sync_and_async_views_agree_with_no_leaked_temps(tc: TestCase) {
+    use std::collections::BTreeMap;
+
+    let ops = tc.draw(
+        gs::vecs(gs::tuples!(
+            gs::sampled_from(vec![
+                "sub-alpha".to_owned(),
+                "sub-beta".to_owned(),
+                "sub-gamma".to_owned(),
+            ]),
+            gs::sampled_from(vec![0u8, 1, 2]),
+        ))
+        .min_size(1)
+        .max_size(16),
+    );
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("google");
+    let store = Store::at(&root);
+    let mut model: BTreeMap<AccountId, heiko_ai::google::AccountRecord> =
+        BTreeMap::new();
+    let mut active: Option<AccountId> = None;
+
+    for (step_idx, (subject, op)) in ops.into_iter().enumerate() {
+        let id = AccountId::from_subject(&subject);
+        match op {
+            0 => {
+                let record = heiko_ai::google::AccountRecord {
+                    subject: subject.clone(),
+                    email: Some(format!("{subject}@example.com")),
+                    label: format!("label-{step_idx}"),
+                    client_id: "cid".into(),
+                    tokens: None,
+                    dpop: None,
+                };
+                rt.block_on(store.save_account(&record)).unwrap();
+                model.insert(id, record);
+            }
+            1 => {
+                rt.block_on(store.set_active_async(&id)).unwrap();
+                active = Some(id);
+            }
+            _ => {
+                rt.block_on(store.clear_active_async()).unwrap();
+                active = None;
+            }
+        }
+        assert_eq!(store.active().unwrap(), active);
+        assert_eq!(rt.block_on(store.active_async()).unwrap(), active);
+        for (saved_id, expected) in &model {
+            assert_eq!(store.load(saved_id).unwrap().as_ref(), Some(expected));
+            assert_eq!(
+                rt.block_on(store.load_account(saved_id)).unwrap().as_ref(),
+                Some(expected)
+            );
+        }
+    }
+
+    if root.is_dir() {
+        for entry in std::fs::read_dir(&root).unwrap() {
+            let name = entry.unwrap().file_name().into_string().unwrap();
+            assert!(!name.ends_with(".tmp"), "leaked temp in root: {name}");
+        }
+    }
+    if root.join("accounts").is_dir() {
+        for entry in std::fs::read_dir(root.join("accounts")).unwrap() {
+            let name = entry.unwrap().file_name().into_string().unwrap();
+            assert!(!name.ends_with(".tmp"), "leaked temp in accounts: {name}");
+        }
+    }
 }

@@ -24,7 +24,7 @@ use crate::{
         Usage,
         UserContent,
     },
-    refusal::Refusal,
+    refusal::{Refusal, is_context_overflow},
     responses::request::{ReasoningEffort, Settings},
     retry::Class,
     sse::{SseDecoder, SseEvent, SseParser, SseTurn, drive_sse_turn},
@@ -76,15 +76,7 @@ pub const PLAN_MODELS: &[PlanModel] = &[
     },
 ];
 
-/// Metadata for one model in Google's AI Ultra release catalog.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct PlanModel {
-    pub id: &'static str,
-    pub name: &'static str,
-    pub context_window: u64,
-    pub max_output: u64,
-    pub reasoning: bool,
-}
+pub use crate::model::PlanModel;
 
 /// Maps a [`ReasoningEffort`] to Gemini Interactions' `thinking_level`.
 pub fn thinking_level(effort: ReasoningEffort) -> &'static str {
@@ -324,11 +316,7 @@ pub fn classify_http_error(
         );
     }
 
-    if status == 400
-        && (lower.contains("token count exceeds")
-            || lower.contains("context length")
-            || lower.contains("exceeds the maximum number of tokens"))
-    {
+    if (status == 400 || status == 413) && is_context_overflow(body) {
         return (Class::ContextOverflow, None);
     }
 

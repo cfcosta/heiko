@@ -45,7 +45,6 @@ pub use authorize::{
     query_pairs,
     read_callback,
 };
-use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 pub use connector::{ChatGptConnector, websocket_request};
 pub use error::{
     ApiError,
@@ -119,17 +118,6 @@ pub const UNSUPPORTED_FIELDS: [&str; 15] = [
 /// Settings → Usage). The docs name the page but not its URL; this is
 /// ChatGPT's settings route for it.
 pub const USAGE_SETTINGS_URL: &str = "https://chatgpt.com/#settings/Usage";
-
-pub(crate) fn random_bytes<const N: usize>() -> [u8; N] {
-    let mut bytes = [0; N];
-    getrandom::fill(&mut bytes).expect("the OS has a random source");
-    bytes
-}
-
-/// 32 random bytes, base64url: for `state` and `nonce`.
-pub(crate) fn random_token() -> String {
-    URL_SAFE_NO_PAD.encode(random_bytes::<32>())
-}
 
 /// Endpoints, clock and retry settings. [`Config::default`] is OpenAI's.
 #[derive(Clone)]

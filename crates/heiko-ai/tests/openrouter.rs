@@ -234,6 +234,23 @@ fn http_error_classification_maps_credits_auth_and_rate_limits() {
         classify_http_error(429, r#"{"error":{"message":"Rate limited"}}"#);
     assert_eq!(class, Class::Retryable);
     assert_eq!(refusal.unwrap().recovery, Recovery::RetryLater);
+
+    // Anthropic & OpenAI context-overflow HTTP 400s classify as ContextOverflow.
+    for body in [
+        r#"{"error":{"message":"prompt is too long: 210432 tokens > 200000 maximum"}}"#,
+        r#"{"error":{"code":"context_length_exceeded","message":"bad request"}}"#,
+    ] {
+        let (class, _, refusal) = classify_http_error(400, body);
+        assert_eq!(class, Class::ContextOverflow, "{body}");
+        assert!(refusal.is_none());
+    }
+
+    // Non-overflow HTTP 400 mentioning "token" must remain Fatal, not ContextOverflow.
+    let (class, _, _) = classify_http_error(
+        400,
+        r#"{"error":{"message":"max_output_tokens must be positive"}}"#,
+    );
+    assert_eq!(class, Class::Fatal);
 }
 
 async fn start_mock_openrouter() -> (String, tokio::task::JoinHandle<()>) {

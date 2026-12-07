@@ -48,6 +48,17 @@ const OVERRIDES_JSON: &str = include_str!("../data/openai-overrides.json");
 const EFFORTS_JSON: &str =
     include_str!("../data/openai-reasoning-efforts.json");
 
+/// Metadata for one curated model in a fixed provider catalog (e.g. Google AI
+/// Ultra or OpenRouter).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PlanModel {
+    pub id: &'static str,
+    pub name: &'static str,
+    pub context_window: u64,
+    pub max_output: u64,
+    pub reasoning: bool,
+}
+
 /// One OpenAI model heiko-agent can talk to over the Responses API.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Model {

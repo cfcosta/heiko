@@ -23,12 +23,14 @@ use std::{
 };
 
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
 
 use super::{ChatGptError, PLAN_USAGE_SCOPE};
+pub use crate::files::AccountId;
+pub(crate) use crate::files::AccountLock;
 use crate::files::{
     create_private_dir,
     create_private_dir_async,
+    default_config_dir,
     write_private_async,
     write_private_temp_async,
 };
@@ -65,56 +67,6 @@ impl HostId {
 }
 
 impl fmt::Display for HostId {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(&self.0)
-    }
-}
-
-/// A saved registration's stable id: its file name. Made from the issued
-/// client id and the validated subject, so two registrations with one
-/// email stay apart.
-#[derive(
-    Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize,
-)]
-#[serde(transparent)]
-pub struct AccountId(String);
-
-impl AccountId {
-    pub fn new(client_id: &str, subject: &str) -> Self {
-        let client: String = client_id
-            .chars()
-            .map(|c| {
-                if c.is_ascii_alphanumeric() || c == '_' {
-                    c
-                } else {
-                    '-'
-                }
-            })
-            .take(64)
-            .collect();
-        let digest = Sha256::digest(subject.as_bytes());
-        let subject: String =
-            digest[..6].iter().map(|b| format!("{b:02x}")).collect();
-        Self(format!("{client}-{subject}"))
-    }
-
-    /// An id as the user or a file gave it; `None` if it could not name a
-    /// file in the store.
-    pub fn parse(text: &str) -> Option<Self> {
-        let text = text.trim();
-        (!text.is_empty()
-            && text
-                .chars()
-                .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-'))
-        .then(|| Self(text.to_owned()))
-    }
-
-    pub fn as_str(&self) -> &str {
-        &self.0
-    }
-}
-
-impl fmt::Display for AccountId {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(&self.0)
     }
@@ -273,17 +225,9 @@ impl Store {
     /// `$XDG_CONFIG_HOME/heiko/chatgpt`, falling back to
     /// `~/.config/heiko/chatgpt`.
     pub fn default_dir() -> Result<PathBuf, ChatGptError> {
-        use etcetera::BaseStrategy as _;
-        let config = etcetera::base_strategy::Xdg::new()
-            .map(|xdg| xdg.config_dir())
-            .ok()
-            .or_else(|| {
-                std::env::var_os("XDG_CONFIG_HOME")
-                    .map(PathBuf::from)
-                    .filter(|path| path.is_absolute())
-            })
-            .ok_or(ChatGptError::NoConfigDir)?;
-        Ok(config.join("heiko").join("chatgpt"))
+        Ok(default_config_dir()
+            .ok_or(ChatGptError::NoConfigDir)?
+            .join("chatgpt"))
     }
 
     /// A handle pointing at `dir` without touching the filesystem.
@@ -482,48 +426,15 @@ impl Store {
 
     /// Holds the account's lock file until the guard drops. Threads and
     /// processes that refresh or sign out the same account take turns.
-    ///
-    /// Uses `try_lock` + async sleep rather than blocking a `spawn_blocking`
-    /// thread in `flock`, because the lock is held across network token
-    /// refreshes and blocking OS threads would starve the blocking pool.
     pub(crate) async fn lock(
         &self,
         id: &AccountId,
     ) -> Result<AccountLock, ChatGptError> {
         let path = self.dir.join("accounts").join(format!("{id}.lock"));
-        if let Some(parent) = path.parent() {
-            create_private_dir_async(parent)
-                .await
-                .map_err(|error| storage(parent, error))?;
-        }
-        let mut options = tokio::fs::OpenOptions::new();
-        options.read(true).write(true).create(true).truncate(false);
-        #[cfg(unix)]
-        options.mode(0o600);
-        let file = options
-            .open(&path)
+        AccountLock::acquire(&path)
             .await
-            .map_err(|error| storage(&path, error))?
-            .into_std()
-            .await;
-        loop {
-            match file.try_lock() {
-                Ok(()) => return Ok(AccountLock { _file: file }),
-                Err(fs::TryLockError::WouldBlock) => {
-                    tokio::time::sleep(Duration::from_millis(20)).await;
-                }
-                Err(fs::TryLockError::Error(error)) => {
-                    return Err(storage(&path, error));
-                }
-            }
-        }
+            .map_err(|error| storage(&path, error))
     }
-}
-
-/// An account's lock file, locked; dropping it unlocks.
-#[derive(Debug)]
-pub(crate) struct AccountLock {
-    _file: fs::File,
 }
 
 fn pick_label(

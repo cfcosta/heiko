@@ -13,27 +13,19 @@ use super::{
     HostId,
     RESOURCE,
     SCOPES,
-    random_token,
 };
-use crate::oauth::LoopbackListener;
-pub use crate::oauth::Pkce;
+use crate::oauth::{
+    CallbackError,
+    LoopbackListener,
+    random_token,
+    read_callback_pairs,
+};
+pub use crate::oauth::{Pkce, RedirectUri, query_pairs};
 
 /// The callback path OpenAI redirects to. Only the port may vary.
 pub const CALLBACK_PATH: &str = "/auth/callback";
 /// The port tried first for the loopback listener.
 pub const PREFERRED_PORT: u16 = 1455;
-
-/// `http://127.0.0.1:<port>/auth/callback`: never `localhost`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct RedirectUri {
-    pub port: u16,
-}
-
-impl fmt::Display for RedirectUri {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "http://127.0.0.1:{}{CALLBACK_PATH}", self.port)
-    }
-}
 
 /// Whose sign-in this is.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -164,7 +156,7 @@ impl SignIn {
         ask_consent: bool,
     ) -> Self {
         let pkce = Pkce::new();
-        let (state, nonce) = (random_token(), random_token());
+        let (state, nonce) = (random_token::<32>(), random_token::<32>());
         let client_id = match &registration {
             Registration::New => None,
             Registration::Returning { client_id, .. } => {
@@ -215,22 +207,6 @@ impl SignIn {
     }
 }
 
-/// The query pairs of a redirect URL, a request target or a query string.
-pub fn query_pairs(returned: &str) -> Vec<(String, String)> {
-    let returned = returned.trim();
-    let query = if let Ok(url) = Url::parse(returned) {
-        url.query().unwrap_or("").to_owned()
-    } else if let Some((_, query)) = returned.split_once('?') {
-        query.to_owned()
-    } else {
-        returned.to_owned()
-    };
-    let query = query.split('#').next().unwrap_or("");
-    url::form_urlencoded::parse(query.as_bytes())
-        .into_owned()
-        .collect()
-}
-
 /// The checks OpenAI asks for, in order: the state, an OAuth error, the
 /// code, then the client id.
 pub fn read_callback(
@@ -238,28 +214,26 @@ pub fn read_callback(
     state: &str,
     registration: &Registration,
 ) -> Result<Callback, ChatGptError> {
-    let get = |name: &str| {
-        pairs
-            .iter()
-            .find(|(key, _)| key == name)
-            .map(|(_, value)| value.as_str())
-    };
-    if get("state") != Some(state) {
-        return Err(ChatGptError::StateMismatch);
-    }
-    if let Some(error) = get("error") {
-        if error == "access_denied" {
-            return Err(ChatGptError::ConsentDeclined);
-        }
-        return Err(ChatGptError::Authorization {
-            error: error.to_owned(),
-            description: get("error_description").map(str::to_owned),
-        });
-    }
-    let code = get("code")
-        .filter(|code| !code.is_empty())
-        .ok_or(ChatGptError::NoCode)?;
-    let returned = get("client_id").filter(|id| !id.is_empty());
+    let checked =
+        read_callback_pairs(pairs, Some(state)).map_err(|err| match err {
+            CallbackError::StateMismatch => ChatGptError::StateMismatch,
+            CallbackError::Denied { error, .. } if error == "access_denied" => {
+                ChatGptError::ConsentDeclined
+            }
+            CallbackError::Denied { error, description } => {
+                ChatGptError::Authorization { error, description }
+            }
+            CallbackError::NoCode | CallbackError::WrongPath => {
+                ChatGptError::NoCode
+            }
+            CallbackError::DuplicateParameter(_) => {
+                ChatGptError::Authorization {
+                    error: "invalid_request".into(),
+                    description: Some(err.to_string()),
+                }
+            }
+        })?;
+    let returned = checked.client_id.as_deref();
     let client_id = match registration {
         Registration::New => returned
             .filter(|id| *id != DYNAMIC_CLIENT_ID)
@@ -276,9 +250,9 @@ pub fn read_callback(
         },
     };
     Ok(Callback {
-        code: code.to_owned(),
+        code: checked.code,
         client_id: client_id.to_owned(),
-        scope: get("scope").map(str::to_owned),
+        scope: checked.scope,
     })
 }
 
@@ -305,14 +279,13 @@ impl Loopback {
     }
 
     pub fn redirect_uri(&self) -> RedirectUri {
-        RedirectUri {
-            port: self.inner.port(),
-        }
+        self.inner.redirect_uri_for(CALLBACK_PATH)
     }
 
     /// Waits for the browser to come back for `sign_in`, answers it with
     /// a page, and returns the checked callback. Requests for other paths
-    /// get a 404 and the wait goes on.
+    /// get a 404, and answers for another attempt's state get a 400, while
+    /// the wait goes on.
     pub async fn wait(
         &self,
         sign_in: &SignIn,

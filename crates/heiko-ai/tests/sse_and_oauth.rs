@@ -483,3 +483,109 @@ fn an_lf_line_then_a_crlf_blank_line_ends_an_event() {
         ]
     );
 }
+
+#[hegel::test(test_cases = 200)]
+fn oauth_callback_rejects_duplicate_params_and_mismatched_states(tc: TestCase) {
+    use heiko_ai::oauth::{CallbackError, read_callback};
+
+    let state = tc.draw(
+        gs::text()
+            .alphabet("abcdefghijklmnopqrstuvwxyz0123456789-_")
+            .min_size(1)
+            .max_size(24),
+    );
+    let code = tc.draw(
+        gs::text()
+            .alphabet("abcdefghijklmnopqrstuvwxyz0123456789-_/")
+            .min_size(1)
+            .max_size(24),
+    );
+    let extra = tc.draw(
+        gs::text()
+            .alphabet("abcdefghijklmnopqrstuvwxyz0123456789")
+            .min_size(1)
+            .max_size(12),
+    );
+    let dup_key = tc.draw(gs::sampled_from(vec![
+        "state",
+        "code",
+        "error",
+        "error_description",
+        "iss",
+        "client_id",
+        "scope",
+    ]));
+
+    let mut valid = url::form_urlencoded::Serializer::new(String::new());
+    valid
+        .append_pair("state", &state)
+        .append_pair("code", &code);
+    let valid_target = format!("/cb?{}", valid.finish());
+    let ok = read_callback(&valid_target, "/cb", &state).unwrap();
+    assert_eq!(ok.code, code);
+
+    // Duplicating any recognized OAuth query parameter must be rejected.
+    let mut dup = url::form_urlencoded::Serializer::new(String::new());
+    dup.append_pair("state", &state).append_pair("code", &code);
+    if dup_key != "state" && dup_key != "code" {
+        dup.append_pair(dup_key, &extra);
+    }
+    dup.append_pair(dup_key, &extra);
+    let dup_target = format!("/cb?{}", dup.finish());
+    let err = read_callback(&dup_target, "/cb", &state).unwrap_err();
+    if dup_key == "state" {
+        assert_eq!(err, CallbackError::StateMismatch);
+    } else {
+        assert_eq!(err, CallbackError::DuplicateParameter(dup_key));
+    }
+}
+
+#[tokio::test]
+#[allow(
+    clippy::disallowed_methods,
+    reason = "integration test is a synchronous entry point (ADR 0028)"
+)]
+async fn openrouter_loopback_renders_unescaped_html_and_rejects_duplicate_code()
+{
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    assert!(
+        heiko_ai::openrouter::parse_callback(
+            "http://127.0.0.1:8788/oauth2callback?code=a&code=b"
+        )
+        .is_err()
+    );
+
+    let loopback = heiko_ai::openrouter::Loopback::bind_port(0).await.unwrap();
+    let port = loopback.port();
+
+    let browser = tokio::spawn(async move {
+        let mut sock = tokio::net::TcpStream::connect(("127.0.0.1", port))
+            .await
+            .unwrap();
+        sock.write_all(
+            b"GET /oauth2callback?code=or_code_77 HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n",
+        )
+        .await
+        .unwrap();
+        let mut resp = String::new();
+        sock.read_to_string(&mut resp).await.unwrap();
+        resp
+    });
+
+    let code = loopback.wait_for_code().await.unwrap().unwrap();
+    assert_eq!(code, "or_code_77");
+
+    let html = browser.await.unwrap();
+    assert!(html.starts_with("HTTP/1.1 200 OK"), "{html}");
+    assert!(
+        html.contains(
+            "<p>OpenRouter is connected to heiko. You can close this tab.</p>"
+        ),
+        "{html}"
+    );
+    assert!(
+        !html.contains("&lt;!doctype"),
+        "HTML wrapper must not be double-escaped: {html}"
+    );
+}

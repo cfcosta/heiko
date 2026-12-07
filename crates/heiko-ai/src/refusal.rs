@@ -13,8 +13,37 @@ use serde_json::Value;
 
 use crate::{
     chatgpt::{ApiError, ChatGptError},
-    retry::{Class, Recovery, is_context_overflow},
+    retry::{Class, Recovery},
 };
+
+/// Case-insensitive substrings recognizing provider context-window overflow
+/// errors across OpenAI, Anthropic, Google Gemini, OpenRouter, DeepSeek, Qwen,
+/// Mistral, xAI, and Bedrock (adapted from pi's `overflow.ts`).
+pub const OVERFLOW_PATTERNS: &[&str] = &[
+    "context_length_exceeded",
+    "exceeds the context window",
+    "maximum context length",
+    "prompt is too long",
+    "input is too long",
+    "token count exceeds",
+    "exceeds the maximum number of tokens",
+    "input token count",
+    "exceeds context length",
+    "context length exceeded",
+    "context window limit",
+    "reduce the length of the messages",
+    "too many tokens",
+    "request_too_large",
+];
+
+/// Whether an error body or message indicates the request exceeded the model's
+/// context window.
+pub fn is_context_overflow(msg: &str) -> bool {
+    let lower = msg.to_lowercase();
+    OVERFLOW_PATTERNS
+        .iter()
+        .any(|pattern| lower.contains(pattern))
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Refusal {
@@ -87,7 +116,7 @@ impl Refusal {
     /// How the retry policy treats it: as [`crate::retry::classify`]
     /// does, so a code that says the input no longer fits overflows.
     pub fn class(&self) -> Class {
-        if is_context_overflow(self.code.as_deref()) {
+        if crate::retry::is_context_overflow(self.code.as_deref()) {
             return Class::ContextOverflow;
         }
         self.recovery.class()
@@ -297,5 +326,71 @@ mod tests {
             Refusal::from_chatgpt(&ChatGptError::PlanUsageDisabled).unwrap();
         assert_eq!(disabled.recovery, Recovery::EnablePlanUsage);
         assert_eq!(disabled.class(), Class::Fatal);
+    }
+
+    #[test]
+    fn context_overflow_recognizes_cross_provider_wordings_without_false_positives()
+     {
+        for msg in [
+            "context_length_exceeded: too long",
+            "Your input exceeds the context window of this model",
+            "This model's Maximum Context Length is 128000 tokens",
+            "prompt is too long: 210432 tokens > 200000 maximum",
+            "The input token count exceeds the maximum number of tokens allowed (1048576).",
+            "Please reduce the length of the messages or completion.",
+            "{\"type\":\"error\",\"error\":{\"type\":\"request_too_large\"}}",
+        ] {
+            assert!(is_context_overflow(msg), "expected overflow for {msg:?}");
+        }
+
+        for non_overflow in [
+            "Invalid bearer token",
+            "unexpected token in JSON at position 0",
+            "max_output_tokens must be positive",
+            "server_error: upstream timeout",
+            "Insufficient credits",
+        ] {
+            assert!(
+                !is_context_overflow(non_overflow),
+                "unexpected overflow false-positive for {non_overflow:?}"
+            );
+        }
+    }
+
+    #[hegel::test(test_cases = 200)]
+    fn context_overflow_is_case_insensitive_across_all_patterns(
+        tc: hegel::TestCase,
+    ) {
+        use hegel::generators as gs;
+
+        let idx = tc.draw(
+            gs::integers::<usize>().max_value(OVERFLOW_PATTERNS.len() - 1),
+        );
+        let pattern = OVERFLOW_PATTERNS[idx];
+        let upper_mask =
+            tc.draw(gs::vecs(gs::booleans()).max_size(pattern.len()));
+        let mixed: String = pattern
+            .chars()
+            .enumerate()
+            .map(|(i, c)| {
+                if upper_mask.get(i).copied().unwrap_or(false) {
+                    c.to_ascii_uppercase()
+                } else {
+                    c
+                }
+            })
+            .collect();
+        let prefix = tc.draw(
+            gs::text()
+                .alphabet("abcdefghijklmnopqrstuvwxyz0123456789: {}")
+                .max_size(16),
+        );
+        let suffix = tc.draw(
+            gs::text()
+                .alphabet("abcdefghijklmnopqrstuvwxyz0123456789. ()")
+                .max_size(16),
+        );
+        let msg = format!("{prefix}{mixed}{suffix}");
+        assert!(is_context_overflow(&msg), "{msg:?}");
     }
 }

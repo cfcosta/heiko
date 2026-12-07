@@ -26,7 +26,7 @@ pub use self::{
 pub use crate::oauth::Pkce;
 use crate::{
     http::{self, Dialer, Request, Tls},
-    oauth::LoopbackListener,
+    oauth::{CallbackError, LoopbackListener, read_callback_pairs},
     refusal::Refusal,
 };
 
@@ -51,8 +51,8 @@ pub const CALLBACK_PATH: &str = "/oauth2callback";
 /// Preferred loopback port (falls back to any free ephemeral port if busy).
 pub const PREFERRED_PORT: u16 = 8788;
 
-const SUCCESS_PAGE: &str = "<!doctype html><title>heiko</title>\
-    <p>OpenRouter is connected to heiko. You can close this tab.</p>";
+const SUCCESS_PAGE: &str =
+    "OpenRouter is connected to heiko. You can close this tab.";
 
 /// Overridable OpenRouter endpoints (defaults to production URLs; tests point
 /// at a local mock server).
@@ -121,6 +121,16 @@ impl Loopback {
         })
     }
 
+    pub async fn bind_port(port: u16) -> io::Result<Self> {
+        Ok(Self {
+            inner: LoopbackListener::bind_port(port).await?,
+        })
+    }
+
+    pub fn port(&self) -> u16 {
+        self.inner.port()
+    }
+
     pub fn redirect_uri(&self) -> String {
         self.inner.redirect_uri(CALLBACK_PATH)
     }
@@ -147,25 +157,28 @@ pub fn parse_callback(input: &str) -> Result<String, AuthError> {
     }
     .map_err(|e| AuthError::InvalidCallback(e.to_string()))?;
 
-    let mut code = None;
-    let mut error = None;
-    for (k, v) in parsed.query_pairs() {
-        match k.as_ref() {
-            "code" if !v.trim().is_empty() => code = Some(v.into_owned()),
-            "error" if !v.trim().is_empty() => error = Some(v.into_owned()),
-            _ => {}
-        }
-    }
-    if let Some(err) = error {
-        return Err(AuthError::InvalidCallback(format!(
-            "OpenRouter returned error: {err}"
-        )));
-    }
-    code.ok_or_else(|| {
-        AuthError::InvalidCallback(
+    let pairs: Vec<(String, String)> =
+        parsed.query_pairs().into_owned().collect();
+    let checked =
+        read_callback_pairs(&pairs, None).map_err(|err| match err {
+            CallbackError::Denied { error, .. } if !error.trim().is_empty() => {
+                AuthError::InvalidCallback(format!(
+                    "OpenRouter returned error: {error}"
+                ))
+            }
+            CallbackError::NoCode | CallbackError::Denied { .. } => {
+                AuthError::InvalidCallback(
+                    "callback URL did not contain a `code` parameter".into(),
+                )
+            }
+            other => AuthError::InvalidCallback(other.to_string()),
+        })?;
+    if checked.code.trim().is_empty() {
+        return Err(AuthError::InvalidCallback(
             "callback URL did not contain a `code` parameter".into(),
-        )
-    })
+        ));
+    }
+    Ok(checked.code)
 }
 
 /// Result of completing OpenRouter OAuth sign-in.

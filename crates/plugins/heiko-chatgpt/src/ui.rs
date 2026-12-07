@@ -2,14 +2,24 @@
 //! connects heiko to the person's ChatGPT plan, and the Models screen's
 //! accounts.
 
+pub use heiko_ui_plugin::provider::OAUTH_STEP as STEP;
 use heiko_ui_plugin::{
     Declaration,
     Manifest,
     UiPlugin,
     ViewCx,
     points::{self, AtApp, AtSetup, LinkState, SetupAt, SetupLink, SetupView},
-    provider::PROVIDER,
-    tree::{ButtonSize, Kind, Node, State, Tone},
+    provider::{
+        OAuthAccountRow,
+        OAuthClick,
+        PROVIDER,
+        handle_oauth_action,
+        oauth_button,
+        oauth_models_card,
+        oauth_paste_input,
+        oauth_small_button,
+    },
+    tree::{ButtonSize, Kind, Node, State},
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -100,22 +110,7 @@ pub enum Act {
     SignOut,
 }
 
-/// What a click asks: the host half, or a page.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "click", rename_all = "snake_case")]
-enum Do {
-    Act { act: Act },
-    Open { url: String },
-    Continue,
-}
-
-/// The name of its setup step.
-pub const STEP: &str = "sign-in";
-
-/// Every button's action; its arguments say what it does ([`Do`]).
-const CLICK: &str = "click";
-/// The pasted redirect's Enter.
-const PASTE: &str = "paste";
+type Do = OAuthClick<Act>;
 
 /// heiko-chatgpt with its UI.
 #[derive(Debug, Clone, Copy, Default)]
@@ -151,65 +146,23 @@ impl UiPlugin for ChatGptUi {
         args: &Value,
         view: &mut ViewCx<'_, Self>,
     ) {
-        let handle = &view.handle;
-        match action {
-            PASTE => {
-                let url = args.get("text").and_then(Value::as_str);
-                if let Some(url) = url.map(str::trim).filter(|u| !u.is_empty())
-                {
-                    handle.act(Act::Callback {
-                        url: url.to_owned(),
-                    });
-                }
-            }
-            CLICK => match serde_json::from_value::<Do>(args.clone()) {
-                Ok(Do::Act { act }) => handle.act(act),
-                Ok(Do::Open { url }) => handle.open_url(url),
-                Ok(Do::Continue) => handle.setup_done(),
-                Err(_) => {}
-            },
-            _ => {}
-        }
+        handle_oauth_action(action, args, &view.handle, |url| Act::Callback {
+            url,
+        });
     }
 }
 
 fn button(label: &str, kind: Kind, what: Do) -> Node {
-    sized(label, kind, ButtonSize::default(), what)
-}
-
-/// A button in a row of the accounts' card.
-fn small(label: &str, kind: Kind, what: Do) -> Node {
-    sized(label, kind, ButtonSize::Small, what)
-}
-
-fn sized(label: &str, kind: Kind, size: ButtonSize, what: Do) -> Node {
-    Node::Button {
-        label: label.into(),
-        action: CLICK.into(),
-        args: serde_json::to_value(what).unwrap_or_default(),
-        kind,
-        icon: None,
-        size,
-        wide: false,
-    }
+    oauth_button(label, kind, ButtonSize::Medium, what)
 }
 
 fn act(label: &str, kind: Kind, act: Act) -> Node {
     button(label, kind, Do::Act { act })
 }
 
-/// A state's icon, named `label` for who cannot see it.
-fn status(state: State, label: &str) -> Node {
-    Node::Status {
-        state,
-        count: None,
-        label: Some(label.into()),
-    }
-}
-
 /// The account signed in, after the icon of how its plan use stands.
 fn account_line(state: State, label: &str, account: &str) -> Node {
-    Node::row([status(state, label), Node::text(account)])
+    Node::row([Node::status(state, label), Node::text(account)])
 }
 
 fn sign_in(label: &str, kind: Kind, consent: bool) -> Node {
@@ -221,14 +174,6 @@ fn sign_in(label: &str, kind: Kind, consent: bool) -> Node {
             consent,
         },
     )
-}
-
-fn note(text: &str) -> Node {
-    Node::Toned {
-        text: text.into(),
-        tone: Tone::Neutral,
-        mono: false,
-    }
 }
 
 fn link(
@@ -247,13 +192,9 @@ fn link(
 fn step(_: &AtSetup, view: &mut ViewCx<'_, ChatGptUi>) -> Option<SetupView> {
     let (heading, detail, link, body) = match &view.data.sign_in {
         SignIn::None | SignIn::Failed { .. } => {
-            // What happens in the browser, a numbered row each, under
-            // their label.
             let mut body = vec![
-                Node::Heading {
-                    text: "In the browser".into(),
-                },
-                note("Needs ChatGPT Plus or Pro."),
+                Node::heading("In the browser"),
+                Node::quiet("Needs ChatGPT Plus or Pro."),
             ];
             let steps = [
                 "Sign in to ChatGPT",
@@ -261,37 +202,30 @@ fn step(_: &AtSetup, view: &mut ViewCx<'_, ChatGptUi>) -> Option<SetupView> {
                 "Keep the name “heiko”",
                 "Allow plan use",
             ];
-            for (at, step) in steps.into_iter().enumerate() {
-                body.push(Node::row([
-                    Node::Num {
-                        text: (at + 1).to_string(),
-                    },
-                    Node::text(step),
-                ]));
-                body.push(Node::Rule);
-            }
+            body.extend(Node::ruled(steps.into_iter().enumerate().map(
+                |(at, step)| {
+                    Node::row([
+                        Node::num((at + 1).to_string()),
+                        Node::text(step),
+                    ])
+                },
+            )));
+            body.push(Node::Rule);
             if let SignIn::Failed { error } = &view.data.sign_in {
-                body.push(Node::row([
-                    status(State::Stopped, "Failed"),
-                    Node::text(error.clone()),
-                ]));
+                body.push(Node::problem(error.clone()));
             }
-            body.push(Node::row([Node::Button {
-                label: "Continue with ChatGPT →".into(),
-                action: CLICK.into(),
-                args: serde_json::to_value(Do::Act {
+            body.push(Node::row([oauth_button(
+                "Continue with ChatGPT →",
+                Kind::Primary,
+                ButtonSize::Large,
+                Do::Act {
                     act: Act::SignIn {
                         account: None,
                         consent: false,
                     },
-                })
-                .unwrap_or_default(),
-                kind: Kind::Primary,
-                icon: None,
-                size: ButtonSize::Large,
-                wide: false,
-            }]));
-            body.push(note("heiko can't read your conversations"));
+                },
+            )]));
+            body.push(Node::quiet("heiko can't read your conversations"));
             (
                 "Connect heiko to ChatGPT",
                 "Runs use your ChatGPT plan through OpenAI's Responses API. One \
@@ -322,18 +256,11 @@ fn step(_: &AtSetup, view: &mut ViewCx<'_, ChatGptUi>) -> Option<SetupView> {
                     "Signing in on another device? Paste the address the \
                      browser ended on.",
                 ),
-                Node::Input {
-                    id: "chatgpt-callback".into(),
-                    placeholder: Some(
-                        "http://localhost:1455/auth/callback?…".into(),
-                    ),
-                    multiline: false,
-                    submit: Some(PASTE.into()),
-                    keep: false,
-                    secret: true,
-                    focus: None,
-                },
-                note(
+                oauth_paste_input(
+                    "chatgpt-callback",
+                    "http://localhost:1455/auth/callback?…",
+                ),
+                Node::quiet(
                     "listening on this machine · nothing is saved until the \
                      browser comes back",
                 ),
@@ -369,7 +296,7 @@ fn step(_: &AtSetup, view: &mut ViewCx<'_, ChatGptUi>) -> Option<SetupView> {
                     sign_in("Enable ChatGPT plan use", Kind::Primary, true),
                     sign_in("Use another account", Kind::Plain, false),
                 ]),
-                note(
+                Node::quiet(
                     "Opens the same ChatGPT page, asking only for plan use · \
                      take it back any time in ChatGPT settings",
                 ),
@@ -406,9 +333,7 @@ fn step(_: &AtSetup, view: &mut ViewCx<'_, ChatGptUi>) -> Option<SetupView> {
                         },
                     ),
                 ]),
-                Node::Mono {
-                    text: detail.clone(),
-                },
+                Node::mono(detail.clone()),
             ],
         ),
     };
@@ -434,22 +359,22 @@ fn section(_: &AtApp, view: &mut ViewCx<'_, ChatGptUi>) -> Option<Node> {
     let (line, state) = match (&data.sign_in, active.map(|a| a.state)) {
         (SignIn::Connected { .. }, _) | (_, Some(AccountState::Plan)) => (
             "Runs use your ChatGPT plan",
-            status(State::Met, "Connected"),
+            Node::status(State::Met, "Connected"),
         ),
         (_, Some(AccountState::PlanDisabled)) => (
             "Plan use isn't enabled. Enable it to run tasks.",
-            status(State::Ask, "Plan use off"),
+            Node::status(State::Ask, "Plan use off"),
         ),
         (_, Some(AccountState::SignedOut)) => (
             "Sign in again to run tasks.",
-            status(State::Idle, "Signed out"),
+            Node::status(State::Idle, "Signed out"),
         ),
         _ => (
             "Sign in to run on your ChatGPT plan.",
-            status(State::Idle, "Not signed in"),
+            Node::status(State::Idle, "Not signed in"),
         ),
     };
-    let add = small(
+    let add = oauth_small_button(
         if data.accounts.is_empty() {
             "Continue with ChatGPT"
         } else {
@@ -463,76 +388,63 @@ fn section(_: &AtApp, view: &mut ViewCx<'_, ChatGptUi>) -> Option<Node> {
             },
         },
     );
-    let mut children = vec![
-        Node::row([
-            state,
-            Node::Rich {
-                text: "**ChatGPT**".into(),
-            },
-            Node::Spacer,
-            add,
-        ]),
-        note(line),
-    ];
-    // An account's state is its icon; the one heiko signs in with is the
-    // one with no "Switch".
-    for account in &data.accounts {
-        children.push(Node::Rule);
-        let mut row = vec![
-            match account.state {
-                AccountState::Plan => status(State::Met, "Plan use enabled"),
-                AccountState::PlanDisabled => {
-                    status(State::Ask, "Plan use not enabled")
-                }
-                AccountState::SignedOut => status(State::Idle, "Signed out"),
-            },
-            Node::text(account.label.clone()),
-            Node::Spacer,
-        ];
-        if !account.active {
-            row.push(small(
-                "Switch",
-                Kind::Ghost,
-                Do::Act {
-                    act: Act::Switch {
-                        account: account.id.clone(),
-                    },
-                },
-            ));
-        }
-        children.push(Node::row(row));
-    }
-    if let Some(active) = active {
-        let sign_in = |label: &str, consent: bool| {
-            small(
-                label,
-                Kind::Primary,
-                Do::Act {
-                    act: Act::SignIn {
-                        account: None,
-                        consent,
-                    },
-                },
-            )
-        };
-        let main = match active.state {
-            AccountState::Plan => small(
-                "Manage usage",
-                Kind::Plain,
-                Do::Open {
-                    url: USAGE_SETTINGS_URL.into(),
-                },
-            ),
+    let rows = data.accounts.iter().map(|account| OAuthAccountRow {
+        status: match account.state {
+            AccountState::Plan => Node::status(State::Met, "Plan use enabled"),
             AccountState::PlanDisabled => {
-                sign_in("Enable ChatGPT plan use", true)
+                Node::status(State::Ask, "Plan use not enabled")
             }
-            AccountState::SignedOut => sign_in("Sign in again", false),
-        };
-        children.push(Node::Rule);
-        children.push(Node::row([
-            main,
-            small("Sign out", Kind::Ghost, Do::Act { act: Act::SignOut }),
-        ]));
-    }
-    Some(Node::Card { children })
+            AccountState::SignedOut => Node::status(State::Idle, "Signed out"),
+        },
+        label: account.label.clone(),
+        switch_act: (!account.active).then(|| Act::Switch {
+            account: account.id.clone(),
+        }),
+    });
+    let footer = match active {
+        Some(active) => {
+            let sign_in = |label: &str, consent: bool| {
+                oauth_small_button(
+                    label,
+                    Kind::Primary,
+                    Do::Act {
+                        act: Act::SignIn {
+                            account: None,
+                            consent,
+                        },
+                    },
+                )
+            };
+            let main = match active.state {
+                AccountState::Plan => oauth_small_button(
+                    "Manage usage",
+                    Kind::Plain,
+                    Do::Open {
+                        url: USAGE_SETTINGS_URL.into(),
+                    },
+                ),
+                AccountState::PlanDisabled => {
+                    sign_in("Enable ChatGPT plan use", true)
+                }
+                AccountState::SignedOut => sign_in("Sign in again", false),
+            };
+            vec![
+                main,
+                oauth_small_button(
+                    "Sign out",
+                    Kind::Ghost,
+                    Do::Act { act: Act::SignOut },
+                ),
+            ]
+        }
+        None => Vec::new(),
+    };
+    Some(oauth_models_card(
+        state,
+        "ChatGPT",
+        line,
+        Some(add),
+        rows,
+        footer,
+    ))
 }

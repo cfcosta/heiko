@@ -202,22 +202,16 @@ pub fn estimate_tokens_after_rewrite(
 }
 
 /// Whether a failed response failed because its input did not fit the
-/// model's context window (OpenAI's wordings, from pi's `overflow.ts`).
+/// model's context window (cross-provider wordings from
+/// [`heiko_ai::refusal::is_context_overflow`]).
 pub fn is_context_overflow(message: &AssistantMessage) -> bool {
     if message.stop_reason != StopReason::Error {
         return false;
     }
-    let Some(error) = &message.error_message else {
-        return false;
-    };
-    let error = error.to_lowercase();
-    [
-        "context_length_exceeded",
-        "exceeds the context window",
-        "maximum context length",
-    ]
-    .iter()
-    .any(|pattern| error.contains(pattern))
+    message
+        .error_message
+        .as_deref()
+        .is_some_and(heiko_ai::refusal::is_context_overflow)
 }
 
 #[cfg(test)]

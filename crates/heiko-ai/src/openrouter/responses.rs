@@ -17,7 +17,7 @@ use crate::{
     http::{Dialer, Request, Tls},
     llm::{EventStream, Llm, LlmError, LlmSession},
     message::{Message, Timestamp},
-    refusal::Refusal,
+    refusal::{Refusal, is_context_overflow},
     responses::{
         input::InputCache,
         request::{ReasoningEffort, Settings, Wire, fields_on},
@@ -80,15 +80,7 @@ pub const PLAN_MODELS: &[PlanModel] = &[
     },
 ];
 
-/// Metadata for one curated OpenRouter model.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct PlanModel {
-    pub id: &'static str,
-    pub name: &'static str,
-    pub context_window: u64,
-    pub max_output: u64,
-    pub reasoning: bool,
-}
+pub use crate::model::PlanModel;
 
 /// Builds the stateless JSON request body for `POST /api/v1/responses`.
 pub fn build_request_body(
@@ -219,7 +211,6 @@ pub fn classify_http_error(
 ) -> (Class, String, Option<Refusal>) {
     let message = extract_error_message(body)
         .unwrap_or_else(|| format!("OpenRouter HTTP {status}"));
-    let lower = message.to_ascii_lowercase();
     match status {
         401 => (
             Class::Fatal,
@@ -255,9 +246,8 @@ pub fn classify_http_error(
                 message,
             )),
         ),
-        400 if lower.contains("context")
-            || lower.contains("token")
-            || lower.contains("too long") =>
+        400 | 413
+            if is_context_overflow(&message) || is_context_overflow(body) =>
         {
             (Class::ContextOverflow, message, None)
         }
