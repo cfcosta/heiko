@@ -176,11 +176,14 @@ done when the call returns keeps running, and a second tool reads it.
   0010:** this is not the screen's own text, which cannot be read
   incrementally between calls.
 - **Limits:** the answer is `truncate_tail` of the new text (2000 lines
-  or 50 KiB), headed by `[output cut to the last N of M lines]` when it
-  cut. At most 1 MiB of unread text is kept per process, the oldest
+  or 50 KiB), headed by `[output cut to the last N of M lines; full
+  output at <path>]` when it cut (or without the path on a confined
+  root). Spilled files live in a private `0o700` directory owned by
+  `Processes` and are removed when the workspace closes or `Processes`
+  drops. At most 1 MiB of unread text is kept per process, the oldest
   lines going first, and a note says how many.
 - **`structured`** (for codemode): `{ process_id, running, exit_code,
-  output, truncated, dropped_lines }`.
+  elapsed_ms, output, truncated, dropped_lines, full_output_path }`.
 - **Progress:** each burst of output is sent as a `ToolUpdate`, the raw
   bytes in its details:
 

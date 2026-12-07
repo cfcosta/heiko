@@ -461,6 +461,8 @@ async fn the_terminal_streams_in_the_details() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn too_much_output_is_cut_to_the_last_lines() {
+    use std::os::unix::fs::PermissionsExt as _;
+
     let t = tools();
     let output = t
         .exec
@@ -473,7 +475,66 @@ async fn too_much_output_is_cut_to_the_last_lines() {
         "{text}"
     );
     assert!(text.ends_with("\n5000"), "{}", &text[text.len() - 20..]);
-    assert!(output.structured.unwrap()["truncated"].as_bool().unwrap());
+    let structured = output.structured.unwrap();
+    super::common::assert_matches_output_schema(&t.exec, &structured);
+    assert!(structured["truncated"].as_bool().unwrap());
+
+    let spill_path = structured["full_output_path"]
+        .as_str()
+        .expect("unconfined truncated output spills to a temp file")
+        .to_owned();
+    assert!(
+        text.contains(&format!("; full output at {spill_path}]")),
+        "{text}"
+    );
+    let spilled = std::fs::read_to_string(&spill_path).unwrap();
+    let lines: Vec<&str> = spilled.lines().collect();
+    assert_eq!(lines.first(), Some(&"1"));
+    assert_eq!(lines.last(), Some(&"5000"));
+    assert_eq!(lines.len(), 5000);
+    let mode =
+        std::fs::metadata(&spill_path).unwrap().permissions().mode() & 0o777;
+    assert_eq!(mode, 0o600);
+
+    // Readable through the workspace `read` tool, then cleaned up with `Processes`.
+    let reader = heiko_tools_host::read::Read::new(Root::new(t.dir.path()));
+    let head = reader
+        .call(
+            json!({ "path": &spill_path, "offset": 1, "limit": 3 }),
+            ctx(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        text_of(&head),
+        "1\n2\n3\n\n[4997 more lines in file. Use offset=4 to continue.]"
+    );
+
+    t.processes.terminate_all();
+    assert!(
+        !Path::new(&spill_path).exists(),
+        "terminate_all removes spill files"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn confined_truncated_output_does_not_spill_outside_workspace() {
+    let dir = tempfile::tempdir().unwrap();
+    let processes = Processes::new();
+    let exec = ExecCommand::new(Root::confined(dir.path()), processes);
+    let output = exec
+        .call(json!({ "cmd": "seq 1 2500" }), ctx())
+        .await
+        .unwrap();
+    let text = text_of(&output).replace("\r\n", "\n");
+    assert!(
+        text.starts_with("[output cut to the last 2000 of 2500 lines]\n"),
+        "{text}"
+    );
+    let structured = output.structured.unwrap();
+    super::common::assert_matches_output_schema(&exec, &structured);
+    assert_eq!(structured["truncated"], true);
+    assert_eq!(structured["full_output_path"], Value::Null);
 }
 
 /// A notifier on `t`'s `exec_command`, and where its notices arrive.
@@ -786,5 +847,47 @@ fn yield_windows_stay_within_their_mode_bounds(tc: hegel::TestCase) {
         {
             assert_eq!(write_ms, ms);
         }
+    }
+}
+
+#[hegel::test(test_cases = 60)]
+fn spilled_outputs_round_trip_and_vanish_on_drop(tc: hegel::TestCase) {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    use hegel::generators as gs;
+
+    let payloads: Vec<String> =
+        tc.draw(gs::vecs(gs::text().max_size(512)).min_size(1).max_size(6));
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let paths = rt.block_on(async {
+        let processes = Processes::new();
+        let mut written = Vec::with_capacity(payloads.len());
+        for (idx, body) in payloads.iter().enumerate() {
+            let path = processes
+                .spill((idx + 1) as i32, body.clone())
+                .await
+                .expect("spill file written");
+            assert_eq!(std::fs::read_to_string(&path).unwrap(), *body);
+            let file_mode =
+                std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;
+            assert_eq!(file_mode, 0o600);
+            let dir = path.parent().unwrap();
+            let dir_mode =
+                std::fs::metadata(dir).unwrap().permissions().mode() & 0o777;
+            assert_eq!(dir_mode, 0o700);
+            written.push(path);
+        }
+        drop(processes);
+        written
+    });
+    for path in paths {
+        assert!(
+            !path.exists(),
+            "spill file lingered after Processes drop: {}",
+            path.display()
+        );
     }
 }

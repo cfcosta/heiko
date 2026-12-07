@@ -12,11 +12,13 @@
 
 use std::{
     collections::HashMap,
+    io::Write as _,
+    path::PathBuf,
     sync::{
         Arc,
         Mutex,
         MutexGuard,
-        atomic::{AtomicBool, AtomicI32, Ordering},
+        atomic::{AtomicBool, AtomicI32, AtomicU64, Ordering},
     },
     time::Instant,
 };
@@ -105,6 +107,7 @@ pub struct Process {
     pub command: String,
     pub size: Size,
     pub started: Instant,
+    pub confined: bool,
     shared: Arc<Shared>,
     killer: Killer,
     input: Option<Input>,
@@ -260,10 +263,48 @@ impl Process {
 #[derive(Clone, Default)]
 pub struct Processes(Arc<Inner>);
 
+/// Private directory holding full-output spill files for a [`Processes`]
+/// store. Removed when the store is cleared or dropped.
+struct SpillDir(PathBuf);
+
+impl Drop for SpillDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+fn create_spill_dir() -> std::io::Result<SpillDir> {
+    use std::os::unix::fs::DirBuilderExt as _;
+    static NEXT_DIR: AtomicU64 = AtomicU64::new(0);
+    let base = std::env::temp_dir();
+    let pid = std::process::id();
+    for _ in 0..256 {
+        let seq = NEXT_DIR.fetch_add(1, Ordering::Relaxed);
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.subsec_nanos());
+        let candidate =
+            base.join(format!("heiko-exec-{pid}-{nanos:08x}-{seq}"));
+        let mut builder = std::fs::DirBuilder::new();
+        builder.mode(0o700);
+        match builder.create(&candidate) {
+            Ok(()) => return Ok(SpillDir(candidate)),
+            Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => {}
+            Err(err) => return Err(err),
+        }
+    }
+    Err(std::io::Error::new(
+        std::io::ErrorKind::AlreadyExists,
+        "could not allocate unique spill directory",
+    ))
+}
+
 #[derive(Default)]
 struct Inner {
     processes: Mutex<HashMap<i32, Arc<Process>>>,
     next: AtomicI32,
+    spills: Mutex<Option<SpillDir>>,
+    next_spill: AtomicU64,
 }
 
 impl std::fmt::Debug for Processes {
@@ -303,12 +344,50 @@ impl Processes {
         drop(removed);
     }
 
-    /// Kills every process and forgets them.
+    /// Kills every process, clears spilled output files, and forgets them.
     pub fn terminate_all(&self) {
         let old = std::mem::take(
             &mut *self.0.processes.lock().expect("not poisoned"),
         );
+        let spills = self.0.spills.lock().expect("not poisoned").take();
         drop(old);
+        drop(spills);
+    }
+
+    /// Writes `text` to a `0o600` file in this store's private spill
+    /// directory off the async runtime, returning its path if written.
+    pub async fn spill(
+        &self,
+        process_id: i32,
+        text: String,
+    ) -> Option<PathBuf> {
+        use std::os::unix::fs::OpenOptionsExt as _;
+        let inner = self.0.clone();
+        tokio::task::spawn_blocking(move || {
+            let dir = {
+                let mut guard = inner.spills.lock().expect("not poisoned");
+                if guard.is_none() {
+                    *guard = Some(create_spill_dir().ok()?);
+                }
+                guard.as_ref()?.0.clone()
+            };
+            let seq = inner.next_spill.fetch_add(1, Ordering::Relaxed) + 1;
+            let path = dir.join(format!("output-{process_id}-{seq}.log"));
+            let mut file = std::fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .mode(0o600)
+                .open(&path)
+                .ok()?;
+            if file.write_all(text.as_bytes()).is_err() {
+                let _ = std::fs::remove_file(&path);
+                return None;
+            }
+            Some(path)
+        })
+        .await
+        .ok()
+        .flatten()
     }
 
     /// Starts `command` and keeps it under a new id.
@@ -316,6 +395,7 @@ impl Processes {
         &self,
         command: Command,
         text: String,
+        confined: bool,
     ) -> Result<Arc<Process>, heiko_terminal::Error> {
         let size = Size::TOOL;
         let mut run = command.size(size).spawn()?;
@@ -328,6 +408,7 @@ impl Processes {
             command: text,
             size,
             started: Instant::now(),
+            confined,
             shared: shared.clone(),
             killer: run.killer(),
             input: run.input(),

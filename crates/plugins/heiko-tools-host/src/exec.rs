@@ -93,7 +93,9 @@ suites) for it to end and returns its output and exit code. A command \
 still running then is kept going in the background: the result says \
 `process <id> is still running`, and `write_stdin` with that id reads \
 more of its output, or sends it input. Output is cut to the last 2000 \
-lines or 50KB per call. Set `tty` to true for a command that reads \
+lines or 50KB per call; when cut, the full output is saved to \
+`full_output_path` so `read` or `grep` can inspect earlier lines without \
+re-running. Set `tty` to true for a command that reads \
 input; otherwise its stdin is closed. Set `notify` to true on a long \
 command (a build, a test run, a CI watch) to be told when it ends — do \
 not run tight manual polling loops while waiting on it.";
@@ -290,14 +292,15 @@ impl AgentTool for ExecCommand {
             .env
             .iter()
             .fold(command, |command, (key, value)| command.env(key, value));
-        let process = self.processes.start(command, args.cmd.clone()).map_err(
-            |error| {
+        let process = self
+            .processes
+            .start(command, args.cmd.clone(), self.root.is_confined())
+            .map_err(|error| {
                 ToolError::from(format!(
                     "failed to start {}: {error}",
                     shell.display()
                 ))
-            },
-        )?;
+            })?;
         let result =
             report(&self.processes, &process, &ctx, window, false).await;
         // Still kept: it goes on after this call.
@@ -500,12 +503,13 @@ async fn report(
         process.take_end();
         processes.remove(process.id);
     }
-    answer(process, seen, seq, polled)
+    answer(processes, process, seen, seq, polled).await
 }
 
 /// The result of a call: the output cut to the model's limits, and how
 /// the process stands.
-fn answer(
+async fn answer(
+    processes: &Processes,
     process: &Process,
     seen: Read,
     chunks: u64,
@@ -519,6 +523,14 @@ fn answer(
         output_bytes,
     } = seen;
     let cut = truncate::truncate_tail(&text.text, MAX_LINES, MAX_BYTES);
+    let full_output_path = if cut.truncated() && !process.confined {
+        processes
+            .spill(process.id, text.text)
+            .await
+            .map(|path| path.to_string_lossy().into_owned())
+    } else {
+        None
+    };
     let mut content = cut.content.clone();
     let mut notes = Vec::new();
     if text.dropped > 0 {
@@ -529,10 +541,16 @@ fn answer(
         ));
     }
     if cut.truncated() {
-        notes.push(format!(
-            "output cut to the last {} of {} lines",
-            cut.output_lines, cut.total_lines
-        ));
+        match &full_output_path {
+            Some(path) => notes.push(format!(
+                "output cut to the last {} of {} lines; full output at {path}",
+                cut.output_lines, cut.total_lines
+            )),
+            None => notes.push(format!(
+                "output cut to the last {} of {} lines",
+                cut.output_lines, cut.total_lines
+            )),
+        }
     }
     if !notes.is_empty() {
         content = format!("[{}]\n{content}", notes.join("; "));
@@ -576,6 +594,7 @@ fn answer(
         "output": body,
         "truncated": cut.truncated(),
         "dropped_lines": text.dropped,
+        "full_output_path": full_output_path,
     });
     let details = json!({
         DETAILS_KEY: {
@@ -646,10 +665,11 @@ fn output_schema() -> Value {
             "elapsed_ms": {"type": "integer", "minimum": 0},
             "output": {"type": "string"},
             "truncated": {"type": "boolean"},
-            "dropped_lines": {"type": "integer", "minimum": 0}
+            "dropped_lines": {"type": "integer", "minimum": 0},
+            "full_output_path": {"type": ["string", "null"]}
         },
         "required": ["process_id", "running", "exit_code", "elapsed_ms",
-            "output", "truncated", "dropped_lines"],
+            "output", "truncated", "dropped_lines", "full_output_path"],
         "additionalProperties": false
     })
 }

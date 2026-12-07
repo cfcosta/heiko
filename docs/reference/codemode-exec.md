@@ -9,9 +9,11 @@ with the same object:
   "process_id": 3,
   "running": true,
   "exit_code": null,
+  "elapsed_ms": 142,
   "output": "Server ready on :3000",
   "truncated": false,
-  "dropped_lines": 0
+  "dropped_lines": 0,
+  "full_output_path": null
 }
 ```
 
@@ -26,6 +28,10 @@ with the same object:
   the last call that read it, cut to the last 2000 lines or 50 KiB.
 - `truncated` says the cut happened. `dropped_lines` counts lines lost
   unread because the process wrote more than 1 MiB between two reads.
+- `full_output_path` holds the path to a temporary `0o600` file with the
+  full uncut text when `truncated` is `true` on an unconfined root, and
+  `null` otherwise. The directory is owned by `Processes` and removed
+  when the workspace closes.
 
 The direct result keeps its text and its terminal `details.term`
 ([tools.md](tools.md), "exec_command and write_stdin"). Invalid
