@@ -401,8 +401,7 @@ pub enum WorkspaceEvent {
     Debug, Clone, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize,
 )]
 pub enum AddTo {
-    /// A project of its own, under the repository's name: what first-run
-    /// setup makes of each repository picked.
+    /// A project of its own, under the repository's name.
     #[default]
     Own,
     /// A new project of this name, which the repositories added
@@ -599,6 +598,9 @@ pub struct Workspace {
     pub(crate) repo_row_menu: Option<String>,
     /// The project the repositories being added go into.
     pub(crate) adding_to: AddTo,
+    /// The name of a newly requested project that should become the
+    /// selected project as soon as it arrives in the catalog.
+    pub(crate) awaiting_new_project: Option<String>,
     /// The name of the project being made, typed.
     pub(crate) project_name: Entity<TextInput>,
     /// The project whose menu is open.
@@ -768,11 +770,13 @@ impl Workspace {
             input
         });
         let model_search = cx.new(|cx| TextInput::new("Search models", cx));
-        // Fields whose Enter submits through `take_field`, which reads
-        // and clears them: they keep their text through Enter.
-        let repo_filter =
-            cx.new(|cx| TextInput::new("Filter your repositories", cx));
-        let project_name = cx.new(|cx| TextInput::new("Project name", cx));
+        // Form fields keep their text through Enter instead of clearing
+        // like a chat prompt.
+        let repo_filter = cx.new(|cx| {
+            TextInput::new("Filter your repositories", cx).keep_on_submit()
+        });
+        let project_name =
+            cx.new(|cx| TextInput::new("Project name", cx).keep_on_submit());
         let pair_address = cx
             .new(|cx| TextInput::new("100.84.12.7:7443", cx).keep_on_submit());
         let pair_code =
@@ -813,10 +817,11 @@ impl Workspace {
             ),
             // Its popover follows what is typed.
             cx.observe(&composer, |ws, _, cx| ws.composer_changed(cx)),
-            // Filters apply as you type.
+            // Filters and form fields apply as you type.
             cx.observe(&history_filter, |_, _, cx| cx.notify()),
             cx.observe(&model_search, |_, _, cx| cx.notify()),
             cx.observe(&repo_filter, |_, _, cx| cx.notify()),
+            cx.observe(&project_name, |_, _, cx| cx.notify()),
             // Onboarding's loops pause while the window is in the
             // background.
             cx.observe_window_activation(window, |_, _, cx| cx.notify()),
@@ -920,6 +925,7 @@ impl Workspace {
             switcher_open: false,
             repo_row_menu: None,
             adding_to: AddTo::New(String::new()),
+            awaiting_new_project: None,
             project_name,
             all_runs: HashSet::new(),
             project_menu: None,

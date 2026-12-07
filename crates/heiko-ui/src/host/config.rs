@@ -468,15 +468,20 @@ impl ProjectList {
         into: &AddTo,
     ) -> String {
         let path = path.to_owned();
-        if let Some(listed) =
-            self.repos.iter_mut().find(|listed| listed.path == path)
+        if let Some((id, name)) = self
+            .repos
+            .iter()
+            .find(|listed| listed.path == path)
+            .map(|listed| (listed.id.clone(), listed.name.clone()))
         {
-            listed.hidden = false;
-            if kind.is_some() {
-                listed.kind = kind;
+            let was_shown = self.shows(&name);
+            if let Some(listed) = self.repo_mut(&name) {
+                listed.hidden = false;
+                if kind.is_some() {
+                    listed.kind = kind;
+                }
             }
-            let (id, name) = (listed.id.clone(), listed.name.clone());
-            self.show_project_of(&id);
+            self.relist_into(&id, &name, was_shown, into);
             return name;
         }
         let name = self.free_name(&path);
@@ -492,6 +497,48 @@ impl ProjectList {
         });
         self.put_into(id, &name, into);
         name
+    }
+
+    /// Places a previously known repository `id` (`name`) when added
+    /// again under `into`. Actively visible repositories keep their
+    /// current project; unshown ones move into `into` when `into` names
+    /// a target project, or revive their prior project for [`AddTo::Own`].
+    pub(super) fn relist_into(
+        &mut self,
+        id: &RepoId,
+        name: &str,
+        was_shown: bool,
+        into: &AddTo,
+    ) {
+        if was_shown {
+            self.show_project_of(id);
+            return;
+        }
+        let same_or_untargeted = match into {
+            AddTo::Own => true,
+            AddTo::New(named) => {
+                let named = named.trim();
+                named.is_empty()
+                    || self.project_of(id).is_some_and(|project| {
+                        self.lists(&project.id) && project.name == named
+                    })
+            }
+            AddTo::Project(target) => {
+                self.project(target).is_none()
+                    || self
+                        .project_of(id)
+                        .is_some_and(|project| &project.id == target)
+            }
+        };
+        if same_or_untargeted {
+            self.show_project_of(id);
+            return;
+        }
+        for project in &mut self.projects {
+            project.repos.retain(|repo| repo != id);
+        }
+        self.put_into(id.clone(), name, into);
+        self.settle();
     }
 
     /// Lists the project of the repository `repo` again, if it was
@@ -597,6 +644,28 @@ impl ProjectList {
             hidden: false,
         });
         Some(id)
+    }
+
+    /// Ensures a single listed project exists for a new-project request
+    /// named `name`: returns the existing listed project of that trimmed
+    /// name, or creates a new 0-repository listed project under `name`.
+    /// Returns `None` when `name` is blank.
+    pub(super) fn ensure_new_project(
+        &mut self,
+        name: &str,
+    ) -> Option<ProjectId> {
+        let name = name.trim();
+        if name.is_empty() {
+            return None;
+        }
+        if let Some(existing) = self
+            .projects
+            .iter()
+            .find(|project| self.lists(&project.id) && project.name == name)
+        {
+            return Some(existing.id.clone());
+        }
+        self.create_project(name)
     }
 
     /// Removes the repository listed as `name` from its project, leaving
@@ -727,5 +796,41 @@ mod tests {
         // Survives settle().
         list.settle();
         assert!(list.lists(&id));
+    }
+
+    #[test]
+    fn multi_repo_batch_under_one_name_never_creates_multiple_projects() {
+        let mut list = ProjectList::default();
+        // Even if two repositories previously lived in separate hidden
+        // projects, adding them together under one project name places
+        // both into that single project.
+        list.list(Path::new("/tmp/rust-dev-tools.nix"), &AddTo::Own);
+        list.list(Path::new("/tmp/heiko"), &AddTo::Own);
+        let old_a = list.projects[0].id.clone();
+        let old_b = list.projects[1].id.clone();
+        assert!(list.hide_project(&old_a, true));
+        assert!(list.hide_project(&old_b, true));
+
+        let shared = list.ensure_new_project("  Workspace  ").unwrap();
+        let target = AddTo::Project(shared.clone());
+        list.list(Path::new("/tmp/rust-dev-tools.nix"), &target);
+        list.list(Path::new("/tmp/heiko"), &target);
+        list.list(Path::new("/tmp/brand-new"), &target);
+
+        let listed: Vec<_> = list
+            .projects
+            .iter()
+            .filter(|project| list.lists(&project.id))
+            .collect();
+        assert_eq!(listed.len(), 1, "expected exactly 1 listed project");
+        assert_eq!(listed[0].id, shared);
+        assert_eq!(listed[0].name, "Workspace");
+        assert_eq!(
+            list.repos_of(&shared)
+                .into_iter()
+                .map(|r| r.name.as_str())
+                .collect::<Vec<_>>(),
+            ["rust-dev-tools.nix", "heiko", "brand-new"]
+        );
     }
 }

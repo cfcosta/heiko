@@ -111,6 +111,10 @@ fn setup_moves_on_as_sign_ins_land(cx: &mut TestAppContext) {
         github_says(ws, demo::signed_in(), cx);
         ws.plugin_setup_step_done(heiko_luau_plugins::NAME, cx);
         assert_eq!(ws.route(), &Route::Setup(SetupStep::Repos));
+        // Without a project name, cloning stays blocked on Repos.
+        ws.clone_selected(cx);
+        assert_eq!(ws.route(), &Route::Setup(SetupStep::Repos));
+        ws.set_project_name("heiko", cx);
         ws.clone_selected(cx);
         assert_eq!(ws.route(), &Route::Setup(SetupStep::Ready));
     });
@@ -124,7 +128,7 @@ fn setup_moves_on_as_sign_ins_land(cx: &mut TestAppContext) {
     let events = events.borrow();
     assert!(events.contains(&WorkspaceEvent::CloneRepos {
         repos: vec!["cfcosta/heiko-agent".into(), "cfcosta/docbert".into()],
-        into: heiko_ui_remote::workspace::AddTo::Own,
+        into: heiko_ui_remote::workspace::AddTo::New("heiko".into()),
     }));
 }
 
@@ -902,12 +906,17 @@ fn picking_repositories_from_the_app_signs_in_first(cx: &mut TestAppContext) {
         // Signed in, it opens the repositories at once.
         ws.pick_repos(cx);
         assert_eq!(ws.route(), &Route::Setup(SetupStep::Repos));
-        // A new project left unnamed makes each repository its own.
+        // A new project left unnamed blocks cloning until named.
         ws.new_project(cx);
         assert_eq!(ws.route(), &Route::Setup(SetupStep::Repos));
+        ws.toggle_repo("octocat/hello", cx);
+        ws.clone_selected(cx);
+        assert_eq!(ws.route(), &Route::Setup(SetupStep::Repos));
+        ws.set_project_name("work", cx);
         ws.clone_selected(cx);
     });
-    // Picked from a project's screen, they go into that project.
+    // Picked from a project's screen, they go into that project;
+    // picked on New project, they go into the named new project.
     let cloned: Vec<WorkspaceEvent> = events
         .borrow()
         .iter()
@@ -917,7 +926,11 @@ fn picking_repositories_from_the_app_signs_in_first(cx: &mut TestAppContext) {
     use heiko_ui_remote::workspace::AddTo;
     assert_eq!(
         cloned,
-        [AddTo::Project("heiko-agent".into()), AddTo::Own].map(|into| {
+        [
+            AddTo::Project("heiko-agent".into()),
+            AddTo::New("work".into()),
+        ]
+        .map(|into| {
             WorkspaceEvent::CloneRepos {
                 repos: vec!["octocat/hello".into()],
                 into,

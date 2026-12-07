@@ -23,6 +23,7 @@ impl Workspace {
         self.back_stack.clear();
         self.project_name.update(cx, |input, cx| input.clear(cx));
         self.adding_to = AddTo::New(String::new());
+        self.awaiting_new_project = None;
         self.route = Route::Setup(step);
         self.entered(cx);
     }
@@ -260,16 +261,15 @@ impl Workspace {
     }
 
     /// Adds repositories to the open project: picks them as
-    /// [`Self::pick_repos_into`] does. With no project open, each is a
-    /// project of its own.
+    /// [`Self::pick_repos_into`] does. With no project open, starts a
+    /// new project so the user names it first.
     pub fn pick_repos(&mut self, cx: &mut Context<Self>) {
-        let into = match self.open_project() {
+        match self.open_project() {
             Some(project) if self.catalog.is_listed_project(&project) => {
-                AddTo::Project(project)
+                self.pick_repos_into(AddTo::Project(project), cx);
             }
-            _ => AddTo::Own,
-        };
-        self.pick_repos_into(into, cx);
+            _ => self.new_project(cx),
+        }
     }
 
     /// Starts a new project: its name, and its first repository, picked
@@ -286,20 +286,21 @@ impl Workspace {
         cx.notify();
     }
 
-    /// The project the repositories being added go into, with the name
-    /// typed for a new one; a new one left unnamed is each
-    /// repository's own.
-    pub fn adding_into(&self, cx: &gpui::App) -> AddTo {
+    /// The project the repositories being added go into, once named.
+    /// Returns `None` while a new project's name is still blank so a
+    /// multi-repository pick never splits into one project per repository.
+    pub fn adding_into(&self, cx: &gpui::App) -> Option<AddTo> {
         match &self.adding_to {
-            AddTo::New(_) => {
-                let name = self.project_name.read(cx).text().trim().to_owned();
-                if name.is_empty() {
-                    AddTo::Own
+            AddTo::New(saved) => {
+                let typed = self.project_name.read(cx).text().trim();
+                let name = if typed.is_empty() {
+                    saved.trim()
                 } else {
-                    AddTo::New(name)
-                }
+                    typed
+                };
+                (!name.is_empty()).then(|| AddTo::New(name.to_owned()))
             }
-            into => into.clone(),
+            into => Some(into.clone()),
         }
     }
 
@@ -308,6 +309,7 @@ impl Workspace {
     /// forge is not signed in, then comes back.
     pub fn pick_repos_into(&mut self, into: AddTo, cx: &mut Context<Self>) {
         self.adding_to = into;
+        self.awaiting_new_project = None;
         self.switcher_open = false;
         self.project_menu = None;
         // The first step placed before the repositories: the model's
@@ -330,6 +332,9 @@ impl Workspace {
 
     /// Leaves onboarding for a new run.
     pub fn finish_setup(&mut self, cx: &mut Context<Self>) {
+        for repo in &mut self.setup.repos {
+            repo.selected = false;
+        }
         self.back_stack.clear();
         self.route = if self.runs.is_empty() {
             Route::NewRun
@@ -451,6 +456,9 @@ impl Workspace {
 
     /// Retries a single repository clone that failed during setup.
     pub fn retry_clone(&mut self, name: &str, cx: &mut Context<Self>) {
+        let Some(into) = self.adding_into(cx) else {
+            return;
+        };
         self.setup.update(SetupUpdate::Clone(RepoClone {
             name: name.to_owned(),
             state: CloneState::Cloning {
@@ -461,18 +469,24 @@ impl Workspace {
         }));
         cx.emit(WorkspaceEvent::CloneRepos {
             repos: vec![name.to_owned()],
-            into: self.adding_into(cx),
+            into,
         });
         cx.notify();
     }
 
     /// Clones the picked repositories and opens the first run's screen.
     pub fn clone_selected(&mut self, cx: &mut Context<Self>) {
+        let Some(into) = self.adding_into(cx) else {
+            return;
+        };
         let repos: Vec<String> = self
             .setup
             .selected()
             .map(|repo| repo.name.clone())
             .collect();
+        if repos.is_empty() && !matches!(into, AddTo::New(_)) {
+            return;
+        }
         for name in &repos {
             if !self.setup.clones.iter().any(|clone| &clone.name == name) {
                 self.setup.clones.push(RepoClone {
@@ -485,7 +499,10 @@ impl Workspace {
                 });
             }
         }
-        let into = self.adding_into(cx);
+        if let AddTo::New(name) = &into {
+            self.awaiting_new_project = Some(name.clone());
+        }
+        self.adding_to = into.clone();
         if !repos.is_empty() {
             cx.emit(WorkspaceEvent::CloneRepos { repos, into });
         } else if let AddTo::New(name) = into {
@@ -494,6 +511,9 @@ impl Workspace {
         // From the app, the clones show up in the sidebar; from
         // onboarding, plugins' steps and the first run come next.
         if self.setup_goal == Some(SetupGoal::Repos) {
+            for repo in &mut self.setup.repos {
+                repo.selected = false;
+            }
             self.leave_setup(cx);
         } else {
             self.setup_next(SetupStep::Repos, cx);

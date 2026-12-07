@@ -325,6 +325,7 @@ fn at_repositories(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) {
             cx,
         );
         ws.start_setup(SetupStep::Repos, cx);
+        ws.set_project_name("hello", cx);
     });
 }
 
@@ -599,9 +600,11 @@ fn failed_repo_fetch_and_clones_can_retry_or_skip(cx: &mut TestAppContext) {
     assert_eq!(route(&workspace, &mut cx), Route::NewRun);
 
     // On Ready with a failed clone, retry_clone resets state and re-emits
-    // CloneRepos, while finish_setup ("Skip to app") leaves onboarding.
+    // CloneRepos into the named project, while finish_setup ("Skip to app")
+    // leaves onboarding.
     workspace.update(&mut cx, |ws, cx| {
         ws.start_setup(SetupStep::Ready, cx);
+        ws.set_project_name("heiko", cx);
         ws.update_setup(
             SetupUpdate::Clone(RepoClone {
                 name: "a/heiko".into(),
@@ -621,7 +624,7 @@ fn failed_repo_fetch_and_clones_can_retry_or_skip(cx: &mut TestAppContext) {
     ));
     assert!(events.borrow().contains(&WorkspaceEvent::CloneRepos {
         repos: vec!["a/heiko".into()],
-        into: heiko_ui_remote::workspace::AddTo::Own,
+        into: heiko_ui_remote::workspace::AddTo::New("heiko".into()),
     }));
     click("setup-ready-skip", &mut cx);
     assert_eq!(route(&workspace, &mut cx), Route::NewRun);
@@ -873,4 +876,62 @@ fn unconfigured_google_is_shown_disabled_and_skipped(cx: &mut TestAppContext) {
         ws.skip_plugin_setup_step(heiko_chatgpt::NAME, cx);
     });
     assert_ne!(route(&workspace, &mut cx), Route::Setup(google_step));
+}
+
+/// On both first-run onboarding and New project, a blank or whitespace-only
+/// project name disables submission and never emits `AddTo::Own`; entering a
+/// project name submits all picked repositories together under `AddTo::New`.
+#[gpui::test]
+fn new_project_requires_name_before_cloning_repositories(
+    cx: &mut TestAppContext,
+) {
+    let (workspace, mut cx, events) = open(false, cx);
+    workspace.update(&mut cx, |ws, cx| {
+        ws.set_setup(
+            Setup {
+                repos: ["cfcosta/rust-dev-tools.nix", "cfcosta/heiko"]
+                    .into_iter()
+                    .map(|name| heiko_ui_remote::setup::RepoChoice {
+                        name: name.into(),
+                        description: String::new(),
+                        branch: "main".into(),
+                        selected: true,
+                        pushed_at: String::new(),
+                        remote: None,
+                    })
+                    .collect(),
+                ..Setup::default()
+            },
+            cx,
+        );
+        ws.start_setup(SetupStep::Repos, cx);
+        assert_eq!(ws.adding_into(cx), None);
+        ws.set_project_name("   ", cx);
+        assert_eq!(ws.adding_into(cx), None);
+        ws.clone_selected(cx);
+        assert_eq!(ws.route(), &Route::Setup(SetupStep::Repos));
+    });
+    cx.run_until_parked();
+    assert!(
+        !events
+            .borrow()
+            .iter()
+            .any(|event| matches!(event, WorkspaceEvent::CloneRepos { .. })),
+        "unnamed project must never emit CloneRepos: {:?}",
+        events.borrow()
+    );
+
+    workspace.update(&mut cx, |ws, cx| {
+        ws.set_project_name("  heiko  ", cx);
+        ws.clone_selected(cx);
+    });
+    cx.run_until_parked();
+    assert_eq!(route(&workspace, &mut cx), Route::Setup(SetupStep::Ready));
+    assert!(events.borrow().contains(&WorkspaceEvent::CloneRepos {
+        repos: vec![
+            "cfcosta/rust-dev-tools.nix".into(),
+            "cfcosta/heiko".into(),
+        ],
+        into: heiko_ui_remote::workspace::AddTo::New("heiko".into()),
+    }));
 }

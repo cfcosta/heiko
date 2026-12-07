@@ -118,12 +118,30 @@ impl Model {
 
     /// The repository `repo` is added, into what `into` says: `at` is the
     /// place of the project an id named, when there is such a project.
-    /// One listed before is listed again where it was.
+    /// An already-visible repository keeps its project; an unshown one
+    /// moves into `into` when `into` names a target project, or revives
+    /// where it was for [`AddTo::Own`].
     fn add(&mut self, repo: &str, into: &AddTo, at: Option<usize>) {
         if let Some((p, r)) = self.place(repo) {
+            let was_shown =
+                !self.projects[p].repos[r].1 && !self.projects[p].hidden;
             self.projects[p].repos[r].1 = false;
-            self.projects[p].hidden = false;
-            return;
+            let same_or_untargeted = was_shown
+                || match into {
+                    AddTo::Own => true,
+                    AddTo::New(name) => {
+                        let name = name.trim();
+                        name.is_empty()
+                            || (!self.projects[p].hidden
+                                && self.projects[p].name == name)
+                    }
+                    AddTo::Project(_) => at.is_none() || at == Some(p),
+                };
+            if same_or_untargeted {
+                self.projects[p].hidden = false;
+                return;
+            }
+            self.projects[p].repos.remove(r);
         }
         let found = match into {
             AddTo::Own => None,
@@ -769,6 +787,100 @@ fn a_hidden_project_cloned_again_stays_shown_on_the_interface(
         listed(&mut cx, &id),
         "the project the person cloned again was hidden by the next catalog"
     );
+    host.cancel_all();
+    host.detach();
+}
+
+/// First-run onboarding requires a project name before cloning and, when two
+/// repositories are chosen and the user immediately clicks "Skip to app",
+/// puts both repositories into one shared project instead of creating two
+/// separate single-repository projects.
+#[gpui::test]
+fn onboarding_two_repos_and_skip_to_app_creates_one_project_with_both_repos(
+    cx: &mut gpui::TestAppContext,
+) {
+    use heiko_ui_remote::{
+        Workspace,
+        route::Route,
+        setup::{RepoChoice, Setup, SetupStep},
+    };
+
+    cx.executor().allow_parking();
+    let disk = Disk::new();
+    cx.update(heiko_ui_remote::init);
+    let window = cx.add_window(|window, cx| {
+        Workspace::new("heiko", Vec::new(), Catalog::default(), window, cx)
+    });
+    let workspace = window.root(cx).unwrap();
+    let mut cx = gpui::VisualTestContext::from_window(window.into(), cx);
+    let (host, events) = disk.start_with_events();
+    let host = cx.update(|_, cx| host.attach(&workspace, events, cx));
+
+    workspace.update(&mut cx, |ws, cx| {
+        ws.set_setup(
+            Setup {
+                repos: ["acme/lib0", "acme/lib1"]
+                    .into_iter()
+                    .map(|name| RepoChoice {
+                        name: name.into(),
+                        description: String::new(),
+                        branch: "main".into(),
+                        selected: true,
+                        pushed_at: String::new(),
+                        remote: None,
+                    })
+                    .collect(),
+                ..Setup::default()
+            },
+            cx,
+        );
+        ws.start_setup(SetupStep::Repos, cx);
+        // Blank project name blocks submission and emits nothing.
+        ws.clone_selected(cx);
+        assert_eq!(ws.route(), &Route::Setup(SetupStep::Repos));
+        assert!(ws.setup().clones.is_empty());
+
+        // Naming the project submits both repositories into one project.
+        ws.set_project_name("heiko", cx);
+        ws.clone_selected(cx);
+        assert_eq!(ws.route(), &Route::Setup(SetupStep::Ready));
+        // Immediately clicking "Skip to app" goes to the app.
+        ws.finish_setup(cx);
+        assert_eq!(ws.route(), &Route::NewRun);
+    });
+
+    until(
+        &mut cx,
+        "both repositories to arrive in one project",
+        |cx| {
+            workspace.read_with(cx, |ws, _| {
+                let projects: Vec<_> = ws.catalog().listed_projects().collect();
+                projects.len() == 1
+                    && ws.catalog().repos_of(&projects[0].id).len() == 2
+            })
+        },
+    );
+
+    workspace.read_with(&cx, |ws, _| {
+        let projects: Vec<_> = ws.catalog().listed_projects().collect();
+        assert_eq!(
+            projects.len(),
+            1,
+            "onboarding must create 1 project, got {projects:?}"
+        );
+        assert_eq!(projects[0].name, "heiko");
+        assert_eq!(ws.open_project().as_ref(), Some(&projects[0].id));
+        let mut repo_names: Vec<_> = ws
+            .catalog()
+            .repos_of(&projects[0].id)
+            .into_iter()
+            .map(|r| r.name.clone())
+            .collect();
+        repo_names.sort();
+        assert_eq!(repo_names, ["lib0", "lib1"]);
+        assert_one_project_each(ws.catalog());
+    });
+
     host.cancel_all();
     host.detach();
 }

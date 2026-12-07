@@ -2790,21 +2790,33 @@ mod tests {
     }
 
     /// A removed project leaves the open ones; a repository of it added
-    /// again lists it again, where it was.
+    /// again with `AddTo::Own` lists its old project again, whereas adding
+    /// it into an explicit target project moves it into that project.
     #[test]
-    fn a_hidden_project_is_listed_again_with_its_repository() {
+    fn a_hidden_project_is_listed_again_or_moved_into_target_project() {
         let mut list = ProjectList::default();
         list.list(&a_listed("a"), &AddTo::Own);
         let a = list.project_of_named("a").unwrap().id.clone();
         list.open = vec![a.clone()];
         assert!(list.hide_project(&a, true));
         assert!(list.open.is_empty() && !list.shows("a"));
-        // Added again, as a project of its own or into another: it is
-        // listed again in the project it was in.
-        list.list(&a_listed("a"), &AddTo::New("other".into()));
+
+        // Re-adding without a target project (`AddTo::Own`) revives `a`.
+        list.list(&a_listed("a"), &AddTo::Own);
         assert!(list.shows("a"));
         assert_eq!(list.project_of_named("a").unwrap().id, a);
         assert_eq!(list.projects.len(), 1);
+        assert_one_project_each(&list);
+
+        // Hiding `a` and re-adding into a named project places it into
+        // `"other"` instead of reviving `a` alongside `"other"`.
+        assert!(list.hide_project(&a, true));
+        list.list(&a_listed("a"), &AddTo::New("other".into()));
+        assert!(list.shows("a"));
+        let other = list.project_of_named("a").unwrap();
+        assert_ne!(other.id, a);
+        assert_eq!(other.name, "other");
+        assert!(!list.lists(&a));
         assert_one_project_each(&list);
     }
 
@@ -3013,22 +3025,88 @@ mod tests {
             assert!(self.list.shows(&name), "{name} was just listed");
         }
 
-        /// A repository listed before is added again: it is listed
-        /// where it was, and so is its project.
+        /// A repository listed before is added again: `AddTo::Own`
+        /// revives it where it was, while a targeted project moves an
+        /// unshown repository into that project.
         #[rule(weight = 2)]
         fn add_again(&mut self, tc: hegel::TestCase) {
-            use hegel::generators as gs;
+            use hegel::generators::{self as gs, Generator as _};
             let names = self.names();
             if names.is_empty() {
                 tc.reject();
             }
             let name = tc.draw(gs::sampled_from(names));
             let listed = self.list.repo(&name).unwrap().clone();
+            let was_shown = self.list.shows(&name);
             let before = self.list.project_of(&listed.id).unwrap().id.clone();
-            let again = self.list.list(&listed.path, &AddTo::Own);
+            let projects = self.projects();
+            let into = match tc.draw(gs::integers::<u8>().max_value(2)) {
+                0 => AddTo::Own,
+                1 => AddTo::New("work".into()),
+                _ => AddTo::Project(
+                    tc.draw(gs::sampled_from(projects).print_as_debug()),
+                ),
+            };
+            let again = self.list.list(&listed.path, &into);
             assert_eq!(again, name);
             assert!(self.list.shows(&name));
-            assert_eq!(self.list.project_of(&listed.id).unwrap().id, before);
+            if was_shown || matches!(into, AddTo::Own) {
+                assert_eq!(
+                    self.list.project_of(&listed.id).unwrap().id,
+                    before
+                );
+            }
+            assert_one_project_each(&self.list);
+        }
+
+        /// Multiple repositories cloned together under one project name
+        /// always land in one shared project — never splitting into
+        /// multiple projects.
+        #[rule(weight = 3)]
+        fn add_batch_under_one_project(&mut self, tc: hegel::TestCase) {
+            use hegel::generators as gs;
+            let project_name =
+                tc.draw(gs::sampled_from(vec!["work", "play", "stack"]));
+            let count =
+                tc.draw(gs::integers::<usize>().min_value(2).max_value(4));
+            let listed_before = self
+                .list
+                .projects
+                .iter()
+                .filter(|p| self.list.lists(&p.id))
+                .count();
+            let had_matching = self
+                .list
+                .projects
+                .iter()
+                .any(|p| self.list.lists(&p.id) && p.name == project_name);
+            let id = self.list.ensure_new_project(project_name).unwrap();
+            let target = AddTo::Project(id.clone());
+            let mut batch_names = Vec::new();
+            for _ in 0..count {
+                self.added += 1;
+                let path = a_listed(&format!("added-{}", self.added));
+                batch_names.push(self.list.list(&path, &target));
+            }
+            for repo_name in &batch_names {
+                assert_eq!(
+                    self.list.project_of_named(repo_name).unwrap().id,
+                    id,
+                    "every repository in a batch must belong to the single project"
+                );
+            }
+            let listed_after = self
+                .list
+                .projects
+                .iter()
+                .filter(|p| self.list.lists(&p.id))
+                .count();
+            let expected_after = listed_before + usize::from(!had_matching);
+            assert_eq!(
+                listed_after, expected_after,
+                "a multi-repo batch must create at most 1 listed project"
+            );
+            assert_one_project_each(&self.list);
         }
 
         #[rule(weight = 2)]

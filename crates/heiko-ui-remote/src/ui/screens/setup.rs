@@ -795,9 +795,13 @@ fn repos(
                 ),
             )
         });
+    let into = ws.adding_into(cx);
+    let needs_project_name =
+        matches!(ws.adding_to, crate::workspace::AddTo::New(_))
+            && into.is_none();
     let can_create_empty =
-        matches!(ws.adding_into(cx), crate::workspace::AddTo::New(_));
-    let can_submit = count > 0 || can_create_empty;
+        matches!(into, Some(crate::workspace::AddTo::New(_)));
+    let can_submit = !needs_project_name && (count > 0 || can_create_empty);
     div()
         .flex()
         .flex_col()
@@ -825,13 +829,17 @@ fn repos(
                 .child(
                     main_action(
                         "clone",
-                        match count {
-                            0 if can_create_empty => {
-                                "Create project".to_owned()
+                        if needs_project_name {
+                            "Name your project".to_owned()
+                        } else {
+                            match count {
+                                0 if can_create_empty => {
+                                    "Create project".to_owned()
+                                }
+                                0 => "Pick a repository".to_owned(),
+                                1 => "Clone 1 repository".to_owned(),
+                                n => format!("Clone {n} repositories"),
                             }
-                            0 => "Pick a repository".to_owned(),
-                            1 => "Clone 1 repository".to_owned(),
-                            n => format!("Clone {n} repositories"),
                         },
                         compact,
                         t,

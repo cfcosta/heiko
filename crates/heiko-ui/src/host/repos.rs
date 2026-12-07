@@ -903,7 +903,10 @@ impl Host {
                 });
             }
             Some((name, true)) => {
-                return self.list_again(&name).await.map_err(NotAdded::Failed);
+                return self
+                    .list_again_into(&name, &into)
+                    .await
+                    .map_err(NotAdded::Failed);
             }
             None => {}
         }
@@ -964,18 +967,28 @@ impl Host {
     }
 
     /// Lists the repository `name` again, which the person removed from
-    /// the list, as it was. Returns it as the sidebar shows it.
-    async fn list_again(&self, name: &str) -> anyhow::Result<Repo> {
+    /// the list, into `into` (or where it was for [`AddTo::Own`]).
+    /// Returns it as the sidebar shows it.
+    async fn list_again_into(
+        &self,
+        name: &str,
+        into: &AddTo,
+    ) -> anyhow::Result<Repo> {
         let (id, path) = {
             let mut cat = self.catalog_state();
             let list = &mut cat.list;
-            let listed = list
-                .repos
-                .iter_mut()
-                .find(|listed| listed.name == name)
-                .ok_or_else(|| anyhow::anyhow!("No repository {name}"))?;
-            listed.hidden = false;
-            (listed.id.clone(), listed.path.clone())
+            let was_shown = list.shows(name);
+            let (id, path) = {
+                let listed = list
+                    .repos
+                    .iter_mut()
+                    .find(|listed| listed.name == name)
+                    .ok_or_else(|| anyhow::anyhow!("No repository {name}"))?;
+                listed.hidden = false;
+                (listed.id.clone(), listed.path.clone())
+            };
+            list.relist_into(&id, name, was_shown, into);
+            (id, path)
         };
         self.show_project_of_repo(name).await;
         self.save_list().await?;
@@ -1301,6 +1314,22 @@ impl Host {
     ) -> anyhow::Result<ProjectId> {
         let id = self.catalog_state().list.create_project(name);
         let id = id.ok_or_else(|| anyhow::anyhow!("Project name is empty"))?;
+        self.save_list().await?;
+        Ok(id)
+    }
+
+    /// Ensures one listed project exists for [`AddTo::New`] ahead of
+    /// parallel repository clones so every repository in the batch joins
+    /// that single project and it appears immediately in the catalog.
+    pub async fn ensure_new_project(
+        &self,
+        name: &str,
+    ) -> anyhow::Result<ProjectId> {
+        let id = self
+            .catalog_state()
+            .list
+            .ensure_new_project(name)
+            .ok_or_else(|| anyhow::anyhow!("Project name is empty"))?;
         self.save_list().await?;
         Ok(id)
     }

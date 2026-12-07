@@ -980,9 +980,32 @@ fn handle_workspace_event(
         }
         WorkspaceEvent::RefreshRepos => list_forge_repos(handler, out),
         WorkspaceEvent::CloneRepos { repos, into } => {
-            for name in repos {
-                clone_into_heiko(handler, name, into, out);
-            }
+            let (repos, into) = (repos.clone(), into.clone());
+            let (host, out) = (handler.clone(), out.clone());
+            handler.runtime.spawn(async move {
+                let target = match &into {
+                    AddTo::New(name) => {
+                        match host.ensure_new_project(name).await {
+                            Ok(id) => {
+                                host.catalog_changed();
+                                AddTo::Project(id)
+                            }
+                            Err(error) => {
+                                send_alert(
+                                    &out,
+                                    "Could not create the project",
+                                    format!("{error:#}"),
+                                );
+                                return;
+                            }
+                        }
+                    }
+                    other => other.clone(),
+                };
+                for name in &repos {
+                    clone_into_heiko(&host, name, &target, &out);
+                }
+            });
         }
         WorkspaceEvent::SetupFinished { repos } => {
             let repos = repos.clone();

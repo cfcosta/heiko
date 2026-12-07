@@ -79,7 +79,7 @@ use crate::{
     workspace::Workspace,
 };
 
-/// How many other repositories the switcher shows as squares; its menu
+/// How many other projects the switcher shows as squares; its menu
 /// lists them all.
 pub const SQUARES_SHOWN: usize = 3;
 
@@ -1153,10 +1153,23 @@ pub fn activity(
     t: &Theme,
     cx: &mut Context<Workspace>,
 ) -> Option<Div> {
+    let cloning: Vec<String> = if matches!(ws.route, Route::Setup(_)) {
+        Vec::new()
+    } else {
+        ws.setup
+            .clones
+            .iter()
+            .filter(|clone| {
+                matches!(clone.state, crate::setup::CloneState::Cloning { .. })
+            })
+            .map(|clone| clone.name.clone())
+            .collect()
+    };
     let busy = !matches!(ws.catalog.checkout, CheckoutStatus::Unknown);
     let added = ws.drawn(points::ACTIVITY, &AtApp, cx);
     let jobs = &ws.catalog.jobs;
     if !busy
+        && cloning.is_empty()
         && ws.catalog.update.is_none()
         && jobs.is_empty()
         && added.is_empty()
@@ -1180,6 +1193,11 @@ pub fn activity(
             .pt(sp(2.))
             .typeset(Type::CAPTION)
             .text_color(t.dim)
+            .children(
+                cloning
+                    .into_iter()
+                    .map(|name| line().child(format!("Cloning {name}…"))),
+            )
             .children(match &ws.catalog.checkout {
                 CheckoutStatus::Unknown => None,
                 CheckoutStatus::Importing(name) => {

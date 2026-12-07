@@ -7,7 +7,9 @@ use heiko_agent::{event::RunEvent, tool::RunId};
 use heiko_crdt::dot::Hlc;
 
 use super::{
+    AddTo,
     ClassAStamp,
+    HashSet,
     SystemBars,
     Workspace,
     WorkspaceEvent,
@@ -269,10 +271,40 @@ impl Workspace {
             self.query
                 .update(cx, |input, cx| input.set_text(sample, cx));
         }
+        let known: HashSet<heiko_ui_plugin::ProjectId> = self
+            .catalog
+            .listed_projects()
+            .map(|project| project.id.clone())
+            .collect();
         let signed_in = !self.catalog.pull_requests && catalog.pull_requests;
         self.replica().set_catalog(catalog);
         self.sync_next_model();
         self.restore_projects();
+        if let Some(expected) = self.awaiting_new_project.clone() {
+            let created = self
+                .catalog
+                .listed_projects()
+                .find(|p| !known.contains(&p.id) && p.name == expected)
+                .or_else(|| {
+                    self.catalog
+                        .listed_projects()
+                        .find(|p| !known.contains(&p.id))
+                })
+                .or_else(|| {
+                    self.catalog.listed_projects().find(|p| p.name == expected)
+                })
+                .map(|p| p.id.clone());
+            if let Some(id) = created {
+                self.awaiting_new_project = None;
+                self.project = Some(id.clone());
+                if matches!(self.adding_to, AddTo::New(_)) {
+                    self.adding_to = AddTo::Project(id.clone());
+                }
+                if self.open_projects.insert(id) {
+                    self.emit_open_projects(cx);
+                }
+            }
+        }
         self.rebuild_plugin_keys();
         if signed_in {
             self.forge_signed_in(cx);

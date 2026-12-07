@@ -38,12 +38,21 @@ t.screen("failed clone on Ready can retry or skip to app", function(app)
 	local events = app:take_events()
 	t.equal(
 		events[1],
-		-- First-run setup makes a project of its own of each repository.
-		{ CloneRepos = { repos = { "cfcosta/heiko-agent" }, into = "Own" } },
-		"clicking Retry clone re-emits CloneRepos"
+		{ CloneRepos = { repos = { "cfcosta/heiko-agent" }, into = { New = "heiko" } } },
+		"clicking Retry clone re-emits CloneRepos into the named project"
 	)
 
 	app:click("Skip to app")
 	-- The app opens on the inbox, on its Waiting tab with no item open.
 	t.equal(app:route(), "Inbox { done: false, item: None }", "Skip to app exits onboarding to the inbox")
+end)
+
+t.screen("new project requires a name before cloning", function(app)
+	app:resize(1440, 1900)
+	app:open("new-project")
+	app:assert_visible("Name your project")
+	app:take_events()
+	app:click("Name your project")
+	t.equal(#app:take_events(), 0, "clicking disabled Name your project emits nothing")
+	t.equal(app:route(), "Setup(Repos)", "stays on Setup(Repos) until named")
 end)

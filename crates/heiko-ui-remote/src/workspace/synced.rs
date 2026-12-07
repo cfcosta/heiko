@@ -1211,6 +1211,7 @@ impl Workspace {
             switcher_open: _,
             repo_row_menu: _,
             adding_to: _,
+            awaiting_new_project: _,
             project_name: _,
             all_runs: _,
             project_menu: _,

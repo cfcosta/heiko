@@ -1997,6 +1997,9 @@ fn setup_at(
     cx: &mut Context<Workspace>,
 ) {
     workspace.set_setup(setup(step), cx);
+    if step == SetupStep::Ready {
+        workspace.set_project_name("heiko", cx);
+    }
     workspace.navigate(Route::Setup(step), cx);
 }
 
