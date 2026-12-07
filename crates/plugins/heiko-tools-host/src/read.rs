@@ -22,7 +22,7 @@ use heiko_agent::{
     error::ToolError,
     tool::{AgentTool, ToolCtx, ToolOutput},
 };
-use heiko_ai::message::{ImageContent, InputBlock, TextContent};
+use heiko_ai::message::{ImageContent, InputBlock};
 use heiko_artifacts::Bytes;
 use schemars::JsonSchema;
 use serde::Deserialize;
@@ -346,7 +346,7 @@ fn read_image(
             }
             (
                 vec![
-                    text(note),
+                    InputBlock::text(note),
                     InputBlock::Image(ImageContent {
                         data: processed.data,
                         mime_type: processed.mime_type,
@@ -356,7 +356,9 @@ fn read_image(
             )
         }
         Err(image::Omitted(message)) => (
-            vec![text(format!("Read image file [{mime_type}]\n{message}"))],
+            vec![InputBlock::text(format!(
+                "Read image file [{mime_type}]\n{message}"
+            ))],
             true,
         ),
     };
@@ -371,13 +373,6 @@ fn read_image(
             "content": structured_content,
             "omitted": omitted,
         })),
-    })
-}
-
-fn text(text: String) -> InputBlock {
-    InputBlock::Text(TextContent {
-        text,
-        text_signature: None,
     })
 }
 
@@ -634,10 +629,7 @@ fn read_text(
         }})
     });
     Ok(ToolOutput {
-        content: vec![InputBlock::Text(TextContent {
-            text,
-            text_signature: None,
-        })],
+        content: vec![InputBlock::text(text)],
         details,
         structured: Some(structured),
     })

@@ -130,6 +130,59 @@ where
     format_truncated(full, head, tail, original_tokens, removed_tokens, saved)
 }
 
+/// Keeps `items` unchanged while the sum of their text token estimates fits in
+/// `max_tokens`; past `max_tokens`, merges all text items (joined by `"\n"` and
+/// cut via [`truncated`]) into a single leading item built by `from_text`,
+/// followed by all non-text (e.g. image) items in order.
+pub fn budget_items<T>(
+    items: Vec<T>,
+    max_tokens: u64,
+    as_text: impl Fn(&T) -> Option<&str>,
+    into_text: impl Fn(T) -> Result<String, T>,
+    from_text: impl FnOnce(String) -> T,
+    save: impl FnOnce(&str) -> io::Result<PathBuf>,
+) -> Vec<T> {
+    let total: u64 =
+        items.iter().filter_map(&as_text).map(estimate_tokens).sum();
+    if total <= max_tokens {
+        return items;
+    }
+    let mut texts = Vec::new();
+    let mut rest = Vec::new();
+    for item in items {
+        match into_text(item) {
+            Ok(text) => texts.push(text),
+            Err(other) => rest.push(other),
+        }
+    }
+    let full = texts.join("\n");
+    let mut out = vec![from_text(truncated(&full, max_tokens, save))];
+    out.extend(rest);
+    out
+}
+
+/// [`budget_items`] specialized to [`heiko_ai::message::InputBlock`], keeping
+/// [`heiko_ai::message::InputBlock::Image`] attachments after the truncated
+/// text block.
+pub fn budget_blocks(
+    items: Vec<heiko_ai::message::InputBlock>,
+    max_tokens: u64,
+    save: impl FnOnce(&str) -> io::Result<PathBuf>,
+) -> Vec<heiko_ai::message::InputBlock> {
+    use heiko_ai::message::InputBlock;
+    budget_items(
+        items,
+        max_tokens,
+        InputBlock::as_text,
+        |item| match item {
+            InputBlock::Text(text) => Ok(text.text),
+            image @ InputBlock::Image(_) => Err(image),
+        },
+        InputBlock::text,
+        save,
+    )
+}
+
 /// Where output too large for the model is kept: new files
 /// `<prefix>-<hex>.<extension>` in a directory, readable by their owner
 /// only, since the directory may be shared.
@@ -262,5 +315,38 @@ mod tests {
             async move { Ok(p) }
         }));
         assert_eq!(sync_out, async_out);
+    }
+
+    #[test]
+    fn budget_blocks_preserves_images_and_truncates_when_over_budget() {
+        use heiko_ai::message::{ImageContent, InputBlock};
+
+        let img = InputBlock::Image(ImageContent {
+            data: "YWJj".into(),
+            mime_type: "image/png".into(),
+        });
+        let small = vec![InputBlock::text("short"), img.clone()];
+        assert_eq!(
+            budget_blocks(small.clone(), 10, |_| {
+                Ok(PathBuf::from("/tmp/unused.txt"))
+            }),
+            small
+        );
+
+        let over = vec![
+            InputBlock::text("a".repeat(120)),
+            img.clone(),
+            InputBlock::text("b".repeat(120)),
+        ];
+        let out =
+            budget_blocks(over, 10, |_| Ok(PathBuf::from("/tmp/spilled.txt")));
+        assert_eq!(out.len(), 2);
+        assert!(
+            out[0]
+                .as_text()
+                .unwrap()
+                .contains("Warning: truncated output")
+        );
+        assert_eq!(out[1], img);
     }
 }

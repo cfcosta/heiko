@@ -54,6 +54,16 @@ use crate::{
     decide,
     host::{Host, Namespace, ToolCall, ToolEntry},
     image,
+    lex::{
+        find_backtick_end,
+        is_ident_continue,
+        is_ident_start,
+        long_bracket_eqs,
+        skip_backtick,
+        skip_long_bracket,
+        skip_quoted,
+        skip_trivia,
+    },
     live::DecideUpdate,
     modules::{self, Definition},
     options::Source,
@@ -471,90 +481,6 @@ enum PrevSig {
     Other,
 }
 
-fn long_bracket_eqs(bytes: &[u8]) -> Option<usize> {
-    if bytes.first() != Some(&b'[') {
-        return None;
-    }
-    let eqs = bytes[1..].iter().take_while(|&&b| b == b'=').count();
-    (bytes.get(1 + eqs) == Some(&b'[')).then_some(eqs)
-}
-
-fn skip_long_bracket(bytes: &[u8], start: usize, eqs: usize) -> usize {
-    let mut i = start + 2 + eqs;
-    while i < bytes.len() {
-        if bytes[i] == b']'
-            && bytes[i + 1..].iter().take_while(|&&b| b == b'=').count() == eqs
-            && bytes.get(i + 1 + eqs) == Some(&b']')
-        {
-            return i + 2 + eqs;
-        }
-        i += 1;
-    }
-    bytes.len()
-}
-
-fn skip_quoted(bytes: &[u8], start: usize) -> usize {
-    let quote = bytes[start];
-    let mut i = start + 1;
-    while i < bytes.len() {
-        match bytes[i] {
-            b'\\' => i = (i + 2).min(bytes.len()),
-            b if b == quote || b == b'\n' => return (i + 1).min(bytes.len()),
-            _ => i += 1,
-        }
-    }
-    bytes.len()
-}
-
-fn skip_backtick(bytes: &[u8], start: usize) -> usize {
-    let mut i = start + 1;
-    let mut braces = 0usize;
-    while i < bytes.len() {
-        match bytes[i] {
-            b'\\' => i = (i + 2).min(bytes.len()),
-            b'`' if braces == 0 => return i + 1,
-            b'{' => {
-                braces += 1;
-                i += 1;
-            }
-            b'}' if braces > 0 => {
-                braces -= 1;
-                i += 1;
-            }
-            _ => i += 1,
-        }
-    }
-    bytes.len()
-}
-
-fn skip_trivia(bytes: &[u8], mut i: usize) -> usize {
-    while i < bytes.len() {
-        if bytes[i].is_ascii_whitespace() {
-            i += 1;
-        } else if bytes[i..].starts_with(b"--") {
-            if let Some(eqs) = long_bracket_eqs(&bytes[i + 2..]) {
-                i = skip_long_bracket(bytes, i + 2, eqs);
-            } else {
-                i += 2;
-                while i < bytes.len() && bytes[i] != b'\n' {
-                    i += 1;
-                }
-            }
-        } else {
-            break;
-        }
-    }
-    i
-}
-
-fn is_ident_start(b: u8) -> bool {
-    b.is_ascii_alphabetic() || b == b'_'
-}
-
-fn is_ident_continue(b: u8) -> bool {
-    b.is_ascii_alphanumeric() || b == b'_'
-}
-
 fn looks_like_tight_method_call(bytes: &[u8], colon_at: usize) -> bool {
     let after = colon_at + 1;
     if after >= bytes.len() || !is_ident_start(bytes[after]) {
@@ -663,9 +589,7 @@ fn repair_js_syntax(code: &str) -> Option<String> {
             continue;
         }
         if b == b'`' {
-            let end = skip_backtick(bytes, i);
-            if end <= bytes.len()
-                && bytes.get(end.saturating_sub(1)) == Some(&b'`')
+            if let Some(end) = find_backtick_end(bytes, i)
                 && end >= i + 2
             {
                 let inner = &code[i + 1..end - 1];
@@ -681,6 +605,7 @@ fn repair_js_syntax(code: &str) -> Option<String> {
                     continue;
                 }
             }
+            let end = skip_backtick(bytes, i);
             out.push_str(&code[i..end]);
             i = end;
             at_field_start = false;

@@ -226,10 +226,7 @@ pub(crate) fn cut(text: String) -> (String, bool) {
     if text.len() <= MAX_DIFF_BYTES {
         return (text, false);
     }
-    let mut end = MAX_DIFF_BYTES;
-    while !text.is_char_boundary(end) {
-        end -= 1;
-    }
+    let end = text.floor_char_boundary(MAX_DIFF_BYTES);
     let end = text[..end].rfind('\n').map_or(end, |newline| newline + 1);
     (text[..end].to_owned(), true)
 }

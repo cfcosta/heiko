@@ -10,7 +10,6 @@ use heiko_agent::{
     error::ToolError,
     tool::{AgentTool, ToolCtx, ToolOutput},
 };
-use ignore::WalkBuilder;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -20,7 +19,7 @@ use crate::{
     ABORTED,
     beneath::{Folder, Stat},
     details::{Entry, EntryKind, Listing},
-    path::Root,
+    path::{Root, gitignore_walk},
     truncate::{MAX_BYTES, format_size, truncate_head},
 };
 
@@ -331,12 +330,8 @@ fn entry(
 /// and `grep` walk by. `None` when the walk fails, so nothing reads as
 /// ignored.
 fn unignored(dir: &Path) -> Option<HashSet<String>> {
-    let mut walk = WalkBuilder::new(dir);
-    walk.hidden(false)
-        .require_git(false)
-        .git_global(false)
-        .git_exclude(false)
-        .max_depth(Some(1));
+    let mut walk = gitignore_walk(dir);
+    walk.max_depth(Some(1));
     let mut kept = HashSet::new();
     for result in walk.build() {
         let entry = result.ok()?;

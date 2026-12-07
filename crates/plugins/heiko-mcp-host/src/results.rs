@@ -9,10 +9,10 @@ use std::path::PathBuf;
 
 use base64::Engine;
 use heiko_agent::{
-    output::{Spill, estimate_tokens, truncated, truncated_async},
+    output::{Spill, budget_blocks, truncated, truncated_async},
     tool::ToolOutput,
 };
-use heiko_ai::message::{ImageContent, InputBlock, TextContent};
+use heiko_ai::message::{ImageContent, InputBlock};
 use serde_json::{Map, Value, json};
 
 /// The most text the model gets from one call, in tokens (about
@@ -116,14 +116,14 @@ pub fn map_result(
     if items.is_empty()
         && let Some(value) = result.get("structuredContent")
     {
-        items.push(text_block(
+        items.push(InputBlock::text(
             serde_json::to_string_pretty(value).unwrap_or_default(),
         ));
     }
     let mut items = limit_text(items, spill);
     if is_error && !items.iter().any(|item| matches!(item, InputBlock::Text(_)))
     {
-        items.insert(0, text_block(error_text(server, tool)));
+        items.insert(0, InputBlock::text(error_text(server, tool)));
     }
     Mapped {
         output: ToolOutput {
@@ -136,10 +136,7 @@ pub fn map_result(
 }
 
 pub(crate) fn text_block(text: impl Into<String>) -> InputBlock {
-    InputBlock::Text(TextContent {
-        text: text.into(),
-        text_signature: None,
-    })
+    InputBlock::text(text)
 }
 
 fn str_field<'a>(value: &'a Value, key: &str) -> Option<&'a str> {
@@ -150,7 +147,7 @@ fn str_field<'a>(value: &'a Value, key: &str) -> Option<&'a str> {
 fn content_block(server: &str, block: &Value, spill: &Spill) -> InputBlock {
     match str_field(block, "type") {
         Some("text") => {
-            text_block(str_field(block, "text").unwrap_or_default())
+            InputBlock::text(str_field(block, "text").unwrap_or_default())
         }
         Some("image") => {
             match (str_field(block, "data"), str_field(block, "mimeType")) {
@@ -158,38 +155,42 @@ fn content_block(server: &str, block: &Value, spill: &Spill) -> InputBlock {
                     data: data.to_owned(),
                     mime_type: mime.to_owned(),
                 }),
-                _ => text_block("[An image without data or type]"),
+                _ => InputBlock::text("[An image without data or type]"),
             }
         }
         Some("audio") => {
             let mime = str_field(block, "mimeType").unwrap_or("audio");
-            text_block(match save(str_field(block, "data"), mime, spill) {
-                Ok(path) => {
-                    format!("[Audio ({mime}) saved to {}]", path.display())
-                }
-                Err(error) => format!("[Audio ({mime}): {error}]"),
-            })
+            InputBlock::text(
+                match save(str_field(block, "data"), mime, spill) {
+                    Ok(path) => {
+                        format!("[Audio ({mime}) saved to {}]", path.display())
+                    }
+                    Err(error) => format!("[Audio ({mime}): {error}]"),
+                },
+            )
         }
-        Some("resource_link") => text_block(resource_link(server, block)),
+        Some("resource_link") => InputBlock::text(resource_link(server, block)),
         Some("resource") => {
             let resource = block.get("resource").unwrap_or(&Value::Null);
             let uri = str_field(resource, "uri").unwrap_or_default();
             if let Some(text) = str_field(resource, "text") {
-                return text_block(text);
+                return InputBlock::text(text);
             }
             let mime = str_field(resource, "mimeType")
                 .unwrap_or("application/octet-stream");
-            text_block(match save(str_field(resource, "blob"), mime, spill) {
-                Ok(path) => {
-                    format!(
-                        "[Resource {uri} ({mime}) saved to {}]",
-                        path.display()
-                    )
-                }
-                Err(error) => format!("[Resource {uri} ({mime}): {error}]"),
-            })
+            InputBlock::text(
+                match save(str_field(resource, "blob"), mime, spill) {
+                    Ok(path) => {
+                        format!(
+                            "[Resource {uri} ({mime}) saved to {}]",
+                            path.display()
+                        )
+                    }
+                    Err(error) => format!("[Resource {uri} ({mime}): {error}]"),
+                },
+            )
         }
-        _ => text_block(block.to_string()),
+        _ => InputBlock::text(block.to_string()),
     }
 }
 
@@ -240,7 +241,7 @@ pub fn resource_contents(contents: &[Value], spill: &Spill) -> Vec<InputBlock> {
         .map(|content| {
             let uri = str_field(content, "uri").unwrap_or_default();
             if let Some(text) = str_field(content, "text") {
-                return text_block(text);
+                return InputBlock::text(text);
             }
             let mime = str_field(content, "mimeType")
                 .unwrap_or("application/octet-stream");
@@ -253,7 +254,7 @@ pub fn resource_contents(contents: &[Value], spill: &Spill) -> Vec<InputBlock> {
                     mime_type: mime.to_owned(),
                 });
             }
-            text_block(match save(blob, mime, spill) {
+            InputBlock::text(match save(blob, mime, spill) {
                 Ok(path) => format!(
                     "[Resource {uri} ({mime}) saved to {}]",
                     path.display()
@@ -300,26 +301,7 @@ fn extension(mime: &str) -> &'static str {
 /// Keeps text blocks as they are while their text fits; past
 /// [`TEXT_TOKENS`], merges them into one cut block, first, images after.
 fn limit_text(items: Vec<InputBlock>, spill: &Spill) -> Vec<InputBlock> {
-    let total: u64 = items
-        .iter()
-        .map(|item| match item {
-            InputBlock::Text(text) => estimate_tokens(&text.text),
-            InputBlock::Image(_) => 0,
-        })
-        .sum();
-    if total <= TEXT_TOKENS {
-        return items;
-    }
-    let mut texts = Vec::new();
-    let mut images = Vec::new();
-    for item in items {
-        match item {
-            InputBlock::Text(text) => texts.push(text.text),
-            image @ InputBlock::Image(_) => images.push(image),
-        }
-    }
-    let joined = texts.join("\n");
-    let mut out = vec![text_block(truncate(&joined, spill))];
-    out.extend(images);
-    out
+    budget_blocks(items, TEXT_TOKENS, |full| {
+        spill.write(full.as_bytes(), "txt")
+    })
 }

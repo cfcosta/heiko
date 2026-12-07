@@ -12,7 +12,6 @@ use std::{
 };
 
 use async_trait::async_trait;
-use futures_util::future::BoxFuture;
 use heiko_agent::{
     agent::Agent,
     error::PluginError,
@@ -20,13 +19,13 @@ use heiko_agent::{
     plugin::{FinishedRun, Plugin, PluginCtx, PluginRun, RunPlan},
 };
 use heiko_ai::{
-    llm::{Llm, LlmError, LlmSession},
+    llm::Llm,
     message::{AssistantBlock, Message, UserContent},
-    responses::request::Settings,
 };
 use heiko_luau_plugins_host::{
     agent::{Active, LuauPlugins},
     files::Files,
+    place::{ProjectAt, RepoAt, run_info},
     runtime::{Context, Hook, NoReach, WithFiles},
 };
 use heiko_tools_host::{path::Root, plugin::CodingTools};
@@ -116,19 +115,6 @@ pub const MEMORY_MD: &str = "Keep what you learn about this repository \
 /// Turns a run may take before it stops, as a cap on cost.
 pub const MAX_TURNS: u32 = 40;
 
-/// A model shared by runs: [`Agent::new`] takes a sized [`Llm`].
-#[derive(Clone)]
-pub struct SharedLlm(pub Arc<dyn Llm>);
-
-impl Llm for SharedLlm {
-    fn open(
-        &self,
-        settings: Settings,
-    ) -> BoxFuture<'static, Result<Box<dyn LlmSession>, LlmError>> {
-        self.0.open(settings)
-    }
-}
-
 /// What an arm's run is built from.
 pub struct RunSetup<'a> {
     pub llm: Arc<dyn Llm>,
@@ -143,6 +129,21 @@ pub struct RunSetup<'a> {
     pub limits: Limits,
     /// Where the finished run's transcript goes.
     pub transcript: Transcript,
+}
+
+/// `env.run` for an evaluation run in `repo` on `model` (ADR 0075/0076).
+pub fn eval_run_info(model: &str, repo: &Path) -> Value {
+    run_info(
+        "chat",
+        "repo",
+        &[RepoAt {
+            id: "repo".into(),
+            name: "repo".into(),
+            path: repo.display().to_string(),
+        }],
+        None,
+        model,
+    )
 }
 
 /// heiko's Luau plugins for the run, as heiko runs them (ADR 0050):
@@ -169,20 +170,7 @@ async fn luau(
         plugin.settings["follow_chat"] = json!(true);
         active.push(plugin);
     }
-    let plugins = LuauPlugins::new(
-        active,
-        json!({
-            "kind": "main",
-            "project": "repo",
-            "repos": [{
-                "id": "repo",
-                "name": "repo",
-                "path": repo.display().to_string(),
-            }],
-            "model": model,
-        }),
-        None,
-    );
+    let plugins = LuauPlugins::new(active, eval_run_info(model, repo), None);
     match memory {
         Some(dir) => plugins
             .with_files(Some(repo.to_owned()), dir.join("blobs"))
@@ -200,7 +188,7 @@ pub async fn agent(setup: RunSetup<'_>) -> Agent {
         setup.arm == Arm::MemoryConsolidate,
     )
     .await;
-    let mut agent = Agent::new(SharedLlm(setup.llm))
+    let mut agent = Agent::new(setup.llm)
         .name("coder")
         .model(setup.model)
         .instructions(setup.arm.instructions())
@@ -264,16 +252,20 @@ pub async fn mark_changed(dir: &Path, paths: &[&str]) -> Result<(), E2eError> {
         .with_repository(Some(dir.to_owned()))
         .with_data(dir.join("data"));
     let now = heiko_luau_plugins_host::agent::now();
-    let repos = json!([{ "id": "repo", "name": "repo", "path": "" }]);
+    let project = ProjectAt {
+        id: "repo".into(),
+        name: "repo".into(),
+        repos: vec![RepoAt {
+            id: "repo".into(),
+            name: "repo".into(),
+            path: String::new(),
+        }],
+    };
     let context = Context {
-        run: json!({
-            "kind": "main",
-            "project": "repo",
-            "repos": repos.clone(),
-        }),
+        run: run_info("chat", &project.id, &project.repos, None, ""),
         // The project, as the host gives a run's hooks: its notes are
         // the project's (ADR 0076).
-        project: json!({ "id": "repo", "name": "repo", "repos": repos }),
+        project: project.value(),
         now: now.clone(),
         settings: active.settings.clone(),
         // The turn began now: every note there is was written before it.

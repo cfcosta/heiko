@@ -306,3 +306,17 @@ fn the_budget_stops_the_evaluation() {
     assert_eq!(report.trials.len(), 1);
     assert!(report.stopped.is_some());
 }
+
+#[test]
+fn eval_run_info_matches_chat_project_schema() {
+    let run_json = heiko_output_pruning_eval::runner::eval_run_info(
+        std::path::Path::new("/tmp/eval-work"),
+    );
+    assert_eq!(run_json["kind"], "chat");
+    let project = heiko_luau_plugins_host::place::project_of_run(&run_json)
+        .expect("eval_run_info must resolve a project");
+    assert_eq!(project.id, "eval");
+    assert_eq!(project.repos.len(), 1);
+    assert_eq!(project.repos[0].name, "eval");
+    assert_eq!(project.repos[0].path, "/tmp/eval-work");
+}

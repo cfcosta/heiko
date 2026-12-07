@@ -979,9 +979,16 @@ fn require_line(name: &str, form: usize) -> String {
         3 => format!("local _ = require '{name}'"),
         4 => format!("local _ = require( \"{name}\" )"),
         5 => format!("local _ = require[[{name}]]"),
-        6 => format!("-- local _ = require(\"{name}\")"),
-        7 => format!("--[[ local _ = require(\"{name}\") ]]"),
-        8 => format!("local _ = \"require(\\\"{name}\\\")\""),
+        6 => format!("local _ = `hi {{tostring(require(\"{name}\"))}}`"),
+        7 => {
+            format!(
+                "local _ = `hi {{\"}}\"}}` .. tostring(require(\"{name}\"))"
+            )
+        }
+        8 => format!("-- local _ = require(\"{name}\")"),
+        9 => format!("--[[ local _ = require(\"{name}\") ]]"),
+        10 => format!("local _ = \"require(\\\"{name}\\\")\""),
+        11 => format!("local _ = `require(\"{name}\")`"),
         _ => format!("local _ = [[require('{name}')]]"),
     }
 }
@@ -1000,7 +1007,7 @@ fn cyclic(names: &[&str], edges: &[(usize, usize, usize)]) -> bool {
         path.push(at);
         let found = edges
             .iter()
-            .filter(|(from, _, form)| *from == at && *form <= 5)
+            .filter(|(from, _, form)| *from == at && *form <= 7)
             .any(|(_, to, _)| visit(*to, edges, path));
         path.pop();
         found
@@ -1019,7 +1026,7 @@ fn a_packages_module_graph_is_the_requires_it_really_has(tc: TestCase) {
         gs::vecs(hegel::tuples!(
             gs::integers::<usize>().max_value(names.len() - 1),
             gs::integers::<usize>().max_value(names.len() - 1),
-            gs::integers::<usize>().max_value(9),
+            gs::integers::<usize>().max_value(12),
         ))
         .max_size(6),
     );
@@ -1047,7 +1054,7 @@ fn a_packages_module_graph_is_the_requires_it_really_has(tc: TestCase) {
     for (at, name) in names.iter().enumerate() {
         let mut expected: Vec<&str> = edges
             .iter()
-            .filter(|(from, _, form)| *from == at && *form <= 5)
+            .filter(|(from, _, form)| *from == at && *form <= 7)
             .map(|(_, to, _)| names[*to])
             .chain(["heiko"])
             .collect();

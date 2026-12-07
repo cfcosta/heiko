@@ -17,7 +17,6 @@ use heiko_agent::{
     error::ToolError,
     tool::{AgentTool, ToolCtx, ToolOutput},
 };
-use ignore::WalkBuilder;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -26,7 +25,7 @@ use tokio_util::sync::CancellationToken;
 use crate::{
     ABORTED,
     SearchError,
-    path::Root,
+    path::{Root, gitignore_walk},
     truncate::{MAX_BYTES, format_size, truncate_head},
 };
 
@@ -166,16 +165,7 @@ fn walk_files(
 ) -> Result<(Vec<PathBuf>, usize), ToolError> {
     let mut files = Vec::new();
     let mut skipped = 0;
-    // `.gitignore` applies whether or not the tree sits inside an
-    // actual git repository (`ignore`'s default requires one). The
-    // user's personal global gitignore and `.git/info/exclude` are
-    // not part of the spec and would otherwise leak in once
-    // `require_git` no longer gates them.
-    let mut walk = WalkBuilder::new(search_path);
-    walk.hidden(false)
-        .require_git(false)
-        .git_global(false)
-        .git_exclude(false);
+    let walk = gitignore_walk(search_path);
     for result in walk.build() {
         if cancel.is_cancelled() {
             return Err(ToolError::from(ABORTED));

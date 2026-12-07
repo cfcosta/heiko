@@ -313,10 +313,7 @@ fn changed(
         if index == count {
             continue;
         }
-        let block = InputBlock::Text(heiko_ai::message::TextContent {
-            text: text.to_owned(),
-            text_signature: None,
-        });
+        let block = InputBlock::text(text);
         match &mut working[index - 1] {
             Message::ToolResult(result) => result.content = vec![block],
             Message::User(user) => {

@@ -398,3 +398,18 @@ fn the_budget_stops_the_evaluation_once_spent(tc: TestCase) {
         assert!((seen - (first + second)).abs() < 1e-9);
     }
 }
+
+#[test]
+fn eval_run_info_matches_chat_project_schema() {
+    let run_json = heiko_memory_e2e::arm::eval_run_info(
+        "gpt-5.5",
+        std::path::Path::new("/tmp/eval-repo"),
+    );
+    assert_eq!(run_json["kind"], "chat");
+    let project = heiko_luau_plugins_host::place::project_of_run(&run_json)
+        .expect("eval_run_info must resolve a project");
+    assert_eq!(project.id, "repo");
+    assert_eq!(project.repos.len(), 1);
+    assert_eq!(project.repos[0].name, "repo");
+    assert_eq!(project.repos[0].path, "/tmp/eval-repo");
+}

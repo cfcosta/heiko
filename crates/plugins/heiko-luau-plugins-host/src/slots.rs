@@ -120,32 +120,18 @@ impl crate::runtime::Reach for ModelReach {
         &self,
         call: heiko_luau::ToolCall,
     ) -> Result<heiko_luau::ToolReply, String> {
+        if let Some(reply) = crate::runtime::dispatch_host_command(
+            &call,
+            self.chats.as_deref(),
+            self.agents.as_deref(),
+            &self.place,
+            self.listed.as_ref(),
+        )
+        .await
+        {
+            return reply;
+        }
         match call.name.as_str() {
-            "chat_start" => {
-                return crate::chats::start(
-                    self.chats.as_deref(),
-                    &self.place,
-                    self.listed.as_ref(),
-                    &call.args,
-                )
-                .await
-                .map(heiko_luau::ToolReply::success);
-            }
-            "chat_steer" => {
-                return crate::chats::steer(self.chats.as_deref(), &call.args)
-                    .await
-                    .map(heiko_luau::ToolReply::success);
-            }
-            name if crate::agents_bridge::handles(name) => {
-                return crate::agents_bridge::call(
-                    self.agents.as_deref(),
-                    self.place.home.as_deref(),
-                    name,
-                    &call.args,
-                )
-                .await
-                .map(heiko_luau::ToolReply::success);
-            }
             "answer" => {
                 let Some((forms, plugin, run)) = &self.forms else {
                     return Err(
@@ -156,9 +142,7 @@ impl crate::runtime::Reach for ModelReach {
                 let (call_id, reply) = crate::forms::parse_answer(&call.args)?;
                 crate::forms::answer(forms, plugin, run, &call_id, reply)
                     .map_err(|error| format!("{error:#}"))?;
-                return Ok(heiko_luau::ToolReply::success(
-                    serde_json::Value::Null,
-                ));
+                Ok(heiko_luau::ToolReply::success(serde_json::Value::Null))
             }
             "interface" => {
                 let Some(sink) = &self.interface else {
@@ -176,42 +160,13 @@ impl crate::runtime::Reach for ModelReach {
                 )?;
                 *sink.recorded.lock().unwrap_or_else(|e| e.into_inner()) =
                     Some(call.args);
-                return Ok(heiko_luau::ToolReply::success(
-                    serde_json::Value::Null,
-                ));
+                Ok(heiko_luau::ToolReply::success(serde_json::Value::Null))
             }
-            "infer_turn" => {
-                let reply = match self.infer_turn(call.args).await {
-                    Ok(value) => json!({ "ok": true, "value": value }),
-                    Err(crate::infer::Refused { error, reason }) => {
-                        let mut reply = json!({ "ok": false, "error": error });
-                        if let Some(reason) = reason {
-                            reply["reason"] = json!(reason);
-                        }
-                        reply
-                    }
-                };
-                return Ok(heiko_luau::ToolReply::success(reply));
+            "infer" | "infer_turn" => {
+                Ok(crate::infer::execute(self, &call.name, call.args).await)
             }
-            "infer" => {}
-            other => {
-                return Err(format!(
-                    "`{other}` cannot be called outside a run"
-                ));
-            }
+            other => Err(format!("`{other}` cannot be called outside a run")),
         }
-        // As `infer` answers in a run: `{ ok, value }`, or `{ ok, error, reason? }`.
-        let reply = match self.infer(call.args).await {
-            Ok(value) => json!({ "ok": true, "value": value }),
-            Err(crate::infer::Refused { error, reason }) => {
-                let mut reply = json!({ "ok": false, "error": error });
-                if let Some(reason) = reason {
-                    reply["reason"] = json!(reason);
-                }
-                reply
-            }
-        };
-        Ok(heiko_luau::ToolReply::success(reply))
     }
 
     fn decide(&self) -> Option<std::sync::Arc<dyn heiko_decide::Decider>> {
@@ -219,66 +174,51 @@ impl crate::runtime::Reach for ModelReach {
     }
 }
 
-impl ModelReach {
-    /// One round of `infer{ tools }` (ADR 0050, gap L), through the
-    /// person's model.
-    async fn infer_turn(
+#[async_trait::async_trait]
+impl crate::infer::InferBackend for ModelReach {
+    fn resolve_model(
         &self,
-        args: serde_json::Value,
-    ) -> Result<serde_json::Value, crate::infer::Refused> {
-        let round = crate::infer::Round::parse(args)?;
+        requested: Option<&str>,
+    ) -> Result<String, crate::infer::Refused> {
         let model = self
             .model
             .as_ref()
             .ok_or("there is no model to ask: the person is signed out")?;
-        let named = round.model.as_deref().or(self.named.as_deref());
+        let named = requested.or(self.named.as_deref());
         let offered = model.models();
-        let name = model_named_in(named, self.fallback.as_deref(), &offered)
-            .ok_or("name the model `infer` asks in `uses.model`")?;
-        let effort = effort_for(&name, round.effort);
-        let settings = heiko_ui_plugin::AskSettings::new(name, effort)
-            .instructions(round.instructions());
-        let answer = model
+        model_named_in(named, self.fallback.as_deref(), &offered)
+            .ok_or_else(|| "name the model `infer` asks in `uses.model`".into())
+    }
+
+    async fn ask(
+        &self,
+        settings: heiko_ai::responses::request::Settings,
+        input: &[heiko_ai::message::Message],
+    ) -> Result<heiko_ai::message::AssistantMessage, crate::infer::Refused>
+    {
+        let model = self
+            .model
+            .as_ref()
+            .ok_or("there is no model to ask: the person is signed out")?;
+        let mut ask_settings = heiko_ui_plugin::AskSettings::new(
+            settings.model,
+            settings.reasoning,
+        );
+        if let Some(instructions) = settings.instructions {
+            ask_settings = ask_settings.instructions(instructions);
+        }
+        if let Some(format) = settings.text_format {
+            ask_settings = ask_settings.text_format(format);
+        }
+        model
             .ask(
-                &settings,
-                &round.messages(0),
-                &round.tools,
+                &ask_settings,
+                input,
+                &settings.tools,
                 &CancellationToken::new(),
             )
             .await
-            .map_err(|error| error.to_string())?;
-        crate::infer::round_answer(&answer)
-    }
-
-    async fn infer(
-        &self,
-        args: serde_json::Value,
-    ) -> Result<serde_json::Value, crate::infer::Refused> {
-        use heiko_ai::message::{Message, UserContent, UserMessage};
-        let request = heiko_luau::inference::InferRequest::parse(args)?;
-        let model = self
-            .model
-            .as_ref()
-            .ok_or("there is no model to ask: the person is signed out")?;
-        let named = request.model.as_deref().or(self.named.as_deref());
-        let offered = model.models();
-        let name = model_named_in(named, self.fallback.as_deref(), &offered)
-            .ok_or("name the model `infer` asks in `uses.model`")?;
-        let effort = effort_for(&name, request.effort);
-        let mut settings = heiko_ui_plugin::AskSettings::new(name, effort);
-        if let Some(format) = request.text_format() {
-            settings = settings.text_format(format);
-        }
-        let input = [Message::User(UserMessage {
-            content: UserContent::Text(request.input_text()),
-            timestamp: 0,
-        })];
-        let answer = model
-            .ask(&settings, &input, &[], &CancellationToken::new())
-            .await
-            .map_err(|error| error.to_string())?;
-        let text = crate::infer::answer_text(&answer)?;
-        Ok(request.decode_answer(&text)?)
+            .map_err(|error| error.to_string().into())
     }
 }
 

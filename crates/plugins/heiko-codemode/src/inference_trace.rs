@@ -101,10 +101,7 @@ pub fn bounded_raw_output(raw: &str) -> (String, bool) {
     if raw.len() <= MAX_RAW_OUTPUT_BYTES {
         return (raw.to_owned(), false);
     }
-    let mut end = MAX_RAW_OUTPUT_BYTES;
-    while !raw.is_char_boundary(end) {
-        end -= 1;
-    }
+    let end = raw.floor_char_boundary(MAX_RAW_OUTPUT_BYTES);
     (raw[..end].to_owned(), true)
 }
 

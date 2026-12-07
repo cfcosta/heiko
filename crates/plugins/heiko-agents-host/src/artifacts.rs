@@ -23,10 +23,7 @@ pub const HEAD: usize = 1024;
 /// `artifact`: the reference, its size, and the data's first
 /// [`HEAD`] bytes.
 pub fn reference(artifact: &ArtifactMetadata, data: &str) -> Value {
-    let mut cut = HEAD.min(data.len());
-    while !data.is_char_boundary(cut) {
-        cut -= 1;
-    }
+    let cut = data.floor_char_boundary(HEAD);
     json!({
         "artifact": artifact.id,
         "size_bytes": artifact.size_bytes,

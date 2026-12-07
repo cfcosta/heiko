@@ -412,6 +412,19 @@ fn normalize(path: &Path) -> PathBuf {
     out
 }
 
+/// `ignore::WalkBuilder` configured with heiko's directory-walking rules:
+/// dotfiles are included and `.gitignore` applies whether or not `dir` sits
+/// inside an actual git repository, without leaking the user's personal global
+/// gitignore or `.git/info/exclude`.
+pub(crate) fn gitignore_walk(dir: &Path) -> ignore::WalkBuilder {
+    let mut walk = ignore::WalkBuilder::new(dir);
+    walk.hidden(false)
+        .require_git(false)
+        .git_global(false)
+        .git_exclude(false);
+    walk
+}
+
 #[cfg(all(test, unix))]
 #[allow(
     clippy::disallowed_methods,

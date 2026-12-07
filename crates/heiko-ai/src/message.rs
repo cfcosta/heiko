@@ -62,6 +62,14 @@ pub enum InputBlock {
 }
 
 impl InputBlock {
+    /// A plain text block without provider replay signature metadata.
+    pub fn text(text: impl Into<String>) -> Self {
+        Self::Text(TextContent {
+            text: text.into(),
+            text_signature: None,
+        })
+    }
+
     /// The block's text, if it is text.
     pub fn as_text(&self) -> Option<&str> {
         match self {

@@ -51,3 +51,27 @@ fn only_a_whole_answer_is_taken(tc: TestCase) {
     tc.event(if want.is_ok() { "taken" } else { "refused" });
     assert_eq!(answer_text(&answer), want);
 }
+
+#[test]
+fn aborted_answer_without_error_message_is_refused() {
+    use heiko_ai::message::{AssistantMessage, TextContent, Usage};
+    let answer = AssistantMessage {
+        content: vec![AssistantBlock::Text(TextContent {
+            text: "partial".into(),
+            text_signature: None,
+        })],
+        model: "gpt-5.5".into(),
+        response_id: None,
+        usage: Usage::default(),
+        stop_reason: StopReason::Aborted,
+        error_message: None,
+        timestamp: 0,
+    };
+    assert_eq!(
+        answer_text(&answer),
+        Err(Refused {
+            error: "Aborted".into(),
+            reason: Some("error"),
+        })
+    );
+}

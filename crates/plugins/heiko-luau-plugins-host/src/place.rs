@@ -25,6 +25,12 @@ impl From<&RepoCtx> for RepoAt {
     }
 }
 
+impl From<&RepoAt> for RepoAt {
+    fn from(repo: &RepoAt) -> Self {
+        repo.clone()
+    }
+}
+
 /// A project as a hook reads it (`env.project`): `{ id, name, repos }`,
 /// all its repositories in the project's order.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -76,17 +82,20 @@ impl ProjectAt {
 /// `env.run`'s part a run's host gives: its kind, its project's id, the
 /// repositories it works in (its home first), the kind of heiko's own
 /// repository it is in, and its model.
-pub fn run_info(
+pub fn run_info<R>(
     kind: &str,
     project: &str,
-    repos: &[RepoCtx],
+    repos: &[R],
     repo_kind: Option<&str>,
     model: &str,
-) -> Value {
+) -> Value
+where
+    for<'a> &'a R: Into<RepoAt>,
+{
     json!({
         "kind": kind,
         "project": project,
-        "repos": repos.iter().map(RepoAt::from).collect::<Vec<_>>(),
+        "repos": repos.iter().map(Into::into).collect::<Vec<RepoAt>>(),
         "repo_kind": repo_kind,
         "model": model,
     })

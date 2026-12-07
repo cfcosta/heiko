@@ -49,23 +49,42 @@ fn main() -> ExitCode {
     }
 }
 
-#[allow(
-    clippy::disallowed_methods,
-    reason = "the process's entry point runs its async work here (ADR 0028)"
-)]
-fn run() -> Result<(), String> {
-    let mut args = std::env::args().skip(1);
-    let (mut kinds, mut arms, mut sizes) = (Vec::new(), Vec::new(), Vec::new());
-    let (mut trials, mut max_turns) = (1u32, 40u32);
-    let (mut model, mut budget, mut json, mut chatgpt, mut work) =
-        (None, None, None::<PathBuf>, None, None::<PathBuf>);
-    let mut docs = None::<PathBuf>;
+struct Options {
+    kinds: Vec<Kind>,
+    arms: Vec<Arm>,
+    sizes: Vec<usize>,
+    trials: u32,
+    max_turns: u32,
+    model: Option<String>,
+    budget: Option<f64>,
+    json: Option<PathBuf>,
+    chatgpt: Option<AccountId>,
+    work: Option<PathBuf>,
+    docs: Option<PathBuf>,
+    help: bool,
+}
+
+fn parse(mut args: impl Iterator<Item = String>) -> Result<Options, String> {
+    let mut options = Options {
+        kinds: Vec::new(),
+        arms: Vec::new(),
+        sizes: Vec::new(),
+        trials: 1,
+        max_turns: 40,
+        model: None,
+        budget: None,
+        json: None,
+        chatgpt: None,
+        work: None,
+        docs: None,
+        help: false,
+    };
     while let Some(arg) = args.next() {
         let mut value = || args.next().ok_or(format!("{arg} takes a value"));
         match arg.as_str() {
             "--task" => {
                 for name in value()?.split(',') {
-                    kinds.push(
+                    options.kinds.push(
                         Kind::parse(name.trim())
                             .ok_or(format!("no task {name:?}"))?,
                     );
@@ -73,7 +92,7 @@ fn run() -> Result<(), String> {
             }
             "--arm" => {
                 for name in value()?.split(',') {
-                    arms.push(
+                    options.arms.push(
                         Arm::parse(name.trim())
                             .ok_or(format!("no arm {name:?}"))?,
                     );
@@ -81,44 +100,70 @@ fn run() -> Result<(), String> {
             }
             "--lines" => {
                 for n in value()?.split(',') {
-                    sizes.push(
+                    options.sizes.push(
                         n.trim().parse::<usize>().map_err(|e| e.to_string())?,
                     );
                 }
             }
             "--trials" => {
-                trials = value()?
+                options.trials = value()?
                     .parse()
                     .map_err(|e: std::num::ParseIntError| e.to_string())?
             }
             "--max-turns" => {
-                max_turns = value()?
+                options.max_turns = value()?
                     .parse()
                     .map_err(|e: std::num::ParseIntError| e.to_string())?
             }
-            "--model" => model = Some(value()?),
+            "--model" => options.model = Some(value()?),
             "--budget-usd" => {
-                budget =
-                    Some(value()?.parse::<f64>().map_err(|e| e.to_string())?)
+                let usd = value()?.parse::<f64>().map_err(|e| e.to_string())?;
+                if !usd.is_finite() || usd <= 0.0 {
+                    return Err("--budget-usd must be more than zero".into());
+                }
+                options.budget = Some(usd);
             }
-            "--json" => json = Some(value()?.into()),
+            "--json" => options.json = Some(value()?.into()),
             "--chatgpt" => {
                 let id = value()?;
-                chatgpt = Some(
+                options.chatgpt = Some(
                     AccountId::parse(&id)
                         .ok_or(format!("{id:?} is not an account id"))?,
                 );
             }
-            "--work" => work = Some(value()?.into()),
-            "--docs" => docs = Some(value()?.into()),
-            "--help" | "-h" => {
-                print!("{USAGE}");
-                return Ok(());
-            }
+            "--work" => options.work = Some(value()?.into()),
+            "--docs" => options.docs = Some(value()?.into()),
+            "--help" | "-h" => options.help = true,
             other => {
                 return Err(format!("unknown argument {other:?}; see --help"));
             }
         }
+    }
+    Ok(options)
+}
+
+#[allow(
+    clippy::disallowed_methods,
+    reason = "the process's entry point runs its async work here (ADR 0028)"
+)]
+fn run() -> Result<(), String> {
+    let Options {
+        kinds,
+        arms,
+        sizes,
+        trials,
+        max_turns,
+        model,
+        budget,
+        json,
+        chatgpt,
+        work,
+        docs,
+        help,
+    } = parse(std::env::args().skip(1))?;
+    if help {
+        print!("{USAGE}");
+        return Ok(());
     }
     let access = access::resolve(chatgpt, access::config_dir().as_deref())
         .ok_or("no model access: sign in with ChatGPT in heiko, or pass --chatgpt ID")?;
@@ -201,4 +246,42 @@ fn run() -> Result<(), String> {
         .map_err(|e| e.to_string())?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use hegel::generators as gs;
+
+    use super::*;
+
+    fn parse_budget(arg: &str) -> Result<Option<f64>, String> {
+        parse(["--budget-usd".to_owned(), arg.to_owned()].into_iter())
+            .map(|opts| opts.budget)
+    }
+
+    #[test]
+    fn budget_usd_rejects_non_positive_and_non_finite_values() {
+        for bad in ["-1", "-0.0", "0", "0.0", "NaN", "inf", "-inf", "infinity"]
+        {
+            assert!(parse_budget(bad).is_err(), "expected error for {bad:?}");
+        }
+        assert_eq!(parse_budget("2.5").unwrap(), Some(2.5));
+    }
+
+    #[hegel::test(test_cases = 200)]
+    fn budget_usd_accepts_iff_finite_and_positive(tc: hegel::TestCase) {
+        let usd =
+            tc.draw(gs::floats::<f64>().allow_nan(true).allow_infinity(true));
+        let parsed = parse_budget(&usd.to_string());
+        if usd.is_finite() && usd > 0.0 {
+            let got =
+                parsed.expect("finite positive budget must parse").unwrap();
+            assert!(got.is_finite() && got > 0.0);
+        } else {
+            assert!(
+                parsed.is_err(),
+                "non-positive or non-finite {usd} must be rejected"
+            );
+        }
+    }
 }

@@ -86,12 +86,7 @@ fn preview(value: &Value) -> (String, bool) {
     if text.len() <= 128 {
         return (text, false);
     }
-    let cut = text
-        .char_indices()
-        .map(|(at, _)| at)
-        .take_while(|at| *at <= 128)
-        .last()
-        .unwrap_or(0);
+    let cut = text.floor_char_boundary(128);
     (text[..cut].to_owned(), true)
 }
 
@@ -99,11 +94,7 @@ fn truncate_utf8(text: &mut String, limit: usize) -> bool {
     if text.len() <= limit {
         return false;
     }
-    let mut end = limit;
-    while !text.is_char_boundary(end) {
-        end -= 1;
-    }
-    text.truncate(end);
+    text.truncate(text.floor_char_boundary(limit));
     true
 }
 

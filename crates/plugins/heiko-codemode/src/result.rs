@@ -3,7 +3,7 @@
 
 use std::{path::PathBuf, time::Duration};
 
-use heiko_agent::output::{Spill, estimate_tokens, truncated};
+use heiko_agent::output::{Spill, budget_items};
 use heiko_ai::message::Usage;
 use serde_json::{Value, json};
 
@@ -346,28 +346,17 @@ pub fn budget(
     max_tokens: u64,
     save: impl FnOnce(&str) -> std::io::Result<PathBuf>,
 ) -> Vec<Item> {
-    let total: u64 = items
-        .iter()
-        .map(|item| match item {
-            Item::Text(text) | Item::Json(text) => estimate_tokens(text),
-            Item::Image(_) => 0,
-        })
-        .sum();
-    if total <= max_tokens {
-        return items;
-    }
-    let mut texts = Vec::new();
-    let mut images = Vec::new();
-    for item in items {
-        match item {
-            Item::Text(text) | Item::Json(text) => texts.push(text),
-            Item::Image(image) => images.push(Item::Image(image)),
-        }
-    }
-    let full = texts.join("\n");
-    let mut out = vec![Item::Text(truncated(&full, max_tokens, save))];
-    out.extend(images);
-    out
+    budget_items(
+        items,
+        max_tokens,
+        Item::text,
+        |item| match item {
+            Item::Text(text) | Item::Json(text) => Ok(text),
+            image @ Item::Image(_) => Err(image),
+        },
+        Item::Text,
+        save,
+    )
 }
 
 /// The output as the card shows it, item by item: `{ kind: "text",
@@ -418,11 +407,7 @@ pub fn output_details(items: &[Item]) -> Vec<Value> {
 
 /// The first `max` bytes of `text`, cut back to a character boundary.
 fn head(text: &str, max: usize) -> &str {
-    let mut end = max.min(text.len());
-    while !text.is_char_boundary(end) {
-        end -= 1;
-    }
-    &text[..end]
+    &text[..text.floor_char_boundary(max)]
 }
 
 /// `text` cut to `max` characters, with `…` in place of the rest.

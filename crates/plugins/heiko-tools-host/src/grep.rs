@@ -36,7 +36,6 @@ use heiko_agent::{
     tool::{AgentTool, ToolCtx, ToolOutput},
 };
 use ignore::{
-    WalkBuilder,
     WalkState,
     overrides::{Override, OverrideBuilder},
 };
@@ -48,7 +47,7 @@ use tokio_util::sync::CancellationToken;
 use crate::{
     ABORTED,
     SearchError,
-    path::Root,
+    path::{Root, gitignore_walk},
     truncate::{
         GREP_MAX_LINE,
         MAX_BYTES,
@@ -269,17 +268,8 @@ fn files_under(
     overrides: Override,
     cancel: &CancellationToken,
 ) -> Result<WalkedFiles, ToolError> {
-    let mut walk = WalkBuilder::new(search_path);
-    // `.gitignore` applies whether or not the tree sits inside an
-    // actual git repository (`ignore`'s default requires one). The
-    // user's personal global gitignore and `.git/info/exclude` are
-    // not part of the spec and would otherwise leak in once
-    // `require_git` no longer gates them.
-    walk.hidden(false)
-        .require_git(false)
-        .git_global(false)
-        .git_exclude(false)
-        .overrides(overrides);
+    let mut walk = gitignore_walk(search_path);
+    walk.overrides(overrides);
     let files = Mutex::new(Vec::new());
     let skipped = AtomicUsize::new(0);
     struct Flush<'a> {

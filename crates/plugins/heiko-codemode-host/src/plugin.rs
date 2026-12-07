@@ -45,7 +45,6 @@ use heiko_ai::{
         InputBlock,
         Message,
         StopReason,
-        TextContent,
         Usage,
         UserContent,
         UserMessage,
@@ -326,7 +325,7 @@ impl InferTool {
             "error": error,
         });
         let output = ToolOutput {
-            content: vec![text_block(body.to_string())],
+            content: vec![InputBlock::text(body.to_string())],
             details: Some(
                 json!({"provider_output_limit": output_limit, "usage": usage, "usage_complete": usage_complete}),
             ),
@@ -867,7 +866,7 @@ impl AgentTool for CodemodeTool {
                 plugin.try_publish(&store::Record::Store(writes)).await
         {
             is_error = true;
-            content.push(text_block(format!(
+            content.push(InputBlock::text(format!(
                 "The script's store writes could not be kept: {error}"
             )));
         }
@@ -1027,16 +1026,9 @@ fn script_reply_with_usage(
     }
 }
 
-fn text_block(text: String) -> InputBlock {
-    InputBlock::Text(TextContent {
-        text,
-        text_signature: None,
-    })
-}
-
 fn block(item: Item) -> InputBlock {
     match item {
-        Item::Text(text) | Item::Json(text) => text_block(text),
+        Item::Text(text) | Item::Json(text) => InputBlock::text(text),
         Item::Image(image) => InputBlock::Image(ImageContent {
             data: image.data,
             mime_type: image.mime_type.to_owned(),

@@ -572,10 +572,7 @@ fn truncate_envrc(text: String) -> String {
     if text.len() <= ENVRC_SHOWN {
         return text;
     }
-    let mut end = ENVRC_SHOWN;
-    while !text.is_char_boundary(end) {
-        end -= 1;
-    }
+    let end = text.floor_char_boundary(ENVRC_SHOWN);
     format!("{}\n…", &text[..end])
 }
 

@@ -2,14 +2,13 @@
 
 use std::{path::Path, sync::Arc, time::Duration};
 
-use futures_util::future::BoxFuture;
 use heiko_agent::{agent::Agent, limits::Limits};
-use heiko_ai::{
-    llm::{Llm, LlmError, LlmSession},
-    responses::request::Settings,
-};
+use heiko_ai::llm::Llm;
 use heiko_codemode_host::{Codemode, inference_budget};
-use heiko_luau_plugins_host::agent::{Active, LuauPlugins};
+use heiko_luau_plugins_host::{
+    agent::{Active, LuauPlugins},
+    place::{RepoAt, run_info},
+};
 use heiko_tools_host::{path::Root, plugin::CodingTools};
 use serde::Serialize;
 
@@ -118,17 +117,19 @@ pub fn wide_limits() -> inference_budget::Limits {
     }
 }
 
-/// A model shared by runs: [`Agent::new`] takes a sized [`Llm`].
-#[derive(Clone)]
-pub struct SharedLlm(pub Arc<dyn Llm>);
-
-impl Llm for SharedLlm {
-    fn open(
-        &self,
-        settings: Settings,
-    ) -> BoxFuture<'static, Result<Box<dyn LlmSession>, LlmError>> {
-        self.0.open(settings)
-    }
+/// `env.run` for an evaluation run in `repo` on `model` (ADR 0075/0076).
+pub fn eval_run_info(model: &str, repo: &Path) -> serde_json::Value {
+    run_info(
+        "chat",
+        "repo",
+        &[RepoAt {
+            id: "repo".into(),
+            name: "repo".into(),
+            path: repo.display().to_string(),
+        }],
+        None,
+        model,
+    )
 }
 
 /// heiko-compaction as heiko runs it (a Luau plugin, ADR 0050), by the
@@ -137,15 +138,7 @@ pub async fn compaction(model: &str, repo: &Path) -> LuauPlugins {
     let active = Active::built_in(heiko_luau_plugins::names::COMPACTION)
         .await
         .expect("heiko-compaction loads");
-    LuauPlugins::new(
-        vec![active],
-        serde_json::json!({
-            "kind": "main",
-            "repo": repo.display().to_string(),
-            "model": model,
-        }),
-        None,
-    )
+    LuauPlugins::new(vec![active], eval_run_info(model, repo), None)
 }
 
 /// The agent for one run in an arm, working in `repo`.
@@ -157,7 +150,7 @@ pub async fn agent(
     limits: Limits,
 ) -> Agent {
     let compaction = compaction(model, repo).await;
-    let mut agent = Agent::new(SharedLlm(llm))
+    let mut agent = Agent::new(llm)
         .name("coder")
         .model(model)
         .instructions(arm.instructions())
@@ -178,4 +171,21 @@ pub async fn agent(
         agent = agent.plugin(codemode);
     }
     agent
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn eval_run_info_matches_chat_project_schema() {
+        let run_json = eval_run_info("gpt-5.5", Path::new("/tmp/rlm-repo"));
+        assert_eq!(run_json["kind"], "chat");
+        let project = heiko_luau_plugins_host::place::project_of_run(&run_json)
+            .expect("eval_run_info must resolve a project");
+        assert_eq!(project.id, "repo");
+        assert_eq!(project.repos.len(), 1);
+        assert_eq!(project.repos[0].name, "repo");
+        assert_eq!(project.repos[0].path, "/tmp/rlm-repo");
+    }
 }

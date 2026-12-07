@@ -198,10 +198,7 @@ pub(crate) fn truncate_cut_tail(
 /// The longest end of `line` within `max_bytes`, starting at a character
 /// boundary.
 fn end_within(line: &str, max_bytes: usize) -> &str {
-    let mut start = line.len().saturating_sub(max_bytes);
-    while !line.is_char_boundary(start) {
-        start += 1;
-    }
+    let start = line.ceil_char_boundary(line.len().saturating_sub(max_bytes));
     &line[start..]
 }
 

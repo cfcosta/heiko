@@ -22,7 +22,10 @@ use heiko_agent::{
 use heiko_ai::message::{InputBlock, Message};
 use heiko_decide::{DecideError, Decider, Request, Response};
 use heiko_luau_plugins::{Record, names::FAST_COMPACTION as NAME};
-use heiko_luau_plugins_host::agent::{Active, LuauPlugins};
+use heiko_luau_plugins_host::{
+    agent::{Active, LuauPlugins},
+    place::{RepoAt, run_info},
+};
 use heiko_testing::scripted::ScriptedModel;
 use heiko_tools_host::truncate::{MAX_BYTES, MAX_LINES, truncate_tail};
 use serde::Serialize;
@@ -241,6 +244,21 @@ async fn plugin(settings: &Value) -> Result<Active, EvalError> {
     Ok(active)
 }
 
+/// `env.run` for an output-pruning evaluation run in `work` (ADR 0075/0076).
+pub fn eval_run_info(work: &Path) -> Value {
+    run_info(
+        "chat",
+        "eval",
+        &[RepoAt {
+            id: "eval".into(),
+            name: "eval".into(),
+            path: work.display().to_string(),
+        }],
+        None,
+        "scripted",
+    )
+}
+
 /// Runs `workload` once, pruning with `decide` under `settings` (the
 /// plugin's keys over its defaults), archiving to `work`,
 /// `exec_command` returning the output as `exec` says.
@@ -295,7 +313,7 @@ pub async fn run(
     let agent = agent.plugin(
         LuauPlugins::new(
             vec![active],
-            json!({ "kind": "main", "repo": "eval", "model": "scripted" }),
+            eval_run_info(work),
             Some(metered.clone() as Arc<dyn Decider>),
         )
         .with_archive(work.to_owned()),

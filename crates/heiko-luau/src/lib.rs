@@ -9,6 +9,7 @@ pub mod host;
 pub mod inference;
 pub mod inference_budget;
 pub mod json;
+pub mod lex;
 pub mod options;
 pub mod pure;
 pub mod search;

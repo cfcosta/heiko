@@ -52,6 +52,19 @@ pub trait Llm: Send + Sync + 'static {
     ) -> BoxFuture<'static, Result<Box<dyn LlmSession>, LlmError>>;
 }
 
+impl<T: Llm + ?Sized> Llm for std::sync::Arc<T> {
+    fn supports_output_token_limit(&self) -> bool {
+        (**self).supports_output_token_limit()
+    }
+
+    fn open(
+        &self,
+        settings: Settings,
+    ) -> BoxFuture<'static, Result<Box<dyn LlmSession>, LlmError>> {
+        (**self).open(settings)
+    }
+}
+
 /// One run's conversation with the model.
 pub trait LlmSession: Send + 'static {
     /// The run's settings, as the provider will send them.

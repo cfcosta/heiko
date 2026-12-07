@@ -121,38 +121,19 @@ impl Reach for ToolReach {
                     .map_err(|error| error.to_string())?;
                 return Ok(ToolReply::success(value));
             }
-            "chat_start" => {
-                let chats =
-                    self.dispatch.as_ref().and_then(|d| d.chats.as_deref());
-                return crate::chats::start(
-                    chats,
-                    &self.place,
-                    self.dispatch.as_ref().map(|d| &d.registry),
-                    &call.args,
-                )
-                .await
-                .map(ToolReply::success);
-            }
-            "chat_steer" => {
-                let chats =
-                    self.dispatch.as_ref().and_then(|d| d.chats.as_deref());
-                return crate::chats::steer(chats, &call.args)
-                    .await
-                    .map(ToolReply::success);
-            }
-            name if crate::agents_bridge::handles(name) => {
-                let agents =
-                    self.dispatch.as_ref().and_then(|d| d.registry.agents());
-                return crate::agents_bridge::call(
-                    agents.as_deref(),
-                    self.place.home.as_deref(),
-                    name,
-                    &call.args,
-                )
-                .await
-                .map(ToolReply::success);
-            }
             _ => {}
+        }
+        let agents = self.dispatch.as_ref().and_then(|d| d.registry.agents());
+        if let Some(reply) = crate::runtime::dispatch_host_command(
+            &call,
+            self.dispatch.as_ref().and_then(|d| d.chats.as_deref()),
+            agents.as_deref(),
+            &self.place,
+            self.dispatch.as_ref().map(|d| &d.registry),
+        )
+        .await
+        {
+            return reply;
         }
         if let Some(run) = &self.run
             && matches!(
@@ -262,32 +243,18 @@ impl Reach for RunReach {
                 crate::archive::write(&self.archive, path, text).await?;
                 return Ok(ToolReply::success(Value::Null));
             }
-            "chat_start" => {
-                return crate::chats::start(
-                    self.chats.as_deref(),
-                    &self.place,
-                    self.listed.as_ref(),
-                    &call.args,
-                )
-                .await
-                .map(ToolReply::success);
-            }
-            "chat_steer" => {
-                return crate::chats::steer(self.chats.as_deref(), &call.args)
-                    .await
-                    .map(ToolReply::success);
-            }
-            name if crate::agents_bridge::handles(name) => {
-                return crate::agents_bridge::call(
-                    self.agents.as_deref(),
-                    self.place.home.as_deref(),
-                    name,
-                    &call.args,
-                )
-                .await
-                .map(ToolReply::success);
-            }
             _ => {}
+        }
+        if let Some(reply) = crate::runtime::dispatch_host_command(
+            &call,
+            self.chats.as_deref(),
+            self.agents.as_deref(),
+            &self.place,
+            self.listed.as_ref(),
+        )
+        .await
+        {
+            return reply;
         }
         if call.name != "infer" && call.name != "infer_turn" {
             return Err(format!(
@@ -295,24 +262,7 @@ impl Reach for RunReach {
                 call.name
             ));
         }
-        let answered = if call.name == "infer_turn" {
-            self.infer_turn(call.args).await
-        } else {
-            self.infer(call.args).await
-        };
-        // As `infer` answers in a tool: `{ ok, value }`, or `{ ok, error }`
-        // with the `reason` an answer was refused for.
-        let reply = match answered {
-            Ok(value) => json!({ "ok": true, "value": value }),
-            Err(crate::infer::Refused { error, reason }) => {
-                let mut reply = json!({ "ok": false, "error": error });
-                if let Some(reason) = reason {
-                    reply["reason"] = json!(reason);
-                }
-                reply
-            }
-        };
-        Ok(ToolReply::success(reply))
+        Ok(crate::infer::execute(self, &call.name, call.args).await)
     }
 
     fn decide(&self) -> Option<Arc<dyn Decider>> {
@@ -324,115 +274,47 @@ impl Reach for RunReach {
     }
 }
 
-impl RunReach {
-    async fn infer(&self, args: Value) -> Result<Value, Refused> {
-        use heiko_ai::message::{UserContent, UserMessage};
-        use heiko_luau::inference::{INSTRUCTIONS, InferRequest};
-
-        use crate::infer::{Own, answer_text};
-        if args.get("conversation").is_some()
-            || args.get("instructions").is_some()
-        {
-            return self.infer_own(Own::parse(args)?).await;
-        }
-        let request = InferRequest::parse(args)?;
-        let named = request.model.as_deref().or(self.named.as_deref());
-        let model = crate::slots::model_named(named, Some(&self.run_model))
-            .unwrap_or_default();
-        let settings = heiko_ai::responses::request::Settings {
-            reasoning: crate::slots::effort_for(&model, request.effort),
-            model,
-            instructions: Some(INSTRUCTIONS.into()),
-            text_format: request.text_format(),
-            ..Default::default()
-        };
-        let input = [Message::User(UserMessage {
-            content: UserContent::Text(request.input_text()),
-            timestamp: self.plugin.now(),
-        })];
-        let answer = self
-            .plugin
-            .ask(settings, &input)
-            .await
-            .map_err(|error| error.to_string())?;
-        Ok(request.decode_answer(&answer_text(&answer)?)?)
+#[async_trait]
+impl crate::infer::InferBackend for RunReach {
+    fn now(&self) -> heiko_ai::message::Timestamp {
+        self.plugin.now()
     }
 
-    /// One round of `infer{ tools }` (ADR 0050, gap L): the task and the
-    /// rounds before it, offering the plugin's own tools, with its
-    /// instructions or [`crate::infer::TOOL_INSTRUCTIONS`].
-    async fn infer_turn(&self, args: Value) -> Result<Value, Refused> {
-        let round = crate::infer::Round::parse(args)?;
-        let named = round.model.as_deref().or(self.named.as_deref());
-        let model = crate::slots::model_named(named, Some(&self.run_model))
-            .unwrap_or_default();
-        let settings = heiko_ai::responses::request::Settings {
-            reasoning: crate::slots::effort_for(&model, round.effort),
-            model,
-            instructions: Some(round.instructions()),
-            tools: round.tools.clone(),
-            ..Default::default()
-        };
-        let answer = self
-            .plugin
-            .ask(settings, &round.messages(self.plugin.now()))
-            .await
-            .map_err(|error| error.to_string())?;
-        crate::infer::round_answer(&answer)
-    }
-
-    /// A request the plugin writes itself: in the run's own conversation
-    /// (ADR 0050, gap B), its first messages, then the message, on the
-    /// run's connection with its instructions, tools and effort, so the
-    /// part the conversation starts with reads the provider's cache; or
-    /// with `instructions` of its own, on its own. The answer is its
-    /// text.
-    async fn infer_own(
+    fn resolve_model(
         &self,
-        own: crate::infer::Own,
-    ) -> Result<Value, Refused> {
-        use crate::infer::answer_text;
-        let now = self.plugin.now();
-        let message = crate::infer::said(true, own.blocks, now);
-        let answer = match own.conversation {
-            Some(first) => {
-                let asks = self.conversation.as_ref().ok_or(
-                    "`conversation` is for rewrite_context, which holds the \
-                     run's conversation",
-                )?;
-                let (reply, answer) = tokio::sync::oneshot::channel();
-                asks.send((first, message, reply))
-                    .await
-                    .map_err(|_| "the run's conversation is gone")?;
-                answer
-                    .await
-                    .map_err(|_| "the run's conversation is gone")??
-            }
-            None => {
-                let named = own.model.as_deref().or(self.named.as_deref());
-                let model =
-                    crate::slots::model_named(named, Some(&self.run_model))
-                        .unwrap_or_default();
-                let settings = heiko_ai::responses::request::Settings {
-                    reasoning: crate::slots::effort_for(&model, own.effort),
-                    model,
-                    instructions: own.instructions,
-                    ..Default::default()
-                };
-                let mut input: Vec<Message> = own
-                    .earlier
-                    .into_iter()
-                    .map(|(person, blocks)| {
-                        crate::infer::said(person, blocks, now)
-                    })
-                    .collect();
-                input.push(message);
-                self.plugin
-                    .ask(settings, &input)
-                    .await
-                    .map_err(|error| error.to_string())?
-            }
-        };
-        Ok(Value::String(answer_text(&answer)?))
+        requested: Option<&str>,
+    ) -> Result<String, Refused> {
+        let named = requested.or(self.named.as_deref());
+        Ok(crate::slots::model_named(named, Some(&self.run_model))
+            .unwrap_or_default())
+    }
+
+    async fn ask(
+        &self,
+        settings: heiko_ai::responses::request::Settings,
+        input: &[Message],
+    ) -> Result<heiko_ai::message::AssistantMessage, Refused> {
+        self.plugin
+            .ask(settings, input)
+            .await
+            .map_err(|error| error.to_string().into())
+    }
+
+    async fn ask_in_conversation(
+        &self,
+        first: usize,
+        message: Message,
+    ) -> Result<heiko_ai::message::AssistantMessage, Refused> {
+        let asks = self.conversation.as_ref().ok_or(
+            "`conversation` is for rewrite_context, which holds the run's \
+             conversation",
+        )?;
+        let (reply, answer) = tokio::sync::oneshot::channel();
+        asks.send((first, message, reply))
+            .await
+            .map_err(|_| "the run's conversation is gone")?;
+        Ok(answer
+            .await
+            .map_err(|_| "the run's conversation is gone")??)
     }
 }

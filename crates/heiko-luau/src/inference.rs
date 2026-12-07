@@ -26,6 +26,33 @@ pub struct InferRequest {
 /// What an `infer` request is told: one task, on its own.
 pub const INSTRUCTIONS: &str = "Answer only the user's independent inference request. Do not assume prior conversation, access tools, or request tool execution.";
 
+/// Parses an optional `effort` field (`null`/absent -> `None`).
+pub fn parse_effort(
+    value: Option<Value>,
+) -> Result<Option<heiko_ai::responses::request::ReasoningEffort>, &'static str>
+{
+    match value {
+        None | Some(Value::Null) => Ok(None),
+        Some(effort) => serde_json::from_value(effort).map(Some).map_err(
+            |_| "effort is none, minimal, low, medium, high, xhigh or max",
+        ),
+    }
+}
+
+/// Parses an optional `model` field (`null`/absent -> `None`, nonblank string
+/// -> `Some`).
+pub fn parse_model_choice(
+    value: Option<Value>,
+) -> Result<Option<String>, &'static str> {
+    match value {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::String(model)) if !model.trim().is_empty() => {
+            Ok(Some(model))
+        }
+        Some(_) => Err("model must be a model's id or family"),
+    }
+}
+
 impl InferRequest {
     /// Parse and validate all supplied arguments before any model call is made.
     pub fn parse(value: Value) -> Result<Self, String> {
@@ -58,24 +85,8 @@ impl InferRequest {
             jsonschema::validator_for(schema)
                 .map_err(|error| format!("invalid schema: {error}"))?;
         }
-        let effort = match fields.remove("effort") {
-            None | Some(Value::Null) => None,
-            Some(effort) => {
-                Some(serde_json::from_value(effort).map_err(|_| {
-                    "effort is none, minimal, low, medium, high, xhigh or max"
-                        .to_owned()
-                })?)
-            }
-        };
-        let model = match fields.remove("model") {
-            None | Some(Value::Null) => None,
-            Some(Value::String(model)) if !model.trim().is_empty() => {
-                Some(model)
-            }
-            Some(_) => {
-                return Err("model must be a model's id or family".into());
-            }
-        };
+        let effort = parse_effort(fields.remove("effort"))?;
+        let model = parse_model_choice(fields.remove("model"))?;
         Ok(Self {
             task,
             context,

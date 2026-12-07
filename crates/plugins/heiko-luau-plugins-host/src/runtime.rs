@@ -484,91 +484,11 @@ fn required(source: &str, libs: &BTreeMap<String, String>) -> Vec<String> {
 }
 
 /// Each name `source` calls `require` on as a string: `require("x")`,
-/// `require 'x'`, `require [[x]]`, spaced or not. Comments and strings
-/// are skipped whole, so a require in one is none.
+/// `require 'x'`, `require [[x]]`, spaced or not, including inside `{...}`
+/// backtick interpolations. Comments and string bodies are skipped whole, so a
+/// require in one is none.
 fn requires(source: &str) -> std::collections::BTreeSet<String> {
-    let bytes = source.as_bytes();
-    let mut names = std::collections::BTreeSet::new();
-    let mut at = 0;
-    // The text of the string at `at`, if one starts there, and where it
-    // ends.
-    let string = |at: usize| -> Option<(&str, usize)> {
-        match *bytes.get(at)? {
-            quote @ (b'"' | b'\'' | b'`') => {
-                let mut end = at + 1;
-                while end < bytes.len() && bytes[end] != quote {
-                    end += if bytes[end] == b'\\' { 2 } else { 1 };
-                }
-                let end = end.min(bytes.len());
-                Some((&source[at + 1..end], (end + 1).min(bytes.len())))
-            }
-            b'[' => {
-                let level = bytes[at + 1..]
-                    .iter()
-                    .take_while(|byte| **byte == b'=')
-                    .count();
-                if bytes.get(at + 1 + level) != Some(&b'[') {
-                    return None;
-                }
-                let start = at + level + 2;
-                let close = format!("]{}]", "=".repeat(level));
-                let end = source[start..]
-                    .find(&close)
-                    .map_or(bytes.len(), |end| start + end);
-                Some((
-                    &source[start..end],
-                    (end + close.len()).min(bytes.len()),
-                ))
-            }
-            _ => None,
-        }
-    };
-    let spaces = |mut at: usize| {
-        while bytes.get(at).is_some_and(u8::is_ascii_whitespace) {
-            at += 1;
-        }
-        at
-    };
-    while at < bytes.len() {
-        let byte = bytes[at];
-        if bytes[at..].starts_with(b"--") {
-            at = match string(at + 2) {
-                Some((_, end)) if bytes[at + 2] == b'[' => end,
-                _ => bytes[at..]
-                    .iter()
-                    .position(|&b| b == b'\n')
-                    .map_or(bytes.len(), |n| at + n),
-            };
-        } else if let Some((_, end)) = string(at) {
-            at = end;
-        } else if byte.is_ascii_alphabetic() || byte == b'_' {
-            let start = at;
-            while bytes.get(at).is_some_and(|byte| {
-                byte.is_ascii_alphanumeric() || *byte == b'_'
-            }) {
-                at += 1;
-            }
-            let field = start > 0 && matches!(bytes[start - 1], b'.' | b':');
-            if &source[start..at] != "require" || field {
-                continue;
-            }
-            let mut next = spaces(at);
-            let parens = bytes.get(next) == Some(&b'(');
-            if parens {
-                next = spaces(next + 1);
-            }
-            let Some((name, end)) = string(next) else {
-                continue;
-            };
-            if !parens || bytes.get(spaces(end)) == Some(&b')') {
-                names.insert(name.to_owned());
-            }
-            at = end;
-        } else {
-            at += 1;
-        }
-    }
-    names
+    heiko_luau::lex::requires(source)
 }
 
 /// A hook of a plugin, as the host calls it.
@@ -937,6 +857,41 @@ pub trait Reach: Send + Sync {
 pub struct NoReach;
 
 impl Reach for NoReach {}
+
+/// Dispatches the host commands shared across `ToolReach`, `RunReach`, and
+/// `ModelReach`: `chat_start`, `chat_steer`, and the `agents_*` bridge.
+/// Returns `None` when `call.name` is not one of those commands.
+pub(crate) async fn dispatch_host_command(
+    call: &ToolCall,
+    chats: Option<&dyn heiko_ui_plugin::Conversations>,
+    agents: Option<&dyn heiko_ui_plugin::agents::AgentsControl>,
+    place: &crate::place::Place,
+    listed: Option<&crate::registry::Registry>,
+) -> Option<Result<ToolReply, String>> {
+    match call.name.as_str() {
+        "chat_start" => Some(
+            crate::chats::start(chats, place, listed, &call.args)
+                .await
+                .map(ToolReply::success),
+        ),
+        "chat_steer" => Some(
+            crate::chats::steer(chats, &call.args)
+                .await
+                .map(ToolReply::success),
+        ),
+        name if crate::agents_bridge::handles(name) => Some(
+            crate::agents_bridge::call(
+                agents,
+                place.home.as_deref(),
+                name,
+                &call.args,
+            )
+            .await
+            .map(ToolReply::success),
+        ),
+        _ => None,
+    }
+}
 
 /// `reach`, with `ctx.files` too (ADR 0050, gap K): for the hooks past a
 /// tool's call that read the folders `uses.files` names, `start` and
@@ -3395,6 +3350,86 @@ mod tests {
         // Unterminated strings/comments with non-ASCII bytes and escapes.
         let _ = requires("\u{feff}\"\\é");
         let _ = requires("🦀--[=[é");
+    }
+
+    #[test]
+    fn requires_finds_interpolated_calls_and_handles_quotes_in_backtick_braces()
+    {
+        let src = r#"
+            local a = `hello {require("foo")} and require("literal")`
+            local b = `hello {"}"} ` .. tostring(require("bar"))
+            local c = `nested { { tag = `deep {require('baz')}` } }`
+            --[=[ require("commented") ]=]
+            local d = [=[ require("raw_long_bracket") ]=]
+        "#;
+        assert_eq!(
+            requires(src),
+            std::collections::BTreeSet::from([
+                "bar".to_owned(),
+                "baz".to_owned(),
+                "foo".to_owned(),
+            ])
+        );
+    }
+
+    #[hegel::test(test_cases = 300)]
+    fn requires_handles_random_backtick_interpolations_quotes_and_comments(
+        tc: hegel::TestCase,
+    ) {
+        let names = ["m_a", "m_b", "m_c", "m_d"];
+        let count = tc.draw(gs::integers::<usize>().min_value(1).max_value(6));
+        let mut lines = Vec::new();
+        let mut expected = std::collections::BTreeSet::new();
+
+        for i in 0..count {
+            let name = names[tc.draw(gs::integers::<usize>().max_value(3))];
+            match tc.draw(gs::integers::<usize>().max_value(7)) {
+                0 => {
+                    expected.insert(name.to_owned());
+                    lines.push(format!(
+                        "local x{i} = `hi {{require(\"{name}\")}}`"
+                    ));
+                }
+                1 => {
+                    expected.insert(name.to_owned());
+                    lines.push(format!(
+                        "local x{i} = `q {{\"}}\"}}` .. tostring(require(\"{name}\"))"
+                    ));
+                }
+                2 => {
+                    expected.insert(name.to_owned());
+                    lines.push(format!(
+                        "local x{i} = `n {{{{ k = `in {{require('{name}')}}` }}}}`"
+                    ));
+                }
+                3 => {
+                    expected.insert(name.to_owned());
+                    lines.push(format!(
+                        "local x{i} = `c {{--[=[ }} ` ]=] require [[{name}]]}}`"
+                    ));
+                }
+                4 => {
+                    lines.push(format!("local x{i} = `require(\"{name}\")`"));
+                }
+                5 => {
+                    lines.push(format!(
+                        "local x{i} = `{{\"require('{name}')\"}}`"
+                    ));
+                }
+                6 => {
+                    lines.push(format!(
+                        "local x{i} = `--[[ require(\"{name}\") ]]`"
+                    ));
+                }
+                _ => {
+                    lines.push(format!(
+                        "local x{i} = [=[ require(\"{name}\") ]=]"
+                    ));
+                }
+            }
+        }
+        let src = lines.join("\n");
+        assert_eq!(requires(&src), expected, "src:\n{src}");
     }
 
     #[hegel::test(test_cases = 300)]
