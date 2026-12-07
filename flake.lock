@@ -122,11 +122,11 @@
         ]
       },
       "locked": {
-        "lastModified": 1796534746,
-        "narHash": "sha256-Y3YoFkf/seYvz4erh2v9rzLIeeNy+Kg7OXlKf/gVeg8=",
+        "lastModified": 1796683109,
+        "narHash": "sha256-pyAuuJFhOEup/HpwNyq/KVoBayXrd1ElStHzqkBbot8=",
         "owner": "cfcosta",
         "repo": "rust-dev-tools.nix",
-        "rev": "d47e983df9e9d88a9fbc52d9dbc6f86b9ff51930",
+        "rev": "6ef2782e05765bed021fbb621552da98dd9f104e",
         "type": "github"
       },
       "original": {
