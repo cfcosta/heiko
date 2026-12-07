@@ -354,9 +354,9 @@ fn link(
     let view = view?;
     // The service, as the plugin calls its provider.
     let service = provider_name(view);
-    match &view.link {
-        // The provider's sign-in.
-        Some(link) => Some(link_card(
+    // The provider's sign-in.
+    view.link.as_ref().map(|link| {
+        link_card(
             Some(ws.setup_motion.link),
             (
                 link.above.clone().map(SharedString::from),
@@ -364,12 +364,8 @@ fn link(
             ),
             service,
             t,
-        )),
-        None if view.at != SetupAt::AfterRepositories => {
-            Some(link_card(None, (None, None), service, t))
-        }
-        None => None,
-    }
+        )
+    })
 }
 
 // Entrances.

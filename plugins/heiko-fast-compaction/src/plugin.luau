@@ -76,18 +76,13 @@ end
 -- What a pass judged: `12 calls judged in 1 decider request · …`.
 local function detail(stats)
 	return heiko.count.plural(stats.calls - stats.pinned, "call")
-		.. " judged in "
-		.. heiko.count.plural(stats.requests, "decider request")
-		.. " · "
+		.. " checked · "
 		.. heiko.count.plural(stats.results_dropped, "result")
 		.. " cut, "
 		.. heiko.count.plural(stats.calls_dropped, "call")
 		.. " dropped · −"
 		.. string.format("%.0f", stats.reduction_ratio * 100)
-		.. "% · the decider read "
-		.. heiko.count.tokens(stats.state_tokens)
-		.. " tokens of history, "
-		.. stats.state_stage
+		.. "%"
 end
 
 -- The fields a call's argument is read from, the first it has: a
@@ -428,8 +423,7 @@ local function ledger_page(state_now)
 	end
 	return ui.stack({
 		ui.header(
-			"Pruned " .. heiko.count.tokens(math.max(last.before - last.after, 0)) .. " tokens of this run's tool history",
-			{ meta = NAME }
+			"Pruned " .. heiko.count.tokens(math.max(last.before - last.after, 0)) .. " tokens of this run's tool history"
 		),
 		ui.toned(last.detail, "neutral"),
 		-- The window before and after, beside what the pass decided.
@@ -590,7 +584,7 @@ return heiko.plugin({
 			end
 		end
 		if last ~= nil then
-			view.inspector = ui.row({ ui.text(kept .. " kept by " .. NAME), ui.spacer(), ledger_link() })
+			view.inspector = ui.row({ ui.text(kept .. " calls kept"), ui.spacer(), ledger_link() })
 		end
 		view.page = ledger_page(state_now)
 		return view

@@ -483,7 +483,7 @@ t.case("a verdict marks its call, and every call shows its scores", function()
 	t.equal(view.calls.c1.body.children[1].children[1].piece, "link")
 	t.equal(view.calls.c1.body.children[1].children[1].label, "Rule R1")
 	local body = json.encode(view.calls.c1.body)
-	t.equal(has(body, "No deletes.") and has(body, "p(violation)") and has(body, "0.95"), true, body)
+	t.equal(has(body, "No deletes.") and has(body, '"score"') and has(body, "0.95"), true, body)
 	t.equal(has(body, "止") or has(body, "Blocked by"), false, body)
 	-- The rule's two marks are named on the strip, not in a line of
 	-- their own.

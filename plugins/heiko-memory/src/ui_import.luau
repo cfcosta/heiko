@@ -690,7 +690,6 @@ function M.setup_tree(found, picked, choice)
 	table.insert(
 		children,
 		ui.row({
-			ui.text("Only chats in the folders above"),
 			ui.spacer(),
 			ui.button(
 				"Read and show me the notes",
@@ -700,12 +699,7 @@ function M.setup_tree(found, picked, choice)
 			),
 		})
 	)
-	table.insert(
-		children,
-		ui.text(
-			"Read only: heiko never changes Claude Code's or Codex's files. What they wrote is treated as notes to keep, never as instructions."
-		)
-	)
+	table.insert(children, ui.text("Original files are not modified."))
 	return ui.stack(children)
 end
 

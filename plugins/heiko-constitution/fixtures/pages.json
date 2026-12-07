@@ -115,7 +115,10 @@
                         "text": "0.60"
                       }
                     ],
-                    "marks": [5, 11],
+                    "marks": [
+                      5,
+                      11
+                    ],
                     "name": "R1",
                     "piece": "rule_row",
                     "state": "flagged",
@@ -158,7 +161,10 @@
                         "text": "0.80"
                       }
                     ],
-                    "marks": [5, 15],
+                    "marks": [
+                      5,
+                      15
+                    ],
                     "name": "R2",
                     "piece": "rule_row",
                     "state": "stopped",
@@ -201,7 +207,10 @@
                         "text": "0.85"
                       }
                     ],
-                    "marks": [7, 16],
+                    "marks": [
+                      7,
+                      16
+                    ],
                     "name": "R3",
                     "piece": "rule_row",
                     "state": "met",
@@ -244,7 +253,10 @@
                         "text": "0.90"
                       }
                     ],
-                    "marks": [9, 17],
+                    "marks": [
+                      9,
+                      17
+                    ],
                     "name": "R4",
                     "piece": "rule_row",
                     "state": "met",
@@ -287,7 +299,10 @@
                         "text": "0.80"
                       }
                     ],
-                    "marks": [6, 15],
+                    "marks": [
+                      6,
+                      15
+                    ],
                     "name": "R5",
                     "piece": "rule_row",
                     "state": "met",
@@ -330,7 +345,10 @@
                         "text": "0.75"
                       }
                     ],
-                    "marks": [7, 14],
+                    "marks": [
+                      7,
+                      14
+                    ],
                     "name": "R6",
                     "piece": "rule_row",
                     "state": "held",
@@ -362,7 +380,7 @@
                         "piece": "segments"
                       }
                     ],
-                    "label": "When the decider can't answer",
+                    "label": "When a check fails",
                     "piece": "setting"
                   },
                   {
@@ -468,7 +486,10 @@
                         ],
                         "lit": 8,
                         "look": "hot",
-                        "marks": [5, 11],
+                        "marks": [
+                          5,
+                          11
+                        ],
                         "piece": "bars",
                         "total": 20
                       },
@@ -565,7 +586,12 @@
                         }
                       ]
                     ],
-                    "widths": [0.6, 6, 3, 1.4]
+                    "widths": [
+                      0.6,
+                      6,
+                      3,
+                      1.4
+                    ]
                   }
                 ],
                 "piece": "stack"
@@ -739,7 +765,10 @@
               }
             ],
             "lit": 0,
-            "marks": [5, 15],
+            "marks": [
+              5,
+              15
+            ],
             "piece": "bars",
             "total": 20
           },
@@ -861,7 +890,10 @@
                 {
                   "lit": 16,
                   "look": "hot",
-                  "marks": [5, 15],
+                  "marks": [
+                    5,
+                    15
+                  ],
                   "piece": "bars",
                   "total": 20
                 },
@@ -872,7 +904,12 @@
                 }
               ]
             ],
-            "widths": [1.5, 5, 3, 2]
+            "widths": [
+              1.5,
+              5,
+              3,
+              2
+            ]
           }
         ],
         "piece": "stack"
@@ -1040,7 +1077,10 @@
               }
             ],
             "lit": 0,
-            "marks": [5, 15],
+            "marks": [
+              5,
+              15
+            ],
             "piece": "bars",
             "total": 20
           },
@@ -1154,7 +1194,7 @@
           },
           {
             "piece": "text",
-            "text": "Pick at least one place, or the decider has nothing to check."
+            "text": "Pick at least one place to check."
           }
         ],
         "piece": "row"

@@ -34,9 +34,7 @@ impl HostHalf for SqliteHost {
 
     async fn catalog(&self, _: &(), _: &HostCx, _: &()) -> PluginInfo {
         PluginInfo {
-            description: "Keeps every run, and each plugin's records, in \
-                          SQLite in heiko's data directory"
-                .into(),
+            description: "Stores chat history and local data.".into(),
             group: Group::App,
             ..Default::default()
         }

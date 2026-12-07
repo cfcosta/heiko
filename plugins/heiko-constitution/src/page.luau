@@ -116,7 +116,7 @@ function page.problem(draft)
 	if heiko.text.trim(draft.text or "") == "" then
 		return "Write the rule: one sentence, the way you would tell a person, then Enter."
 	elseif #draft.places == 0 then
-		return "Pick at least one place, or the decider has nothing to check."
+		return "Pick at least one place to check."
 	end
 	return nil
 end
@@ -382,7 +382,7 @@ end
 local function settings(constitution)
 	return {
 		ui.header("Settings"),
-		ui.setting("When the decider can't answer", {
+		ui.setting("When a check fails", {
 			ui.segments(
 				{ { label = "Let through", value = "allow" }, { label = "Refuse", value = "block" } },
 				constitution.on_error == "block" and "block" or "allow",
@@ -474,7 +474,7 @@ local function try_section(draft, trying, decide)
 		if decide then
 			return head
 		end
-		body = ui.toned("Trying a rule asks the decider: add a TypeSafe key first.", "neutral")
+		body = ui.toned("Add a TypeSafe key in Models to try a rule.", "neutral")
 	elseif trying.failed then
 		body = ui.row({ ui.status("stopped"), ui.text(trying.failed) })
 	elseif #trying.trials == 0 then

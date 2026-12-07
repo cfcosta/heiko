@@ -507,7 +507,7 @@ function goal.unchecked(g, checks)
 		return nil
 	end
 	if not checks then
-		return "Not checked: heiko-goal needs a TypeSafe key (Models)."
+		return "Not checked — add a TypeSafe key in Models."
 	end
 	return nil
 end

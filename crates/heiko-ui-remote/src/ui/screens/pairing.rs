@@ -188,10 +188,8 @@ fn welcome(t: &Theme, cx: &mut Context<Workspace>) -> Div {
         .pt(sp(4.))
         .child(div().flex().child(ui::brand(t)))
         .child(heading_block(
-            "heiko, from your phone".into(),
-            "Connect to the heiko running on your computer. Your runs work \
-             there, with your repositories, tools and sign-ins. This \
-             phone shows and steers them.",
+            "Pair with your computer".into(),
+            "View and steer runs from your phone.",
             t,
         ))
         .child(
@@ -355,15 +353,6 @@ fn scan(ws: &Workspace, t: &Theme, cx: &mut Context<Workspace>) -> Div {
                     .on_click(cx.listener(|ws, _, _, cx| ws.type_address(cx))),
                 )
         })
-        .child(
-            div()
-                .typeset(Type::SMALL.leading(1.55))
-                .text_color(t.dim)
-                .child(
-                    "The code works once and expires in a few minutes. If the \
-                 certificate doesn't match, heiko stops here and tells you.",
-                ),
-        )
 }
 
 fn address(ws: &Workspace, t: &Theme, cx: &mut Context<Workspace>) -> Div {
@@ -425,9 +414,7 @@ fn address(ws: &Workspace, t: &Theme, cx: &mut Context<Workspace>) -> Div {
         .gap(sp(5.))
         .child(heading_block(
             "Pair by address".into(),
-            "Type the address and the code your computer shows under Pair a \
-             phone. With no QR code to check it against, you compare the \
-             certificate yourself.",
+            "Enter the address and pairing code shown on your computer.",
             t,
         ))
         .child(

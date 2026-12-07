@@ -231,10 +231,8 @@ impl HostHalf for ToolsHost {
         _settings: &(),
     ) -> PluginInfo {
         PluginInfo {
-            description:
-                "read, exec_command, write_stdin, edit, write, grep, find \
-                          and ls on the run's workspace"
-                    .into(),
+            description: "Read, edit, search files, and run shell commands."
+                .into(),
             page: None,
             ..Default::default()
         }

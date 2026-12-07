@@ -52,8 +52,7 @@ impl HostHalf for VcsHost {
         _settings: &(),
     ) -> PluginInfo {
         PluginInfo {
-            description: "status diff log show describe commit new restore \
-                          resolve undo, on the run's workspace"
+            description: "Inspect status, diffs, history, and commit changes."
                 .into(),
             page: None,
             ..Default::default()

@@ -191,7 +191,7 @@ fn create_label(pr: &PullRequest) -> String {
         return "Creating\u{2026}".to_owned();
     }
     match pr.total_prs() {
-        0 => "Ship local bookmarks".to_owned(),
+        0 => "Save local branches".to_owned(),
         1 => "Create pull request".to_owned(),
         n => format!("Open {n} pull requests"),
     }
@@ -199,7 +199,7 @@ fn create_label(pr: &PullRequest) -> String {
 
 fn draft_heading(pr: &PullRequest) -> &'static str {
     match pr.total_prs() {
-        0 => "Ship local bookmarks",
+        0 => "Save local branches",
         1 => "Open a pull request",
         _ => "Open pull requests",
     }
@@ -265,7 +265,7 @@ fn local_bookmarks_card(pr: &PullRequest, t: &Theme) -> Option<Div> {
             .flex()
             .flex_col()
             .gap(sp(2.))
-            .child(field_label("Local bookmarks (main untouched)", t))
+            .child(field_label("Local branches (main untouched)", t))
             .child(
                 div()
                     .flex()

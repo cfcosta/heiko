@@ -285,7 +285,7 @@
         "children": [
           {
             "piece": "text",
-            "text": "8 kept by heiko-fast-compaction"
+            "text": "8 calls kept"
           },
           {
             "piece": "spacer"
@@ -332,7 +332,9 @@
                 },
                 {
                   "lit": 13,
-                  "marks": [12],
+                  "marks": [
+                    12
+                  ],
                   "piece": "bars",
                   "total": 20
                 },
@@ -350,7 +352,9 @@
                 },
                 {
                   "lit": 6,
-                  "marks": [12],
+                  "marks": [
+                    12
+                  ],
                   "piece": "bars",
                   "total": 20
                 },
@@ -360,7 +364,11 @@
                 }
               ]
             ],
-            "widths": [1, 8, 1]
+            "widths": [
+              1,
+              8,
+              1
+            ]
           },
           "text": "Pruned 91k tokens"
         }
@@ -369,12 +377,7 @@
         "children": [
           {
             "actions": [],
-            "meta": [
-              {
-                "piece": "num",
-                "text": "heiko-fast-compaction"
-              }
-            ],
+            "meta": [],
             "piece": "header",
             "title": "Pruned 91k tokens of this run's tool history"
           },
@@ -402,7 +405,9 @@
                       },
                       {
                         "lit": 13,
-                        "marks": [12],
+                        "marks": [
+                          12
+                        ],
                         "piece": "bars",
                         "total": 20
                       },
@@ -420,7 +425,9 @@
                       },
                       {
                         "lit": 6,
-                        "marks": [12],
+                        "marks": [
+                          12
+                        ],
                         "piece": "bars",
                         "total": 20
                       },
@@ -430,7 +437,11 @@
                       }
                     ]
                   ],
-                  "widths": [1, 8, 1]
+                  "widths": [
+                    1,
+                    8,
+                    1
+                  ]
                 },
                 {
                   "children": [
@@ -520,7 +531,10 @@
                 }
               ]
             ],
-            "widths": [1.4, 1]
+            "widths": [
+              1.4,
+              1
+            ]
           },
           {
             "piece": "text",
@@ -538,7 +552,14 @@
             "title": "Ledger"
           },
           {
-            "head": ["tool", "input", "size", "still matters", "verbatim", "decision"],
+            "head": [
+              "tool",
+              "input",
+              "size",
+              "still matters",
+              "verbatim",
+              "decision"
+            ],
             "piece": "table",
             "rows": [
               [
@@ -1017,7 +1038,14 @@
                 }
               ]
             ],
-            "widths": [1.3, 5, 0.7, 2, 2, 1.5]
+            "widths": [
+              1.3,
+              5,
+              0.7,
+              2,
+              2,
+              1.5
+            ]
           }
         ],
         "piece": "stack"

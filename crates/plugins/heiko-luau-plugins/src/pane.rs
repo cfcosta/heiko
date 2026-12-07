@@ -170,18 +170,15 @@ pub fn bound(piece: &Value, current: &Value, fields: &str) -> Node {
             } else {
                 TEXT
             };
-            Node::stack([
-                Node::Input {
-                    id: format!("{fields}{key}"),
-                    placeholder: Some(text),
-                    multiline: false,
-                    submit: Some(format!("{submit}{key}")),
-                    keep: true,
-                    secret: false,
-                    focus: None,
-                },
-                Node::text("Enter saves it."),
-            ])
+            Node::stack([Node::Input {
+                id: format!("{fields}{key}"),
+                placeholder: Some(text),
+                multiline: false,
+                submit: Some(format!("{submit}{key}")),
+                keep: true,
+                secret: false,
+                focus: None,
+            }])
         }
         _ => Node::read(piece),
     }
@@ -226,7 +223,7 @@ pub fn form(declaration: &Declaration) -> Value {
 pub fn pane(view: &mut ViewCx<'_, LuauPluginsUi>) -> (Node, Option<Saver>) {
     let Some(entry) = view.entry().map(str::to_owned) else {
         let empty = Node::Empty {
-            text: "Each Luau plugin's settings are on its own row.".into(),
+            text: "Select a plugin to view its settings.".into(),
         };
         return (empty, None);
     };

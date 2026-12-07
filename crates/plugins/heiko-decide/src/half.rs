@@ -95,10 +95,9 @@ impl HostHalf for DecideHost {
         let given = cx.services.get::<Upstream>().is_some() || host.keyed();
         PluginInfo {
             description: if given {
-                "Gives the plugins that ask it TypeSafe's decider"
+                "Powers automatic effort, context pruning, rules, and goals."
             } else {
-                "Gives the plugins that ask it TypeSafe's decider: needs a key \
-                 (Models)"
+                "Needs a TypeSafe key in Models."
             }
             .into(),
             group: Group::App,

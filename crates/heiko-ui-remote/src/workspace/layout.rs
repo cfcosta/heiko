@@ -401,7 +401,6 @@ impl Workspace {
                 .gap(sp(3.))
                 .text_color(t.dim)
                 .child(ui::brand_mark(t))
-                .child("A new run. Describe the task below.")
                 .into_any_element();
         }
         let theme = t.clone();
@@ -1226,7 +1225,7 @@ impl Workspace {
                     ui::screen(
                         "plugin-page",
                         compact,
-                        ui::empty("This page's plugin is not here.", t),
+                        ui::empty("This page is unavailable.", t),
                     )
                     .into_any_element()
                 },

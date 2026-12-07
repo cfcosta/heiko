@@ -12,14 +12,22 @@
           ],
           "ready": 2,
           "saved": [
-            ["claude_code", 9],
-            ["codex", 4]
+            [
+              "claude_code",
+              9
+            ],
+            [
+              "codex",
+              4
+            ]
           ],
           "unread_chats": 23,
           "unread_saved": 0
         }
       },
-      "failed": ["~/.codex/sessions/2026/09/30/rollout-cut-short.jsonl"],
+      "failed": [
+        "~/.codex/sessions/2026/09/30/rollout-cut-short.jsonl"
+      ],
       "found": [
         {
           "about_you": 18,
@@ -1005,7 +1013,9 @@
           "id": "p-1",
           "in_both": false,
           "keep": true,
-          "origins": ["Claude Code · memory/result-first.md"],
+          "origins": [
+            "Claude Code · memory/result-first.md"
+          ],
           "repo": null,
           "title": "Answers lead with the result",
           "type": "preference"
@@ -1018,7 +1028,10 @@
           "id": "p-2",
           "in_both": true,
           "keep": true,
-          "origins": ["Claude Code · memory/small-commits.md", "Codex · task summary, 2026-10-09"],
+          "origins": [
+            "Claude Code · memory/small-commits.md",
+            "Codex · task summary, 2026-10-09"
+          ],
           "repo": null,
           "title": "Commits are small, and each one builds",
           "type": "preference"
@@ -1032,7 +1045,9 @@
           "id": "p-3",
           "in_both": false,
           "keep": false,
-          "origins": ["Codex · task summary, 2026-10-09"],
+          "origins": [
+            "Codex · task summary, 2026-10-09"
+          ],
           "repo": "heiko-agent",
           "title": "Run the integration suite with --features live",
           "type": "procedure"
@@ -1045,7 +1060,9 @@
           "id": "p-4",
           "in_both": false,
           "keep": true,
-          "origins": ["Claude Code · chat on 2026-10-04"],
+          "origins": [
+            "Claude Code · chat on 2026-10-04"
+          ],
           "repo": "heiko-agent",
           "title": "The fixture server needs a free port",
           "type": "gotcha"
@@ -1058,7 +1075,9 @@
           "id": "p-5",
           "in_both": false,
           "keep": false,
-          "origins": ["Codex · chat on 2026-09-22"],
+          "origins": [
+            "Codex · chat on 2026-09-22"
+          ],
           "repo": "heiko-agent",
           "title": "[redacted] token for the staging API",
           "type": "fact"
@@ -1071,7 +1090,9 @@
           "id": "p-6",
           "in_both": false,
           "keep": true,
-          "origins": ["Claude Code · memory/bm25-first.md"],
+          "origins": [
+            "Claude Code · memory/bm25-first.md"
+          ],
           "repo": "docbert",
           "title": "Searches go through the BM25 index first",
           "type": "fact"
@@ -1084,7 +1105,9 @@
           "id": "p-7",
           "in_both": false,
           "keep": true,
-          "origins": ["Codex · task summary, 2026-10-02"],
+          "origins": [
+            "Codex · task summary, 2026-10-02"
+          ],
           "repo": "docbert",
           "title": "Embeddings are rebuilt when the model changes",
           "type": "decision"
@@ -1731,11 +1754,26 @@
         },
         {
           "edges": [
-            ["note", "out-0"],
-            ["note", "out-1"],
-            ["note", "back-2"],
-            ["note", "back-3"],
-            ["note", "back-4"]
+            [
+              "note",
+              "out-0"
+            ],
+            [
+              "note",
+              "out-1"
+            ],
+            [
+              "note",
+              "back-2"
+            ],
+            [
+              "note",
+              "back-3"
+            ],
+            [
+              "note",
+              "back-4"
+            ]
           ],
           "height": 12.5,
           "nodes": [
@@ -2197,7 +2235,10 @@
               }
             ]
           ],
-          "widths": [5, 2]
+          "widths": [
+            5,
+            2
+          ]
         },
         {
           "piece": "heading",
@@ -2260,7 +2301,10 @@
               }
             ]
           ],
-          "widths": [5, 2]
+          "widths": [
+            5,
+            2
+          ]
         },
         {
           "piece": "heading",
@@ -2359,7 +2403,10 @@
               }
             ]
           ],
-          "widths": [5, 2]
+          "widths": [
+            5,
+            2
+          ]
         },
         {
           "children": [
@@ -2375,7 +2422,15 @@
               "args": {
                 "act": {
                   "act": "drop",
-                  "ids": ["p-1", "p-2", "p-3", "p-4", "p-5", "p-6", "p-7"]
+                  "ids": [
+                    "p-1",
+                    "p-2",
+                    "p-3",
+                    "p-4",
+                    "p-5",
+                    "p-6",
+                    "p-7"
+                  ]
                 }
               },
               "kind": "plain",
@@ -2387,7 +2442,13 @@
               "args": {
                 "act": {
                   "act": "keep",
-                  "ids": ["p-1", "p-2", "p-4", "p-6", "p-7"]
+                  "ids": [
+                    "p-1",
+                    "p-2",
+                    "p-4",
+                    "p-6",
+                    "p-7"
+                  ]
                 }
               },
               "kind": "primary",
@@ -2601,8 +2662,14 @@
             ],
             "ready": 2,
             "saved": [
-              ["claude_code", 9],
-              ["codex", 4]
+              [
+                "claude_code",
+                9
+              ],
+              [
+                "codex",
+                4
+              ]
             ],
             "unread_chats": 23,
             "unread_saved": 0
@@ -2948,7 +3015,12 @@
       {
         "key": "family",
         "multi": false,
-        "options": ["sol", "luna", "astra", "terra"],
+        "options": [
+          "sol",
+          "luna",
+          "astra",
+          "terra"
+        ],
         "piece": "choice"
       },
       {
@@ -2961,7 +3033,12 @@
       {
         "key": "reasoning",
         "multi": false,
-        "options": ["auto", "low", "medium", "high"],
+        "options": [
+          "auto",
+          "low",
+          "medium",
+          "high"
+        ],
         "piece": "choice"
       },
       {
@@ -3090,7 +3167,11 @@
                   }
                 ]
               ],
-              "widths": [4, 0.5, 4]
+              "widths": [
+                4,
+                0.5,
+                4
+              ]
             }
           ],
           "piece": "card"
@@ -3188,7 +3269,11 @@
                   }
                 ]
               ],
-              "widths": [4, 0.5, 4]
+              "widths": [
+                4,
+                0.5,
+                4
+              ]
             }
           ],
           "piece": "card"
@@ -3213,10 +3298,6 @@
         },
         {
           "children": [
-            {
-              "piece": "text",
-              "text": "Only chats in the folders above"
-            },
             {
               "piece": "spacer"
             },
@@ -3252,7 +3333,7 @@
         },
         {
           "piece": "text",
-          "text": "Read only: heiko never changes Claude Code's or Codex's files. What they wrote is treated as notes to keep, never as instructions."
+          "text": "Original files are not modified."
         }
       ],
       "piece": "stack"

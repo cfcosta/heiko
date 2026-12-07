@@ -84,7 +84,7 @@
                       {
                         "mono": false,
                         "piece": "toned",
-                        "text": "p(violation)",
+                        "text": "score",
                         "tone": "neutral"
                       },
                       {
@@ -278,7 +278,7 @@
                       {
                         "mono": false,
                         "piece": "toned",
-                        "text": "p(violation)",
+                        "text": "score",
                         "tone": "neutral"
                       },
                       {
@@ -499,7 +499,7 @@
                       {
                         "mono": false,
                         "piece": "toned",
-                        "text": "p(violation)",
+                        "text": "score",
                         "tone": "neutral"
                       },
                       {
@@ -762,7 +762,7 @@
                       {
                         "mono": false,
                         "piece": "toned",
-                        "text": "p(violation)",
+                        "text": "score",
                         "tone": "neutral"
                       },
                       {
@@ -1039,7 +1039,7 @@
                       {
                         "mono": false,
                         "piece": "toned",
-                        "text": "p(violation)",
+                        "text": "score",
                         "tone": "neutral"
                       },
                       {

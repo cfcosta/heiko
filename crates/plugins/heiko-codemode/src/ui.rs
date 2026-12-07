@@ -797,10 +797,10 @@ fn marked(name: &str, tone: Tone, text: impl Into<String>) -> Node {
 /// Its entry on the Plugins screen: the decider is optional.
 pub fn description(decide: bool) -> String {
     if decide {
-        "Runs Luau scripts that call tools, with the decider".to_owned()
+        "Runs scripts that call tools.".to_owned()
     } else {
-        "Runs Luau scripts that call tools; with a TypeSafe key (Models), \
-         scripts ask the decider too"
+        "Runs scripts that call tools. Add a TypeSafe key in Models for \
+         in-script decisions."
             .to_owned()
     }
 }
@@ -1070,7 +1070,7 @@ fn modules_section(library: &modules::Library, run: Option<&RunId>) -> Node {
             })
             .collect();
         if !previous.is_empty() {
-            section.push(Node::text("Previous immutable versions"));
+            section.push(Node::text("Previous versions"));
             for definition in previous {
                 section.push(version_row(
                     definition,
@@ -1404,11 +1404,7 @@ fn version_row(
     ];
     if own {
         row.push(Node::mono(format!("Controlled tests · {}", tests.len())));
-        row.push(Node::text(
-            "Tests use supplied fake calls and exact module versions; \
-             passing is evidence for those inputs, not proof of live \
-             behavior.",
-        ));
+        row.push(Node::text("Run with mocked tool outputs."));
         for (index, test) in tests.iter().enumerate() {
             row.push(test_section(
                 test,
@@ -1579,7 +1575,8 @@ pub fn trace_sections(
             attempt.usage_provenance
                 == crate::inference_trace::UsageProvenance::SdkZeroOrDefault
         }) {
-            sections.push(("Usage provenance", "SDK zero or default usage does not establish zero provider usage.".into()));
+            sections
+                .push(("Usage", "Provider did not report token usage.".into()));
         }
         sections.push((
             "Raw answer",

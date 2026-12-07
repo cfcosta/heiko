@@ -719,11 +719,11 @@ fn reach(row: &Row<'_>, t: &Theme) -> Option<AnyElement> {
         Vec::new()
     };
     let groups: Vec<(&str, &[String])> = vec![
-        ("Slots it fills", &reach.fills),
+        ("Roles", &reach.fills),
         ("Services it gives", &reach.provides),
         ("Services it uses", &reach.services),
         ("Tools it calls", &reach.tools),
-        ("The store it reads", &store),
+        ("History access", &store),
         ("Where it connects", &reach.network),
         ("Secrets it keeps", &reach.secrets),
         ("Reads outside repositories", &reach.reads),

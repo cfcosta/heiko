@@ -222,7 +222,7 @@ local function popover(decide)
 	end
 	local children = { ui.row({ ui.mono("/goal"), ui.mono("<condition>") }) }
 	if not decide then
-		table.insert(children, ui.row({ ui.status("ask"), ui.text("Goals are checked with the decider: add a TypeSafe key (Models).") }))
+		table.insert(children, ui.row({ ui.status("ask"), ui.text("Add a TypeSafe key in Models to check goals.") }))
 	end
 	table.insert(children, ui.rule())
 	table.insert(
@@ -238,7 +238,7 @@ local function popover(decide)
 	return ui.stack(children)
 end
 
-local NEEDS_DECIDE = "heiko-goal checks goals with the decider. Add a TypeSafe key on the Models screen, then "
+local NEEDS_DECIDE = "Add a TypeSafe key in Models, then "
 
 -- Keeps that the person's message `text` draws as `said`.
 local function say(state, text, said)
@@ -413,7 +413,7 @@ return heiko.plugin({
 			elseif args.what == "keep_going" then
 				-- Without a key nothing would check it, so it says so.
 				if not env.run.decide then
-					heiko.give(heiko.cmd.interface("alert", { title = "Goals need the decider", message = NEEDS_DECIDE .. "go on." }))
+					heiko.give(heiko.cmd.interface("alert", { title = "TypeSafe key needed", message = NEEDS_DECIDE .. "go on." }))
 					return nil
 				end
 				if g.status == "paused" then
@@ -453,7 +453,7 @@ return heiko.plugin({
 					return nil
 				end
 				if not env.run.decide then
-					heiko.give(heiko.cmd.interface("alert", { title = "Goals need the decider", message = NEEDS_DECIDE .. "set the goal again." }))
+					heiko.give(heiko.cmd.interface("alert", { title = "TypeSafe key needed", message = NEEDS_DECIDE .. "set the goal again." }))
 					return nil
 				end
 				-- Limits typed with the command win over the popover's.

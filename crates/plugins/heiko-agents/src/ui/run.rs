@@ -367,7 +367,7 @@ pub(super) fn secrets(agent: &Agent) -> Vec<Node> {
     }));
     if agent.secrets.is_empty() {
         rows.push(Node::Empty {
-            text: "Its src/agent.luau names none yet.".into(),
+            text: "No keys needed yet.".into(),
         });
     }
     rows.push(Node::Input {

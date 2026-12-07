@@ -271,7 +271,7 @@ local function call_tree(call, project)
 			table.insert(rule, ui.text(verdict.text))
 		end
 		local score = {
-			ui.row({ ui.toned("p(violation)", "neutral"), ui.spacer(), ui.toned(checks.two(verdict.score), "bad", true) }),
+			ui.row({ ui.toned("score", "neutral"), ui.spacer(), ui.toned(checks.two(verdict.score), "bad", true) }),
 			ui.bars(math.floor(verdict.score * TICKS + 0.5), { total = TICKS, look = "hot", marks = marked, labels = labels }),
 		}
 		return {
@@ -545,7 +545,7 @@ local actions = {
 		end
 		if not env.run.decide then
 			store.transact(function(tx)
-				tx.put("trying", { failed = "Trying a rule asks the decider: add a TypeSafe key on the Models screen." })
+				tx.put("trying", { failed = "Add a TypeSafe key in Models to try a rule." })
 				tx.bump()
 			end)
 		else

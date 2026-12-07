@@ -131,11 +131,9 @@ fn step(_: &AtSetup, view: &mut ViewCx<'_, GoogleUi>) -> Option<SetupView> {
             },
         )]
     } else {
-        vec![Node::quiet(format!(
-            "Set {} and {} to enable Google AI Ultra sign-in.",
-            heiko_ai::google::CLIENT_ID_ENV,
-            heiko_ai::google::CLIENT_SECRET_ENV
-        ))]
+        vec![Node::quiet(
+            "Google sign-in is not configured on this host.",
+        )]
     };
 
     let (heading, detail, link, body) = oauth_setup_step(

@@ -43,7 +43,7 @@ pub fn landed_card(
         Some(Ending::Landed { on, changes }) => (on, *changes),
         Some(Ending::Merged { prs }) if ws.pull_request(&run.id).is_none() => {
             let line = match *prs {
-                0 => "Shipped local bookmarks".to_owned(),
+                0 => "Saved local branches".to_owned(),
                 1 => "Merged 1 pull request".to_owned(),
                 n => format!("Merged {n} pull requests"),
             };

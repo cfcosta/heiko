@@ -17,13 +17,12 @@ pub mod term;
 
 use std::collections::BTreeMap;
 
-use heiko_ui_data::{diff, syntax, theme::Tone};
+use heiko_ui_data::{diff, syntax};
 use heiko_ui_plugin::{
     CallData,
     Fold,
     Handle,
     Manifest,
-    PluginStatus,
     RunCx,
     UiPlugin,
     ViewCx,
@@ -565,9 +564,9 @@ impl UiPlugin for ToolsUi {
     }
 
     fn manifest(&self) -> Manifest<Self> {
-        Manifest::new()
-            .contribute(points::CARD, card)
-            .contribute(points::INSPECTOR, |_: &AtRun, view| {
+        Manifest::new().contribute(points::CARD, card).contribute(
+            points::INSPECTOR,
+            |_: &AtRun, view| {
                 let state = view.state?;
                 let run = view.run?.id.clone();
                 let previews: BTreeMap<String, Value> = view
@@ -579,14 +578,8 @@ impl UiPlugin for ToolsUi {
                     })
                     .collect();
                 Some(inspector(state, &run, &previews))
-            })
-            .contribute_at(points::STATUS, -20, |_: &AtRun, _| {
-                Some(PluginStatus {
-                    name: NAME.into(),
-                    state: "8 tools".into(),
-                    tone: Tone::Quiet,
-                })
-            })
+            },
+        )
     }
 
     /// What its trees' buttons ask: the inspector's previews.

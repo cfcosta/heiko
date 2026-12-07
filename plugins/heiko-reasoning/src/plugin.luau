@@ -114,8 +114,8 @@ end
 return heiko.plugin({
 	uses = { decide = true, transcript = true },
 	picker_auto = {
-		decide = "Auto lets heiko-reasoning pick the effort for each message, with the decider.",
-		no_decide = "Auto leaves the effort to the model: heiko-reasoning needs a TypeSafe key (Models).",
+		decide = "Auto picks reasoning effort for each message.",
+		no_decide = "Auto uses the model default. Add a TypeSafe key in Models for per-message effort.",
 	},
 	settings = {
 		schema = {
@@ -124,7 +124,7 @@ return heiko.plugin({
 				redecide = {
 					type = "boolean",
 					title = "Decide again between steps",
-					description = "The decider looks again when a step's effort runs out, not only as each message comes in. Each change resends the whole context uncached, so it pays only on long tool chains.",
+					description = "Re-evaluates effort mid-run on long tool chains. Changing effort mid-run uses more tokens.",
 				},
 				threshold = {
 					type = "number",
