@@ -1,0 +1,1560 @@
+//! Pure sans-IO `statig` pairing and session lifecycle machine for the phone
+//! remote (decision 0013, ADR 0028, ADR 0072).
+//!
+//! Owns all protocol lifecycle decisions without GPUI, Tokio, sockets, or
+//! filesystem I/O:
+//! - Orthogonal `statig` state machines for active pairing (`PairingFlow`) and
+//!   the paired computer's session (`SessionFlow`), so starting, failing, or
+//!   cancelling a new pairing never clobbers an existing session until the new
+//!   pairing succeeds.
+//! - Monotonic generation numbering (`From::Session` / `From::Pairing`) that
+//!   drops stale results after cancel, re-pair, computer switch, forget, or
+//!   token revocation with zero state mutation or side effects.
+//! - Consecutive failure counting across [`TRIES`], surfacing
+//!   [`PairingUpdate::Unreachable`] from attempt `TRIES` onward while
+//!   continuing exponential backoff retries, surfacing
+//!   [`PairingUpdate::Rejected`] immediately on certificate or protocol
+//!   mismatch, and resetting failures to `0` on `SessionConnected`.
+//! - Durable [`Outbox`] monotonic sequencing, host binding (`bind_host`),
+//!   reconnect acknowledgment + in-order replay, `Taken(ack)` pruning, and
+//!   clean wipe on `Forget` or host switch.
+//! - Class A CRDT and Class B BLAKE3 Merkle anti-entropy sync trigger routing.
+
+use std::time::Duration;
+
+use heiko_remote::{
+    Address,
+    ClientError,
+    Credentials,
+    DotContext,
+    Down,
+    FeedCursor,
+    Fingerprint,
+    PairingSecret,
+    Payload,
+    Refusal,
+    ReplicaId,
+    Up,
+    outbox::Outbox,
+};
+use statig::blocking::{IntoStateMachineExt as _, StateMachine};
+
+pub use self::{
+    pairing_flow::{PairingFlow, PairingState},
+    session_flow::{SessionFlow, SessionState},
+};
+use crate::{
+    class_a::PersistedClassA,
+    class_b::PersistedReplica,
+    pairing::{Computer, PairRequest, PairStep, PairingUpdate},
+    phones::PhoneUp,
+    update::HostUpdate,
+    workspace::WorkspaceEvent,
+};
+
+/// Consecutive unreachable session attempts before surfacing connection
+/// trouble to the person; background retries continue afterward.
+pub const TRIES: u32 = 3;
+
+/// Exponential reconnect backoff (`2^min(failures, 5)` seconds, up to 32s).
+pub fn retry_backoff(failures: u32) -> Duration {
+    Duration::from_secs(1 << failures.min(5))
+}
+
+/// Builds the UI [`Computer`] summary from persisted [`Credentials`].
+pub fn computer_of(credentials: &Credentials) -> Computer {
+    Computer {
+        name: credentials.host.clone(),
+        address: credentials.address.clone(),
+        fingerprint: credentials.fingerprint,
+        via: heiko_remote::reach(&credentials.address.host).map(str::to_owned),
+    }
+}
+
+/// Human-actionable failure explanation for pairing or probing errors.
+pub fn failure_message(error: &ClientError) -> String {
+    match error {
+        ClientError::CertificateMismatch { .. } => {
+            "The computer's certificate is not the one in the code, so heiko \
+             stopped before sending it."
+                .into()
+        }
+        ClientError::Refused(Refusal::BadSecret) => {
+            "The code was used or has expired. Show a new one on your \
+             computer."
+                .into()
+        }
+        ClientError::Refused(Refusal::Version { .. }) => {
+            "This phone and your computer run different versions of heiko. \
+             Update both."
+                .into()
+        }
+        error if error.is_unreachable() => format!(
+            "{error}. Is Allow phones on, and is this phone on the same \
+             network or VPN?"
+        ),
+        error => error.to_string(),
+    }
+}
+
+/// Human-actionable failure explanation when reconnecting to an already-paired
+/// computer.
+pub fn reconnect_failure_message(error: &ClientError) -> String {
+    match error {
+        ClientError::CertificateMismatch { .. } => {
+            "The computer's certificate changed, so heiko stopped before \
+             connecting. Pair again if you reset heiko on your computer."
+                .into()
+        }
+        _ => failure_message(error),
+    }
+}
+
+/// Encodes `up` as a wire [`Payload`] for the paired computer.
+pub fn to_computer(up: &PhoneUp) -> Option<Payload> {
+    Payload::encode_wire(up)
+        .inspect_err(|error| {
+            eprintln!("heiko: cannot send to the computer: {error}")
+        })
+        .ok()
+}
+
+/// Decodes [`HostUpdate`]s carried by `down` in application order, excluding
+/// computer-local onboarding (`HostUpdate::Setup`).
+pub fn updates(down: Down) -> Vec<HostUpdate> {
+    let bodies = match down {
+        Down::Snapshot { bodies, .. } => bodies,
+        Down::Message { body, .. } | Down::Transient { body } => vec![body],
+        Down::Ack { .. } => Vec::new(),
+    };
+    bodies
+        .into_iter()
+        .filter_map(|body| {
+            body.decode::<HostUpdate>()
+                .inspect_err(|error| {
+                    eprintln!(
+                        "heiko: the computer sent what this phone cannot read: \
+                         {error}"
+                    )
+                })
+                .ok()
+        })
+        .filter(|update| !matches!(update, HostUpdate::Setup(_)))
+        .collect()
+}
+
+/// Whether applying `update` mutates durable replica state that should be
+/// persisted to `replica.cbor`.
+pub fn persists_replica(update: &HostUpdate) -> bool {
+    matches!(
+        update,
+        HostUpdate::Snapshot(_)
+            | HostUpdate::ClassADelta(_)
+            | HostUpdate::Views { .. }
+            | HostUpdate::Catalog(_)
+            | HostUpdate::History(_)
+            | HostUpdate::Run(_)
+            | HostUpdate::PluginRecord { .. }
+            | HostUpdate::PluginFolded { .. }
+    )
+}
+
+/// Identifies the session or pairing generation that produced an asynchronous
+/// network or camera outcome.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum From {
+    Session(u64),
+    Pairing(u64),
+}
+
+/// Classification of a failed `client::resume` attempt on an active session.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SessionFailure {
+    /// Computer refused `UnknownToken`: the phone was revoked on the computer.
+    Revoked,
+    /// Computer answered with a changed TLS certificate or incompatible
+    /// protocol version: reported immediately while continuing retries.
+    Rejected { reason: String },
+    /// Network timeout, unreachable socket, or transient I/O error: retried
+    /// quietly until `consecutive_failures >= TRIES`.
+    Unreachable,
+}
+
+impl SessionFailure {
+    pub fn from_client_error(error: &ClientError) -> Self {
+        match error {
+            ClientError::Refused(Refusal::UnknownToken) => Self::Revoked,
+            ClientError::CertificateMismatch { .. }
+            | ClientError::Refused(Refusal::Version { .. }) => Self::Rejected {
+                reason: reconnect_failure_message(error),
+            },
+            _ => Self::Unreachable,
+        }
+    }
+}
+
+/// Completed handshake data from a successful `client::pair` exchange.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PairedSession {
+    pub credentials: Credentials,
+    pub conn_id: u64,
+    pub executed: DotContext,
+    pub store_error: Option<String>,
+}
+
+/// Events driving [`RemoteMachine`].
+#[derive(Debug, Clone, PartialEq)]
+pub enum MachineEvent {
+    /// A [`WorkspaceEvent`] emitted by the attached UI or headless caller.
+    Workspace(WorkspaceEvent),
+    /// An explicit outbound [`PhoneUp`] (such as Class A / Class B Merkle
+    /// anti-entropy queries).
+    SendUp(PhoneUp),
+    /// Explicit unpair: aborts active tasks, deletes credentials, wipes
+    /// pending outbox items (preserving monotonic IDs), and returns to Welcome.
+    Forget,
+    /// Result of opening the QR scanner for pairing generation `from`.
+    ScanFinished {
+        from: From,
+        result: Result<Option<String>, String>,
+    },
+    /// Result of probing a typed computer address for pairing generation `from`.
+    ProbeFinished {
+        from: From,
+        result: Result<Fingerprint, String>,
+    },
+    /// Result of trading a pairing secret for credentials under `from`.
+    PairFinished {
+        from: From,
+        result: Result<PairedSession, String>,
+    },
+    /// Active session `from` established connection `conn_id`.
+    SessionConnected {
+        from: From,
+        conn_id: u64,
+        executed: DotContext,
+    },
+    /// Active session `from` failed a `resume` connection attempt.
+    SessionConnectFailed { from: From, failure: SessionFailure },
+    /// Active session `from` received a [`Down`] frame (with optional sequence
+    /// [`FeedCursor`]).
+    SessionDown {
+        from: From,
+        cursor: Option<FeedCursor>,
+        down: Down,
+    },
+    /// Active session `from`'s live connection closed.
+    SessionDisconnected { from: From },
+    /// Backoff timer expired for session `from`.
+    SessionRetryReady { from: From },
+}
+
+/// Toolkit-free updates emitted by [`RemoteMachine`] and [`super::drive`] to an
+/// attached frontend (GPUI [`crate::Workspace`] or headless Tokio client).
+#[derive(Debug, Clone, PartialEq)]
+pub enum RemoteOut {
+    /// Initial phone name configured from [`super::Platform::name`].
+    PhoneName(String),
+    /// Cold-start offline replica restored from `replica.cbor` when still
+    /// bound to the same computer.
+    RestoreReplica(Box<PersistedReplica>),
+    /// Cold-start fresh Class A CRDT state when no replica matches the current
+    /// computer.
+    RestoreClassA(Box<PersistedClassA>),
+    /// Clear local Class A CRDT state and mint a fresh HLC replica identity
+    /// because the phone switched to a different computer (`host_id`).
+    ResetCrdt,
+    /// Open pairing at `step` (e.g. [`PairStep::Welcome`] on cold unpaired
+    /// start, revocation, or forget).
+    StartPairing(PairStep),
+    /// Pairing or session connection/reachability/unsent update.
+    Pairing(PairingUpdate),
+    /// Navigate back after cancelling the QR camera scanner.
+    NavigateBack,
+    /// Host state update from the paired computer.
+    Host(HostUpdate),
+    /// Host root digest heartbeat trigger for Class A CRDT + Class B BLAKE3
+    /// Merkle anti-entropy reconciliation.
+    RootHeartbeat(heiko_crdt::merkle::RootDigest),
+    /// Class B BLAKE3 Merkle node summary reply for `domain`.
+    MerkleReply {
+        domain: heiko_crdt::sync::Domain,
+        answers: Vec<(
+            heiko_crdt::merkle::NibblePrefix,
+            heiko_crdt::merkle::NodeSummary,
+        )>,
+    },
+    /// Class B BLAKE3 Merkle leaf payloads and tombstones for `domain`.
+    MerklePut {
+        domain: heiko_crdt::sync::Domain,
+        entries: Vec<(Vec<u8>, Vec<u8>)>,
+        deleted: Vec<Vec<u8>>,
+    },
+    /// Request that the frontend snapshot its [`PersistedReplica`] for
+    /// coalesced background persistence to `replica.cbor`.
+    PersistReplica,
+    /// User-facing alert dialog (`title`, `message`).
+    Alert { title: String, message: String },
+}
+
+/// Low-level I/O side effects requested of the async Tokio channel driver by
+/// [`RemoteMachine`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DriverCommand {
+    /// Abort any in-flight camera scan, TLS probe, or pairing task.
+    AbortPairing,
+    /// Spawn a blocking QR camera scan reporting back under `from`.
+    Scan { from: From },
+    /// Spawn a TLS certificate probe to `address` reporting back under `from`.
+    Probe { from: From, address: Address },
+    /// Spawn `client::pair` + credential persistence reporting back under
+    /// `from`.
+    Pair {
+        from: From,
+        address: Address,
+        fingerprint: Fingerprint,
+        secret: PairingSecret,
+        name: String,
+        replica: ReplicaId,
+    },
+    /// Abort any in-flight session connect, reader loop, or backoff timer.
+    AbortSession,
+    /// Promote pre-opened paired connection `conn_id` as active session `from`
+    /// and spawn its `Down` reader loop.
+    ActivatePairedConnection { from: From, conn_id: u64 },
+    /// Spawn `client::resume` for session `from`.
+    ConnectSession {
+        from: From,
+        credentials: Credentials,
+        replica: ReplicaId,
+        last_seq: Option<FeedCursor>,
+    },
+    /// Schedule a reconnect timer of `delay` reporting `SessionRetryReady`
+    /// under `from`.
+    WaitRetry { from: From, delay: Duration },
+    /// Remove `remote.cbor` from disk before surfacing revocation/forget UI.
+    DeleteCredentials,
+    /// Remove `replica.cbor` from disk strictly before updating `outbox.cbor`'s
+    /// `target_host`, so a crash before the UI thread resets its local CRDT can
+    /// never reload the previous computer's replica under the new `host_id`.
+    DeleteReplica,
+    /// Persist `snapshot` to `outbox.cbor` and only after `fsync` transmit any
+    /// `then_send` frames over connection `conn_id`.
+    SaveOutbox {
+        snapshot: Outbox,
+        then_send: Option<(u64, Vec<Up>)>,
+    },
+    /// Send an ephemeral read-only frame directly over live connection
+    /// `conn_id` without touching `Outbox`.
+    SendEphemeral { conn_id: u64, up: Up },
+}
+
+/// Ordered frontend updates and I/O commands produced by one synchronous step
+/// of [`RemoteMachine`].
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct MachineStep {
+    pub outs: Vec<RemoteOut>,
+    pub commands: Vec<DriverCommand>,
+}
+
+impl MachineStep {
+    pub fn is_empty(&self) -> bool {
+        self.outs.is_empty() && self.commands.is_empty()
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Orthogonal `statig` Machine 1: PairingFlow
+// ---------------------------------------------------------------------------
+
+mod pairing_flow {
+    use heiko_remote::{
+        Address,
+        Fingerprint,
+        PairingCode,
+        PairingSecret,
+        ReplicaId,
+    };
+    use statig::{
+        Outcome::{self, Handled, Super, Transition},
+        state_machine,
+    };
+
+    use super::{DriverCommand, From, PairedSession, RemoteOut};
+    use crate::pairing::{PairingUpdate, Progress};
+
+    pub enum PairingInput {
+        Scan,
+        Typed {
+            address: Address,
+            secret: PairingSecret,
+        },
+        Trust(Fingerprint),
+        Cancel,
+        Forget,
+        ScanFinished {
+            from: From,
+            result: Result<Option<String>, String>,
+        },
+        ProbeFinished {
+            from: From,
+            result: Result<Fingerprint, String>,
+        },
+        PairFinished {
+            from: From,
+            result: Result<PairedSession, String>,
+        },
+    }
+
+    pub struct PairingContext {
+        pub(super) phone_name: String,
+        pub(super) replica: ReplicaId,
+        pub(super) outs: Vec<RemoteOut>,
+        pub(super) commands: Vec<DriverCommand>,
+        pub(super) paired: Option<PairedSession>,
+    }
+
+    impl PairingContext {
+        fn progress(&mut self, progress: Progress) {
+            self.outs
+                .push(RemoteOut::Pairing(PairingUpdate::Progress(progress)));
+        }
+    }
+
+    #[derive(Debug, Clone, Default)]
+    pub struct PairingFlow {
+        pub(super) generation: u64,
+    }
+
+    #[state_machine(
+        initial = "PairingState::idle()",
+        state(name = "PairingState", derive(Debug, Clone, PartialEq, Eq))
+    )]
+    impl PairingFlow {
+        /// No pairing attempt in progress.
+        #[state(superstate = "root")]
+        fn idle(
+            &mut self,
+            context: &mut PairingContext,
+            event: &PairingInput,
+        ) -> Outcome<PairingState> {
+            let _ = (self, context, event);
+            Super
+        }
+
+        /// Waiting for the QR camera scanner to return a pairing code.
+        #[state(superstate = "active")]
+        fn scanning(
+            &mut self,
+            context: &mut PairingContext,
+            event: &PairingInput,
+        ) -> Outcome<PairingState> {
+            match event {
+                PairingInput::ScanFinished { from, result } => {
+                    if *from != From::Pairing(self.generation) {
+                        return Handled;
+                    }
+                    match result {
+                        Ok(None) => {
+                            context.progress(Progress::Idle);
+                            context.outs.push(RemoteOut::NavigateBack);
+                            Transition(PairingState::idle())
+                        }
+                        Err(error) => {
+                            context.progress(Progress::Failed(error.clone()));
+                            Transition(PairingState::idle())
+                        }
+                        Ok(Some(text)) => match text.parse::<PairingCode>() {
+                            Ok(code) => {
+                                context.progress(Progress::Connecting {
+                                    address: code.address.clone(),
+                                });
+                                context.progress(Progress::Pairing {
+                                    address: code.address.clone(),
+                                    fingerprint: code.fingerprint,
+                                });
+                                context.commands.push(DriverCommand::Pair {
+                                    from: From::Pairing(self.generation),
+                                    address: code.address.clone(),
+                                    fingerprint: code.fingerprint,
+                                    secret: code.secret,
+                                    name: context.phone_name.clone(),
+                                    replica: context.replica,
+                                });
+                                Transition(PairingState::trading(
+                                    code.address,
+                                    code.fingerprint,
+                                ))
+                            }
+                            Err(_) => {
+                                context.progress(Progress::Failed(
+                                    "That is not a heiko pairing code. On \
+                                     your computer, open heiko › Phones and \
+                                     show the code."
+                                        .into(),
+                                ));
+                                Transition(PairingState::idle())
+                            }
+                        },
+                    }
+                }
+                _ => Super,
+            }
+        }
+
+        /// Probing a typed address to fetch its TLS certificate fingerprint
+        /// before sending the one-time secret.
+        #[state(superstate = "active")]
+        fn probing_typed(
+            &mut self,
+            address: &mut Address,
+            secret: &mut PairingSecret,
+            context: &mut PairingContext,
+            event: &PairingInput,
+        ) -> Outcome<PairingState> {
+            match event {
+                PairingInput::ProbeFinished { from, result } => {
+                    if *from != From::Pairing(self.generation) {
+                        return Handled;
+                    }
+                    match result {
+                        Ok(fingerprint) => {
+                            context.progress(Progress::Compare {
+                                address: address.clone(),
+                                fingerprint: *fingerprint,
+                            });
+                            Transition(PairingState::awaiting_trust(
+                                address.clone(),
+                                secret.clone(),
+                                *fingerprint,
+                            ))
+                        }
+                        Err(message) => {
+                            context.progress(Progress::Failed(message.clone()));
+                            Transition(PairingState::idle())
+                        }
+                    }
+                }
+                _ => Super,
+            }
+        }
+
+        /// Waiting for the person to confirm the probed TLS certificate
+        /// fingerprint matches what the computer displays.
+        #[state(superstate = "active")]
+        fn awaiting_trust(
+            &mut self,
+            address: &mut Address,
+            secret: &mut PairingSecret,
+            fingerprint: &mut Fingerprint,
+            context: &mut PairingContext,
+            event: &PairingInput,
+        ) -> Outcome<PairingState> {
+            match event {
+                PairingInput::Trust(trusted) => {
+                    if trusted != fingerprint {
+                        return Handled;
+                    }
+                    self.generation += 1;
+                    let from = From::Pairing(self.generation);
+                    context.commands.push(DriverCommand::AbortPairing);
+                    context.progress(Progress::Pairing {
+                        address: address.clone(),
+                        fingerprint: *fingerprint,
+                    });
+                    context.commands.push(DriverCommand::Pair {
+                        from,
+                        address: address.clone(),
+                        fingerprint: *fingerprint,
+                        secret: secret.clone(),
+                        name: context.phone_name.clone(),
+                        replica: context.replica,
+                    });
+                    Transition(PairingState::trading(
+                        address.clone(),
+                        *fingerprint,
+                    ))
+                }
+                _ => Super,
+            }
+        }
+
+        /// Trading the pairing secret for a device token against a verified
+        /// certificate fingerprint.
+        #[state(superstate = "active")]
+        fn trading(
+            &mut self,
+            address: &mut Address,
+            fingerprint: &mut Fingerprint,
+            context: &mut PairingContext,
+            event: &PairingInput,
+        ) -> Outcome<PairingState> {
+            let _ = (address, fingerprint);
+            match event {
+                PairingInput::PairFinished { from, result } => {
+                    if *from != From::Pairing(self.generation) {
+                        return Handled;
+                    }
+                    match result {
+                        Ok(paired) => {
+                            context.paired = Some(paired.clone());
+                            Transition(PairingState::idle())
+                        }
+                        Err(message) => {
+                            context.progress(Progress::Failed(message.clone()));
+                            Transition(PairingState::idle())
+                        }
+                    }
+                }
+                _ => Super,
+            }
+        }
+
+        /// Superstate for any in-flight pairing step (`scanning`,
+        /// `probing_typed`, `awaiting_trust`, `trading`): cancelling or
+        /// forgetting bumps the generation, aborts any running pairing task,
+        /// and drops typed secrets.
+        #[superstate(superstate = "root")]
+        fn active(
+            &mut self,
+            context: &mut PairingContext,
+            event: &PairingInput,
+        ) -> Outcome<PairingState> {
+            match event {
+                PairingInput::Cancel | PairingInput::Forget => {
+                    self.generation += 1;
+                    context.commands.push(DriverCommand::AbortPairing);
+                    Transition(PairingState::idle())
+                }
+                _ => Super,
+            }
+        }
+
+        /// Root superstate handling new pairing initiation from any state and
+        /// dropping stale async outcomes with zero side effects.
+        #[superstate]
+        fn root(
+            &mut self,
+            context: &mut PairingContext,
+            event: &PairingInput,
+        ) -> Outcome<PairingState> {
+            match event {
+                PairingInput::Scan => {
+                    self.generation += 1;
+                    let from = From::Pairing(self.generation);
+                    context.commands.push(DriverCommand::AbortPairing);
+                    context.commands.push(DriverCommand::Scan { from });
+                    Transition(PairingState::scanning())
+                }
+                PairingInput::Typed { address, secret } => {
+                    self.generation += 1;
+                    let from = From::Pairing(self.generation);
+                    context.commands.push(DriverCommand::AbortPairing);
+                    context.commands.push(DriverCommand::Probe {
+                        from,
+                        address: address.clone(),
+                    });
+                    Transition(PairingState::probing_typed(
+                        address.clone(),
+                        secret.clone(),
+                    ))
+                }
+                PairingInput::Trust(_)
+                | PairingInput::Cancel
+                | PairingInput::Forget
+                | PairingInput::ScanFinished { .. }
+                | PairingInput::ProbeFinished { .. }
+                | PairingInput::PairFinished { .. } => Handled,
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Orthogonal `statig` Machine 2: SessionFlow
+// ---------------------------------------------------------------------------
+
+mod session_flow {
+    use std::time::Duration;
+
+    use heiko_remote::{
+        Credentials,
+        DotContext,
+        Down,
+        FeedCursor,
+        Up,
+        outbox::Outbox,
+    };
+    use statig::{
+        Outcome::{self, Handled, Super, Transition},
+        state_machine,
+    };
+
+    use super::{
+        DriverCommand,
+        From,
+        PairedSession,
+        RemoteOut,
+        SessionFailure,
+        TRIES,
+        computer_of,
+        persists_replica,
+        retry_backoff,
+        updates,
+    };
+    use crate::{
+        pairing::{PairStep, PairingUpdate},
+        update::HostUpdate,
+    };
+
+    pub enum SessionInput {
+        Boot {
+            credentials: Credentials,
+        },
+        ActivatePaired {
+            paired: PairedSession,
+        },
+        Retry,
+        Forget,
+        Connected {
+            from: From,
+            conn_id: u64,
+            executed: DotContext,
+        },
+        ConnectFailed {
+            from: From,
+            failure: SessionFailure,
+        },
+        Down {
+            from: From,
+            cursor: Option<FeedCursor>,
+            down: Down,
+        },
+        Disconnected {
+            from: From,
+        },
+        RetryReady {
+            from: From,
+        },
+    }
+
+    pub struct SessionContext {
+        pub(super) outbox: Outbox,
+        pub(super) outs: Vec<RemoteOut>,
+        pub(super) commands: Vec<DriverCommand>,
+    }
+
+    impl SessionContext {
+        fn start_connect(
+            &mut self,
+            from: From,
+            credentials: &Credentials,
+            last_seq: Option<FeedCursor>,
+        ) {
+            self.commands.push(DriverCommand::ConnectSession {
+                from,
+                credentials: credentials.clone(),
+                replica: self.outbox.replica(),
+                last_seq,
+            });
+        }
+
+        fn activate_paired(&mut self, from: From, paired: &PairedSession) {
+            let computer = computer_of(&paired.credentials);
+            let switched = self.outbox.bind_host(paired.credentials.host_id);
+            if switched {
+                self.commands.push(DriverCommand::DeleteReplica);
+                self.outs.push(RemoteOut::ResetCrdt);
+                self.outs.push(RemoteOut::PersistReplica);
+            }
+            self.outbox.acknowledge(&paired.executed);
+            let pending: Vec<Up> = self.outbox.pending().collect();
+            let unsent = self.outbox.len();
+            let then_send =
+                (!pending.is_empty()).then_some((paired.conn_id, pending));
+            self.commands.push(DriverCommand::ActivatePairedConnection {
+                from,
+                conn_id: paired.conn_id,
+            });
+            self.commands.push(DriverCommand::SaveOutbox {
+                snapshot: self.outbox.clone(),
+                then_send,
+            });
+            self.outs.push(RemoteOut::Pairing(PairingUpdate::Paired(
+                computer.clone(),
+            )));
+            self.outs
+                .push(RemoteOut::Pairing(PairingUpdate::Unsent(unsent)));
+            if let Some(error) = &paired.store_error {
+                self.outs.push(RemoteOut::Alert {
+                    title: "Paired, but heiko could not save it".into(),
+                    message: format!(
+                        "The phone will pair again next time: {error}"
+                    ),
+                });
+            }
+            self.outs
+                .push(RemoteOut::Pairing(PairingUpdate::Connected(computer)));
+            self.outs
+                .push(RemoteOut::Pairing(PairingUpdate::Unsent(unsent)));
+        }
+
+        fn on_connected(
+            &mut self,
+            credentials: &Credentials,
+            conn_id: u64,
+            executed: &DotContext,
+        ) {
+            let computer = computer_of(credentials);
+            self.outbox.acknowledge(executed);
+            let pending: Vec<Up> = self.outbox.pending().collect();
+            let unsent = self.outbox.len();
+            let then_send = (!pending.is_empty()).then_some((conn_id, pending));
+            self.commands.push(DriverCommand::SaveOutbox {
+                snapshot: self.outbox.clone(),
+                then_send,
+            });
+            self.outs
+                .push(RemoteOut::Pairing(PairingUpdate::Connected(computer)));
+            self.outs
+                .push(RemoteOut::Pairing(PairingUpdate::Unsent(unsent)));
+        }
+
+        fn on_revoked(&mut self, host: &str) {
+            self.commands.push(DriverCommand::AbortSession);
+            self.commands.push(DriverCommand::DeleteCredentials);
+            self.outs.push(RemoteOut::Pairing(PairingUpdate::Unsent(0)));
+            self.outs.push(RemoteOut::StartPairing(PairStep::Welcome));
+            self.outs.push(RemoteOut::Alert {
+                title: format!("{host} no longer knows this phone"),
+                message: "It was revoked on the computer. Pair it again with \
+                          a new code."
+                    .into(),
+            });
+        }
+
+        fn on_rejected(
+            &mut self,
+            credentials: &Credentials,
+            tries: u32,
+            reason: String,
+            from: From,
+            delay: Duration,
+        ) {
+            self.outs.push(RemoteOut::Pairing(PairingUpdate::Rejected {
+                computer: computer_of(credentials),
+                tries,
+                reason,
+            }));
+            self.commands.push(DriverCommand::WaitRetry { from, delay });
+        }
+
+        fn on_unreachable(
+            &mut self,
+            credentials: &Credentials,
+            tries: u32,
+            from: From,
+            delay: Duration,
+        ) {
+            if tries >= TRIES {
+                self.outs.push(RemoteOut::Pairing(
+                    PairingUpdate::Unreachable {
+                        computer: computer_of(credentials),
+                        tries,
+                    },
+                ));
+            }
+            self.commands.push(DriverCommand::WaitRetry { from, delay });
+        }
+
+        fn on_down(
+            &mut self,
+            last_seq: &mut Option<FeedCursor>,
+            cursor: Option<FeedCursor>,
+            down: Down,
+        ) {
+            if let Down::Ack { up } = down {
+                self.outbox.taken(up);
+                self.commands.push(DriverCommand::SaveOutbox {
+                    snapshot: self.outbox.clone(),
+                    then_send: None,
+                });
+                self.outs.push(RemoteOut::Pairing(PairingUpdate::Unsent(
+                    self.outbox.len(),
+                )));
+                return;
+            }
+            for update in updates(down) {
+                match update {
+                    HostUpdate::RootHeartbeat(root) => {
+                        self.outs.push(RemoteOut::RootHeartbeat(root));
+                    }
+                    HostUpdate::MerkleReply { domain, answers } => {
+                        self.outs
+                            .push(RemoteOut::MerkleReply { domain, answers });
+                    }
+                    HostUpdate::MerklePut {
+                        domain,
+                        entries,
+                        deleted,
+                    } => {
+                        self.outs.push(RemoteOut::MerklePut {
+                            domain,
+                            entries,
+                            deleted,
+                        });
+                        self.outs.push(RemoteOut::PersistReplica);
+                    }
+                    other => {
+                        let persist = persists_replica(&other);
+                        self.outs.push(RemoteOut::Host(other));
+                        if persist {
+                            self.outs.push(RemoteOut::PersistReplica);
+                        }
+                    }
+                }
+            }
+            if let Some(cursor) = cursor {
+                *last_seq = Some(cursor);
+            }
+        }
+
+        fn on_disconnected(&mut self, from: From, delay: Duration) {
+            self.commands.push(DriverCommand::WaitRetry { from, delay });
+        }
+    }
+
+    #[derive(Debug, Clone, Default)]
+    pub struct SessionFlow {
+        pub(super) generation: u64,
+    }
+
+    #[state_machine(
+        initial = "SessionState::unpaired()",
+        state(name = "SessionState", derive(Debug, Clone, PartialEq, Eq))
+    )]
+    impl SessionFlow {
+        /// No paired computer (cold unpaired start, revoked, or forgotten).
+        #[state(superstate = "root")]
+        fn unpaired(
+            &mut self,
+            context: &mut SessionContext,
+            event: &SessionInput,
+        ) -> Outcome<SessionState> {
+            let _ = (self, context, event);
+            Super
+        }
+
+        /// Attempting `client::resume` against the paired computer.
+        #[state(superstate = "paired")]
+        fn connecting(
+            &mut self,
+            credentials: &mut Credentials,
+            failures: &mut u32,
+            last_seq: &mut Option<FeedCursor>,
+            retry_queued: &mut bool,
+            context: &mut SessionContext,
+            event: &SessionInput,
+        ) -> Outcome<SessionState> {
+            match event {
+                SessionInput::Retry => {
+                    *retry_queued = true;
+                    Handled
+                }
+                SessionInput::Connected {
+                    from,
+                    conn_id,
+                    executed,
+                } => {
+                    if *from != From::Session(self.generation) {
+                        return Handled;
+                    }
+                    *failures = 0;
+                    *retry_queued = false;
+                    context.on_connected(credentials, *conn_id, executed);
+                    Transition(SessionState::connected(
+                        credentials.clone(),
+                        0,
+                        *last_seq,
+                        *conn_id,
+                    ))
+                }
+                SessionInput::ConnectFailed { from, failure } => {
+                    if *from != From::Session(self.generation) {
+                        return Handled;
+                    }
+                    match failure {
+                        SessionFailure::Revoked => {
+                            let host = credentials.host.clone();
+                            self.generation += 1;
+                            context.on_revoked(&host);
+                            Transition(SessionState::unpaired())
+                        }
+                        SessionFailure::Rejected { reason } => {
+                            *failures += 1;
+                            let delay = if *retry_queued {
+                                Duration::ZERO
+                            } else {
+                                retry_backoff(*failures)
+                            };
+                            context.on_rejected(
+                                credentials,
+                                *failures,
+                                reason.clone(),
+                                From::Session(self.generation),
+                                delay,
+                            );
+                            Transition(SessionState::backing_off(
+                                credentials.clone(),
+                                *failures,
+                                *last_seq,
+                            ))
+                        }
+                        SessionFailure::Unreachable => {
+                            *failures += 1;
+                            let delay = if *retry_queued {
+                                Duration::ZERO
+                            } else {
+                                retry_backoff(*failures)
+                            };
+                            context.on_unreachable(
+                                credentials,
+                                *failures,
+                                From::Session(self.generation),
+                                delay,
+                            );
+                            Transition(SessionState::backing_off(
+                                credentials.clone(),
+                                *failures,
+                                *last_seq,
+                            ))
+                        }
+                    }
+                }
+                _ => Super,
+            }
+        }
+
+        /// Live authenticated connection `conn_id` streaming `Down` frames and
+        /// accepting live `Up` frames.
+        #[state(superstate = "paired")]
+        fn connected(
+            &mut self,
+            credentials: &mut Credentials,
+            failures: &mut u32,
+            last_seq: &mut Option<FeedCursor>,
+            conn_id: &mut u64,
+            context: &mut SessionContext,
+            event: &SessionInput,
+        ) -> Outcome<SessionState> {
+            let _ = conn_id;
+            match event {
+                SessionInput::Down { from, cursor, down } => {
+                    if *from != From::Session(self.generation) {
+                        return Handled;
+                    }
+                    context.on_down(last_seq, *cursor, down.clone());
+                    Handled
+                }
+                SessionInput::Disconnected { from } => {
+                    if *from != From::Session(self.generation) {
+                        return Handled;
+                    }
+                    let delay = retry_backoff(*failures);
+                    context
+                        .on_disconnected(From::Session(self.generation), delay);
+                    Transition(SessionState::backing_off(
+                        credentials.clone(),
+                        *failures,
+                        *last_seq,
+                    ))
+                }
+                _ => Super,
+            }
+        }
+
+        /// Waiting for exponential backoff or manual `PairRequest::Retry`
+        /// before the next `client::resume` attempt.
+        #[state(superstate = "paired")]
+        fn backing_off(
+            &mut self,
+            credentials: &mut Credentials,
+            failures: &mut u32,
+            last_seq: &mut Option<FeedCursor>,
+            context: &mut SessionContext,
+            event: &SessionInput,
+        ) -> Outcome<SessionState> {
+            match event {
+                SessionInput::Retry => {
+                    let from = From::Session(self.generation);
+                    context.start_connect(from, credentials, *last_seq);
+                    Transition(SessionState::connecting(
+                        credentials.clone(),
+                        *failures,
+                        *last_seq,
+                        false,
+                    ))
+                }
+                SessionInput::RetryReady { from } => {
+                    if *from != From::Session(self.generation) {
+                        return Handled;
+                    }
+                    context.start_connect(*from, credentials, *last_seq);
+                    Transition(SessionState::connecting(
+                        credentials.clone(),
+                        *failures,
+                        *last_seq,
+                        false,
+                    ))
+                }
+                _ => Super,
+            }
+        }
+
+        /// Superstate for all paired states (`connecting`, `connected`,
+        /// `backing_off`): replacing or forgetting an active session aborts its
+        /// background task and advances `generation`.
+        #[superstate(superstate = "root")]
+        fn paired(
+            &mut self,
+            credentials: &mut Credentials,
+            failures: &mut u32,
+            last_seq: &mut Option<FeedCursor>,
+            context: &mut SessionContext,
+            event: &SessionInput,
+        ) -> Outcome<SessionState> {
+            let _ = (credentials, failures, last_seq);
+            match event {
+                SessionInput::Forget => {
+                    self.generation += 1;
+                    context.commands.push(DriverCommand::AbortSession);
+                    Transition(SessionState::unpaired())
+                }
+                SessionInput::Boot { .. }
+                | SessionInput::ActivatePaired { .. } => {
+                    context.commands.push(DriverCommand::AbortSession);
+                    Super
+                }
+                _ => Handled,
+            }
+        }
+
+        /// Root superstate handling initial boot, activation of a newly paired
+        /// session, and ignoring stale events with zero side effects.
+        #[superstate]
+        fn root(
+            &mut self,
+            context: &mut SessionContext,
+            event: &SessionInput,
+        ) -> Outcome<SessionState> {
+            match event {
+                SessionInput::Boot { credentials } => {
+                    self.generation += 1;
+                    let from = From::Session(self.generation);
+                    context.start_connect(from, credentials, None);
+                    Transition(SessionState::connecting(
+                        credentials.clone(),
+                        0,
+                        None,
+                        false,
+                    ))
+                }
+                SessionInput::ActivatePaired { paired } => {
+                    self.generation += 1;
+                    let from = From::Session(self.generation);
+                    context.activate_paired(from, paired);
+                    Transition(SessionState::connected(
+                        paired.credentials.clone(),
+                        0,
+                        None,
+                        paired.conn_id,
+                    ))
+                }
+                SessionInput::Retry
+                | SessionInput::Forget
+                | SessionInput::Connected { .. }
+                | SessionInput::ConnectFailed { .. }
+                | SessionInput::Down { .. }
+                | SessionInput::Disconnected { .. }
+                | SessionInput::RetryReady { .. } => Handled,
+            }
+        }
+    }
+}
+
+use self::{
+    pairing_flow::{PairingContext, PairingInput},
+    session_flow::{SessionContext, SessionInput},
+};
+
+// ---------------------------------------------------------------------------
+// Composed Sans-IO RemoteMachine
+// ---------------------------------------------------------------------------
+
+/// Synchronous, toolkit-free `statig` state machine coordinating the phone
+/// remote's pairing flow, session connection/retry lifecycle, and durable
+/// [`Outbox`].
+#[derive(Clone)]
+pub struct RemoteMachine {
+    phone_name: String,
+    outbox: Outbox,
+    pairing: StateMachine<PairingFlow>,
+    session: StateMachine<SessionFlow>,
+}
+
+impl std::fmt::Debug for RemoteMachine {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("RemoteMachine")
+            .field("phone_name", &self.phone_name)
+            .field("pairing_gen", &self.pairing.inner().generation)
+            .field("pairing_state", self.pairing.state())
+            .field("session_gen", &self.session.inner().generation)
+            .field("session_state", self.session.state())
+            .field("outbox_len", &self.outbox.len())
+            .finish()
+    }
+}
+
+impl RemoteMachine {
+    /// Creates an unpaired [`RemoteMachine`] with no active session.
+    pub fn new(phone_name: impl Into<String>, outbox: Outbox) -> Self {
+        Self {
+            phone_name: phone_name.into(),
+            outbox,
+            pairing: PairingFlow::default().state_machine(),
+            session: SessionFlow::default().state_machine(),
+        }
+    }
+
+    /// Initializes [`RemoteMachine`] from cold-start persisted state
+    /// (`remote.cbor`, `outbox.cbor`, and optional `replica.cbor`), returning
+    /// the machine and initial [`MachineStep`] side effects.
+    pub fn boot(
+        phone_name: String,
+        credentials: Option<Credentials>,
+        mut outbox: Outbox,
+        persisted_replica: Option<PersistedReplica>,
+    ) -> (Self, MachineStep) {
+        let mut step = MachineStep::default();
+
+        // If the app closed between writing new credentials and processing
+        // `Paired`, the persisted outbox and replica belong to the previous
+        // computer and must not merge into the new one.
+        let switched = credentials
+            .as_ref()
+            .is_some_and(|creds| outbox.bind_host(creds.host_id));
+        let replica_to_restore =
+            (!switched).then_some(persisted_replica).flatten();
+        if let Some(replica) = replica_to_restore {
+            step.outs.push(RemoteOut::RestoreReplica(Box::new(replica)));
+        } else {
+            step.outs.push(RemoteOut::RestoreClassA(Box::new(
+                PersistedClassA::new(ReplicaId::random()),
+            )));
+        }
+
+        if switched {
+            step.commands.push(DriverCommand::DeleteReplica);
+            step.commands.push(DriverCommand::SaveOutbox {
+                snapshot: outbox.clone(),
+                then_send: None,
+            });
+            step.outs.push(RemoteOut::PersistReplica);
+        }
+
+        let unsent = outbox.len();
+        step.outs.push(RemoteOut::PhoneName(phone_name.clone()));
+
+        let mut machine = Self::new(phone_name, outbox);
+        match credentials {
+            Some(credentials) => {
+                step.outs.push(RemoteOut::Pairing(PairingUpdate::Reaching {
+                    address: credentials.address.clone(),
+                }));
+                if unsent > 0 {
+                    step.outs.push(RemoteOut::Pairing(PairingUpdate::Unsent(
+                        unsent,
+                    )));
+                }
+                machine.run_session(
+                    &SessionInput::Boot { credentials },
+                    &mut step,
+                );
+            }
+            None => {
+                step.outs.push(RemoteOut::StartPairing(PairStep::Welcome));
+            }
+        }
+
+        (machine, step)
+    }
+
+    /// Current `(pairing_state, session_state)` pair (compare via `.state()`).
+    pub fn state(&self) -> (&PairingState, &SessionState) {
+        (self.pairing.state(), self.session.state())
+    }
+
+    /// Current `statig` state of the pairing flow.
+    pub fn pairing_state(&self) -> &PairingState {
+        self.pairing.state()
+    }
+
+    /// Current `statig` state of the session lifecycle.
+    pub fn session_state(&self) -> &SessionState {
+        self.session.state()
+    }
+
+    /// Current pairing generation counter (`0` before any pairing attempt).
+    pub fn pairing_gen(&self) -> u64 {
+        self.pairing.inner().generation
+    }
+
+    /// Current session generation counter (`0` before any session starts).
+    pub fn session_gen(&self) -> u64 {
+        self.session.inner().generation
+    }
+
+    /// Durable outbox tracking unacknowledged requests and stable [`ReplicaId`].
+    pub fn outbox(&self) -> &Outbox {
+        &self.outbox
+    }
+
+    /// Active paired [`Credentials`], if paired.
+    pub fn credentials(&self) -> Option<&Credentials> {
+        match self.session.state() {
+            SessionState::Unpaired {} => None,
+            SessionState::Connecting { credentials, .. }
+            | SessionState::Connected { credentials, .. }
+            | SessionState::BackingOff { credentials, .. } => Some(credentials),
+        }
+    }
+
+    /// Active live connection id if currently in `SessionState::Connected`.
+    pub fn active_connection(&self) -> Option<u64> {
+        match self.session.state() {
+            SessionState::Connected { conn_id, .. } => Some(*conn_id),
+            _ => None,
+        }
+    }
+
+    /// Consecutive failed `resume` attempts in the current session (`0` when
+    /// unpaired or connected).
+    pub fn consecutive_failures(&self) -> u32 {
+        match self.session.state() {
+            SessionState::Unpaired {} => 0,
+            SessionState::Connecting { failures, .. }
+            | SessionState::Connected { failures, .. }
+            | SessionState::BackingOff { failures, .. } => *failures,
+        }
+    }
+
+    /// Highest applied [`FeedCursor`] in the current session, if any.
+    pub fn last_cursor(&self) -> Option<FeedCursor> {
+        match self.session.state() {
+            SessionState::Unpaired {} => None,
+            SessionState::Connecting { last_seq, .. }
+            | SessionState::Connected { last_seq, .. }
+            | SessionState::BackingOff { last_seq, .. } => *last_seq,
+        }
+    }
+
+    /// Advances the state machine synchronously by one [`MachineEvent`],
+    /// returning ordered [`RemoteOut`]s and [`DriverCommand`]s.
+    pub fn handle(&mut self, event: MachineEvent) -> MachineStep {
+        let mut step = MachineStep::default();
+        match event {
+            MachineEvent::Workspace(WorkspaceEvent::Pair(request)) => {
+                match request {
+                    PairRequest::Scan => {
+                        self.run_pairing(&PairingInput::Scan, &mut step);
+                    }
+                    PairRequest::Typed { address, secret } => {
+                        self.run_pairing(
+                            &PairingInput::Typed { address, secret },
+                            &mut step,
+                        );
+                    }
+                    PairRequest::Trust(fingerprint) => {
+                        self.run_pairing(
+                            &PairingInput::Trust(fingerprint),
+                            &mut step,
+                        );
+                    }
+                    PairRequest::Name(name) => {
+                        self.queue_up(PhoneUp::Name(name), true, &mut step);
+                    }
+                    PairRequest::Retry => {
+                        self.run_session(&SessionInput::Retry, &mut step);
+                    }
+                    PairRequest::Cancel => {
+                        self.run_pairing(&PairingInput::Cancel, &mut step);
+                    }
+                }
+            }
+            MachineEvent::Workspace(ws_event) => {
+                if !ws_event.from_phone() {
+                    return step;
+                }
+                if ws_event.class_a_stamp().is_some() {
+                    step.outs.push(RemoteOut::PersistReplica);
+                }
+                self.queue_up(PhoneUp::Event(ws_event), true, &mut step);
+            }
+            MachineEvent::SendUp(up) => {
+                let emit_unsent = !up.is_ephemeral();
+                self.queue_up(up, emit_unsent, &mut step);
+            }
+            MachineEvent::Forget => {
+                self.run_pairing(&PairingInput::Forget, &mut step);
+                self.run_session(&SessionInput::Forget, &mut step);
+                step.commands.push(DriverCommand::DeleteCredentials);
+                step.commands.push(DriverCommand::DeleteReplica);
+                self.outbox.taken(u64::MAX);
+                step.commands.push(DriverCommand::SaveOutbox {
+                    snapshot: self.outbox.clone(),
+                    then_send: None,
+                });
+                step.outs.push(RemoteOut::ResetCrdt);
+                step.outs.push(RemoteOut::PersistReplica);
+                step.outs.push(RemoteOut::Pairing(PairingUpdate::Unsent(0)));
+                step.outs.push(RemoteOut::StartPairing(PairStep::Welcome));
+            }
+            MachineEvent::ScanFinished { from, result } => {
+                self.run_pairing(
+                    &PairingInput::ScanFinished { from, result },
+                    &mut step,
+                );
+            }
+            MachineEvent::ProbeFinished { from, result } => {
+                self.run_pairing(
+                    &PairingInput::ProbeFinished { from, result },
+                    &mut step,
+                );
+            }
+            MachineEvent::PairFinished { from, result } => {
+                if let Some(paired) = self.run_pairing(
+                    &PairingInput::PairFinished { from, result },
+                    &mut step,
+                ) {
+                    self.run_session(
+                        &SessionInput::ActivatePaired { paired },
+                        &mut step,
+                    );
+                }
+            }
+            MachineEvent::SessionConnected {
+                from,
+                conn_id,
+                executed,
+            } => {
+                self.run_session(
+                    &SessionInput::Connected {
+                        from,
+                        conn_id,
+                        executed,
+                    },
+                    &mut step,
+                );
+            }
+            MachineEvent::SessionConnectFailed { from, failure } => {
+                self.run_session(
+                    &SessionInput::ConnectFailed { from, failure },
+                    &mut step,
+                );
+            }
+            MachineEvent::SessionDown { from, cursor, down } => {
+                self.run_session(
+                    &SessionInput::Down { from, cursor, down },
+                    &mut step,
+                );
+            }
+            MachineEvent::SessionDisconnected { from } => {
+                self.run_session(
+                    &SessionInput::Disconnected { from },
+                    &mut step,
+                );
+            }
+            MachineEvent::SessionRetryReady { from } => {
+                self.run_session(&SessionInput::RetryReady { from }, &mut step);
+            }
+        }
+        step
+    }
+
+    fn run_pairing(
+        &mut self,
+        input: &PairingInput,
+        step: &mut MachineStep,
+    ) -> Option<PairedSession> {
+        let mut ctx = PairingContext {
+            phone_name: self.phone_name.clone(),
+            replica: self.outbox.replica(),
+            outs: Vec::new(),
+            commands: Vec::new(),
+            paired: None,
+        };
+        self.pairing.handle_with_context(input, &mut ctx);
+        step.outs.extend(ctx.outs);
+        step.commands.extend(ctx.commands);
+        ctx.paired
+    }
+
+    fn run_session(&mut self, input: &SessionInput, step: &mut MachineStep) {
+        let outbox = std::mem::replace(
+            &mut self.outbox,
+            Outbox::with_replica(ReplicaId::from_bytes([0; 16])),
+        );
+        let mut ctx = SessionContext {
+            outbox,
+            outs: Vec::new(),
+            commands: Vec::new(),
+        };
+        self.session.handle_with_context(input, &mut ctx);
+        self.outbox = ctx.outbox;
+        step.outs.extend(ctx.outs);
+        step.commands.extend(ctx.commands);
+    }
+
+    fn queue_up(
+        &mut self,
+        up: PhoneUp,
+        emit_unsent: bool,
+        step: &mut MachineStep,
+    ) {
+        let Some(body) = to_computer(&up) else {
+            if emit_unsent {
+                step.outs.push(RemoteOut::Pairing(PairingUpdate::Unsent(
+                    self.outbox.len(),
+                )));
+            }
+            return;
+        };
+        if up.is_ephemeral() {
+            if let Some(conn_id) = self.active_connection() {
+                step.commands.push(DriverCommand::SendEphemeral {
+                    conn_id,
+                    up: Up::Ephemeral { body },
+                });
+            }
+            if emit_unsent {
+                step.outs.push(RemoteOut::Pairing(PairingUpdate::Unsent(
+                    self.outbox.len(),
+                )));
+            }
+            return;
+        }
+        let frame = self.outbox.push(body);
+        let then_send = self
+            .active_connection()
+            .map(|conn_id| (conn_id, vec![frame]));
+        step.commands.push(DriverCommand::SaveOutbox {
+            snapshot: self.outbox.clone(),
+            then_send,
+        });
+        if emit_unsent {
+            step.outs.push(RemoteOut::Pairing(PairingUpdate::Unsent(
+                self.outbox.len(),
+            )));
+        }
+    }
+}
