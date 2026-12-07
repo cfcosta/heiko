@@ -1,8 +1,10 @@
 //! heiko's cross-platform Rune interface.
 
 pub mod bridge;
+pub mod plugins;
 pub mod screen_runner;
 pub mod screens;
+pub mod setup_screen;
 pub mod shell;
 pub mod state;
 

@@ -35,17 +35,45 @@ use rune::{
     tok,
 };
 
-use crate::state::{
-    InboxItem,
-    RunStatus,
-    RunSummary,
-    RuneShellState,
-    ShellAction,
-    ShellLayout,
-    ShellRoute,
-    SpineStep,
-    SpineStepState,
-    TranscriptItem,
+use heiko_ui_plugin::{
+    points::{
+        self,
+        AtApp,
+        AtCard,
+        AtMessage,
+        AtProject,
+        AtRun,
+    },
+    step::{Receipt, Step},
+};
+use heiko_ui_state::{
+    pairing::PairStep,
+    plugins::{Origin, registry},
+    route::{IssuesView, Route},
+    view::{Item, RunView, ToolCard, ToolState},
+};
+
+use crate::{
+    plugins::{
+        contributions_by,
+        drawn_point,
+        plugin_setup_meta,
+        plugin_tree,
+        with_plugin,
+    },
+    setup_screen::render_setup_shell,
+    state::{
+        InboxItem,
+        RunStatus,
+        RunSummary,
+        RuneShellState,
+        ShellAction,
+        ShellLayout,
+        ShellRoute,
+        SpineStep,
+        SpineStepState,
+        TranscriptItem,
+    },
 };
 
 /// Formats token counts compactly (e.g., `184k`, `1M`) with no dollar amounts.
@@ -108,6 +136,38 @@ fn active_model_name(s: &RuneShellState) -> &str {
 /// Renders the active route inside the shell's main content panel.
 pub fn render_screen(s: &RuneShellState, layout: ShellLayout) -> El {
     let t = Theme::heiko();
+    if s.workspace_backed {
+        let route = s.with_workspace(|ws| ws.route().clone());
+        return match route {
+            Route::Inbox { .. } => inbox_screen(s, layout, &t),
+            Route::NewRun => new_run_screen(s, layout, &t),
+            Route::Run(run_id) => workspace_run_screen(s, &run_id, layout, &t),
+            Route::Runs => runs_phone_screen(s, layout, &t),
+            Route::More => more_phone_screen(s, layout, &t),
+            Route::History => history_screen(s, layout, &t),
+            Route::Models => models_screen(s, layout, &t),
+            Route::Plugins => plugins_screen(s, layout, &t),
+            Route::Repositories => repositories_screen(s, layout, &t),
+            Route::Setup(step) => {
+                render_setup_shell(s, step, layout.is_phone(), &t)
+            }
+            Route::Pair(step) => pairing_screen(s, step, layout, &t),
+            Route::Compare { main, fork } => {
+                compare_screen(s, &main, &fork, layout, &t)
+            }
+            Route::Plan(run_id) => plan_screen(s, &run_id, layout, &t),
+            Route::PullRequest(run_id) => {
+                pull_request_screen(s, &run_id, layout, &t)
+            }
+            Route::Issues { view, .. } => issues_screen(s, view, layout, &t),
+            Route::Issue { issue } => issue_screen(s, &issue, layout, &t),
+            Route::Plugin {
+                plugin,
+                page,
+                params,
+            } => plugin_page_screen(s, &plugin, &page, &params, layout, &t),
+        };
+    }
     match &s.route {
         ShellRoute::Inbox => inbox_screen(s, layout, &t),
         ShellRoute::NewRun => new_run_screen(s, layout, &t),
@@ -116,8 +176,13 @@ pub fn render_screen(s: &RuneShellState, layout: ShellLayout) -> El {
         ShellRoute::Models => models_screen(s, layout, &t),
         ShellRoute::Plugins => plugins_screen(s, layout, &t),
         ShellRoute::Repositories => repositories_screen(s, layout, &t),
-        ShellRoute::Setup => setup_screen(layout, &t),
-        ShellRoute::Pairing => pairing_screen(layout, &t),
+        ShellRoute::Setup => render_setup_shell(
+            s,
+            heiko_ui_state::setup::SetupStep::Welcome,
+            layout.is_phone(),
+            &t,
+        ),
+        ShellRoute::Pairing => pairing_screen(s, PairStep::Welcome, layout, &t),
     }
 }
 
@@ -1092,8 +1157,309 @@ fn history_screen(s: &RuneShellState, layout: ShellLayout, t: &Theme) -> El {
     page_shell(layout, "History", rows, t)
 }
 
+fn content_width(s: &RuneShellState, layout: ShellLayout) -> f32 {
+    let base = s.screen_width();
+    if layout.is_phone() {
+        (base - sp(8.0)).max(200.0)
+    } else {
+        (base - size::SIDEBAR - sp(12.0)).max(320.0)
+    }
+}
+
+fn workspace_run_screen(
+    s: &RuneShellState,
+    run_id: &heiko_agent::tool::RunId,
+    layout: ShellLayout,
+    t: &Theme,
+) -> El {
+    let run_opt = s.with_workspace(|ws| {
+        ws.synced
+            .runs
+            .iter()
+            .find(|r| &r.id == run_id)
+            .cloned()
+    });
+    let Some(run) = run_opt else {
+        return run_screen(s, run_id.0.as_ref(), layout, t);
+    };
+
+    let pad_x = if layout.is_phone() { sp(3.5) } else { sp(6.0) };
+    let is_phone = layout.is_phone();
+    let thread_w = size::THREAD.min(content_width(s, layout));
+    let branch = s
+        .runs
+        .iter()
+        .find(|r| r.id == run.id.0.as_ref())
+        .map(|r| r.branch.clone())
+        .unwrap_or_else(|| "main".to_owned());
+
+    let run_head = col()
+        .w_full()
+        .min_w(0.0)
+        .items_start()
+        .gap(sp(2.5))
+        .pb(sp(3.5))
+        .child(pieces::name_tag(&branch, t))
+        .child(pieces::page_title(&run.title, is_phone, t));
+
+    let mut feed_items: Vec<El> = Vec::new();
+    for (idx, item) in run.items.iter().enumerate() {
+        match item {
+            Item::User(body) => {
+                let at_msg = AtMessage {
+                    run: run.info(),
+                    index: idx,
+                    text: body.clone(),
+                };
+                let custom = drawn_point(s, points::USER_MESSAGE, &at_msg, thread_w);
+                if !custom.is_empty() {
+                    feed_items.push(
+                        col()
+                            .w_full()
+                            .min_w(0.0)
+                            .pb(sp(3.5))
+                            .children(custom),
+                    );
+                } else {
+                    feed_items.push(
+                        col()
+                            .w_full()
+                            .min_w(0.0)
+                            .pb(sp(3.5))
+                            .child(pieces::you_message("C", body, t)),
+                    );
+                }
+            }
+            Item::Text(body) | Item::Heiko(body) => {
+                feed_items.push(
+                    col()
+                        .w_full()
+                        .min_w(0.0)
+                        .pt(sp(2.0))
+                        .pb(sp(3.0))
+                        .child(pieces::feed_line(true, t))
+                        .child(pieces::feed_said(
+                            text(body)
+                                .font(text_style(Type::PROSE))
+                                .color(t.text)
+                                .wrap(),
+                            is_phone,
+                            t,
+                        )),
+                );
+            }
+            Item::Tool(card) => {
+                feed_items.push(render_live_tool_card(
+                    s, &run, card, thread_w, is_phone, t,
+                ));
+            }
+            _ => {}
+        }
+    }
+
+    let at_run = AtRun { run: run.info() };
+    for extra in drawn_point(s, points::RUN_BANNER, &at_run, thread_w) {
+        feed_items.push(extra);
+    }
+
+    let feed = col()
+        .key("run-transcript-scroll")
+        .w_full()
+        .grow(1.0)
+        .min_w(0.0)
+        .min_h(0.0)
+        .items_center()
+        .px(pad_x)
+        .pt(sp(5.0))
+        .pb(sp(2.0))
+        .scroll(ScrollSpec { stick_bottom: true })
+        .child(
+            col()
+                .w_full()
+                .max_w(size::THREAD)
+                .min_w(0.0)
+                .child(run_head)
+                .children(feed_items),
+        );
+
+    let replaced = drawn_point(s, points::COMPOSER, &at_run, thread_w);
+    let composer_inner = if !replaced.is_empty() {
+        col().w_full().min_w(0.0).gap(sp(2.0)).children(replaced)
+    } else {
+        composer_bar(
+            s,
+            layout,
+            "Send",
+            "Steer the run",
+            if is_phone {
+                ComposerLook::Phone
+            } else {
+                ComposerLook::Run
+            },
+            t,
+        )
+    };
+
+    let composer_wrap = col()
+        .w_full()
+        .min_w(0.0)
+        .items_center()
+        .px(pad_x)
+        .pb(sp(4.0))
+        .child(
+            col()
+                .w_full()
+                .max_w(size::THREAD)
+                .min_w(0.0)
+                .child(composer_inner),
+        );
+
+    col()
+        .w_full()
+        .h_full()
+        .min_w(0.0)
+        .min_h(0.0)
+        .child(feed)
+        .child(composer_wrap)
+}
+
+fn render_live_tool_card(
+    s: &RuneShellState,
+    run: &RunView,
+    card: &ToolCard,
+    thread_w: f32,
+    _is_phone: bool,
+    t: &Theme,
+) -> El {
+    let at = AtCard {
+        run: run.info(),
+        call_id: card.call_id.clone(),
+        tool: card.tool.clone(),
+        keys: card.anchors.iter().map(|(_, k)| k.clone()).collect(),
+        data: card.data.clone(),
+        summary: card.summary.clone(),
+        cut: card.cut.as_deref().cloned(),
+    };
+    let (drew, step) = if card.dropped.is_none() {
+        contributions_by(s, points::CARD, &at)
+            .into_iter()
+            .next()
+            .map_or((None, Step::default()), |(p, st)| (Some(p), st))
+    } else {
+        (None, Step::default())
+    };
+
+    let state: Option<State> = if step.waits {
+        Some(State::Asks)
+    } else if step.failed.is_some() {
+        Some(State::Failing)
+    } else if step.going {
+        Some(State::Working)
+    } else {
+        match &card.state {
+            ToolState::Running => Some(State::Working),
+            ToolState::Failed(_) | ToolState::Blocked { .. } => {
+                Some(State::Failing)
+            }
+            ToolState::Flagged { .. } => Some(State::Asks),
+            ToolState::Done { .. } => None,
+        }
+    };
+
+    let mark_text = state
+        .map_or("none".to_owned(), |st| format!("{st:?}").to_lowercase());
+    let lead_glyph = match state {
+        Some(st) => pieces::status_icon(st, t),
+        None => pieces::feed_icon(pieces::tool_icon(&card.tool, step.kind), t),
+    };
+    let lead = row()
+        .key(format!("mark-{}", card.call_id))
+        .role("mark")
+        .label(mark_text)
+        .center_y()
+        .shrink_by(0.0)
+        .child(lead_glyph);
+
+    let subject = step
+        .subject
+        .clone()
+        .unwrap_or_else(|| card.summary.clone());
+    let said = step
+        .receipt
+        .iter()
+        .map(Receipt::text)
+        .collect::<Vec<_>>()
+        .join(" · ");
+    let receipt_text = if !said.is_empty() {
+        said
+    } else {
+        match &card.state {
+            ToolState::Done { summary } => summary.clone().unwrap_or_default(),
+            ToolState::Failed(err) => err.clone(),
+            ToolState::Blocked { reason, .. } => reason.clone(),
+            ToolState::Running | ToolState::Flagged { .. } => String::new(),
+        }
+    };
+
+    let receipt_el = (!receipt_text.is_empty()).then(|| {
+        row()
+            .key(format!("receipt-{}", card.call_id))
+            .role("receipt")
+            .label(receipt_text.clone())
+            .center_y()
+            .shrink_by(0.0)
+            .child(
+                text(&receipt_text)
+                    .font(text_style(Type::CAPTION))
+                    .color(t.dim)
+                    .truncate(),
+            )
+    });
+
+    let is_path = !matches!(step.kind, None | Some(heiko_ui_data::theme::ToolKind::People));
+    let row_el = pieces::feed_row(
+        lead,
+        &card.tool,
+        &subject,
+        is_path,
+        receipt_el,
+        t,
+    );
+
+    let mut out = col()
+        .key(format!("tool-{}", card.call_id))
+        .w_full()
+        .min_w(0.0)
+        .child(pieces::feed_line(true, t))
+        .child(row_el);
+
+    if let (Some(plugin), Some(action_node)) = (drew, step.action.as_ref()) {
+        let origin = Origin {
+            run: Some(run.id.clone()),
+            params: Default::default(),
+        };
+        out = out.child(plugin_tree(
+            s,
+            plugin,
+            &format!("{plugin}-card-{}-action", card.call_id),
+            action_node,
+            origin,
+            thread_w,
+        ));
+    }
+
+    out
+}
+
 fn models_screen(s: &RuneShellState, layout: ShellLayout, t: &Theme) -> El {
-    let mut rows = col().w_full().min_w(0.0).gap(sp(2.0));
+    let mut rows = col().w_full().min_w(0.0).gap(sp(3.0));
+
+    if s.workspace_backed {
+        let width = content_width(s, layout);
+        for panel in drawn_point(s, points::MODELS, &AtApp, width) {
+            rows = rows.child(panel);
+        }
+    }
 
     for model in &s.models {
         let id = model.id.clone();
@@ -1138,7 +1504,8 @@ fn models_screen(s: &RuneShellState, layout: ShellLayout, t: &Theme) -> El {
                         )
                         .child(
                             text(format!(
-                                "{} · {} context",
+                                "{} · {} · {} context",
+                                model.id,
                                 model.provider,
                                 format_tokens(model.context_tokens)
                             ))
@@ -1191,6 +1558,17 @@ fn plugins_screen(s: &RuneShellState, layout: ShellLayout, t: &Theme) -> El {
                 .border(size::LINE, t.border)
                 .cursor(Cursor::Pointer)
                 .on_press(move |state: &mut RuneShellState| {
+                    if state.workspace_backed
+                        && let Some(erased) = registry().get(&name)
+                        && let Some(first_page) = erased.pages().first()
+                    {
+                        state.navigate_workspace(Route::Plugin {
+                            plugin: name.clone(),
+                            page: first_page.name.to_owned(),
+                            params: Default::default(),
+                        });
+                        return;
+                    }
                     state.apply(ShellAction::TogglePlugin(name.clone()));
                 })
                 .child(
@@ -1227,12 +1605,257 @@ fn repositories_screen(
     layout: ShellLayout,
     t: &Theme,
 ) -> El {
-    let mut rows = col().w_full().min_w(0.0).gap(sp(2.0));
+    let add_btn = pieces::btn(
+        "Add a repository",
+        BtnKind::Primary,
+        if layout.is_phone() {
+            BtnSize::Touch
+        } else {
+            BtnSize::Medium
+        },
+        t,
+    )
+    .key("add-repository")
+    .on_press(|state: &mut RuneShellState| {
+        if state.workspace_backed {
+            let meta = plugin_setup_meta(state);
+            state.update_workspace(|ws| {
+                let events = ws.pick_repos(&meta);
+                ((), events)
+            });
+        }
+    });
+
+    let mut rows = col()
+        .w_full()
+        .min_w(0.0)
+        .gap(sp(2.5))
+        .child(row().w_full().min_w(0.0).child(add_btn));
 
     for repo in &s.repositories {
+        let repo_name = repo.name.clone();
+        let is_open = s.repo_row_menu.as_deref() == Some(repo.name.as_str());
+        let mut card = col()
+            .w_full()
+            .min_w(0.0)
+            .radius(radius::CARD)
+            .fill(t.card)
+            .border(size::LINE, t.border)
+            .child(
+                row()
+                    .key(format!("repo-{}", repo.name))
+                    .role("button")
+                    .label(repo.name.clone())
+                    .focusable(true)
+                    .w_full()
+                    .min_w(0.0)
+                    .min_h(size::SETTING_ROW)
+                    .px(sp(3.5))
+                    .py(sp(2.5))
+                    .center_y()
+                    .justify_between()
+                    .gap(sp(2.0))
+                    .cursor(Cursor::Pointer)
+                    .hover_fill(t.raised)
+                    .on_press(move |state: &mut RuneShellState| {
+                        if state.repo_row_menu.as_deref()
+                            == Some(repo_name.as_str())
+                        {
+                            state.repo_row_menu = None;
+                        } else {
+                            state.repo_row_menu = Some(repo_name.clone());
+                        }
+                    })
+                    .child(
+                        row()
+                            .grow(1.0)
+                            .min_w(0.0)
+                            .center_y()
+                            .gap(sp(2.5))
+                            .child(icon(
+                                Icon::Branch,
+                                IconSize::LARGE,
+                                t.text_soft,
+                            ))
+                            .child(
+                                col()
+                                    .grow(1.0)
+                                    .min_w(0.0)
+                                    .gap(sp(0.5))
+                                    .child(
+                                        text(&repo.name)
+                                            .font(text_style(Type::ENTRY))
+                                            .color(t.text)
+                                            .truncate(),
+                                    )
+                                    .child(
+                                        text(&repo.branch)
+                                            .font(text_style(Type::PATH))
+                                            .color(t.roles.branch)
+                                            .truncate(),
+                                    ),
+                            ),
+                    )
+                    .child(
+                        text(if repo.changed_files == 0 {
+                            "clean".to_owned()
+                        } else {
+                            format!("{} open PRs", repo.changed_files)
+                        })
+                        .font(text_style(Type::NUM))
+                        .color(t.muted),
+                    ),
+            );
+        if is_open {
+            card = card.child(
+                row()
+                    .w_full()
+                    .min_w(0.0)
+                    .px(sp(3.5))
+                    .py(sp(2.5))
+                    .gap(sp(2.0))
+                    .flex_wrap()
+                    .border_sides([size::LINE, 0.0, 0.0, 0.0], t.hairline)
+                    .child(
+                        text(format!("Branch: {}", repo.branch))
+                            .font(text_style(Type::CAPTION))
+                            .color(t.dim),
+                    ),
+            );
+        }
+        rows = rows.child(card);
+    }
+
+    page_shell(layout, "Repositories", rows, t)
+}
+
+fn plugin_page_screen(
+    s: &RuneShellState,
+    plugin_name: &str,
+    page: &str,
+    params: &std::collections::BTreeMap<String, String>,
+    layout: ShellLayout,
+    t: &Theme,
+) -> El {
+    let Some(erased) = registry().get(plugin_name) else {
+        return page_shell(
+            layout,
+            plugin_name,
+            text(format!("Plugin '{plugin_name}' is not installed."))
+                .font(text_style(Type::BODY))
+                .color(t.muted),
+            t,
+        );
+    };
+    let name = erased.name();
+    let (drawn, _) = with_plugin(s, erased.as_ref(), None, params, |p, env| {
+        p.draw_page(page, env)
+    });
+    let (title_opt, _) =
+        with_plugin(s, erased.as_ref(), None, params, |p, env| {
+            p.page_title(page, env)
+        });
+    let title = title_opt.unwrap_or_else(|| page.to_owned());
+    let Some((node, framed)) = drawn else {
+        return page_shell(
+            layout,
+            &title,
+            text("Nothing to show on this page.")
+                .font(text_style(Type::BODY))
+                .color(t.muted),
+            t,
+        );
+    };
+    let origin = Origin {
+        run: None,
+        params: params.clone(),
+    };
+    let width = if framed {
+        content_width(s, layout)
+    } else if layout.is_phone() {
+        s.screen_width()
+    } else {
+        (s.screen_width() - size::SIDEBAR).max(320.0)
+    };
+    let tree_el = plugin_tree(
+        s,
+        name,
+        &format!("{name}-page-{page}"),
+        &node,
+        origin,
+        width,
+    );
+    if framed {
+        page_shell(layout, &title, tree_el, t)
+    } else {
+        col()
+            .w_full()
+            .h_full()
+            .min_w(0.0)
+            .min_h(0.0)
+            .scroll(ScrollSpec {
+                stick_bottom: false,
+            })
+            .child(tree_el)
+    }
+}
+
+fn runs_phone_screen(s: &RuneShellState, layout: ShellLayout, t: &Theme) -> El {
+    let mut rows = col().w_full().min_w(0.0).gap(sp(2.0));
+    for run in &s.runs {
+        let run_id = run.id.clone();
+        let st = run_state(run);
         rows = rows.child(
             row()
-                .key(format!("repo-{}", repo.name))
+                .key(format!("runs-row-{}", run.id))
+                .role("button")
+                .label(run.title.clone())
+                .focusable(true)
+                .w_full()
+                .min_w(0.0)
+                .min_h(size::SETTING_ROW)
+                .px(sp(3.0))
+                .py(sp(2.5))
+                .center_y()
+                .gap(sp(2.5))
+                .radius(radius::CARD)
+                .fill(t.card)
+                .border(size::LINE, t.border)
+                .cursor(Cursor::Pointer)
+                .on_press(move |state: &mut RuneShellState| {
+                    state.navigate_workspace(Route::Run(
+                        heiko_agent::tool::RunId(run_id.as_str().into()),
+                    ));
+                })
+                .child(pieces::status_icon(st, t))
+                .child(
+                    text(&run.title)
+                        .font(text_style(Type::ENTRY))
+                        .color(t.text)
+                        .truncate()
+                        .grow(1.0)
+                        .min_w(0.0),
+                ),
+        );
+    }
+    page_shell(layout, "Runs", rows, t)
+}
+
+fn more_phone_screen(_s: &RuneShellState, layout: ShellLayout, t: &Theme) -> El {
+    let nav_items: [(&str, &str, Route); 4] = [
+        ("more-repos", "Repositories", Route::Repositories),
+        ("more-plugins", "Plugins", Route::Plugins),
+        ("more-history", "History", Route::History),
+        ("more-models", "Models and accounts", Route::Models),
+    ];
+    let mut rows = col().w_full().min_w(0.0).gap(sp(2.0));
+    for (key, label, target) in nav_items {
+        rows = rows.child(
+            row()
+                .key(key)
+                .role("button")
+                .label(label)
+                .focusable(true)
                 .w_full()
                 .min_w(0.0)
                 .min_h(size::SETTING_ROW)
@@ -1240,52 +1863,44 @@ fn repositories_screen(
                 .py(sp(2.5))
                 .center_y()
                 .justify_between()
-                .gap(sp(2.0))
                 .radius(radius::CARD)
                 .fill(t.card)
                 .border(size::LINE, t.border)
+                .cursor(Cursor::Pointer)
+                .on_press(move |state: &mut RuneShellState| {
+                    state.navigate_workspace(target.clone());
+                })
                 .child(
-                    row()
-                        .grow(1.0)
-                        .min_w(0.0)
-                        .center_y()
-                        .gap(sp(2.5))
-                        .child(icon(Icon::Branch, IconSize::LARGE, t.text_soft))
-                        .child(
-                            col()
-                                .grow(1.0)
-                                .min_w(0.0)
-                                .gap(sp(0.5))
-                                .child(
-                                    text(&repo.name)
-                                        .font(text_style(Type::ENTRY))
-                                        .color(t.text)
-                                        .truncate(),
-                                )
-                                .child(
-                                    text(&repo.branch)
-                                        .font(text_style(Type::PATH))
-                                        .color(t.roles.branch)
-                                        .truncate(),
-                                ),
-                        ),
+                    text(label)
+                        .font(text_style(Type::ENTRY))
+                        .color(t.text),
                 )
-                .child(
-                    text(if repo.changed_files == 0 {
-                        "clean".to_owned()
-                    } else {
-                        format!("{} changed", repo.changed_files)
-                    })
-                    .font(text_style(Type::NUM))
-                    .color(t.muted),
-                ),
+                .child(icon(Icon::Chevron, IconSize::SMALL, t.dim)),
         );
     }
-
-    page_shell(layout, "Repositories", rows, t)
+    page_shell(layout, "More", rows, t)
 }
 
-fn setup_screen(layout: ShellLayout, t: &Theme) -> El {
+fn compare_screen(
+    s: &RuneShellState,
+    main_id: &heiko_agent::tool::RunId,
+    fork_id: &heiko_agent::tool::RunId,
+    layout: ShellLayout,
+    t: &Theme,
+) -> El {
+    let main_title = s
+        .runs
+        .iter()
+        .find(|r| r.id == main_id.0.as_ref())
+        .map(|r| r.title.clone())
+        .unwrap_or_else(|| main_id.0.to_string());
+    let fork_title = s
+        .runs
+        .iter()
+        .find(|r| r.id == fork_id.0.as_ref())
+        .map(|r| r.title.clone())
+        .unwrap_or_else(|| fork_id.0.to_string());
+
     let body = col()
         .w_full()
         .min_w(0.0)
@@ -1294,27 +1909,259 @@ fn setup_screen(layout: ShellLayout, t: &Theme) -> El {
             col()
                 .w_full()
                 .min_w(0.0)
-                .padding(sp(4.0))
-                .gap(sp(2.0))
+                .padding(sp(3.5))
+                .gap(sp(1.5))
                 .radius(radius::CARD)
                 .fill(t.card)
                 .border(size::LINE, t.border)
                 .child(
-                    text("Workspace checks")
-                        .font(text_style(Type::SECTION))
-                        .color(t.bright),
+                    text("Main")
+                        .font(text_style(Type::CAPTION))
+                        .color(t.dim),
                 )
                 .child(
-                    text("Connect a model account and add a repository to start running tasks.")
-                        .font(text_style(Type::BODY))
-                        .color(t.text_soft)
+                    text(main_title)
+                        .font(text_style(Type::ENTRY))
+                        .color(t.text)
+                        .wrap(),
+                ),
+        )
+        .child(
+            col()
+                .w_full()
+                .min_w(0.0)
+                .padding(sp(3.5))
+                .gap(sp(1.5))
+                .radius(radius::CARD)
+                .fill(t.card)
+                .border(size::LINE, t.border)
+                .child(
+                    text("Fork")
+                        .font(text_style(Type::CAPTION))
+                        .color(t.dim),
+                )
+                .child(
+                    text(fork_title)
+                        .font(text_style(Type::ENTRY))
+                        .color(t.text)
                         .wrap(),
                 ),
         );
-    page_shell(layout, "Setup", body, t)
+    page_shell(layout, "Compare", body, t)
 }
 
-fn pairing_screen(layout: ShellLayout, t: &Theme) -> El {
+fn plan_screen(
+    s: &RuneShellState,
+    run_id: &heiko_agent::tool::RunId,
+    layout: ShellLayout,
+    t: &Theme,
+) -> El {
+    let run_opt = s.with_workspace(|ws| {
+        ws.synced
+            .runs
+            .iter()
+            .find(|r| &r.id == run_id)
+            .cloned()
+    });
+    let mut body = col().w_full().min_w(0.0).gap(sp(3.0));
+    if let Some(run) = run_opt {
+        body = body.child(
+            text(&run.title)
+                .font(text_style(Type::SECTION))
+                .color(t.text)
+                .wrap(),
+        );
+    } else {
+        body = body.child(
+            text("No plan available for this run.")
+                .font(text_style(Type::BODY))
+                .color(t.muted),
+        );
+    }
+    page_shell(layout, "Plan", body, t)
+}
+
+fn pull_request_screen(
+    s: &RuneShellState,
+    run_id: &heiko_agent::tool::RunId,
+    layout: ShellLayout,
+    t: &Theme,
+) -> El {
+    let (title, pr_url) = s.with_workspace(|ws| {
+        let run = ws.synced.runs.iter().find(|r| &r.id == run_id);
+        let title = run
+            .map(|r| r.title.clone())
+            .unwrap_or_else(|| "Pull request".to_owned());
+        let url = ws
+            .synced
+            .pull_requests
+            .get(run_id)
+            .map(|p| format!("{} ({} -> {})", p.repo_name, p.head, p.base));
+        (title, url)
+    });
+    let mut card = col()
+        .w_full()
+        .min_w(0.0)
+        .padding(sp(4.0))
+        .gap(sp(2.0))
+        .radius(radius::CARD)
+        .fill(t.card)
+        .border(size::LINE, t.border)
+        .child(
+            text(title)
+                .font(text_style(Type::SECTION))
+                .color(t.bright)
+                .wrap(),
+        );
+    if let Some(url) = pr_url {
+        card = card.child(
+            text(url)
+                .font(text_style(Type::PATH))
+                .color(t.accent_text)
+                .wrap(),
+        );
+    } else {
+        card = card.child(
+            text("Ready to open a pull request for this run.")
+                .font(text_style(Type::BODY))
+                .color(t.text_soft)
+                .wrap(),
+        );
+    }
+    page_shell(layout, "Pull request", card, t)
+}
+
+fn issues_screen(
+    s: &RuneShellState,
+    view: IssuesView,
+    layout: ShellLayout,
+    t: &Theme,
+) -> El {
+    let title = match view {
+        IssuesView::Board | IssuesView::List | IssuesView::Page(_) => "Issues",
+    };
+    let mut body = col().w_full().min_w(0.0).gap(sp(3.0));
+    if let Some(proj_id) = s.selected_project.clone() {
+        let at = AtProject {
+            project: proj_id.into(),
+        };
+        let books = contributions_by(s, points::ISSUES, &at);
+        if books.is_empty() {
+            body = body.child(
+                text("No issues in this project.")
+                    .font(text_style(Type::BODY))
+                    .color(t.muted),
+            );
+        } else {
+            for (_, book) in books {
+                for issue in book.issues.iter().take(24) {
+                    let issue_id = issue.id.clone();
+                    body = body.child(
+                        row()
+                            .key(format!("issue-{}", issue.id))
+                            .role("button")
+                            .label(issue.title.clone())
+                            .focusable(true)
+                            .w_full()
+                            .min_w(0.0)
+                            .min_h(size::SETTING_ROW)
+                            .px(sp(3.5))
+                            .py(sp(2.5))
+                            .center_y()
+                            .justify_between()
+                            .gap(sp(2.0))
+                            .radius(radius::CARD)
+                            .fill(t.card)
+                            .border(size::LINE, t.border)
+                            .cursor(Cursor::Pointer)
+                            .on_press(move |state: &mut RuneShellState| {
+                                state.navigate_workspace(Route::issue(
+                                    issue_id.clone(),
+                                ));
+                            })
+                            .child(
+                                text(&issue.title)
+                                    .font(text_style(Type::ENTRY))
+                                    .color(t.text)
+                                    .truncate()
+                                    .grow(1.0)
+                                    .min_w(0.0),
+                            )
+                            .child(pieces::mono_pill(&issue.id, t)),
+                    );
+                }
+            }
+        }
+    }
+    page_shell(layout, title, body, t)
+}
+
+fn issue_screen(
+    s: &RuneShellState,
+    issue_id: &str,
+    layout: ShellLayout,
+    t: &Theme,
+) -> El {
+    let mut found_title = issue_id.to_owned();
+    let mut found_body = String::new();
+    if let Some(proj_id) = s.selected_project.clone() {
+        let at = AtProject {
+            project: proj_id.into(),
+        };
+        for (_, book) in contributions_by(s, points::ISSUES, &at) {
+            if let Some(issue) = book.issues.iter().find(|i| i.id == issue_id) {
+                found_title = issue.title.clone();
+                found_body = issue.description.clone();
+                break;
+            }
+        }
+    }
+    let body = col()
+        .w_full()
+        .min_w(0.0)
+        .gap(sp(3.0))
+        .child(pieces::mono_pill(issue_id, t))
+        .child(
+            text(if found_body.is_empty() {
+                "No description."
+            } else {
+                &found_body
+            })
+            .font(text_style(Type::BODY))
+            .color(t.text_soft)
+            .wrap(),
+        );
+    page_shell(layout, &found_title, body, t)
+}
+
+fn pairing_screen(
+    _s: &RuneShellState,
+    step: PairStep,
+    layout: ShellLayout,
+    t: &Theme,
+) -> El {
+    let (heading, subtitle) = match step {
+        PairStep::Welcome => (
+            "Pair with your computer",
+            "Scan the QR code from heiko on your computer or enter its address to connect.",
+        ),
+        PairStep::Scan => (
+            "Scan pairing code",
+            "Point your camera at the QR code shown on your computer.",
+        ),
+        PairStep::Address => (
+            "Enter computer address",
+            "Type your computer's address and pairing code to connect.",
+        ),
+        PairStep::Paired => (
+            "Paired",
+            "Connected to your computer. Your runs and inbox will stay in sync.",
+        ),
+        PairStep::Unreachable => (
+            "Computer unreachable",
+            "Check that heiko is running on your computer and try again.",
+        ),
+    };
     let body = col()
         .w_full()
         .min_w(0.0)
@@ -1329,12 +2176,13 @@ fn pairing_screen(layout: ShellLayout, t: &Theme) -> El {
                 .fill(t.card)
                 .border(size::LINE, t.border)
                 .child(
-                    text("Pair a phone")
+                    text(heading)
                         .font(text_style(Type::SECTION))
-                        .color(t.bright),
+                        .color(t.bright)
+                        .wrap(),
                 )
                 .child(
-                    text("Scan the pairing code from the mobile app to follow runs and answer prompts.")
+                    text(subtitle)
                         .font(text_style(Type::BODY))
                         .color(t.text_soft)
                         .wrap(),

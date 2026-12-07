@@ -15,41 +15,29 @@
 use std::{
     path::PathBuf,
     sync::{Arc, Mutex, OnceLock, mpsc as std_mpsc},
+    time::{SystemTime, UNIX_EPOCH},
 };
 
-use heiko_agent::{
-    event::{RunEvent, StopReason},
-    tool::RunId as AgentRunId,
-};
+use heiko_agent::tool::RunId as AgentRunId;
 use heiko_ui::{
     accounts::Credentials,
     host::{Host, HostChannels, HostConfig, HostEventsTx, HostOut},
 };
-use heiko_ui_data::theme::ToolKind;
 use heiko_ui_kit_rune::assets::with_heiko_fonts;
 use heiko_ui_plugin::ProjectId;
 use heiko_ui_rune::{
-    ModelEntry,
-    PluginEntry,
-    ProjectSummary,
-    RepoEntry,
-    RunStatus,
-    RunSummary,
     RuneShellState,
     ShellAction,
     ShellCommand,
     ShellRoute,
-    SpineStep,
-    SpineStepState,
-    TranscriptItem,
     handle_key,
     view,
 };
 use heiko_ui_state::{
     catalog::Catalog,
     models::{Effort, ModelChoice},
+    setup::SetupStep,
     update::HostUpdate,
-    view::{Item, RunStatus as HostRunStatus, RunView, ToolCard, ToolState},
     workspace::WorkspaceEvent,
 };
 use rune::{App, AppSpec, Tx, Waker};
@@ -326,6 +314,13 @@ impl LiveBridge {
                 changed = true;
             }
         }
+        for event in state.take_workspace_events() {
+            self.events_tx.send(event);
+            changed = true;
+        }
+        for url in state.take_open_urls() {
+            open_external(&url);
+        }
         forward_shell_commands(state, &self.events_tx);
         changed
     }
@@ -464,299 +459,62 @@ fn forward_shell_commands(
     }
 }
 
+fn now_nanos() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_nanos() as u64)
+        .unwrap_or(0)
+}
+
+fn open_external(target: &str) {
+    #[cfg(target_os = "macos")]
+    let cmd = "open";
+    #[cfg(target_os = "linux")]
+    let cmd = "xdg-open";
+    #[cfg(target_os = "windows")]
+    let cmd = "cmd";
+
+    #[cfg(target_os = "windows")]
+    let spawn = std::process::Command::new(cmd)
+        .args(["/C", "start", "", target])
+        .spawn();
+    #[cfg(not(target_os = "windows"))]
+    let spawn = std::process::Command::new(cmd).arg(target).spawn();
+
+    if let Err(err) = spawn {
+        eprintln!("heiko: failed to open {target}: {err}");
+    }
+}
+
 fn apply_host_out(state: &mut RuneShellState, out: HostOut) -> bool {
+    let now = now_nanos();
     match out {
-        HostOut::Update(update) => apply_host_update(state, update),
-        HostOut::Streamed(event) => apply_run_event(state, event),
-        HostOut::Steer { done, .. } => {
+        HostOut::Update(update) => {
+            if let HostUpdate::Alert { title, message } = &update {
+                eprintln!("heiko: {title}: {message}");
+            }
+            state.apply_host_update(&update, now);
+            true
+        }
+        HostOut::Streamed(event) => {
+            state.apply_run_event(&event, now);
+            true
+        }
+        HostOut::Steer { run, text, done } => {
+            let steered = state.with_workspace(|_| false);
+            let _ = steered;
+            state.update_workspace(|ws| {
+                ws.steer(run, text);
+                ((), Vec::new())
+            });
             let _ = done.send(Ok(()));
-            false
+            true
         }
         HostOut::OpenUrl(url) => {
-            eprintln!("heiko-rune: open url: {url}");
+            open_external(&url);
             false
         }
         HostOut::ConflictsOnMain { .. } => false,
-    }
-}
-
-fn apply_host_update(state: &mut RuneShellState, update: HostUpdate) -> bool {
-    match update {
-        HostUpdate::Catalog(catalog) => {
-            apply_catalog(state, &catalog);
-            true
-        }
-        HostUpdate::History(runs) => {
-            state.runs = runs.iter().map(project_run_view).collect();
-            refresh_project_counts(state);
-            true
-        }
-        HostUpdate::Run(view) => {
-            upsert_run(state, project_run_view(&view));
-            refresh_project_counts(state);
-            true
-        }
-        HostUpdate::Event(event) => apply_run_event(state, event),
-        HostUpdate::Titled { run, title } => {
-            if let Some(summary) =
-                state.runs.iter_mut().find(|r| r.id == run.0.as_ref())
-            {
-                summary.title = title;
-                return true;
-            }
-            false
-        }
-        HostUpdate::Resumed { run, prompt, .. } => {
-            if let Some(summary) =
-                state.runs.iter_mut().find(|r| r.id == run.0.as_ref())
-            {
-                let msg_id = format!("m-user-{}", summary.transcript.len() + 1);
-                summary.transcript.push(TranscriptItem::User {
-                    id: msg_id,
-                    author: "you".to_owned(),
-                    body: prompt,
-                });
-                summary.status = RunStatus::Running;
-                return true;
-            }
-            false
-        }
-        HostUpdate::HeikoTurn { run, prompt } => {
-            if let Some(summary) =
-                state.runs.iter_mut().find(|r| r.id == run.0.as_ref())
-            {
-                let msg_id =
-                    format!("m-heiko-{}", summary.transcript.len() + 1);
-                summary.transcript.push(TranscriptItem::Assistant {
-                    id: msg_id,
-                    agent: "heiko".to_owned(),
-                    body: prompt,
-                });
-                summary.status = RunStatus::Running;
-                return true;
-            }
-            false
-        }
-        HostUpdate::Alert { title, message } => {
-            eprintln!("heiko-rune: {title}: {message}");
-            false
-        }
-        _ => false,
-    }
-}
-
-fn apply_catalog(state: &mut RuneShellState, catalog: &Catalog) {
-    state.projects = catalog
-        .projects
-        .iter()
-        .filter(|p| !p.hidden)
-        .map(|p| ProjectSummary {
-            id: p.id.0.clone(),
-            name: p.name.clone(),
-            repo_count: p.repos.len(),
-            active_runs: 0,
-        })
-        .collect();
-    if state.selected_project.is_none() {
-        state.selected_project = state.projects.first().map(|p| p.id.clone());
-    }
-    state.repositories = catalog
-        .repos
-        .iter()
-        .filter(|r| !r.hidden && r.kind.is_none())
-        .map(|r| RepoEntry {
-            name: r.name.clone(),
-            branch: r.trunk.clone().unwrap_or_else(|| "main".to_owned()),
-            changed_files: 0,
-        })
-        .collect();
-    state.plugins = catalog
-        .plugins
-        .iter()
-        .map(|p| PluginEntry {
-            name: p.name.clone(),
-            summary: p.description.clone(),
-            enabled: true,
-            accent: None,
-        })
-        .collect();
-    let default_id = catalog
-        .models
-        .settings
-        .defaults
-        .iter()
-        .find(|(agent, _)| agent == &catalog.agent)
-        .map(|(_, choice)| choice.model.as_str());
-    state.models = catalog
-        .models
-        .options
-        .iter()
-        .enumerate()
-        .map(|(idx, option)| ModelEntry {
-            id: option.id.clone(),
-            name: option.name.clone().unwrap_or_else(|| option.id.clone()),
-            provider: catalog.models.provider_label_for(&option.id).to_owned(),
-            context_tokens: option.context,
-            active: default_id.map(|id| id == option.id).unwrap_or(idx == 0),
-        })
-        .collect();
-    refresh_project_counts(state);
-}
-
-fn refresh_project_counts(state: &mut RuneShellState) {
-    for project in &mut state.projects {
-        project.active_runs = state
-            .runs
-            .iter()
-            .filter(|run| {
-                run.project_id == project.id
-                    && matches!(
-                        run.status,
-                        RunStatus::Running | RunStatus::Waiting
-                    )
-            })
-            .count();
-    }
-}
-
-fn upsert_run(state: &mut RuneShellState, summary: RunSummary) {
-    if let Some(existing) = state.runs.iter_mut().find(|r| r.id == summary.id) {
-        *existing = summary;
-    } else {
-        state.runs.insert(0, summary);
-    }
-}
-
-fn project_run_view(view: &RunView) -> RunSummary {
-    let status = match &view.status {
-        HostRunStatus::Planning | HostRunStatus::Running => RunStatus::Running,
-        HostRunStatus::Interrupted => RunStatus::Stopped,
-        HostRunStatus::Finished(StopReason::Stop) => RunStatus::Done,
-        HostRunStatus::Finished(StopReason::Cancelled) => RunStatus::Stopped,
-        HostRunStatus::Finished(_) => RunStatus::Failed,
-    };
-    let mut step_index = 0usize;
-    let mut transcript = Vec::new();
-    for (idx, item) in view.items.iter().enumerate() {
-        match item {
-            Item::User(body) => transcript.push(TranscriptItem::User {
-                id: format!("u-{idx}"),
-                author: "you".to_owned(),
-                body: body.clone(),
-            }),
-            Item::Text(body) | Item::Heiko(body) => {
-                transcript.push(TranscriptItem::Assistant {
-                    id: format!("a-{idx}"),
-                    agent: view.agent.clone(),
-                    body: body.clone(),
-                });
-            }
-            Item::Tool(card) => {
-                step_index += 1;
-                transcript.push(TranscriptItem::Step {
-                    id: card.call_id.clone(),
-                    step: project_tool_card(step_index, card),
-                });
-            }
-            _ => {}
-        }
-    }
-    let repository = view
-        .repos
-        .first()
-        .map(|repo| repo.0.clone())
-        .unwrap_or_else(|| view.project.0.clone());
-    RunSummary {
-        id: view.id.0.to_string(),
-        project_id: view.project.0.clone(),
-        title: view.title.clone(),
-        status,
-        needs_attention: matches!(
-            status,
-            RunStatus::Waiting | RunStatus::Failed
-        ),
-        model: view.model.clone(),
-        repository,
-        branch: "main".to_owned(),
-        tokens_used: view.usage.tokens,
-        token_budget: 1_000_000,
-        transcript,
-    }
-}
-
-fn project_tool_card(index: usize, card: &ToolCard) -> SpineStep {
-    let (state, receipt) = match &card.state {
-        ToolState::Running => (SpineStepState::Running, String::new()),
-        ToolState::Done { summary } => {
-            (SpineStepState::Done, summary.clone().unwrap_or_default())
-        }
-        ToolState::Failed(err) => (SpineStepState::Failed, err.clone()),
-        ToolState::Blocked { reason, .. } => {
-            (SpineStepState::Refused, reason.clone())
-        }
-        ToolState::Flagged { plugin } => {
-            (SpineStepState::WaitsOnYou, plugin.clone())
-        }
-    };
-    SpineStep {
-        index,
-        kind: tool_kind_for(&card.tool),
-        verb: card.tool.clone(),
-        subject: card.summary.clone(),
-        receipt,
-        state,
-    }
-}
-
-fn tool_kind_for(tool: &str) -> ToolKind {
-    match tool {
-        "read" | "list" => ToolKind::Look,
-        "glob" | "grep" | "search" => ToolKind::Search,
-        "write" | "edit" | "patch" => ToolKind::Change,
-        "bash" | "exec" | "run" => ToolKind::Run,
-        "ask" | "question" => ToolKind::People,
-        _ => ToolKind::Reach,
-    }
-}
-
-fn apply_run_event(state: &mut RuneShellState, event: RunEvent) -> bool {
-    match event {
-        RunEvent::TextDelta { run, delta, .. } => {
-            if let Some(summary) =
-                state.runs.iter_mut().find(|r| r.id == run.0.as_ref())
-            {
-                if let Some(TranscriptItem::Assistant { body, .. }) =
-                    summary.transcript.last_mut()
-                {
-                    body.push_str(&delta);
-                } else {
-                    let msg_id =
-                        format!("m-asst-{}", summary.transcript.len() + 1);
-                    summary.transcript.push(TranscriptItem::Assistant {
-                        id: msg_id,
-                        agent: "heiko".to_owned(),
-                        body: delta,
-                    });
-                }
-                summary.status = RunStatus::Running;
-                return true;
-            }
-            false
-        }
-        RunEvent::RunEnd { run, stop, .. } => {
-            if let Some(summary) =
-                state.runs.iter_mut().find(|r| r.id == run.0.as_ref())
-            {
-                summary.status = match stop {
-                    StopReason::Stop => RunStatus::Done,
-                    StopReason::Cancelled => RunStatus::Stopped,
-                    _ => RunStatus::Failed,
-                };
-                return true;
-            }
-            false
-        }
-        _ => false,
     }
 }
 
@@ -812,15 +570,23 @@ fn build_live_state(
     signed_in: bool,
     prompt: Option<String>,
 ) -> RuneShellState {
-    let mut state = RuneShellState::new(viewport.0);
+    let mut state = RuneShellState::new_workspace(viewport.0);
+    state.window_size = viewport;
     if let Some(catalog) = catalog {
-        apply_catalog(&mut state, &catalog);
+        state.apply_host_update(
+            &HostUpdate::Catalog(Box::new(catalog)),
+            now_nanos(),
+        );
     }
     if !signed_in {
-        state.apply(ShellAction::Navigate(ShellRoute::Setup));
+        state.update_workspace(|ws| {
+            let events = ws.start_setup(SetupStep::Welcome);
+            ((), events)
+        });
     }
     state.take_events();
     state.drain_commands();
+    state.take_workspace_events();
     if let Some(prompt) = prompt {
         state.set_composer_text(prompt);
         state.apply(ShellAction::SubmitPrompt);
@@ -1192,7 +958,7 @@ mod tests {
 
     #[test]
     fn applies_host_catalog_and_streamed_events_to_shell_state() {
-        let mut state = RuneShellState::new(DESKTOP_SIZE.0);
+        let mut state = RuneShellState::new_workspace(DESKTOP_SIZE.0);
         let mut catalog = Catalog::default();
         catalog.projects.push(heiko_ui_state::catalog::Project::new(
             "heiko",
@@ -1206,22 +972,19 @@ mod tests {
         assert_eq!(state.projects.len(), 1);
         assert_eq!(state.selected_project.as_deref(), Some("heiko"));
 
-        state.runs.push(RunSummary {
-            id: "run-live".to_owned(),
-            project_id: "heiko".to_owned(),
-            title: "Live run".to_owned(),
-            status: RunStatus::Running,
-            needs_attention: false,
-            model: "gpt-5.4".to_owned(),
-            repository: "heiko".to_owned(),
-            branch: "main".to_owned(),
-            tokens_used: 0,
-            token_budget: 1_000_000,
-            transcript: Vec::new(),
-        });
+        let view = heiko_ui_state::view::RunView::new(
+            AgentRunId("run-live".into()),
+            "Live run",
+            "coder",
+            "gpt-5.4",
+        );
         assert!(apply_host_out(
             &mut state,
-            HostOut::Streamed(RunEvent::TextDelta {
+            HostOut::Update(HostUpdate::Run(Box::new(view))),
+        ));
+        assert!(apply_host_out(
+            &mut state,
+            HostOut::Streamed(heiko_agent::event::RunEvent::TextDelta {
                 run: AgentRunId("run-live".into()),
                 parent: None,
                 delta: "Hello from live host".to_owned(),

@@ -432,164 +432,7 @@ impl RuneAppBridge {
 
     /// Projects [`HeadlessWorkspace`] state into [`RuneShellState`].
     pub fn sync_shell(&mut self) {
-        let catalog = &self.workspace.synced.catalog;
-
-        self.shell.route = project_route(self.workspace.route());
-        let mut back_stack: Vec<ShellRoute> = self
-            .workspace
-            .back_stack()
-            .iter()
-            .map(project_route)
-            .collect();
-        if back_stack.len() > MAX_BACK_STACK {
-            let excess = back_stack.len() - MAX_BACK_STACK;
-            back_stack.drain(0..excess);
-        }
-        self.shell.back_stack = back_stack;
-        self.shell.selected_project =
-            self.workspace.project.as_ref().map(|p| p.0.clone());
-
-        self.shell.projects = catalog
-            .listed_projects()
-            .map(|project| {
-                let active_runs = self
-                    .workspace
-                    .synced
-                    .runs
-                    .iter()
-                    .filter(|run| {
-                        !self.workspace.synced.closed.contains(&run.id)
-                            && run.status.is_live()
-                            && resolve_run_project(catalog, run) == project.id
-                    })
-                    .count();
-                ProjectSummary {
-                    id: project.id.0.clone(),
-                    name: project.name.clone(),
-                    repo_count: catalog.repos_of(&project.id).len(),
-                    active_runs,
-                }
-            })
-            .collect();
-
-        self.shell.repositories = catalog
-            .listed()
-            .map(|repo| RepoEntry {
-                name: repo.name.clone(),
-                branch: repo.trunk.clone().unwrap_or_else(|| "main".to_owned()),
-                changed_files: repo.open_prs as usize,
-            })
-            .collect();
-
-        let default_agent = self.default_agent_name();
-        let active_model = catalog.models.default_for(&default_agent).model;
-        self.shell.models = catalog
-            .models
-            .options
-            .iter()
-            .map(|option| {
-                let provider = catalog.models.provider_label_for(&option.id);
-                let provider = if provider.is_empty() {
-                    option.provider.clone()
-                } else {
-                    provider.to_owned()
-                };
-                ModelEntry {
-                    id: option.id.clone(),
-                    name: option.label().to_owned(),
-                    provider,
-                    context_tokens: option.context,
-                    active: option.id == active_model,
-                }
-            })
-            .collect();
-
-        self.shell.plugins = catalog
-            .plugins
-            .iter()
-            .map(|plugin| PluginEntry {
-                name: plugin.name.clone(),
-                summary: plugin.description.clone(),
-                enabled: true,
-                accent: plugin.accent,
-            })
-            .collect();
-
-        let person = if catalog.person.trim().is_empty() {
-            "you"
-        } else {
-            catalog.person.as_str()
-        };
-
-        let mut inbox = Vec::new();
-        self.shell.runs = self
-            .workspace
-            .synced
-            .runs
-            .iter()
-            .map(|run| {
-                let attention = attention_of(run);
-                let unread = self.workspace.unread(run);
-                let needs_attention = attention.needs_you() || unread > 0;
-                let status = project_run_status(&run.status, &attention);
-                let project_id = resolve_run_project(catalog, run).0;
-                let (repository, branch) = run
-                    .repos
-                    .first()
-                    .and_then(|id| catalog.repo_by_id(id))
-                    .map(|repo| {
-                        (
-                            repo.name.clone(),
-                            repo.trunk
-                                .clone()
-                                .unwrap_or_else(|| "main".to_owned()),
-                        )
-                    })
-                    .unwrap_or_else(|| {
-                        let repo_name = if project_id.is_empty() {
-                            "workspace".to_owned()
-                        } else {
-                            project_id.clone()
-                        };
-                        (repo_name, "main".to_owned())
-                    });
-
-                let tokens_used = run.context.used.max(run.usage.tokens);
-                let token_budget = run
-                    .context
-                    .window
-                    .or(run.limits.max_tokens)
-                    .unwrap_or(1_000_000);
-                let transcript = project_transcript(run, person);
-
-                if needs_attention
-                    && !self.workspace.synced.closed.contains(&run.id)
-                {
-                    inbox.push(InboxItem {
-                        id: format!("inbox-{}", run.id.0),
-                        run_id: run.id.0.to_string(),
-                        title: run.title.clone(),
-                        summary: attention_summary(&attention, unread),
-                        status,
-                    });
-                }
-
-                RunSummary {
-                    id: run.id.0.to_string(),
-                    project_id,
-                    title: run.title.clone(),
-                    status,
-                    needs_attention,
-                    model: run.model.clone(),
-                    repository,
-                    branch,
-                    tokens_used,
-                    token_budget,
-                    transcript,
-                }
-            })
-            .collect();
-        self.shell.inbox = inbox;
+        project_workspace_into_shell(&self.workspace, &mut self.shell);
         self.sync_composer_into_shell();
     }
 
@@ -644,6 +487,173 @@ impl RuneAppBridge {
                     .map(|p| p.id.clone())
             })
             .unwrap_or_default()
+    }
+}
+
+/// Projects a toolkit-free [`HeadlessWorkspace`] into [`RuneShellState`].
+pub(crate) fn project_workspace_into_shell(
+    workspace: &HeadlessWorkspace,
+    shell: &mut RuneShellState,
+) {
+    let catalog = &workspace.synced.catalog;
+
+    shell.route = project_route(workspace.route());
+    let mut back_stack: Vec<ShellRoute> = workspace
+        .back_stack()
+        .iter()
+        .map(project_route)
+        .collect();
+    if back_stack.len() > MAX_BACK_STACK {
+        let excess = back_stack.len() - MAX_BACK_STACK;
+        back_stack.drain(0..excess);
+    }
+    shell.back_stack = back_stack;
+    shell.selected_project = workspace.project.as_ref().map(|p| p.0.clone());
+
+    shell.projects = catalog
+        .listed_projects()
+        .map(|project| {
+            let active_runs = workspace
+                .synced
+                .runs
+                .iter()
+                .filter(|run| {
+                    !workspace.synced.closed.contains(&run.id)
+                        && run.status.is_live()
+                        && resolve_run_project(catalog, run) == project.id
+                })
+                .count();
+            ProjectSummary {
+                id: project.id.0.clone(),
+                name: project.name.clone(),
+                repo_count: catalog.repos_of(&project.id).len(),
+                active_runs,
+            }
+        })
+        .collect();
+
+    shell.repositories = catalog
+        .listed()
+        .map(|repo| RepoEntry {
+            name: repo.name.clone(),
+            branch: repo.trunk.clone().unwrap_or_else(|| "main".to_owned()),
+            changed_files: repo.open_prs as usize,
+        })
+        .collect();
+
+    let default_agent = if catalog.agent.is_empty() {
+        "coder"
+    } else {
+        catalog.agent.as_str()
+    };
+    let active_model = catalog.models.default_for(default_agent).model;
+    shell.models = catalog
+        .models
+        .options
+        .iter()
+        .map(|option| {
+            let provider = catalog.models.provider_label_for(&option.id);
+            let provider = if provider.is_empty() {
+                option.provider.clone()
+            } else {
+                provider.to_owned()
+            };
+            ModelEntry {
+                id: option.id.clone(),
+                name: option.label().to_owned(),
+                provider,
+                context_tokens: option.context,
+                active: option.id == active_model,
+            }
+        })
+        .collect();
+
+    shell.plugins = catalog
+        .plugins
+        .iter()
+        .map(|plugin| PluginEntry {
+            name: plugin.name.clone(),
+            summary: plugin.description.clone(),
+            enabled: true,
+            accent: plugin.accent,
+        })
+        .collect();
+
+    let person = if catalog.person.trim().is_empty() {
+        "you"
+    } else {
+        catalog.person.as_str()
+    };
+
+    let mut inbox = Vec::new();
+    shell.runs = workspace
+        .synced
+        .runs
+        .iter()
+        .map(|run| {
+            let attention = attention_of(run);
+            let unread = workspace.unread(run);
+            let needs_attention = attention.needs_you() || unread > 0;
+            let status = project_run_status(&run.status, &attention);
+            let project_id = resolve_run_project(catalog, run).0;
+            let (repository, branch) = run
+                .repos
+                .first()
+                .and_then(|id| catalog.repo_by_id(id))
+                .map(|repo| {
+                    (
+                        repo.name.clone(),
+                        repo.trunk
+                            .clone()
+                            .unwrap_or_else(|| "main".to_owned()),
+                    )
+                })
+                .unwrap_or_else(|| {
+                    let repo_name = if project_id.is_empty() {
+                        "workspace".to_owned()
+                    } else {
+                        project_id.clone()
+                    };
+                    (repo_name, "main".to_owned())
+                });
+
+            let tokens_used = run.context.used.max(run.usage.tokens);
+            let token_budget = run
+                .context
+                .window
+                .or(run.limits.max_tokens)
+                .unwrap_or(1_000_000);
+            let transcript = project_transcript(run, person);
+
+            if needs_attention && !workspace.synced.closed.contains(&run.id) {
+                inbox.push(InboxItem {
+                    id: format!("inbox-{}", run.id.0),
+                    run_id: run.id.0.to_string(),
+                    title: run.title.clone(),
+                    summary: attention_summary(&attention, unread),
+                    status,
+                });
+            }
+
+            RunSummary {
+                id: run.id.0.to_string(),
+                project_id,
+                title: run.title.clone(),
+                status,
+                needs_attention,
+                model: run.model.clone(),
+                repository,
+                branch,
+                tokens_used,
+                token_budget,
+                transcript,
+            }
+        })
+        .collect();
+    shell.inbox = inbox;
+    let workspace_text = workspace.fields.composer.text();
+    if shell.composer_text() != workspace_text {
+        shell.set_composer_text(workspace_text.to_owned());
     }
 }
 

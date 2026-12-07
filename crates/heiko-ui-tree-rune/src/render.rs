@@ -633,6 +633,7 @@ impl<'a, S: 'static> Draw<'a, S> {
                 draw_rich(said, Type::SMALL, to_rune_color(p.text_soft), p)
             }
             Node::Mono { text: said } => text(said.clone())
+                .role("mono")
                 .font(to_text_style(Type::PATH))
                 .color(to_rune_color(p.text_soft))
                 .wrap_anywhere()
@@ -2122,7 +2123,7 @@ impl<'a, S: 'static> Draw<'a, S> {
                             !picked.is_null() && *picked == choice.value;
                         let seg = row()
                             .key(format!("{path}:segment{n}"))
-                            .role("button")
+                            .role("segment")
                             .label(choice.label.clone())
                             .h(size::SEGMENT)
                             .min_w(size::SEGMENT_MIN.min(self.width))

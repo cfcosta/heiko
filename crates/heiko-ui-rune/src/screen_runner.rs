@@ -6,6 +6,7 @@
 //! run natively without a display server.
 
 use heiko_ui_data::probe::{ProbeRect, ProbedBox, SCROLLER, runs_out_rect};
+use heiko_ui_kit_rune::assets::register_fonts;
 use rune::{ClickError, ElementInfo, Env, KeyEvent, Runtime};
 use serde::{Deserialize, Serialize};
 
@@ -80,10 +81,12 @@ impl RuneScreenRunner {
     /// Creates a headless runner with `state` and initial `viewport` `(width, height)`.
     pub fn new(mut state: RuneShellState, viewport: (f32, f32)) -> Self {
         let scale = 1.0;
+        state.window_size = viewport;
         state.apply(ShellAction::Resize(viewport.0));
         state.take_events();
         let env = Env::new(true, scale);
         let mut runtime = Runtime::new(state, view, viewport, env);
+        register_fonts(&mut runtime);
         runtime.on_key = Some(handle_key);
         let mut runner = Self {
             runtime,
@@ -133,10 +136,16 @@ impl RuneScreenRunner {
         let width = width.max(1.0);
         let height = height.max(1.0);
         self.viewport = (width, height);
+        self.runtime.state.window_size = (width, height);
         self.runtime.state.apply(ShellAction::Resize(width));
         self.runtime.set_viewport(self.viewport, self.scale);
         self.runtime.invalidate();
         self.settle();
+    }
+
+    /// Marks the runtime dirty so the next [`Self::settle`] rebuilds the view tree.
+    pub fn invalidate(&mut self) {
+        self.runtime.invalidate();
     }
 
     /// Clicks the live element with key `key` and renders a settled frame.
@@ -144,6 +153,14 @@ impl RuneScreenRunner {
         self.runtime.try_click(key)?;
         self.settle();
         Ok(())
+    }
+
+    /// Clicks at logical window coordinates `(x, y)` and renders a settled frame.
+    pub fn click_xy(&mut self, x: f32, y: f32) {
+        self.runtime.pointer_move(x, y);
+        self.runtime.pointer_down(x, y);
+        self.runtime.pointer_up(x, y);
+        self.settle();
     }
 
     /// Dispatches a keyboard event through Rune's key routing and renders.

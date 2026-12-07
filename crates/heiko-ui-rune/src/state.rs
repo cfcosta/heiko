@@ -1,7 +1,20 @@
 //! Pure Rust shell state, responsive layout breakpoints, navigation reducer,
 //! and outgoing command queue for Heiko's Rune interface (ADR 0045, ADR 0075).
 
+use std::{
+    collections::{HashMap, HashSet},
+    sync::{Arc, Mutex},
+};
+
+use heiko_agent::event::RunEvent;
+use heiko_crdt::dot::ReplicaId;
 use heiko_ui_data::theme::{Accent, NARROW_MAX_PX, PHONE_MAX_PX, ToolKind};
+use heiko_ui_plugin::ProjectId;
+use heiko_ui_state::{
+    route::Route,
+    update::HostUpdate,
+    workspace::{WorkspaceEvent, headless::HeadlessWorkspace},
+};
 use rune::TextEdit;
 use serde::{Deserialize, Serialize};
 
@@ -372,6 +385,35 @@ pub struct ShellStateSnapshot {
 /// Complete Rune shell state (Rune frontend state).
 #[derive(Clone)]
 pub struct RuneShellState {
+    /// Authoritative toolkit-free workspace state (`heiko-ui-state`).
+    pub workspace: Arc<Mutex<HeadlessWorkspace>>,
+    /// When `true`, views read live state from `workspace` and plugin points
+    /// instead of the static sample fields.
+    pub workspace_backed: bool,
+    /// Outgoing [`WorkspaceEvent`]s produced by UI interactions for `Host::drive`
+    /// or `remote::drive` (and inspected by Luau `t.screen` tests).
+    pub pending_workspace_events: Vec<WorkspaceEvent>,
+    /// URLs or local paths requested to open externally (e.g. OAuth sign-in).
+    pub open_urls: Vec<String>,
+    /// Whether the shell renders a centered 390×844 phone preview inside a
+    /// desktop window (`--phone` / `app:preview()`).
+    pub phone_preview: bool,
+    /// Current logical viewport `(width, height)`.
+    pub window_size: (f32, f32),
+    /// Expanded repository row name on the Repositories screen.
+    pub repo_row_menu: Option<String>,
+    /// Whether the repository list in Setup is expanded past the initial 20.
+    pub repos_expanded: bool,
+    /// Expanded tool cards `(run_id, call_id)` on run/inbox screens.
+    pub expanded_cards: HashSet<(String, String)>,
+    pub setup_project_name: TextEdit,
+    pub setup_repo_filter: TextEdit,
+    pub setup_first_task: TextEdit,
+    pub model_search: TextEdit,
+    pub pair_address: TextEdit,
+    pub pair_code: TextEdit,
+    pub phone_name: TextEdit,
+    pub plugin_inputs: HashMap<String, TextEdit>,
     pub route: ShellRoute,
     pub layout: ShellLayout,
     pub viewport_width: f32,
@@ -402,6 +444,25 @@ impl RuneShellState {
     /// Creates an empty shell state sized for `viewport_width`.
     pub fn new(viewport_width: f32) -> Self {
         Self {
+            workspace: Arc::new(Mutex::new(HeadlessWorkspace::new(
+                ReplicaId::from_bytes([1; 16]),
+            ))),
+            workspace_backed: false,
+            pending_workspace_events: Vec::new(),
+            open_urls: Vec::new(),
+            phone_preview: false,
+            window_size: (viewport_width, 900.0),
+            repo_row_menu: None,
+            repos_expanded: false,
+            expanded_cards: HashSet::new(),
+            setup_project_name: TextEdit::default(),
+            setup_repo_filter: TextEdit::default(),
+            setup_first_task: TextEdit::default(),
+            model_search: TextEdit::default(),
+            pair_address: TextEdit::default(),
+            pair_code: TextEdit::default(),
+            phone_name: TextEdit::default(),
+            plugin_inputs: HashMap::new(),
             route: ShellRoute::Inbox,
             layout: ShellLayout::from_width(viewport_width),
             viewport_width,
@@ -420,6 +481,220 @@ impl RuneShellState {
             search_input: TextEdit::default(),
             commands: Vec::new(),
             events: Vec::new(),
+        }
+    }
+
+    /// Creates a fresh workspace-backed shell state with a random replica ID.
+    pub fn new_workspace(viewport_width: f32) -> Self {
+        Self::from_workspace(
+            HeadlessWorkspace::new(ReplicaId::random()),
+            viewport_width,
+        )
+    }
+
+    /// Creates a workspace-backed shell state from a live [`HeadlessWorkspace`].
+    pub fn from_workspace(
+        workspace: HeadlessWorkspace,
+        viewport_width: f32,
+    ) -> Self {
+        let mut state = Self::new(viewport_width);
+        state.workspace = Arc::new(Mutex::new(workspace));
+        state.workspace_backed = true;
+        state.sync_from_workspace();
+        state
+    }
+
+    /// Runs `f` with a read lock on the underlying [`HeadlessWorkspace`].
+    pub fn with_workspace<R>(&self, f: impl FnOnce(&HeadlessWorkspace) -> R) -> R {
+        let ws = self
+            .workspace
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        f(&ws)
+    }
+
+    /// Runs `f` with a write lock on the underlying [`HeadlessWorkspace`] and
+    /// collects any [`WorkspaceEvent`]s it returns.
+    pub fn update_workspace<R>(
+        &mut self,
+        f: impl FnOnce(&mut HeadlessWorkspace) -> (R, Vec<WorkspaceEvent>),
+    ) -> R {
+        let (out, events) = {
+            let mut ws = self
+                .workspace
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            f(&mut ws)
+        };
+        self.pending_workspace_events.extend(events);
+        self.sync_from_workspace();
+        out
+    }
+
+    /// Navigates the underlying [`HeadlessWorkspace`] to `route`.
+    pub fn navigate_workspace(&mut self, route: Route) {
+        self.workspace_backed = true;
+        self.update_workspace(|ws| {
+            let events = ws.navigate(route);
+            ((), events)
+        });
+        if self.phone_drawer_open {
+            self.phone_drawer_open = false;
+        }
+        if self.search_open {
+            self.search_open = false;
+        }
+    }
+
+    /// Applies one [`HostUpdate`] to the underlying [`HeadlessWorkspace`].
+    pub fn apply_host_update(&mut self, update: &HostUpdate, now_nanos: u64) {
+        self.workspace_backed = true;
+        let mut events = {
+            let mut ws = self
+                .workspace
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            let applied = ws.apply(update, now_nanos);
+            applied.events
+        };
+        // If the forge just signed in during a BeforeRepositories plugin step,
+        // advance onboarding to the Repos step automatically.
+        if matches!(update, HostUpdate::Catalog(_)) {
+            let steps = crate::plugins::plugin_setup_meta(self);
+            let forge_events = {
+                let mut ws = self
+                    .workspace
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner());
+                if ws.synced.catalog.pull_requests {
+                    ws.forge_signed_in(&steps)
+                } else {
+                    Vec::new()
+                }
+            };
+            events.extend(forge_events);
+        }
+        self.pending_workspace_events.extend(events);
+        self.sync_from_workspace();
+    }
+
+    /// Applies one streamed [`RunEvent`] to the underlying [`HeadlessWorkspace`].
+    pub fn apply_run_event(&mut self, event: &RunEvent, now_nanos: u64) {
+        self.workspace_backed = true;
+        {
+            let mut ws = self
+                .workspace
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            let _ = ws.apply_streamed(event, now_nanos);
+        }
+        self.sync_from_workspace();
+    }
+
+    /// Projects [`HeadlessWorkspace`] state into the flat shell summary fields
+    /// and syncs `TextEdit` fields.
+    pub fn sync_from_workspace(&mut self) {
+        if !self.workspace_backed {
+            return;
+        }
+        let ws_arc = Arc::clone(&self.workspace);
+        let ws = ws_arc
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        crate::bridge::project_workspace_into_shell(&ws, self);
+        let project_name = ws.fields.project_name.text().to_owned();
+        if self.setup_project_name.text != project_name {
+            self.setup_project_name = TextEdit::new(project_name);
+        }
+        let repo_filter = ws.fields.repo_filter.text().to_owned();
+        if self.setup_repo_filter.text != repo_filter {
+            self.setup_repo_filter = TextEdit::new(repo_filter);
+        }
+        let first_task = ws.fields.first_task.text().to_owned();
+        if self.setup_first_task.text != first_task {
+            self.setup_first_task = TextEdit::new(first_task);
+        }
+        let model_search = ws.fields.model_search.text().to_owned();
+        if self.model_search.text != model_search {
+            self.model_search = TextEdit::new(model_search);
+        }
+        let pair_address = ws.fields.pair_address.text().to_owned();
+        if self.pair_address.text != pair_address {
+            self.pair_address = TextEdit::new(pair_address);
+        }
+        let pair_code = ws.fields.pair_code.text().to_owned();
+        if self.pair_code.text != pair_code {
+            self.pair_code = TextEdit::new(pair_code);
+        }
+        let phone_name = ws.fields.phone_name.text().to_owned();
+        if self.phone_name.text != phone_name {
+            self.phone_name = TextEdit::new(phone_name);
+        }
+    }
+
+    /// Returns the debug representation of the active workspace [`Route`],
+    /// matching GPUI's `format!("{:?}", ws.route())`.
+    pub fn route_debug(&self) -> String {
+        if self.workspace_backed {
+            self.with_workspace(|ws| format!("{:?}", ws.route()))
+        } else {
+            format!("{:?}", crate::bridge::shell_route_to_workspace(&self.route))
+        }
+    }
+
+    /// Drains pending [`WorkspaceEvent`]s produced by UI interactions.
+    pub fn take_workspace_events(&mut self) -> Vec<WorkspaceEvent> {
+        std::mem::take(&mut self.pending_workspace_events)
+    }
+
+    /// Drains URLs / paths requested to open externally.
+    pub fn take_open_urls(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.open_urls)
+    }
+
+    /// Current effective screen width (390px in phone preview, else viewport width).
+    pub fn screen_width(&self) -> f32 {
+        if self.phone_preview {
+            390.0
+        } else {
+            self.viewport_width
+        }
+    }
+
+    /// Whether the shell is currently rendering in compact/phone layout.
+    pub fn is_compact(&self) -> bool {
+        self.phone_preview || self.layout.is_phone()
+    }
+
+    /// Left origin `(x, y)` of the phone screen inside the window when
+    /// `phone_preview` is active, else `(0.0, 0.0)`.
+    pub fn screen_origin(&self) -> (f32, f32) {
+        if self.phone_preview {
+            let left = ((self.window_size.0 - 390.0) / 2.0).max(0.0);
+            let top = ((self.window_size.1 - 844.0) / 2.0).max(0.0);
+            (left, top)
+        } else {
+            (0.0, 0.0)
+        }
+    }
+
+    /// Toggles whether a tool card `(run_id, call_id)` is expanded.
+    pub fn toggle_card(&mut self, run_id: &str, call_id: &str) {
+        let key = (run_id.to_owned(), call_id.to_owned());
+        if !self.expanded_cards.remove(&key) {
+            self.expanded_cards.insert(key);
+        }
+    }
+
+    /// Selects a project in `workspace` when workspace-backed.
+    pub fn select_workspace_project(&mut self, id: &ProjectId) {
+        if self.workspace_backed {
+            self.update_workspace(|ws| {
+                let events = ws.select_project(id);
+                ((), events)
+            });
+        } else {
+            self.apply(ShellAction::SelectProject(id.0.clone()));
         }
     }
 

@@ -1,0 +1,568 @@
+//! Plugin contribution evaluation, tree rendering, and action dispatch for
+//! Heiko's Rune frontend over [`HeadlessWorkspace`] and
+//! [`heiko_ui_tree_rune::Draw`].
+
+use std::{
+    cell::RefCell,
+    collections::BTreeMap,
+    rc::Rc,
+    time::{SystemTime, UNIX_EPOCH},
+};
+
+use heiko_ui_data::theme::Palette;
+use heiko_ui_kit_rune::theme::{Theme, Type, text_style};
+use heiko_ui_plugin::{
+    CardInfo,
+    Env,
+    ErasedPlugin,
+    Handle,
+    Link,
+    PluginValue,
+    Point,
+    PointCx,
+    ProjectId,
+    Request,
+    RunInfo,
+    UiEvent,
+    points::{self, AtSetup, SetupView},
+    tree::{Act, Node},
+};
+use heiko_ui_state::{
+    models::{Effort, ModelChoice},
+    plugins::{Origin, intern, registry},
+    route::Route,
+    setup::SetupStep,
+    view::RunView,
+    workspace::{WorkspaceEvent, headless::PluginSetupStep},
+};
+use heiko_ui_tree_rune::{Draw, InputSpec};
+use rune::{El, TextEdit, edit_access, text_input};
+use serde_json::Value;
+
+use crate::state::RuneShellState;
+
+fn now_nanos() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_nanos() as u64)
+        .unwrap_or(0)
+}
+
+/// Evaluates `f` with a plugin [`Env`] built from `state`'s underlying
+/// [`HeadlessWorkspace`], returning both `f`'s result and any queued plugin
+/// [`Request`]s.
+pub fn with_plugin<R>(
+    state: &RuneShellState,
+    plugin: &dyn ErasedPlugin,
+    run: Option<&RunView>,
+    params: &BTreeMap<String, String>,
+    f: impl FnOnce(&dyn ErasedPlugin, Env<'_>) -> R,
+) -> (R, Vec<(&'static str, Request)>) {
+    let requests: Rc<RefCell<Vec<(&'static str, Request)>>> = Rc::default();
+    let sink_buf = Rc::clone(&requests);
+    let handle = Handle::new(
+        plugin.name(),
+        Rc::new(move |who, req| {
+            sink_buf.borrow_mut().push((who, req));
+        }),
+    );
+    let compact = state.is_compact();
+    let width = state.screen_width();
+    let out = state.with_workspace(|ws| {
+        let name = plugin.name();
+        let info = run.map(RunView::info);
+        let (no_state, no_data, no_settings): (
+            PluginValue,
+            PluginValue,
+            PluginValue,
+        ) = Default::default();
+        let run_state = run.and_then(|r| r.plugin_states.get(name));
+        let data = ws.synced.catalog.plugin_data.get(name).unwrap_or(&no_data);
+        let scope = params.get(heiko_ui_plugin::SCOPE).map(String::as_str);
+        let settings = ws
+            .synced
+            .catalog
+            .settings_in(name, scope)
+            .unwrap_or(&no_settings);
+        let projects: BTreeMap<String, &PluginValue> = ws
+            .synced
+            .catalog
+            .projects
+            .iter()
+            .filter(|project| !project.hidden)
+            .filter_map(|project| {
+                Some((project.id.0.clone(), project.plugins.get(name)?))
+            })
+            .collect();
+        let runs = || -> Vec<(RunInfo, PluginValue)> {
+            ws.synced
+                .runs
+                .iter()
+                .map(|r| {
+                    (
+                        r.info(),
+                        r.plugin_states
+                            .get(name)
+                            .cloned()
+                            .unwrap_or_default(),
+                    )
+                })
+                .collect()
+        };
+        let cards = |id: &heiko_agent::tool::RunId| -> Vec<CardInfo> {
+            ws.synced
+                .runs
+                .iter()
+                .find(|r| &r.id == id)
+                .map(RunView::cards)
+                .unwrap_or_default()
+        };
+        let env = Env {
+            state: run_state.or(run.map(|_| &no_state)),
+            data,
+            settings,
+            projects: &projects,
+            run: info.as_ref(),
+            params,
+            compact,
+            width,
+            handle,
+            runs: &runs,
+            cards: &cards,
+            others: &ws.synced.catalog.plugin_data,
+            ui_state: ws.synced.ui_state.of(name),
+        };
+        f(plugin, env)
+    });
+    let drained = requests.borrow_mut().drain(..).collect();
+    (out, drained)
+}
+
+/// Evaluates all registered plugins that contribute at `point` for context `at`,
+/// sorted by contribution order then registry order.
+pub fn contributions_by<Cx: PointCx, Out: 'static>(
+    state: &RuneShellState,
+    point: Point<Cx, Out>,
+    at: &Cx,
+) -> Vec<(&'static str, Out)> {
+    let run_id = at.run().map(|r| r.id.clone());
+    let run_view = run_id.as_ref().and_then(|id| {
+        state.with_workspace(|ws| {
+            ws.synced.runs.iter().find(|r| &r.id == id).cloned()
+        })
+    });
+    let empty_params = BTreeMap::new();
+    let mut entries: Vec<(i32, usize, &'static str, Out)> = Vec::new();
+    for (reg_idx, plugin) in registry().plugins().enumerate() {
+        let name = plugin.name();
+        let (raw, _reqs) = with_plugin(
+            state,
+            plugin.as_ref(),
+            run_view.as_ref(),
+            &empty_params,
+            |p, env| p.contribute(point.name, at, env),
+        );
+        for (order, boxed) in raw {
+            if let Ok(typed) = boxed.downcast::<Out>() {
+                entries.push((order, reg_idx, name, *typed));
+            }
+        }
+    }
+    entries.sort_by_key(|(order, reg_idx, _, _)| (*order, *reg_idx));
+    entries
+        .into_iter()
+        .map(|(_, _, name, out)| (name, out))
+        .collect()
+}
+
+/// All `points::SETUP` plugin contributions for the current workspace setup.
+pub fn plugin_setup_steps(state: &RuneShellState) -> Vec<(SetupStep, SetupView)> {
+    let picked = state.with_workspace(|ws| ws.setup.picked());
+    let at = AtSetup { repos: picked };
+    contributions_by(state, points::SETUP, &at)
+        .into_iter()
+        .map(|(plugin, view)| {
+            let step = SetupStep::Plugin {
+                plugin,
+                step: view.step,
+            };
+            (step, view)
+        })
+        .collect()
+}
+
+/// Metadata-only projection of [`plugin_setup_steps`] for [`HeadlessWorkspace`]
+/// onboarding transitions.
+pub fn plugin_setup_meta(state: &RuneShellState) -> Vec<PluginSetupStep> {
+    plugin_setup_steps(state)
+        .into_iter()
+        .map(|(step, view)| PluginSetupStep {
+            step,
+            title: view.title,
+            at: view.at,
+            disabled: view.disabled.is_some(),
+        })
+        .collect()
+}
+
+/// Renders a plugin [`Node`] tree into a Rune [`El`] with live `UiState`,
+/// action dispatch, and interactive text inputs wired to [`RuneShellState`].
+pub fn plugin_tree(
+    state: &RuneShellState,
+    plugin: &'static str,
+    id: &str,
+    node: &Node,
+    origin: Origin,
+    width: f32,
+) -> El {
+    let palette = &Palette::HEIKO;
+    let ui_snapshot: BTreeMap<String, Value> = state.with_workspace(|ws| {
+        ws.synced.ui_state.of(plugin).clone()
+    });
+    let compact = state.is_compact();
+    let window = if state.phone_preview {
+        (390.0, 844.0)
+    } else {
+        state.window_size
+    };
+    let on_act = {
+        let origin = origin.clone();
+        Rc::new(move |s: &mut RuneShellState, act: Act| {
+            handle_plugin_act(s, plugin, &origin, act);
+        })
+    };
+    let t = Theme::heiko();
+    let input_hook = |spec: InputSpec<RuneShellState>| -> El {
+        let field_key = format!("{plugin}:{}", spec.key);
+        let fallback_edit = TextEdit::new(spec.draft.clone());
+        let edit_ref = state
+            .plugin_inputs
+            .get(&field_key)
+            .unwrap_or(&fallback_edit);
+        let seed = spec.draft.clone();
+        let edit_key = field_key.clone();
+        let on_submit = spec.on_submit.clone();
+        let mut ti = text_input(edit_ref, text_style(Type::BODY))
+            .key(format!("plugin-input-{plugin}-{}", spec.key))
+            .color(t.text)
+            .placeholder(spec.placeholder.clone(), t.dim)
+            .w_full()
+            .min_w(0.0)
+            .on_edit(edit_access(move |s: &mut RuneShellState| {
+                s.plugin_inputs
+                    .entry(edit_key.clone())
+                    .or_insert_with(|| TextEdit::new(seed.clone()))
+            }));
+
+        if let Some(submit_fn) = on_submit {
+            let key = field_key.clone();
+            let keep = spec.keep;
+            ti = ti.on_submit(move |s: &mut RuneShellState, _tx| {
+                let submitted = s
+                    .plugin_inputs
+                    .get(&key)
+                    .map(|e| e.text.trim().to_owned())
+                    .unwrap_or_default();
+                if !submitted.is_empty() {
+                    if !keep && let Some(ed) = s.plugin_inputs.get_mut(&key) {
+                        ed.clear();
+                    }
+                    submit_fn(s, submitted);
+                }
+            });
+        }
+        ti
+    };
+
+    Draw::<RuneShellState>::new(palette, id)
+        .width(width)
+        .window(window)
+        .compact(compact)
+        .ui(&ui_snapshot)
+        .on_act(on_act)
+        .on_input(&input_hook)
+        .draw(node)
+}
+
+/// Evaluates `points` returning [`Node`] and renders every contribution.
+pub fn drawn_point<Cx: PointCx>(
+    state: &RuneShellState,
+    point: Point<Cx, Node>,
+    at: &Cx,
+    width: f32,
+) -> Vec<El> {
+    let origin = Origin::at(at);
+    let key = at.key();
+    contributions_by(state, point, at)
+        .into_iter()
+        .enumerate()
+        .map(|(n, (plugin, node))| {
+            let id = format!("{plugin}-{}-{key}-{n}", point.name);
+            plugin_tree(state, plugin, &id, &node, origin.clone(), width)
+        })
+        .collect()
+}
+
+/// Dispatches an [`Act`] from a plugin tree into `state`.
+pub fn handle_plugin_act(
+    state: &mut RuneShellState,
+    plugin: &'static str,
+    origin: &Origin,
+    act: Act,
+) {
+    match act {
+        Act::Navigate(link) => {
+            apply_plugin_request(state, plugin, Request::Navigate(link));
+        }
+        Act::Ui { key, value } => {
+            apply_plugin_request(state, plugin, Request::Ui { key, value });
+        }
+        Act::Plugin { action, args } => {
+            dispatch_plugin_action(state, plugin, &action, &args, origin);
+        }
+    }
+}
+
+/// Invokes a plugin's `on_action` locally and carries out every [`Request`] it
+/// emits.
+pub fn dispatch_plugin_action(
+    state: &mut RuneShellState,
+    plugin: &'static str,
+    action: &str,
+    args: &Value,
+    origin: &Origin,
+) {
+    let Some(erased) = registry().get(plugin) else {
+        return;
+    };
+    let run = origin.run.as_ref().and_then(|id| {
+        state.with_workspace(|ws| {
+            ws.synced.runs.iter().find(|r| &r.id == id).cloned()
+        })
+    });
+    let ((), requests) =
+        with_plugin(state, erased.as_ref(), run.as_ref(), &origin.params, |p, env| {
+            p.on_action(action, args, env);
+        });
+    for (by, req) in requests {
+        apply_plugin_request(state, by, req);
+    }
+}
+
+/// Carries out one plugin [`Request`] on `state` and queues any resulting
+/// [`WorkspaceEvent`]s for the host.
+pub fn apply_plugin_request(
+    state: &mut RuneShellState,
+    plugin: &'static str,
+    request: Request,
+) {
+    let now = now_nanos();
+    match request {
+        Request::Act(action) => {
+            state.pending_workspace_events.push(WorkspaceEvent::PluginAct {
+                plugin: plugin.to_owned(),
+                action,
+                asker: None,
+            });
+        }
+        Request::Navigate(link) => {
+            let route = link_to_route(state, plugin, link);
+            state.navigate_workspace(route);
+        }
+        Request::Ui { key, value } => {
+            let event = UiEvent {
+                plugin: plugin.to_owned(),
+                key: key.clone(),
+                value: value.clone(),
+            };
+            state.update_workspace(|ws| {
+                ws.synced.ui_state.apply(&event);
+                (
+                    (),
+                    vec![WorkspaceEvent::Ui {
+                        event,
+                        class_a: None,
+                    }],
+                )
+            });
+        }
+        Request::Settings { project, value } => {
+            state
+                .pending_workspace_events
+                .push(WorkspaceEvent::PluginSettings {
+                    plugin: plugin.to_owned(),
+                    project,
+                    settings: value,
+                });
+        }
+        Request::Record { run, body } => {
+            state
+                .pending_workspace_events
+                .push(WorkspaceEvent::PluginRecord {
+                    run,
+                    plugin: plugin.to_owned(),
+                    body,
+                    class_a: None,
+                });
+        }
+        Request::Steer { run, text } => {
+            state.update_workspace(|ws| {
+                ws.steer(run.clone(), text.clone());
+                let model = default_model_for_ws(ws);
+                (
+                    (),
+                    vec![WorkspaceEvent::Say {
+                        run,
+                        text,
+                        model,
+                        images: Vec::new(),
+                        class_a: None,
+                    }],
+                )
+            });
+        }
+        Request::Send { run, text } => {
+            state.update_workspace(|ws| {
+                let model = default_model_for_ws(ws);
+                let ev = match run {
+                    Some(run) => WorkspaceEvent::Say {
+                        run,
+                        text,
+                        model,
+                        images: Vec::new(),
+                        class_a: None,
+                    },
+                    None => WorkspaceEvent::NewRun {
+                        prompt: text,
+                        model,
+                        project: ws.project.clone().unwrap_or_default(),
+                        images: Vec::new(),
+                        issue: None,
+                    },
+                };
+                ((), vec![ev])
+            });
+        }
+        Request::Start {
+            project,
+            repo: _,
+            text,
+        } => {
+            state.update_workspace(|ws| {
+                let model = default_model_for_ws(ws);
+                (
+                    (),
+                    vec![WorkspaceEvent::NewRun {
+                        prompt: text,
+                        model,
+                        project: ProjectId::from(project),
+                        images: Vec::new(),
+                        issue: None,
+                    }],
+                )
+            });
+        }
+        Request::Composer(text) => {
+            state.set_composer_text(text);
+        }
+        Request::RunDetails => {
+            state.inspector_open = true;
+        }
+        Request::OpenRun(run) => {
+            state.navigate_workspace(Route::Run(run));
+        }
+        Request::OpenUrl(url) => {
+            state.open_urls.push(url);
+        }
+        Request::Reveal(path) | Request::Open(path) => {
+            // Never invoke platform file-manager APIs directly in headless
+            // mode; record the path/URL so the desktop host can open it.
+            state.open_urls.push(path.display().to_string());
+        }
+        Request::Cancel(run) => {
+            state
+                .pending_workspace_events
+                .push(WorkspaceEvent::Cancel { run });
+        }
+        Request::SetupDone => {
+            let steps = plugin_setup_meta(state);
+            state.update_workspace(|ws| {
+                let events = ws.plugin_setup_step_done(plugin, &steps);
+                ((), events)
+            });
+        }
+        Request::Fetch { key, action } => {
+            state
+                .pending_workspace_events
+                .push(WorkspaceEvent::PluginFetch {
+                    plugin: plugin.to_owned(),
+                    key,
+                    action,
+                });
+        }
+        Request::Alert { .. }
+        | Request::OpenPane
+        | Request::Submit
+        | Request::Refresh
+        | Request::Copy(_)
+        | Request::Note(_) => {
+            let _ = now;
+        }
+    }
+}
+
+fn default_model_for_ws(
+    ws: &heiko_ui_state::workspace::headless::HeadlessWorkspace,
+) -> ModelChoice {
+    let agent = if ws.synced.catalog.agent.is_empty() {
+        "coder"
+    } else {
+        ws.synced.catalog.agent.as_str()
+    };
+    let choice = ws.synced.catalog.models.default_for(agent);
+    if choice.model.is_empty() {
+        ModelChoice::new(
+            ws.synced
+                .catalog
+                .models
+                .options
+                .first()
+                .map(|o| o.id.clone())
+                .unwrap_or_default(),
+            Effort::Auto,
+        )
+    } else {
+        choice
+    }
+}
+
+/// Converts a plugin [`Link`] into a workspace [`Route`], filling empty
+/// `project`/`run` parameters from the current workspace context.
+pub fn link_to_route(
+    state: &RuneShellState,
+    from_plugin: &str,
+    mut link: Link,
+) -> Route {
+    let plugin = link
+        .plugin
+        .take()
+        .unwrap_or_else(|| from_plugin.to_owned());
+    let plugin = intern(&plugin).to_owned();
+    if let Some(proj) = link.params.get_mut("project")
+        && proj.is_empty()
+        && let Some(active) = state.with_workspace(|ws| ws.project.clone())
+    {
+        *proj = active.0;
+    }
+    if let Some(run_p) = link.params.get_mut("run")
+        && run_p.is_empty()
+        && let Some(active) = state.with_workspace(|ws| ws.route().run().cloned())
+    {
+        *run_p = active.0.to_string();
+    }
+    Route::Plugin {
+        plugin,
+        page: link.page,
+        params: link.params,
+    }
+}

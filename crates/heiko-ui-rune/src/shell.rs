@@ -30,8 +30,13 @@ use rune::{
     tok,
 };
 
+use heiko_ui_plugin::points::{self, AtApp, AtProject};
+use heiko_ui_state::route::{IssuesView, Route};
+
 use crate::{
+    plugins::{contributions_by, link_to_route, plugin_setup_meta},
     screens::{inspector_panel, render_screen, run_state},
+    setup_screen::render_setup_shell,
     state::{RunSummary, RuneShellState, ShellAction, ShellLayout, ShellRoute},
 };
 
@@ -39,14 +44,45 @@ use crate::{
 pub fn view(s: &RuneShellState, cx: &mut Cx<RuneShellState>) -> El {
     let t = Theme::heiko();
     let (width, height) = cx.window_size();
-    let layout = ShellLayout::from_width(width);
+    let effective_width = if s.phone_preview { 390.0 } else { width };
+    let layout = ShellLayout::from_width(effective_width);
     cx.foreground(t.text);
 
-    let base = if layout.is_phone() {
+    let ws_route = s.workspace_backed.then(|| s.with_workspace(|ws| ws.route().clone()));
+
+    let base = if let Some(Route::Setup(step)) = ws_route {
+        render_setup_shell(s, step, layout.is_phone(), &t)
+    } else if layout.is_phone() {
         phone_shell(s, layout, &t)
     } else {
         desktop_shell(s, layout, &t)
     };
+
+    if s.phone_preview {
+        let mut phone_frame = el()
+            .key("phone-preview-frame")
+            .w(390.0)
+            .h(844.0)
+            .radius(radius::LARGE)
+            .border(size::LINE, t.border_strong)
+            .fill(t.bg)
+            .child(base);
+        if s.phone_drawer_open {
+            phone_frame =
+                phone_frame.child(phone_drawer_overlay(s, 390.0, 844.0, &t));
+        }
+        if s.search_open {
+            phone_frame =
+                phone_frame.child(search_palette_overlay(s, 390.0, 844.0, &t));
+        }
+        return col()
+            .key("shell-root")
+            .w_full()
+            .h_full()
+            .center()
+            .fill(t.panel)
+            .child(phone_frame);
+    }
 
     let [safe_top, safe_right, safe_bottom, safe_left] = cx.safe_area();
     let safe_bottom = safe_bottom.max(cx.keyboard_inset());
@@ -110,7 +146,17 @@ pub fn handle_key(s: &mut RuneShellState, ev: &KeyEvent, _tx: &mut Tx) -> bool {
 }
 
 fn desktop_shell(s: &RuneShellState, layout: ShellLayout, t: &Theme) -> El {
-    let content_inner = if s.route == ShellRoute::Inbox {
+    let is_inbox = if s.workspace_backed {
+        s.with_workspace(|ws| matches!(ws.route(), Route::Inbox { .. }))
+    } else {
+        s.route == ShellRoute::Inbox
+    };
+    let is_run_route = if s.workspace_backed {
+        s.with_workspace(|ws| matches!(ws.route(), Route::Run(_)))
+    } else {
+        matches!(s.route, ShellRoute::Run(_))
+    };
+    let content_inner = if is_inbox {
         el().w_full()
             .grow(1.0)
             .min_w(0.0)
@@ -128,7 +174,8 @@ fn desktop_shell(s: &RuneShellState, layout: ShellLayout, t: &Theme) -> El {
 
         if layout.allows_inspector()
             && s.inspector_open
-            && s.route != ShellRoute::NewRun
+            && ((!s.workspace_backed && s.route != ShellRoute::NewRun)
+                || is_run_route)
         {
             body_row = body_row.child(
                 inspector_panel(s)
@@ -375,7 +422,15 @@ fn sidebar(s: &RuneShellState, width: f32, in_drawer: bool, t: &Theme) -> El {
             .cursor(Cursor::Pointer)
             .motion(tok::motion::SNAPPY)
             .on_press(|state: &mut RuneShellState| {
-                state.apply(ShellAction::Navigate(ShellRoute::Repositories));
+                if state.workspace_backed {
+                    let meta = plugin_setup_meta(state);
+                    state.update_workspace(|ws| {
+                        let events = ws.new_project(&meta);
+                        ((), events)
+                    });
+                } else {
+                    state.apply(ShellAction::Navigate(ShellRoute::Repositories));
+                }
             })
             .child(icon(Icon::Plus, IconSize::SMALL, t.text_soft)),
     );
@@ -444,52 +499,116 @@ fn sidebar(s: &RuneShellState, width: f32, in_drawer: bool, t: &Theme) -> El {
 
     // 5. `Project` section with right-aligned dim counts.
     let repo_count = s.repositories.len();
-    let project_section = col()
-        .w_full()
-        .min_w(0.0)
-        .child(pieces::side_section("Project", t))
-        .child(sidebar_nav_item(
-            format!("{key_prefix}nav-repositories"),
-            "Repositories",
-            (repo_count > 0)
-                .then(|| pieces::row_meta(repo_count.to_string(), t)),
-            s.route == ShellRoute::Repositories,
-            ShellRoute::Repositories,
-            t,
-        ))
-        .child(sidebar_static_item(
-            format!("{key_prefix}nav-issues"),
-            "Issues",
-            Some(pieces::row_meta("3", t)),
-            t,
-        ))
-        .child(sidebar_static_item(
-            format!("{key_prefix}nav-suggestions"),
-            "Suggestions",
-            Some(pieces::row_meta("2", t)),
-            t,
-        ))
-        .child(sidebar_static_item(
-            format!("{key_prefix}nav-constitution"),
-            "Constitution",
-            None,
-            t,
-        ))
-        .child(sidebar_static_item(
-            format!("{key_prefix}nav-memory"),
-            "Memory",
-            Some(pieces::row_meta("8", t)),
-            t,
-        ))
-        .child(sidebar_static_item(
-            format!("{key_prefix}nav-mcp"),
-            "MCP servers",
-            None,
-            t,
-        ));
+    let project_section = if s.workspace_backed {
+        let mut sec = col().w_full().min_w(0.0);
+        if let Some(proj_id) = s.selected_project.clone() {
+            let ws_route = s.with_workspace(|ws| ws.route().clone());
+            sec = sec
+                .child(pieces::side_section("Project", t))
+                .child(sidebar_nav_item(
+                    format!("{key_prefix}nav-repositories"),
+                    "Repositories",
+                    (repo_count > 0)
+                        .then(|| pieces::row_meta(repo_count.to_string(), t)),
+                    ws_route == Route::Repositories,
+                    ShellRoute::Repositories,
+                    t,
+                ))
+                .child(
+                    pieces::side_row(
+                        None,
+                        "Issues",
+                        None,
+                        matches!(ws_route, Route::Issues { .. } | Route::Issue { .. }),
+                        t,
+                    )
+                    .key(format!("{key_prefix}nav-issues"))
+                    .role("button")
+                    .label("Issues")
+                    .focusable(true)
+                    .motion(tok::motion::SNAPPY)
+                    .on_press(|state: &mut RuneShellState| {
+                        state.navigate_workspace(Route::Issues {
+                            view: IssuesView::Board,
+                            column: None,
+                            filters: Default::default(),
+                        });
+                    }),
+                );
+            let at = AtProject {
+                project: proj_id.into(),
+            };
+            for (idx, (plugin, entry)) in
+                contributions_by(s, points::SIDEBAR_PROJECT, &at)
+                    .into_iter()
+                    .enumerate()
+            {
+                let link = entry.to.clone();
+                let label = entry.label.clone();
+                let trailing = entry.detail.map(|d| pieces::row_meta(d, t));
+                sec = sec.child(
+                    pieces::side_row(None, &label, trailing, false, t)
+                        .key(format!("{key_prefix}nav-plugin-{plugin}-{idx}"))
+                        .role("button")
+                        .label(label)
+                        .focusable(true)
+                        .motion(tok::motion::SNAPPY)
+                        .on_press(move |state: &mut RuneShellState| {
+                            let target = link_to_route(state, plugin, link.clone());
+                            state.navigate_workspace(target);
+                        }),
+                );
+            }
+        }
+        sec
+    } else {
+        col()
+            .w_full()
+            .min_w(0.0)
+            .child(pieces::side_section("Project", t))
+            .child(sidebar_nav_item(
+                format!("{key_prefix}nav-repositories"),
+                "Repositories",
+                (repo_count > 0)
+                    .then(|| pieces::row_meta(repo_count.to_string(), t)),
+                s.route == ShellRoute::Repositories,
+                ShellRoute::Repositories,
+                t,
+            ))
+            .child(sidebar_static_item(
+                format!("{key_prefix}nav-issues"),
+                "Issues",
+                Some(pieces::row_meta("3", t)),
+                t,
+            ))
+            .child(sidebar_static_item(
+                format!("{key_prefix}nav-suggestions"),
+                "Suggestions",
+                Some(pieces::row_meta("2", t)),
+                t,
+            ))
+            .child(sidebar_static_item(
+                format!("{key_prefix}nav-constitution"),
+                "Constitution",
+                None,
+                t,
+            ))
+            .child(sidebar_static_item(
+                format!("{key_prefix}nav-memory"),
+                "Memory",
+                Some(pieces::row_meta("8", t)),
+                t,
+            ))
+            .child(sidebar_static_item(
+                format!("{key_prefix}nav-mcp"),
+                "MCP servers",
+                None,
+                t,
+            ))
+    };
 
-    // 6. Bottom footer nav: Plugins, History, Phones, Models and accounts.
-    let bottom_nav = pieces::side_foot()
+    // 6. Bottom footer nav: Plugins, History, Phones, Models and accounts (+ plugin EVERYWHERE entries).
+    let mut bottom_nav = pieces::side_foot()
         .w_full()
         .min_w(0.0)
         .gap(sp(0.5))
@@ -525,6 +644,29 @@ fn sidebar(s: &RuneShellState, width: f32, in_drawer: bool, t: &Theme) -> El {
             ShellRoute::Models,
             t,
         ));
+    if s.workspace_backed {
+        for (idx, (plugin, entry)) in
+            contributions_by(s, points::EVERYWHERE, &AtApp)
+                .into_iter()
+                .enumerate()
+        {
+            let link = entry.to.clone();
+            let label = entry.label.clone();
+            let trailing = entry.detail.map(|d| pieces::row_meta(d, t));
+            bottom_nav = bottom_nav.child(
+                pieces::side_row(None, &label, trailing, false, t)
+                    .key(format!("{key_prefix}nav-app-{plugin}-{idx}"))
+                    .role("button")
+                    .label(label)
+                    .focusable(true)
+                    .motion(tok::motion::SNAPPY)
+                    .on_press(move |state: &mut RuneShellState| {
+                        let target = link_to_route(state, plugin, link.clone());
+                        state.navigate_workspace(target);
+                    }),
+            );
+        }
+    }
 
     pieces::sidebar(t)
         .key(if in_drawer {
@@ -587,13 +729,15 @@ fn render_runs_tree(s: &RuneShellState, key_prefix: &str, t: &Theme) -> El {
         section = section.child(run_side_row(run, s, key_prefix, false, t));
     }
 
-    section = section.child(
-        row().w_full().mt(sp(1.0)).px(sp(2.0)).child(
-            text("1 older run")
-                .font(text_style(Type::CAPTION))
-                .color(t.dim),
-        ),
-    );
+    if !s.workspace_backed {
+        section = section.child(
+            row().w_full().mt(sp(1.0)).px(sp(2.0)).child(
+                text("1 older run")
+                    .font(text_style(Type::CAPTION))
+                    .color(t.dim),
+            ),
+        );
+    }
 
     section
 }
@@ -641,7 +785,12 @@ fn sidebar_nav_item(
         .focusable(true)
         .motion(tok::motion::SNAPPY)
         .on_press(move |state: &mut RuneShellState| {
-            state.apply(ShellAction::Navigate(target.clone()));
+            if state.workspace_backed {
+                let ws_target = crate::bridge::shell_route_to_workspace(&target);
+                state.navigate_workspace(ws_target);
+            } else {
+                state.apply(ShellAction::Navigate(target.clone()));
+            }
         })
 }
 
