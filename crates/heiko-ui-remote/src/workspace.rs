@@ -101,6 +101,7 @@ mod composer;
 pub(crate) mod events;
 mod flow;
 mod fork;
+pub mod headless;
 pub mod issues;
 mod keys;
 mod landing;

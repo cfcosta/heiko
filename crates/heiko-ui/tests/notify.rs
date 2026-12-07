@@ -391,3 +391,144 @@ fn notices_go_to_what_fills_the_slot_and_opening_one_brings_its_chat() {
     );
     assert_eq!(clicks.try_recv().unwrap(), notice.run);
 }
+
+fn sighting_of(run: &str, attention: Attention) -> Sighting {
+    Sighting {
+        run: RunId(run.into()),
+        title: format!("Chat {run}"),
+        repo: "heiko".into(),
+        target: "main".into(),
+        attention,
+    }
+}
+
+/// First sighting of chats already in `Asks`, `ReadyToLand`, or `Failed` is
+/// silent even while unfocused; only a subsequent edge into another notifying
+/// state emits.
+#[test]
+fn initial_sighting_in_alerting_states_stays_silent_until_a_later_edge() {
+    let mut notifier = Notifier::default();
+    let mut shown = Shown::default();
+    notifier.observe(
+        &[
+            sighting_of(
+                "a",
+                Attention::Asks {
+                    question: "Proceed?".into(),
+                },
+            ),
+            sighting_of("b", Attention::ReadyToLand { changes: 1 }),
+            sighting_of("c", Attention::Failed),
+        ],
+        false,
+        &mut shown,
+    );
+    assert!(
+        shown.0.is_empty(),
+        "initial sighting must be silent: {:?}",
+        shown.0
+    );
+
+    // Repeating the same states stays silent; a direct edge `Asks -> Failed`
+    // on `a` while unfocused fires once.
+    notifier.observe(
+        &[
+            sighting_of("a", Attention::Failed),
+            sighting_of("b", Attention::ReadyToLand { changes: 1 }),
+            sighting_of("c", Attention::Failed),
+        ],
+        false,
+        &mut shown,
+    );
+    assert_eq!(shown.0.len(), 1);
+    assert_eq!(shown.0[0].run, RunId("a".into()));
+    assert_eq!(shown.0[0].kind, Kind::Failed);
+}
+
+/// An edge into a notifying state while the window is focused updates the seen
+/// state silently so unfocusing the window later does not fire a stale notice.
+#[test]
+fn transition_seen_while_focused_does_not_fire_stale_notice_after_unfocus() {
+    let mut notifier = Notifier::default();
+    let mut shown = Shown::default();
+    notifier.observe(
+        &[sighting_of("a", Attention::Working { turn: 1 })],
+        false,
+        &mut shown,
+    );
+    notifier.observe(
+        &[sighting_of("a", Attention::ReadyToLand { changes: 3 })],
+        true,
+        &mut shown,
+    );
+    assert!(shown.0.is_empty());
+
+    // Window loses focus while `a` is still `ReadyToLand`: must not emit stale
+    // notice.
+    notifier.observe(
+        &[sighting_of("a", Attention::ReadyToLand { changes: 3 })],
+        false,
+        &mut shown,
+    );
+    assert!(
+        shown.0.is_empty(),
+        "unfocusing must not replay a focused transition: {:?}",
+        shown.0
+    );
+
+    // Turning back to `Working` and then `ReadyToLand` while unfocused emits.
+    notifier.observe(
+        &[sighting_of("a", Attention::Working { turn: 2 })],
+        false,
+        &mut shown,
+    );
+    notifier.observe(
+        &[sighting_of("a", Attention::ReadyToLand { changes: 4 })],
+        false,
+        &mut shown,
+    );
+    assert_eq!(shown.0.len(), 1);
+    assert_eq!(shown.0[0].kind, Kind::ReadyToLand);
+}
+
+/// A chat omitted from sightings (closed or vanished) is forgotten: reappearing
+/// already `Failed` is treated as an initial sighting (silent), whereas
+/// reappearing `Working` and then failing notifies.
+#[test]
+fn vanished_runs_are_forgotten_and_start_fresh_when_sighted_again() {
+    let mut notifier = Notifier::default();
+    let mut shown = Shown::default();
+    notifier.observe(
+        &[
+            sighting_of("a", Attention::Working { turn: 1 }),
+            sighting_of("b", Attention::Failed),
+        ],
+        false,
+        &mut shown,
+    );
+    // Both vanish.
+    notifier.observe(&[], false, &mut shown);
+    // `a` reappears already Failed (silent initial sighting); `b` reappears
+    // Working and then turns Failed (notifies).
+    notifier.observe(
+        &[
+            sighting_of("a", Attention::Failed),
+            sighting_of("b", Attention::Working { turn: 2 }),
+        ],
+        false,
+        &mut shown,
+    );
+    assert!(shown.0.is_empty());
+
+    notifier.observe(
+        &[
+            sighting_of("a", Attention::Failed),
+            sighting_of("b", Attention::Failed),
+        ],
+        false,
+        &mut shown,
+    );
+    assert_eq!(shown.0.len(), 1);
+    assert_eq!(shown.0[0].run, RunId("b".into()));
+    assert_eq!(shown.0[0].kind, Kind::Failed);
+}

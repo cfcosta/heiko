@@ -2,22 +2,23 @@
 //! crosses to phones, what a phone may ask, and the window acting on it
 //! as on its own. Whatever carries it to phones reaches the window only
 //! through the [`App`] service this offers (heiko-phones).
+//!
+//! Nothing here touches the toolkit: the window's half, which answers
+//! what phones ask from a GPUI workspace, is `host::attach`'s.
 
 use std::{
-    cell::{Cell, RefCell},
-    collections::BTreeSet,
-    rc::Rc,
+    collections::{BTreeMap, BTreeSet},
     sync::Arc,
 };
 
-use gpui::Entity;
 use heiko_crdt::canonical;
 use heiko_ui_plugin::{
-    app::{App, Feed, Reply, Sink, Up},
-    wire::ViewKey,
+    app::{App, Reply, Sink, Up},
+    wire::{Built, ViewKey},
 };
 use tokio::sync::mpsc;
 
+pub use crate::host::attach::{answer_phone, app};
 use crate::{
     phones::PhoneUp,
     update::{HostUpdate, computer_only},
@@ -136,272 +137,138 @@ impl App for Mirror {
     }
 }
 
-impl Mirrored {
-    /// Answers what the mirror is asked from `workspace`, and sends what
-    /// it applies to the mirror's sink while it has one.
-    pub fn attach(self, workspace: &Entity<Workspace>, cx: &mut gpui::App) {
-        let Self { mut asked } = self;
-        let sink: Rc<RefCell<Option<Sink>>> = Rc::default();
-        let send = {
-            let sink = Rc::clone(&sink);
-            move |feed: Feed| {
-                let target = sink.borrow().clone();
-                if let Some(target) = target {
-                    target(feed);
-                }
-            }
-        };
-        // Phones' views wait to be built again after what the host
-        // applied: one rebuild for a burst of updates.
-        let refreshing = Rc::new(Cell::new(false));
-
-        // What the host applies goes to every phone; an answer to a
-        // request goes to the phones there now, unnumbered and not kept.
-        // After it, the views phones asked for are built again.
-        let echo = send.clone();
-        let echo_sink = Rc::clone(&sink);
-        cx.subscribe(workspace, move |workspace, update: &HostUpdate, cx| {
-            if echo_sink.borrow().is_some()
-                && let Some(body) = to_phones(update)
-            {
-                echo(Feed {
-                    body,
-                    transient: transient(update),
-                    target: None,
-                });
-            }
-            if !matches!(update, HostUpdate::Views { .. })
-                && !matches!(
-                    update,
-                    HostUpdate::Event(ev)
-                        if Workspace::is_streaming_delta(ev)
-                )
-            {
-                refresh_views(&refreshing, &echo, &workspace, cx);
-            }
-        })
-        .detach();
-
-        // A phone's click, command or key: carried out here, and what is
-        // for its window goes back to it.
-        cx.subscribe(workspace, |workspace, event: &WorkspaceEvent, cx| {
-            if let WorkspaceEvent::PluginCall {
-                id,
-                plugin,
-                origin,
-                layout,
-                call,
-            } = event
-            {
-                workspace.update(cx, |ws, cx| {
-                    ws.answer_call(*id, plugin, origin, *layout, call, cx)
-                });
-            }
-        })
-        .detach();
-
-        // Periodic BLAKE3 Merkle root heartbeat while mirrored so any subtle
-        // host/phone drift self-heals via `MerkleProbe`/`MerkleFetch` and
-        // `SyncClassA`.
-        let heartbeat: Rc<RefCell<Option<gpui::Task<()>>>> = Rc::default();
-        let devices: Rc<RefCell<BTreeSet<String>>> = Rc::default();
-        let workspace = workspace.downgrade();
-        cx.spawn(async move |cx| {
-            while let Some(ask) = asked.recv().await {
-                let Some(workspace) = workspace.upgrade() else {
-                    return;
-                };
-                cx.update(|cx| {
-                    answer(
-                        ask, &sink, &send, &heartbeat, &devices, &workspace, cx,
-                    )
-                });
-            }
-        })
-        .detach();
-    }
-}
-
 /// Interval between periodic BLAKE3 root heartbeats while mirrored.
-const HEARTBEAT_INTERVAL: std::time::Duration =
+pub(crate) const HEARTBEAT_INTERVAL: std::time::Duration =
     std::time::Duration::from_secs(30);
 
-/// A mirror of `workspace`, for a window with no host of its own.
-pub fn app(workspace: &Entity<Workspace>, cx: &mut gpui::App) -> Arc<dyn App> {
-    let (mirror, mirrored) = Mirror::new();
-    mirrored.attach(workspace, cx);
-    mirror
+/// The phones heard from, and the plugins' views each draws, each as it
+/// was last built (ADR 0046): which phones are sent a view, which views
+/// are built again after a change, and which phones a heartbeat goes to.
+/// Toolkit-free, so the window ([`Mirrored`]) and `heiko serve` keep
+/// phones alike.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct PhoneViewSubscriptions {
+    /// The phones heard from since they last left.
+    devices: BTreeSet<String>,
+    /// Each view a phone draws, as last built, and the phones that draw
+    /// it. A view no phone draws is dropped.
+    views: BTreeMap<ViewKey, (Built, BTreeSet<String>)>,
 }
 
-/// Answers `device`'s anti-entropy ask ([`answer_phone`]) to it alone.
-fn answer_device(
-    workspace: &Entity<Workspace>,
-    devices: &Rc<RefCell<BTreeSet<String>>>,
-    send: &(impl Fn(Feed) + Clone + 'static),
-    device: String,
-    up: PhoneUp,
-    cx: &mut gpui::App,
-) {
-    devices.borrow_mut().insert(device.clone());
-    let answer =
-        workspace.update(cx, |ws, cx| answer_phone(ws, &device, up, cx));
-    if let Some(body) = answer.and_then(to_phones_owned) {
-        send(Feed {
-            body,
-            transient: true,
-            target: Some(device),
+impl PhoneViewSubscriptions {
+    /// `device` was heard from.
+    pub fn see(&mut self, device: &str) {
+        if !self.devices.contains(device) {
+            self.devices.insert(device.to_owned());
+        }
+    }
+
+    /// `device` asks for `keys`: each is built with `build`, kept to
+    /// build again after a change, and answered to `device`.
+    pub fn ask(
+        &mut self,
+        device: &str,
+        keys: Vec<ViewKey>,
+        mut build: impl FnMut(&ViewKey) -> Built,
+    ) -> HostUpdate {
+        self.see(device);
+        let answers: Vec<(ViewKey, Built)> = keys
+            .into_iter()
+            .map(|key| {
+                let built = build(&key);
+                let (kept, by) = self
+                    .views
+                    .entry(key.clone())
+                    .or_insert_with(|| (built.clone(), BTreeSet::new()));
+                kept.clone_from(&built);
+                by.insert(device.to_owned());
+                (key, built)
+            })
+            .collect();
+        HostUpdate::Views { answers }
+    }
+
+    /// `device` no longer draws `keys`: each is built again only for
+    /// the phones that still do.
+    pub fn drop_views(&mut self, device: &str, keys: &[ViewKey]) {
+        self.see(device);
+        for key in keys {
+            if let Some((_, by)) = self.views.get_mut(key) {
+                by.remove(device);
+                if by.is_empty() {
+                    self.views.remove(key);
+                }
+            }
+        }
+    }
+
+    /// `device` left: no view is built for it any more, and it asks
+    /// again for what it draws when it comes back.
+    pub fn leave(&mut self, device: &str) {
+        self.devices.remove(device);
+        self.views.retain(|_, (_, by)| {
+            by.remove(device);
+            !by.is_empty()
         });
     }
-}
 
-fn answer(
-    ask: Ask,
-    sink: &Rc<RefCell<Option<Sink>>>,
-    send: &(impl Fn(Feed) + Clone + 'static),
-    heartbeat: &Rc<RefCell<Option<gpui::Task<()>>>>,
-    devices: &Rc<RefCell<BTreeSet<String>>>,
-    workspace: &Entity<Workspace>,
-    cx: &mut gpui::App,
-) {
-    match ask {
-        Ask::Mirrored(next) => {
-            let on = next.is_some();
-            *sink.borrow_mut() = next;
-            if !on {
-                devices.borrow_mut().clear();
-            }
-            workspace.update(cx, |ws, _| {
-                ws.set_mirrored(on);
-                if !on {
-                    ws.forget_views();
-                }
-            });
-            if on {
-                let weak = workspace.downgrade();
-                let send = send.clone();
-                let devices = Rc::clone(devices);
-                let task = cx.spawn(async move |cx| {
-                    loop {
-                        cx.background_executor()
-                            .timer(HEARTBEAT_INTERVAL)
-                            .await;
-                        let Some(ws) = weak.upgrade() else { return };
-                        let mut targets: BTreeSet<String> =
-                            devices.borrow().clone();
-                        let roots = ws.read_with(cx, |ws, _| {
-                            targets.extend(ws.phone_view_devices());
-                            let list: Vec<String> =
-                                targets.into_iter().collect();
-                            ws.root_digests_for_phones(&list)
-                        });
-                        for (device, root) in roots {
-                            if let Some(body) =
-                                to_phones_owned(HostUpdate::RootHeartbeat(root))
-                            {
-                                send(Feed {
-                                    body,
-                                    transient: true,
-                                    target: Some(device),
-                                });
-                            }
-                        }
-                    }
-                });
-                *heartbeat.borrow_mut() = Some(task);
-            } else {
-                heartbeat.borrow_mut().take();
-            }
-        }
-        Ask::Snapshot(reply) => reply(snapshot(workspace.read(cx))),
-        Ask::Seen(device) => {
-            devices.borrow_mut().insert(device);
-        }
-        Ask::Event { device, event } => {
-            devices.borrow_mut().insert(device);
-            workspace.update(cx, |_, cx| cx.emit(event));
-        }
-        Ask::Views { device, keys } => {
-            devices.borrow_mut().insert(device.clone());
-            let answers =
-                workspace.update(cx, |ws, _| ws.ask_views(&device, keys));
-            if let Some(body) = to_phones(&answers) {
-                send(Feed {
-                    body,
-                    transient: true,
-                    target: Some(device),
-                });
-            }
-        }
-        Ask::DropViews { device, keys } => {
-            devices.borrow_mut().insert(device.clone());
-            workspace.update(cx, |ws, _| ws.drop_views(&device, &keys));
-        }
-        Ask::MerkleProbe {
-            device,
-            domain,
-            prefixes,
-        } => answer_device(
-            workspace,
-            devices,
-            send,
-            device,
-            PhoneUp::MerkleProbe { domain, prefixes },
-            cx,
-        ),
-        Ask::MerkleFetch {
-            device,
-            domain,
-            keys,
-        } => answer_device(
-            workspace,
-            devices,
-            send,
-            device,
-            PhoneUp::MerkleFetch { domain, keys },
-            cx,
-        ),
-        Ask::SyncClassA { device, state } => answer_device(
-            workspace,
-            devices,
-            send,
-            device,
-            PhoneUp::SyncClassA(state),
-            cx,
-        ),
-        Ask::Left(device) => {
-            devices.borrow_mut().remove(&device);
-            workspace.update(cx, |ws, _| ws.forget_phone(&device));
-        }
+    /// No phone is connected: every phone and view is forgotten.
+    pub fn forget_all(&mut self) {
+        self.devices.clear();
+        self.views.clear();
     }
-}
 
-/// Builds the views phones asked for again once what the host applies
-/// now is in, and sends those that changed.
-fn refresh_views(
-    refreshing: &Rc<Cell<bool>>,
-    send: &(impl Fn(Feed) + Clone + 'static),
-    workspace: &Entity<Workspace>,
-    cx: &mut gpui::App,
-) {
-    if refreshing.replace(true) {
-        return;
+    /// Builds every view phones draw again with `build`, and gives the
+    /// answers that changed since each was last built, if any did: a
+    /// view built the same is not sent again.
+    pub fn rebuild(
+        &mut self,
+        mut build: impl FnMut(&ViewKey) -> Built,
+    ) -> Option<HostUpdate> {
+        let answers: Vec<(ViewKey, Built)> = self
+            .views
+            .iter_mut()
+            .filter_map(|(key, (kept, _))| {
+                let built = build(key);
+                (*kept != built).then(|| {
+                    kept.clone_from(&built);
+                    (key.clone(), built)
+                })
+            })
+            .collect();
+        (!answers.is_empty()).then_some(HostUpdate::Views { answers })
     }
-    let (refreshing, send, workspace) =
-        (refreshing.clone(), send.clone(), workspace.downgrade());
-    cx.defer(move |cx| {
-        refreshing.set(false);
-        let changed = workspace
-            .update(cx, |ws, _| ws.refresh_views())
-            .ok()
-            .flatten();
-        if let Some(body) = changed.as_ref().and_then(to_phones) {
-            send(Feed {
-                body,
-                transient: true,
-                target: None,
-            });
+
+    /// The views `device` draws, as last built, without what plugins
+    /// only the computer may reach put in them: what its view cache
+    /// holds.
+    pub fn views_for(&self, device: &str) -> BTreeMap<ViewKey, Built> {
+        let drawn: BTreeMap<ViewKey, Built> = self
+            .views
+            .iter()
+            .filter(|(_, (_, by))| by.contains(device))
+            .map(|(key, (built, _))| (key.clone(), built.clone()))
+            .collect();
+        heiko_ui_remote::class_b::strip_views_for_phones(&drawn)
+    }
+
+    /// The views phones draw, each with the phones that draw it.
+    pub fn subscribers(&self) -> BTreeMap<ViewKey, BTreeSet<String>> {
+        self.views
+            .iter()
+            .map(|(key, (_, by))| (key.clone(), by.clone()))
+            .collect()
+    }
+
+    /// The phones a heartbeat goes to: those heard from, and those that
+    /// draw a view.
+    pub fn heartbeat_targets(&self) -> BTreeSet<String> {
+        let mut targets = self.devices.clone();
+        for (_, by) in self.views.values() {
+            targets.extend(by.iter().cloned());
         }
-    });
+        targets
+    }
 }
 
 /// What phones are sent of `update`: all but onboarding, which stays
@@ -442,42 +309,6 @@ pub fn transient(update: &HostUpdate) -> bool {
             | HostUpdate::MerklePut { .. }
             | HostUpdate::RootHeartbeat(..)
     )
-}
-
-/// The computer's answer to a phone's anti-entropy ask (ADR 0072 §6),
-/// for that phone alone: a probe's summaries and a fetch's leaves, of
-/// what `device` is shown, or, for its whole Class A state, the join of
-/// it into the computer's, which the host hears of too. Nothing for any
-/// other ask.
-pub fn answer_phone(
-    ws: &mut Workspace,
-    device: &str,
-    up: PhoneUp,
-    cx: &mut gpui::Context<Workspace>,
-) -> Option<HostUpdate> {
-    match up {
-        PhoneUp::MerkleProbe { domain, prefixes } => {
-            let answers = ws
-                .class_b_merkle_for(device)
-                .answer_probe(domain, &prefixes);
-            Some(HostUpdate::MerkleReply { domain, answers })
-        }
-        PhoneUp::MerkleFetch { domain, keys } => {
-            let (entries, deleted) =
-                ws.class_b_merkle_for(device).answer_fetch(domain, &keys);
-            Some(HostUpdate::MerklePut {
-                domain,
-                entries,
-                deleted,
-            })
-        }
-        PhoneUp::SyncClassA(state) => {
-            cx.emit(WorkspaceEvent::SyncClassA(state.clone()));
-            ws.apply(HostUpdate::ClassADelta(state), cx);
-            Some(HostUpdate::ClassADelta(Box::new(ws.crdt().clone())))
-        }
-        PhoneUp::Event(_) | PhoneUp::Name(_) => None,
-    }
 }
 
 /// What a phone that needs everything is sent: what `workspace` shows.

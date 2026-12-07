@@ -1,0 +1,1261 @@
+//! The workspace's state and transitions without a toolkit: what a view
+//! written as a plain function of state (`fn view(s: &State, cx) -> El`)
+//! reads, and the verbs it calls.
+//!
+//! [`HeadlessWorkspace`] mirrors what the GPUI [`super::Workspace`] keeps
+//! and does for navigation, onboarding, the project switcher and the
+//! collaborative composer draft. It never emits: every verb returns the
+//! [`WorkspaceEvent`]s the host should carry out. Text fields are
+//! [`TextFieldState`]s, which hold their text and selection as data.
+
+use std::{collections::HashSet, ops::Range};
+
+use heiko_agent::{event::RunEvent, tool::RunId};
+use heiko_crdt::dot::{HlcClock, ReplicaId};
+use heiko_ui_plugin::{ProjectId, UiEvent, points::SetupAt};
+
+use super::{
+    AddTo,
+    AppliedEvent,
+    ClassAStamp,
+    NEW_RUN_PLACEHOLDER,
+    RunFlows,
+    SetupGoal,
+    Synced,
+    WorkspaceEvent,
+    fork::replies,
+    run_ui::RunUiTable,
+};
+use crate::{
+    class_a::COMPOSER_DRAFT_PLUGIN,
+    pairing::{PairRequest, PairStep, Pairing},
+    route::{Route, Tab},
+    setup::{CloneState, RepoClone, Setup, SetupStep, SetupUpdate, Stage},
+    update::HostUpdate,
+    view::RunView,
+};
+
+/// How many screens the way back remembers; older ones are forgotten.
+pub const BACK_STACK_DEPTH: usize = 64;
+
+/// A text field as data: its UTF-8 text, and a selection from `anchor`
+/// to `cursor`, both byte offsets on character boundaries.
+///
+/// A single-line field strips line breaks from inserted text and treats
+/// [`Self::move_vertical`] as a no-op returning `false`; a multiline
+/// field keeps line breaks and moves vertically between `\n`-delimited
+/// rows, clamping its character column to the target row's length.
+/// Submitting hands over the trimmed non-empty text and clears the field
+/// unless [`Self::keep_on_submit`] is set.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TextFieldState {
+    text: String,
+    cursor: usize,
+    anchor: usize,
+    placeholder: &'static str,
+    multiline: bool,
+    keep_on_submit: bool,
+    secret: bool,
+}
+
+impl TextFieldState {
+    /// An empty single-line field that clears on submit.
+    pub fn new(placeholder: &'static str) -> Self {
+        Self {
+            text: String::new(),
+            cursor: 0,
+            anchor: 0,
+            placeholder,
+            multiline: false,
+            keep_on_submit: false,
+            secret: false,
+        }
+    }
+
+    /// A field that takes new lines, for prompts.
+    pub fn multiline(mut self) -> Self {
+        self.multiline = true;
+        self
+    }
+
+    /// A field that keeps its text on submit, as a form's fields do.
+    pub fn keep_on_submit(mut self) -> Self {
+        self.keep_on_submit = true;
+        self
+    }
+
+    /// A field for a secret, which a view draws as dots.
+    pub fn secret(mut self) -> Self {
+        self.secret = true;
+        self
+    }
+
+    pub fn text(&self) -> &str {
+        &self.text
+    }
+
+    pub fn placeholder(&self) -> &'static str {
+        self.placeholder
+    }
+
+    pub fn is_multiline(&self) -> bool {
+        self.multiline
+    }
+
+    pub fn keeps_text_on_submit(&self) -> bool {
+        self.keep_on_submit
+    }
+
+    pub fn is_secret(&self) -> bool {
+        self.secret
+    }
+
+    /// Where the caret is, as a UTF-8 byte offset.
+    pub fn cursor(&self) -> usize {
+        self.cursor
+    }
+
+    /// Where the fixed end of the selection is, as a UTF-8 byte offset.
+    pub fn anchor(&self) -> usize {
+        self.anchor
+    }
+
+    /// The selected bytes, start before end; empty when nothing is
+    /// selected, at the caret.
+    pub fn selection(&self) -> Range<usize> {
+        self.anchor.min(self.cursor)..self.anchor.max(self.cursor)
+    }
+
+    /// Types or pastes `typed` over the selection, the caret after it;
+    /// a single-line field strips line breaks (`\n` and `\r`).
+    pub fn insert(&mut self, typed: &str) {
+        if self.multiline || !typed.contains(['\n', '\r']) {
+            self.replace_selection(typed);
+        } else {
+            let stripped: String = typed
+                .chars()
+                .filter(|&ch| ch != '\n' && ch != '\r')
+                .collect();
+            self.replace_selection(&stripped);
+        }
+    }
+
+    /// Deletes the selection, else the character before the caret.
+    pub fn backspace(&mut self) {
+        if self.cursor == self.anchor {
+            self.cursor = self.previous_boundary(self.cursor);
+        }
+        self.replace_selection("");
+    }
+
+    /// Deletes the selection, else the character after the caret.
+    pub fn delete_forward(&mut self) {
+        if self.cursor == self.anchor {
+            self.cursor = self.next_boundary(self.cursor);
+        }
+        self.replace_selection("");
+    }
+
+    pub fn select_all(&mut self) {
+        self.anchor = 0;
+        self.cursor = self.text.len();
+    }
+
+    /// Moves the caret `delta` characters, left when negative; with
+    /// `extend`, the selection's anchor stays. Without it, a step over
+    /// a non-empty selection collapses it to that side first.
+    pub fn move_horizontal(&mut self, delta: isize, extend: bool) {
+        let back = delta < 0;
+        for _ in 0..delta.unsigned_abs() {
+            if !extend && self.cursor != self.anchor {
+                let selection = self.selection();
+                let to = if back { selection.start } else { selection.end };
+                self.collapse_to(to);
+                continue;
+            }
+            let to = if back {
+                self.previous_boundary(self.cursor)
+            } else {
+                self.next_boundary(self.cursor)
+            };
+            self.cursor = to;
+            if !extend {
+                self.anchor = to;
+            }
+        }
+    }
+
+    /// Moves the caret `rows` lines down, up when negative, keeping its
+    /// column in characters, clamped to the target line's length.
+    /// Returns `false` without moving when there is no target line or
+    /// the field is single-line, matching [`crate::input::TextInput`].
+    pub fn move_vertical(&mut self, rows: isize, extend: bool) -> bool {
+        if !self.multiline {
+            return false;
+        }
+        let before = &self.text[..self.cursor];
+        let row = before.matches('\n').count();
+        let row_start = before.rfind('\n').map_or(0, |at| at + 1);
+        let column = self.text[row_start..self.cursor].chars().count();
+        let Some(target) = row.checked_add_signed(rows) else {
+            return false;
+        };
+        let mut start = 0;
+        let Some(line) =
+            self.text.split('\n').enumerate().find_map(|(n, line)| {
+                let found = (n == target).then_some((start, line));
+                start += line.len() + 1;
+                found
+            })
+        else {
+            return false;
+        };
+        let (line_start, line) = line;
+        let to = line_start
+            + line
+                .char_indices()
+                .nth(column)
+                .map_or(line.len(), |(at, _)| at);
+        self.cursor = to;
+        if !extend {
+            self.anchor = to;
+        }
+        true
+    }
+
+    /// Replaces the text, placing the caret at its end.
+    pub fn set_text(&mut self, text: impl Into<String>) {
+        self.text = text.into();
+        self.collapse_to(self.text.len());
+    }
+
+    /// Replaces the text as a remote edit does: the selection moves with
+    /// the text around it, through the shortest common-prefix and
+    /// common-suffix change.
+    pub fn replace_text_keeping_selection(&mut self, text: impl Into<String>) {
+        let next = text.into();
+        if next == self.text {
+            return;
+        }
+        let (old_start, old_end, new_end) = changed_span(&self.text, &next);
+        let map = |offset: usize| {
+            if offset <= old_start {
+                offset
+            } else if offset >= old_end {
+                offset - old_end + new_end
+            } else {
+                new_end
+            }
+        };
+        self.cursor = map(self.cursor);
+        self.anchor = map(self.anchor);
+        self.text = next;
+    }
+
+    pub fn clear(&mut self) {
+        self.set_text(String::new());
+    }
+
+    /// Enter: the trimmed text, which the field keeps only if
+    /// [`Self::keep_on_submit`] is set; `None`, leaving the field
+    /// untouched, when the text is blank.
+    pub fn submit(&mut self) -> Option<String> {
+        let text = self.text.trim().to_owned();
+        if text.is_empty() {
+            return None;
+        }
+        if !self.keep_on_submit {
+            self.clear();
+        }
+        Some(text)
+    }
+
+    fn replace_selection(&mut self, with: &str) {
+        let selection = self.selection();
+        self.text.replace_range(selection.clone(), with);
+        self.collapse_to(selection.start + with.len());
+    }
+
+    fn collapse_to(&mut self, offset: usize) {
+        self.cursor = offset;
+        self.anchor = offset;
+    }
+
+    fn previous_boundary(&self, offset: usize) -> usize {
+        self.text[..offset]
+            .char_indices()
+            .next_back()
+            .map_or(0, |(at, _)| at)
+    }
+
+    fn next_boundary(&self, offset: usize) -> usize {
+        self.text[offset..]
+            .chars()
+            .next()
+            .map_or(offset, |next| offset + next.len_utf8())
+    }
+}
+
+/// The bytes of `old` that changed into `new`: where the change starts,
+/// where it ends in `old`, and where it ends in `new`.
+fn changed_span(old: &str, new: &str) -> (usize, usize, usize) {
+    let prefix: usize = old
+        .chars()
+        .zip(new.chars())
+        .take_while(|(was, is)| was == is)
+        .map(|(was, _)| was.len_utf8())
+        .sum();
+    let suffix: usize = old[prefix..]
+        .chars()
+        .rev()
+        .zip(new[prefix..].chars().rev())
+        .take_while(|(was, is)| was == is)
+        .map(|(was, _)| was.len_utf8())
+        .sum();
+    (prefix, old.len() - suffix, new.len() - suffix)
+}
+
+/// Every text field the workspace draws, with the placeholders and
+/// behaviour [`super::Workspace::new`] gives them.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WorkspaceFields {
+    pub composer: TextFieldState,
+    pub history_filter: TextFieldState,
+    /// History's query box.
+    pub query: TextFieldState,
+    /// The search palette.
+    pub search: TextFieldState,
+    pub model_search: TextFieldState,
+    /// A computer's address and pairing code, typed.
+    pub pair_address: TextFieldState,
+    pub pair_code: TextFieldState,
+    /// This phone's name, as the computer lists it.
+    pub phone_name: TextFieldState,
+    pub repo_filter: TextFieldState,
+    /// The first run's task, at onboarding's end.
+    pub first_task: TextFieldState,
+    pub pr_title: TextFieldState,
+    pub reviewers: TextFieldState,
+    pub github_issue_ref: TextFieldState,
+    /// The name of the project being made.
+    pub project_name: TextFieldState,
+}
+
+impl Default for WorkspaceFields {
+    fn default() -> Self {
+        let field = TextFieldState::new;
+        Self {
+            composer: field(NEW_RUN_PLACEHOLDER).multiline(),
+            history_filter: field(
+                "Filter by run, project, repository, model or stop",
+            ),
+            query: field("select … from runs").keep_on_submit(),
+            search: field("Search runs, projects, actions").keep_on_submit(),
+            model_search: field("Search models"),
+            pair_address: field("100.84.12.7:7443").keep_on_submit(),
+            pair_code: field("K7QM-2XPA").keep_on_submit(),
+            phone_name: field("Phone").keep_on_submit(),
+            repo_filter: field("Filter your repositories").keep_on_submit(),
+            first_task: field(
+                "Describe the task, for example: the retry loop ignores \
+                 retry-after on 429s. Honor it and add tests.",
+            )
+            .multiline()
+            .keep_on_submit(),
+            pr_title: field("Title").keep_on_submit(),
+            reviewers: field("@reviewer").keep_on_submit(),
+            github_issue_ref: field("owner/repo#42").keep_on_submit(),
+            project_name: field("Project name").keep_on_submit(),
+        }
+    }
+}
+
+/// A plugin's step of first-run setup, as onboarding's transitions need
+/// it: the plugins' `points::SETUP` contributions, without what they
+/// draw.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PluginSetupStep {
+    pub step: SetupStep,
+    /// What the step bar calls it.
+    pub title: String,
+    /// Where it sits among setup's steps.
+    pub at: SetupAt,
+    /// Shown in the provider switcher but skipped by onboarding.
+    pub disabled: bool,
+}
+
+/// What applying a host update gives back: updates to pass on to
+/// mirrored phones, and events for the host to carry out.
+#[derive(Debug, Default)]
+pub struct Applied {
+    pub mirror_updates: Vec<HostUpdate>,
+    pub events: Vec<WorkspaceEvent>,
+}
+
+/// The workspace's state without a toolkit (see the module's docs).
+pub struct HeadlessWorkspace {
+    /// What every interface of one heiko shows alike.
+    pub synced: Synced,
+    /// Each run's resume and steering flow, which [`Synced`]'s reducers
+    /// move.
+    flows: RunFlows,
+    /// This device's hybrid logical clock, for its Class A edits.
+    hlc: HlcClock,
+    route: Route,
+    back_stack: Vec<Route>,
+    /// What onboarding knows: the forge's repositories and the clones.
+    pub setup: Setup,
+    /// Whether the host heard that first-run setup ended
+    /// ([`WorkspaceEvent::SetupFinished`]), which it hears once.
+    setup_finished: bool,
+    /// Why an onboarding step was opened from the app, if it was.
+    pub setup_goal: Option<SetupGoal>,
+    /// The project the repositories being added go into.
+    pub adding_to: AddTo,
+    pub pairing: Pairing,
+    /// Each run's device-local presentation: here, the replies seen.
+    run_ui: RunUiTable,
+    /// The projects the sidebar or a phone's list shows open.
+    pub open_projects: HashSet<ProjectId>,
+    /// The project the switcher has selected.
+    pub project: Option<ProjectId>,
+    /// Whether the switcher's menu is open.
+    pub switcher_open: bool,
+    pub fields: WorkspaceFields,
+    /// The text last loaded into or read from the composer for the
+    /// loaded draft key: what tells a local edit from a remote one.
+    composer_draft_shown: String,
+    /// The collaborative draft key the composer holds.
+    composer_draft_key_loaded: Option<String>,
+}
+
+impl HeadlessWorkspace {
+    /// A workspace on the inbox, with nothing from the host yet, whose
+    /// Class A edits carry `replica`.
+    pub fn new(replica: ReplicaId) -> Self {
+        let mut workspace = Self {
+            synced: Synced::default(),
+            flows: RunFlows::default(),
+            hlc: HlcClock::new(replica),
+            route: Route::inbox(),
+            back_stack: Vec::new(),
+            setup: Setup::default(),
+            setup_finished: false,
+            setup_goal: None,
+            adding_to: AddTo::New(String::new()),
+            pairing: Pairing::default(),
+            run_ui: RunUiTable::default(),
+            open_projects: HashSet::new(),
+            project: None,
+            switcher_open: false,
+            fields: WorkspaceFields::default(),
+            composer_draft_shown: String::new(),
+            composer_draft_key_loaded: None,
+        };
+        workspace.composer_draft_key_loaded = workspace.composer_draft_key();
+        workspace
+    }
+
+    pub fn route(&self) -> &Route {
+        &self.route
+    }
+
+    /// The screens [`Self::go_back`] returns through, the latest last.
+    pub fn back_stack(&self) -> &[Route] {
+        &self.back_stack
+    }
+
+    pub fn can_go_back(&self) -> bool {
+        !self.back_stack.is_empty()
+    }
+
+    pub fn setup_finished(&self) -> bool {
+        self.setup_finished
+    }
+
+    /// The replica id this device's Class A edits carry.
+    pub fn replica(&self) -> ReplicaId {
+        self.hlc.replica()
+    }
+
+    /// The replies of `run` the person has not seen: the run's pill.
+    pub fn unread(&self, run: &RunView) -> usize {
+        replies(run).saturating_sub(self.run_ui.seen(&run.id))
+    }
+
+    /// The replies of `run` recorded as seen on this device.
+    pub fn seen_replies(&self, run: &RunId) -> usize {
+        self.run_ui.seen(run)
+    }
+
+    fn run(&self, id: &RunId) -> Option<&RunView> {
+        self.synced.runs.iter().find(|run| &run.id == id)
+    }
+
+    // What the host says.
+
+    /// Applies what the host sent, at `now` on this device's clock.
+    pub fn apply(&mut self, update: &HostUpdate, now: u64) -> Applied {
+        let known_runs = self.synced.runs.len();
+        let sample_query = self.synced.catalog.store.sample_query.clone();
+        let out = self.synced.apply_update(
+            &mut self.flows,
+            &mut self.hlc,
+            now,
+            update,
+        );
+        let mut events: Vec<WorkspaceEvent> =
+            out.close_run.into_iter().collect();
+        match update {
+            HostUpdate::Setup(setup) => self.setup.update(setup.clone()),
+            HostUpdate::Catalog(_) => {
+                // The query box starts from the store's sample, until
+                // typed in.
+                let typed = self.fields.query.text();
+                if typed.trim().is_empty() || typed == sample_query {
+                    let sample = self.synced.catalog.store.sample_query.clone();
+                    self.fields.query.set_text(sample);
+                }
+                self.restore_projects();
+            }
+            HostUpdate::History(_) => {
+                // What happened while heiko was closed is not news.
+                for run in self.synced.runs.iter().skip(known_runs) {
+                    self.run_ui.set_seen(&run.id, replies(run));
+                }
+            }
+            HostUpdate::Snapshot(_) => {
+                self.restore_projects();
+                self.sync_composer_draft();
+            }
+            HostUpdate::ClassADelta(_) => self.sync_composer_draft(),
+            _ => {}
+        }
+        if out.runs_shape_changed {
+            events.extend(self.settle_replaced_runs());
+        }
+        self.mark_open_seen();
+        Applied {
+            mirror_updates: out.mirror_updates,
+            events,
+        }
+    }
+
+    /// Applies a run's event streamed on the computer that runs it.
+    pub fn apply_streamed(
+        &mut self,
+        event: &RunEvent,
+        now: u64,
+    ) -> AppliedEvent {
+        let out =
+            self.synced
+                .apply_event(&mut self.flows, &mut self.hlc, now, event);
+        self.mark_open_seen();
+        out
+    }
+
+    /// Forgets the presentation of runs that are gone, and leaves a
+    /// screen about one for the inbox.
+    fn settle_replaced_runs(&mut self) -> Vec<WorkspaceEvent> {
+        let live: HashSet<&RunId> =
+            self.synced.runs.iter().map(|run| &run.id).collect();
+        self.run_ui.retain_live(&live);
+        if self.route.run().is_some_and(|id| self.run(id).is_none()) {
+            self.back_stack.clear();
+            self.route = Route::inbox();
+            return self.entered();
+        }
+        Vec::new()
+    }
+
+    // Navigation.
+
+    /// Opens a screen, remembering the current one for [`Self::go_back`];
+    /// the screen on show already is no change.
+    pub fn navigate(&mut self, route: Route) -> Vec<WorkspaceEvent> {
+        if route == self.route {
+            return Vec::new();
+        }
+        let previous = std::mem::replace(&mut self.route, route);
+        self.back_stack.push(previous);
+        if self.back_stack.len() > BACK_STACK_DEPTH {
+            self.back_stack.remove(0);
+        }
+        self.entered()
+    }
+
+    /// Returns to the previous screen, or to the inbox.
+    pub fn go_back(&mut self) -> Vec<WorkspaceEvent> {
+        self.route = self.back_stack.pop().unwrap_or_else(Route::inbox);
+        self.entered()
+    }
+
+    /// A phone tab starts its own history.
+    pub fn switch_tab(&mut self, tab: Tab) -> Vec<WorkspaceEvent> {
+        self.back_stack.clear();
+        self.route = tab.route();
+        self.entered()
+    }
+
+    /// What arriving on the route changes: the screen's project is
+    /// selected and open, an onboarding goal and a pairing under way end
+    /// off their screens, the run on show is seen, and the composer
+    /// holds the screen's draft.
+    fn entered(&mut self) -> Vec<WorkspaceEvent> {
+        let mut events = Vec::new();
+        if let Some(project) = self
+            .screen_project()
+            .filter(|id| self.synced.catalog.is_listed_project(id))
+        {
+            if self.open_projects.insert(project.clone()) {
+                events.push(self.open_projects_event());
+            }
+            self.project = Some(project);
+        }
+        if !matches!(self.route, Route::Setup(_)) {
+            self.setup_goal = None;
+        }
+        let pairing = matches!(
+            self.route,
+            Route::Pair(PairStep::Scan | PairStep::Address | PairStep::Paired)
+        );
+        if !pairing && self.pairing.leave() {
+            events.push(WorkspaceEvent::Pair(PairRequest::Cancel));
+        }
+        self.mark_open_seen();
+        self.sync_composer_draft();
+        events
+    }
+
+    /// The run on screen has nothing unread.
+    fn mark_open_seen(&mut self) {
+        if let Route::Run(id) = &self.route
+            && let Some(run) = self.synced.runs.iter().find(|run| &run.id == id)
+        {
+            self.run_ui.set_seen(&run.id, replies(run));
+        }
+    }
+
+    // Projects.
+
+    /// The project `run` belongs to: the one its home repository is in,
+    /// else the one it recorded, or the first listed when the host did
+    /// not say.
+    fn project_of(&self, run: &RunView) -> ProjectId {
+        let catalog = &self.synced.catalog;
+        if let Some(home) =
+            run.repos.first().and_then(|id| catalog.repo_by_id(id))
+        {
+            return home.project.clone();
+        }
+        if run.project.0.is_empty()
+            && let Some(first) = catalog.listed_projects().next()
+        {
+            return first.id.clone();
+        }
+        run.project.clone()
+    }
+
+    /// The project the screen is about: a plugin's page of one, or the
+    /// project of the run it shows.
+    fn screen_project(&self) -> Option<ProjectId> {
+        match self.route.project() {
+            Some(id) => Some(ProjectId::from(id)),
+            None => self
+                .route
+                .run()
+                .and_then(|id| self.run(id))
+                .map(|run| self.project_of(run)),
+        }
+    }
+
+    /// Opens the projects the host had open, or the selected one, and
+    /// forgets any no longer listed.
+    fn restore_projects(&mut self) {
+        let catalog = &self.synced.catalog;
+        self.open_projects
+            .retain(|id| catalog.is_listed_project(id));
+        if self.open_projects.is_empty() {
+            self.open_projects.extend(
+                catalog
+                    .open_projects
+                    .iter()
+                    .filter(|id| catalog.is_listed_project(id))
+                    .cloned(),
+            );
+        }
+        if self
+            .project
+            .as_ref()
+            .is_none_or(|id| !self.synced.catalog.is_listed_project(id))
+        {
+            self.project = self
+                .screen_project()
+                .filter(|id| self.synced.catalog.is_listed_project(id))
+                .or_else(|| {
+                    self.synced
+                        .catalog
+                        .listed_projects()
+                        .next()
+                        .map(|project| project.id.clone())
+                });
+        }
+        if self.open_projects.is_empty() {
+            self.open_projects.extend(self.project.clone());
+        }
+    }
+
+    /// The open projects, in the switcher's order, for the host to open
+    /// the same way next time.
+    fn open_projects_event(&self) -> WorkspaceEvent {
+        WorkspaceEvent::OpenProjects(
+            self.synced
+                .catalog
+                .listed_projects()
+                .filter(|project| self.open_projects.contains(&project.id))
+                .map(|project| project.id.clone())
+                .collect(),
+        )
+    }
+
+    /// Selects the project and opens it; a screen of another project
+    /// leaves for the inbox.
+    pub fn select_project(&mut self, id: &ProjectId) -> Vec<WorkspaceEvent> {
+        self.project = Some(id.clone());
+        self.switcher_open = false;
+        let mut events = Vec::new();
+        if self.open_projects.insert(id.clone()) {
+            events.push(self.open_projects_event());
+        }
+        if self.screen_project().as_ref() != Some(id) {
+            events.extend(self.navigate(Route::inbox()));
+        }
+        events
+    }
+
+    /// Opens or closes a project in the phone's list, and selects it.
+    pub fn toggle_project_open(&mut self, id: &ProjectId) -> WorkspaceEvent {
+        if !self.open_projects.remove(id) {
+            self.open_projects.insert(id.clone());
+        }
+        self.project = Some(id.clone());
+        self.open_projects_event()
+    }
+
+    /// Opens or closes the switcher's menu.
+    pub fn toggle_switcher(&mut self) {
+        self.switcher_open = !self.switcher_open;
+    }
+
+    // Onboarding.
+
+    /// Opens onboarding at `step`, with no way back until it is done.
+    pub fn start_setup(&mut self, step: SetupStep) -> Vec<WorkspaceEvent> {
+        self.back_stack.clear();
+        self.fields.project_name.clear();
+        self.adding_to = AddTo::New(String::new());
+        self.route = Route::Setup(step);
+        self.entered()
+    }
+
+    /// Leaves the welcome for setup's first step.
+    pub fn start_setup_steps(
+        &mut self,
+        plugin_steps: &[PluginSetupStep],
+    ) -> Vec<WorkspaceEvent> {
+        let signed_in = self.synced.catalog.models.access.signed_in;
+        self.advance_setup(SetupStep::Welcome, plugin_steps, false, signed_in)
+    }
+
+    /// The step bar's stages around `plugin_steps`.
+    pub fn setup_stages(&self, plugin_steps: &[PluginSetupStep]) -> Vec<Stage> {
+        Stage::all(
+            plugin_steps
+                .iter()
+                .map(|plugin| (plugin.step, plugin.title.clone(), plugin.at)),
+        )
+    }
+
+    /// Whether the repositories' step has something to pick:
+    /// repositories listed, a forge signed in to list them, or the
+    /// person asked for it.
+    fn repos_to_pick(&self) -> bool {
+        !self.setup.repos.is_empty()
+            || self.synced.catalog.pull_requests
+            || self.setup_goal == Some(SetupGoal::Repos)
+    }
+
+    /// Goes on from `from` to the next of setup's steps: the model's
+    /// sign-in, the steps before the repositories (the forge's sign-in),
+    /// the repositories when there are some to pick, the steps after
+    /// them, then the end. Disabled steps are skipped. Past the welcome,
+    /// once a provider signed in (`skip_remaining_models`, `signed_in`,
+    /// or the catalog says so) the other model steps are skipped too. A
+    /// step that is gone goes on from after the repositories.
+    pub fn advance_setup(
+        &mut self,
+        from: SetupStep,
+        plugin_steps: &[PluginSetupStep],
+        skip_remaining_models: bool,
+        signed_in: bool,
+    ) -> Vec<WorkspaceEvent> {
+        let found = |step: SetupStep| {
+            plugin_steps.iter().find(|plugin| plugin.step == step)
+        };
+        let is_model = |step| {
+            found(step).is_some_and(|plugin| plugin.at == SetupAt::Model)
+        };
+        let is_disabled =
+            |step| found(step).is_some_and(|plugin| plugin.disabled);
+        let sequence: Vec<SetupStep> = self
+            .setup_stages(plugin_steps)
+            .into_iter()
+            .flat_map(|stage| stage.steps)
+            .filter(|step| *step != SetupStep::Ready)
+            .collect();
+        let after_repos = sequence
+            .iter()
+            .position(|step| *step == SetupStep::Repos)
+            .map_or(0, |n| n + 1);
+        let start = match from {
+            SetupStep::Welcome => 0,
+            _ => sequence
+                .iter()
+                .position(|step| *step == from)
+                .map_or(after_repos, |n| n + 1),
+        };
+        let repos_to_pick = self.repos_to_pick();
+        let skip_models = skip_remaining_models
+            || signed_in
+            || self.synced.catalog.models.access.signed_in;
+        let next = sequence.into_iter().skip(start).find(|step| {
+            !is_disabled(*step)
+                && (*step != SetupStep::Repos || repos_to_pick)
+                && !(skip_models
+                    && from != SetupStep::Welcome
+                    && is_model(*step))
+        });
+        match next {
+            Some(step) => self.navigate(Route::Setup(step)),
+            None => self.end_setup_steps(),
+        }
+    }
+
+    /// Past the last step: the host hears setup is done, once, and the
+    /// clones and the first run's prompt show, or with nothing cloned, a
+    /// new run.
+    fn end_setup_steps(&mut self) -> Vec<WorkspaceEvent> {
+        let mut events = Vec::new();
+        if !self.setup_finished {
+            self.setup_finished = true;
+            events.push(WorkspaceEvent::SetupFinished {
+                repos: self.setup.picked(),
+            });
+        }
+        if self.setup.clones.is_empty() {
+            events.extend(self.finish_setup());
+        } else {
+            events.extend(self.navigate(Route::Setup(SetupStep::Ready)));
+        }
+        events
+    }
+
+    /// The plugin on screen reports its step done: on to the next stage,
+    /// skipping the other providers' steps once a provider's is done.
+    pub fn plugin_setup_step_done(
+        &mut self,
+        plugin: &str,
+        plugin_steps: &[PluginSetupStep],
+    ) -> Vec<WorkspaceEvent> {
+        let Some(step) = self.plugin_step_on_screen(plugin) else {
+            return Vec::new();
+        };
+        let is_model = plugin_steps
+            .iter()
+            .any(|found| found.step == step && found.at == SetupAt::Model);
+        let signed_in = self.synced.catalog.models.access.signed_in;
+        self.advance_setup(step, plugin_steps, is_model, signed_in)
+    }
+
+    /// The person skips the plugin's step on screen: another provider
+    /// is offered while none is signed in, else the next stage.
+    pub fn skip_plugin_setup_step(
+        &mut self,
+        plugin: &str,
+        plugin_steps: &[PluginSetupStep],
+    ) -> Vec<WorkspaceEvent> {
+        let signed_in = self.synced.catalog.models.access.signed_in;
+        match self.plugin_step_on_screen(plugin) {
+            Some(step) => {
+                self.advance_setup(step, plugin_steps, false, signed_in)
+            }
+            None => Vec::new(),
+        }
+    }
+
+    fn plugin_step_on_screen(&self, plugin: &str) -> Option<SetupStep> {
+        match self.route {
+            Route::Setup(step @ SetupStep::Plugin { plugin: on, .. })
+                if on == plugin =>
+            {
+                Some(step)
+            }
+            _ => None,
+        }
+    }
+
+    /// The forge signed in: a step before the repositories on screen,
+    /// its sign-in, is done, and the picker comes next.
+    pub fn forge_signed_in(
+        &mut self,
+        plugin_steps: &[PluginSetupStep],
+    ) -> Vec<WorkspaceEvent> {
+        let Route::Setup(step @ SetupStep::Plugin { .. }) = self.route else {
+            return Vec::new();
+        };
+        let before = plugin_steps.iter().any(|found| {
+            found.step == step && found.at == SetupAt::BeforeRepositories
+        });
+        if before {
+            let signed_in = self.synced.catalog.models.access.signed_in;
+            self.advance_setup(step, plugin_steps, false, signed_in)
+        } else {
+            Vec::new()
+        }
+    }
+
+    /// Switches to another step of the same stage, such as another model
+    /// provider, without remembering the one left; a disabled step is no
+    /// change.
+    pub fn select_setup_step(
+        &mut self,
+        step: SetupStep,
+        plugin_steps: &[PluginSetupStep],
+    ) -> Vec<WorkspaceEvent> {
+        let disabled = plugin_steps
+            .iter()
+            .any(|found| found.step == step && found.disabled);
+        if disabled || self.route == Route::Setup(step) {
+            return Vec::new();
+        }
+        self.route = Route::Setup(step);
+        self.entered()
+    }
+
+    /// Goes back to the screen an onboarding step was opened from.
+    pub fn leave_setup(&mut self) -> Vec<WorkspaceEvent> {
+        let mut route = self.back_stack.pop().unwrap_or_else(Route::inbox);
+        while let Route::Setup(_) = route {
+            route = self.back_stack.pop().unwrap_or_else(Route::inbox);
+        }
+        self.route = route;
+        self.entered()
+    }
+
+    /// Adds repositories to the selected project, or starts a new
+    /// project when none is listed.
+    pub fn pick_repos(
+        &mut self,
+        plugin_steps: &[PluginSetupStep],
+    ) -> Vec<WorkspaceEvent> {
+        let selected = self
+            .project
+            .clone()
+            .filter(|id| self.synced.catalog.is_listed_project(id));
+        match selected {
+            Some(project) => {
+                self.pick_repos_into(AddTo::Project(project), plugin_steps)
+            }
+            None => self.new_project(plugin_steps),
+        }
+    }
+
+    /// Starts a new project: clears its name field and opens repository
+    /// picking into [`AddTo::New`].
+    pub fn new_project(
+        &mut self,
+        plugin_steps: &[PluginSetupStep],
+    ) -> Vec<WorkspaceEvent> {
+        self.fields.project_name.clear();
+        self.pick_repos_into(AddTo::New(String::new()), plugin_steps)
+    }
+
+    /// Sets the project name field on the New project / repository screen.
+    pub fn set_project_name(&mut self, name: &str) {
+        self.fields.project_name.set_text(name);
+    }
+
+    /// Picks repositories to clone into `into`: through the steps before
+    /// the repositories (the forge's sign-in) while the forge is not
+    /// signed in, then back to where the person was.
+    pub fn pick_repos_into(
+        &mut self,
+        into: AddTo,
+        plugin_steps: &[PluginSetupStep],
+    ) -> Vec<WorkspaceEvent> {
+        self.adding_to = into;
+        self.switcher_open = false;
+        let first = plugin_steps
+            .iter()
+            .find(|found| {
+                found.at == SetupAt::BeforeRepositories && !found.disabled
+            })
+            .map(|found| found.step);
+        let step = match first {
+            Some(step) if !self.synced.catalog.pull_requests => step,
+            _ => SetupStep::Repos,
+        };
+        self.setup_goal = Some(SetupGoal::Repos);
+        self.navigate(Route::Setup(step))
+    }
+
+    /// The project the repositories being added go into, once named:
+    /// `None` while a new project's name is blank, so a pick of several
+    /// repositories never splits into a project each.
+    pub fn adding_into(&self) -> Option<AddTo> {
+        match &self.adding_to {
+            AddTo::New(saved) => {
+                let typed = self.fields.project_name.text().trim();
+                let name = if typed.is_empty() {
+                    saved.trim()
+                } else {
+                    typed
+                };
+                (!name.is_empty()).then(|| AddTo::New(name.to_owned()))
+            }
+            into => Some(into.clone()),
+        }
+    }
+
+    pub fn toggle_repo(&mut self, name: &str) {
+        self.setup.toggle(name);
+    }
+
+    /// Asks the host to fetch the forge's repository list again.
+    pub fn retry_repos(&mut self) -> WorkspaceEvent {
+        self.setup.update(SetupUpdate::ReposLoading);
+        WorkspaceEvent::RefreshRepos
+    }
+
+    /// Retries a single repository clone that failed during setup.
+    pub fn retry_clone(&mut self, name: &str) -> Option<WorkspaceEvent> {
+        let into = self.adding_into()?;
+        self.setup.update(SetupUpdate::Clone(RepoClone {
+            name: name.to_owned(),
+            state: CloneState::Cloning {
+                share: 0.0,
+                detail: "retrying".into(),
+            },
+            id: None,
+        }));
+        Some(WorkspaceEvent::CloneRepos {
+            repos: vec![name.to_owned()],
+            into,
+        })
+    }
+
+    /// Clones the picked repositories, or makes the new project when
+    /// none is picked, then goes back to the app, or on through
+    /// onboarding. Nothing happens while a new project has no name.
+    pub fn clone_selected(
+        &mut self,
+        plugin_steps: &[PluginSetupStep],
+    ) -> Vec<WorkspaceEvent> {
+        let Some(into) = self.adding_into() else {
+            return Vec::new();
+        };
+        let repos: Vec<String> = self
+            .setup
+            .selected()
+            .map(|repo| repo.name.clone())
+            .collect();
+        if repos.is_empty() && !matches!(into, AddTo::New(_)) {
+            return Vec::new();
+        }
+        for name in &repos {
+            if !self.setup.clones.iter().any(|clone| &clone.name == name) {
+                self.setup.clones.push(RepoClone {
+                    name: name.clone(),
+                    state: CloneState::Cloning {
+                        share: 0.0,
+                        detail: "starting".into(),
+                    },
+                    id: None,
+                });
+            }
+        }
+        self.adding_to = into.clone();
+        let mut events = vec![if repos.is_empty() {
+            let AddTo::New(name) = into else {
+                unreachable!("only a new project is made with no repository")
+            };
+            WorkspaceEvent::CreateProject { name }
+        } else {
+            WorkspaceEvent::CloneRepos { repos, into }
+        }];
+        if self.setup_goal == Some(SetupGoal::Repos) {
+            for repo in &mut self.setup.repos {
+                repo.selected = false;
+            }
+            events.extend(self.leave_setup());
+        } else {
+            let signed_in = self.synced.catalog.models.access.signed_in;
+            events.extend(self.advance_setup(
+                SetupStep::Repos,
+                plugin_steps,
+                false,
+                signed_in,
+            ));
+        }
+        events
+    }
+
+    /// Skips picking repositories: back to the app when opened from it,
+    /// else on through onboarding.
+    pub fn skip_repos(
+        &mut self,
+        plugin_steps: &[PluginSetupStep],
+    ) -> Vec<WorkspaceEvent> {
+        if self.setup_goal == Some(SetupGoal::Repos) {
+            self.leave_setup()
+        } else {
+            let signed_in = self.synced.catalog.models.access.signed_in;
+            self.advance_setup(SetupStep::Repos, plugin_steps, false, signed_in)
+        }
+    }
+
+    /// Leaves onboarding for a new run, or the inbox when there are runs.
+    pub fn finish_setup(&mut self) -> Vec<WorkspaceEvent> {
+        for repo in &mut self.setup.repos {
+            repo.selected = false;
+        }
+        self.back_stack.clear();
+        self.route = if self.synced.runs.is_empty() {
+            Route::NewRun
+        } else {
+            Route::inbox()
+        };
+        self.entered()
+    }
+
+    // The collaborative composer draft.
+
+    /// The key of the draft the composer writes on this screen
+    /// ([`crate::class_a::ClassAState::drafts`]); `None` where the
+    /// composer does not show.
+    pub fn composer_draft_key(&self) -> Option<String> {
+        match &self.route {
+            Route::Run(run) => Some(format!("draft.run.{run}")),
+            Route::NewRun => Some("draft.new".to_owned()),
+            Route::Issue { issue } => Some(format!("draft.issue.{issue}")),
+            _ => None,
+        }
+    }
+
+    /// Loads the winning draft for the screen into the composer, when
+    /// the screen changed or a merge changed the draft. It writes
+    /// nothing back: what it loads is what [`Self::composer_changed`]
+    /// then sees as shown, so a remote draft never echoes.
+    pub fn sync_composer_draft(&mut self) {
+        let key = self.composer_draft_key();
+        let route_changed = key != self.composer_draft_key_loaded;
+        self.composer_draft_key_loaded = key.clone();
+        let Some(key) = key else {
+            return;
+        };
+        let target = self
+            .synced
+            .crdt
+            .draft_value(COMPOSER_DRAFT_PLUGIN, &key)
+            .flatten()
+            .unwrap_or("")
+            .to_owned();
+        if !route_changed && target == self.composer_draft_shown {
+            return;
+        }
+        self.composer_draft_shown = target.clone();
+        if self.fields.composer.text() != target {
+            if route_changed {
+                self.fields.composer.set_text(target);
+            } else {
+                self.fields.composer.replace_text_keeping_selection(target);
+            }
+        }
+    }
+
+    /// Edits the composer with `edit`, at `now`, and records the edit in
+    /// the draft ([`Self::composer_changed`]).
+    pub fn edit_composer(
+        &mut self,
+        now: u64,
+        edit: impl FnOnce(&mut TextFieldState),
+    ) -> Option<WorkspaceEvent> {
+        edit(&mut self.fields.composer);
+        self.composer_changed(now)
+    }
+
+    /// The composer's text changed, at `now`: a text it was not last
+    /// shown is a local edit, which goes into the screen's draft, and
+    /// the host hears the edit's delta to pass on.
+    pub fn composer_changed(&mut self, now: u64) -> Option<WorkspaceEvent> {
+        let key = self.composer_draft_key()?;
+        let text = self.fields.composer.text().to_owned();
+        if text == self.composer_draft_shown {
+            return None;
+        }
+        self.composer_draft_shown = text.clone();
+        self.composer_draft_key_loaded = Some(key.clone());
+        self.set_composer_draft(key, text, now)
+    }
+
+    /// Clears the screen's draft and composer field, as before a
+    /// submission, so every device clears the draft without echoing.
+    pub fn clear_composer_draft(&mut self, now: u64) -> Option<WorkspaceEvent> {
+        let key = self.composer_draft_key()?;
+        self.composer_draft_key_loaded = Some(key.clone());
+        let had_text = !self.composer_draft_shown.is_empty()
+            || self
+                .synced
+                .crdt
+                .draft_value(COMPOSER_DRAFT_PLUGIN, &key)
+                .flatten()
+                .is_some();
+        self.composer_draft_shown.clear();
+        self.fields.composer.clear();
+        if had_text {
+            self.set_composer_draft(key, String::new(), now)
+        } else {
+            None
+        }
+    }
+
+    /// Writes `text` as the draft `key`, an empty text clearing it, and
+    /// returns the event carrying its delta; `None` when nothing changed.
+    fn set_composer_draft(
+        &mut self,
+        key: String,
+        text: String,
+        now: u64,
+    ) -> Option<WorkspaceEvent> {
+        let value =
+            (!text.is_empty()).then_some(serde_json::Value::String(text));
+        let event = UiEvent {
+            plugin: COMPOSER_DRAFT_PLUGIN.to_owned(),
+            key: key.clone(),
+            value: value.clone(),
+        };
+        let stamp = self.hlc.tick(now);
+        let delta = self.synced.crdt.set_ui(
+            COMPOSER_DRAFT_PLUGIN,
+            key,
+            value,
+            self.hlc.replica(),
+            stamp,
+        );
+        self.synced.crdt.project_ui(&mut self.synced.ui_state);
+        (!delta.is_empty()).then(|| WorkspaceEvent::Ui {
+            event,
+            class_a: Some(ClassAStamp::new(stamp, Some(delta))),
+        })
+    }
+}

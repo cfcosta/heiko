@@ -15,14 +15,6 @@ use std::{
     sync::{Arc, Mutex},
 };
 
-use gpui::{
-    AnyWindowHandle,
-    App,
-    AppContext as _,
-    BorrowAppContext as _,
-    Entity,
-    Global,
-};
 use heiko_agent::tool::RunId;
 use heiko_ui_plugin::{
     Waiting,
@@ -31,9 +23,16 @@ use heiko_ui_plugin::{
     waiting::Watch,
 };
 use heiko_ui_remote::attention::{Attention, count};
+use statig::{
+    Outcome::{self, Handled, Transition},
+    blocking::{IntoStateMachineExt as _, StateMachine},
+    state_machine,
+};
 use tokio::sync::mpsc;
 
-use crate::{Workspace, route::Route};
+/// Notifying from the window's workspace, which needs the toolkit:
+/// `host::attach`'s.
+pub use crate::host::attach::{conflicts_on_main, follow};
 
 /// What a notice is about.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -129,12 +128,93 @@ pub trait Sink {
     fn show(&mut self, notice: Notice);
 }
 
+/// One point-in-time observation of a chat's attention kind and window focus.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Observation {
+    kind: Option<Kind>,
+    focused: bool,
+}
+
+#[derive(Default)]
+struct RunNoticeMachine;
+
+#[state_machine(
+    initial = "State::unseen()",
+    state(derive(Debug, Clone, Copy, PartialEq, Eq))
+)]
+impl RunNoticeMachine {
+    /// Initial sighting of a chat (or re-sighting after it vanished): record
+    /// its current state silently without emitting a notice.
+    #[state]
+    fn unseen(event: &Observation) -> Outcome<State> {
+        match event.kind {
+            None => Transition(State::quiet()),
+            Some(kind) => Transition(State::alerting(kind)),
+        }
+    }
+
+    /// Last seen in a state that does not call for a notice.
+    #[state]
+    fn quiet(context: &mut bool, event: &Observation) -> Outcome<State> {
+        match event.kind {
+            None => Handled,
+            Some(kind) => {
+                *context = !event.focused;
+                Transition(State::alerting(kind))
+            }
+        }
+    }
+
+    /// Last seen in `seen` (whether notified or seen directly while focused).
+    #[state]
+    fn alerting(
+        seen: &mut Kind,
+        context: &mut bool,
+        event: &Observation,
+    ) -> Outcome<State> {
+        match event.kind {
+            None => Transition(State::quiet()),
+            Some(kind) if kind == *seen => Handled,
+            Some(kind) => {
+                *context = !event.focused;
+                Transition(State::alerting(kind))
+            }
+        }
+    }
+}
+
+/// Per-run attention edge tracker backed by [`RunNoticeMachine`].
+struct RunNotice(StateMachine<RunNoticeMachine>);
+
+impl std::fmt::Debug for RunNotice {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.0.state().fmt(f)
+    }
+}
+
+impl Default for RunNotice {
+    fn default() -> Self {
+        Self(RunNoticeMachine.state_machine())
+    }
+}
+
+impl RunNotice {
+    /// Steps the run's attention state and returns `true` iff a notice should
+    /// be emitted on this edge.
+    fn observe(&mut self, kind: Option<Kind>, focused: bool) -> bool {
+        let mut notify = false;
+        self.0
+            .handle_with_context(&Observation { kind, focused }, &mut notify);
+        notify
+    }
+}
+
 /// Decides when to notify: once each time a chat's state turns into one
 /// that calls for a notice, while the window is not focused.
 #[derive(Debug, Default)]
 pub struct Notifier {
-    /// The notice each chat's state called for when last seen.
-    seen: HashMap<RunId, Option<Kind>>,
+    /// Per-run attention edge state for every currently sighted chat.
+    seen: HashMap<RunId, RunNotice>,
     /// What waited on the person when last seen.
     waiting: Watch,
 }
@@ -153,16 +233,16 @@ impl Notifier {
     ) {
         let mut seen = HashMap::with_capacity(sightings.len());
         for sighting in sightings {
-            let kind = Kind::of(&sighting.attention);
-            let before = self.seen.get(&sighting.run);
-            let turned = before.is_some_and(|before| *before != kind);
-            if turned
-                && !focused
+            let mut edge = match seen.remove(&sighting.run) {
+                Some(already) => already,
+                None => self.seen.remove(&sighting.run).unwrap_or_default(),
+            };
+            if edge.observe(Kind::of(&sighting.attention), focused)
                 && let Some(notice) = sighting.notice()
             {
                 sink.show(notice);
             }
-            seen.insert(sighting.run.clone(), kind);
+            seen.insert(sighting.run.clone(), edge);
         }
         self.seen = seen;
     }
@@ -214,22 +294,6 @@ impl Notifier {
     }
 }
 
-/// The chats of `ws` as the notifier sees them: every open one.
-pub fn sightings(ws: &Workspace) -> Vec<Sighting> {
-    ws.runs()
-        .iter()
-        .filter(|run| !ws.is_closed(&run.id))
-        .map(|run| Sighting {
-            run: run.id.clone(),
-            title: run.title.clone(),
-            repo: ws.repo_of(run).to_owned(),
-            target: heiko_ui_remote::ui::landing::target(ws, run)
-                .unwrap_or_else(|| "main".to_owned()),
-            attention: ws.attention(run),
-        })
-        .collect()
-}
-
 /// Notices given to the plugin that fills `heiko.notify` as each goes, so
 /// the person's pick counts at once. An opened notice's chat goes to
 /// `clicked`.
@@ -264,78 +328,4 @@ impl Sink for Slotted {
             }),
         );
     }
-}
-
-/// The app's notifications: the notifier, where its notices go, and
-/// the window whose focus keeps them quiet.
-struct Notifications {
-    notifier: Notifier,
-    sink: Box<dyn Sink>,
-    window: AnyWindowHandle,
-}
-
-impl Global for Notifications {}
-
-impl Notifications {
-    fn focused(&self, cx: &App) -> bool {
-        cx.active_window() == Some(self.window)
-    }
-}
-
-/// Notifies from `workspace`'s chats, shown in `window`, while that
-/// window is not focused, through what fills `slots`' `heiko.notify`; an
-/// opened notice opens its chat there.
-pub fn follow(
-    workspace: &Entity<Workspace>,
-    window: AnyWindowHandle,
-    slots: Arc<Mutex<Fills>>,
-    cx: &mut App,
-) {
-    let (clicked, mut clicks) = mpsc::unbounded_channel();
-    cx.set_global(Notifications {
-        notifier: Notifier::default(),
-        sink: Box::new(Slotted::new(slots, clicked)),
-        window,
-    });
-    cx.observe(workspace, |workspace, cx| {
-        let sightings = workspace.update(cx, |ws, _| sightings(ws));
-        let waiting = workspace.read(cx).waiting();
-        cx.update_global::<Notifications, _>(|notifications, cx| {
-            let quiet = notifications.focused(cx);
-            let Notifications { notifier, sink, .. } = notifications;
-            notifier.observe(&sightings, quiet, sink.as_mut());
-            notifier.waiting(&waiting, quiet, sink.as_mut());
-        });
-    })
-    .detach();
-    let workspace = workspace.downgrade();
-    cx.spawn(async move |cx| {
-        while let Some(run) = clicks.recv().await {
-            let _ = cx
-                .update_window(window, |_, window, _| window.activate_window());
-            let _ =
-                workspace.update(cx, |ws, cx| ws.navigate(Route::Run(run), cx));
-        }
-    })
-    .detach();
-}
-
-/// Says that a turn of `main`, `repo`'s main chat, left conflicts in
-/// `files`, unless heiko's window is focused or nothing follows the
-/// workspace ([`follow`]). The host calls it through its conflicts hook
-/// (`Host::on_conflicts_on_main`).
-pub fn conflicts_on_main(
-    main: &RunId,
-    repo: &str,
-    files: &[String],
-    cx: &mut App,
-) {
-    if !cx.has_global::<Notifications>() {
-        return;
-    }
-    cx.update_global::<Notifications, _>(|notifications, cx| {
-        let quiet = notifications.focused(cx);
-        let Notifications { notifier, sink, .. } = notifications;
-        notifier.conflicts_left(main, repo, files.len(), quiet, sink.as_mut());
-    });
 }

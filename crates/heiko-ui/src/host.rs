@@ -23,7 +23,7 @@ use std::{
 
 use async_trait::async_trait;
 use futures_util::StreamExt;
-use gpui::{App, Entity};
+use gpui::App;
 use heiko_agent::{
     agent::{Agent, Checkpoint, Input, Prompt, RunControl},
     error::PluginError,
@@ -342,7 +342,7 @@ impl Drop for OwnedRuntime {
     }
 }
 
-mod attach;
+pub(crate) mod attach;
 mod compare;
 mod config;
 mod conversations;

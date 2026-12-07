@@ -1,17 +1,13 @@
 //! Headless server mode (`heiko serve`): drives [`Host::drive`] and
 //! [`Mirrored`] on pure Tokio without GPUI or any display server.
 
-use std::{
-    collections::{BTreeMap, BTreeSet, HashMap},
-    sync::Arc,
-    time::Duration,
-};
+use std::{sync::Arc, time::Duration};
 
 use heiko_agent::event::RunEvent;
 use heiko_crdt::dot::{DotContext, HlcClock, ReplicaId};
 use heiko_ui_plugin::{
     app::{Feed, Sink},
-    wire::{Built, ViewKey},
+    wire::Built,
 };
 use heiko_ui_remote::{
     class_b::ClassBMerkle,
@@ -42,11 +38,15 @@ struct ShownCode {
 
 use crate::{
     host::{Host, HostChannels, HostOut},
-    mirror::{Ask, to_phones, to_phones_owned, transient},
+    mirror::{
+        Ask,
+        HEARTBEAT_INTERVAL,
+        PhoneViewSubscriptions,
+        to_phones,
+        to_phones_owned,
+        transient,
+    },
 };
-
-/// Interval between periodic BLAKE3 root heartbeats while mirrored.
-const HEARTBEAT_INTERVAL: Duration = Duration::from_secs(30);
 
 /// Configuration for running `heiko serve`.
 #[derive(Debug, Clone)]
@@ -78,8 +78,9 @@ pub struct HeadlessState {
     flows: RunFlows,
     hlc: HlcClock,
     clock: Option<Arc<dyn Fn() -> u64 + Send + Sync>>,
-    phone_views: HashMap<ViewKey, (Built, BTreeSet<String>)>,
-    devices: BTreeSet<String>,
+    /// The phones heard from and the views each draws. Views are
+    /// answered empty: with no window, nothing builds them.
+    phones: PhoneViewSubscriptions,
     sink: Option<Sink>,
 }
 
@@ -100,8 +101,7 @@ impl HeadlessState {
             flows: RunFlows::default(),
             hlc: HlcClock::new(replica),
             clock: None,
-            phone_views: HashMap::new(),
-            devices: BTreeSet::new(),
+            phones: PhoneViewSubscriptions::default(),
             sink: None,
         }
     }
@@ -173,31 +173,19 @@ impl HeadlessState {
         let _ = self.apply_event_inner(event);
     }
 
-    fn phone_views_for(&self, device: &str) -> BTreeMap<ViewKey, Built> {
-        let raw: BTreeMap<ViewKey, Built> = self
-            .phone_views
-            .iter()
-            .filter(|(_, (_, by))| by.contains(device))
-            .map(|(k, (built, _))| (k.clone(), built.clone()))
-            .collect();
-        heiko_ui_remote::class_b::strip_views_for_phones(&raw)
-    }
-
     fn class_b_merkle_for(&self, device: &str) -> ClassBMerkle {
-        let views = self.phone_views_for(device);
+        let views = self.phones.views_for(device);
         ClassBMerkle::from_synced(&self.synced, &views)
     }
 
     fn root_digests(&self) -> Vec<(String, heiko_crdt::merkle::RootDigest)> {
-        let mut targets = self.devices.clone();
-        for (_, by) in self.phone_views.values() {
-            targets.extend(by.iter().cloned());
-        }
-        let views_by_device = targets
+        let views_by_device = self
+            .phones
+            .heartbeat_targets()
             .into_iter()
-            .map(|d| {
-                let views = self.phone_views_for(&d);
-                (d, views)
+            .map(|device| {
+                let views = self.phones.views_for(&device);
+                (device, views)
             })
             .collect();
         ClassBMerkle::root_digests_for_devices(
@@ -228,33 +216,19 @@ impl HeadlessState {
                 let on = next.is_some();
                 self.sink = next;
                 if !on {
-                    self.devices.clear();
-                    self.phone_views.clear();
+                    self.phones.forget_all();
                 }
             }
             Ask::Snapshot(reply) => reply(self.snapshot_bytes()),
-            Ask::Seen(device) => {
-                self.devices.insert(device);
-            }
+            Ask::Seen(device) => self.phones.see(&device),
             Ask::Event { device, event } => {
-                self.devices.insert(device);
+                self.phones.see(&device);
                 events_tx.send(event);
             }
             Ask::Views { device, keys } => {
-                self.devices.insert(device.clone());
-                let answers: Vec<(ViewKey, Built)> = keys
-                    .into_iter()
-                    .map(|key| {
-                        let built = Built::Nothing;
-                        let entry =
-                            self.phone_views.entry(key.clone()).or_insert_with(
-                                || (built.clone(), BTreeSet::new()),
-                            );
-                        entry.1.insert(device.clone());
-                        (key, entry.0.clone())
-                    })
-                    .collect();
-                if let Some(body) = to_phones(&HostUpdate::Views { answers }) {
+                let answers =
+                    self.phones.ask(&device, keys, |_| Built::Nothing);
+                if let Some(body) = to_phones(&answers) {
                     self.send_feed(Feed {
                         body,
                         transient: true,
@@ -263,21 +237,14 @@ impl HeadlessState {
                 }
             }
             Ask::DropViews { device, keys } => {
-                for key in &keys {
-                    if let Some((_, by)) = self.phone_views.get_mut(key) {
-                        by.remove(&device);
-                        if by.is_empty() {
-                            self.phone_views.remove(key);
-                        }
-                    }
-                }
+                self.phones.drop_views(&device, &keys);
             }
             Ask::MerkleProbe {
                 device,
                 domain,
                 prefixes,
             } => {
-                self.devices.insert(device.clone());
+                self.phones.see(&device);
                 let answers = self
                     .class_b_merkle_for(&device)
                     .answer_probe(domain, &prefixes);
@@ -296,7 +263,7 @@ impl HeadlessState {
                 domain,
                 keys,
             } => {
-                self.devices.insert(device.clone());
+                self.phones.see(&device);
                 let (entries, deleted) = self
                     .class_b_merkle_for(&device)
                     .answer_fetch(domain, &keys);
@@ -313,16 +280,10 @@ impl HeadlessState {
                 }
             }
             Ask::SyncClassA { device, state } => {
-                self.devices.insert(device);
+                self.phones.see(&device);
                 events_tx.send(WorkspaceEvent::SyncClassA(state));
             }
-            Ask::Left(device) => {
-                self.devices.remove(&device);
-                self.phone_views.retain(|_, (_, by)| {
-                    by.remove(&device);
-                    !by.is_empty()
-                });
-            }
+            Ask::Left(device) => self.phones.leave(&device),
         }
     }
 }
@@ -667,9 +628,11 @@ async fn shutdown_signal() {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::{BTreeMap, BTreeSet, HashMap};
+
     use hegel::{TestCase, generators as gs};
     use heiko_agent::tool::RunId;
-    use heiko_ui_plugin::vcs::Landing;
+    use heiko_ui_plugin::{vcs::Landing, wire::ViewKey};
     use heiko_ui_remote::{
         Workspace,
         catalog::Catalog,
@@ -1240,8 +1203,8 @@ mod tests {
 
             // Per-device view isolation invariant: phone-a never sees b-only,
             // phone-b never sees a-only.
-            let views_a = headless.phone_views_for("phone-a");
-            let views_b = headless.phone_views_for("phone-b");
+            let views_a = headless.phones.views_for("phone-a");
+            let views_b = headless.phones.views_for("phone-b");
             assert!(
                 !views_a.contains_key(&key_b),
                 "step {step}: phone-a leaked b-only view"
