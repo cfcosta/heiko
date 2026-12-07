@@ -1,4 +1,4 @@
-//! `heiko_terminal::Command`: programs under a pseudo-terminal
+//! `heiko_terminal_pty::Command`: programs under a pseudo-terminal
 //! (`docs/decisions/0010-terminal-rendering.md`). Real processes, on a
 //! normal, unpaused runtime.
 
@@ -13,7 +13,8 @@ use std::{
     time::{Duration, Instant},
 };
 
-use heiko_terminal::{Command, Event, Finished, Replay, Size};
+use heiko_terminal::Size;
+use heiko_terminal_pty::{Command, Event, Finished, Replay};
 
 /// What a run produced: every event's payload, in order.
 #[derive(Debug, Default)]

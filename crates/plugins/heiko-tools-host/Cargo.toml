@@ -29,6 +29,7 @@ heiko-artifacts.workspace = true
 heiko-ai.workspace = true
 heiko-net.workspace = true
 heiko-terminal.workspace = true
+heiko-terminal-pty.workspace = true
 heiko-tools.workspace = true
 heiko-store.workspace = true
 heiko-ui-plugin.workspace = true

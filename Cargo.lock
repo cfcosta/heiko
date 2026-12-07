@@ -5099,12 +5099,22 @@ name = "heiko-terminal"
 version = "0.1.0"
 dependencies = [
  "hegeltest",
- "libc",
  "libghostty-vt",
  "libghostty-vt-sys",
- "rustix",
- "tempfile",
+ "statig",
  "thiserror 2.0.21",
+]
+
+[[package]]
+name = "heiko-terminal-pty"
+version = "0.1.0"
+dependencies = [
+ "hegeltest",
+ "heiko-terminal",
+ "libc",
+ "rustix",
+ "statig",
+ "tempfile",
  "tokio",
 ]
 
@@ -5164,6 +5174,7 @@ dependencies = [
  "heiko-store",
  "heiko-store-sqlite",
  "heiko-terminal",
+ "heiko-terminal-pty",
  "heiko-testing",
  "heiko-tools",
  "heiko-ui-plugin",

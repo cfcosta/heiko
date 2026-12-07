@@ -23,7 +23,8 @@ use std::{
     time::Instant,
 };
 
-use heiko_terminal::{Command, Event, Input, Killer, Size};
+use heiko_terminal::Size;
+use heiko_terminal_pty::{Command, Event, Input, Killer};
 use tokio::sync::watch;
 
 use super::clean::{Cleaner, Taken};
@@ -396,7 +397,7 @@ impl Processes {
         command: Command,
         text: String,
         confined: bool,
-    ) -> Result<Arc<Process>, heiko_terminal::Error> {
+    ) -> std::io::Result<Arc<Process>> {
         let size = Size::TOOL;
         let mut run = command.size(size).spawn()?;
         let shared = Arc::new(Shared {

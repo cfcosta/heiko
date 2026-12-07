@@ -3,5 +3,5 @@
 //! costs (docs/reference/testing.md, "One binary per crate").
 
 mod drawing;
-mod run;
+mod scroll;
 mod terminal;

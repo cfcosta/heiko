@@ -1,7 +1,7 @@
 [package]
 autotests = false
 name = "heiko-terminal"
-description = "A terminal for tool output: libghostty-vt emulation, a PTY command runner, plain text, styled snapshots and a GPUI view."
+description = "A terminal for tool output: libghostty-vt emulation, plain text, styled snapshots, and the pure parts of drawing one."
 version.workspace = true
 edition.workspace = true
 repository.workspace = true
@@ -9,19 +9,17 @@ license.workspace = true
 publish.workspace = true
 
 # No other heiko crate: this one is reusable on its own
-# (docs/decisions/0010-terminal-rendering.md, ADR 0055).
+# (docs/decisions/0010-terminal-rendering.md, ADR 0055). No I/O and
+# nothing Unix-only either, so the UI crates build on every target:
+# running programs under a pseudo-terminal is heiko-terminal-pty's.
 [dependencies]
-libc.workspace = true
 libghostty-vt.workspace = true
 libghostty-vt-sys.workspace = true
-rustix.workspace = true
+statig.workspace = true
 thiserror.workspace = true
-tokio = { workspace = true, features = ["net", "process"] }
 
 [dev-dependencies]
 hegeltest.workspace = true
-tempfile.workspace = true
-tokio = { workspace = true, features = ["rt-multi-thread"] }
 
 [[test]]
 name = "tests"

@@ -23,7 +23,7 @@ use gpui::{
     rgb,
     size,
 };
-use heiko_terminal::{Command, Event};
+use heiko_terminal_pty::{Command, Event};
 use heiko_ui_kit::terminal::{self as view, TerminalView, ViewOptions};
 
 const DEMO: &str = r#"

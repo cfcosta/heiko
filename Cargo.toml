@@ -191,6 +191,7 @@ heiko-store = { path = "crates/heiko-store", version = "0.1.0" }
 heiko-store-sqlite = { path = "crates/heiko-store-sqlite", version = "0.1.0" }
 heiko-sub-agents = { path = "crates/heiko-sub-agents", version = "0.1.0" }
 heiko-terminal = { path = "crates/heiko-terminal", version = "0.1.0" }
+heiko-terminal-pty = { path = "crates/heiko-terminal-pty", version = "0.1.0" }
 heiko-testing = { path = "crates/heiko-testing", version = "0.1.0" }
 heiko-tools = { path = "crates/plugins/heiko-tools", version = "0.1.0" }
 heiko-tools-host = { path = "crates/plugins/heiko-tools-host", version = "0.1.0" }

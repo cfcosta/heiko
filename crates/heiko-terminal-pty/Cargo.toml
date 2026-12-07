@@ -1,0 +1,27 @@
+[package]
+autotests = false
+name = "heiko-terminal-pty"
+description = "Runs a program under a Unix pseudo-terminal and streams its output, plain text and replay through heiko-terminal."
+version.workspace = true
+edition.workspace = true
+repository.workspace = true
+license.workspace = true
+publish.workspace = true
+
+# Unix only: pseudo-terminals, process groups and signals. Only
+# heiko-terminal below it, so it stays reusable on its own.
+[dependencies]
+heiko-terminal.workspace = true
+libc.workspace = true
+rustix.workspace = true
+statig.workspace = true
+tokio = { workspace = true, features = ["net", "process"] }
+
+[dev-dependencies]
+hegeltest.workspace = true
+tempfile.workspace = true
+tokio = { workspace = true, features = ["rt-multi-thread"] }
+
+[[test]]
+name = "tests"
+path = "tests/main.rs"

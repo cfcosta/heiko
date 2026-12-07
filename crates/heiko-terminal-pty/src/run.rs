@@ -26,6 +26,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+use heiko_terminal::{Options, Size, Terminal};
 use rustix::{
     fs::{Mode, OFlags},
     process::{Pid, Signal},
@@ -37,10 +38,7 @@ use tokio::{
     sync::mpsc,
 };
 
-use crate::{
-    error::Error,
-    terminal::{Options, Size, Terminal},
-};
+use crate::stream::{Capture, Preview};
 
 /// How long the terminal must be idle, after the process has exited,
 /// before the run ends: a grandchild still holding the terminal would
@@ -230,7 +228,7 @@ impl Command {
     }
 
     /// Starts the program.
-    pub fn spawn(self) -> Result<Run, Error> {
+    pub fn spawn(self) -> io::Result<Run> {
         let master = rustix::pty::openpt(
             OpenptFlags::RDWR | OpenptFlags::NOCTTY | OpenptFlags::CLOEXEC,
         )
@@ -576,40 +574,27 @@ fn feed(
             return;
         }
     };
-    let mut raw = Vec::new();
-    let mut raw_complete = true;
+    let mut capture = Capture::new(replay_cap);
     let mut output_bytes = 0u64;
-    let mut last_preview: Option<Instant> = None;
-    let mut preview_due = false;
+    let mut preview = Preview::new(preview_interval);
     let mut failure: Option<String> = None;
 
     loop {
-        let next = if preview_due {
-            let wait = last_preview
-                .map(|at| preview_interval.saturating_sub(at.elapsed()))
-                .unwrap_or_default();
-            match from_reader.recv_timeout(wait) {
+        let next = match preview.wait(Instant::now()) {
+            Some(wait) => match from_reader.recv_timeout(wait) {
                 Ok(feed) => Some(feed),
                 Err(std_mpsc::RecvTimeoutError::Timeout) => None,
                 Err(std_mpsc::RecvTimeoutError::Disconnected) => {
                     Some(Feed::Exited(None))
                 }
-            }
-        } else {
-            Some(from_reader.recv().unwrap_or(Feed::Exited(None)))
+            },
+            None => Some(from_reader.recv().unwrap_or(Feed::Exited(None))),
         };
 
-        match next {
+        let show = match next {
             Some(Feed::Output(bytes)) => {
                 output_bytes += bytes.len() as u64;
-                if raw_complete {
-                    if raw.len() + bytes.len() <= replay_cap {
-                        raw.extend_from_slice(&bytes);
-                    } else {
-                        raw_complete = false;
-                        raw = Vec::new();
-                    }
-                }
+                capture.push(&bytes);
                 if failure.is_none()
                     && let Err(error) = terminal.write(&bytes)
                 {
@@ -624,7 +609,7 @@ fn feed(
                 {
                     return;
                 }
-                preview_due = true;
+                preview.output(Instant::now())
             }
             Some(Feed::Exited(status)) => {
                 let finished = match failure {
@@ -632,25 +617,18 @@ fn feed(
                     None => finish(
                         &terminal,
                         status,
-                        raw,
-                        raw_complete,
+                        capture.into_raw(),
                         output_bytes,
                     ),
                 };
                 let _ = events.send(Event::Exit(finished));
                 return;
             }
-            None => {}
-        }
+            None => preview.waited(Instant::now()),
+        };
 
-        if preview_due
-            && last_preview.is_none_or(|at| at.elapsed() >= preview_interval)
-        {
-            if let Ok(text) = terminal.text() {
-                let _ = events.send(Event::Screen(text));
-            }
-            last_preview = Some(Instant::now());
-            preview_due = false;
+        if show && let Ok(text) = terminal.text() {
+            let _ = events.send(Event::Screen(text));
         }
     }
 }
@@ -658,15 +636,15 @@ fn feed(
 fn finish(
     terminal: &Terminal,
     status: Option<ExitStatus>,
-    raw: Vec<u8>,
-    raw_complete: bool,
+    raw: Option<Vec<u8>>,
     output_bytes: u64,
 ) -> Result<Finished, String> {
     let text = terminal.text().map_err(|error| error.to_string())?;
-    let replay = if raw_complete {
-        Replay::Stream(raw)
-    } else {
-        Replay::Snapshot(terminal.vt().map_err(|error| error.to_string())?)
+    let replay = match raw {
+        Some(raw) => Replay::Stream(raw),
+        None => {
+            Replay::Snapshot(terminal.vt().map_err(|error| error.to_string())?)
+        }
     };
     Ok(Finished {
         status,

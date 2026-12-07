@@ -50,7 +50,7 @@ use heiko_agent::{
     launch::{Launch, Launcher},
     tool::{AgentTool, ToolCtx, ToolOutput},
 };
-use heiko_terminal::Command;
+use heiko_terminal_pty::Command;
 use schemars::JsonSchema;
 use serde::Deserialize;
 use serde_json::{Value, json};
