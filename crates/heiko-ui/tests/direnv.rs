@@ -27,7 +27,7 @@ use heiko_ui::{
     accounts::Credentials,
     host::{Host, HostConfig},
 };
-use heiko_ui_remote::{models::ModelChoice, view::Item};
+use heiko_ui_state::{models::ModelChoice, view::Item};
 use heiko_vcs_host::{Checkout, Identity};
 use serde_json::json;
 use tokio::sync::mpsc::UnboundedReceiver;
@@ -182,7 +182,7 @@ fn exec_output(
     run: &RunId,
     events: &mut UnboundedReceiver<RunEvent>,
 ) -> String {
-    let mut view = heiko_ui_remote::view::RunView::new(
+    let mut view = heiko_ui_state::view::RunView::new(
         run.clone(),
         "t",
         "coder",

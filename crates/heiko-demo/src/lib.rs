@@ -4,20 +4,15 @@
 
 use std::{sync::Arc, time::Duration};
 
-use gpui::{App, Entity};
 use heiko_agent::{
     event::{RunEvent, StopReason},
     tool::{RunId, ToolOutput},
 };
 use heiko_ai::message::{Usage, UsageCost};
-use heiko_ui_plugin::Push;
-use heiko_ui_remote::{
-    Workspace,
-    WorkspaceEvent,
+use heiko_ui_state::{
     catalog::{Catalog, Repo, StoreInfo},
     pairing::{
         Computer,
-        PairRequest,
         PairStep,
         Pairing,
         PairingUpdate,
@@ -31,7 +26,7 @@ use heiko_ui_remote::{
         RepoPullRequest,
         Review,
     },
-    setup::{CloneState, RepoChoice, RepoClone, Setup, SetupStep, SetupUpdate},
+    setup::{CloneState, RepoChoice, RepoClone, Setup, SetupStep},
     update::HostUpdate,
     view::{
         BranchCode,
@@ -48,6 +43,7 @@ use heiko_ui_remote::{
         RunView,
         Tone,
     },
+    workspace::headless::HeadlessWorkspace,
 };
 use serde_json::{Value, json};
 
@@ -81,8 +77,8 @@ pub fn upload_data() -> String {
 }
 
 /// The picture the demo's uploads screen sent.
-pub fn upload() -> heiko_ui_remote::view::Picture {
-    heiko_ui_remote::view::Picture::of(&heiko_ai::message::ImageContent {
+pub fn upload() -> heiko_ui_state::view::Picture {
+    heiko_ui_state::view::Picture::of(&heiko_ai::message::ImageContent {
         data: upload_data(),
         mime_type: "image/png".into(),
     })
@@ -377,12 +373,12 @@ pub fn history() -> Vec<RunView> {
             view.status = RunStatus::Finished(stop.clone());
             // It met its goal, and its PR is open and green on GitHub.
             if id == "mutants-triage" {
-                view.forecast = Some(heiko_ui_remote::attention::Forecast {
+                view.forecast = Some(heiko_ui_state::attention::Forecast {
                     changes: 4,
                     conflicts: Vec::new(),
                 });
             }
-            view.items.push(heiko_ui_remote::view::Item::Stop {
+            view.items.push(heiko_ui_state::view::Item::Stop {
                 stop,
                 turns,
                 tokens,
@@ -505,10 +501,10 @@ fn rotation_jitter() -> RunView {
     // It was allowed into the project's second repository too (ADR
     // 0075), and is ready to land in both.
     view.enter(heiko_ui_plugin::RepoId("heiko-plugins".into()));
-    let ready = |added, removed| heiko_ui_remote::view::RepoLanding {
+    let ready = |added, removed| heiko_ui_state::view::RepoLanding {
         added,
         removed,
-        forecast: Some(heiko_ui_remote::attention::Forecast {
+        forecast: Some(heiko_ui_state::attention::Forecast {
             changes: 1,
             conflicts: Vec::new(),
         }),
@@ -517,7 +513,7 @@ fn rotation_jitter() -> RunView {
     for (landing, counts) in
         view.landings.iter_mut().zip([ready(3, 1), ready(12, 0)])
     {
-        *landing = heiko_ui_remote::view::RepoLanding {
+        *landing = heiko_ui_state::view::RepoLanding {
             repo: landing.repo.clone(),
             ..counts
         };
@@ -660,7 +656,7 @@ pub fn fork_run(
     from: &RunView,
     turn: u32,
     prompt: &str,
-    model: &heiko_ui_remote::models::ModelChoice,
+    model: &heiko_ui_state::models::ModelChoice,
     id: RunId,
 ) -> (RunView, Vec<Step>) {
     let mut s = Script::for_run(id.clone());
@@ -702,7 +698,7 @@ pub fn fork_run(
     );
     let mut view = RunView::new(
         id,
-        heiko_ui_remote::titles::placeholder(prompt),
+        heiko_ui_state::titles::placeholder(prompt),
         "coder",
         &model.model,
     )
@@ -961,14 +957,13 @@ pub const CHATGPT_STEP: SetupStep = SetupStep::Plugin {
 /// Shows heiko-chatgpt as `data` says from now on, in place of what its
 /// host half says: the demo reaches no ChatGPT.
 pub fn chatgpt_data(
-    ws: &mut Workspace,
+    ws: &mut HeadlessWorkspace,
     host: &DemoHost,
     data: heiko_chatgpt::ui::Data,
-    cx: &mut gpui::Context<Workspace>,
 ) {
     let connected =
         matches!(data.sign_in, heiko_chatgpt::ui::SignIn::Connected { .. });
-    let mut catalog = ws.catalog().clone();
+    let mut catalog = ws.synced.catalog.clone();
     let value = heiko_ui_plugin::PluginValue::typed(data);
     catalog
         .plugin_data
@@ -986,7 +981,7 @@ pub fn chatgpt_data(
         .into();
         host.pin(info.clone(), value);
     }
-    ws.set_catalog(catalog, cx);
+    ws.apply(&HostUpdate::catalog(catalog), 0);
 }
 
 /// heiko-chatgpt's data as `sign_in`, with the demo's accounts.
@@ -1008,15 +1003,14 @@ pub fn connected() -> heiko_chatgpt::ui::SignIn {
 /// the plugin would keep: the demo reaches no GitHub. Its entry among the
 /// Luau plugins is drawn again, by the real plugin, of that sign-in.
 pub fn github_sign_in(
-    ws: &mut Workspace,
+    ws: &mut HeadlessWorkspace,
     host: &DemoHost,
     state: github::State,
-    cx: &mut gpui::Context<Workspace>,
 ) {
     let entry = host
         .set_github(state)
         .expect("heiko-github draws the demo's sign-in");
-    let mut catalog = ws.catalog().clone();
+    let mut catalog = ws.synced.catalog.clone();
     let Some(mut overview) = catalog
         .plugin_data
         .get(heiko_luau_plugins::NAME)
@@ -1042,7 +1036,7 @@ pub fn github_sign_in(
     {
         host.pin(info, data);
     }
-    ws.set_catalog(catalog, cx);
+    ws.apply(&HostUpdate::catalog(catalog), 0);
 }
 
 /// The demo's GitHub account, signed in.
@@ -1165,509 +1159,24 @@ pub fn mutants_pull_request() -> PullRequest {
 }
 
 /// Starts the demo's host on `workspace`: the plugins' host halves fill
-/// its catalog, and it answers what the workspace asks.
-pub fn start(workspace: &Entity<Workspace>, cx: &mut App) -> Arc<DemoHost> {
+/// its catalog.
+pub fn start(ws: &mut HeadlessWorkspace) -> Arc<DemoHost> {
     let host = Arc::new(
-        DemoHost::new(workspace.read(cx).catalog())
+        DemoHost::new(&ws.synced.catalog)
             .expect("the demo's plugins have a place to keep their files"),
     );
-    workspace.update(cx, |ws, cx| {
-        let catalog = host.catalog(ws.catalog().clone());
-        ws.apply(HostUpdate::catalog(catalog), cx);
-        ws.apply(
-            HostUpdate::PullRequest {
-                run: RunId(Arc::from("mutants-triage")),
-                pr: Box::new(mutants_pull_request()),
-            },
-            cx,
-        );
-        // Signed in to GitHub and ChatGPT, as the demo's catalog says.
-        github_sign_in(ws, &host, signed_in(), cx);
-        chatgpt_data(ws, &host, chatgpt(connected()), cx);
-    });
-    respond(workspace, host.clone(), cx);
+    let catalog = host.catalog(ws.synced.catalog.clone());
+    ws.apply(&HostUpdate::catalog(catalog), 0);
+    ws.apply(
+        &HostUpdate::PullRequest {
+            run: RunId(Arc::from("mutants-triage")),
+            pr: Box::new(mutants_pull_request()),
+        },
+        0,
+    );
+    github_sign_in(ws, &host, signed_in());
+    chatgpt_data(ws, &host, chatgpt(connected()));
     host
-}
-
-/// Answers what the workspace asks for the way a host would, after a
-/// pause: sign-ins succeed, clones progress, pull requests open, and
-/// plugins act through their host halves in `host`. Every answer is a
-/// [`HostUpdate`], so a paired phone sees it too.
-fn respond(workspace: &Entity<Workspace>, host: Arc<DemoHost>, cx: &mut App) {
-    if let Some(mut pushed) = host.pushed() {
-        let (workspace, host) = (workspace.downgrade(), host.clone());
-        cx.spawn(async move |cx| {
-            while let Some(push) = pushed.recv().await {
-                let update = match push {
-                    Push::Record { run, plugin, body } => {
-                        HostUpdate::PluginRecord { run, plugin, body }
-                    }
-                    Push::Catalog => match workspace.read_with(cx, |ws, _| {
-                        host.catalog(ws.catalog().clone())
-                    }) {
-                        Ok(catalog) => HostUpdate::catalog(catalog),
-                        Err(_) => return,
-                    },
-                    Push::Alert { title, message } => {
-                        HostUpdate::alert(title, message)
-                    }
-                    // The demo opens no browser.
-                    Push::OpenUrl(_) => continue,
-                };
-                if workspace.update(cx, |ws, cx| ws.apply(update, cx)).is_err()
-                {
-                    return;
-                }
-            }
-        })
-        .detach();
-    }
-    cx.subscribe(workspace, move |workspace, event: &WorkspaceEvent, cx| {
-        // Each answer comes after its pause, in milliseconds.
-        let later = |steps: Vec<(u64, Answer)>, cx: &mut App| {
-            let (workspace, host) = (workspace.downgrade(), host.clone());
-            cx.spawn(async move |cx| {
-                for (wait, answer) in steps {
-                    cx.background_executor()
-                        .timer(Duration::from_millis(wait))
-                        .await;
-                    let done = workspace.update(cx, |ws, cx| match answer {
-                        Answer::Host(update) => ws.apply(update, cx),
-                        Answer::Pair(update) => ws.update_pairing(update, cx),
-                        Answer::GitHub(sign_in) => {
-                            github_sign_in(ws, &host, sign_in, cx)
-                        }
-                        Answer::ChatGpt(data) => {
-                            chatgpt_data(ws, &host, data, cx)
-                        }
-                    });
-                    if done.is_err() {
-                        return;
-                    }
-                }
-            })
-            .detach();
-        };
-        // The catalog as `change` leaves it.
-        let recatalog = |change: &dyn Fn(&mut Catalog), cx: &mut App| {
-            workspace.update(cx, |ws, cx| {
-                let mut catalog = ws.catalog().clone();
-                change(&mut catalog);
-                ws.apply(HostUpdate::catalog(catalog), cx);
-            });
-        };
-        let setup = |update| Answer::Host(HostUpdate::Setup(update));
-        let computer = computer();
-        // Pairing is the phone's own: the computer it reaches answers.
-        let progress =
-            |progress| Answer::Pair(PairingUpdate::Progress(progress));
-        let connecting = || {
-            progress(Progress::Connecting {
-                address: computer.address.clone(),
-            })
-        };
-        let certificate = Progress::Pairing {
-            address: computer.address.clone(),
-            fingerprint: computer.fingerprint,
-        };
-        match event {
-            // The camera reads the code at once; the computer answers,
-            // its certificate matches, and it pairs.
-            WorkspaceEvent::Pair(PairRequest::Scan) => later(
-                vec![
-                    (900, connecting()),
-                    (700, progress(certificate)),
-                    (900, Answer::Pair(PairingUpdate::Paired(computer))),
-                ],
-                cx,
-            ),
-            WorkspaceEvent::Pair(PairRequest::Typed { .. }) => {
-                let compare = Progress::Compare {
-                    address: computer.address.clone(),
-                    fingerprint: computer.fingerprint,
-                };
-                later(vec![(700, progress(compare))], cx)
-            }
-            WorkspaceEvent::Pair(PairRequest::Trust(_)) => later(
-                vec![(800, Answer::Pair(PairingUpdate::Paired(computer)))],
-                cx,
-            ),
-            // The computer answers the second time.
-            WorkspaceEvent::Pair(PairRequest::Retry) => later(
-                vec![(1200, Answer::Pair(PairingUpdate::Connected(computer)))],
-                cx,
-            ),
-            // The demo reaches no GitHub: heiko-github's sign-in shows a
-            // code, then signs in, and a check or a token at once.
-            WorkspaceEvent::PluginAct { plugin, action, .. }
-                if github::act(plugin, action).is_some() =>
-            {
-                use github::{Act, SignIn, State};
-                let now = host.github();
-                let steps = match github::act(plugin, action) {
-                    Some(Act::SignIn) => vec![
-                        (400, Answer::GitHub(State::of(SignIn::Waiting))),
-                        (0, setup(SetupUpdate::Repos(repos()))),
-                        (5000, Answer::GitHub(signed_in())),
-                    ],
-                    Some(Act::Check) => vec![
-                        (600, Answer::GitHub(signed_in())),
-                        (0, setup(SetupUpdate::Repos(repos()))),
-                    ],
-                    Some(Act::SignOut) => {
-                        vec![(0, Answer::GitHub(State::of(SignIn::SignedOut)))]
-                    }
-                    Some(Act::TokenForm(open)) => vec![(
-                        0,
-                        Answer::GitHub(State {
-                            token_form: open,
-                            ..now
-                        }),
-                    )],
-                    None => Vec::new(),
-                };
-                later(steps, cx)
-            }
-            // The demo reaches no ChatGPT: the browser never opens, the
-            // page waits, and a pasted redirect finishes it.
-            WorkspaceEvent::PluginAct { plugin, action, .. }
-                if plugin == heiko_chatgpt::NAME =>
-            {
-                use heiko_chatgpt::ui::{AccountState, Act, SignIn};
-                let mut data = workspace
-                    .read(cx)
-                    .catalog()
-                    .plugin_data
-                    .get(heiko_chatgpt::NAME)
-                    .and_then(|value| {
-                        serde_json::from_value::<heiko_chatgpt::ui::Data>(
-                            value.json().clone(),
-                        )
-                        .ok()
-                    })
-                    .unwrap_or_else(|| chatgpt(SignIn::None));
-                let delay = match serde_json::from_value(action.clone()) {
-                    Ok(Act::SignIn { .. }) => {
-                        data.sign_in = SignIn::Waiting {
-                            url: DEMO_AUTHORIZE_URL.into(),
-                        };
-                        300
-                    }
-                    Ok(Act::Callback { .. }) => {
-                        data.sign_in = connected();
-                        600
-                    }
-                    Ok(Act::Cancel) => {
-                        data.sign_in = SignIn::None;
-                        0
-                    }
-                    Ok(Act::Switch { account }) => {
-                        for known in &mut data.accounts {
-                            known.active = known.id == account;
-                        }
-                        let active = data.accounts.iter().find(|a| a.active);
-                        data.sign_in = match active {
-                            Some(active)
-                                if active.state == AccountState::Plan =>
-                            {
-                                SignIn::Connected {
-                                    account: active.label.clone(),
-                                }
-                            }
-                            _ => SignIn::None,
-                        };
-                        0
-                    }
-                    // Signing out leaves the active account signed out.
-                    Ok(Act::SignOut) => {
-                        for account in &mut data.accounts {
-                            if account.active {
-                                account.state = AccountState::SignedOut;
-                            }
-                        }
-                        data.sign_in = SignIn::None;
-                        0
-                    }
-                    Err(_) => return,
-                };
-                let signed_in =
-                    matches!(data.sign_in, SignIn::Connected { .. });
-                recatalog(
-                    &|catalog| {
-                        let access = &mut catalog.models.access;
-                        access.signed_in = signed_in;
-                        access.label = if signed_in {
-                            "ChatGPT plan".into()
-                        } else {
-                            "signed out".into()
-                        };
-                    },
-                    cx,
-                );
-                later(vec![(delay, Answer::ChatGpt(data))], cx)
-            }
-            WorkspaceEvent::CloneRepos { repos, into: _ } => {
-                let steps = (1..=10)
-                    .flat_map(|tenth| {
-                        repos.iter().map(move |name| {
-                            let state = if tenth == 10 {
-                                CloneState::Ready
-                            } else {
-                                CloneState::Cloning {
-                                    share: tenth as f32 / 10.,
-                                    detail: format!("{tenth}0%"),
-                                }
-                            };
-                            let clone = RepoClone {
-                                name: name.clone(),
-                                state,
-                                id: None,
-                            };
-                            (250, setup(SetupUpdate::Clone(clone)))
-                        })
-                    })
-                    .collect();
-                later(steps, cx)
-            }
-            WorkspaceEvent::PreparePullRequest { run } => {
-                let update = HostUpdate::PullRequest {
-                    run: run.clone(),
-                    pr: Box::new(pull_request()),
-                };
-                workspace.update(cx, |ws, cx| ws.apply(update, cx));
-            }
-            WorkspaceEvent::CreatePullRequest { run, .. } => {
-                let opened = HostUpdate::PullRequest {
-                    run: run.clone(),
-                    pr: Box::new(opened_pull_request()),
-                };
-                later(vec![(1200, Answer::Host(opened))], cx)
-            }
-            WorkspaceEvent::MergePullRequest { run } => {
-                let merged = HostUpdate::PullRequestMerged {
-                    run: run.clone(),
-                    prs: 2,
-                };
-                later(vec![(900, Answer::Host(merged))], cx)
-            }
-            WorkspaceEvent::Fork {
-                run,
-                turn,
-                prompt,
-                model,
-                ..
-            } => {
-                use std::sync::atomic::{AtomicU32, Ordering};
-                static FORKS: AtomicU32 = AtomicU32::new(0);
-                let n = FORKS.fetch_add(1, Ordering::Relaxed) + 1;
-                let id = RunId(Arc::from(format!("{}/fork-{n}", run.0)));
-                workspace.update(cx, |ws, cx| {
-                    let Some(from) = ws.run(run).cloned() else {
-                        return;
-                    };
-                    let turn = turn.unwrap_or(from.turn);
-                    let (view, steps) =
-                        fork_run(&from, turn, prompt, model, id.clone());
-                    ws.apply(HostUpdate::Run(Box::new(view)), cx);
-                    ws.replay(id, steps, cx);
-                });
-            }
-            // The demo's one picture: the chart its uploads screen sent.
-            WorkspaceEvent::Picture { picture, .. } => {
-                let data = (picture.key == upload().key).then(upload_bytes);
-                let update = HostUpdate::Picture {
-                    picture: picture.clone(),
-                    error: data
-                        .is_none()
-                        .then(|| "the demo has no such image".to_owned()),
-                    data,
-                };
-                workspace.update(cx, |ws, cx| ws.apply(update, cx));
-            }
-            // A tree's picture, fetched as an action is.
-            WorkspaceEvent::PluginFetch {
-                plugin,
-                key,
-                action,
-            } => {
-                let (job, plugin, key, action) =
-                    (host.clone(), plugin.clone(), key.clone(), action.clone());
-                let workspace = workspace.downgrade();
-                let acting = cx.background_executor().spawn({
-                    let plugin = plugin.clone();
-                    async move { job.act(&plugin, action) }
-                });
-                cx.spawn(async move |cx| {
-                    let reply = acting.await.ok().flatten().unwrap_or_default();
-                    let _ = workspace.update(cx, |ws, cx| {
-                        ws.apply(
-                            HostUpdate::PluginFetched { plugin, key, reply },
-                            cx,
-                        )
-                    });
-                })
-                .detach();
-            }
-            // Off the UI thread, as on a host: an action may ask the decider.
-            WorkspaceEvent::PluginAct {
-                plugin,
-                action,
-                asker,
-            } => {
-                let (job, plugin, action, asker) =
-                    (host.clone(), plugin.clone(), action.clone(), *asker);
-                let workspace = workspace.downgrade();
-                let acting = cx.background_executor().spawn({
-                    let plugin = plugin.clone();
-                    async move { job.act(&plugin, action) }
-                });
-                let host = host.clone();
-                cx.spawn(async move |cx| {
-                    let done = acting.await;
-                    let _ = workspace.update(cx, |ws, cx| {
-                        match done {
-                            Ok(Some(reply)) => ws.apply(
-                                HostUpdate::PluginReply {
-                                    plugin,
-                                    reply,
-                                    asker,
-                                },
-                                cx,
-                            ),
-                            Ok(None) => {}
-                            Err(error) => ws.apply(
-                                HostUpdate::alert(
-                                    format!("{plugin} could not do that"),
-                                    format!("{error:#}"),
-                                ),
-                                cx,
-                            ),
-                        }
-                        let catalog = host.catalog(ws.catalog().clone());
-                        ws.apply(HostUpdate::catalog(catalog), cx);
-                    });
-                })
-                .detach();
-            }
-            WorkspaceEvent::PluginSettings {
-                plugin,
-                project,
-                settings,
-            } => {
-                host.save_settings(plugin, project.as_deref(), settings.clone());
-                workspace.update(cx, |ws, cx| {
-                    let catalog = host.catalog(ws.catalog().clone());
-                    ws.apply(HostUpdate::catalog(catalog), cx);
-                });
-            }
-            // The demo's store answers every query with its runs' tokens.
-            WorkspaceEvent::Query { .. } => {
-                let table = heiko_store::Table {
-                    columns: vec![
-                        "agent".into(),
-                        "sum(input_tokens + output_tokens)".into(),
-                    ],
-                    rows: vec![
-                        vec!["coder".into(), "4312000".into()],
-                        vec!["reviewer".into(), "206000".into()],
-                    ],
-                    truncated: false,
-                };
-                workspace.update(cx, |ws, cx| {
-                    ws.apply(HostUpdate::QueryResult(Ok(table)), cx)
-                });
-            }
-            // Updating finds nothing new.
-            WorkspaceEvent::UpdateRepo { repo } => {
-                let text = format!("{repo} is up to date");
-                recatalog(&|catalog| catalog.update = Some(text.clone()), cx);
-            }
-            // A finished run goes on with one more turn.
-            // The demo keeps what plugins store, and every branch.
-            WorkspaceEvent::PluginRecord {
-                run, plugin, body, ..
-            } => {
-                let record = HostUpdate::PluginRecord {
-                    run: run.clone(),
-                    plugin: plugin.clone(),
-                    body: body.clone(),
-                };
-                workspace.update(cx, |ws, cx| ws.apply(record, cx))
-            }
-            // A fork lands in every repository it works in at once.
-            WorkspaceEvent::Land { run } => {
-                let landed = HostUpdate::Landed {
-                    run: run.clone(),
-                    landing: Ok(landing_preview(false)),
-                };
-                host.landed();
-                workspace.update(cx, |ws, cx| {
-                    ws.apply(landed, cx);
-                    // Landed, it proposes moving its issue.
-                    let catalog = host.catalog(ws.catalog().clone());
-                    ws.apply(HostUpdate::catalog(catalog), cx)
-                })
-            }
-            WorkspaceEvent::KeepBranch { run } => {
-                let kept = HostUpdate::BranchKept(run.clone());
-                workspace.update(cx, |ws, cx| ws.apply(kept, cx))
-            }
-            WorkspaceEvent::CloseRun { .. } => {}
-            // A message steers a run that is going; a finished one goes
-            // on with one more turn.
-            WorkspaceEvent::Say {
-                run,
-                text,
-                model,
-                images,
-                ..
-            } => {
-                workspace.update(cx, |ws, cx| {
-                    let Some(view) = ws.run(run).cloned() else {
-                        return;
-                    };
-                    if view.status.is_live() {
-                        let (run, text) = (run.clone(), text.clone());
-                        ws.apply(HostUpdate::Steered { run, text }, cx);
-                        return;
-                    }
-                    let resumed = HostUpdate::Resumed {
-                        run: run.clone(),
-                        prompt: text.clone(),
-                        model: model.clone(),
-                        pictures: images
-                            .iter()
-                            .map(heiko_ui_remote::view::Picture::of)
-                            .collect(),
-                    };
-                    ws.apply(resumed, cx);
-                    let steps = resume_script(&view, text);
-                    ws.replay(run.clone(), steps, cx);
-                });
-            }
-            WorkspaceEvent::CompareCode { main, fork } => {
-                let code = HostUpdate::BranchCode {
-                    main: main.clone(),
-                    fork: fork.clone(),
-                    code: heiko_ui_remote::view::CodeState::Ready(branch_code()),
-                };
-                later(vec![(400, Answer::Host(code))], cx)
-            }
-            other => {
-                let _ = other;
-            }
-        }
-    })
-    .detach();
-}
-
-enum Answer {
-    Host(HostUpdate),
-    Pair(PairingUpdate),
-    /// heiko-github's sign-in, as its host half would say it.
-    GitHub(github::State),
-    /// heiko-chatgpt's, as its host half would say it.
-    ChatGpt(heiko_chatgpt::ui::Data),
 }
 
 /// The code of `retry-after`, heiko-agent's main chat, and its `backoff`
@@ -1682,8 +1191,8 @@ pub fn branch_code() -> BranchCode {
     // A file's diff, from its hunk on: its lines, and each one's number.
     let change = |stat: FileStat, text: &str| FileChange {
         stat,
-        lines: heiko_ui_kit::diff::parse(text),
-        numbers: heiko_ui_kit::diff::line_numbers(text),
+        lines: heiko_ui_data::diff::parse(text),
+        numbers: heiko_ui_data::diff::line_numbers(text),
     };
     BranchCode {
         main: vec![
@@ -1754,7 +1263,7 @@ pub const PROJECTS: [&str; 3] = ["heiko-agent", "docbert", "homelab"];
 /// plugins' part comes from their host halves: [`DemoHost::catalog`]. A
 /// repository's id is its name, and so is a project's.
 pub fn catalog() -> Catalog {
-    use heiko_ui_remote::catalog::Project;
+    use heiko_ui_state::catalog::Project;
     let id = |name: &str| heiko_ui_plugin::RepoId(name.into());
     Catalog {
         projects: vec![
@@ -1863,15 +1372,15 @@ pub fn chatgpt_accounts() -> Vec<heiko_chatgpt::ui::Account> {
 
 /// The models the demo offers: the plan's, from the model table, matching
 /// [`heiko_ui::host::Host::models`].
-pub fn models() -> heiko_ui_remote::models::Models {
-    use heiko_ui_remote::models::{AccessInfo, ModelSettings, Models};
+pub fn models() -> heiko_ui_state::models::Models {
+    use heiko_ui_state::models::{AccessInfo, ModelSettings, Models};
     Models {
         options: heiko_chatgpt::plan_models(),
         settings: ModelSettings::default(),
         access: AccessInfo {
             label: "ChatGPT plan".into(),
             signed_in: true,
-            providers: vec![heiko_ui_remote::models::ProviderAccess {
+            providers: vec![heiko_ui_state::models::ProviderAccess {
                 id: heiko_chatgpt::NAME.into(),
                 label: "ChatGPT plan".into(),
                 signed_in: true,
@@ -3707,7 +3216,7 @@ pub fn background_ends() -> Vec<heiko_ui_plugin::LaterEnd> {
 
 #[cfg(test)]
 mod tests {
-    use heiko_ui_remote::view::{Item, ToolState};
+    use heiko_ui_state::view::{Item, ToolState};
 
     use super::*;
 
@@ -3797,7 +3306,7 @@ mod tests {
 
     #[test]
     fn the_script_plays_to_a_finished_run() {
-        heiko_ui_remote::plugins::install(heiko_plugins::plugins());
+        heiko_ui_state::plugins::install_if_unset(heiko_plugins::plugins);
         let mut view = retry_after();
         for (_, update) in script() {
             view.update(update);
@@ -3838,7 +3347,7 @@ mod tests {
         );
         assert_eq!(
             view.tool("c8").and_then(|card| card.dropped),
-            Some(heiko_ui_remote::view::Dropped::Result)
+            Some(heiko_ui_state::view::Dropped::Result)
         );
         // The test run output pruning cut stays, with its terminal.
         assert_eq!(view.tool("c7").and_then(|card| card.dropped), None);

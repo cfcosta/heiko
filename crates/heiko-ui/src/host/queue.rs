@@ -9,7 +9,7 @@
 //! what may land now through a [`Main`], which the host implements on
 //! the repository and tests implement on a model.
 
-use heiko_ui_remote::queue::{MainConflicts, Waiting, conflicts_remain};
+use heiko_ui_state::queue::{MainConflicts, Waiting, conflicts_remain};
 use serde::{Deserialize, Serialize};
 use statig::{
     Outcome::{self, Handled, Super, Transition},

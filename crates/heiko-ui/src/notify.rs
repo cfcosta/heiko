@@ -22,7 +22,7 @@ use heiko_ui_plugin::{
     slots::Fills,
     waiting::Watch,
 };
-use heiko_ui_remote::attention::{Attention, count};
+use heiko_ui_state::attention::{Attention, count};
 use statig::{
     Outcome::{self, Handled, Transition},
     blocking::{IntoStateMachineExt as _, StateMachine},
@@ -30,8 +30,7 @@ use statig::{
 };
 use tokio::sync::mpsc;
 
-/// Notifying from the window's workspace, which needs the toolkit:
-/// `host::attach`'s.
+/// Notifying from a workspace without GPUI: `host::attach`'s.
 pub use crate::host::attach::{conflicts_on_main, follow};
 
 /// What a notice is about.

@@ -52,7 +52,7 @@ jobs:
       # host halves.
       - name: Clippy without the plugins' host halves
         run: |
-          nix develop -c cargo clippy -p heiko-ui-remote --all-targets -- -D warnings
+          nix develop -c cargo clippy -p heiko-ui-rune -p heiko-ui-state --all-targets -- -D warnings
           for plugin in heiko-chatgpt heiko-decide heiko-direnv heiko-phones heiko-sqlite; do
             nix develop -c cargo clippy -p "$plugin" --no-default-features --lib -- -D warnings
           done

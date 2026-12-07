@@ -3,7 +3,7 @@
 //! and the run they land on as a [`Main`]. Everything here blocks: call
 //! it off the interface's thread.
 
-use heiko_ui_remote::queue::{MainConflicts, Waiting, conflicts_remain};
+use heiko_ui_state::queue::{MainConflicts, Waiting, conflicts_remain};
 
 pub use super::queue::QUEUE_PLUGIN;
 use super::{
@@ -36,8 +36,7 @@ pub struct DrainReport {
 /// Hears that conflicts are still on a run after its turn: the run, its
 /// repository, and the files. The coordinator wires it to the desktop's
 /// notifications.
-pub type ConflictsHook =
-    Arc<dyn Fn(&RunId, &str, &[String], &mut App) + Send + Sync>;
+pub type ConflictsHook = Arc<dyn Fn(&RunId, &str, &[String]) + Send + Sync>;
 
 /// The run a drain lands its queue on.
 struct OnRepo<'a> {

@@ -19,7 +19,7 @@ use heiko_ui::{
     accounts::Credentials,
     host::{Host, HostConfig},
 };
-use heiko_ui_remote::{models::ModelChoice, view::Item};
+use heiko_ui_state::{models::ModelChoice, view::Item};
 use heiko_vcs_host::{Checkout, Identity};
 use tokio::sync::mpsc::UnboundedReceiver;
 
@@ -35,7 +35,7 @@ const WAIT: Duration = Duration::from_secs(60);
 /// registry.
 fn install() {
     static ONCE: Once = Once::new();
-    ONCE.call_once(|| heiko_ui_remote::plugins::install(heiko::plugins()));
+    ONCE.call_once(|| heiko_ui_state::plugins::install(heiko::plugins()));
 }
 
 fn host(llm: ScriptedModel) -> (Host, UnboundedReceiver<RunEvent>) {
@@ -496,7 +496,7 @@ fn a_large_output_is_pruned_into_heiko_s_archive() {
         view.apply(&event);
     }
     wait_until_done(&host, &view.id);
-    let cut_of = |view: &heiko_ui_remote::view::RunView| {
+    let cut_of = |view: &heiko_ui_state::view::RunView| {
         view.items.iter().find_map(|item| match item {
             Item::Tool(card) if card.tool == "codemode" => card.cut.clone(),
             _ => None,

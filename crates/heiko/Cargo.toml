@@ -9,7 +9,6 @@ publish.workspace = true
 
 [dependencies]
 anyhow.workspace = true
-gpui = { package = "gpui-pre", version = "=0.3.7" }
 # Every plugin's host half is composed here (ADR 0030, ADR 0069).
 heiko-ai.workspace = true
 heiko-agent.workspace = true
@@ -27,12 +26,10 @@ heiko-sqlite.workspace = true
 heiko-tools-host.workspace = true
 heiko-vcs-host.workspace = true
 heiko-perf.workspace = true
-heiko-demo.workspace = true
 heiko-ui.workspace = true
 heiko-ui-data.workspace = true
 heiko-ui-kit-rune.workspace = true
 heiko-ui-plugin.workspace = true
-heiko-ui-remote.workspace = true
 heiko-ui-rune.workspace = true
 heiko-ui-state.workspace = true
 # The plugins heiko comes with.
@@ -40,23 +37,6 @@ heiko-plugins.workspace = true
 rune = { workspace = true, features = ["tooling"] }
 tokio.workspace = true
 tokio-util.workspace = true
-
-# The desktop's windows. A phone build brings its own platform
-# (gpui-pre-mobile), and this crate has none for Android.
-[target.'cfg(not(target_os = "android"))'.dependencies]
-gpui_platform = { package = "gpui-pre-platform", version = "=0.3.7", features = [
-  "wayland",
-  "x11",
-  "font-kit",
-] }
-
-# Reads whether the desktop animates, through the settings portal;
-# GPUI's Linux backend already builds it with these features.
-[target.'cfg(any(target_os = "linux", target_os = "freebsd"))'.dependencies]
-ashpd = { version = "0.13", default-features = false, features = [
-  "async-io",
-  "settings",
-] }
 
 [dev-dependencies]
 toml.workspace = true

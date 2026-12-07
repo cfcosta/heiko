@@ -168,8 +168,8 @@ let
         mkdir -p app/src/main/assets/licenses
         install -Dm444 ${../LICENSE} app/src/main/assets/licenses/LICENSE
         install -Dm444 ${../THIRD_PARTY_NOTICES.md} app/src/main/assets/licenses/THIRD_PARTY_NOTICES.md
-        install -Dm444 ${../crates/heiko-ui-kit/assets/fonts/OFL-InstrumentSans.txt} app/src/main/assets/licenses/OFL-InstrumentSans.txt
-        install -Dm444 ${../crates/heiko-ui-kit/assets/fonts/OFL-JetBrainsMono.txt} app/src/main/assets/licenses/OFL-JetBrainsMono.txt
+        install -Dm444 ${../crates/heiko-ui-kit-rune/assets/fonts/OFL-InstrumentSans.txt} app/src/main/assets/licenses/OFL-InstrumentSans.txt
+        install -Dm444 ${../crates/heiko-ui-kit-rune/assets/fonts/OFL-JetBrainsMono.txt} app/src/main/assets/licenses/OFL-JetBrainsMono.txt
       ''
       + lib.optionalString (jniLibs != null) ''
         mkdir -p app/src/main/jniLibs
@@ -182,8 +182,8 @@ let
         install -Dm444 app/build/outputs/apk/debug/app-debug.apk $out/heiko-phone-debug.apk
         install -Dm444 ${../LICENSE} $out/share/licenses/heiko-phone/LICENSE
         install -Dm444 ${../THIRD_PARTY_NOTICES.md} $out/share/licenses/heiko-phone/THIRD_PARTY_NOTICES.md
-        install -Dm444 ${../crates/heiko-ui-kit/assets/fonts/OFL-InstrumentSans.txt} $out/share/licenses/heiko-phone/OFL-InstrumentSans.txt
-        install -Dm444 ${../crates/heiko-ui-kit/assets/fonts/OFL-JetBrainsMono.txt} $out/share/licenses/heiko-phone/OFL-JetBrainsMono.txt
+        install -Dm444 ${../crates/heiko-ui-kit-rune/assets/fonts/OFL-InstrumentSans.txt} $out/share/licenses/heiko-phone/OFL-InstrumentSans.txt
+        install -Dm444 ${../crates/heiko-ui-kit-rune/assets/fonts/OFL-JetBrainsMono.txt} $out/share/licenses/heiko-phone/OFL-JetBrainsMono.txt
         runHook postInstall
       '';
 

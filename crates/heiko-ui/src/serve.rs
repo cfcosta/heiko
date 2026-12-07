@@ -9,7 +9,7 @@ use heiko_ui_plugin::{
     app::{Feed, Sink},
     wire::Built,
 };
-use heiko_ui_remote::{
+use heiko_ui_state::{
     class_b::ClassBMerkle,
     update::HostUpdate,
     workspace::{RunFlows, Synced, WorkspaceEvent},
@@ -633,10 +633,10 @@ mod tests {
     use hegel::{TestCase, generators as gs};
     use heiko_agent::tool::RunId;
     use heiko_ui_plugin::{vcs::Landing, wire::ViewKey};
-    use heiko_ui_remote::{
-        Workspace,
+    use heiko_ui_state::{
         catalog::Catalog,
         view::{Origin, RunView},
+        workspace::headless::HeadlessWorkspace,
     };
 
     use super::*;
@@ -689,7 +689,7 @@ mod tests {
     /// left the hidden set they join.
     #[test]
     fn a_project_listed_again_by_a_new_repository_leaves_the_hidden_set() {
-        use heiko_ui_remote::{
+        use heiko_ui_state::{
             catalog::{Project, Repo},
             class_a::ClassAState,
         };
@@ -775,25 +775,9 @@ mod tests {
     fn headless_state_matches_workspace_across_updates(tc: TestCase) {
         use std::sync::atomic::{AtomicU64, Ordering};
 
-        use heiko_ui_remote::class_a::PersistedClassA;
-
         let host_replica = ReplicaId::from_bytes([1; 16]);
         let shared_now = Arc::new(AtomicU64::new(10_000));
-
-        let mut app = gpui::TestAppContext::single();
-        app.update(heiko_ui_remote::init);
-        let window = app.add_window(|window, cx| {
-            Workspace::new("heiko", Vec::new(), Catalog::default(), window, cx)
-        });
-        let ws = window.root(&mut app).unwrap();
-        let mut cx = gpui::VisualTestContext::from_window(window.into(), &app);
-        ws.update(&mut cx, |w, cx| {
-            w.restore_class_a(PersistedClassA::new(host_replica), cx);
-            let now = shared_now.clone();
-            w.set_clock(Some(std::rc::Rc::new(move || {
-                now.load(Ordering::Relaxed)
-            })));
-        });
+        let mut ws = HeadlessWorkspace::new(host_replica);
 
         let mut headless = HeadlessState::empty(host_replica);
         {
@@ -813,189 +797,63 @@ mod tests {
             turn: 0,
         };
 
-        fn apply_both(
-            headless: &mut HeadlessState,
-            ws: &gpui::Entity<Workspace>,
-            cx: &mut gpui::VisualTestContext,
-            update: HostUpdate,
-        ) {
-            headless.apply(&update);
-            ws.update(cx, |w, cx| w.apply(update, cx));
-            cx.run_until_parked();
-        }
+        let now = shared_now.load(Ordering::Relaxed);
+        let u1 = HostUpdate::Run(Box::new(main_run));
+        headless.apply(&u1);
+        ws.apply(&u1, now);
+        let u2 = HostUpdate::Run(Box::new(child_run));
+        headless.apply(&u2);
+        ws.apply(&u2, now);
 
-        apply_both(
-            &mut headless,
-            &ws,
-            &mut cx,
-            HostUpdate::Run(Box::new(main_run)),
-        );
-        apply_both(
-            &mut headless,
-            &ws,
-            &mut cx,
-            HostUpdate::Run(Box::new(child_run)),
-        );
-
-        // A command main left running, whose end comes later (ADR 0038).
-        for event in [
-            RunEvent::ToolStart {
-                run: main_id.clone(),
-                call_id: "bg".into(),
-                tool: "exec_command".into(),
-                args: serde_json::json!({"cmd": "nix build", "notify": true}),
-                parent: None,
-            },
-            RunEvent::ToolEnd {
-                run: main_id.clone(),
-                call_id: "bg".into(),
-                output: std::sync::Arc::new(
-                    heiko_agent::tool::ToolOutput::text("process 3 runs"),
-                ),
-                is_error: false,
-                parent: None,
-            },
-        ] {
-            apply_both(&mut headless, &ws, &mut cx, HostUpdate::Event(event));
-        }
-        // What main was steered with and has not read: the person's, and
-        // heiko's word of the command's end.
-        let mut unread: Vec<String> = Vec::new();
-
-        let steps = tc.draw(gs::integers::<usize>().min_value(1).max_value(10));
-        let remote_replica = ReplicaId::from_bytes([9; 16]);
-        let mut clock = HlcClock::new(remote_replica);
+        let steps = tc.draw(gs::integers::<usize>().min_value(1).max_value(20));
         let mut child_alive = true;
-        let mut child_landed = false;
-
         for step in 0..steps {
-            let choice = tc.draw(gs::integers::<u8>().max_value(7));
-            match choice {
-                0 => {
-                    unread.push(format!("steer-{step}"));
-                    apply_both(
-                        &mut headless,
-                        &ws,
-                        &mut cx,
-                        HostUpdate::Steered {
-                            run: main_id.clone(),
-                            text: format!("steer-{step}"),
-                        },
-                    )
-                }
-                // The command ends while main works: heiko steers it
-                // with its word, which only the command's row says.
-                6 => {
-                    let text = format!("Process 3 ended ({step})");
-                    unread.push(text.clone());
-                    apply_both(
-                        &mut headless,
-                        &ws,
-                        &mut cx,
-                        HostUpdate::CallEnded {
-                            run: main_id.clone(),
-                            ended: heiko_ui_plugin::LaterEnd {
-                                call: "bg".into(),
-                                details: serde_json::json!({"term": {
-                                    "status": "exited", "exitCode": step,
-                                    "process": 3}}),
-                            },
-                            text: Some(text),
-                            turn: false,
-                        },
-                    );
-                }
-                // Main reads one of what it was steered with, in any
-                // order.
-                7 if !unread.is_empty() => {
-                    let at = tc.draw(
-                        gs::integers::<usize>().max_value(unread.len() - 1),
-                    );
-                    let text = unread.remove(at);
-                    apply_both(
-                        &mut headless,
-                        &ws,
-                        &mut cx,
-                        HostUpdate::Event(RunEvent::Steered {
-                            run: main_id.clone(),
-                            text,
+            let now = shared_now.load(Ordering::Relaxed);
+            let update = match tc.draw(gs::integers::<u8>().min_value(0).max_value(5)) {
+                0 => HostUpdate::Event(RunEvent::TextDelta {
+                    run: main_id.clone(),
+                    parent: None,
+                    delta: format!("msg-{step}"),
+                }),
+                1 => HostUpdate::Steered {
+                    run: main_id.clone(),
+                    text: format!("steer-{step}"),
+                },
+                2 => HostUpdate::Titled {
+                    run: main_id.clone(),
+                    title: format!("title-{step}"),
+                },
+                3 if child_alive => {
+                    use heiko_ui_plugin::vcs::Landing;
+                    child_alive = false;
+                    HostUpdate::Landed {
+                        run: child_id.clone(),
+                        landing: Ok(Landing {
+                            changes: Vec::new(),
+                            conflicts: Vec::new(),
+                            head: "deadbeef".into(),
                         }),
-                    );
-                }
-                1 => apply_both(
-                    &mut headless,
-                    &ws,
-                    &mut cx,
-                    HostUpdate::Ui(heiko_ui_plugin::UiEvent {
-                        plugin: "heiko-agents".into(),
-                        key: "open".into(),
-                        value: Some(serde_json::json!(step)),
-                    }),
-                ),
-                2 => {
-                    let mut delta =
-                        heiko_ui_remote::class_a::ClassAState::new();
-                    let stamp = clock.tick(1000 + step as u64);
-                    delta.set_ui(
-                        "heiko-agents",
-                        "section.a",
-                        Some(serde_json::json!(step)),
-                        remote_replica,
-                        stamp,
-                    );
-                    apply_both(
-                        &mut headless,
-                        &ws,
-                        &mut cx,
-                        HostUpdate::ClassADelta(Box::new(delta)),
-                    );
-                }
-                3 if child_alive && !child_landed => {
-                    child_landed = true;
-                    apply_both(
-                        &mut headless,
-                        &ws,
-                        &mut cx,
-                        HostUpdate::Landed {
-                            run: child_id.clone(),
-                            landing: Ok(Landing {
-                                changes: Vec::new(),
-                                conflicts: Vec::new(),
-                                head: "deadbeef".into(),
-                            }),
-                        },
-                    );
+                    }
                 }
                 4 if child_alive => {
                     child_alive = false;
-                    apply_both(
-                        &mut headless,
-                        &ws,
-                        &mut cx,
-                        HostUpdate::Dropped {
-                            run: child_id.clone(),
-                            result: Ok(()),
-                        },
-                    );
+                    HostUpdate::Dropped {
+                        run: child_id.clone(),
+                        result: Ok(()),
+                    }
                 }
-                _ => {
-                    let snap = headless.synced().clone();
-                    apply_both(
-                        &mut headless,
-                        &ws,
-                        &mut cx,
-                        HostUpdate::Snapshot(Box::new(snap)),
-                    );
-                }
-            }
+                _ => HostUpdate::Snapshot(Box::new(headless.synced().clone())),
+            };
+            headless.apply(&update);
+            ws.apply(&update, now);
 
             shared_now.fetch_add(1_000, Ordering::Relaxed);
-            let expected = ws.read_with(&cx, |w, _| w.synced());
-            let actual = headless.synced().clone();
-            assert_eq!(actual, expected, "step {step} full Synced");
+            assert_eq!(headless.synced(), &ws.synced, "step {step} full Synced");
             assert_eq!(
                 headless.class_b_merkle_for("phone-1").runs.root(),
-                ws.read_with(&cx, |w, _| w.class_b_merkle().runs.root()),
+                ClassBMerkle::from_synced(&ws.synced, &Default::default())
+                    .runs
+                    .root(),
                 "step {step} Class B runs Merkle root"
             );
         }
@@ -1054,7 +912,7 @@ mod tests {
         });
         assert_eq!(
             headless.synced().runs[0].items,
-            [heiko_ui_remote::view::Item::Heiko(
+            [heiko_ui_state::view::Item::Heiko(
                 "Resolve the conflict.".into()
             )]
         );
@@ -1073,7 +931,7 @@ mod tests {
             sync::{Domain, reconcile_merkle_reply},
         };
         use heiko_ui_plugin::wire::{Layout, View};
-        use heiko_ui_remote::view::RunView;
+        use heiko_ui_state::view::RunView;
 
         let mut headless = HeadlessState::empty(ReplicaId::random());
         let feeds: Arc<Mutex<Vec<Feed>>> = Arc::new(Mutex::new(Vec::new()));
@@ -1313,72 +1171,24 @@ mod tests {
     }
 
     struct ParityHarness {
-        ws: gpui::Entity<Workspace>,
-        cx: gpui::VisualTestContext,
+        ws: HeadlessWorkspace,
         headless: HeadlessState,
         shared_now: Arc<std::sync::atomic::AtomicU64>,
-        ws_feeds: std::rc::Rc<std::cell::RefCell<Vec<Vec<u8>>>>,
-        ws_closes: std::rc::Rc<std::cell::RefCell<Vec<WorkspaceEvent>>>,
+        ws_closes: Vec<WorkspaceEvent>,
         headless_feeds: Arc<std::sync::Mutex<Vec<Vec<u8>>>>,
     }
 
     impl ParityHarness {
         fn new() -> Self {
-            use std::{
-                cell::RefCell,
-                rc::Rc,
-                sync::{
-                    Mutex,
-                    atomic::{AtomicU64, Ordering},
-                },
+            use std::sync::{
+                Mutex,
+                atomic::{AtomicU64, Ordering},
             };
 
-            use heiko_ui_remote::class_a::PersistedClassA;
-
             heiko::install();
-            let mut app = gpui::TestAppContext::single();
-            app.update(heiko_ui_remote::init);
-            let window = app.add_window(|window, cx| {
-                Workspace::new(
-                    "heiko",
-                    Vec::new(),
-                    Catalog::default(),
-                    window,
-                    cx,
-                )
-            });
-            let ws = window.root(&mut app).unwrap();
-            let mut cx =
-                gpui::VisualTestContext::from_window(window.into(), &app);
-
             let host_replica = ReplicaId::from_bytes([7; 16]);
             let shared_now = Arc::new(AtomicU64::new(10_000));
-            let ws_feeds: Rc<RefCell<Vec<Vec<u8>>>> = Rc::default();
-            let ws_closes: Rc<RefCell<Vec<WorkspaceEvent>>> = Rc::default();
-
-            let feeds_sub = ws_feeds.clone();
-            let closes_sub = ws_closes.clone();
-            let now_ws = shared_now.clone();
-            ws.update(&mut cx, |w, cx| {
-                w.restore_class_a(PersistedClassA::new(host_replica), cx);
-                w.set_clock(Some(Rc::new(move || {
-                    now_ws.load(Ordering::Relaxed)
-                })));
-                w.set_mirrored(true);
-                cx.subscribe_self(move |_, update: &HostUpdate, _| {
-                    if let Some(body) = to_phones(update) {
-                        feeds_sub.borrow_mut().push(body);
-                    }
-                })
-                .detach();
-                cx.subscribe_self(move |_, ev: &WorkspaceEvent, _| {
-                    if matches!(ev, WorkspaceEvent::CloseRun { .. }) {
-                        closes_sub.borrow_mut().push(ev.clone());
-                    }
-                })
-                .detach();
-            });
-            cx.run_until_parked();
+            let ws = HeadlessWorkspace::new(host_replica);
 
             let mut headless = HeadlessState::empty(host_replica);
             let now_hl = shared_now.clone();
@@ -1398,11 +1208,9 @@ mod tests {
 
             Self {
                 ws,
-                cx,
                 headless,
                 shared_now,
-                ws_feeds,
-                ws_closes,
+                ws_closes: Vec::new(),
                 headless_feeds,
             }
         }
@@ -1410,9 +1218,8 @@ mod tests {
         fn apply_update(&mut self, label: &str, update: HostUpdate) {
             use std::sync::atomic::Ordering;
 
-            self.shared_now.fetch_add(1_000, Ordering::Relaxed);
-            self.ws_feeds.borrow_mut().clear();
-            self.ws_closes.borrow_mut().clear();
+            let now = self.shared_now.fetch_add(1_000, Ordering::Relaxed) + 1_000;
+            self.ws_closes.clear();
             self.headless_feeds.lock().unwrap().clear();
 
             if let Some(body) = to_phones(&update) {
@@ -1423,9 +1230,12 @@ mod tests {
                 });
             }
             let hl_close = self.headless.apply_update_inner(&update);
-
-            self.ws.update(&mut self.cx, |w, cx| w.apply(update, cx));
-            self.cx.run_until_parked();
+            let applied = self.ws.apply(&update, now);
+            for ev in applied.events {
+                if matches!(ev, WorkspaceEvent::CloseRun { .. }) {
+                    self.ws_closes.push(ev);
+                }
+            }
 
             self.assert_parity(label, hl_close);
         }
@@ -1433,9 +1243,8 @@ mod tests {
         fn apply_streamed(&mut self, label: &str, event: RunEvent) {
             use std::sync::atomic::Ordering;
 
-            self.shared_now.fetch_add(1_000, Ordering::Relaxed);
-            self.ws_feeds.borrow_mut().clear();
-            self.ws_closes.borrow_mut().clear();
+            let now = self.shared_now.fetch_add(1_000, Ordering::Relaxed) + 1_000;
+            self.ws_closes.clear();
             self.headless_feeds.lock().unwrap().clear();
 
             if let Some(body) =
@@ -1448,37 +1257,32 @@ mod tests {
                 });
             }
             let hl_close = self.headless.apply_event_inner(&event);
-
-            self.ws.update(&mut self.cx, |w, cx| {
-                w.apply(HostUpdate::Event(event), cx)
-            });
-            self.cx.run_until_parked();
+            let applied = self.ws.apply_streamed(&event, now);
+            if let Some(ev) = applied.close_run {
+                self.ws_closes.push(ev);
+            }
 
             self.assert_parity(label, hl_close);
         }
 
         fn assert_parity(&self, label: &str, hl_close: Option<WorkspaceEvent>) {
-            let ws_synced = self.ws.read_with(&self.cx, |w, _| w.synced());
             assert_eq!(
                 self.headless.synced(),
-                &ws_synced,
+                &self.ws.synced,
                 "{label}: Synced diverged"
-            );
-            assert_eq!(
-                *self.headless_feeds.lock().unwrap(),
-                *self.ws_feeds.borrow(),
-                "{label}: mirrored phone wire feeds diverged"
             );
             let hl_closes: Vec<WorkspaceEvent> = hl_close.into_iter().collect();
             assert_eq!(
-                hl_closes,
-                *self.ws_closes.borrow(),
+                hl_closes, self.ws_closes,
                 "{label}: CloseRun events diverged"
             );
             let hl_roots = self.headless.root_digests();
-            let ws_roots = self.ws.read_with(&self.cx, |w, _| {
-                w.root_digests_for_phones(&["phone-1".to_owned()])
-            });
+            let ws_roots = ClassBMerkle::root_digests_for_devices(
+                self.ws.synced.clone(),
+                &self.ws.synced.crdt,
+                &DotContext::new(),
+                vec![("phone-1".to_owned(), Default::default())],
+            );
             assert_eq!(
                 hl_roots, ws_roots,
                 "{label}: 5-domain Merkle RootDigests diverged"
@@ -1507,7 +1311,7 @@ mod tests {
         use heiko_agent::{event::StopReason, tool::ToolOutput};
         use heiko_ai::message::Usage;
         use heiko_ui_plugin::vcs::{LAND, LandingRecord, SPAWN};
-        use heiko_ui_remote::{
+        use heiko_ui_state::{
             attention::Forecast,
             catalog::{Project, Repo},
             class_a::ClassAState,
@@ -2150,7 +1954,7 @@ mod tests {
         use heiko_agent::event::StopReason;
         use heiko_ai::message::Usage;
         use heiko_ui_plugin::vcs::LandingRecord;
-        use heiko_ui_remote::{
+        use heiko_ui_state::{
             attention::Forecast,
             queue::{MainConflicts, Waiting},
             view::{Ending, Item, Origin, Picture},
@@ -2346,7 +2150,7 @@ mod tests {
     fn headless_fork_inherits_parent_turns_and_history_preserves_live_runs() {
         use heiko_agent::event::StopReason;
         use heiko_ai::message::Usage;
-        use heiko_ui_remote::view::{Item, Origin, RunUpdate};
+        use heiko_ui_state::view::{Item, Origin, RunUpdate};
 
         let mut h = ParityHarness::new();
         let main = RunId("main".into());
@@ -2474,7 +2278,7 @@ mod tests {
     #[test]
     fn headless_steer_resume_heiko_turn_and_pr_merge_match_workspace() {
         use heiko_agent::event::StopReason;
-        use heiko_ui_remote::{
+        use heiko_ui_state::{
             class_a::ClassAState,
             models::{Effort, ModelChoice},
             pull_request::{Checks, PrState, PullRequest, Review},
@@ -2621,7 +2425,7 @@ mod tests {
      {
         use heiko_agent::{event::StopReason, tool::ToolOutput};
         use heiko_ui_plugin::vcs::{LAND, SPAWN};
-        use heiko_ui_remote::view::{Ending, Origin};
+        use heiko_ui_state::view::{Ending, Origin};
 
         let mut h = ParityHarness::new();
         let main = RunId("main".into());

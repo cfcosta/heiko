@@ -40,6 +40,12 @@ pub fn install(registry: Registry) {
     }
 }
 
+/// Installs `build()` if no registry has been installed yet, without panicking
+/// when multiple test threads initialize concurrently.
+pub fn install_if_unset(build: impl FnOnce() -> Registry) {
+    let _ = INSTALLED.get_or_init(build);
+}
+
 /// What a run on `prompt` is about, as the first plugin that reads it as
 /// its own command says: `/goal the tests pass` is about the tests
 /// passing.

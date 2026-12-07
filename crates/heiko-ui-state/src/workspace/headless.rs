@@ -572,6 +572,19 @@ impl HeadlessWorkspace {
 
     /// Opens a screen, remembering the current one for [`Self::go_back`];
     /// the screen on show already is no change.
+    /// Records a steered user message on an open run.
+    pub fn steer(&mut self, run: RunId, text: String) -> bool {
+        let open = self
+            .synced
+            .runs
+            .iter()
+            .any(|r| r.id == run && !self.synced.closed.contains(&r.id));
+        if open {
+            self.flows.steer(run, text);
+        }
+        open
+    }
+
     pub fn navigate(&mut self, route: Route) -> Vec<WorkspaceEvent> {
         if route == self.route {
             return Vec::new();

@@ -92,7 +92,7 @@
                   android_sdk.accept_license = true;
                 };
               };
-              # What gpui-pre-mobile's Gradle project asks for: compileSdk
+              # What heiko-phone's Gradle project asks for: compileSdk
               # 34 and Android Gradle Plugin 9 (build tools 36). The NDK
               # links the Rust library (minSdk 31: Android 12).
               androidSdk =
@@ -150,7 +150,6 @@
               cargoLock = {
                 lockFile = ./Cargo.lock;
                 outputHashes = {
-                  "gpui-pre-mobile-0.1.0" = "sha256-OsZGo2xypJdkXHT0Fng1yVAuVG7ZeVnhWSFONTZ3IGk=";
                   "libghostty-vt-0.2.1" = "sha256-e5YkGJxvKF6kNaFlRC9M1VCftcKrk3YgnirkW/EXlCQ=";
                 };
               };
@@ -228,7 +227,7 @@
                   install -Dm644 LICENSE $out/share/licenses/heiko/LICENSE
                   install -Dm644 THIRD_PARTY_NOTICES.md $out/share/licenses/heiko/THIRD_PARTY_NOTICES.md
                   install -Dm644 plugins/heiko-fast-compaction/THIRD_PARTY_NOTICES.md $out/share/licenses/heiko/THIRD_PARTY_NOTICES-fast-compaction.md
-                  install -Dm644 crates/heiko-ui-kit/assets/fonts/OFL*.txt -t $out/share/licenses/heiko/
+                  install -Dm644 crates/heiko-ui-kit-rune/assets/fonts/OFL*.txt -t $out/share/licenses/heiko/
                   icon=crates/heiko/assets/heiko-ui.svg
                   install -Dm644 $icon $out/share/icons/hicolor/scalable/apps/heiko-ui.svg
                   for size in 16 24 32 48 64 128 256 512; do

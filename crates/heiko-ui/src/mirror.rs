@@ -22,7 +22,7 @@ pub use crate::host::attach::{answer_phone, app};
 use crate::{
     phones::PhoneUp,
     update::{HostUpdate, computer_only},
-    workspace::{Workspace, WorkspaceEvent},
+    workspace::{Synced, WorkspaceEvent},
 };
 
 /// [`App`] on this computer: what plugins are given. What it is asked
@@ -59,7 +59,7 @@ pub(crate) enum Ask {
     },
     SyncClassA {
         device: String,
-        state: Box<heiko_ui_remote::class_a::ClassAState>,
+        state: Box<heiko_ui_state::class_a::ClassAState>,
     },
     Seen(String),
     Left(String),
@@ -249,7 +249,7 @@ impl PhoneViewSubscriptions {
             .filter(|(_, (_, by))| by.contains(device))
             .map(|(key, (built, _))| (key.clone(), built.clone()))
             .collect();
-        heiko_ui_remote::class_b::strip_views_for_phones(&drawn)
+        heiko_ui_state::class_b::strip_views_for_phones(&drawn)
     }
 
     /// The views phones draw, each with the phones that draw it.
@@ -311,9 +311,11 @@ pub fn transient(update: &HostUpdate) -> bool {
     )
 }
 
-/// What a phone that needs everything is sent: what `workspace` shows.
-pub fn snapshot(workspace: &Workspace) -> Vec<Vec<u8>> {
-    to_phones_owned(workspace.snapshot()).into_iter().collect()
+/// What a phone that needs everything is sent: what `synced` holds.
+pub fn snapshot(synced: &Synced) -> Vec<Vec<u8>> {
+    to_phones_owned(HostUpdate::Snapshot(Box::new(synced.clone())))
+        .into_iter()
+        .collect()
 }
 
 /// What a phone sent, if it is something a phone may ask. Nothing of a

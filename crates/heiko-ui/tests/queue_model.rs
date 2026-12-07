@@ -29,7 +29,7 @@ use heiko_ui::host::queue::{
     Unlandable,
     drain,
 };
-use heiko_ui_remote::queue::Waiting;
+use heiko_ui_state::queue::Waiting;
 
 const FILES: [&str; 3] = ["a.rs", "b.rs", "c.rs"];
 
@@ -585,7 +585,7 @@ fn conflicts_after_a_resolved_landing_are_mains_own() {
     assert_eq!(conflicts.from, None);
     assert_eq!(
         conflicts.prompt,
-        heiko_ui_remote::queue::conflicts_remain(&["b.rs".to_owned()])
+        heiko_ui_state::queue::conflicts_remain(&["b.rs".to_owned()])
     );
     assert_eq!(Lane::restore(&stored), lane.stored(), "it outlives heiko");
 }
@@ -693,7 +693,7 @@ impl Main for Plain {
 /// wait for the person to confirm a conflict.
 #[hegel::test(test_cases = 300)]
 fn sub_agents_land_whatever_they_bring(tc: TestCase) {
-    use heiko_ui_remote::queue::SubAgentEnd;
+    use heiko_ui_state::queue::SubAgentEnd;
     let count: usize = tc.draw(gs::integers().max_value(6));
     let queued: Vec<Waiting> = (0..count)
         .map(|n| {

@@ -6,7 +6,7 @@
 use std::collections::HashMap;
 
 use heiko_agent::{agent::Prompt, event::RunEvent, tool::RunId};
-use heiko_ui_remote::{models::ModelChoice, pull_request::PullRequest};
+use heiko_ui_state::{models::ModelChoice, pull_request::PullRequest};
 use statig::{
     Outcome::{self, Handled, Transition},
     blocking::{IntoStateMachineExt as _, StateMachine},
@@ -182,7 +182,7 @@ mod follow_up {
     use std::collections::VecDeque;
 
     use heiko_agent::agent::Prompt;
-    use heiko_ui_remote::models::ModelChoice;
+    use heiko_ui_state::models::ModelChoice;
     use statig::{
         Outcome::{self, Handled, Transition},
         blocking::{IntoStateMachineExt as _, StateMachine},
@@ -625,11 +625,11 @@ mod tests {
             url: format!("https://github.com/acme/api/pull/{number}"),
             head: format!("sha-{number}"),
             change: format!("chg-{number}"),
-            state: heiko_ui_remote::pull_request::PrState::Opened {
+            state: heiko_ui_state::pull_request::PrState::Opened {
                 number,
                 url: format!("https://github.com/acme/api/pull/{number}"),
-                checks: heiko_ui_remote::pull_request::Checks::None,
-                review: heiko_ui_remote::pull_request::Review::None,
+                checks: heiko_ui_state::pull_request::Checks::None,
+                review: heiko_ui_state::pull_request::Review::None,
                 mergeable: true,
             },
         }]

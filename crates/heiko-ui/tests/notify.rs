@@ -13,7 +13,7 @@ use hegel::{
 };
 use heiko_agent::tool::RunId;
 use heiko_ui::notify::{Kind, Notice, Notifier, Sighting, Sink};
-use heiko_ui_remote::attention::Attention;
+use heiko_ui_state::attention::Attention;
 
 /// Keeps what it is shown.
 #[derive(Default)]

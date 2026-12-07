@@ -21,7 +21,7 @@ use heiko_ui::{
     accounts::Credentials,
     host::{Host, HostConfig},
 };
-use heiko_ui_remote::{
+use heiko_ui_state::{
     models::ModelChoice,
     view::{Item, RunView},
 };
@@ -38,7 +38,7 @@ const WAIT: Duration = Duration::from_secs(60);
 /// registry.
 fn install() {
     static ONCE: Once = Once::new();
-    ONCE.call_once(|| heiko_ui_remote::plugins::install(heiko::plugins()));
+    ONCE.call_once(|| heiko_ui_state::plugins::install(heiko::plugins()));
 }
 
 /// A directory of the test's own, where the host keeps its files.

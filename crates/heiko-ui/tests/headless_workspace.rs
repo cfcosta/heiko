@@ -1,4 +1,4 @@
-//! Toolkit-free workspace state (`heiko_ui_remote::workspace::headless`):
+//! Toolkit-free workspace state (`heiko_ui_state::workspace::headless`):
 //! differential and stateful specifications for [`TextFieldState`],
 //! [`WorkspaceFields`], and [`HeadlessWorkspace`] navigation, onboarding,
 //! project switching, per-run unread tracking, and two-replica collaborative
@@ -13,7 +13,7 @@ use heiko_agent::{
 };
 use heiko_crdt::{dot::ReplicaId, store::JoinSemilattice as _};
 use heiko_ui_plugin::{ProjectId, RepoId, points::SetupAt};
-use heiko_ui_remote::{
+use heiko_ui_state::{
     catalog::{Catalog, Project, Repo},
     class_a::{COMPOSER_DRAFT_PLUGIN, ClassAState},
     route::{Route, Tab},

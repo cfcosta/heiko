@@ -63,7 +63,7 @@ use heiko_ui_plugin::{
     RunStarted,
     UiPlugin,
 };
-use heiko_ui_remote::models::ModelChoice;
+use heiko_ui_state::models::ModelChoice;
 use heiko_vcs_host::{Checkout, Identity};
 use tokio::sync::mpsc::UnboundedReceiver;
 
@@ -283,7 +283,7 @@ impl HostHalf for TrackerHost {
 fn install() {
     static ONCE: Once = Once::new();
     ONCE.call_once(|| {
-        heiko_ui_remote::plugins::install(
+        heiko_ui_state::plugins::install(
             heiko::plugins().with(Tracker).host(TrackerHost),
         )
     });

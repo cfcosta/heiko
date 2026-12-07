@@ -20,14 +20,12 @@ pub mod notify;
 pub mod serve;
 
 // The interface's modules, by the paths the host has always used.
-use heiko_ui_remote::{
-    Workspace,
+use heiko_ui_state::{
     catalog,
     models,
     phones,
     plugins,
     pull_request,
-    route,
     setup,
     titles,
     update,

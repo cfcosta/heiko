@@ -43,7 +43,7 @@ use heiko_ui::{
     host::{Host, HostConfig},
 };
 use heiko_ui_plugin::forge::MergeMethod;
-use heiko_ui_remote::{models::ModelChoice, view::Ending, workspace::AddTo};
+use heiko_ui_state::{models::ModelChoice, view::Ending, workspace::AddTo};
 use tokio::sync::mpsc::UnboundedReceiver;
 
 use crate::common::{self, LuauSettings as _, forge::FakeForge};

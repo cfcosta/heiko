@@ -133,7 +133,7 @@ impl HostHalf for ResumerHost {
 fn install() {
     static ONCE: Once = Once::new();
     ONCE.call_once(|| {
-        heiko_ui_remote::plugins::install(
+        heiko_ui_state::plugins::install(
             heiko::plugins().with(Resumer).host(ResumerHost),
         )
     });

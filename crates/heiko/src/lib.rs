@@ -4,7 +4,7 @@
 use std::sync::Once;
 
 use heiko_ui_plugin::Registry;
-use heiko_ui_remote::plugins;
+use heiko_ui_state::plugins;
 
 /// Every plugin heiko-plugins lists, each with its host half.
 pub fn plugins() -> Registry {
@@ -153,6 +153,39 @@ mod tests {
             violations.is_empty(),
             "host plugin crates must not depend on sibling host crates: \
              {violations:?}"
+        );
+    }
+
+    /// Pin: no workspace crate may depend on `gpui` / `gpui-pre*` after the
+    /// Rune migration.
+    #[test]
+    fn no_workspace_crate_depends_on_gpui() {
+        let root = workspace_root();
+        let mut violations = Vec::new();
+        let mut stack = vec![root.join("crates")];
+        while let Some(dir) = stack.pop() {
+            for entry in std::fs::read_dir(&dir).unwrap() {
+                let path = entry.unwrap().path();
+                if path.is_dir() {
+                    if path.file_name().and_then(|n| n.to_str())
+                        != Some("target")
+                    {
+                        stack.push(path);
+                    }
+                } else if path.file_name().and_then(|n| n.to_str())
+                    == Some("Cargo.toml")
+                {
+                    let text = std::fs::read_to_string(&path).unwrap();
+                    if text.contains("gpui-pre") || text.contains("gpui_mobile")
+                    {
+                        violations.push(path.display().to_string());
+                    }
+                }
+            }
+        }
+        assert!(
+            violations.is_empty(),
+            "workspace manifests must not depend on gpui: {violations:?}"
         );
     }
 

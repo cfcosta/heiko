@@ -682,7 +682,7 @@ pub(super) struct Registered {
     /// in: their home.
     project: heiko_ui_plugin::ProjectCtx,
     repo: RepoCtx,
-    models: heiko_ui_remote::models::Models,
+    models: heiko_ui_state::models::Models,
     /// What the plugins provided as it was made (`HostHalf::provide`).
     provided: Services,
     repo_launcher: Option<heiko_ui_plugin::RepoLauncher>,

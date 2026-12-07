@@ -2,7 +2,7 @@
 //! background: when the fork finishes, and whenever its parent's head
 //! may have moved (the parent ended a turn, a sibling landed, a fork
 //! closed). The sidebar reads from it whether a fork is ready to land
-//! or would conflict ([`heiko_ui_remote::attention`]).
+//! or would conflict ([`heiko_ui_state::attention`]).
 //!
 //! When to forecast is decided here without the toolkit: a
 //! [`ForecastPlanner`] reads the runs' shape and gives the forecasts to
@@ -20,7 +20,7 @@ use heiko_ui_plugin::{
     RepoId,
     vcs::{Newest, Onto},
 };
-use heiko_ui_remote::attention::Forecast;
+use heiko_ui_state::attention::Forecast;
 use statig::{
     Outcome::{self, Handled, Transition},
     blocking::{IntoStateMachineExt as _, StateMachine},

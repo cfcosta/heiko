@@ -13,7 +13,7 @@ use heiko_ui_plugin::{
     registry::HostState,
     slots::Fills,
 };
-use heiko_ui_remote::{catalog::PluginInfo, plugins::registry};
+use heiko_ui_state::{catalog::PluginInfo, plugins::registry};
 use serde_json::Value;
 
 /// A plugin with its UI, and its state on this host.

@@ -27,7 +27,7 @@ use heiko_ui::{
     accounts::Credentials,
     host::{Host, HostConfig},
 };
-use heiko_ui_remote::{
+use heiko_ui_state::{
     models::{Effort, ModelChoice},
     view::{Item, RunView},
 };
@@ -44,7 +44,7 @@ const WAIT: Duration = Duration::from_secs(60);
 /// registry.
 fn install() {
     static ONCE: Once = Once::new();
-    ONCE.call_once(|| heiko_ui_remote::plugins::install(heiko::plugins()));
+    ONCE.call_once(|| heiko_ui_state::plugins::install(heiko::plugins()));
 }
 
 /// A directory of the test's own, where the host keeps its files.
@@ -270,7 +270,7 @@ fn reasoning_settings_reach_the_plugin() {
     // 0.84 sure of high, and sure the effort holds for one call.
     let decide = scoring(vec![0.01, 0.02, 0.09, 0.84, 0.04], 0.84, "one_call");
     let (host, mut events) = host_on(&llm, decide.clone());
-    let mut settings = heiko_ui_remote::models::ModelSettings::default();
+    let mut settings = heiko_ui_state::models::ModelSettings::default();
     settings.plugins.insert(
         heiko_luau_plugins::NAME.into(),
         json!({ "plugins": {
@@ -340,7 +340,13 @@ fn each_message_is_scored_again() {
     }
     wait_until_done(&host, &view.id);
     // What the composer sends next: auto again, not the picked none.
-    let next = heiko_ui_remote::Workspace::model_of(&view);
+    let effort = view
+        .plan
+        .iter()
+        .find(|f| f.name == "Effort")
+        .and_then(|f| Effort::parse(&f.value))
+        .unwrap_or(Effort::Auto);
+    let next = ModelChoice::new(view.model.clone(), effort);
     assert_eq!(next, auto);
     host.block_on(host.resume(&view.id, "prove the Riemann hypothesis", &next))
         .unwrap();

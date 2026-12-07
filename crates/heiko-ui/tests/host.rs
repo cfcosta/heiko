@@ -20,7 +20,7 @@ use heiko_ui::{
     host::{Delivery, Host, HostConfig},
 };
 use heiko_ui_plugin::RepoId;
-use heiko_ui_remote::{
+use heiko_ui_state::{
     models::{Effort, ModelChoice},
     view::{DiffKind, FileStat, Item, Origin, RunStatus, ToolState},
 };
@@ -327,7 +327,7 @@ fn a_stored_run_shows_the_plan_it_ran_with() {
             .iter()
             .any(|field| field.name == "workspace" && !field.value.is_empty())
     );
-    let workspace = |view: &heiko_ui_remote::view::RunView| {
+    let workspace = |view: &heiko_ui_state::view::RunView| {
         view.plugins.iter().any(|status| status.name == "workspace")
     };
     assert_eq!(workspace(stored), workspace(&live));
@@ -356,7 +356,7 @@ fn png(n: u32) -> heiko_ai::message::ImageContent {
 #[test]
 fn images_go_to_the_model_and_come_back_by_reference() {
     use heiko_agent::agent::Prompt;
-    use heiko_ui_remote::view::Picture;
+    use heiko_ui_state::view::Picture;
     let llm = ScriptedModel::new()
         .turn(|t| t.text("A red square."))
         .turn(|t| t.text("And a wider one."));
@@ -1125,7 +1125,7 @@ fn a_fork_landed_while_its_parent_runs_waits_and_lands_after() {
     assert!(drained.queue.is_empty(), "{:?}", drained.queue);
     assert!(matches!(
         host.block_on(host.ending_of(&fork)).unwrap(),
-        Some(heiko_ui_remote::view::Ending::Landed { .. })
+        Some(heiko_ui_state::view::Ending::Landed { .. })
     ));
     llm.assert_exhausted();
 }
@@ -1405,7 +1405,7 @@ fn a_sub_agent_nobody_waits_for_lands_and_is_reported() {
     assert!(checkout.blocking().bookmarks("heiko/").unwrap().is_empty());
     assert!(matches!(
         host.block_on(host.ending_of(&child)).unwrap(),
-        Some(heiko_ui_remote::view::Ending::Landed { .. })
+        Some(heiko_ui_state::view::Ending::Landed { .. })
     ));
     // heiko's turn reports it to main.
     host.block_on(host.start_resolving(&main, &prompt)).unwrap();
@@ -1536,7 +1536,7 @@ fn a_sub_agent_not_to_land_is_reported_and_kept_off_main() {
     );
     assert!(matches!(
         host.block_on(host.ending_of(&child)).unwrap(),
-        Some(heiko_ui_remote::view::Ending::Dropped)
+        Some(heiko_ui_state::view::Ending::Dropped)
     ));
 }
 
@@ -1682,7 +1682,7 @@ fn changes_nothing_and_is_reported(without_head: bool) {
     assert!(report.landed[0].1.changes.is_empty(), "{report:?}");
     assert!(matches!(
         host.block_on(host.ending_of(&child)).unwrap(),
-        Some(heiko_ui_remote::view::Ending::Landed { .. })
+        Some(heiko_ui_state::view::Ending::Landed { .. })
     ));
     let prompt = report.resolve.expect("heiko's turn reports it");
     assert!(prompt.contains("README.md says hello"), "{prompt}");
@@ -1833,7 +1833,7 @@ fn a_failed_sub_agent_comes_back_from_history() {
     let child = main_view
         .children
         .iter()
-        .find(|child| child.kind == heiko_ui_remote::view::ChildKind::SubAgent)
+        .find(|child| child.kind == heiko_ui_state::view::ChildKind::SubAgent)
         .expect("the sub-agent under its parent");
     let view = history.iter().find(|view| view.id == child.id).unwrap();
     assert_eq!(
@@ -1900,7 +1900,7 @@ fn runs_come_back_under_their_repository() {
 }
 
 /// The name of the repository `view` is at home in, as `host` lists it.
-fn home_of(host: &Host, view: &heiko_ui_remote::view::RunView) -> String {
+fn home_of(host: &Host, view: &heiko_ui_state::view::RunView) -> String {
     let catalog = host.block_on(host.catalog());
     let home = view.repos.first().expect("a run has a home");
     catalog.repo_by_id(home).expect("listed").name.clone()
@@ -2240,7 +2240,7 @@ fn github_repositories_clone_into_heiko() {
     assert!(!host.is_importing());
     assert_eq!(
         host.block_on(host.catalog()).checkout,
-        heiko_ui_remote::catalog::CheckoutStatus::Unknown
+        heiko_ui_state::catalog::CheckoutStatus::Unknown
     );
     // Cloning it again lists the same repository, without fetching.
     assert_eq!(
@@ -2809,7 +2809,7 @@ fn a_chat_lands_and_goes_on() {
 /// loads both, with how they ended.
 #[test]
 fn a_landed_or_dropped_chat_takes_no_more_messages() {
-    use heiko_ui_remote::view::Ending;
+    use heiko_ui_state::view::Ending;
     let write =
         |path: &str| serde_json::json!({ "path": path, "content": "x\n" });
     let commit = |message: &str| {
@@ -2990,7 +2990,7 @@ fn fast_tier_runs_keep_direct_read_and_search_tools() {
     let child_llm = ScriptedModel::new().turn(|t| t.text("child done"));
     let (host, mut events) = routed_host(&main_llm, &child_llm);
     let fast_choice =
-        ModelChoice::new("gpt-6.2-luna", heiko_ui_remote::models::Effort::Auto);
+        ModelChoice::new("gpt-6.2-luna", heiko_ui_state::models::Effort::Auto);
     let started = host
         .block_on(host.start("inspect files", &fast_choice, REPO))
         .unwrap();
@@ -3357,7 +3357,7 @@ fn only_an_agent_s_runs_have_http() {
 fn an_agent_without_a_sandbox_has_no_commands() {
     // Install plugins without `AgentsHost` so no plugin fills `heiko.sandbox`
     // on this host, exercising the no-sandbox fallback even when `bwrap` exists.
-    heiko_ui_remote::plugins::install(
+    heiko_ui_state::plugins::install(
         heiko_plugins::plugins()
             .host(heiko_tools_host::ToolsHost)
             .host(heiko_vcs_host::VcsHost)
@@ -3669,7 +3669,7 @@ fn assert_sequential_say_burst(messages: &[String]) {
     use heiko_ai::message::{Message, UserContent};
     use heiko_store::Entry;
     use heiko_ui::host::HostOut;
-    use heiko_ui_remote::{WorkspaceEvent, update::HostUpdate};
+    use heiko_ui_state::{WorkspaceEvent, update::HostUpdate};
 
     let mut llm = ScriptedModel::new().turn(|t| t.text("seed reply"));
     for (idx, _) in messages.iter().enumerate() {

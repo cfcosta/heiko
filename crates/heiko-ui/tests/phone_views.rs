@@ -11,7 +11,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use hegel::{TestCase, generators as gs};
 use heiko_ui::mirror::PhoneViewSubscriptions;
 use heiko_ui_plugin::wire::{Built, Layout, View, ViewKey};
-use heiko_ui_remote::update::HostUpdate;
+use heiko_ui_state::update::HostUpdate;
 
 const DEVICES: [&str; 3] = ["phone-a", "phone-b", "phone-c"];
 const PAGES: [&str; 3] = ["board", "notes", "settings"];

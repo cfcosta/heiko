@@ -10,7 +10,7 @@ use heiko_crdt::{
     types::CausalLwwMap,
 };
 use heiko_ui_plugin::UiEvent;
-use heiko_ui_remote::{
+use heiko_ui_state::{
     WorkspaceEvent,
     class_a::{ClassAState, PersistedClassA, is_draft_key, now_nanos},
 };
@@ -63,7 +63,7 @@ impl Host {
             Ok(bytes) => match canonical::decode::<PersistedClassA>(&bytes) {
                 Ok(persisted)
                     if persisted.version
-                        == heiko_ui_remote::class_a::FORMAT_VERSION =>
+                        == heiko_ui_state::class_a::FORMAT_VERSION =>
                 {
                     persisted.reopened()
                 }

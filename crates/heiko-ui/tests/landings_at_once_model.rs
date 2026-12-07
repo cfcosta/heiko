@@ -21,7 +21,7 @@ use hegel::{TestCase, generators as gs};
 use heiko_agent::tool::RunId;
 use heiko_testing::scripted::ScriptedModel;
 use heiko_ui::host::Host;
-use heiko_ui_remote::{models::ModelChoice, view::Ending};
+use heiko_ui_state::{models::ModelChoice, view::Ending};
 
 use crate::host::{host, top_level, until_end, wait_until_done};
 

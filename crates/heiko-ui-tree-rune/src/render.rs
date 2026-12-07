@@ -983,16 +983,22 @@ impl<'a, S: 'static> Draw<'a, S> {
                 let mut r = row()
                     .w_full()
                     .min_w(0.0)
+                    .flex_wrap()
                     .clip_soft(0.0)
                     .items_center()
                     .gap(sp(3.0))
                     .children(drawn.into_iter().map(|piece| {
-                        el().min_w(0.0).shrink().clip_soft(0.0).child(piece)
+                        el().min_w(0.0)
+                            .max_w(self.width)
+                            .shrink()
+                            .clip_soft(0.0)
+                            .child(piece)
                     }));
                 if let Some(tail) = last {
                     r = r.child(
                         el().grow(1.0)
                             .min_w(0.0)
+                            .max_w(self.width)
                             .shrink()
                             .clip_soft(0.0)
                             .child(tail),
@@ -2196,7 +2202,8 @@ impl<'a, S: 'static> Draw<'a, S> {
                 labels,
             } => el()
                 .grow(1.0)
-                .min_w(size::BARS_MIN.min(self.width))
+                .min_w(0.0)
+                .w_full()
                 .max_w(self.width)
                 .child(draw_bars(*lit, *total, *look, marks, labels, p)),
             Node::Step {

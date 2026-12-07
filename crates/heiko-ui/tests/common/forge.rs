@@ -68,6 +68,7 @@ impl FakeForge {
     }
 
     /// Whether the sign-in can push.
+    #[allow(dead_code)]
     pub fn pushing(mut self, push: bool) -> Self {
         self.push = push;
         self

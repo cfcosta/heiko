@@ -182,7 +182,7 @@ fn show_catalogs(
                 .map(|host| host.crdt_state().hidden_projects);
             if now.is_some() && now != hidden {
                 hidden.clone_from(&now);
-                let delta = heiko_ui_remote::class_a::ClassAState {
+                let delta = heiko_ui_state::class_a::ClassAState {
                     hidden_projects: now.unwrap_or_default(),
                     ..Default::default()
                 };
@@ -1290,9 +1290,9 @@ fn handle_workspace_event(
         WorkspaceEvent::PluginRecord {
             run, plugin, body, ..
         } => {
-            if !heiko_ui_remote::update::computer_only(plugin)
+            if !heiko_ui_state::update::computer_only(plugin)
                 && let Some(subkey) =
-                    heiko_ui_remote::class_a::plugin_record_key(plugin, body)
+                    heiko_ui_state::class_a::plugin_record_key(plugin, body)
             {
                 let (won, delta) = handler.apply_plugin_record_crdt(
                     run, plugin, &subkey, body, incoming,
@@ -1734,7 +1734,7 @@ fn handle_workspace_event(
             });
         }
         WorkspaceEvent::Ui { event, .. } => {
-            if heiko_ui_remote::update::computer_only(&event.plugin) {
+            if heiko_ui_state::update::computer_only(&event.plugin) {
                 handler.apply_ui(event);
                 let (counted, shown) = (handler.job(), event.clone());
                 handler.spawn(async move |host| {
@@ -1908,7 +1908,7 @@ impl Host {
                 while let Some(event) =
                     recv_until_closed(&mut events, &closed).await
                 {
-                    if Workspace::is_streaming_delta(&event) {
+                    if super::attach::is_streaming_delta(&event) {
                         if !host_ref.hold_unshown(&event)
                             && out.send(HostOut::Streamed(event)).is_err()
                         {

@@ -1,10 +1,10 @@
 //! What the host sends an interface reads back the same: the demo's
 //! runs and its updates. (What an interface sends up crosses the wire in
-//! `sync_model`, and which events a phone may send is `heiko_ui_remote`'s
+//! `sync_model`, and which events a phone may send is `heiko_ui_state`'s
 //! `phones` table.)
 
 use heiko_demo as demo;
-use heiko_ui_remote::{
+use heiko_ui_state::{
     update::HostUpdate,
     view::{CodeState, RunUpdate},
     workspace::Synced,

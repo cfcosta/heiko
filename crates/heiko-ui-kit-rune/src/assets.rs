@@ -1,31 +1,22 @@
 //! Embedded fonts, SVG icons, and status marks for Rune.
 //!
-//! Font binaries are included directly from `crates/heiko-ui-kit/assets/fonts/`
-//! so `flake.nix`'s `OFL*.txt` license paths remain untouched.
+//! Font binaries are included from `crates/heiko-ui-kit-rune/assets/fonts/`.
 
 pub use heiko_ui_data::assets::Icon;
 use heiko_ui_data::theme::{IconSize, MONO, SANS};
 use rune::{AppSpec, Color, El, Runtime};
 
 /// Instrument Sans and JetBrains Mono font files (SIL OFL, see
-/// `crates/heiko-ui-kit/assets/fonts/OFL-*.txt`).
+/// `crates/heiko-ui-kit-rune/assets/fonts/OFL-*.txt`).
 pub const FONTS: [&[u8]; 8] = [
-    include_bytes!(
-        "../../heiko-ui-kit/assets/fonts/InstrumentSans-Regular.ttf"
-    ),
-    include_bytes!("../../heiko-ui-kit/assets/fonts/InstrumentSans-Medium.ttf"),
-    include_bytes!(
-        "../../heiko-ui-kit/assets/fonts/InstrumentSans-SemiBold.ttf"
-    ),
-    include_bytes!("../../heiko-ui-kit/assets/fonts/InstrumentSans-Italic.ttf"),
-    include_bytes!(
-        "../../heiko-ui-kit/assets/fonts/InstrumentSans-MediumItalic.ttf"
-    ),
-    include_bytes!(
-        "../../heiko-ui-kit/assets/fonts/InstrumentSans-SemiBoldItalic.ttf"
-    ),
-    include_bytes!("../../heiko-ui-kit/assets/fonts/JetBrainsMono-Regular.ttf"),
-    include_bytes!("../../heiko-ui-kit/assets/fonts/JetBrainsMono-Medium.ttf"),
+    include_bytes!("../assets/fonts/InstrumentSans-Regular.ttf"),
+    include_bytes!("../assets/fonts/InstrumentSans-Medium.ttf"),
+    include_bytes!("../assets/fonts/InstrumentSans-SemiBold.ttf"),
+    include_bytes!("../assets/fonts/InstrumentSans-Italic.ttf"),
+    include_bytes!("../assets/fonts/InstrumentSans-MediumItalic.ttf"),
+    include_bytes!("../assets/fonts/InstrumentSans-SemiBoldItalic.ttf"),
+    include_bytes!("../assets/fonts/JetBrainsMono-Regular.ttf"),
+    include_bytes!("../assets/fonts/JetBrainsMono-Medium.ttf"),
 ];
 
 /// Default `(sans, mono)` font family names for [`AppSpec::families`].

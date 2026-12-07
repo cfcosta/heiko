@@ -107,7 +107,7 @@ use heiko_ui_plugin::{
         Updated,
     },
 };
-use heiko_ui_remote::{
+use heiko_ui_state::{
     models::ModelChoice,
     view::{Ending, LANDING_RECORD},
 };

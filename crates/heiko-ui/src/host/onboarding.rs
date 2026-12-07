@@ -52,7 +52,7 @@ impl Host {
                 }
                 options.push(option);
             }
-            providers.push(heiko_ui_remote::models::ProviderAccess {
+            providers.push(heiko_ui_state::models::ProviderAccess {
                 id,
                 label,
                 signed_in,

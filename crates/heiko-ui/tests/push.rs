@@ -23,7 +23,7 @@ use heiko_ui::{
     accounts::Credentials,
     host::{Host, HostConfig},
 };
-use heiko_ui_remote::models::ModelChoice;
+use heiko_ui_state::models::ModelChoice;
 use tokio::sync::mpsc::UnboundedReceiver;
 
 use crate::common::{self, LuauSettings as _, forge::FakeForge};
@@ -163,7 +163,7 @@ fn commit(message: &str) -> serde_json::Value {
 }
 
 /// The repository as the sidebar lists it.
-fn listed(host: &Host, name: &str) -> heiko_ui_remote::catalog::Repo {
+fn listed(host: &Host, name: &str) -> heiko_ui_state::catalog::Repo {
     host.block_on(host.catalog()).repo(name).unwrap().clone()
 }
 
@@ -247,7 +247,7 @@ fn a_chat_pull_request_carries_only_its_commits() {
     assert_eq!(forge.asked(), [format!("open_pull {FULL_NAME}")]);
     assert_eq!(
         host.block_on(host.pull_request_checks(&chat.id)).unwrap(),
-        heiko_ui_remote::pull_request::Checks::Passed
+        heiko_ui_state::pull_request::Checks::Passed
     );
     // Of the commit that went.
     assert_eq!(forge.asked()[1], format!("checks {FULL_NAME} {head}"));
@@ -284,7 +284,7 @@ fn a_chat_pull_request_carries_only_its_commits() {
 fn multi_repo_project_ships_prs_and_local_bookmarks_tracks_issues_and_merges_without_touching_main()
  {
     use heiko_ui_plugin::forge::MergeMethod;
-    use heiko_ui_remote::{view::Ending, workspace::AddTo};
+    use heiko_ui_state::{view::Ending, workspace::AddTo};
 
     let remote_root = tempfile::tempdir().unwrap();
     let make_bare = |full: &str, init_file: &str| -> PathBuf {

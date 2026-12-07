@@ -23,7 +23,6 @@ use std::{
 
 use async_trait::async_trait;
 use futures_util::StreamExt;
-use gpui::App;
 use heiko_agent::{
     agent::{Agent, Checkpoint, Input, Prompt, RunControl},
     error::PluginError,
@@ -87,7 +86,7 @@ use crate::{
         RunView,
         Stored,
     },
-    workspace::{AddTo, Workspace, WorkspaceEvent},
+    workspace::{AddTo, WorkspaceEvent},
 };
 
 /// Writes `bytes` to `path` atomically via a synced owner-only sibling
@@ -261,7 +260,7 @@ pub struct Host {
     ui_saving: Saving,
     /// Class A causal delta-CRDT state and HLC clock, persisted in `crdt.cbor`
     /// (ADR 0072 Phase 3).
-    crdt: Mutex<heiko_ui_remote::class_a::PersistedClassA>,
+    crdt: Mutex<heiko_ui_state::class_a::PersistedClassA>,
     /// Immutable replica identity for this host (mirrors `crdt.hlc.replica()`).
     replica_id: heiko_crdt::dot::ReplicaId,
     crdt_saving: Saving,
@@ -3245,7 +3244,7 @@ mod tests {
         use heiko_ai::responses::request::ReasoningEffort;
         let models = Models {
             options: vec![
-                heiko_ui_remote::models::ModelOption {
+                heiko_ui_state::models::ModelOption {
                     id: "model-full".into(),
                     name: Some("Full".into()),
                     context: 200_000,
@@ -3260,7 +3259,7 @@ mod tests {
                     provider_label: String::new(),
                     tier: None,
                 },
-                heiko_ui_remote::models::ModelOption {
+                heiko_ui_state::models::ModelOption {
                     id: "model-mid".into(),
                     name: Some("Mid".into()),
                     context: 128_000,
@@ -3274,7 +3273,7 @@ mod tests {
                     provider_label: String::new(),
                     tier: None,
                 },
-                heiko_ui_remote::models::ModelOption {
+                heiko_ui_state::models::ModelOption {
                     id: "model-flat".into(),
                     name: Some("Flat".into()),
                     context: 128_000,

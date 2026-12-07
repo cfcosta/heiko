@@ -48,10 +48,17 @@ pub fn view(s: &RuneShellState, cx: &mut Cx<RuneShellState>) -> El {
         desktop_shell(s, layout, &t)
     };
 
+    let [safe_top, safe_right, safe_bottom, safe_left] = cx.safe_area();
+    let safe_bottom = safe_bottom.max(cx.keyboard_inset());
+
     let mut root = el()
         .key("shell-root")
         .w_full()
         .h_full()
+        .pt(safe_top)
+        .pr(safe_right)
+        .pb(safe_bottom)
+        .pl(safe_left)
         .fill(t.panel)
         .child(base);
 

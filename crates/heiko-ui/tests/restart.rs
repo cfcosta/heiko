@@ -16,7 +16,7 @@ use heiko_ui::{
     accounts::Credentials,
     host::{Host, HostConfig},
 };
-use heiko_ui_remote::models::ModelChoice;
+use heiko_ui_state::models::ModelChoice;
 use heiko_vcs_host::{Checkout, Identity};
 use tokio::sync::mpsc::UnboundedReceiver;
 
@@ -206,7 +206,7 @@ fn a_restart_sweeps_what_no_open_chat_owns() {
     disk.store(
         &cut,
         Entry::Plugin {
-            plugin: heiko_ui_remote::view::DROPPED_RECORD.to_owned(),
+            plugin: heiko_ui_state::view::DROPPED_RECORD.to_owned(),
             body: "{}".into(),
         },
     );
@@ -290,7 +290,7 @@ impl Disk {
 /// goes on in the workspace it has, told it was cut off.
 #[test]
 fn a_run_cut_off_by_a_restart_is_interrupted_and_resumes() {
-    use heiko_ui_remote::view::RunStatus;
+    use heiko_ui_state::view::RunStatus;
     let disk = Disk::new();
     let (host, mut events) = disk.start(writes(ScriptedModel::new(), "a.txt"));
     let run = chat(&host, &mut events, "write a");
@@ -381,7 +381,7 @@ fn landed_state(
     main: &RunId,
     chat: &RunId,
 ) -> Landed {
-    use heiko_ui_remote::view::{Ending, Item};
+    use heiko_ui_state::view::{Ending, Item};
     let checkout = &disk.checkout;
     let head = checkout
         .blocking()
@@ -477,7 +477,7 @@ fn land_cut_off(cut: Option<heiko_ui::host::LandingStep>) -> Landed {
             let view = history.iter().find(|view| view.id == main).unwrap();
             assert!(view.items.iter().any(|item| matches!(
                 item,
-                heiko_ui_remote::view::Item::Landed(card) if card.recovered
+                heiko_ui_state::view::Item::Landed(card) if card.recovered
             )));
         }
     }

@@ -1,10 +1,10 @@
 # heiko-phone
 
-heiko's interface on an Android phone, through gpui-pre-mobile. The phone
-runs no agent. It pairs with the heiko running on a computer, then shows and
-steers that computer's runs, with the same `Workspace` and screens as the
-desktop. To pair, it reads the computer's QR code in heiko's own viewfinder,
-or the person types the address and code.
+heiko's interface on an Android phone, through Rune (`dev.rune.RuneActivity` /
+`HeikoActivity`). The phone runs no agent. It pairs with the heiko running on a
+computer, then shows and steers that computer's runs, sharing `heiko-ui-rune`
+and `heiko-ui-state` with the desktop. To pair, it reads the computer's QR code
+in heiko's own CameraX viewfinder, or the person types the address and code.
 
 ## What it provides
 

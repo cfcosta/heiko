@@ -23,7 +23,7 @@ use heiko_ui::{
     accounts::Credentials,
     host::{Host, HostConfig},
 };
-use heiko_ui_remote::models::ModelChoice;
+use heiko_ui_state::models::ModelChoice;
 use heiko_vcs_host::{Checkout, Identity};
 use serde_json::json;
 
@@ -59,7 +59,7 @@ fn checkout() -> Checkout {
 #[ignore = "a measurement: scripts/perf.sh runs it"]
 fn a_scripted_run_of_many_turns_is_measured() {
     static ONCE: Once = Once::new();
-    ONCE.call_once(|| heiko_ui_remote::plugins::install(heiko::plugins()));
+    ONCE.call_once(|| heiko_ui_state::plugins::install(heiko::plugins()));
     let mut llm = ScriptedModel::new();
     for turn in 0..TURNS {
         let path = format!("notes/{turn}.md");

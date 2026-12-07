@@ -4,7 +4,7 @@
 use std::collections::BTreeSet;
 
 use heiko_ui_plugin::vcs::{Held, Keep, Owner, Standing};
-use heiko_ui_remote::queue::{SubAgentEnd, Waiting};
+use heiko_ui_state::queue::{SubAgentEnd, Waiting};
 
 use super::{
     landing::Reading,

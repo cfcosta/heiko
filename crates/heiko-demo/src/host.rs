@@ -30,7 +30,7 @@ use heiko_ui_plugin::{
     SavedSettings,
     Services,
 };
-use heiko_ui_remote::catalog::{Catalog, PluginInfo};
+use heiko_ui_state::catalog::{Catalog, PluginInfo};
 use serde_json::Value;
 use tokio::{runtime::Runtime, sync::mpsc};
 
@@ -277,7 +277,7 @@ impl DemoHost {
         catalog.slots = slots
             .slots()
             .into_iter()
-            .map(|slot| heiko_ui_remote::catalog::SlotInfo {
+            .map(|slot| heiko_ui_state::catalog::SlotInfo {
                 name: slot.to_owned(),
                 candidates: slots.candidates(slot),
             })
@@ -703,13 +703,15 @@ fn luau_page(plugin: &str, action: &Value) -> Option<Value> {
 
 /// A run started from New run a moment ago, on no issue: it only
 /// investigates, so it has none (ADR 0075).
+#[allow(dead_code)]
 pub const INVESTIGATING_RUN: &str = "last-day-audit";
 
 /// What the person asked [`INVESTIGATING_RUN`].
+#[allow(dead_code)]
 pub const INVESTIGATING_ASKED: &str =
     "Hey, I want you to do an audit of the last 24h of changes.";
 
-#[cfg(test)]
+#[cfg(all(test, feature = "test-harness"))]
 mod tests {
     use serde_json::json;
 

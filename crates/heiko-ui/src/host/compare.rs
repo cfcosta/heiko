@@ -56,8 +56,8 @@ pub(super) async fn branch_code(
             .iter()
             .map(|file| FileChange {
                 stat: file_stat(file),
-                lines: heiko_ui_kit::diff::parse(&file.text),
-                numbers: heiko_ui_kit::diff::line_numbers(&file.text),
+                lines: heiko_ui_data::diff::parse(&file.text),
+                numbers: heiko_ui_data::diff::line_numbers(&file.text),
             })
             .collect(),
     })

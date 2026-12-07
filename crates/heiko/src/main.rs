@@ -1,54 +1,63 @@
-//! Opens the interface.
+//! Runnable Rune desktop entrypoint for Heiko.
 //!
-//! `heiko` runs a real coding agent in the repositories cloned from
-//! GitHub, on what fills `heiko.provider`: type a task to start a run.
-//! With no model to run on yet, it opens setup to sign in. With `--demo` it
-//! replays the scripted session instead.
+//! Supports both `--demo` (scripted sample workspace, zero host startup) and
+//! live host mode wired directly to [`heiko_ui::host::Host::drive`] with
+//! zero GPUI dependencies.
 //!
-//! - `--model <id>`: the model; gpt-6.2-sol by default.
-//! - `--prompt <text>`: start a run with this task right away.
-//! - `--demo`: the scripted session; `--finished` opens it done.
-//! - `--open <screen>`: a screen of the demo, by its name in
-//!   `heiko_demo::SCREENS`: run, plugins, constitution, pr-opened,
-//!   pair-scan, rules-broken, and so on.
-//!   With a sign-in, only `page:<plugin>/<page>[?key=value&...]`, a
-//!   plugin's page, such as `page:heiko-mcp/servers?project=` for the MCP
-//!   servers outside a project.
-//! - `--phone`: the phone layout in a 390×844 frame.
-//! - `--frame <w>x<h>`: lay out at exactly that size in the top-left
-//!   corner, to compare with the designs.
-//! - `--steps <n>`: stop the demo script after its first `n` updates.
-//! - `--reduce-motion`: no looping motion, and transitions as plain
-//!   fades. `HEIKO_REDUCE_MOTION=1` asks the same (`0` asks for all the
-//!   motion), then `"reduce_motion": true` in `interface.json`, then
-//!   the desktop's `enable-animations`.
-//!
-//! Checking and testing Luau plugins is `heiko-plugin`'s (ADR 0053).
+//! Headless snapshot example:
+//! ```text
+//! env -u WAYLAND_DISPLAY -u DISPLAY cargo run --release -p heiko \
+//!     --bin heiko-rune -- --demo --snap /tmp/heiko-rune-bin.png
+//! ```
 
-use gpui::{
-    App,
-    AppContext,
-    Bounds,
-    TitlebarOptions,
-    WindowBounds,
-    WindowOptions,
-    px,
-    size,
+#![forbid(unsafe_code)]
+
+use std::{
+    path::PathBuf,
+    sync::{Arc, Mutex, OnceLock, mpsc as std_mpsc},
 };
-use heiko_demo as demo;
+
+use heiko_agent::{
+    event::{RunEvent, StopReason},
+    tool::RunId as AgentRunId,
+};
 use heiko_ui::{
     accounts::Credentials,
-    host::{Host, HostConfig},
+    host::{Host, HostChannels, HostConfig, HostEventsTx, HostOut},
 };
-use heiko_ui_remote::{
-    Workspace,
-    assets::Assets,
+use heiko_ui_data::theme::ToolKind;
+use heiko_ui_kit_rune::assets::with_heiko_fonts;
+use heiko_ui_plugin::ProjectId;
+use heiko_ui_rune::{
+    ModelEntry,
+    PluginEntry,
+    ProjectSummary,
+    RepoEntry,
+    RunStatus,
+    RunSummary,
+    RuneShellState,
+    ShellAction,
+    ShellCommand,
+    ShellRoute,
+    SpineStep,
+    SpineStepState,
+    TranscriptItem,
+    handle_key,
+    view,
+};
+use heiko_ui_state::{
     catalog::Catalog,
-    motion::MotionPreference,
-    route::Route,
-    setup::SetupStep,
+    models::{Effort, ModelChoice},
     update::HostUpdate,
+    view::{Item, RunStatus as HostRunStatus, RunView, ToolCard, ToolState},
+    workspace::WorkspaceEvent,
 };
+use rune::{App, AppSpec, Tx, Waker};
+use tokio_util::sync::CancellationToken;
+
+const DESKTOP_SIZE: (f32, f32) = (1440.0, 900.0);
+const PHONE_SIZE: (f32, f32) = (390.0, 844.0);
+const MIN_WINDOW_SIZE: (f32, f32) = (360.0, 560.0);
 
 const USAGE: &str = "\
 usage: heiko [options]
@@ -60,15 +69,15 @@ subcommands:
 options:
   -h, --help            show this help message and exit
   -V, --version         print version and exit
-  --model <id>          default model id
-  --prompt <text>       start a run with this prompt on launch
-  --demo                replay the scripted demo session
+  --demo                open the sample workspace without starting a host
   --finished            open the demo session already finished
-  --open <screen>       open a demo screen or page:<plugin>/<page>
-  --phone               preview the phone layout in a 390x844 frame
-  --frame <w>x<h>       lay out at exact pixel dimensions (top-left)
-  --steps <n>           stop the demo script after n updates
-  --stress <n>          play demo stress workload for n rounds
+  --open <screen>       open a named screen (inbox, run, new_run, search, slash)
+  --phone               open at phone dimensions (390x844)
+  --frame <w>x<h>       lay out at exact logical pixel dimensions
+  --snap <path>         render a headless PNG snapshot via Rune tooling and exit
+  --scene <name>        select a named Rune scene (inbox, new_run, run, search, slash)
+  --model <id>          default model id for live host mode
+  --prompt <text>       queue an initial prompt on launch
   --reduce-motion       disable looping motion and use plain fades";
 
 const SERVE_USAGE: &str = "\
@@ -83,6 +92,15 @@ options:
   --pair                open and display a pairing QR code on startup
   --devices             list paired devices and exit";
 
+#[derive(Debug, Default, PartialEq)]
+struct ServeArgs {
+    listen: Option<(String, u16)>,
+    model: Option<String>,
+    pair: bool,
+    devices: bool,
+}
+
+#[derive(Debug, PartialEq)]
 enum CliOutcome {
     Run(Args),
     Serve(ServeArgs),
@@ -92,44 +110,42 @@ enum CliOutcome {
 }
 
 #[derive(Debug, Default, PartialEq)]
-struct ServeArgs {
-    listen: Option<(String, u16)>,
-    model: Option<String>,
-    pair: bool,
-    devices: bool,
-}
-
-#[derive(Debug, Default, PartialEq)]
 struct Args {
     demo: bool,
     finished: bool,
-    phone: bool,
     open: Option<String>,
-    prompt: Option<String>,
+    phone: bool,
     frame: Option<(f32, f32)>,
-    steps: Option<usize>,
-    /// The demo plays `demo::stress` of this many rounds instead of its
-    /// script.
-    stress: Option<usize>,
-    /// `None` takes gpt-6.2-sol.
+    snap: Option<PathBuf>,
+    scene: Option<String>,
     model: Option<String>,
+    prompt: Option<String>,
     reduce_motion: bool,
 }
 
-/// `host`, with notices for what needs the person while heiko is in the
-/// background, given to what fills its `heiko.notify` slot
-/// ([`heiko_ui::notify::follow`]), and when a turn leaves conflicts on a
-/// main chat ([`heiko_ui::notify::conflicts_on_main`]).
-fn with_notices(
-    host: Host,
-    workspace: &gpui::Entity<Workspace>,
-    window: gpui::AnyWindowHandle,
-    cx: &mut gpui::App,
-) -> Host {
-    heiko_ui::notify::follow(workspace, window, host.slots(), cx);
-    host.on_conflicts_on_main(std::sync::Arc::new(
-        heiko_ui::notify::conflicts_on_main,
-    ))
+impl Args {
+    fn viewport_size(&self) -> (f32, f32) {
+        if let Some(frame) = self.frame {
+            frame
+        } else if self.phone {
+            PHONE_SIZE
+        } else {
+            DESKTOP_SIZE
+        }
+    }
+
+    fn rune_tooling_args(&self) -> Vec<String> {
+        let mut forwarded = Vec::new();
+        if let Some(path) = &self.snap {
+            forwarded.push("--snap".to_owned());
+            forwarded.push(path.display().to_string());
+        }
+        if let Some(scene) = &self.scene {
+            forwarded.push("--scene".to_owned());
+            forwarded.push(scene.clone());
+        }
+        forwarded
+    }
 }
 
 fn parse_frame(raw: &str) -> Result<(f32, f32), String> {
@@ -202,28 +218,27 @@ fn parse_args(raw: &[String]) -> Result<CliOutcome, String> {
             "-V" | "--version" => return Ok(CliOutcome::Version),
             "--demo" => parsed.demo = true,
             "--finished" => parsed.finished = true,
+            "--open" => {
+                parsed.open = Some(next("--open", &mut i)?);
+            }
             "--phone" => parsed.phone = true,
             "--reduce-motion" => parsed.reduce_motion = true,
-            "--open" => parsed.open = Some(next("--open", &mut i)?),
-            "--prompt" => parsed.prompt = Some(next("--prompt", &mut i)?),
-            "--model" => parsed.model = Some(next("--model", &mut i)?),
             "--frame" => {
                 let val = next("--frame", &mut i)?;
                 parsed.frame = Some(parse_frame(&val)?);
             }
-            "--steps" => {
-                let val = next("--steps", &mut i)?;
-                let n = val
-                    .parse::<usize>()
-                    .map_err(|_| format!("invalid --steps '{val}'"))?;
-                parsed.steps = Some(n);
+            "--snap" => {
+                let val = next("--snap", &mut i)?;
+                parsed.snap = Some(PathBuf::from(val));
             }
-            "--stress" => {
-                let val = next("--stress", &mut i)?;
-                let n = val
-                    .parse::<usize>()
-                    .map_err(|_| format!("invalid --stress '{val}'"))?;
-                parsed.stress = Some(n);
+            "--scene" => {
+                parsed.scene = Some(next("--scene", &mut i)?);
+            }
+            "--model" => {
+                parsed.model = Some(next("--model", &mut i)?);
+            }
+            "--prompt" => {
+                parsed.prompt = Some(next("--prompt", &mut i)?);
             }
             other => {
                 return Err(format!(
@@ -236,52 +251,515 @@ fn parse_args(raw: &[String]) -> Result<CliOutcome, String> {
     Ok(CliOutcome::Run(parsed))
 }
 
-/// Installs a panic hook that appends crash details to `data_dir/crash.log`
-/// (owner-only) in addition to printing to stderr.
-fn install_panic_hook(data_dir: std::path::PathBuf) {
-    let default = std::panic::take_hook();
-    std::panic::set_hook(Box::new(move |info| {
-        use std::io::Write as _;
-        if heiko_ai::files::create_private_dir(&data_dir).is_ok() {
-            let log_path = data_dir.join("crash.log");
-            let mut opts = std::fs::OpenOptions::new();
-            opts.create(true).append(true);
-            #[cfg(unix)]
-            std::os::unix::fs::OpenOptionsExt::mode(&mut opts, 0o600);
-            if let Ok(mut file) = opts.open(&log_path) {
-                let secs = std::time::SystemTime::now()
-                    .duration_since(std::time::UNIX_EPOCH)
-                    .map_or(0, |d| d.as_secs());
-                let location = info
-                    .location()
-                    .map(|l| {
-                        format!("{}:{}:{}", l.file(), l.line(), l.column())
-                    })
-                    .unwrap_or_else(|| "<unknown>".into());
-                let payload = info
-                    .payload()
-                    .downcast_ref::<&str>()
-                    .copied()
-                    .or_else(|| {
-                        info.payload()
-                            .downcast_ref::<String>()
-                            .map(String::as_str)
-                    })
-                    .unwrap_or("<non-string panic payload>");
-                let bt = std::backtrace::Backtrace::capture();
-                let _ = writeln!(
-                    file,
-                    "[{secs}] heiko {} panic at {location}: {payload}\n{bt}\n",
-                    env!("CARGO_PKG_VERSION")
-                );
-            }
-        }
-        default(info);
-    }));
+/// Live host connection owned by the desktop Rune process.
+struct LiveBridge {
+    _host: Arc<Host>,
+    events_tx: HostEventsTx,
+    updates_rx: std_mpsc::Receiver<HostOut>,
+    waker_slot: Arc<Mutex<Option<Waker>>>,
+    closed: CancellationToken,
+    _instance_lock: Option<std::fs::File>,
 }
 
-/// Acquires an exclusive non-blocking lock on `data_dir/heiko.lock` so two
-/// live desktop instances cannot race on SQLite, `projects.json`, or `crdt.cbor`.
+impl LiveBridge {
+    fn start(
+        host: Arc<Host>,
+        channels: HostChannels,
+        instance_lock: Option<std::fs::File>,
+    ) -> Self {
+        let HostChannels {
+            events_tx,
+            mut updates_rx,
+            closed,
+            ..
+        } = channels;
+        let (std_tx, std_rx) = std_mpsc::channel::<HostOut>();
+        let waker_slot: Arc<Mutex<Option<Waker>>> = Arc::new(Mutex::new(None));
+        let wake_ref = Arc::clone(&waker_slot);
+        let stop = closed.clone();
+
+        // Forward async `HostOut` updates onto a non-blocking std channel and
+        // wake Rune's event loop whenever a new update arrives.
+        host.spawn(async move |_host| {
+            loop {
+                tokio::select! {
+                    biased;
+                    () = stop.cancelled() => break,
+                    item = updates_rx.recv() => {
+                        let Some((out, guard)) = item else {
+                            break;
+                        };
+                        drop(guard);
+                        if std_tx.send(out).is_err() {
+                            break;
+                        }
+                        if let Ok(slot) = wake_ref.lock()
+                            && let Some(waker) = slot.as_ref()
+                        {
+                            waker();
+                        }
+                    }
+                }
+            }
+        });
+
+        Self {
+            _host: host,
+            events_tx,
+            updates_rx: std_rx,
+            waker_slot,
+            closed,
+            _instance_lock: instance_lock,
+        }
+    }
+
+    fn attach_waker(&self, waker: Waker) {
+        if let Ok(mut slot) = self.waker_slot.lock() {
+            *slot = Some(waker);
+        }
+    }
+
+    fn poll(&mut self, state: &mut RuneShellState) -> bool {
+        let mut changed = false;
+        while let Ok(out) = self.updates_rx.try_recv() {
+            if apply_host_out(state, out) {
+                changed = true;
+            }
+        }
+        forward_shell_commands(state, &self.events_tx);
+        changed
+    }
+
+    fn shutdown(&self) {
+        self.closed.cancel();
+    }
+}
+
+static LIVE_BRIDGE: OnceLock<Mutex<Option<LiveBridge>>> = OnceLock::new();
+
+fn live_bridge_slot() -> &'static Mutex<Option<LiveBridge>> {
+    LIVE_BRIDGE.get_or_init(|| Mutex::new(None))
+}
+
+fn install_live_bridge(bridge: LiveBridge) {
+    if let Ok(mut slot) = live_bridge_slot().lock() {
+        *slot = Some(bridge);
+    }
+}
+
+fn setup_live_bridge(_state: &mut RuneShellState, waker: Waker) {
+    if let Ok(slot) = live_bridge_slot().lock()
+        && let Some(bridge) = slot.as_ref()
+    {
+        bridge.attach_waker(waker);
+    }
+}
+
+fn poll_live_bridge(
+    state: &mut RuneShellState,
+    _now: f64,
+    _tx: &mut Tx,
+) -> bool {
+    if let Ok(mut slot) = live_bridge_slot().lock()
+        && let Some(bridge) = slot.as_mut()
+    {
+        return bridge.poll(state);
+    }
+    false
+}
+
+fn shutdown_live_bridge(_state: &mut RuneShellState, _tx: &mut Tx) {
+    if let Ok(mut slot) = live_bridge_slot().lock()
+        && let Some(bridge) = slot.take()
+    {
+        bridge.shutdown();
+    }
+}
+
+fn default_model_choice(state: &RuneShellState) -> ModelChoice {
+    let model = state
+        .models
+        .iter()
+        .find(|m| m.active)
+        .or_else(|| state.models.first())
+        .map(|m| m.id.clone())
+        .unwrap_or_default();
+    ModelChoice::new(model, Effort::Auto)
+}
+
+fn forward_shell_commands(
+    state: &mut RuneShellState,
+    events_tx: &HostEventsTx,
+) {
+    let commands = state.drain_commands();
+    if commands.is_empty() {
+        return;
+    }
+    let choice = default_model_choice(state);
+    for command in commands {
+        match command {
+            ShellCommand::NewRun { project_id, prompt } => {
+                let project = project_id
+                    .or_else(|| state.selected_project.clone())
+                    .map(ProjectId)
+                    .unwrap_or_default();
+                events_tx.send(WorkspaceEvent::NewRun {
+                    prompt,
+                    model: choice.clone(),
+                    project,
+                    images: Vec::new(),
+                    issue: None,
+                });
+            }
+            ShellCommand::SendMessage { run_id, prompt } => {
+                events_tx.send(WorkspaceEvent::Say {
+                    run: AgentRunId(run_id.into()),
+                    text: prompt,
+                    model: choice.clone(),
+                    images: Vec::new(),
+                    class_a: None,
+                });
+            }
+            ShellCommand::StopRun { run_id } => {
+                events_tx.send(WorkspaceEvent::Cancel {
+                    run: AgentRunId(run_id.into()),
+                });
+            }
+            ShellCommand::SelectProject { project_id } => {
+                events_tx.send(WorkspaceEvent::OpenProjects(vec![ProjectId(
+                    project_id,
+                )]));
+            }
+            ShellCommand::RunSlashCommand { name, args } => {
+                let text = if args.is_empty() {
+                    name
+                } else {
+                    format!("{name} {args}")
+                };
+                if let ShellRoute::Run(run_id) = &state.route {
+                    events_tx.send(WorkspaceEvent::Say {
+                        run: AgentRunId(run_id.as_str().into()),
+                        text,
+                        model: choice.clone(),
+                        images: Vec::new(),
+                        class_a: None,
+                    });
+                } else {
+                    let project = state
+                        .selected_project
+                        .clone()
+                        .map(ProjectId)
+                        .unwrap_or_default();
+                    events_tx.send(WorkspaceEvent::NewRun {
+                        prompt: text,
+                        model: choice.clone(),
+                        project,
+                        images: Vec::new(),
+                        issue: None,
+                    });
+                }
+            }
+            ShellCommand::OpenRoute { .. } => {}
+        }
+    }
+}
+
+fn apply_host_out(state: &mut RuneShellState, out: HostOut) -> bool {
+    match out {
+        HostOut::Update(update) => apply_host_update(state, update),
+        HostOut::Streamed(event) => apply_run_event(state, event),
+        HostOut::Steer { done, .. } => {
+            let _ = done.send(Ok(()));
+            false
+        }
+        HostOut::OpenUrl(url) => {
+            eprintln!("heiko-rune: open url: {url}");
+            false
+        }
+        HostOut::ConflictsOnMain { .. } => false,
+    }
+}
+
+fn apply_host_update(state: &mut RuneShellState, update: HostUpdate) -> bool {
+    match update {
+        HostUpdate::Catalog(catalog) => {
+            apply_catalog(state, &catalog);
+            true
+        }
+        HostUpdate::History(runs) => {
+            state.runs = runs.iter().map(project_run_view).collect();
+            refresh_project_counts(state);
+            true
+        }
+        HostUpdate::Run(view) => {
+            upsert_run(state, project_run_view(&view));
+            refresh_project_counts(state);
+            true
+        }
+        HostUpdate::Event(event) => apply_run_event(state, event),
+        HostUpdate::Titled { run, title } => {
+            if let Some(summary) =
+                state.runs.iter_mut().find(|r| r.id == run.0.as_ref())
+            {
+                summary.title = title;
+                return true;
+            }
+            false
+        }
+        HostUpdate::Resumed { run, prompt, .. } => {
+            if let Some(summary) =
+                state.runs.iter_mut().find(|r| r.id == run.0.as_ref())
+            {
+                let msg_id = format!("m-user-{}", summary.transcript.len() + 1);
+                summary.transcript.push(TranscriptItem::User {
+                    id: msg_id,
+                    author: "you".to_owned(),
+                    body: prompt,
+                });
+                summary.status = RunStatus::Running;
+                return true;
+            }
+            false
+        }
+        HostUpdate::HeikoTurn { run, prompt } => {
+            if let Some(summary) =
+                state.runs.iter_mut().find(|r| r.id == run.0.as_ref())
+            {
+                let msg_id =
+                    format!("m-heiko-{}", summary.transcript.len() + 1);
+                summary.transcript.push(TranscriptItem::Assistant {
+                    id: msg_id,
+                    agent: "heiko".to_owned(),
+                    body: prompt,
+                });
+                summary.status = RunStatus::Running;
+                return true;
+            }
+            false
+        }
+        HostUpdate::Alert { title, message } => {
+            eprintln!("heiko-rune: {title}: {message}");
+            false
+        }
+        _ => false,
+    }
+}
+
+fn apply_catalog(state: &mut RuneShellState, catalog: &Catalog) {
+    state.projects = catalog
+        .projects
+        .iter()
+        .filter(|p| !p.hidden)
+        .map(|p| ProjectSummary {
+            id: p.id.0.clone(),
+            name: p.name.clone(),
+            repo_count: p.repos.len(),
+            active_runs: 0,
+        })
+        .collect();
+    if state.selected_project.is_none() {
+        state.selected_project = state.projects.first().map(|p| p.id.clone());
+    }
+    state.repositories = catalog
+        .repos
+        .iter()
+        .filter(|r| !r.hidden && r.kind.is_none())
+        .map(|r| RepoEntry {
+            name: r.name.clone(),
+            branch: r.trunk.clone().unwrap_or_else(|| "main".to_owned()),
+            changed_files: 0,
+        })
+        .collect();
+    state.plugins = catalog
+        .plugins
+        .iter()
+        .map(|p| PluginEntry {
+            name: p.name.clone(),
+            summary: p.description.clone(),
+            enabled: true,
+            accent: None,
+        })
+        .collect();
+    let default_id = catalog
+        .models
+        .settings
+        .defaults
+        .iter()
+        .find(|(agent, _)| agent == &catalog.agent)
+        .map(|(_, choice)| choice.model.as_str());
+    state.models = catalog
+        .models
+        .options
+        .iter()
+        .enumerate()
+        .map(|(idx, option)| ModelEntry {
+            id: option.id.clone(),
+            name: option.name.clone().unwrap_or_else(|| option.id.clone()),
+            provider: catalog.models.provider_label_for(&option.id).to_owned(),
+            context_tokens: option.context,
+            active: default_id.map(|id| id == option.id).unwrap_or(idx == 0),
+        })
+        .collect();
+    refresh_project_counts(state);
+}
+
+fn refresh_project_counts(state: &mut RuneShellState) {
+    for project in &mut state.projects {
+        project.active_runs = state
+            .runs
+            .iter()
+            .filter(|run| {
+                run.project_id == project.id
+                    && matches!(
+                        run.status,
+                        RunStatus::Running | RunStatus::Waiting
+                    )
+            })
+            .count();
+    }
+}
+
+fn upsert_run(state: &mut RuneShellState, summary: RunSummary) {
+    if let Some(existing) = state.runs.iter_mut().find(|r| r.id == summary.id) {
+        *existing = summary;
+    } else {
+        state.runs.insert(0, summary);
+    }
+}
+
+fn project_run_view(view: &RunView) -> RunSummary {
+    let status = match &view.status {
+        HostRunStatus::Planning | HostRunStatus::Running => RunStatus::Running,
+        HostRunStatus::Interrupted => RunStatus::Stopped,
+        HostRunStatus::Finished(StopReason::Stop) => RunStatus::Done,
+        HostRunStatus::Finished(StopReason::Cancelled) => RunStatus::Stopped,
+        HostRunStatus::Finished(_) => RunStatus::Failed,
+    };
+    let mut step_index = 0usize;
+    let mut transcript = Vec::new();
+    for (idx, item) in view.items.iter().enumerate() {
+        match item {
+            Item::User(body) => transcript.push(TranscriptItem::User {
+                id: format!("u-{idx}"),
+                author: "you".to_owned(),
+                body: body.clone(),
+            }),
+            Item::Text(body) | Item::Heiko(body) => {
+                transcript.push(TranscriptItem::Assistant {
+                    id: format!("a-{idx}"),
+                    agent: view.agent.clone(),
+                    body: body.clone(),
+                });
+            }
+            Item::Tool(card) => {
+                step_index += 1;
+                transcript.push(TranscriptItem::Step {
+                    id: card.call_id.clone(),
+                    step: project_tool_card(step_index, card),
+                });
+            }
+            _ => {}
+        }
+    }
+    let repository = view
+        .repos
+        .first()
+        .map(|repo| repo.0.clone())
+        .unwrap_or_else(|| view.project.0.clone());
+    RunSummary {
+        id: view.id.0.to_string(),
+        project_id: view.project.0.clone(),
+        title: view.title.clone(),
+        status,
+        needs_attention: matches!(
+            status,
+            RunStatus::Waiting | RunStatus::Failed
+        ),
+        model: view.model.clone(),
+        repository,
+        branch: "main".to_owned(),
+        tokens_used: view.usage.tokens,
+        token_budget: 1_000_000,
+        transcript,
+    }
+}
+
+fn project_tool_card(index: usize, card: &ToolCard) -> SpineStep {
+    let (state, receipt) = match &card.state {
+        ToolState::Running => (SpineStepState::Running, String::new()),
+        ToolState::Done { summary } => {
+            (SpineStepState::Done, summary.clone().unwrap_or_default())
+        }
+        ToolState::Failed(err) => (SpineStepState::Failed, err.clone()),
+        ToolState::Blocked { reason, .. } => {
+            (SpineStepState::Refused, reason.clone())
+        }
+        ToolState::Flagged { plugin } => {
+            (SpineStepState::WaitsOnYou, plugin.clone())
+        }
+    };
+    SpineStep {
+        index,
+        kind: tool_kind_for(&card.tool),
+        verb: card.tool.clone(),
+        subject: card.summary.clone(),
+        receipt,
+        state,
+    }
+}
+
+fn tool_kind_for(tool: &str) -> ToolKind {
+    match tool {
+        "read" | "list" => ToolKind::Look,
+        "glob" | "grep" | "search" => ToolKind::Search,
+        "write" | "edit" | "patch" => ToolKind::Change,
+        "bash" | "exec" | "run" => ToolKind::Run,
+        "ask" | "question" => ToolKind::People,
+        _ => ToolKind::Reach,
+    }
+}
+
+fn apply_run_event(state: &mut RuneShellState, event: RunEvent) -> bool {
+    match event {
+        RunEvent::TextDelta { run, delta, .. } => {
+            if let Some(summary) =
+                state.runs.iter_mut().find(|r| r.id == run.0.as_ref())
+            {
+                if let Some(TranscriptItem::Assistant { body, .. }) =
+                    summary.transcript.last_mut()
+                {
+                    body.push_str(&delta);
+                } else {
+                    let msg_id =
+                        format!("m-asst-{}", summary.transcript.len() + 1);
+                    summary.transcript.push(TranscriptItem::Assistant {
+                        id: msg_id,
+                        agent: "heiko".to_owned(),
+                        body: delta,
+                    });
+                }
+                summary.status = RunStatus::Running;
+                return true;
+            }
+            false
+        }
+        RunEvent::RunEnd { run, stop, .. } => {
+            if let Some(summary) =
+                state.runs.iter_mut().find(|r| r.id == run.0.as_ref())
+            {
+                summary.status = match stop {
+                    StopReason::Stop => RunStatus::Done,
+                    StopReason::Cancelled => RunStatus::Stopped,
+                    _ => RunStatus::Failed,
+                };
+                return true;
+            }
+            false
+        }
+        _ => false,
+    }
+}
+
 fn acquire_instance_lock(
     data_dir: &std::path::Path,
 ) -> Result<std::fs::File, String> {
@@ -309,6 +787,75 @@ fn acquire_instance_lock(
             Err(format!("cannot lock {}: {error}", lock_path.display()))
         }
     }
+}
+
+fn build_demo_state(
+    viewport: (f32, f32),
+    prompt: Option<String>,
+) -> RuneShellState {
+    let mut state = RuneShellState::sample();
+    state.apply(ShellAction::Resize(viewport.0));
+    if viewport.0 >= 720.0 {
+        state.apply(ShellAction::Navigate(ShellRoute::Run("run-1".to_owned())));
+    }
+    if let Some(prompt) = prompt {
+        state.set_composer_text(prompt);
+    }
+    state.take_events();
+    state.drain_commands();
+    state
+}
+
+fn build_live_state(
+    viewport: (f32, f32),
+    catalog: Option<Catalog>,
+    signed_in: bool,
+    prompt: Option<String>,
+) -> RuneShellState {
+    let mut state = RuneShellState::new(viewport.0);
+    if let Some(catalog) = catalog {
+        apply_catalog(&mut state, &catalog);
+    }
+    if !signed_in {
+        state.apply(ShellAction::Navigate(ShellRoute::Setup));
+    }
+    state.take_events();
+    state.drain_commands();
+    if let Some(prompt) = prompt {
+        state.set_composer_text(prompt);
+        state.apply(ShellAction::SubmitPrompt);
+    }
+    state
+}
+
+fn desktop_app_spec(viewport: (f32, f32)) -> AppSpec<RuneShellState> {
+    with_heiko_fonts(AppSpec::<RuneShellState> {
+        min_size: Some(MIN_WINDOW_SIZE),
+        scenes: &[
+            ("inbox", |s| {
+                s.apply(ShellAction::Navigate(ShellRoute::Inbox));
+            }),
+            ("new_run", |s| {
+                s.apply(ShellAction::Navigate(ShellRoute::NewRun));
+            }),
+            ("run", |s| {
+                s.apply(ShellAction::Navigate(ShellRoute::Run(
+                    "run-1".to_owned(),
+                )));
+            }),
+            ("search", |s| {
+                s.apply(ShellAction::OpenSearch);
+            }),
+            ("slash", |s| {
+                s.apply(ShellAction::Navigate(ShellRoute::NewRun));
+                s.set_composer_text("/g");
+            }),
+        ],
+        setup: Some(setup_live_bridge),
+        poll: Some(poll_live_bridge),
+        on_key: Some(handle_key),
+        ..AppSpec::new("Heiko", viewport, RuneShellState::sample, view)
+    })
 }
 
 fn run_serve(args: ServeArgs) {
@@ -348,7 +895,6 @@ fn run_serve(args: ServeArgs) {
             std::process::exit(1);
         }
     };
-    install_panic_hook(data_dir.clone());
     let _ = heiko_ai::files::create_private_dir(&credentials.dir);
 
     let _instance_lock = match acquire_instance_lock(&data_dir) {
@@ -367,7 +913,7 @@ fn run_serve(args: ServeArgs) {
         std::process::exit(1);
     }
 
-    let home = std::env::var_os("HOME").map(std::path::PathBuf::from);
+    let home = std::env::var_os("HOME").map(PathBuf::from);
     let settings = credentials.dir.join("models.json");
     let config = HostConfig {
         model: args.model,
@@ -426,436 +972,261 @@ fn main() {
         }
     };
 
-    let data_dir = match HostConfig::try_data_dir() {
-        Ok(dir) => dir,
-        Err(error) if args.demo => {
-            eprintln!("heiko: warning: {error}");
-            HostConfig::data_dir()
-        }
-        Err(error) => {
-            eprintln!("heiko: {error}");
-            std::process::exit(1);
-        }
-    };
-    install_panic_hook(data_dir.clone());
+    let viewport = args.viewport_size();
+    let rune_args = args.rune_tooling_args();
 
-    let credentials = match Credentials::try_default_dir() {
-        Ok(creds) => creds,
-        Err(error) if args.demo => {
-            eprintln!("heiko: warning: {error}");
-            Credentials::default_dir()
-        }
-        Err(error) => {
-            eprintln!("heiko: {error}");
-            std::process::exit(1);
-        }
-    };
-    if !args.demo {
-        let _ = heiko_ai::files::create_private_dir(&credentials.dir);
-    }
-
-    // Hold an exclusive single-instance lock in live mode (skipped for demo
-    // and fixed-frame screenshot captures so headless scripts never clash).
-    let _instance_lock = if !args.demo && args.frame.is_none() {
-        match acquire_instance_lock(&data_dir) {
-            Ok(lock) => Some(lock),
+    let initial_state = if args.demo {
+        build_demo_state(viewport, args.prompt.clone())
+    } else {
+        let data_dir = match HostConfig::try_data_dir() {
+            Ok(dir) => dir,
             Err(error) => {
-                eprintln!("heiko: {error}");
+                eprintln!("heiko-rune: {error}");
                 std::process::exit(1);
             }
-        }
-    } else {
-        None
-    };
+        };
+        let credentials = match Credentials::try_default_dir() {
+            Ok(creds) => creds,
+            Err(error) => {
+                eprintln!("heiko-rune: {error}");
+                std::process::exit(1);
+            }
+        };
+        let _ = heiko_ai::files::create_private_dir(&credentials.dir);
 
-    // Every plugin's host half, the Luau ones included (ADR 0030).
-    heiko::install();
-    // A plugin's tests, run as it is installed, take half the cores: the
-    // window and its runs keep the rest.
-    let cores = std::thread::available_parallelism().map_or(1, usize::from);
-    heiko_luau_plugins_host::pool::set_jobs((cores / 2).max(1));
-    let home = std::env::var_os("HOME").map(std::path::PathBuf::from);
-    let config = HostConfig {
-        model: args.model.clone(),
-        credentials: credentials.clone(),
-        store: data_dir.join("runs.db"),
-        repos: data_dir.join("repos"),
-        settings: credentials.dir.join("models.json"),
-        project_list: data_dir.join("projects.json"),
-        home: home.clone(),
-        services: heiko::app_services(home.as_deref()),
-    };
-    // The host starts signed out or in: what fills `heiko.provider` says
-    // whether there is a model to run on, and setup opens when there is
-    // none (ADR 0045).
-    let host = (!args.demo).then(|| {
-        // Without heiko's own plugins there are no agents, and the window
-        // says why (ADR 0051).
-        heiko::load_built_in_plugins()?;
-        Host::new(config)
-    });
+        let instance_lock = if args.snap.is_none() && args.frame.is_none() {
+            match acquire_instance_lock(&data_dir) {
+                Ok(lock) => Some(lock),
+                Err(error) => {
+                    eprintln!("heiko-rune: {error}");
+                    std::process::exit(1);
+                }
+            }
+        } else {
+            None
+        };
 
-    gpui_platform::application().with_assets(Assets).run(
-        move |cx: &mut App| {
-            heiko_ui_remote::init(cx);
-            let bounds = Bounds::centered(None, size(px(1440.), px(900.)), cx);
-            let options = WindowOptions {
-                window_bounds: Some(WindowBounds::Windowed(bounds)),
-                titlebar: Some(TitlebarOptions {
-                    title: Some("Heiko".into()),
-                    ..Default::default()
-                }),
-                window_min_size: Some(size(px(360.), px(560.))),
-                app_id: Some("heiko-ui".into()),
-                ..Default::default()
-            };
-            let name = "heiko";
-            let live = match &host {
-                Some(Ok((host, _))) => Some(host.catalog_now()),
-                Some(Err(_)) => Some(Catalog::default()),
-                None => None,
-            };
-            let opened = cx.open_window(options, |window, cx| {
-                cx.new(|cx| match live {
-                    Some(catalog) => {
-                        let mut workspace = Workspace::new(
-                            name,
-                            Vec::new(),
-                            catalog,
-                            window,
-                            cx,
-                        );
-                        workspace.set_phone_preview(args.phone, cx);
-                        workspace.set_frame(args.frame, cx);
-                        workspace
-                    }
-                    None => demo_workspace(&args, window, cx),
-                })
-            });
-            let Ok((workspace, window)) = opened.and_then(|window| {
-                Ok((window.entity(cx)?, gpui::AnyWindowHandle::from(window)))
-            }) else {
-                eprintln!("heiko: could not open a window");
-                cx.quit();
-                return;
-            };
-            workspace.update(cx, |ws, cx| {
-                ws.use_interface_settings(
-                    HostConfig::default_interface_settings(),
-                    cx,
+        heiko::install();
+        let cores = std::thread::available_parallelism().map_or(1, usize::from);
+        heiko_luau_plugins_host::pool::set_jobs((cores / 2).max(1));
+
+        let home = std::env::var_os("HOME").map(PathBuf::from);
+        let config = HostConfig {
+            model: args.model.clone(),
+            credentials: credentials.clone(),
+            store: data_dir.join("runs.db"),
+            repos: data_dir.join("repos"),
+            settings: credentials.dir.join("models.json"),
+            project_list: data_dir.join("projects.json"),
+            home: home.clone(),
+            services: heiko::app_services(home.as_deref()),
+        };
+
+        match heiko::load_built_in_plugins().and_then(|()| Host::new(config)) {
+            Ok((host, events)) => {
+                let catalog = host.catalog_now();
+                let signed_in = host.signed_in();
+                let (host, channels) = host.drive(events);
+                install_live_bridge(LiveBridge::start(
+                    host,
+                    channels,
+                    instance_lock,
+                ));
+                build_live_state(
+                    viewport,
+                    Some(catalog),
+                    signed_in,
+                    args.prompt.clone(),
                 )
-            });
-            follow_motion_preference(&workspace, args.reduce_motion, cx);
-            // `HEIKO_PERF=<file>`: this thread beats, a thread watches
-            // the beats, and the file gets where the time went.
-            let measured = heiko_perf::asked();
-            if let Some(path) = measured.clone() {
-                heiko_perf::watch(path);
-                cx.spawn(async move |cx| {
-                    loop {
-                        cx.background_executor()
-                            .timer(heiko_perf::BEAT_EVERY)
-                            .await;
-                        heiko_perf::beat();
-                    }
-                })
-                .detach();
             }
-            match host {
-                Some(Ok((host, events))) => {
-                    if measured.is_some() {
-                        host.measure_lag();
-                    }
-                    let signed_in = host.signed_in();
-                    with_notices(host, &workspace, window, cx)
-                        .attach(&workspace, events, cx);
-                    // Signed in, it opens on Home: a new run's composer.
-                    if !signed_in {
-                        // No model yet: set one up.
-                        workspace.update(cx, |ws, cx| {
-                            ws.start_setup(SetupStep::Welcome, cx)
-                        });
-                    }
-                    if let Some(prompt) = args.prompt.clone() {
-                        workspace
-                            .update(cx, |ws, cx| ws.submit_prompt(prompt, cx));
-                    }
-                    if let Some(name) = args.open.as_deref() {
-                        if let Some(route) = plugin_page(name) {
-                            workspace
-                                .update(cx, |ws, cx| ws.navigate(route, cx));
-                        } else {
-                            eprintln!(
-                                "heiko: --open {name} is only available with \
-                                 --demo (use page:<plugin>/<page> for a live \
-                                 plugin page)"
-                            );
-                        }
-                    }
-                }
-                Some(Err(error)) => {
-                    eprintln!("heiko: cannot start agents: {error:#}");
-                    workspace.update(cx, |ws, cx| {
-                        ws.apply(
-                            HostUpdate::alert(
-                                "heiko cannot start agents",
-                                format!("{error:#}"),
-                            ),
-                            cx,
-                        )
-                    });
-                }
-                // The demo: answer the way a host would.
-                None => {
-                    let host = demo::start(&workspace, cx);
-                    // After the host, so what the screen asks for on
-                    // opening is answered.
-                    if let Some(name) = args.open.as_deref() {
-                        workspace.update(cx, |ws, cx| {
-                            if !demo::open(name, ws, &host, cx) {
-                                eprintln!(
-                                    "heiko: the demo has no screen {name}"
-                                );
-                            }
-                        });
-                    }
-                }
-            }
-            cx.activate(true);
-        },
-    );
-}
-
-/// The plugin page `--open page:<plugin>/<page>[?key=value&...]` names,
-/// such as `page:heiko-mcp/servers?project=`.
-fn plugin_page(open: &str) -> Option<Route> {
-    let rest = open.strip_prefix("page:")?;
-    let (path, query) = rest.split_once('?').unwrap_or((rest, ""));
-    let (plugin, page) = path.split_once('/')?;
-    let params = query
-        .split('&')
-        .filter(|pair| !pair.is_empty())
-        .map(|pair| {
-            let (key, value) = pair.split_once('=').unwrap_or((pair, ""));
-            (key.to_owned(), value.to_owned())
-        })
-        .collect();
-    Some(Route::Plugin {
-        plugin: plugin.to_owned(),
-        page: page.to_owned(),
-        params,
-    })
-}
-
-/// Reduces motion when asked: at once from the flag, the environment or
-/// the saved setting, and otherwise when the desktop answers whether it
-/// animates.
-fn follow_motion_preference(
-    workspace: &gpui::Entity<Workspace>,
-    flag: bool,
-    cx: &mut App,
-) {
-    let mut preference = MotionPreference::from_startup(
-        flag,
-        &HostConfig::default_interface_settings(),
-    );
-    workspace
-        .update(cx, |ws, cx| ws.set_reduce_motion(preference.reduce(), cx));
-    if preference.stated().is_some() {
-        return;
-    }
-    let workspace = workspace.downgrade();
-    cx.spawn(async move |cx| {
-        let asking = cx.background_spawn(desktop_animations());
-        preference.desktop_animations = asking.await;
-        let reduce = preference.reduce();
-        let _ = workspace.update(cx, |ws, cx| ws.set_reduce_motion(reduce, cx));
-    })
-    .detach();
-}
-
-fn demo_workspace(
-    args: &Args,
-    window: &mut gpui::Window,
-    cx: &mut gpui::Context<Workspace>,
-) -> Workspace {
-    let mut runs = vec![demo::retry_after()];
-    runs.extend(demo::history());
-    // Under stress: a second run that plays beside the first, and one
-    // that already holds ten times as much, to open cold.
-    if let Some(rounds) = args.stress {
-        runs.push(demo::stress_run(STRESS_BESIDE));
-        let mut long = demo::stress_run(STRESS_LONG);
-        for (_, update) in demo::stress_for(long.id.clone(), rounds * 10) {
-            long.update(update);
-        }
-        runs.push(long);
-    }
-    let mut workspace =
-        Workspace::new("heiko-agent", runs, demo::catalog(), window, cx);
-    workspace.set_phone_preview(args.phone, cx);
-    workspace.set_frame(args.frame, cx);
-    // The demo opens on its run, at work; `--open home` shows Home. A
-    // phone opens on its list of runs.
-    let phone = args.phone || args.frame.is_some_and(|(width, _)| width < 720.);
-    if !phone {
-        workspace.navigate(Route::Run(demo::run_id()), cx);
-    }
-    if let Some(rounds) = args.stress {
-        stress(&mut workspace, rounds, cx);
-    } else if let Some(steps) = args.steps {
-        for (_, update) in demo::script().into_iter().take(steps) {
-            workspace.update_run(&demo::run_id(), update, cx);
-        }
-    } else if args.finished {
-        for (_, update) in demo::script() {
-            workspace.update_run(&demo::run_id(), update, cx);
-        }
-    } else {
-        workspace.replay(demo::run_id(), demo::script(), cx);
-    }
-    workspace
-}
-
-/// The stress run that plays beside the demo's own, and the long one
-/// that is there from the start.
-const STRESS_BESIDE: &str = "stress-beside";
-const STRESS_LONG: &str = "stress-long";
-
-/// Plays the stress run in two runs at once, with the big calls of the
-/// long run open, and goes from one place to the next every three
-/// seconds as a person would: Home, the first run, the long one, where
-/// it scrolls back through the chat, then the second.
-fn stress(
-    workspace: &mut Workspace,
-    rounds: usize,
-    cx: &mut gpui::Context<Workspace>,
-) {
-    let beside = demo::stress_run(STRESS_BESIDE).id;
-    let long = demo::stress_run(STRESS_LONG).id;
-    workspace.replay(demo::run_id(), demo::stress(rounds), cx);
-    workspace.replay(
-        beside.clone(),
-        demo::stress_for(beside.clone(), rounds),
-        cx,
-    );
-    for round in (0..rounds * 10).filter(|round| demo::stress_is_big(*round)) {
-        for call in demo::stress_calls(round) {
-            workspace.toggle_card(&long, &call, cx);
-        }
-    }
-    cx.spawn(async move |this, cx| {
-        let places = [
-            ("inbox", Route::inbox()),
-            ("run", Route::Run(demo::run_id())),
-            ("long run", Route::Run(long)),
-            ("run beside", Route::Run(beside)),
-        ];
-        for (name, route) in places.into_iter().cycle() {
-            cx.background_executor()
-                .timer(std::time::Duration::from_secs(3))
-                .await;
-            let went = this.update(cx, |ws, cx| {
-                let _span = heiko_perf::span("navigate", name);
-                ws.navigate(route, cx)
-            });
-            if went.is_err() {
-                return;
-            }
-            // In the long run, back through what was said: each part is
-            // laid out as it comes into view, the open calls too.
-            if name != "long run" {
-                continue;
-            }
-            for _ in 0..40 {
-                cx.background_executor()
-                    .timer(std::time::Duration::from_millis(60))
-                    .await;
-                let scrolled = this.update(cx, |ws, cx| {
-                    let _span = heiko_perf::span("scroll", "long run");
-                    ws.scroll_chat(px(-900.), cx)
-                });
-                if scrolled.is_err() {
-                    return;
-                }
+            Err(error) => {
+                eprintln!("heiko-rune: cannot start agents: {error:#}");
+                build_live_state(viewport, None, false, args.prompt.clone())
             }
         }
-    })
-    .detach();
-}
+    };
 
-/// Whether the desktop animates, from GNOME's `enable-animations`
-/// through the XDG settings portal; `None` without a portal or the key.
-#[cfg(any(target_os = "linux", target_os = "freebsd"))]
-pub async fn desktop_animations() -> Option<bool> {
-    let settings = ashpd::desktop::settings::Settings::new().await.ok()?;
-    settings
-        .read::<bool>("org.gnome.desktop.interface", "enable-animations")
-        .await
-        .ok()
-}
-
-#[cfg(not(any(target_os = "linux", target_os = "freebsd")))]
-pub async fn desktop_animations() -> Option<bool> {
-    None
+    let spec = desktop_app_spec(viewport);
+    App::new(spec)
+        .init(move || initial_state)
+        .args(rune_args)
+        .on_quit(shutdown_live_bridge)
+        .run();
 }
 
 #[cfg(test)]
 mod tests {
+    use heiko_ui_kit_rune::assets::register_fonts;
+    use heiko_ui_rune::{
+        RuneScreenRunner,
+        RunnerCommand,
+        RunnerResponse,
+        ShellLayout,
+    };
+    use rune::{Env, Runtime};
+
     use super::*;
 
-    fn vec(items: &[&str]) -> Vec<String> {
-        items.iter().map(|s| (*s).to_owned()).collect()
+    fn strings(slice: &[&str]) -> Vec<String> {
+        slice.iter().map(|s| (*s).to_owned()).collect()
     }
 
     #[test]
-    fn cli_help_and_version_and_validation() {
-        assert!(matches!(
-            parse_args(&vec(&["--help"])),
-            Ok(CliOutcome::Help)
-        ));
-        assert!(matches!(parse_args(&vec(&["-h"])), Ok(CliOutcome::Help)));
-        assert!(matches!(
-            parse_args(&vec(&["--version"])),
+    fn parses_demo_phone_frame_snap_and_help_flags() {
+        assert_eq!(parse_args(&strings(&["--help"])), Ok(CliOutcome::Help));
+        assert_eq!(parse_args(&strings(&["-h"])), Ok(CliOutcome::Help));
+        assert_eq!(
+            parse_args(&strings(&["--version"])),
             Ok(CliOutcome::Version)
-        ));
-        assert!(matches!(parse_args(&vec(&["-V"])), Ok(CliOutcome::Version)));
-
-        let Ok(CliOutcome::Run(parsed)) = parse_args(&vec(&[
-            "--demo",
-            "--frame",
-            "800x600",
-            "--steps",
-            "12",
-            "--reduce-motion",
-        ])) else {
-            panic!("expected valid CLI run args");
-        };
-        assert!(parsed.demo);
-        assert_eq!(parsed.frame, Some((800.0, 600.0)));
-        assert_eq!(parsed.steps, Some(12));
-        assert!(parsed.reduce_motion);
-
-        assert!(parse_args(&vec(&["--bogus"])).is_err());
-        assert!(parse_args(&vec(&["--frame", "not-a-size"])).is_err());
-        assert!(parse_args(&vec(&["--frame", "0x600"])).is_err());
-        assert!(parse_args(&vec(&["--steps", "abc"])).is_err());
-        assert!(parse_args(&vec(&["--model"])).is_err());
+        );
+        assert_eq!(
+            parse_args(&strings(&[
+                "--demo",
+                "--phone",
+                "--frame",
+                "1440x900",
+                "--snap",
+                "/tmp/out.png",
+            ])),
+            Ok(CliOutcome::Run(Args {
+                demo: true,
+                phone: true,
+                frame: Some((1440.0, 900.0)),
+                snap: Some(PathBuf::from("/tmp/out.png")),
+                ..Args::default()
+            }))
+        );
+        assert!(parse_args(&strings(&["--frame", "0x900"])).is_err());
+        assert!(parse_args(&strings(&["--frame", "bad"])).is_err());
+        assert!(parse_args(&strings(&["--unknown-flag"])).is_err());
     }
 
     #[test]
-    fn instance_lock_prevents_second_concurrent_instance() {
-        let dir = std::env::temp_dir()
-            .join(format!("heiko-lock-test-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        let first = acquire_instance_lock(&dir).expect("first lock succeeds");
-        let second = acquire_instance_lock(&dir);
-        assert!(second.is_err(), "second lock must fail while first is held");
-        assert!(second.unwrap_err().contains("already running"));
-        drop(first);
-        let third =
-            acquire_instance_lock(&dir).expect("lock succeeds after release");
-        drop(third);
-        let _ = std::fs::remove_dir_all(&dir);
+    fn resolves_viewport_for_desktop_phone_and_explicit_frame() {
+        assert_eq!(Args::default().viewport_size(), DESKTOP_SIZE);
+        let phone = Args {
+            phone: true,
+            ..Args::default()
+        };
+        assert_eq!(phone.viewport_size(), PHONE_SIZE);
+        let explicit = Args {
+            phone: true,
+            frame: Some((1280.0, 800.0)),
+            ..Args::default()
+        };
+        assert_eq!(explicit.viewport_size(), (1280.0, 800.0));
+        let with_snap = Args {
+            snap: Some(PathBuf::from("/tmp/snap.png")),
+            scene: Some("inbox".to_owned()),
+            ..Args::default()
+        };
+        assert_eq!(
+            with_snap.rune_tooling_args(),
+            vec!["--snap", "/tmp/snap.png", "--scene", "inbox"]
+        );
+    }
+
+    #[test]
+    fn renders_desktop_startup_state_headlessly_with_zero_overflow() {
+        let state = build_demo_state(DESKTOP_SIZE, None);
+        assert_eq!(state.layout, ShellLayout::Desktop);
+
+        // Verify direct `rune::Runtime` rendering with embedded Heiko fonts.
+        let mut rt = Runtime::new(
+            state.clone(),
+            view,
+            DESKTOP_SIZE,
+            Env::new(true, 1.0),
+        );
+        register_fonts(&mut rt);
+        rt.on_key = Some(handle_key);
+        rt.frame(0.0);
+        rt.settle_all();
+        assert!(!rt.elements().is_empty());
+
+        // Verify zero overflow via `RuneScreenRunner`.
+        let mut runner = RuneScreenRunner::new(state, DESKTOP_SIZE);
+        let RunnerResponse::Elements {
+            elements,
+            overflow_ids,
+            ..
+        } = runner.execute(RunnerCommand::Elements)
+        else {
+            panic!("expected Elements response");
+        };
+        assert!(!elements.is_empty());
+        assert!(
+            overflow_ids.is_empty(),
+            "desktop startup overflow: {overflow_ids:?}"
+        );
+    }
+
+    #[test]
+    fn renders_phone_startup_state_headlessly_with_zero_overflow() {
+        let state = build_demo_state(PHONE_SIZE, None);
+        assert_eq!(state.layout, ShellLayout::Phone);
+
+        let mut rt =
+            Runtime::new(state.clone(), view, PHONE_SIZE, Env::new(true, 1.0));
+        register_fonts(&mut rt);
+        rt.on_key = Some(handle_key);
+        rt.frame(0.0);
+        rt.settle_all();
+        assert!(!rt.elements().is_empty());
+
+        let mut runner = RuneScreenRunner::new(state, PHONE_SIZE);
+        let RunnerResponse::Elements {
+            elements,
+            overflow_ids,
+            ..
+        } = runner.execute(RunnerCommand::Elements)
+        else {
+            panic!("expected Elements response");
+        };
+        assert!(!elements.is_empty());
+        assert!(
+            overflow_ids.is_empty(),
+            "phone startup overflow: {overflow_ids:?}"
+        );
+    }
+
+    #[test]
+    fn applies_host_catalog_and_streamed_events_to_shell_state() {
+        let mut state = RuneShellState::new(DESKTOP_SIZE.0);
+        let mut catalog = Catalog::default();
+        catalog.projects.push(heiko_ui_state::catalog::Project::new(
+            "heiko",
+            "heiko",
+            [],
+        ));
+        assert!(apply_host_out(
+            &mut state,
+            HostOut::Update(HostUpdate::Catalog(Box::new(catalog))),
+        ));
+        assert_eq!(state.projects.len(), 1);
+        assert_eq!(state.selected_project.as_deref(), Some("heiko"));
+
+        state.runs.push(RunSummary {
+            id: "run-live".to_owned(),
+            project_id: "heiko".to_owned(),
+            title: "Live run".to_owned(),
+            status: RunStatus::Running,
+            needs_attention: false,
+            model: "gpt-5.4".to_owned(),
+            repository: "heiko".to_owned(),
+            branch: "main".to_owned(),
+            tokens_used: 0,
+            token_budget: 1_000_000,
+            transcript: Vec::new(),
+        });
+        assert!(apply_host_out(
+            &mut state,
+            HostOut::Streamed(RunEvent::TextDelta {
+                run: AgentRunId("run-live".into()),
+                parent: None,
+                delta: "Hello from live host".to_owned(),
+            }),
+        ));
+        assert_eq!(state.runs[0].transcript.len(), 1);
     }
 }

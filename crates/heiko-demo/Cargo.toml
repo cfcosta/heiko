@@ -8,49 +8,44 @@ license.workspace = true
 publish.workspace = true
 
 [features]
-# Headless GPUI `ScreenRunner` for Luau `t.screen` UI tests (used by
-# `heiko-plugin` and `heiko-built-in-tests`; off in the production `heiko`
-# binary so `gpui/test-support` never ships in release builds).
+# Headless Rune `ScreenRunner` for Luau `t.screen` UI tests (used by
+# `heiko-plugin` and `heiko-built-in-tests`).
 test-harness = [
-  "gpui/test-support",
-  "dep:gpui_wgpu",
   "dep:heiko-agents-host",
   "dep:heiko-codemode-host",
+  "dep:heiko-google",
   "dep:heiko-plugins",
   "dep:heiko-sqlite",
-  "dep:heiko-ui-tree",
+  "dep:heiko-ui-rune",
+  "dep:heiko-ui-tree-rune",
   "dep:heiko-vcs-host",
 ]
 
 [dependencies]
 anyhow.workspace = true
 base64.workspace = true
-gpui = { package = "gpui-pre", version = "=0.3.7" }
-gpui_wgpu = { package = "gpui-pre-wgpu", version = "=0.3.7", features = [
-  "test-support",
-  "font-kit",
-], optional = true }
 heiko-agents-host = { workspace = true, optional = true }
 heiko-codemode-host = { workspace = true, optional = true }
+heiko-google = { workspace = true, optional = true }
 heiko-plugins = { workspace = true, optional = true }
 heiko-sqlite = { workspace = true, optional = true }
-heiko-ui-tree = { workspace = true, optional = true }
+heiko-ui-rune = { workspace = true, optional = true }
+heiko-ui-tree-rune = { workspace = true, optional = true }
 heiko-vcs-host = { workspace = true, optional = true }
 serde_json.workspace = true
 tempfile.workspace = true
 tokio = { workspace = true, features = ["fs", "rt-multi-thread", "time"] }
 heiko-agent = { workspace = true, features = ["serde"] }
 heiko-ai.workspace = true
+heiko-crdt.workspace = true
 heiko-remote.workspace = true
 heiko-store.workspace = true
 heiko-ui.workspace = true
-heiko-ui-kit.workspace = true
+heiko-ui-data.workspace = true
 heiko-ui-plugin.workspace = true
-heiko-ui-remote.workspace = true
+heiko-ui-state.workspace = true
 # The plugins whose screens it shows, with their demo data.
-heiko-agents.workspace = true
 heiko-chatgpt.workspace = true
-heiko-google.workspace = true
 heiko-codemode.workspace = true
 heiko-direnv.workspace = true
 heiko-decide.workspace = true
@@ -67,5 +62,4 @@ heiko-tools.workspace = true
 heiko-vcs.workspace = true
 
 [dev-dependencies]
-gpui = { package = "gpui-pre", version = "=0.3.7", features = ["test-support"] }
 heiko-plugins.workspace = true

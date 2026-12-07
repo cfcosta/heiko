@@ -6,7 +6,7 @@
 
 use heiko_sub_agents::{Ending, Taken};
 use heiko_ui_plugin::sub_agent_policy::{SUB_AGENT_POLICY, SubAgentConfig};
-use heiko_ui_remote::queue::{SubAgentEnd, Waiting};
+use heiko_ui_state::queue::{SubAgentEnd, Waiting};
 
 use super::{landing::Reading, lanes::DrainReport, queue::Lane, *};
 

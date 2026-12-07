@@ -30,22 +30,35 @@
         android:label="heiko"
         android:theme="@android:style/Theme.Material.NoActionBar"
     >
-        <!-- gpui-pre-mobile's NativeActivity, with an input connection
-             for the on-screen keyboard. -->
+        <uses-library
+            android:name="androidx.window.extensions"
+            android:required="false"
+        />
+
+        <!-- Rune's native Android host activity (dev.rune.RuneActivity),
+             extended by HeikoActivity for filesDir + notifications JNI. -->
         <activity
-            android:name="dev.gpui.mobile.GpuiInputActivity"
+            android:name="dev.cfcosta.heiko.HeikoActivity"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|keyboard|navigation|uiMode|density"
             android:exported="true"
             android:launchMode="singleTask"
-            android:windowSoftInputMode="adjustResize"
+            android:windowSoftInputMode="adjustNothing"
         >
             <!-- libheiko_phone.so -->
-            <meta-data android:name="android.app.lib_name" android:value="heiko_phone" />
+            <meta-data android:name="dev.rune.lib_name" android:value="heiko_phone" />
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+
+        <provider
+            android:name="dev.rune.RuneClipboardProvider"
+            android:authorities="${applicationId}.rune.clipboard"
+            android:exported="false"
+            android:grantUriPermissions="true"
+        />
+
         <!-- The viewfinder that reads a pairing code. Turning the phone
              recreates it; CameraX closes the camera with it. -->
         <activity
