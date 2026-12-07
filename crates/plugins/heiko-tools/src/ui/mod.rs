@@ -707,24 +707,30 @@ fn read_step(data: &CallData, step: Step) -> Step {
     } else {
         Receipt::measure(read.label())
     };
-    let code = (!read.lines.is_empty()).then(|| Body::Code {
-        lang: lang.map(str::to_owned),
-        text: read.lines.join("\n"),
-        first_line: Some(read.first.max(1) as u32),
-    });
+    let lang = lang.map(str::to_owned);
+    let first_line = Some(read.first.max(1) as u32);
+    let text = (!read.lines.is_empty()).then(|| read.lines.join("\n"));
     // Provenance is the inspector's; the step says only that keeping it
     // failed.
     let body = match artifact_error(data) {
         Some(missing) => Some(Body::Tree {
             node: Box::new(Node::stack(
-                code.map(|code| code.draw(true, false).node)
-                    .into_iter()
-                    .chain([artifact_line(&missing)]),
+                text.map(|text| Node::Code {
+                    lang,
+                    text,
+                    first_line,
+                })
+                .into_iter()
+                .chain([artifact_line(&missing)]),
             )),
             folds: true,
             inset: false,
         }),
-        None => code,
+        None => text.map(|text| Body::Code {
+            lang,
+            text,
+            first_line,
+        }),
     };
     Step {
         receipt: vec![receipt],

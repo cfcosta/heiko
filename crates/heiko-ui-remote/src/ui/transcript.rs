@@ -14,7 +14,16 @@ use gpui::{
 };
 use heiko_agent::event::StopReason;
 use heiko_ui_kit::theme::ToolKind;
-use heiko_ui_plugin::step::{Body, Match, Receipt, Rest, Step, peek};
+use heiko_ui_plugin::step::{
+    Body,
+    Match,
+    Receipt,
+    Rest,
+    Step,
+    columns,
+    cut,
+    peek,
+};
 
 use super::{
     BtnKind,
@@ -1306,28 +1315,6 @@ fn receipt_parts(
     parts
 }
 
-/// A form's lines, down to its peek unless `whole`: how many show, and
-/// what is left.
-fn cut(
-    len: usize,
-    peek: usize,
-    whole: bool,
-    noun: &str,
-) -> (usize, Option<Rest>) {
-    let rest = len.saturating_sub(peek);
-    if whole || rest == 0 {
-        (len, None)
-    } else {
-        (
-            len - rest,
-            Some(Rest {
-                n: rest,
-                noun: noun.to_owned(),
-            }),
-        )
-    }
-}
-
 /// The lines a search found, each file's under its name, what matched
 /// on a wash.
 fn match_lines(lines: &[Match], t: &Theme) -> Vec<AnyElement> {
@@ -1363,8 +1350,9 @@ fn match_lines(lines: &[Match], t: &Theme) -> Vec<AnyElement> {
 }
 
 /// What a card of a call holds, from its step's body: matches by file,
-/// a diff, or output, drawn with the feed's own pieces; any other form
-/// as its plugin's tree. With them, what the peek left out.
+/// a diff, or output, drawn with the feed's own pieces; code, names,
+/// records, and plugin trees drawn through the plugin's tree renderer.
+/// With them, what the peek left out.
 fn body_lines(
     body: &Body,
     whole: bool,
@@ -1373,7 +1361,32 @@ fn body_lines(
     tree: &mut dyn FnMut(heiko_ui_plugin::tree::Node) -> Option<AnyElement>,
     t: &Theme,
 ) -> (Vec<AnyElement>, Option<Rest>) {
+    use heiko_ui_plugin::tree::Node;
+    let mut padded = |node: Node| -> Vec<AnyElement> {
+        tree(node)
+            .map(|tree| {
+                div().px(sp(3.)).py(sp(2.)).child(tree).into_any_element()
+            })
+            .into_iter()
+            .collect()
+    };
     match body {
+        Body::Code {
+            lang,
+            text,
+            first_line,
+        } => {
+            let lines: Vec<&str> = text.lines().collect();
+            let (shown, rest) = cut(lines.len(), peek::CODE, whole, "line");
+            (
+                padded(Node::Code {
+                    lang: lang.clone(),
+                    text: lines[..shown].join("\n"),
+                    first_line: *first_line,
+                }),
+                rest,
+            )
+        }
         Body::Matches { lines } => {
             let (shown, rest) = cut(lines.len(), peek::MATCHES, whole, "line");
             (match_lines(&lines[..shown], t), rest)
@@ -1387,6 +1400,13 @@ fn body_lines(
                     heiko_ui_kit::diff::view(&lines[..shown], None, t)
                         .into_any_element(),
                 ],
+                rest,
+            )
+        }
+        Body::Names { names, noun } => {
+            let (shown, rest) = cut(names.len(), peek::NAMES, whole, noun);
+            (
+                padded(columns(&names[..shown], if compact { 2 } else { 3 })),
                 rest,
             )
         }
@@ -1425,13 +1445,15 @@ fn body_lines(
                 rest,
             )
         }
-        other => {
-            let drawn = other.draw(whole, compact);
-            let padded = tree(drawn.node).map(|tree| {
-                div().px(sp(3.)).py(sp(2.)).child(tree).into_any_element()
-            });
-            (padded.into_iter().collect(), drawn.rest)
-        }
+        Body::Record { pairs } => (
+            padded(Node::Rows {
+                rows: pairs.clone(),
+            }),
+            None,
+        ),
+        Body::Tree { node, .. } => (padded((**node).clone()), None),
+        // Top-level `Calls` are drawn as nested tool rows by `tool`.
+        Body::Calls { .. } => (Vec::new(), None),
     }
 }
 

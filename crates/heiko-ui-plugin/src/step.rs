@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     CallResult,
-    tree::{KeyValue, Node, StepState, Tone},
+    tree::{KeyValue, Node, Tone},
 };
 
 /// How a tool's own plugin describes a call.
@@ -262,16 +262,6 @@ impl Went {
             Self::Failed { .. } | Self::Stopped | Self::Refused { .. }
         )
     }
-
-    /// As a step's square says it.
-    pub fn state(&self) -> StepState {
-        match self {
-            Self::Running => StepState::Running,
-            Self::Done | Self::Flagged { .. } => StepState::Done,
-            Self::Failed { .. } | Self::Refused { .. } => StepState::Failed,
-            Self::Stopped => StepState::Stopped,
-        }
-    }
 }
 
 /// One line a search found.
@@ -315,14 +305,6 @@ pub mod peek {
     pub const OUTPUT: usize = 6;
 }
 
-/// A body as the host draws it: the tree, and what was cut from it, to
-/// say as `+ N more <noun>`.
-#[derive(Debug, Clone, PartialEq)]
-pub struct Drawn {
-    pub node: Node,
-    pub rest: Option<Rest>,
-}
-
 /// What a form left out until the person asks for all of it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Rest {
@@ -334,6 +316,28 @@ impl Rest {
     /// `+ 12 more lines`.
     pub fn label(&self) -> String {
         format!("+ {}", counted(self.n, &format!("more {}", self.noun)))
+    }
+}
+
+/// A form's items, down to its `peek` unless `whole`: how many show,
+/// and what is left.
+pub fn cut(
+    len: usize,
+    peek: usize,
+    whole: bool,
+    noun: &str,
+) -> (usize, Option<Rest>) {
+    let rest = len.saturating_sub(peek);
+    if whole || rest == 0 {
+        (len, None)
+    } else {
+        (
+            len - rest,
+            Some(Rest {
+                n: rest,
+                noun: noun.to_owned(),
+            }),
+        )
     }
 }
 
@@ -365,173 +369,13 @@ impl Body {
     pub fn inset(&self) -> bool {
         matches!(self, Self::Tree { inset: true, .. })
     }
-
-    /// The tree to draw: all of it when `whole`, else down to its peek.
-    /// `compact` is a phone's width.
-    pub fn draw(&self, whole: bool, compact: bool) -> Drawn {
-        let cut = |len: usize, peek: usize, noun: &str| {
-            let rest = len.saturating_sub(peek);
-            let shown = if whole { len } else { len - rest };
-            let rest = (rest > 0 && !whole).then(|| Rest {
-                n: rest,
-                noun: noun.to_owned(),
-            });
-            (shown, rest)
-        };
-        match self {
-            Self::Code {
-                lang,
-                text,
-                first_line,
-            } => {
-                let lines: Vec<&str> = text.lines().collect();
-                let (shown, rest) = cut(lines.len(), peek::CODE, "line");
-                Drawn {
-                    node: Node::Code {
-                        lang: lang.clone(),
-                        text: lines[..shown].join("\n"),
-                        first_line: *first_line,
-                    },
-                    rest,
-                }
-            }
-            Self::Matches { lines } => {
-                let (shown, rest) = cut(lines.len(), peek::MATCHES, "line");
-                Drawn {
-                    node: matches(&lines[..shown]),
-                    rest,
-                }
-            }
-            Self::Diff { text, path } => {
-                let len = heiko_ui_data::diff::parse(text).len();
-                let (shown, rest) = cut(len, peek::DIFF, "line");
-                Drawn {
-                    node: Node::Diff {
-                        text: if rest.is_some() {
-                            diff_head(text, shown)
-                        } else {
-                            text.clone()
-                        },
-                        path: path.clone(),
-                    },
-                    rest,
-                }
-            }
-            Self::Names { names, noun } => {
-                let (shown, rest) = cut(names.len(), peek::NAMES, noun);
-                Drawn {
-                    node: columns(&names[..shown], if compact { 2 } else { 3 }),
-                    rest,
-                }
-            }
-            Self::Output { lines, .. } => {
-                // A program's last lines say how it ended.
-                let (shown, rest) = cut(lines.len(), peek::OUTPUT, "line");
-                Drawn {
-                    node: Node::Code {
-                        lang: None,
-                        text: lines[lines.len() - shown..].join("\n"),
-                        first_line: None,
-                    },
-                    rest,
-                }
-            }
-            Self::Record { pairs } => Drawn {
-                node: Node::Rows {
-                    rows: pairs.clone(),
-                },
-                rest: None,
-            },
-            Self::Tree { node, .. } => Drawn {
-                node: (**node).clone(),
-                rest: None,
-            },
-            // Where no feed draws them, each is a step.
-            Self::Calls { calls, .. } => Drawn {
-                node: Node::stack(calls.iter().map(|call| Node::Step {
-                    tool: call.tool.clone(),
-                    kind: heiko_ui_data::theme::ToolKind::of(&call.tool),
-                    subject: call.subject.clone(),
-                    receipt: String::new(),
-                    state: call.went.state(),
-                    icon: None,
-                })),
-                rest: None,
-            },
-        }
-    }
-}
-
-/// A unified diff down to its first `keep` lines, its headers aside:
-/// the text up to the end of the last line kept, its line break with
-/// it, so that cutting it again cuts the same lines.
-pub fn diff_head(diff: &str, keep: usize) -> String {
-    let mut end = 0;
-    let mut left = None;
-    for line in diff.split_inclusive('\n') {
-        match &mut left {
-            None => {
-                if line.starts_with("@@") {
-                    left = Some(keep);
-                }
-            }
-            Some(0) => break,
-            Some(left) => *left -= 1,
-        }
-        end += line.len();
-    }
-    diff[..end].to_owned()
-}
-
-/// Found lines: each file's path over its lines, every line
-/// after its number, what matched marked, context lines quiet.
-fn matches(lines: &[Match]) -> Node {
-    let width = lines
-        .iter()
-        .map(|line| line.number.to_string().len())
-        .max()
-        .unwrap_or(1);
-    let mut pieces = Vec::new();
-    let mut path = None;
-    for line in lines {
-        if path != Some(&line.path) {
-            path = Some(&line.path);
-            pieces.push(Node::Toned {
-                text: line.path.clone(),
-                tone: Tone::Neutral,
-                mono: true,
-            });
-        }
-        // The number is part of the line, so a long one is cut at the
-        // line's edge beside its number, not moved under it.
-        let number = format!("{:>width$}  ", line.number);
-        let shift = number.len() as u32;
-        let text = format!("{number}{}", line.text.replace('\t', "    "));
-        pieces.push(if line.matched {
-            Node::Marked {
-                text,
-                spans: line
-                    .spans
-                    .iter()
-                    .map(|(first, last)| (first + shift, last + shift))
-                    .collect(),
-            }
-        } else {
-            Node::Toned {
-                text,
-                tone: Tone::Neutral,
-                mono: true,
-            }
-        });
-    }
-    Node::Stack { children: pieces }
 }
 
 /// Space between two columns of names.
 const GUTTER: usize = 3;
 
 /// Names down `count` columns.
-fn columns(names: &[Name], count: usize) -> Node {
+pub fn columns(names: &[Name], count: usize) -> Node {
     let column = |at: usize| {
         let cells = || names.iter().skip(at).step_by(count);
         // Every column but the last is padded, so the next starts clear
@@ -588,37 +432,28 @@ mod tests {
     }
 
     /// A form longer than its peek shows its peek and says the rest, and
-    /// all of it once whole; output keeps its last lines.
+    /// all of it once whole.
     #[test]
     fn a_form_shows_its_peek_until_whole() {
-        let text: Vec<String> = (1..=10).map(|n| format!("l{n}")).collect();
-        let code = Body::Code {
-            lang: None,
-            text: text.join("\n"),
-            first_line: Some(1),
-        };
-        let drawn = code.draw(false, false);
+        let (shown, rest) = cut(10, peek::CODE, false, "line");
+        assert_eq!(shown, peek::CODE);
         assert_eq!(
-            drawn.rest,
+            rest,
             Some(Rest {
                 n: 6,
                 noun: "line".into()
             })
         );
-        assert_eq!(drawn.rest.as_ref().unwrap().label(), "+ 6 more lines");
-        assert!(matches!(drawn.node, Node::Code { ref text, .. }
-            if text == "l1\nl2\nl3\nl4"));
-        assert_eq!(code.draw(true, false).rest, None);
-
-        let output = Body::output(text);
-        let Node::Code { text, .. } = output.draw(false, false).node else {
-            panic!("code");
-        };
-        assert_eq!(text, "l5\nl6\nl7\nl8\nl9\nl10");
+        assert_eq!(rest.unwrap().label(), "+ 6 more lines");
+        assert_eq!(cut(10, peek::CODE, true, "line"), (10, None));
+        assert_eq!(
+            cut(peek::CODE, peek::CODE, false, "line"),
+            (peek::CODE, None)
+        );
     }
 
     /// The texts of each column of drawn names, and what follows them.
-    fn columns(body: &Node) -> Vec<Vec<String>> {
+    fn column_texts(body: &Node) -> Vec<Vec<String>> {
         let Node::Stack { children } = body else {
             panic!("a stack: {body:?}");
         };
@@ -647,13 +482,13 @@ mod tests {
     /// last is not padded. Past the peek, the rest is counted.
     #[test]
     fn names_read_across_plain_columns() {
-        let names = |n: usize| Body::Names {
-            names: std::iter::once(Name::plain("src/"))
+        let names = |n: usize| -> Vec<Name> {
+            std::iter::once(Name::plain("src/"))
                 .chain((0..n).map(|n| Name::plain(format!("file-{n}.rs"))))
-                .collect(),
-            noun: "entry".into(),
+                .collect()
         };
-        let wide = columns(&names(4).draw(false, false).node);
+        let list = names(4);
+        let wide = column_texts(&columns(&list, 3));
         assert_eq!(wide.len(), 3);
         assert_eq!(wide[0].len(), 2);
         assert_eq!(wide[0][0].trim_end(), "src/");
@@ -661,11 +496,12 @@ mod tests {
         assert_eq!(wide[1], ["file-0.rs   ", "file-3.rs   "]);
         assert_eq!(wide[0][0].len(), wide[0][1].len());
         assert_eq!(wide[2], ["file-1.rs"]);
-        assert_eq!(columns(&names(4).draw(false, true).node).len(), 2);
-        let long = names(peek::NAMES + 2).draw(false, false);
-        let shown: usize = columns(&long.node).iter().map(Vec::len).sum();
-        assert_eq!(shown, peek::NAMES);
-        assert_eq!(long.rest.unwrap().label(), "+ 3 more entries");
+        assert_eq!(column_texts(&columns(&list, 2)).len(), 2);
+        let long = names(peek::NAMES + 2);
+        let (shown, rest) = cut(long.len(), peek::NAMES, false, "entry");
+        let drawn = column_texts(&columns(&long[..shown], 3));
+        assert_eq!(drawn.iter().map(Vec::len).sum::<usize>(), peek::NAMES);
+        assert_eq!(rest.unwrap().label(), "+ 3 more entries");
     }
 
     /// A step goes over the wire and comes back the same.
@@ -702,52 +538,5 @@ mod tests {
         };
         let json = serde_json::to_value(&step).unwrap();
         assert_eq!(serde_json::from_value::<Step>(json).unwrap(), step);
-    }
-
-    /// Diff previews compose: cutting a diff to `n` lines and then to `m`
-    /// is cutting it to the fewer of the two. Generator: headers, hunk
-    /// headers, changed and empty lines, ended by `\n` or `\r\n` or
-    /// nothing, so that a cut lands before, on and after a hunk header.
-    #[hegel::test(test_cases = 500)]
-    fn diff_previews_compose(tc: hegel::TestCase) {
-        use hegel::generators as gs;
-        let lines: Vec<&str> = tc.draw(
-            gs::vecs(gs::sampled_from(vec![
-                "--- a/x",
-                "+++ b/x",
-                "@@ -1 +1 @@",
-                "+a",
-                "-b",
-                " c",
-                "",
-            ]))
-            .max_size(10),
-        );
-        let ends: Vec<&str> = tc.draw(
-            gs::vecs(gs::sampled_from(vec!["\n", "\r\n", ""]))
-                .min_size(lines.len())
-                .max_size(lines.len()),
-        );
-        let diff: String = lines
-            .iter()
-            .zip(&ends)
-            .map(|(line, end)| format!("{line}{end}"))
-            .collect();
-        let n: usize = tc.draw(gs::integers().max_value(12));
-        let m: usize = tc.draw(gs::integers().max_value(12));
-        assert_eq!(
-            diff_head(&diff_head(&diff, n), m),
-            diff_head(&diff, n.min(m)),
-            "{diff:?} to {n} then {m}"
-        );
-    }
-
-    /// Shrunk from `diff_previews_compose`: a diff whose last line is
-    /// empty keeps it when cut, so cutting it again keeps it too.
-    #[test]
-    fn a_cut_diff_keeps_its_last_empty_line() {
-        let diff = "--- a/x\n\n";
-        assert_eq!(diff_head(diff, 0), diff);
-        assert_eq!(diff_head(&diff_head(diff, 0), 0), diff);
     }
 }
