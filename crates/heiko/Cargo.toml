@@ -12,6 +12,7 @@ anyhow.workspace = true
 gpui = { package = "gpui-pre", version = "=0.3.7" }
 # Every plugin's host half is composed here (ADR 0030, ADR 0069).
 heiko-ai.workspace = true
+heiko-agent.workspace = true
 heiko-agents-host.workspace = true
 heiko-chatgpt.workspace = true
 heiko-openrouter.workspace = true
@@ -28,10 +29,17 @@ heiko-vcs-host.workspace = true
 heiko-perf.workspace = true
 heiko-demo.workspace = true
 heiko-ui.workspace = true
+heiko-ui-data.workspace = true
+heiko-ui-kit-rune.workspace = true
 heiko-ui-plugin.workspace = true
 heiko-ui-remote.workspace = true
+heiko-ui-rune.workspace = true
+heiko-ui-state.workspace = true
 # The plugins heiko comes with.
 heiko-plugins.workspace = true
+rune = { workspace = true, features = ["tooling"] }
+tokio.workspace = true
+tokio-util.workspace = true
 
 # The desktop's windows. A phone build brings its own platform
 # (gpui-pre-mobile), and this crate has none for Android.

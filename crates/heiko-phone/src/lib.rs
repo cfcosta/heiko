@@ -48,6 +48,7 @@
 //! `crates/heiko-phone/android/app/build/outputs/apk/debug/app-debug.apk`.
 
 pub mod qr;
+pub mod rune_phone;
 
 #[cfg(target_os = "android")]
 mod android;

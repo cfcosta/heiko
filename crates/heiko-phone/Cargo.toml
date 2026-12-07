@@ -16,11 +16,19 @@ crate-type = ["cdylib"]
 [dependencies]
 # Reads the pairing code from the viewfinder's frames.
 rqrr = { version = "0.11.0", default-features = false }
+heiko-agent.workspace = true
 heiko-remote.workspace = true
+heiko-ui-data.workspace = true
+heiko-ui-kit-rune.workspace = true
+heiko-ui-plugin.workspace = true
+heiko-ui-rune.workspace = true
+heiko-ui-state.workspace = true
+rune = { workspace = true, features = ["tooling"] }
 
 [dev-dependencies]
 hegeltest.workspace = true
 qrcode.workspace = true
+tempfile.workspace = true
 
 [target.'cfg(target_os = "android")'.dependencies]
 # The same spec as heiko-ui-remote's.

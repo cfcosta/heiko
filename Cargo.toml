@@ -204,6 +204,7 @@ heiko-ui = { path = "crates/heiko-ui", version = "0.1.0" }
 heiko-ui-data = { path = "crates/heiko-ui-data", version = "0.1.0" }
 heiko-ui-kit = { path = "crates/heiko-ui-kit", version = "0.1.0" }
 heiko-ui-kit-rune = { path = "crates/heiko-ui-kit-rune", version = "0.1.0" }
+heiko-ui-rune = { path = "crates/heiko-ui-rune", version = "0.1.0" }
 heiko-ui-tree = { path = "crates/heiko-ui-tree", version = "0.1.0" }
 heiko-ui-tree-rune = { path = "crates/heiko-ui-tree-rune", version = "0.1.0" }
 heiko-ui-plugin = { path = "crates/heiko-ui-plugin", version = "0.1.0" }
