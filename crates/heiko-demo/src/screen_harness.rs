@@ -1,22 +1,34 @@
 //! Headless Rune [`ScreenRunner`] for Luau `t.screen` UI tests.
 //!
-//! Runs directly on [`heiko_ui_rune::RuneScreenRunner`] and
-//! [`heiko_ui_tree_rune`] with zero display-server dependencies.
+//! Runs directly on [`heiko_ui_rune::RuneScreenRunner`],
+//! [`heiko_ui_state::workspace::headless::HeadlessWorkspace`], and
+//! [`heiko_ui_tree_rune::Draw`] with zero display-server dependencies.
 
-use std::sync::{Arc, Once, mpsc};
+use std::{
+    fmt::Write as _,
+    rc::Rc,
+    sync::{Arc, Once, mpsc},
+};
 
+use heiko_crdt::dot::ReplicaId;
 use heiko_luau_plugins_host::runtime::{ScreenRunner, ScreenSession};
-use heiko_ui_plugin::tree::Node;
-use heiko_ui_rune::{
-    RuneScreenRunner,
-    RuneShellState,
-    RunnerCommand,
-    RunnerResponse,
+use heiko_ui_data::{
+    probe::{ProbeRect, ProbedBox, SCROLLER, runs_out_rect},
+    theme::Palette,
+};
+use heiko_ui_kit_rune::assets::register_fonts;
+use heiko_ui_plugin::tree::{Act as TreeAct, Node};
+use heiko_ui_rune::{RuneScreenRunner, RuneShellState};
+use heiko_ui_state::{
+    update::HostUpdate,
+    workspace::{WorkspaceEvent, headless::HeadlessWorkspace},
 };
 use heiko_ui_tree_rune::Draw;
+use rune::{Cx, El, ElementInfo, Env, Key, KeyEvent, Mods, Runtime, ScrollSpec, col, el};
 use serde_json::{Value, json};
 
-const DEFAULT_VIEWPORT: (f32, f32) = (1280.0, 800.0);
+const DEFAULT_WIDTH: f32 = 1440.0;
+const DEFAULT_HEIGHT: f32 = 900.0;
 
 static PLUGINS_INSTALLED: Once = Once::new();
 
@@ -59,24 +71,30 @@ struct ChannelSession {
 
 impl ScreenRunner for DemoScreenRunner {
     fn start(&self) -> Result<Box<dyn ScreenSession>, String> {
-        ensure_plugins_installed();
         let (tx, rx) = mpsc::channel::<Request>();
+        let (ready_tx, ready_rx) = mpsc::channel::<Result<(), String>>();
         std::thread::Builder::new()
             .name("heiko-rune-screen-test".into())
             .spawn(move || {
-                let mut session = RuneSession {
-                    runner: RuneScreenRunner::new(
-                        RuneShellState::sample(),
-                        DEFAULT_VIEWPORT,
-                    ),
-                    tree_actions: Vec::new(),
-                };
-                while let Ok(req) = rx.recv() {
-                    let res = session.handle(req.args);
-                    let _ = req.reply.send(res);
+                ensure_plugins_installed();
+                let session = RuneSession::new();
+                match session {
+                    Ok(mut session) => {
+                        let _ = ready_tx.send(Ok(()));
+                        while let Ok(req) = rx.recv() {
+                            let res = session.handle(req.args);
+                            let _ = req.reply.send(res);
+                        }
+                    }
+                    Err(err) => {
+                        let _ = ready_tx.send(Err(err));
+                    }
                 }
             })
             .map_err(|e| format!("cannot spawn Rune screen test thread: {e}"))?;
+        ready_rx
+            .recv()
+            .map_err(|_| "Rune screen test thread exited before ready".to_owned())??;
         Ok(Box::new(ChannelSession { tx }))
     }
 }
@@ -94,203 +112,549 @@ impl ScreenSession for ChannelSession {
             .recv()
             .map_err(|_| "Rune screen test thread closed reply".to_owned())?
     }
+
+    fn failure_context(&mut self, label: &str) -> Option<String> {
+        self.call(json!({
+            "op": "__failure_context",
+            "label": label,
+        }))
+        .ok()
+        .and_then(|v| v.as_str().map(str::to_owned))
+    }
+}
+
+struct TreeSandboxState {
+    node: Node,
+    width: f32,
+    height: f32,
+    acted: Vec<TreeAct>,
+}
+
+fn tree_sandbox_view(s: &TreeSandboxState, _cx: &mut Cx<TreeSandboxState>) -> El {
+    let palette = &Palette::HEIKO;
+    let on_act = Rc::new(|state: &mut TreeSandboxState, act: TreeAct| {
+        state.acted.push(act);
+    });
+    let drawn = Draw::<TreeSandboxState>::new(palette, "plugin-test")
+        .width(s.width)
+        .window((s.width, s.height))
+        .on_act(on_act)
+        .draw(&s.node);
+    col()
+        .key("tree-sandbox")
+        .w_full()
+        .h_full()
+        .scroll(ScrollSpec {
+            stick_bottom: false,
+        })
+        .child(el().w(s.width).child(drawn))
 }
 
 struct RuneSession {
     runner: RuneScreenRunner,
-    tree_actions: Vec<Value>,
+    host: Arc<crate::DemoHost>,
+    tree: Option<Runtime<TreeSandboxState>>,
+    in_tree: bool,
+    width: f32,
+    height: f32,
+    /// `(left_edge, screen_width)` inside the window for layout-law checks.
+    screen: (f32, f32),
 }
 
 impl RuneSession {
+    fn new() -> Result<Self, String> {
+        let base_catalog = crate::catalog();
+        let host = Arc::new(
+            crate::DemoHost::new(&base_catalog)
+                .map_err(|e| format!("failed to start DemoHost: {e:#}"))?,
+        );
+        let full_catalog = host.catalog(base_catalog);
+
+        let mut ws = HeadlessWorkspace::new(ReplicaId::from_bytes([1; 16]));
+        let _ = ws.apply(&HostUpdate::History(crate::history()), 0);
+        let _ = ws.apply(&HostUpdate::Catalog(Box::new(full_catalog)), 0);
+
+        let mut state = RuneShellState::from_workspace(ws, DEFAULT_WIDTH);
+        state.window_size = (DEFAULT_WIDTH, DEFAULT_HEIGHT);
+        state.take_workspace_events();
+        state.take_events();
+        state.drain_commands();
+
+        let runner = RuneScreenRunner::new(state, (DEFAULT_WIDTH, DEFAULT_HEIGHT));
+
+        Ok(Self {
+            runner,
+            host,
+            tree: None,
+            in_tree: false,
+            width: DEFAULT_WIDTH,
+            height: DEFAULT_HEIGHT,
+            screen: (0.0, DEFAULT_WIDTH),
+        })
+    }
+
+    fn ensure_tree(&mut self) -> &mut Runtime<TreeSandboxState> {
+        if self.tree.is_none() {
+            let state = TreeSandboxState {
+                node: Node::Empty {
+                    text: String::new(),
+                },
+                width: self.width,
+                height: self.height,
+                acted: Vec::new(),
+            };
+            let mut rt = Runtime::new(
+                state,
+                tree_sandbox_view,
+                (self.width, self.height),
+                Env::new(true, 1.0),
+            );
+            register_fonts(&mut rt);
+            self.tree = Some(rt);
+        }
+        self.tree.as_mut().expect("tree runtime initialized")
+    }
+
+    fn settle(&mut self) {
+        if self.in_tree {
+            if let Some(tree) = self.tree.as_mut() {
+                tree.invalidate();
+                tree.frame(0.0);
+                tree.settle_all();
+                tree.frame(1.0 / 60.0);
+            }
+        } else {
+            self.runner.invalidate();
+            self.runner.settle();
+        }
+    }
+
+    fn raw_elements(&self) -> Vec<ElementInfo> {
+        if self.in_tree {
+            self.tree
+                .as_ref()
+                .map(Runtime::elements)
+                .unwrap_or_default()
+        } else {
+            self.runner.elements()
+        }
+    }
+
+    fn probed_boxes(&self) -> Vec<ProbedBox> {
+        self.raw_elements()
+            .into_iter()
+            .filter(|info| {
+                !info.exiting
+                    && !info.virtual_extent
+                    && info.rect[2] > 0.0
+                    && info.rect[3] > 0.0
+            })
+            .map(|info| {
+                let kind: &'static str = if info.scroll_axes[0] {
+                    SCROLLER
+                } else {
+                    info.role
+                };
+                let id = info.key.or(info.test_id).unwrap_or(info.path);
+                let text = info.text.or(info.label).unwrap_or_default();
+                ProbedBox {
+                    id,
+                    kind,
+                    text,
+                    rect: ProbeRect {
+                        x: info.rect[0],
+                        y: info.rect[1],
+                        width: info.rect[2],
+                        height: info.rect[3],
+                    },
+                }
+            })
+            .collect()
+    }
+
+    fn on_screen(&self) -> (Vec<ProbedBox>, f32) {
+        let (left, width) = self.screen;
+        let preview = !self.in_tree && self.runner.state().phone_preview;
+        let boxes = self
+            .probed_boxes()
+            .into_iter()
+            .filter(|b| !(preview && b.id == "shell-root"))
+            .map(|mut b| {
+                b.rect.x -= left;
+                b
+            })
+            .collect();
+        (boxes, width)
+    }
+
+    fn mode_label(&self) -> String {
+        if self.in_tree {
+            "tree sandbox".to_owned()
+        } else {
+            format!("route: {}", self.runner.state().route_debug())
+        }
+    }
+
+    fn find_element(&self, selector: &str) -> Result<ProbedBox, String> {
+        let elements = self.probed_boxes();
+        if let Some(found) = elements.iter().find(|el| el.id == selector) {
+            return Ok(found.clone());
+        }
+        if let Some(found) = elements.iter().find(|el| el.text == selector) {
+            return Ok(found.clone());
+        }
+        let lower = selector.to_lowercase();
+        if let Some(found) = elements
+            .iter()
+            .find(|el| el.text.to_lowercase().contains(&lower))
+        {
+            return Ok(found.clone());
+        }
+        Err(format!(
+            "element {selector:?} not found at {}x{} ({})",
+            self.width,
+            self.height,
+            self.mode_label()
+        ))
+    }
+
+    fn click_xy(&mut self, x: f32, y: f32) {
+        if self.in_tree {
+            if let Some(tree) = self.tree.as_mut() {
+                tree.pointer_move(x, y);
+                tree.pointer_down(x, y);
+                tree.pointer_up(x, y);
+                tree.frame(1.0 / 60.0);
+                tree.settle_all();
+            }
+        } else {
+            self.runner.click_xy(x, y);
+        }
+    }
+
     fn handle(&mut self, args: Value) -> Result<Value, String> {
-        let cmd = args
-            .get("cmd")
-            .and_then(Value::as_str)
-            .ok_or_else(|| "screen call missing string `cmd`".to_owned())?;
-        match cmd {
+        let op = args["op"]
+            .as_str()
+            .ok_or_else(|| "missing `op` in tools.ui call".to_owned())?;
+        match op {
             "screens" => {
                 let names: Vec<&str> =
                     crate::SCREENS.iter().map(|(name, _)| *name).collect();
-                Ok(json!({ "screens": names }))
+                Ok(json!(names))
             }
             "open" => {
-                let screen = args
-                    .get("screen")
-                    .or_else(|| args.get("route"))
-                    .and_then(Value::as_str)
-                    .unwrap_or("run");
-                let route = map_screen_to_route(screen);
-                match self.runner.execute(RunnerCommand::Open {
-                    route: route.to_owned(),
-                }) {
-                    RunnerResponse::Ok { state } => Ok(json!({
-                        "ok": true,
-                        "route": state.route,
-                    })),
-                    RunnerResponse::Error { message } => Err(message),
-                    _ => Ok(json!({ "ok": true })),
+                self.in_tree = false;
+                let screen = args["screen"]
+                    .as_str()
+                    .ok_or_else(|| "open requires `screen`".to_owned())?;
+                let host = Arc::clone(&self.host);
+                let opened = self.runner.state_mut().update_workspace(|ws| {
+                    let ok = crate::open(screen, ws, &host);
+                    (ok, Vec::new())
+                });
+                if !opened {
+                    return Err(format!("unknown demo screen {screen:?}"));
                 }
+                if screen == "repository-open" {
+                    self.runner.state_mut().repo_row_menu =
+                        Some("heiko-plugins".to_owned());
+                } else {
+                    self.runner.state_mut().repo_row_menu = None;
+                }
+                self.settle();
+                Ok(Value::Null)
             }
             "render_tree" => {
-                let node_val = args
-                    .get("tree")
-                    .or_else(|| args.get("node"))
-                    .cloned()
-                    .unwrap_or(Value::Null);
-                let node: Node = serde_json::from_value(node_val)
-                    .map_err(|e| format!("invalid plugin tree node: {e}"))?;
-                let palette = &heiko_ui_data::theme::Palette::HEIKO;
-                let _view = Draw::<()>::new(palette, "test").draw(&node);
-                Ok(json!({ "ok": true }))
+                let piece = &args["node"];
+                let parsed = heiko_luau_plugins::ui::embed(piece, "plugin");
+                let (w, h) = (self.width, self.height);
+                let tree = self.ensure_tree();
+                tree.state.node = parsed;
+                tree.state.width = w;
+                tree.state.height = h;
+                tree.set_viewport((w, h), 1.0);
+                self.in_tree = true;
+                self.settle();
+                Ok(Value::Null)
             }
             "take_tree_actions" => {
-                let taken = std::mem::take(&mut self.tree_actions);
-                Ok(json!({ "actions": taken }))
+                let drained: Vec<TreeAct> = self
+                    .tree
+                    .as_mut()
+                    .map(|tree| std::mem::take(&mut tree.state.acted))
+                    .unwrap_or_default();
+                let list: Vec<Value> = drained
+                    .into_iter()
+                    .map(|act| match act {
+                        TreeAct::Plugin { action, args } => json!({
+                            "kind": "plugin",
+                            "action": action,
+                            "args": args,
+                        }),
+                        TreeAct::Navigate(link) => json!({
+                            "kind": "navigate",
+                            "link": format!("{link:?}"),
+                        }),
+                        TreeAct::Ui { key, value } => json!({
+                            "kind": "ui",
+                            "key": key,
+                            "value": value,
+                        }),
+                    })
+                    .collect();
+                Ok(Value::Array(list))
             }
             "resize" => {
-                let width = args
-                    .get("width")
-                    .and_then(Value::as_f64)
-                    .unwrap_or(1280.0) as f32;
-                let height = args
-                    .get("height")
-                    .and_then(Value::as_f64)
-                    .unwrap_or(800.0) as f32;
-                match self.runner.execute(RunnerCommand::Resize { width, height }) {
-                    RunnerResponse::Ok { state } => Ok(json!({
-                        "ok": true,
-                        "viewport_width": state.viewport_width,
-                    })),
-                    RunnerResponse::Error { message } => Err(message),
-                    _ => Ok(json!({ "ok": true })),
+                let width = args["width"]
+                    .as_f64()
+                    .ok_or_else(|| "resize requires numeric `width`".to_owned())?
+                    as f32;
+                let height = args["height"]
+                    .as_f64()
+                    .ok_or_else(|| "resize requires numeric `height`".to_owned())?
+                    as f32;
+                self.width = width;
+                self.height = height;
+                self.screen = (0.0, width);
+                if self.in_tree {
+                    let tree = self.ensure_tree();
+                    tree.state.width = width;
+                    tree.state.height = height;
+                    tree.set_viewport((width, height), 1.0);
+                } else {
+                    self.runner.state_mut().phone_preview = false;
+                    self.runner.resize(width, height);
                 }
+                self.settle();
+                Ok(Value::Null)
+            }
+            "preview" => {
+                self.in_tree = false;
+                self.width = DEFAULT_WIDTH;
+                self.height = DEFAULT_HEIGHT;
+                self.runner.state_mut().phone_preview = true;
+                self.runner.resize(DEFAULT_WIDTH, DEFAULT_HEIGHT);
+                let (left, _) = self.runner.state().screen_origin();
+                self.screen = (left, 390.0);
+                self.settle();
+                Ok(Value::Null)
             }
             "click" => {
-                let key = args
-                    .get("key")
-                    .or_else(|| args.get("id"))
-                    .or_else(|| args.get("text"))
-                    .and_then(Value::as_str)
-                    .ok_or_else(|| "click missing `key`/`id`/`text`".to_owned())?;
-                match self.runner.execute(RunnerCommand::Click {
-                    key: key.to_owned(),
-                }) {
-                    RunnerResponse::Ok { state } => Ok(json!({
-                        "ok": true,
-                        "route": state.route,
-                    })),
-                    RunnerResponse::Error { message } => Err(message),
-                    _ => Ok(json!({ "ok": true })),
+                let selector = args["selector"]
+                    .as_str()
+                    .ok_or_else(|| "click requires `selector`".to_owned())?;
+                let found = self.find_element(selector)?;
+                if found.rect.width <= 0.0 || found.rect.height <= 0.0 {
+                    return Err(format!(
+                        "element {selector:?} has zero size ({}x{})",
+                        found.rect.width, found.rect.height
+                    ));
                 }
+                let cx = found.rect.x + found.rect.width / 2.0;
+                let cy = found.rect.y + found.rect.height / 2.0;
+                self.click_xy(cx, cy);
+                Ok(Value::Null)
+            }
+            "click_xy" => {
+                let x = args["x"]
+                    .as_f64()
+                    .ok_or_else(|| "click_xy requires numeric `x`".to_owned())?
+                    as f32;
+                let y = args["y"]
+                    .as_f64()
+                    .ok_or_else(|| "click_xy requires numeric `y`".to_owned())?
+                    as f32;
+                self.click_xy(x, y);
+                Ok(Value::Null)
             }
             "reset" => {
-                self.runner = RuneScreenRunner::new(
-                    RuneShellState::sample(),
-                    DEFAULT_VIEWPORT,
-                );
-                self.tree_actions.clear();
-                Ok(json!({ "ok": true }))
-            }
-            "elements" => match self.runner.execute(RunnerCommand::Elements) {
-                RunnerResponse::Elements {
-                    viewport,
-                    elements,
-                    overflow_ids,
-                } => Ok(json!({
-                    "viewport": viewport,
-                    "elements": elements,
-                    "overflow_ids": overflow_ids,
-                })),
-                RunnerResponse::Error { message } => Err(message),
-                _ => Ok(json!({ "elements": [] })),
-            },
-            "route" => match self.runner.execute(RunnerCommand::State) {
-                RunnerResponse::Ok { state } => Ok(json!({ "route": state.route })),
-                RunnerResponse::Error { message } => Err(message),
-                _ => Ok(json!({ "route": "" })),
-            },
-            "events" | "take_events" => match self.runner.execute(RunnerCommand::Events) {
-                RunnerResponse::Events { events, .. } => Ok(json!({ "events": events })),
-                RunnerResponse::Error { message } => Err(message),
-                _ => Ok(json!({ "events": [] })),
-            },
-            "assert_visible" => {
-                let target = args
-                    .get("id")
-                    .or_else(|| args.get("text"))
-                    .and_then(Value::as_str)
-                    .unwrap_or("");
-                match self.runner.execute(RunnerCommand::Elements) {
-                    RunnerResponse::Elements { elements, .. } => {
-                        let found = elements.iter().any(|el| {
-                            el.id.contains(target) || el.text.contains(target)
-                        });
-                        if found {
-                            Ok(json!({ "ok": true }))
-                        } else {
-                            Err(format!("element '{target}' not visible"))
-                        }
-                    }
-                    RunnerResponse::Error { message } => Err(message),
-                    _ => Err("failed to query elements".to_owned()),
+                self.in_tree = false;
+                self.width = DEFAULT_WIDTH;
+                self.height = DEFAULT_HEIGHT;
+                self.screen = (0.0, DEFAULT_WIDTH);
+                if let Some(tree) = self.tree.as_mut() {
+                    tree.state.acted.clear();
                 }
+                self.runner.state_mut().phone_preview = false;
+                self.runner.state_mut().repo_row_menu = None;
+                self.runner.state_mut().update_workspace(|ws| {
+                    let events = ws.finish_setup();
+                    ((), events)
+                });
+                self.runner.state_mut().take_workspace_events();
+                self.runner.resize(DEFAULT_WIDTH, DEFAULT_HEIGHT);
+                self.settle();
+                Ok(Value::Null)
+            }
+            "type" => {
+                let text = args["text"]
+                    .as_str()
+                    .ok_or_else(|| "type requires `text`".to_owned())?;
+                if !self.in_tree {
+                    for ch in text.chars() {
+                        let ev = KeyEvent {
+                            key: Key::Text(ch.to_string()),
+                            mods: Mods::default(),
+                        };
+                        self.runner.send_key(ev);
+                    }
+                }
+                self.settle();
+                Ok(Value::Null)
+            }
+            "key" => {
+                let keystrokes = args["keystrokes"]
+                    .as_str()
+                    .ok_or_else(|| "key requires `keystrokes`".to_owned())?;
+                if !self.in_tree {
+                    let key = match keystrokes.to_ascii_lowercase().as_str() {
+                        "escape" | "esc" => Key::Escape,
+                        "enter" | "return" => Key::Enter,
+                        "tab" => Key::Tab,
+                        "backspace" => Key::Backspace,
+                        "left" => Key::Left,
+                        "right" => Key::Right,
+                        "up" => Key::Up,
+                        "down" => Key::Down,
+                        other => Key::Text(other.to_owned()),
+                    };
+                    self.runner.send_key(KeyEvent {
+                        key,
+                        mods: Mods::default(),
+                    });
+                }
+                self.settle();
+                Ok(Value::Null)
+            }
+            "host_update" => {
+                let raw = args["update"].clone();
+                let update: HostUpdate = serde_json::from_value(raw)
+                    .map_err(|error| format!("invalid HostUpdate: {error}"))?;
+                self.runner.state_mut().apply_host_update(&update, 0);
+                self.settle();
+                Ok(Value::Null)
+            }
+            "elements" => {
+                let list: Vec<Value> = self
+                    .probed_boxes()
+                    .into_iter()
+                    .map(|b| {
+                        json!({
+                            "id": b.id,
+                            "kind": b.kind,
+                            "text": b.text,
+                            "x": b.rect.x,
+                            "y": b.rect.y,
+                            "w": b.rect.width,
+                            "h": b.rect.height,
+                        })
+                    })
+                    .collect();
+                Ok(Value::Array(list))
+            }
+            "route" => Ok(json!(self.runner.state().route_debug())),
+            "events" => {
+                let events: Vec<Value> = self
+                    .runner
+                    .state()
+                    .pending_workspace_events
+                    .iter()
+                    .filter_map(|e| serde_json::to_value(e).ok())
+                    .collect();
+                Ok(Value::Array(events))
+            }
+            "take_events" => {
+                let drained: Vec<WorkspaceEvent> =
+                    self.runner.state_mut().take_workspace_events();
+                let events: Vec<Value> = drained
+                    .iter()
+                    .filter_map(|e| serde_json::to_value(e).ok())
+                    .collect();
+                Ok(Value::Array(events))
+            }
+            "assert_visible" => {
+                let selector = args["selector"].as_str().ok_or_else(|| {
+                    "assert_visible requires `selector`".to_owned()
+                })?;
+                let found = self.find_element(selector)?;
+                if found.rect.width <= 0.0 || found.rect.height <= 0.0 {
+                    return Err(format!(
+                        "element {selector:?} has zero size ({}x{})",
+                        found.rect.width, found.rect.height
+                    ));
+                }
+                Ok(Value::Null)
             }
             "assert_text" => {
-                let needle = args
-                    .get("text")
-                    .and_then(Value::as_str)
-                    .unwrap_or("");
-                match self.runner.execute(RunnerCommand::Elements) {
-                    RunnerResponse::Elements { elements, .. } => {
-                        let found =
-                            elements.iter().any(|el| el.text.contains(needle));
-                        if found {
-                            Ok(json!({ "ok": true }))
-                        } else {
-                            Err(format!("text '{needle}' not found"))
-                        }
-                    }
-                    RunnerResponse::Error { message } => Err(message),
-                    _ => Err("failed to query elements".to_owned()),
+                let needle = args["text"]
+                    .as_str()
+                    .ok_or_else(|| "assert_text requires `text`".to_owned())?;
+                let elements = self.probed_boxes();
+                if elements.iter().any(|el| el.text.contains(needle)) {
+                    return Ok(Value::Null);
                 }
+                Err(format!(
+                    "text {needle:?} not found at {}x{} ({})",
+                    self.width,
+                    self.height,
+                    self.mode_label()
+                ))
             }
             "assert_layout_clean" => {
-                match self.runner.execute(RunnerCommand::Elements) {
-                    RunnerResponse::Elements { overflow_ids, .. } => {
-                        if overflow_ids.is_empty() {
-                            Ok(json!({ "ok": true }))
-                        } else {
-                            Err(format!(
-                                "layout overflow ids: {}",
-                                overflow_ids.join(", ")
-                            ))
-                        }
+                let (boxes, width) = self.on_screen();
+                let refs: Vec<(&str, ProbeRect)> =
+                    boxes.iter().map(|b| (b.kind, b.rect)).collect();
+                let mut problems = Vec::new();
+                for b in &boxes {
+                    if runs_out_rect(b.kind, b.rect, refs.iter().copied(), width) {
+                        problems.push(format!(
+                            "{}({:?}): x={:.0}..{:.0} exceeds width {width:.0}",
+                            b.kind,
+                            b.id,
+                            b.rect.x,
+                            b.rect.x + b.rect.width,
+                        ));
                     }
-                    RunnerResponse::Error { message } => Err(message),
-                    _ => Err("failed to check layout".to_owned()),
+                }
+                if problems.is_empty() {
+                    Ok(Value::Null)
+                } else {
+                    Err(format!(
+                        "layout violations at {}x{} ({}):\n  - {}",
+                        self.width,
+                        self.height,
+                        self.mode_label(),
+                        problems.join("\n  - ")
+                    ))
                 }
             }
-            "__failure_context" => match self.runner.execute(RunnerCommand::State) {
-                RunnerResponse::Ok { state } => Ok(json!({
-                    "route": state.route,
-                    "viewport_width": state.viewport_width,
-                })),
-                _ => Ok(json!({})),
-            },
-            "preview" | "click_xy" | "type" | "key" | "host_update" => {
-                Ok(json!({ "ok": true }))
+            "__failure_context" => {
+                let mut out = String::new();
+                let boxes = self.probed_boxes();
+                let _ = writeln!(
+                    out,
+                    "Rune screen snapshot ({}x{}, {}, {} elements):",
+                    self.width,
+                    self.height,
+                    self.mode_label(),
+                    boxes.len()
+                );
+                for (i, b) in boxes.iter().take(24).enumerate() {
+                    let _ = writeln!(
+                        out,
+                        "  [{i}] {}({:?}) x={:.0}..{:.0} y={:.0}..{:.0} {:?}",
+                        b.kind,
+                        b.id,
+                        b.rect.x,
+                        b.rect.x + b.rect.width,
+                        b.rect.y,
+                        b.rect.y + b.rect.height,
+                        b.text,
+                    );
+                }
+                Ok(Value::String(out))
             }
-            other => Err(format!("unknown screen command: {other}")),
+            other => Err(format!("unknown tools.ui op {other:?}")),
         }
-    }
-}
-
-fn map_screen_to_route(screen: &str) -> &str {
-    match screen {
-        s if s.starts_with("inbox") => "inbox",
-        "runs" | "history" => "runs",
-        "more" | "plugins" | "models" | "phones" => "more",
-        "new" => "new",
-        _ => "run",
     }
 }

@@ -16,22 +16,27 @@ test-harness = [
   "dep:heiko-google",
   "dep:heiko-plugins",
   "dep:heiko-sqlite",
+  "dep:heiko-ui-kit-rune",
   "dep:heiko-ui-rune",
   "dep:heiko-ui-tree-rune",
   "dep:heiko-vcs-host",
+  "dep:rune",
 ]
 
 [dependencies]
 anyhow.workspace = true
 base64.workspace = true
+heiko-agents.workspace = true
 heiko-agents-host = { workspace = true, optional = true }
 heiko-codemode-host = { workspace = true, optional = true }
 heiko-google = { workspace = true, optional = true }
 heiko-plugins = { workspace = true, optional = true }
 heiko-sqlite = { workspace = true, optional = true }
+heiko-ui-kit-rune = { workspace = true, optional = true }
 heiko-ui-rune = { workspace = true, optional = true }
 heiko-ui-tree-rune = { workspace = true, optional = true }
 heiko-vcs-host = { workspace = true, optional = true }
+rune = { workspace = true, features = ["tooling"], optional = true }
 serde_json.workspace = true
 tempfile.workspace = true
 tokio = { workspace = true, features = ["fs", "rt-multi-thread", "time"] }
