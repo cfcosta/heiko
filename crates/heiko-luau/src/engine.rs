@@ -221,11 +221,28 @@ async fn drive(
         }
         lua.set_memory_limit(MEMORY_LIMIT)?;
         set_interrupt(&lua, state);
-        let function = lua
+        let function = match lua
             .load(code)
             .set_name(format!("={CHUNK}"))
             .set_mode(ChunkMode::Text)
-            .into_function()?;
+            .into_function()
+        {
+            Ok(function) => function,
+            Err(error @ mlua::Error::SyntaxError { .. }) => {
+                if let Some(repaired) = repair_js_syntax(code)
+                    && let Ok(function) = lua
+                        .load(&repaired)
+                        .set_name(format!("={CHUNK}"))
+                        .set_mode(ChunkMode::Text)
+                        .into_function()
+                {
+                    function
+                } else {
+                    return Err(error);
+                }
+            }
+            Err(error) => return Err(error),
+        };
         let thread = lua.create_thread(function)?;
         state.own(&thread);
         Ok(thread)
@@ -426,6 +443,455 @@ fn with_syntax_hints(code: &str, mut message: String) -> String {
         message.push_str(&hints.join(" "));
     }
     message
+}
+
+const LUAU_KEYWORDS: &[&str] = &[
+    "and", "break", "do", "else", "elseif", "end", "false", "for", "function",
+    "if", "in", "local", "nil", "not", "or", "repeat", "return", "then",
+    "true", "until", "while",
+];
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum BraceKind {
+    Value,
+    Type,
+}
+
+struct BraceFrame {
+    kind: BraceKind,
+    parens: usize,
+    brackets: usize,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum PrevSig {
+    StartOrStmt,
+    Export,
+    TypeIntro,
+    Other,
+}
+
+fn long_bracket_eqs(bytes: &[u8]) -> Option<usize> {
+    if bytes.first() != Some(&b'[') {
+        return None;
+    }
+    let eqs = bytes[1..].iter().take_while(|&&b| b == b'=').count();
+    (bytes.get(1 + eqs) == Some(&b'[')).then_some(eqs)
+}
+
+fn skip_long_bracket(bytes: &[u8], start: usize, eqs: usize) -> usize {
+    let mut i = start + 2 + eqs;
+    while i < bytes.len() {
+        if bytes[i] == b']'
+            && bytes[i + 1..].iter().take_while(|&&b| b == b'=').count() == eqs
+            && bytes.get(i + 1 + eqs) == Some(&b']')
+        {
+            return i + 2 + eqs;
+        }
+        i += 1;
+    }
+    bytes.len()
+}
+
+fn skip_quoted(bytes: &[u8], start: usize) -> usize {
+    let quote = bytes[start];
+    let mut i = start + 1;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'\\' => i = (i + 2).min(bytes.len()),
+            b if b == quote || b == b'\n' => return (i + 1).min(bytes.len()),
+            _ => i += 1,
+        }
+    }
+    bytes.len()
+}
+
+fn skip_backtick(bytes: &[u8], start: usize) -> usize {
+    let mut i = start + 1;
+    let mut braces = 0usize;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'\\' => i = (i + 2).min(bytes.len()),
+            b'`' if braces == 0 => return i + 1,
+            b'{' => {
+                braces += 1;
+                i += 1;
+            }
+            b'}' if braces > 0 => {
+                braces -= 1;
+                i += 1;
+            }
+            _ => i += 1,
+        }
+    }
+    bytes.len()
+}
+
+fn skip_trivia(bytes: &[u8], mut i: usize) -> usize {
+    while i < bytes.len() {
+        if bytes[i].is_ascii_whitespace() {
+            i += 1;
+        } else if bytes[i..].starts_with(b"--") {
+            if let Some(eqs) = long_bracket_eqs(&bytes[i + 2..]) {
+                i = skip_long_bracket(bytes, i + 2, eqs);
+            } else {
+                i += 2;
+                while i < bytes.len() && bytes[i] != b'\n' {
+                    i += 1;
+                }
+            }
+        } else {
+            break;
+        }
+    }
+    i
+}
+
+fn is_ident_start(b: u8) -> bool {
+    b.is_ascii_alphabetic() || b == b'_'
+}
+
+fn is_ident_continue(b: u8) -> bool {
+    b.is_ascii_alphanumeric() || b == b'_'
+}
+
+fn looks_like_tight_method_call(bytes: &[u8], colon_at: usize) -> bool {
+    let after = colon_at + 1;
+    if after >= bytes.len() || !is_ident_start(bytes[after]) {
+        return false;
+    }
+    let mut end = after + 1;
+    while end < bytes.len() && is_ident_continue(bytes[end]) {
+        end += 1;
+    }
+    let next = skip_trivia(bytes, end);
+    matches!(bytes.get(next), Some(b'(' | b'"' | b'\'' | b'{'))
+        || bytes.get(next..).and_then(long_bracket_eqs).is_some()
+}
+
+fn wrap_long_bracket(body: &str) -> String {
+    let mut eqs = 1usize;
+    loop {
+        let close = format!("]{}]", "=".repeat(eqs));
+        if !body.contains(&close) {
+            let eq = "=".repeat(eqs);
+            let lead_nl = if body.starts_with('\n') || body.starts_with("\r\n")
+            {
+                "\n"
+            } else {
+                ""
+            };
+            return format!("[{eq}[{lead_nl}{body}]{eq}]");
+        }
+        eqs += 1;
+    }
+}
+
+/// Fallback lexical repair invoked strictly when unmodified `code` fails
+/// `lua.load` with a `SyntaxError`. Rewrites unambiguous JS/JSON table-value
+/// colons (`{ key: val }`, `{ "key": val }`) to Luau `=` / `["key"] =`,
+/// multi-line `{`-free backtick strings to `[=[...]=]`, and `!=` to `~=`
+/// outside strings, comments, and Luau type annotations.
+fn repair_js_syntax(code: &str) -> Option<String> {
+    let bytes = code.as_bytes();
+    let mut out = String::with_capacity(code.len() + 16);
+    let mut braces: Vec<BraceFrame> = Vec::new();
+    let mut top_parens = 0usize;
+    let mut at_field_start = false;
+    let mut in_type_alias_header = false;
+    let mut prev_sig = PrevSig::StartOrStmt;
+    let mut changed = false;
+    let mut i = 0usize;
+
+    while i < bytes.len() {
+        let b = bytes[i];
+        if b.is_ascii_whitespace() {
+            let start = i;
+            i += 1;
+            while i < bytes.len() && bytes[i].is_ascii_whitespace() {
+                i += 1;
+            }
+            out.push_str(&code[start..i]);
+            continue;
+        }
+        if bytes[i..].starts_with(b"--") {
+            let end = if let Some(eqs) = long_bracket_eqs(&bytes[i + 2..]) {
+                skip_long_bracket(bytes, i + 2, eqs)
+            } else {
+                let mut j = i + 2;
+                while j < bytes.len() && bytes[j] != b'\n' {
+                    j += 1;
+                }
+                j
+            };
+            out.push_str(&code[i..end]);
+            i = end;
+            continue;
+        }
+        if let Some(eqs) = long_bracket_eqs(&bytes[i..]) {
+            let end = skip_long_bracket(bytes, i, eqs);
+            out.push_str(&code[i..end]);
+            i = end;
+            at_field_start = false;
+            prev_sig = PrevSig::Other;
+            continue;
+        }
+        if b == b'"' || b == b'\'' {
+            let end = skip_quoted(bytes, i);
+            let in_value_field = braces.last().is_some_and(|f| {
+                f.kind == BraceKind::Value && f.parens == 0 && f.brackets == 0
+            }) && at_field_start;
+            if in_value_field {
+                let after_ws = skip_trivia(bytes, end);
+                if bytes.get(after_ws) == Some(&b':')
+                    && bytes.get(after_ws + 1) != Some(&b':')
+                {
+                    out.push('[');
+                    out.push_str(&code[i..end]);
+                    out.push_str("] =");
+                    i = after_ws + 1;
+                    at_field_start = false;
+                    prev_sig = PrevSig::Other;
+                    changed = true;
+                    continue;
+                }
+            }
+            out.push_str(&code[i..end]);
+            i = end;
+            at_field_start = false;
+            prev_sig = PrevSig::Other;
+            continue;
+        }
+        if b == b'`' {
+            let end = skip_backtick(bytes, i);
+            if end <= bytes.len()
+                && bytes.get(end.saturating_sub(1)) == Some(&b'`')
+                && end >= i + 2
+            {
+                let inner = &code[i + 1..end - 1];
+                if inner.contains('\n')
+                    && !inner.contains('{')
+                    && !inner.contains("\\`")
+                {
+                    out.push_str(&wrap_long_bracket(inner));
+                    i = end;
+                    at_field_start = false;
+                    prev_sig = PrevSig::Other;
+                    changed = true;
+                    continue;
+                }
+            }
+            out.push_str(&code[i..end]);
+            i = end;
+            at_field_start = false;
+            prev_sig = PrevSig::Other;
+            continue;
+        }
+        if is_ident_start(b) {
+            let mut end = i + 1;
+            while end < bytes.len() && is_ident_continue(bytes[end]) {
+                end += 1;
+            }
+            let ident = &code[i..end];
+            let in_value_field = braces.last().is_some_and(|f| {
+                f.kind == BraceKind::Value && f.parens == 0 && f.brackets == 0
+            }) && at_field_start;
+            if in_value_field && !LUAU_KEYWORDS.contains(&ident) {
+                let after_ws = skip_trivia(bytes, end);
+                if bytes.get(after_ws) == Some(&b':')
+                    && bytes.get(after_ws + 1) != Some(&b':')
+                    && !(after_ws == end
+                        && looks_like_tight_method_call(bytes, after_ws))
+                {
+                    out.push_str(ident);
+                    out.push_str(&code[end..after_ws]);
+                    out.push('=');
+                    i = after_ws + 1;
+                    at_field_start = false;
+                    prev_sig = PrevSig::Other;
+                    changed = true;
+                    continue;
+                }
+            }
+            out.push_str(ident);
+            i = end;
+            at_field_start = false;
+            if braces.is_empty() && top_parens == 0 {
+                if ident == "export" && prev_sig == PrevSig::StartOrStmt {
+                    prev_sig = PrevSig::Export;
+                    continue;
+                }
+                if ident == "type"
+                    && matches!(
+                        prev_sig,
+                        PrevSig::StartOrStmt | PrevSig::Export
+                    )
+                {
+                    let after_ws = skip_trivia(bytes, i);
+                    if bytes.get(after_ws).is_some_and(|&c| is_ident_start(c)) {
+                        in_type_alias_header = true;
+                        prev_sig = PrevSig::Other;
+                        continue;
+                    }
+                }
+            }
+            prev_sig = if matches!(
+                ident,
+                "return"
+                    | "do"
+                    | "then"
+                    | "else"
+                    | "elseif"
+                    | "repeat"
+                    | "local"
+            ) {
+                in_type_alias_header = false;
+                PrevSig::StartOrStmt
+            } else {
+                PrevSig::Other
+            };
+            continue;
+        }
+        if b == b'!' && bytes.get(i + 1) == Some(&b'=') {
+            out.push_str("~=");
+            i += 2;
+            at_field_start = false;
+            prev_sig = PrevSig::Other;
+            changed = true;
+            continue;
+        }
+        if b == b':' && bytes.get(i + 1) == Some(&b':') {
+            out.push_str("::");
+            i += 2;
+            at_field_start = false;
+            prev_sig = PrevSig::TypeIntro;
+            continue;
+        }
+        if b == b'-' && bytes.get(i + 1) == Some(&b'>') {
+            out.push_str("->");
+            i += 2;
+            at_field_start = false;
+            prev_sig = PrevSig::TypeIntro;
+            continue;
+        }
+        match b {
+            b':' => {
+                out.push(':');
+                i += 1;
+                at_field_start = false;
+                prev_sig = PrevSig::TypeIntro;
+            }
+            b'=' if !matches!(bytes.get(i + 1), Some(b'=')) => {
+                out.push('=');
+                i += 1;
+                at_field_start = false;
+                if in_type_alias_header && braces.is_empty() && top_parens == 0
+                {
+                    in_type_alias_header = false;
+                    prev_sig = PrevSig::TypeIntro;
+                } else {
+                    prev_sig = PrevSig::Other;
+                }
+            }
+            b'{' => {
+                out.push('{');
+                i += 1;
+                let kind =
+                    if braces.last().is_some_and(|f| f.kind == BraceKind::Type)
+                        || prev_sig == PrevSig::TypeIntro
+                    {
+                        BraceKind::Type
+                    } else {
+                        BraceKind::Value
+                    };
+                braces.push(BraceFrame {
+                    kind,
+                    parens: 0,
+                    brackets: 0,
+                });
+                at_field_start = kind == BraceKind::Value;
+                prev_sig = PrevSig::Other;
+            }
+            b'}' => {
+                out.push('}');
+                i += 1;
+                braces.pop();
+                at_field_start = false;
+                prev_sig = PrevSig::Other;
+            }
+            b'(' => {
+                out.push('(');
+                i += 1;
+                match braces.last_mut() {
+                    Some(frame) => frame.parens += 1,
+                    None => top_parens += 1,
+                }
+                at_field_start = false;
+                prev_sig = PrevSig::Other;
+            }
+            b')' => {
+                out.push(')');
+                i += 1;
+                match braces.last_mut() {
+                    Some(frame) => {
+                        frame.parens = frame.parens.saturating_sub(1)
+                    }
+                    None => top_parens = top_parens.saturating_sub(1),
+                }
+                at_field_start = false;
+                prev_sig = PrevSig::Other;
+            }
+            b'[' => {
+                out.push('[');
+                i += 1;
+                if let Some(frame) = braces.last_mut() {
+                    frame.brackets += 1;
+                }
+                at_field_start = false;
+                prev_sig = PrevSig::Other;
+            }
+            b']' => {
+                out.push(']');
+                i += 1;
+                if let Some(frame) = braces.last_mut() {
+                    frame.brackets = frame.brackets.saturating_sub(1);
+                }
+                at_field_start = false;
+                prev_sig = PrevSig::Other;
+            }
+            b',' | b';' => {
+                out.push(b as char);
+                i += 1;
+                if let Some(frame) = braces.last() {
+                    at_field_start = frame.kind == BraceKind::Value
+                        && frame.parens == 0
+                        && frame.brackets == 0;
+                    prev_sig = PrevSig::Other;
+                } else {
+                    at_field_start = false;
+                    if b == b';' {
+                        in_type_alias_header = false;
+                        prev_sig = PrevSig::StartOrStmt;
+                    } else {
+                        prev_sig = PrevSig::Other;
+                    }
+                }
+            }
+            b'|' | b'&' if prev_sig == PrevSig::TypeIntro => {
+                out.push(b as char);
+                i += 1;
+            }
+            _ => {
+                let ch = code[i..].chars().next().expect("non-empty slice");
+                out.push(ch);
+                i += ch.len_utf8();
+                at_field_start = false;
+                prev_sig = PrevSig::Other;
+            }
+        }
+    }
+
+    changed.then_some(out)
 }
 
 /// Everything a script's globals share.
