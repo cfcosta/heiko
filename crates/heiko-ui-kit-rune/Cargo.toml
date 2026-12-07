@@ -1,0 +1,19 @@
+[package]
+autotests = false
+name = "heiko-ui-kit-rune"
+description = "heiko's flat-printed design language and shared interactive widgets in Rune."
+version.workspace = true
+edition.workspace = true
+repository.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+heiko-terminal.workspace = true
+heiko-ui-data.workspace = true
+qrcode.workspace = true
+rune.workspace = true
+rune-kit.workspace = true
+
+[dev-dependencies]
+hegeltest.workspace = true

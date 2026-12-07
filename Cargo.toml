@@ -203,11 +203,36 @@ heiko = { path = "crates/heiko", version = "0.1.0" }
 heiko-ui = { path = "crates/heiko-ui", version = "0.1.0" }
 heiko-ui-data = { path = "crates/heiko-ui-data", version = "0.1.0" }
 heiko-ui-kit = { path = "crates/heiko-ui-kit", version = "0.1.0" }
+heiko-ui-kit-rune = { path = "crates/heiko-ui-kit-rune", version = "0.1.0" }
 heiko-ui-tree = { path = "crates/heiko-ui-tree", version = "0.1.0" }
+heiko-ui-tree-rune = { path = "crates/heiko-ui-tree-rune", version = "0.1.0" }
 heiko-ui-plugin = { path = "crates/heiko-ui-plugin", version = "0.1.0" }
 heiko-ui-remote = { path = "crates/heiko-ui-remote", version = "0.1.0" }
+heiko-ui-rune = { path = "crates/heiko-ui-rune", version = "0.1.0" }
 heiko-plugins = { path = "crates/heiko-plugins", version = "0.1.0" }
 heiko-demo = { path = "crates/heiko-demo", version = "0.1.0" }
+# Rune cross-platform GPU UI framework (macOS, Windows, Linux, iOS, Android, Web).
+rune = { git = "https://github.com/anomalyco/rune", rev = "3018a88da09b6aeaea6f3cc432474719e6b82274", default-features = false, features = [
+  "accessibility",
+  "dbus",
+  "metal-backend",
+  "svg",
+  "wayland-csd-frame",
+  "wayland-csd-title",
+  "x11",
+] }
+rune-kit = { git = "https://github.com/anomalyco/rune", rev = "3018a88da09b6aeaea6f3cc432474719e6b82274" }
+
+[patch.crates-io]
+winit = { git = "https://github.com/anomalyco/rune", rev = "3018a88da09b6aeaea6f3cc432474719e6b82274" }
+sctk-adwaita = { git = "https://github.com/anomalyco/rune", rev = "3018a88da09b6aeaea6f3cc432474719e6b82274" }
+parley_engine = { git = "https://github.com/anomalyco/rune", rev = "3018a88da09b6aeaea6f3cc432474719e6b82274" }
+wgpu-hal = { git = "https://github.com/anomalyco/rune", rev = "3018a88da09b6aeaea6f3cc432474719e6b82274" }
+naga = { git = "https://github.com/anomalyco/rune", rev = "3018a88da09b6aeaea6f3cc432474719e6b82274" }
+accesskit_windows = { git = "https://github.com/anomalyco/rune", rev = "3018a88da09b6aeaea6f3cc432474719e6b82274" }
+accesskit_macos = { git = "https://github.com/anomalyco/rune", rev = "3018a88da09b6aeaea6f3cc432474719e6b82274" }
+accesskit_atspi_common = { git = "https://github.com/anomalyco/rune", rev = "3018a88da09b6aeaea6f3cc432474719e6b82274" }
+accesskit_unix = { git = "https://github.com/anomalyco/rune", rev = "3018a88da09b6aeaea6f3cc432474719e6b82274" }
 
 # What CI builds the tests with: release, but heiko's own
 # crates at opt-level 1. They are most of a test build's compile time
