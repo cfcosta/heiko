@@ -9,8 +9,7 @@ use crate::{UiPlugin, tree::Node, view::ViewCx};
 /// contribution gets, `Out` what it gives back.
 ///
 /// Whoever owns a surface declares its points: `heiko-ui` declares its
-/// own ([`crate::points`]), and a plugin declares points on its pages
-/// with [`Manifest::point`]. A point is its owner's public API.
+/// own ([`crate::points`]). A point is its owner's public API.
 pub struct Point<Cx: 'static, Out: 'static = Node> {
     pub name: &'static str,
     marker: PhantomData<fn(&Cx) -> Out>,
@@ -270,7 +269,6 @@ pub(crate) struct ListedKeys<P: UiPlugin> {
 /// Everything a plugin adds to the interface.
 pub struct Manifest<P: UiPlugin> {
     pub(crate) pages: Vec<Page<P>>,
-    pub(crate) points: Vec<&'static str>,
     pub(crate) contributions: Vec<Contribution<P>>,
     pub(crate) commands: Vec<SlashCommand<P>>,
     pub(crate) listed: Option<Listed<P>>,
@@ -289,7 +287,6 @@ impl<P: UiPlugin> Manifest<P> {
     pub fn new() -> Self {
         Self {
             pages: Vec::new(),
-            points: Vec::new(),
             contributions: Vec::new(),
             commands: Vec::new(),
             listed: None,
@@ -352,13 +349,6 @@ impl<P: UiPlugin> Manifest<P> {
 
     pub fn page(mut self, page: Page<P>) -> Self {
         self.pages.push(page);
-        self
-    }
-
-    /// Declares a point on the plugin's own surfaces, for others to
-    /// contribute to.
-    pub fn point<Cx, Out>(mut self, point: Point<Cx, Out>) -> Self {
-        self.points.push(point.name);
         self
     }
 

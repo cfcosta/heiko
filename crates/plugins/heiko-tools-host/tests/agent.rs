@@ -13,7 +13,6 @@ use heiko_ai::message::{InputBlock, Message};
 use heiko_store::Entry;
 use heiko_testing::scripted::ScriptedModel;
 use heiko_tools_host::{
-    coding_tools,
     path::Root,
     plugin::{CodingTools, Tool},
 };
@@ -131,29 +130,15 @@ fn tool_names(
     tools.iter().map(|tool| tool.name()).collect()
 }
 
-/// `coding_tools` and the plugin offer the same eight tools, in pi's
-/// order, the plugin with `artifact_read` for scripts after them; `only`
-/// and `without` pick a subset, and the order stays pi's whatever order
-/// the subset was named in.
+/// The plugin offers all eight tools in pi's order, with `artifact_read`
+/// for scripts after them; `only` and `without` pick a subset, and the
+/// order stays pi's whatever order the subset was named in.
 #[test]
 fn the_plugin_picks_tools_in_pis_order() {
     use heiko_agent::plugin::Plugin;
     let root = Root::new("/tmp");
     let all = CodingTools::new(root.clone());
     assert_eq!(all.name(), heiko_tools::ui::NAME);
-    assert_eq!(
-        tool_names(&coding_tools(&root)),
-        [
-            "read",
-            "exec_command",
-            "write_stdin",
-            "edit",
-            "write",
-            "grep",
-            "find",
-            "ls"
-        ]
-    );
     assert_eq!(
         tool_names(&all.tools()),
         [

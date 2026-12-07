@@ -134,8 +134,6 @@ pub enum VcsError {
     Panicked(String),
     #[error("The vcs thread has stopped")]
     Stopped,
-    #[error("Cannot start the vcs thread: {0}")]
-    Thread(#[source] io::Error),
     #[error("The working-copy commit {0} is immutable")]
     Immutable(String),
     #[error(

@@ -65,18 +65,6 @@ impl HostConfig {
             .unwrap_or_else(|_| std::env::temp_dir().join("heiko"))
     }
 
-    pub fn default_store() -> PathBuf {
-        Self::data_dir().join("runs.db")
-    }
-
-    pub fn default_repos() -> PathBuf {
-        Self::data_dir().join("repos")
-    }
-
-    pub fn default_project_list() -> PathBuf {
-        Self::data_dir().join("projects.json")
-    }
-
     /// `models.json` in heiko's config directory.
     pub fn default_settings() -> PathBuf {
         Credentials::default_dir().dir.join("models.json")

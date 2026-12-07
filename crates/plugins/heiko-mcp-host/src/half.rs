@@ -616,7 +616,6 @@ impl Host {
         let plugin = McpPlugin::from_connections(
             connections,
             loaded.sources.errors.clone(),
-            loaded.sources.pending.clone(),
         );
         scopes.built.insert(
             scope,
@@ -690,7 +689,6 @@ impl Host {
                     })
                     .filter(|connection| connection.started())
                     .collect(),
-                Vec::new(),
                 Vec::new(),
             )
         });

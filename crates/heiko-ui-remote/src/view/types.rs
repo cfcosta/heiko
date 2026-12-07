@@ -81,10 +81,6 @@ impl Origin {
             Self::SubAgent { parent } => Some(parent),
         }
     }
-
-    pub fn is_fork(&self) -> bool {
-        matches!(self, Self::Fork { .. })
-    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -287,8 +283,6 @@ pub struct ToolCard {
     /// What the call sent and returned, for the tool's plugin to draw.
     /// Shared: cloning a card, and handing it to plugins, is cheap.
     pub data: std::sync::Arc<CallData>,
-    /// The plugin that added the tool, when a plugin did.
-    pub from_plugin: Option<String>,
     /// What a context rewrite left of the call, when it dropped some.
     pub dropped: Option<Dropped>,
     /// What a plugin cut from the call's result, when it did.
@@ -352,7 +346,6 @@ impl ToolCard {
                 later: call.later.clone(),
                 ..CallData::default()
             }),
-            from_plugin: None,
             dropped: None,
             cut: None,
             size: 0,
@@ -565,20 +558,9 @@ pub enum RunUpdate {
     Event(RunEvent),
     /// The user's message. Run events never carry it.
     User(String),
-    Note(PluginNote),
     Plan(Vec<PlanField>),
     Plugins(Vec<PluginStatus>),
     Limits(Limits),
-    Context(ContextWindow),
-    Tool {
-        call_id: String,
-        state: ToolState,
-    },
-    /// The plugin that added a tool, for its card's tag.
-    ToolPlugin {
-        call_id: String,
-        plugin: String,
-    },
 }
 
 impl From<RunEvent> for RunUpdate {

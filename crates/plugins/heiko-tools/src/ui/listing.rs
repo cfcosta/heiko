@@ -47,11 +47,6 @@ impl Listed {
     pub fn is_dir(&self) -> bool {
         self.entry.kind.is_dir()
     }
-
-    /// `.git` and `.jj`: the version control's own directories.
-    pub fn is_vcs(&self) -> bool {
-        self.is_dir() && [".git", ".jj"].contains(&self.entry.name.as_str())
-    }
 }
 
 impl DirListing {

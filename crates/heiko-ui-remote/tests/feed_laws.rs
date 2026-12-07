@@ -20,7 +20,6 @@ fn call(n: usize, state: ToolState) -> Item {
         summary: String::new(),
         state,
         data: Arc::new(CallData::default()),
-        from_plugin: None,
         dropped: None,
         cut: None,
         size: 0,

@@ -4,7 +4,6 @@
 
 use heiko_ui_plugin::{
     Declaration,
-    Link,
     Manifest,
     Page,
     UiPlugin,
@@ -54,26 +53,6 @@ pub fn keyed<P: UiPlugin>(view: &ViewCx<'_, P>) -> bool {
         .and_then(Value::as_bool)
         .unwrap_or(false)
 }
-
-/// The page where the person saves the TypeSafe key, for another
-/// plugin's button.
-pub fn key_page() -> Link {
-    Link::to(NAME, KEY_PAGE)
-}
-
-/// What a plugin that asks the decider says of itself on the Plugins screen:
-/// `what` it does, and that it needs a TypeSafe key when there is none.
-pub fn needs_decide(decide: bool, what: &str) -> String {
-    if decide {
-        format!("{what}, with the decider")
-    } else {
-        format!("{what}: needs a TypeSafe key (Models)")
-    }
-}
-
-/// What a plugin that asks the decider says in a run's plugin list when there is
-/// no TypeSafe key.
-pub const NO_KEY: &str = "off · no TypeSafe key";
 
 const KEY_PAGE: &str = "key";
 

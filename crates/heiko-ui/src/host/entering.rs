@@ -15,20 +15,11 @@ use heiko_ui_plugin::{
 
 use super::*;
 
-/// What the host keeps of a run it built: its workspace and the repositories
-/// its tools reach.
-#[allow(dead_code)]
-pub(super) struct Working {
-    pub(super) home: Arc<dyn RunWorkspace>,
-    pub(super) repos: RunRepos,
-}
-
 /// A run's agent as [`Host::agent_for_run`] built it.
 pub(super) struct Built {
     pub(super) agent: Agent,
     /// The name of its workspace, the same in each repository.
     pub(super) workspace: String,
-    pub(super) working: Working,
     /// The other repositories it works in, by name.
     pub(super) others: Vec<String>,
 }
@@ -36,7 +27,6 @@ pub(super) struct Built {
 /// What [`Host::track`] keeps of a [`Built`] run once it started.
 pub(super) struct Tracked {
     pub(super) workspace: String,
-    pub(super) working: Working,
     pub(super) others: Vec<String>,
 }
 
@@ -44,7 +34,6 @@ impl Built {
     pub(super) fn tracked(self) -> Tracked {
         Tracked {
             workspace: self.workspace,
-            working: self.working,
             others: self.others,
         }
     }

@@ -153,8 +153,4 @@ impl Store {
     pub fn writes(&self) -> &Writes {
         &self.writes
     }
-
-    pub fn into_writes(self) -> Writes {
-        self.writes
-    }
 }

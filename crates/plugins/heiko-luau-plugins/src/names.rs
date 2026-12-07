@@ -2,12 +2,10 @@
 //! kind's runs leaving one out, the demo, tests (ADR 0051). Plain strings, not
 //! the list: `plugins/built-in.toml` is what heiko comes with.
 
-pub const AGENTS_FILE: &str = "heiko-agents-file";
 pub const AGENTS_POLICY: &str = "heiko-agents-policy";
 pub const AGENTS_TOOLS: &str = "heiko-agents-tools";
 pub const ASK: &str = "heiko-ask";
 pub const COMPACTION: &str = "heiko-compaction";
-pub const COMPACTION_CHAIN: &str = "heiko-compaction-chain";
 pub const CONSTITUTION: &str = "heiko-constitution";
 pub const FAST_COMPACTION: &str = "heiko-fast-compaction";
 pub const GITHUB: &str = "heiko-github";
@@ -15,7 +13,6 @@ pub const GOAL: &str = "heiko-goal";
 pub const ISSUES: &str = "heiko-issues";
 pub const MEMORY: &str = "heiko-memory";
 pub const NOTIFY: &str = "heiko-notify";
-pub const ORCHESTRATE: &str = "heiko-orchestrate";
 pub const PR_DRAFT: &str = "heiko-pr-draft";
 pub const REASONING: &str = "heiko-reasoning";
 pub const SCHEDULE: &str = "heiko-schedule";

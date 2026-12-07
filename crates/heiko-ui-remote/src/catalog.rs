@@ -158,11 +158,6 @@ impl Catalog {
         self.projects.iter_mut().find(|project| &project.id == id)
     }
 
-    /// The project named `name`, hidden or not.
-    pub fn project_named(&self, name: &str) -> Option<&Project> {
-        self.projects.iter().find(|project| project.name == name)
-    }
-
     /// What `id` is called: the project's name, or nothing when the
     /// catalog has none such.
     pub fn project_name(&self, id: &ProjectId) -> &str {
@@ -210,14 +205,6 @@ impl Catalog {
     pub fn in_project(&self, project: &ProjectId, repo: &RepoId) -> bool {
         self.project(project)
             .is_some_and(|project| project.repos.contains(repo))
-    }
-
-    /// The project of one of heiko's own repositories, by the
-    /// repository's name: an agent's, the plugins repository's.
-    pub fn project_of_kind(&self, name: &str) -> Option<&Project> {
-        let repo = self.repo(name)?;
-        repo.kind.as_ref()?;
-        self.project(&repo.project)
     }
 
     /// Holds what [`Project::repos`] and [`Repo::project`] say together:

@@ -462,28 +462,6 @@ impl Body {
     }
 }
 
-/// A diffstat's five squares: green by the share of lines added, red by
-/// the share removed.
-pub fn diffstat(added: usize, removed: usize) -> Node {
-    use heiko_ui_data::diff;
-    let (green, red) = diff::squares(added, removed);
-    let squares = |count: usize, tone| Node::Toned {
-        text: "■".repeat(count),
-        tone,
-        mono: true,
-    };
-    Node::row(
-        [
-            (green, Tone::Good),
-            (red, Tone::Bad),
-            (diff::SQUARES - green - red, Tone::Neutral),
-        ]
-        .into_iter()
-        .filter(|(count, _)| *count > 0)
-        .map(|(count, tone)| squares(count, tone)),
-    )
-}
-
 /// A unified diff down to its first `keep` lines, its headers aside:
 /// the text up to the end of the last line kept, its line break with
 /// it, so that cutting it again cuts the same lines.
@@ -688,24 +666,6 @@ mod tests {
         let shown: usize = columns(&long.node).iter().map(Vec::len).sum();
         assert_eq!(shown, peek::NAMES);
         assert_eq!(long.rest.unwrap().label(), "+ 3 more entries");
-    }
-
-    /// A diffstat always has five squares, however the lines split.
-    #[test]
-    fn a_diffstat_has_five_squares() {
-        for (added, removed) in [(0, 0), (3, 1), (38, 0), (0, 2), (1, 900)] {
-            let Node::Row { children } = diffstat(added, removed) else {
-                panic!("a row");
-            };
-            let squares: usize = children
-                .iter()
-                .map(|node| match node {
-                    Node::Toned { text, .. } => text.chars().count(),
-                    other => panic!("squares: {other:?}"),
-                })
-                .sum();
-            assert_eq!(squares, heiko_ui_data::diff::SQUARES);
-        }
     }
 
     /// A step goes over the wire and comes back the same.

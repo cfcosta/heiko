@@ -14,7 +14,6 @@ access.
 | ------------------------ | ------------------------------------------------------------------------- |
 | `plugin::CodingTools`    | The tools on one root, as a `Plugin` for `Agent::plugin` (Unix only)      |
 | `plugin::Tool`           | One of the eight tools; `Tool::ALL` lists them in pi's order              |
-| `coding_tools`           | The same eight tools as a `Vec`, for `Agent::tools` (Unix only)           |
 | `path::Root`             | Where paths resolve: the root directory, and the home `~` stands for      |
 | `read`, `edit`, ...      | One module per tool: `Read`, `Edit`, `Write`, `Grep`, `Find`, `Ls`        |
 | `exec`                   | `ExecCommand`, `WriteStdin`, and the `Processes` they share; `Cleaner`    |
@@ -72,7 +71,7 @@ let read_only = [Tool::Read, Tool::Grep, Tool::Find, Tool::Ls];
 let reviewer = Agent::new(llm).plugin(CodingTools::new(root).only(&read_only));
 ```
 
-`exec_command`, and so `CodingTools` and `coding_tools`, exist only on
+`exec_command`, and so `CodingTools`, exists only on
 Unix: it runs each command in its own session and process group, on a
 pseudo-terminal through `heiko-terminal` (libghostty-vt).
 

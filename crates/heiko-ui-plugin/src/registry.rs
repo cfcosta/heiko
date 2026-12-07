@@ -4,7 +4,7 @@
 use std::{
     any::Any,
     collections::{BTreeMap, BTreeSet},
-    sync::{Arc, Mutex},
+    sync::Arc,
 };
 
 use heiko_agent::plugin::Plugin;
@@ -227,7 +227,6 @@ pub trait ErasedPlugin: Send + Sync {
     /// Carries out the plugin's own `action` from one of its trees, with
     /// `env` where the tree was drawn ([`UiPlugin::on_action`]).
     fn on_action(&self, action: &str, args: &Value, env: Env<'_>);
-    fn declared(&self) -> Vec<&'static str>;
     fn contributes_to(&self) -> Vec<&'static str>;
     /// What the plugin contributes at `point`, given its context, with
     /// each contribution's order.
@@ -712,10 +711,6 @@ impl<P: UiPlugin, H: HostHalf<Plugin = P>> ErasedPlugin for Typed<P, H> {
         self.with_view(env, |view| self.plugin.on_action(action, args, view));
     }
 
-    fn declared(&self) -> Vec<&'static str> {
-        self.manifest.points.clone()
-    }
-
     fn contributes_to(&self) -> Vec<&'static str> {
         let mut points: Vec<&'static str> = self
             .manifest
@@ -902,8 +897,6 @@ pub struct Registry {
     /// Each slot's order: who fills it first when several can (ADR
     /// 0045), by slot name.
     slot_orders: BTreeMap<&'static str, Vec<&'static str>>,
-    /// Points contributed to that nobody declares, logged once each.
-    dropped: Mutex<BTreeSet<String>>,
 }
 
 impl Registry {
@@ -1052,49 +1045,6 @@ impl Registry {
     pub fn get(&self, name: &str) -> Option<&Arc<dyn ErasedPlugin>> {
         self.plugins.iter().find(|plugin| plugin.name() == name)
     }
-
-    /// Every point declared: `declared` (the interface's own) and the
-    /// plugins'.
-    pub fn points(&self, declared: &[&'static str]) -> BTreeSet<&'static str> {
-        declared
-            .iter()
-            .copied()
-            .chain(self.plugins.iter().flat_map(|plugin| plugin.declared()))
-            .collect()
-    }
-
-    /// Contributions to points nobody declares, as `plugin → point`. The
-    /// interface drops them; [`Self::log_dropped`] says so once.
-    pub fn undeclared(
-        &self,
-        declared: &[&'static str],
-    ) -> Vec<(String, String)> {
-        let points = self.points(declared);
-        self.plugins
-            .iter()
-            .flat_map(|plugin| {
-                plugin
-                    .contributes_to()
-                    .into_iter()
-                    .filter(|point| !points.contains(point))
-                    .map(|point| (plugin.name().to_owned(), point.to_owned()))
-                    .collect::<Vec<_>>()
-            })
-            .collect()
-    }
-
-    /// Logs each contribution to an undeclared point, once.
-    pub fn log_dropped(&self, declared: &[&'static str]) {
-        let mut logged = self.dropped.lock().expect("not poisoned");
-        for (plugin, point) in self.undeclared(declared) {
-            if logged.insert(format!("{plugin} {point}")) {
-                eprintln!(
-                    "heiko-ui-plugin: {plugin} contributes to {point}, which \
-                     nobody declares; it is dropped"
-                );
-            }
-        }
-    }
 }
 
 #[cfg(test)]
@@ -1105,9 +1055,8 @@ mod tests {
     use super::*;
     use crate::{
         Manifest,
-        Point,
-        points::{AtApp, AtRun, STATUS},
-        view::{NavEntry, PluginStatus},
+        points::{AtRun, STATUS},
+        view::PluginStatus,
     };
 
     /// Counts what it is published, and anchors each at the transcript.
@@ -1133,10 +1082,6 @@ mod tests {
         }
     }
 
-    const ELSEWHERE: Point<AtApp, NavEntry> =
-        Point::new("nobody.declares.this");
-    const MINE: Point<AtApp, NavEntry> = Point::new("counter.mine");
-
     impl UiPlugin for Counter {
         type State = Counted;
         type Data = ();
@@ -1152,17 +1097,13 @@ mod tests {
         }
 
         fn manifest(&self) -> Manifest<Self> {
-            Manifest::new()
-                .point(MINE)
-                .contribute(STATUS, |cx: &AtRun, view| {
-                    Some(PluginStatus {
-                        name: cx.run.title.clone(),
-                        state: format!("{:?}", view.state),
-                        tone: Default::default(),
-                    })
+            Manifest::new().contribute(STATUS, |cx: &AtRun, view| {
+                Some(PluginStatus {
+                    name: cx.run.title.clone(),
+                    state: format!("{:?}", view.state),
+                    tone: Default::default(),
                 })
-                .contribute(ELSEWHERE, |_, _| None)
-                .contribute(MINE, |_, _| None)
+            })
         }
     }
 
@@ -1276,17 +1217,5 @@ mod tests {
     #[should_panic(expected = "no plugin without a host half")]
     fn a_host_half_without_its_plugin_panics() {
         let _ = Registry::new().with(Other).host(CounterHost);
-    }
-
-    /// A contribution to a point nobody declares is reported; one to the
-    /// interface's own points, or to a point a plugin declares, is not.
-    #[test]
-    fn contributions_to_undeclared_points_are_found() {
-        let registry = Registry::new().with(Counter);
-        assert_eq!(
-            registry.undeclared(&crate::points::ALL),
-            [("counter".to_owned(), ELSEWHERE.name.to_owned())]
-        );
-        assert!(registry.points(&crate::points::ALL).contains(MINE.name));
     }
 }

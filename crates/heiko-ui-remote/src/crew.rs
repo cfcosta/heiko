@@ -57,13 +57,6 @@ impl Workspace {
             .collect()
     }
 
-    /// How many of `main`'s sub-agents are working.
-    pub fn working_crew(&self, main: &RunId) -> usize {
-        self.sub_agents_of(main)
-            .filter(|run| run.status.is_live())
-            .count()
-    }
-
     /// `run`'s sub-agents with a view here, newest first.
     pub fn sub_agents_of<'a>(
         &'a self,

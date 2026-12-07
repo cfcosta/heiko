@@ -168,9 +168,6 @@ pub fn keeps_transcript(plugin: &str) -> bool {
     }
 }
 
-/// The points heiko-ui declares.
-pub const DECLARED: [&str; points::ALL.len()] = points::ALL;
-
 /// A requests queue a plugin's handle fills, drained after the event
 /// that filled it: a handle may ask from inside the workspace's own
 /// update.

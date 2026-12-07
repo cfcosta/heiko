@@ -689,12 +689,6 @@ pub(super) struct Registered {
 }
 
 impl Registered {
-    /// The project the runs belong to.
-    #[allow(dead_code)]
-    pub(super) fn project(&self) -> &heiko_ui_plugin::ProjectCtx {
-        &self.project
-    }
-
     /// The run (or sub-agent) `kind` on `choice`, with what its
     /// workspace offers (`services`), as plugins see it: at home in the
     /// repository, and working in `others` of its project too.

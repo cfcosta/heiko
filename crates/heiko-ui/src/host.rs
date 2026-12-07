@@ -131,9 +131,6 @@ impl Saving {
     }
 }
 
-/// A repository's main chat's title.
-pub const MAIN_TITLE: &str = "main";
-
 /// `base` on `choice`: its model, context window, and effort (auto leaves
 /// it to a plugin, such as heiko-reasoning), recording how it started
 /// (`start`, whose effort is `choice`'s).
@@ -1381,10 +1378,6 @@ impl Host {
         Ok(entering::Built {
             agent,
             workspace: name,
-            working: entering::Working {
-                home: workspace,
-                repos,
-            },
             others: others.iter().map(|other| other.name.clone()).collect(),
         })
     }
@@ -1507,10 +1500,6 @@ impl Host {
         let agent = for_model(self.base.clone(), choice, window, start, None);
         let tracked = entering::Tracked {
             workspace: name,
-            working: entering::Working {
-                home: workspace,
-                repos: heiko_ui_plugin::RunRepos::default(),
-            },
             others: Vec::new(),
         };
         Ok((agent, tracked))
@@ -2164,7 +2153,6 @@ impl Host {
                 choice: Some(choice.clone()),
                 issue,
             };
-            entry.working = Some(built.working);
             entry.turn.start(turn, run.control());
         }
         let events = self.events.clone();

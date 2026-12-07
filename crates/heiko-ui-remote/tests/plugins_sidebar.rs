@@ -161,13 +161,7 @@ fn plugins_lists_the_built_in_the_person_s_own_and_their_chats(
 #[gpui::test]
 fn writing_a_plugin_starts_on_a_new_run_s_composer(cx: &mut TestAppContext) {
     let (workspace, mut cx) = open(cx);
-    workspace.update_in(&mut cx, |ws, window, cx| {
-        ws.navigate(Route::Plugins, cx);
-        ws.write_plugin(window, cx);
-        assert_eq!(ws.route(), &Route::NewRun);
-        assert_eq!(ws.composer_text(cx), "/plugin ");
-    });
-    // A plugin's page asks for the composer: it is a new run's too.
+    // A plugin's page asks for the composer: it opens on a new run.
     workspace.update(&mut cx, |ws, cx| {
         ws.navigate(ws.yours_route(None).unwrap(), cx);
         ws.plugin_handle(heiko_luau_plugins::NAME)

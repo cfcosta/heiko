@@ -64,17 +64,3 @@ impl From<SearchError> for heiko_agent::tool::ToolError {
         Self::other(error)
     }
 }
-
-/// All eight tools on `root`, in pi's order, for `Agent::tools`. The
-/// same tools [`plugin::CodingTools`] adds. The commands they start
-/// share one [`exec::Processes`].
-#[cfg(unix)]
-pub fn coding_tools(
-    root: &path::Root,
-) -> Vec<std::sync::Arc<dyn heiko_agent::tool::AgentTool>> {
-    let processes = exec::Processes::new();
-    plugin::Tool::ALL
-        .iter()
-        .map(|tool| tool.build(root, &processes))
-        .collect()
-}

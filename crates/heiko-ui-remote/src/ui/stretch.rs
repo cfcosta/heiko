@@ -212,7 +212,6 @@ mod tests {
             summary: String::new(),
             state,
             data: Arc::new(CallData::default()),
-            from_plugin: None,
             dropped: None,
             cut: None,
             size: 0,

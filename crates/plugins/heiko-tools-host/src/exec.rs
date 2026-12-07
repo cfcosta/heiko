@@ -157,12 +157,10 @@ pub struct WriteArgs {
     pub yield_time_ms: Option<u64>,
 }
 
-/// The `exec_command` tool. Runs `cmd` with the configured shell (or
-/// the default search order) as `-c <cmd>`, in the tool's root
-/// directory.
+/// The `exec_command` tool. Runs `cmd` with the default shell search
+/// order as `-c <cmd>`, in the tool's root directory.
 pub struct ExecCommand {
     root: Root,
-    shell: Option<PathBuf>,
     parameters: Value,
     output_schema: Value,
     /// What commands start through, when the host gives one: the
@@ -177,7 +175,6 @@ impl ExecCommand {
     pub fn new(root: Root, processes: Processes) -> Self {
         Self {
             root,
-            shell: None,
             parameters: serde_json::to_value(schemars::schema_for!(ExecArgs))
                 .expect("a generated schema is valid JSON"),
             output_schema: output_schema(),
@@ -194,12 +191,6 @@ impl ExecCommand {
         self
     }
 
-    /// Uses `path` as the shell instead of the default search order.
-    pub fn with_shell(mut self, path: impl Into<PathBuf>) -> Self {
-        self.shell = Some(path.into());
-        self
-    }
-
     /// Starts commands through `launcher`, which may hold the first one
     /// back while the environment loads.
     pub fn with_launcher(mut self, launcher: Arc<dyn Launcher>) -> Self {
@@ -209,9 +200,6 @@ impl ExecCommand {
 
     /// The shell to run, per [`choose_shell`].
     async fn resolve_shell_async(&self) -> PathBuf {
-        if let Some(path) = self.shell.as_deref() {
-            return path.to_owned();
-        }
         let bin_bash =
             tokio::fs::try_exists("/bin/bash").await.unwrap_or(false);
         let bash_on_path = if bin_bash {

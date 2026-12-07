@@ -322,40 +322,15 @@ impl RunView {
             .then(|| ContextParts::estimate(&self.items, self.context.used))
     }
 
-    /// Tool calls a plugin blocked or flagged.
-    pub fn reviews(&self) -> impl Iterator<Item = &ToolCard> {
-        self.items.iter().filter_map(|item| match item {
-            Item::Tool(card)
-                if matches!(
-                    card.state,
-                    ToolState::Blocked { .. } | ToolState::Flagged { .. }
-                ) =>
-            {
-                Some(&**card)
-            }
-            _ => None,
-        })
-    }
-
     /// Applies any update. Unknown call ids are ignored: the card may
     /// belong to a run the view has not seen start.
     pub fn update(&mut self, update: RunUpdate) {
         match update {
             RunUpdate::Event(event) => self.apply(&event),
             RunUpdate::User(text) => self.push_user(text),
-            RunUpdate::Note(note) => self.push_note(note),
             RunUpdate::Plan(plan) => self.set_plan(plan),
             RunUpdate::Plugins(plugins) => self.set_plugins(plugins),
             RunUpdate::Limits(limits) => self.limits = limits,
-            RunUpdate::Context(context) => self.context = context,
-            RunUpdate::Tool { call_id, state } => {
-                self.mark_tool(&call_id, state);
-            }
-            RunUpdate::ToolPlugin { call_id, plugin } => {
-                if let Some(card) = self.tool_mut(&call_id) {
-                    card.from_plugin = Some(plugin);
-                }
-            }
         }
     }
 
@@ -442,14 +417,6 @@ impl RunView {
 
     pub fn set_plugins(&mut self, plugins: Vec<PluginStatus>) {
         self.plugins = plugins;
-    }
-
-    /// Changes a tool card's state, for decisions no event reports yet.
-    /// Returns false if no card has that call id.
-    pub fn mark_tool(&mut self, call_id: &str, state: ToolState) -> bool {
-        self.tool_mut(call_id)
-            .map(|card| card.state = state)
-            .is_some()
     }
 
     pub fn tool(&self, call_id: &str) -> Option<&ToolCard> {

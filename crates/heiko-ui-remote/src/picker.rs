@@ -220,17 +220,6 @@ impl Workspace {
         cx.notify();
     }
 
-    /// The title bar's model opens the picker the composer's chip does.
-    pub fn title_model_clicked(
-        &mut self,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if let Some(target) = self.composer_target() {
-            self.open_picker(target, window, cx);
-        }
-    }
-
     // Views.
 
     /// A picker's choice, as two words of a sentence that open it: the

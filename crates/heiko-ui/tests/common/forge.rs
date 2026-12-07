@@ -88,26 +88,6 @@ impl FakeForge {
             .collect()
     }
 
-    /// Sets simulated CI check and review status on pull request `number`.
-    #[allow(dead_code)]
-    pub fn set_status(
-        &self,
-        number: u64,
-        checks: Checks,
-        review: ReviewDecision,
-    ) {
-        if let Some(entry) = self
-            .pulls
-            .lock()
-            .unwrap()
-            .iter_mut()
-            .find(|s| s.number == number)
-        {
-            entry.checks = checks;
-            entry.review = review;
-        }
-    }
-
     /// What it was asked of GitHub's API: `open_pull owner/name`,
     /// `checks owner/name head`, …
     pub fn asked(&self) -> Vec<String> {

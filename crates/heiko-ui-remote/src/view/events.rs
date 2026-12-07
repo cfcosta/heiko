@@ -138,7 +138,6 @@ impl RunView {
                     args: args.clone(),
                     ..CallData::default()
                 }),
-                from_plugin: None,
                 dropped: None,
                 cut: None,
                 anchors: Vec::new(),

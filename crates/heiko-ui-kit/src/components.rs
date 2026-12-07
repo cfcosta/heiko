@@ -20,7 +20,6 @@ use gpui::{
     Entity,
     Hsla,
     IntoElement,
-    Rems,
     SharedString,
     Stateful,
     Svg,
@@ -52,20 +51,6 @@ use crate::{
 
 // Surfaces.
 
-/// Which side of the window a piece of chrome sits on: the side its
-/// border faces away from.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Edge {
-    /// The title bar: its border is under it.
-    Top,
-    /// The status bar: its border is over it.
-    Bottom,
-    /// The sidebar: its border is on its right.
-    Left,
-    /// The inspector: its border is on its left.
-    Right,
-}
-
 /// How surfaces are told apart, for any element: a step of the ground's
 /// own color, a thin border and a small radius. The one shadow is the
 /// soft one under what floats.
@@ -88,14 +73,6 @@ pub trait Material: Styled + Sized {
             .rounded(radius::BOX)
     }
 
-    /// The selected one of a set of options: the raised fill.
-    fn key(self, t: &Theme) -> Self {
-        self.bg(t.raised)
-            .border_1()
-            .border_color(t.border_strong)
-            .rounded(radius::CONTROL)
-    }
-
     /// A flat block in the primary color: a checked box, a switch that
     /// is on.
     fn accent_key(self, t: &Theme) -> Self {
@@ -108,34 +85,6 @@ pub trait Material: Styled + Sized {
         self.bg(t.roles.primary)
             .text_color(t.roles.on_primary)
             .rounded(radius::CONTROL)
-    }
-
-    /// The selected row of a list.
-    fn pressed(self, t: &Theme) -> Self {
-        self.bg(t.selected).rounded(radius::SELECTED)
-    }
-
-    /// Chrome on one `edge` of the window: the window's ground, and a
-    /// border toward what it frames.
-    fn chrome(self, edge: Edge, t: &Theme) -> Self {
-        let framed = self.bg(t.panel).border_color(t.border);
-        match edge {
-            Edge::Top => framed.border_b_1(),
-            Edge::Bottom => framed.border_t_1(),
-            Edge::Left => framed.border_r_1(),
-            Edge::Right => framed.border_l_1(),
-        }
-    }
-
-    /// A key in its own colors, for looks with their own palette, such
-    /// as onboarding's: filled with `top`.
-    fn bevel(self, top: Hsla, _bottom: Hsla, _t: &Theme) -> Self {
-        self.bg(top)
-    }
-
-    /// A field with its own `floor`.
-    fn sunk(self, floor: Hsla, t: &Theme) -> Self {
-        self.well(t).bg(floor)
     }
 
     /// Floating over the rest, keeping its fill: the soft shadow under
@@ -378,10 +327,6 @@ pub fn button(
 pub fn mark(state: State, t: &Theme) -> Svg {
     status_icon(state, t)
 }
-
-/// The height of a step's line in a stretch of calls (ADR 0060): its
-/// square sits in the middle, where the spine meets it.
-pub const STEP_ROW: Rems = size::FEED_ROW;
 
 /// A name in mono over a violet line (`.word`), as a word the person
 /// can change, with an optional leading icon: a branch, a repository, a

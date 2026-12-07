@@ -7,10 +7,7 @@ use heiko_agent::{
     event::{RunEvent, StopReason},
     tool::RunId,
 };
-use heiko_crdt::{
-    dot::{Hlc, HlcClock, ReplicaId},
-    store::JoinSemilattice as _,
-};
+use heiko_crdt::{dot::Hlc, store::JoinSemilattice as _};
 
 use super::{
     ClassAStamp,
@@ -85,14 +82,6 @@ impl Workspace {
 
     pub fn catalog(&self) -> &Catalog {
         &self.catalog
-    }
-
-    /// Sets this device's stable CRDT replica identity (from persisted phone
-    /// `Outbox` or host `crdt.cbor`), preserving any already-advanced HLC time.
-    pub fn set_replica(&mut self, replica: ReplicaId) {
-        let last = self.hlc.last();
-        self.hlc =
-            HlcClock::from_last(Hlc::new(last.millis, last.logical, replica));
     }
 
     /// Restores persisted Class A CRDT state and monotonic [`HlcClock`] (e.g.

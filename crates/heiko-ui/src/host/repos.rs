@@ -220,9 +220,9 @@ pub(super) struct CatalogState {
 /// Proof that the caller holds a repository's lifecycle lock
 /// (`RepoState::starting`), serializing run starts, landings, drops, and
 /// sweeps on that repository.
-pub(super) struct RepoPermit<'a>(
-    #[allow(dead_code)] tokio::sync::MutexGuard<'a, ()>,
-);
+pub(super) struct RepoPermit<'a> {
+    _guard: tokio::sync::MutexGuard<'a, ()>,
+}
 
 /// What one repository serializes (ADR 0028): its own multi-step work,
 /// so work in another repository never waits on it.
@@ -244,7 +244,9 @@ pub(super) struct RepoState {
 impl RepoState {
     /// Acquires the repository's lifecycle permit.
     pub(super) async fn lock_lifecycle(&self) -> RepoPermit<'_> {
-        RepoPermit(self.starting.lock().await)
+        RepoPermit {
+            _guard: self.starting.lock().await,
+        }
     }
 }
 

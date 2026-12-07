@@ -24,7 +24,6 @@ use crate::{
         ConfigError,
         EnvLookup,
         Exposure,
-        PendingApproval,
         ServerConfig,
         Settings,
         Sources,
@@ -124,12 +123,6 @@ impl McpPluginBuilder {
         self
     }
 
-    /// Where long or binary results are written; `$TMPDIR` by default.
-    pub fn spill_dir(mut self, dir: impl Into<PathBuf>) -> Self {
-        self.spill = Spill::new(dir, "heiko-mcp");
-        self
-    }
-
     /// Overrides the base retry duration for streamable HTTP SSE reconnects
     /// (`rmcp`'s 1s default when unset). Intended for deterministic/fast tests.
     pub fn sse_retry_base(mut self, base: Duration) -> Self {
@@ -177,13 +170,9 @@ impl McpPluginBuilder {
         for connection in &connections {
             connection.connect();
         }
-        McpPlugin::from_connections(
-            connections,
-            sources.errors,
-            sources.pending,
-        )
-        .with_startup_wait(self.startup_wait)
-        .with_spill(self.spill)
+        McpPlugin::from_connections(connections, sources.errors)
+            .with_startup_wait(self.startup_wait)
+            .with_spill(self.spill)
     }
 }
 
@@ -214,7 +203,6 @@ type Tools = Arc<Vec<Arc<McpTool>>>;
 struct Shared {
     connections: Vec<Arc<Connection>>,
     errors: Vec<ConfigError>,
-    pending: Vec<PendingApproval>,
     startup_wait: Duration,
     spill: Spill,
     /// Every tool that is not hidden, named, by the generations of the
@@ -243,13 +231,11 @@ impl McpPlugin {
     pub(crate) fn from_connections(
         connections: Vec<Arc<Connection>>,
         errors: Vec<ConfigError>,
-        pending: Vec<PendingApproval>,
     ) -> Self {
         Self {
             shared: Arc::new(Shared {
                 connections,
                 errors,
-                pending,
                 startup_wait: STARTUP_WAIT,
                 spill: temp_spill(),
                 tools: Mutex::default(),
@@ -280,11 +266,6 @@ impl McpPlugin {
     /// The entries and files that were skipped.
     pub fn config_errors(&self) -> &[ConfigError] {
         &self.shared.errors
-    }
-
-    /// The repository servers waiting for the user's approval.
-    pub fn pending_approvals(&self) -> &[PendingApproval] {
-        &self.shared.pending
     }
 
     /// Every tool the servers offer now that is not `hidden`, with its

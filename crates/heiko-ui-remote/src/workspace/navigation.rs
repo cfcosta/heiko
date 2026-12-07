@@ -194,30 +194,6 @@ impl Workspace {
         self.composer.read(cx).focus_handle(cx).focus(window, cx);
     }
 
-    /// Starts writing a plugin: the new-run screen, its composer holding
-    /// the command of the plugin that keeps the person's own.
-    pub fn write_plugin(
-        &mut self,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let command = self.catalog.yours().and_then(|yours| {
-            self.plugin_command_list()
-                .into_iter()
-                .find(|(plugin, command)| {
-                    *plugin == yours.name && !command.args.is_empty()
-                })
-                .map(|(_, command)| command)
-        });
-        self.start_new_run(window, cx);
-        if let Some(command) = command {
-            self.composer.update(cx, |input, cx| {
-                input.set_text(format!("/{} ", command.name), cx)
-            });
-            self.composer_changed(cx);
-        }
-    }
-
     /// The page of the person's own plugins, or of `entry`, one of them.
     pub fn yours_route(&self, entry: Option<&str>) -> Option<Route> {
         let mut route = self.plugin_route(self.catalog.yours()?)?;

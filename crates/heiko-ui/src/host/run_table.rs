@@ -13,7 +13,7 @@ use statig::{
     state_machine,
 };
 
-use super::{Turn, entering, idle, pull_request::OpenPr, queue};
+use super::{Turn, idle, pull_request::OpenPr, queue};
 
 /// What the host knows of one run of this session: the repository it
 /// started in, those it entered since, its workspace, which has the
@@ -352,7 +352,6 @@ pub(super) use self::follow_up::RunFollowUp;
 #[derive(Default)]
 pub(super) struct RunEntry {
     pub(super) session: SessionRun,
-    pub(super) working: Option<entering::Working>,
     /// The turn going on, with its `statig` `Live -> Ending` machine,
     /// or the resume about to start one.
     pub(super) turn: Turn,
@@ -408,7 +407,6 @@ impl RunTable {
             return;
         }
         entry.session = SessionRun::default();
-        entry.working = None;
         entry.shipping = RunShipping::default();
         entry.follow_up.clear();
         entry.unread.clear();

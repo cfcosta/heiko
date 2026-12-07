@@ -525,11 +525,6 @@ fn rotation_jitter() -> RunView {
     view
 }
 
-/// What the demo's run asks before it works in the project's second
-/// repository, in its own words.
-pub const REPOSITORY_ASK: &str = "The hooks live in heiko-plugins. Work \
-    there as well as in heiko-agent?";
-
 /// What landing the `backoff` fork would do:
 /// two changes, and with `conflict`, one of them in conflict.
 pub fn landing_preview(conflict: bool) -> heiko_ui_plugin::vcs::Landing {

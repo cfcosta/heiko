@@ -181,12 +181,6 @@ impl Workspace {
         }
     }
 
-    /// The open project's name, for crumbs.
-    pub fn open_project_name(&self) -> Option<String> {
-        let id = self.open_project()?;
-        Some(self.catalog.project(&id)?.name.clone())
-    }
-
     /// What the sidebar's tree shows. A kind's page shows its
     /// repositories; a screen about a project or one of its runs shows
     /// that project's; any other shows the selected one's.

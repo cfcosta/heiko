@@ -212,7 +212,6 @@ fn the_sidebar_says_what_each_chat_needs(cx: &mut TestAppContext) {
         assert_eq!(icon("interrupted"), State::Failing);
         assert_eq!(icon("main"), State::Idle);
         assert_eq!(ws.inbox_count(), 4);
-        assert_eq!(ws.waiting_everywhere(), 4);
         use heiko_ui_remote::inbox::Rank;
         let waiting = ws.inbox_waiting();
         let ranks: Vec<(&str, Rank)> = waiting
@@ -627,7 +626,6 @@ fn the_crew_is_this_rounds_sub_agents(cx: &mut TestAppContext) {
         assert_eq!(crew.len(), 1, "{crew:?}");
         assert_eq!(crew[0].0, "working");
         assert!(crew[0].1.is_working());
-        assert_eq!(ws.working_crew(&id("main")), 1);
         let listed: Vec<&str> = ws
             .listed_children(main)
             .map(|run| run.title.as_str())

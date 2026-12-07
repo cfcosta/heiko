@@ -603,16 +603,6 @@ pub fn tail(
     drawn
 }
 
-/// What the person answered a run's ask to work in another repository,
-/// as its call's result says: `allowed` in its details, when it ended.
-pub fn repository_answer(card: &ToolCard) -> Option<&'static str> {
-    let details = card.data.result.as_ref()?.details.as_ref()?;
-    match details.get("allowed")?.as_bool()? {
-        true => Some("allowed"),
-        false => Some("refused"),
-    }
-}
-
 /// Where the tail of `items` starts: at the `take`th item from the end
 /// that draws something (a turn's end and a quiet stop draw nothing,
 /// and the last stop is the end card's), and never before `after`.

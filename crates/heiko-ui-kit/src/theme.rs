@@ -583,8 +583,6 @@ impl Type {
     pub const SMALL: Self = Self::new(13.);
     /// Text in forms and task screens.
     pub const BODY: Self = Self::new(14.);
-    /// The phone's base size.
-    pub const PHONE: Self = Self::new(14.5);
     /// The paragraph under a big title.
     pub const LEAD: Self = Self::new(15.);
     /// A run's name in its header; a phone's task bar.
@@ -593,32 +591,6 @@ impl Type {
     pub const TITLE: Self = Self::new(17.);
     /// A desktop screen's title.
     pub const HEADING: Self = Self::new(20.);
-    /// A task screen's title on a phone.
-    pub const HEADLINE: Self = Self::new(22.);
-    /// A task screen's title on a desktop.
-    pub const DISPLAY: Self = Self::new(28.);
-    /// A note's title in the reader, on a phone.
-    pub const READING_TITLE_COMPACT: Self = Self::new(26.);
-    /// A note's title in the reader.
-    pub const READING_TITLE: Self = Self::new(34.);
-    /// A note's text in the reader, on a phone.
-    pub const READING_COMPACT: Self = Self::new(16.);
-    /// A note's text in the reader.
-    pub const READING: Self = Self::new(18.);
-    /// A code to read out and type, on a phone.
-    pub const CODE_LARGE: Self = Self::new(26.).monospace();
-    /// A code to read out and type, on a desktop.
-    pub const CODE_HERO: Self = Self::new(40.).monospace();
-    /// One character of a code, in its own cell, during onboarding.
-    pub const CODE_CELL: Self = Self::new(30.).monospace();
-    /// Onboarding's headline under the handshake.
-    pub const HERO: Self = Self::new(44.).weight(FontWeight::MEDIUM);
-    /// The welcome's headline.
-    pub const HERO_LARGE: Self = Self::new(48.).weight(FontWeight::MEDIUM);
-    /// Onboarding's headline over a form.
-    pub const HERO_MEDIUM: Self = Self::new(40.).weight(FontWeight::MEDIUM);
-    /// Onboarding's headline over a list.
-    pub const HERO_SMALL: Self = Self::new(36.).weight(FontWeight::MEDIUM);
     /// What the agent said, in the chat.
     pub const PROSE: Self = Self::new(16.5).leading(1.62);
     /// A section's title on a screen.
@@ -703,11 +675,6 @@ impl Type {
         self.monospace()
     }
 
-    /// This style at another weight.
-    pub const fn weighted(self, weight: FontWeight) -> Self {
-        self.weight(weight)
-    }
-
     /// This style with a line height, as a multiple of the size.
     pub const fn leading(mut self, line_height: f32) -> Self {
         self.line_height = Some(line_height);
@@ -733,8 +700,6 @@ pub mod weight {
 pub mod radius {
     use gpui::{Rems, rems};
 
-    /// Thin bars and meters: 1.5 px.
-    pub const HAIRLINE: Rems = rems(0.09375);
     /// The tops of chart bars: 1.5 px.
     pub const BAR: Rems = rems(0.09375);
     /// Checkboxes, badges, small chips: 5 px.
@@ -783,7 +748,6 @@ impl IconSize {
     pub const MEDIUM: Self = Self(15.);
     pub const LARGE: Self = Self(16.);
     pub const XLARGE: Self = Self(18.);
-    pub const HUGE: Self = Self(20.);
 }
 
 /// The heights of controls.
@@ -825,8 +789,6 @@ pub mod size {
     pub const SQUARE: Rems = of(20.);
     /// A small rounded square holding a step's number.
     pub const STEP: Rems = of(24.);
-    /// The square of a call made inside a step.
-    pub const SUB_STEP: Rems = of(18.);
     /// The person's avatar.
     pub const AVATAR: Rems = of(20.);
     /// Its push down, so it sits on a message's first line.
@@ -957,8 +919,6 @@ pub mod size {
     pub const DIALOG: Rems = of(440.);
     /// A status tile on a phone.
     pub const TILE: Rems = of(56.);
-    /// Where the line through a column of step squares runs.
-    pub const SPINE: Rems = of(11.5);
     /// One tick of a strip of kinds.
     pub const TICK: Rems = of(4.);
     /// The badge of the phone's bottom bar: down from the top, and right
@@ -967,8 +927,6 @@ pub mod size {
     pub const NAV_BADGE_LEFT: Rems = of(8.);
     /// The longest line of a screen's subtitle.
     pub const SUBTITLE: Rems = of(760.);
-    /// A name's column in a list of names and values.
-    pub const KEY_COLUMN: Rems = of(128.);
     /// The least room a row of bars takes beside other things.
     pub const BARS_MIN: Rems = of(96.);
     /// The least room a text field takes beside other things.
@@ -1045,18 +1003,13 @@ mod tests {
             Type::CODE,
             Type::SMALL,
             Type::BODY,
-            Type::PHONE,
             Type::LEAD,
             Type::SUBTITLE,
             Type::TITLE,
             Type::HEADING,
-            Type::HEADLINE,
-            Type::DISPLAY,
         ];
         assert!(scale.windows(2).all(|pair| pair[0].size < pair[1].size));
-        for code in [Type::CODE, Type::CODE_LARGE, Type::CODE_HERO] {
-            assert_eq!(code.face, Face::Mono);
-        }
+        assert_eq!(Type::CODE.face, Face::Mono);
         assert_eq!(Type::BODY.mono().face, Face::Mono);
         assert_eq!(Type::BODY.face, Face::Inherited);
     }
@@ -1075,7 +1028,7 @@ mod tests {
     #[test]
     fn corners_are_rounded_and_grow_with_what_they_hold() {
         let scale = [
-            radius::HAIRLINE,
+            radius::BAR,
             radius::SMALL,
             radius::CONTROL,
             radius::BOX,

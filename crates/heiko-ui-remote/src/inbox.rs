@@ -768,17 +768,6 @@ impl Workspace {
             .map_or(0, |project| self.waiting_count(&project))
     }
 
-    /// How many things wait on the person in every project they list,
-    /// and in each agent's.
-    pub fn waiting_everywhere(&self) -> usize {
-        self.catalog
-            .projects
-            .iter()
-            .filter(|project| !project.hidden)
-            .map(|project| self.waiting_count(&project.id))
-            .sum()
-    }
-
     /// The open project's inbox: what waits in it.
     pub fn inbox_waiting(&self) -> Vec<Item> {
         self.open_project()

@@ -309,26 +309,6 @@ impl Workspace {
         devices.into_iter().collect()
     }
 
-    /// Computer-side views matching `keys`, built on demand if not yet in
-    /// `phone_views` and stripped of computer-only plugins.
-    pub fn phone_views_matching(
-        &self,
-        keys: &BTreeSet<ViewKey>,
-    ) -> BTreeMap<ViewKey, Built> {
-        let raw: BTreeMap<ViewKey, Built> = keys
-            .iter()
-            .map(|key| {
-                let built = self
-                    .phone_views
-                    .get(key)
-                    .map(|asked| asked.built.clone())
-                    .unwrap_or_else(|| self.build_view(key));
-                (key.clone(), built)
-            })
-            .collect();
-        crate::class_b::strip_views_for_phones(&raw)
-    }
-
     /// Seeds persisted `ViewCache` entries onto a remote-view phone window for
     /// immediate offline rendering (ADR 0072 §5).
     pub fn seed_remote_views(

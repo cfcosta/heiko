@@ -524,20 +524,6 @@ pub struct Nav {
     pub page: Option<String>,
 }
 
-/// The forge's hooks, as its `forge` table names them.
-pub const FORGE_HOOKS: [&str; 10] = [
-    "account",
-    "repos",
-    "can_push",
-    "open_pull",
-    "checks",
-    "refused",
-    "pull_status",
-    "merge_pull",
-    "update_pull",
-    "fetch_issue",
-];
-
 /// What a plugin that fills `heiko.forge` says of the forge: its name, its
 /// clones' directory, the host repositories clone from, the secret that
 /// signs in, and which of [`FORGE_HOOKS`] it has.

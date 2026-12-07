@@ -362,39 +362,8 @@ impl TerminalView {
         self.scroller.scrolls()
     }
 
-    /// Shows at most `rows` rows, or every row with `None`.
-    pub fn set_visible_rows(
-        &mut self,
-        rows: Option<usize>,
-        cx: &mut Context<Self>,
-    ) {
-        if self.options.visible_rows == rows {
-            return;
-        }
-        self.options.visible_rows = rows;
-        self.scroller.set_visible(rows.unwrap_or(usize::MAX));
-        cx.emit(TerminalEvent::Scrolled);
-        cx.notify();
-    }
-
     pub fn options(&self) -> &ViewOptions {
         &self.options
-    }
-
-    pub fn set_palette(&mut self, palette: Palette, cx: &mut Context<Self>) {
-        self.options.palette = palette;
-        cx.notify();
-    }
-
-    pub fn set_font(
-        &mut self,
-        family: impl Into<SharedString>,
-        size: Rems,
-        cx: &mut Context<Self>,
-    ) {
-        self.options.font_family = family.into();
-        self.options.font_size = size;
-        cx.notify();
     }
 
     pub fn scroll_to(&mut self, to: ScrollTo, cx: &mut Context<Self>) {

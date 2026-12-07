@@ -40,7 +40,7 @@ use heiko_ai::message::{Usage, UsageCost};
 pub use metered::{Meter, Metered};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-pub use ui::{DecideUi, NO_KEY, key_page, keyed, needs_decide};
+pub use ui::{DecideUi, keyed};
 
 /// The plugin's name.
 pub const NAME: &str = "heiko-decide";
