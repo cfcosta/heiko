@@ -19,6 +19,8 @@ pub mod terminal;
 pub mod theme;
 
 use gpui::App;
+#[cfg(target_os = "linux")]
+use zed_font_kit as _;
 
 /// Sets up what the design language needs once per app: the fonts, the
 /// theme, the text field's keys and copying selected text.

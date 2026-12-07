@@ -209,7 +209,6 @@ heiko-ui-tree-rune = { path = "crates/heiko-ui-tree-rune", version = "0.1.0" }
 heiko-ui-plugin = { path = "crates/heiko-ui-plugin", version = "0.1.0" }
 heiko-ui-state = { path = "crates/heiko-ui-state", version = "0.1.0" }
 heiko-ui-remote = { path = "crates/heiko-ui-remote", version = "0.1.0" }
-heiko-ui-rune = { path = "crates/heiko-ui-rune", version = "0.1.0" }
 heiko-plugins = { path = "crates/heiko-plugins", version = "0.1.0" }
 heiko-demo = { path = "crates/heiko-demo", version = "0.1.0" }
 # Rune cross-platform GPU UI framework (macOS, Windows, Linux, iOS, Android, Web).

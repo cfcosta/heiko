@@ -5512,6 +5512,7 @@ dependencies = [
  "similar",
  "tokio",
  "unicode-segmentation",
+ "zed-font-kit",
 ]
 
 [[package]]
@@ -5586,20 +5587,12 @@ name = "heiko-ui-rune"
 version = "0.1.0"
 dependencies = [
  "hegeltest",
- "heiko-agent",
- "heiko-ai",
- "heiko-crdt",
- "heiko-remote",
- "heiko-store",
- "heiko-terminal",
  "heiko-ui-data",
  "heiko-ui-kit-rune",
- "heiko-ui-plugin",
  "heiko-ui-tree-rune",
  "rune",
  "serde",
  "serde_json",
- "tokio",
 ]
 
 [[package]]
@@ -5646,7 +5639,6 @@ dependencies = [
  "hegeltest",
  "heiko-terminal",
  "heiko-ui-data",
- "heiko-ui-kit-rune",
  "heiko-ui-plugin",
  "rune",
  "serde_json",
