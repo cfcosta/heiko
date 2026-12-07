@@ -1,0 +1,956 @@
+//! Pure Rust shell state, responsive layout breakpoints, navigation reducer,
+//! and outgoing command queue for Heiko's Rune interface (ADR 0045, ADR 0075).
+
+use heiko_ui_data::theme::{Accent, NARROW_MAX_PX, PHONE_MAX_PX, ToolKind};
+use rune::TextEdit;
+use serde::{Deserialize, Serialize};
+
+/// Maximum depth of the navigation back stack.
+pub const MAX_BACK_STACK: usize = 64;
+
+/// Stable identifier for a run.
+pub type RunId = String;
+
+/// Responsive layout tier derived from the viewport width.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ShellLayout {
+    /// `width >= NARROW_MAX_PX` (1100 px): sidebar, main panel, and optional right inspector.
+    Desktop,
+    /// `PHONE_MAX_PX <= width < NARROW_MAX_PX` (720..1100 px): sidebar and main panel.
+    Narrow,
+    /// `width < PHONE_MAX_PX` (< 720 px): single column, top bar, bottom tabs, slide-over drawer.
+    Phone,
+}
+
+impl ShellLayout {
+    /// Computes the responsive layout tier for a viewport `width` in logical pixels.
+    pub fn from_width(width: f32) -> Self {
+        if !width.is_finite() || width < PHONE_MAX_PX {
+            Self::Phone
+        } else if width < NARROW_MAX_PX {
+            Self::Narrow
+        } else {
+            Self::Desktop
+        }
+    }
+
+    pub const fn has_sidebar(self) -> bool {
+        !matches!(self, Self::Phone)
+    }
+
+    pub const fn allows_inspector(self) -> bool {
+        matches!(self, Self::Desktop)
+    }
+
+    pub const fn is_phone(self) -> bool {
+        matches!(self, Self::Phone)
+    }
+}
+
+/// Top-level route displayed inside the shell's main content panel.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case", tag = "screen", content = "id")]
+pub enum ShellRoute {
+    Inbox,
+    NewRun,
+    Run(RunId),
+    History,
+    Models,
+    Plugins,
+    Repositories,
+    Setup,
+    Pairing,
+}
+
+impl ShellRoute {
+    /// Parses a route slug such as `"inbox"`, `"new_run"`, `"run:run-1"`, `"history"`.
+    pub fn parse(raw: &str) -> Option<Self> {
+        if let Some(id) = raw.strip_prefix("run:") {
+            let trimmed = id.trim();
+            if trimmed.is_empty() {
+                return None;
+            }
+            return Some(Self::Run(trimmed.to_owned()));
+        }
+        match raw.trim() {
+            "inbox" => Some(Self::Inbox),
+            "new_run" | "new-run" | "new" => Some(Self::NewRun),
+            "history" => Some(Self::History),
+            "models" => Some(Self::Models),
+            "plugins" => Some(Self::Plugins),
+            "repositories" | "repos" => Some(Self::Repositories),
+            "setup" => Some(Self::Setup),
+            "pairing" => Some(Self::Pairing),
+            _ => None,
+        }
+    }
+
+    /// Canonical slug string for serialization and testing.
+    pub fn slug(&self) -> String {
+        match self {
+            Self::Inbox => "inbox".to_owned(),
+            Self::NewRun => "new_run".to_owned(),
+            Self::Run(id) => format!("run:{id}"),
+            Self::History => "history".to_owned(),
+            Self::Models => "models".to_owned(),
+            Self::Plugins => "plugins".to_owned(),
+            Self::Repositories => "repositories".to_owned(),
+            Self::Setup => "setup".to_owned(),
+            Self::Pairing => "pairing".to_owned(),
+        }
+    }
+
+    /// Human-readable title shown in top bars and breadcrumbs.
+    pub fn title(&self) -> &'static str {
+        match self {
+            Self::Inbox => "Inbox",
+            Self::NewRun => "New run",
+            Self::Run(_) => "Run",
+            Self::History => "History",
+            Self::Models => "Models",
+            Self::Plugins => "Plugins",
+            Self::Repositories => "Repositories",
+            Self::Setup => "Setup",
+            Self::Pairing => "Pairing",
+        }
+    }
+}
+
+/// Lifecycle state of a run shown in the sidebar and run header.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RunStatus {
+    Running,
+    Waiting,
+    Done,
+    Failed,
+    Stopped,
+}
+
+impl RunStatus {
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Running => "running",
+            Self::Waiting => "waiting",
+            Self::Done => "done",
+            Self::Failed => "failed",
+            Self::Stopped => "stopped",
+        }
+    }
+}
+
+/// Execution state of one spine step (ADR 0060 / ADR 0074).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SpineStepState {
+    Running,
+    Done,
+    Failed,
+    Refused,
+    WaitsOnYou,
+    Stopped,
+}
+
+/// One tool call row on a run's vertical spine.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SpineStep {
+    pub index: usize,
+    pub kind: ToolKind,
+    pub verb: String,
+    pub subject: String,
+    pub receipt: String,
+    pub state: SpineStepState,
+}
+
+/// One row in a run's virtualized transcript feed.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case", tag = "kind")]
+pub enum TranscriptItem {
+    User {
+        id: String,
+        author: String,
+        body: String,
+    },
+    Assistant {
+        id: String,
+        agent: String,
+        body: String,
+    },
+    Step {
+        id: String,
+        step: SpineStep,
+    },
+}
+
+impl TranscriptItem {
+    pub fn id(&self) -> &str {
+        match self {
+            Self::User { id, .. }
+            | Self::Assistant { id, .. }
+            | Self::Step { id, .. } => id,
+        }
+    }
+}
+
+/// Summary of a project in the sidebar switcher.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProjectSummary {
+    pub id: String,
+    pub name: String,
+    pub repo_count: usize,
+    pub active_runs: usize,
+}
+
+/// Summary and transcript of one run.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RunSummary {
+    pub id: RunId,
+    pub project_id: String,
+    pub title: String,
+    pub status: RunStatus,
+    pub needs_attention: bool,
+    pub model: String,
+    pub repository: String,
+    pub branch: String,
+    pub tokens_used: u64,
+    pub token_budget: u64,
+    pub transcript: Vec<TranscriptItem>,
+}
+
+/// Pending attention item in the Inbox screen.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct InboxItem {
+    pub id: String,
+    pub run_id: RunId,
+    pub title: String,
+    pub summary: String,
+    pub status: RunStatus,
+}
+
+/// Model entry shown on the Models screen.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ModelEntry {
+    pub id: String,
+    pub name: String,
+    pub provider: String,
+    pub context_tokens: u64,
+    pub active: bool,
+}
+
+/// Plugin entry shown on the Plugins screen.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PluginEntry {
+    pub name: String,
+    pub summary: String,
+    pub enabled: bool,
+    pub accent: Option<Accent>,
+}
+
+/// Repository entry shown on the Repositories screen.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RepoEntry {
+    pub name: String,
+    pub branch: String,
+    pub changed_files: usize,
+}
+
+/// One slash command suggested by the composer popover.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SlashCommand {
+    pub name: &'static str,
+    pub hint: &'static str,
+    pub summary: &'static str,
+}
+
+/// Built-in slash commands shown when the composer starts with `/`.
+pub const SLASH_COMMANDS: &[SlashCommand] = &[
+    SlashCommand {
+        name: "/goal",
+        hint: "/goal --budget 2m",
+        summary: "Run until verification passes within a token budget",
+    },
+    SlashCommand {
+        name: "/plan",
+        hint: "/plan",
+        summary: "Draft a step-by-step plan before editing files",
+    },
+    SlashCommand {
+        name: "/review",
+        hint: "/review",
+        summary: "Review the current branch changes for defects",
+    },
+    SlashCommand {
+        name: "/models",
+        hint: "/models",
+        summary: "Open model selection",
+    },
+    SlashCommand {
+        name: "/clear",
+        hint: "/clear",
+        summary: "Clear the draft composer",
+    },
+];
+
+/// Outgoing commands queued by the shell for `Host::drive` / `remote::drive`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case", tag = "command")]
+pub enum ShellCommand {
+    NewRun {
+        project_id: Option<String>,
+        prompt: String,
+    },
+    SendMessage {
+        run_id: RunId,
+        prompt: String,
+    },
+    StopRun {
+        run_id: RunId,
+    },
+    OpenRoute {
+        route: ShellRoute,
+    },
+    SelectProject {
+        project_id: String,
+    },
+    RunSlashCommand {
+        name: String,
+        args: String,
+    },
+}
+
+/// Discrete event recorded by the shell reducer for inspection in tests and `RuneScreenRunner`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case", tag = "event")]
+pub enum ShellEvent {
+    Navigated { from: ShellRoute, to: ShellRoute },
+    Resized { width: u32, layout: ShellLayout },
+    PhoneDrawerChanged { open: bool },
+    InspectorChanged { open: bool },
+    SearchChanged { open: bool },
+    ProjectSelected { project_id: String },
+    PromptSubmitted { route: ShellRoute, prompt: String },
+}
+
+/// Actions applied to [`RuneShellState`] by UI handlers, keyboard shortcuts, or tests.
+#[derive(Debug, Clone, PartialEq)]
+pub enum ShellAction {
+    Navigate(ShellRoute),
+    GoBack,
+    Resize(f32),
+    TogglePhoneDrawer,
+    ClosePhoneDrawer,
+    ToggleInspector,
+    OpenSearch,
+    CloseSearch,
+    ToggleSearch,
+    SelectProject(String),
+    SubmitPrompt,
+    ApplySlashCommand(String),
+    StopActiveRun,
+    ActivateModel(String),
+    TogglePlugin(String),
+}
+
+/// Serializable projection of [`RuneShellState`] for persistence and JSON inspection.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ShellStateSnapshot {
+    pub route: ShellRoute,
+    pub layout: ShellLayout,
+    pub viewport_width: u32,
+    pub back_stack: Vec<ShellRoute>,
+    pub phone_drawer_open: bool,
+    pub inspector_open: bool,
+    pub inspector_visible: bool,
+    pub search_open: bool,
+    pub search_query: String,
+    pub composer_text: String,
+    pub selected_project: Option<String>,
+    pub pending_commands: usize,
+}
+
+/// Complete Rune shell state (zero GPUI dependencies).
+#[derive(Clone)]
+pub struct RuneShellState {
+    pub route: ShellRoute,
+    pub layout: ShellLayout,
+    pub viewport_width: f32,
+    pub back_stack: Vec<ShellRoute>,
+    pub phone_drawer_open: bool,
+    pub inspector_open: bool,
+    pub search_open: bool,
+    pub selected_project: Option<String>,
+    pub projects: Vec<ProjectSummary>,
+    pub runs: Vec<RunSummary>,
+    pub inbox: Vec<InboxItem>,
+    pub models: Vec<ModelEntry>,
+    pub plugins: Vec<PluginEntry>,
+    pub repositories: Vec<RepoEntry>,
+    pub composer: TextEdit,
+    pub search_input: TextEdit,
+    pub commands: Vec<ShellCommand>,
+    pub events: Vec<ShellEvent>,
+}
+
+impl Default for RuneShellState {
+    fn default() -> Self {
+        Self::new(1440.0)
+    }
+}
+
+impl RuneShellState {
+    /// Creates an empty shell state sized for `viewport_width`.
+    pub fn new(viewport_width: f32) -> Self {
+        Self {
+            route: ShellRoute::Inbox,
+            layout: ShellLayout::from_width(viewport_width),
+            viewport_width,
+            back_stack: Vec::new(),
+            phone_drawer_open: false,
+            inspector_open: true,
+            search_open: false,
+            selected_project: None,
+            projects: Vec::new(),
+            runs: Vec::new(),
+            inbox: Vec::new(),
+            models: Vec::new(),
+            plugins: Vec::new(),
+            repositories: Vec::new(),
+            composer: TextEdit::default(),
+            search_input: TextEdit::default(),
+            commands: Vec::new(),
+            events: Vec::new(),
+        }
+    }
+
+    /// Creates a realistic sample workspace for previews, `--snap`, and headless tests.
+    pub fn sample() -> Self {
+        let mut state = Self::new(1440.0);
+        state.selected_project = Some("heiko".to_owned());
+        state.projects = vec![
+            ProjectSummary {
+                id: "heiko".to_owned(),
+                name: "heiko".to_owned(),
+                repo_count: 2,
+                active_runs: 2,
+            },
+            ProjectSummary {
+                id: "docs".to_owned(),
+                name: "docs".to_owned(),
+                repo_count: 1,
+                active_runs: 0,
+            },
+        ];
+        state.runs = vec![
+            RunSummary {
+                id: "run-1".to_owned(),
+                project_id: "heiko".to_owned(),
+                title: "Responsive Rune shell layout".to_owned(),
+                status: RunStatus::Running,
+                needs_attention: true,
+                model: "claude-sonnet-4".to_owned(),
+                repository: "heiko".to_owned(),
+                branch: "rune-shell".to_owned(),
+                tokens_used: 184_200,
+                token_budget: 1_000_000,
+                transcript: vec![
+                    TranscriptItem::User {
+                        id: "m-1".to_owned(),
+                        author: "you".to_owned(),
+                        body: "Build the responsive shell across desktop, narrow, and phone sizes.".to_owned(),
+                    },
+                    TranscriptItem::Step {
+                        id: "s-1".to_owned(),
+                        step: SpineStep {
+                            index: 1,
+                            kind: ToolKind::Look,
+                            verb: "read".to_owned(),
+                            subject: "crates/heiko-ui-data/src/theme.rs".to_owned(),
+                            receipt: "1,343 lines".to_owned(),
+                            state: SpineStepState::Done,
+                        },
+                    },
+                    TranscriptItem::Step {
+                        id: "s-2".to_owned(),
+                        step: SpineStep {
+                            index: 2,
+                            kind: ToolKind::Change,
+                            verb: "write".to_owned(),
+                            subject: "crates/heiko-ui-rune/src/shell.rs".to_owned(),
+                            receipt: "+240 -0".to_owned(),
+                            state: SpineStepState::Done,
+                        },
+                    },
+                    TranscriptItem::Step {
+                        id: "s-3".to_owned(),
+                        step: SpineStep {
+                            index: 3,
+                            kind: ToolKind::Run,
+                            verb: "exec".to_owned(),
+                            subject: "cargo nextest run --release -p heiko-ui-rune".to_owned(),
+                            receipt: String::new(),
+                            state: SpineStepState::Running,
+                        },
+                    },
+                    TranscriptItem::Assistant {
+                        id: "m-2".to_owned(),
+                        agent: "heiko".to_owned(),
+                        body: "Desktop, narrow, and phone layouts now share one state reducer and zero-overflow layout rules.".to_owned(),
+                    },
+                ],
+            },
+            RunSummary {
+                id: "run-2".to_owned(),
+                project_id: "heiko".to_owned(),
+                title: "Audit token budget counters".to_owned(),
+                status: RunStatus::Waiting,
+                needs_attention: true,
+                model: "gpt-5.4".to_owned(),
+                repository: "heiko".to_owned(),
+                branch: "token-audit".to_owned(),
+                tokens_used: 62_400,
+                token_budget: 1_000_000,
+                transcript: vec![
+                    TranscriptItem::User {
+                        id: "m-3".to_owned(),
+                        author: "you".to_owned(),
+                        body: "Verify daily token caps reset at midnight UTC.".to_owned(),
+                    },
+                    TranscriptItem::Step {
+                        id: "s-4".to_owned(),
+                        step: SpineStep {
+                            index: 1,
+                            kind: ToolKind::People,
+                            verb: "ask".to_owned(),
+                            subject: "Confirm reset timezone policy".to_owned(),
+                            receipt: String::new(),
+                            state: SpineStepState::WaitsOnYou,
+                        },
+                    },
+                ],
+            },
+            RunSummary {
+                id: "run-3".to_owned(),
+                project_id: "docs".to_owned(),
+                title: "Refresh keyboard shortcut guide".to_owned(),
+                status: RunStatus::Done,
+                needs_attention: false,
+                model: "claude-sonnet-4".to_owned(),
+                repository: "docs".to_owned(),
+                branch: "main".to_owned(),
+                tokens_used: 29_100,
+                token_budget: 500_000,
+                transcript: vec![TranscriptItem::Assistant {
+                    id: "m-4".to_owned(),
+                    agent: "heiko".to_owned(),
+                    body: "Updated Ctrl+K search and navigation shortcuts.".to_owned(),
+                }],
+            },
+        ];
+        state.inbox = vec![
+            InboxItem {
+                id: "in-1".to_owned(),
+                run_id: "run-2".to_owned(),
+                title: "Confirm reset timezone policy".to_owned(),
+                summary:
+                    "Audit token budget counters is waiting on your answer."
+                        .to_owned(),
+                status: RunStatus::Waiting,
+            },
+            InboxItem {
+                id: "in-2".to_owned(),
+                run_id: "run-1".to_owned(),
+                title: "Responsive Rune shell layout".to_owned(),
+                summary: "Verification suite is running on branch rune-shell."
+                    .to_owned(),
+                status: RunStatus::Running,
+            },
+        ];
+        state.models = vec![
+            ModelEntry {
+                id: "claude-sonnet-4".to_owned(),
+                name: "Claude Sonnet 4".to_owned(),
+                provider: "Anthropic".to_owned(),
+                context_tokens: 200_000,
+                active: true,
+            },
+            ModelEntry {
+                id: "gpt-5.4".to_owned(),
+                name: "GPT-5.4".to_owned(),
+                provider: "OpenAI".to_owned(),
+                context_tokens: 256_000,
+                active: false,
+            },
+            ModelEntry {
+                id: "gemini-2.5-pro".to_owned(),
+                name: "Gemini 2.5 Pro".to_owned(),
+                provider: "Google".to_owned(),
+                context_tokens: 1_000_000,
+                active: false,
+            },
+        ];
+        state.plugins = vec![
+            PluginEntry {
+                name: "checks".to_owned(),
+                summary: "Runs repository test and lint checks after edits"
+                    .to_owned(),
+                enabled: true,
+                accent: Some(Accent::Teal),
+            },
+            PluginEntry {
+                name: "memory".to_owned(),
+                summary: "Recalls project notes across runs".to_owned(),
+                enabled: true,
+                accent: Some(Accent::Purple),
+            },
+            PluginEntry {
+                name: "search".to_owned(),
+                summary: "Indexes repository symbols and files".to_owned(),
+                enabled: false,
+                accent: Some(Accent::Cyan),
+            },
+        ];
+        state.repositories = vec![
+            RepoEntry {
+                name: "heiko".to_owned(),
+                branch: "rune-shell".to_owned(),
+                changed_files: 4,
+            },
+            RepoEntry {
+                name: "docs".to_owned(),
+                branch: "main".to_owned(),
+                changed_files: 0,
+            },
+        ];
+        state
+    }
+
+    /// Applies one [`ShellAction`] through the shell's deterministic reducer.
+    pub fn apply(&mut self, action: ShellAction) {
+        match action {
+            ShellAction::Navigate(target) => {
+                if self.route != target {
+                    let prev =
+                        std::mem::replace(&mut self.route, target.clone());
+                    self.back_stack.push(prev.clone());
+                    if self.back_stack.len() > MAX_BACK_STACK {
+                        let excess = self.back_stack.len() - MAX_BACK_STACK;
+                        self.back_stack.drain(0..excess);
+                    }
+                    self.commands.push(ShellCommand::OpenRoute {
+                        route: target.clone(),
+                    });
+                    self.events.push(ShellEvent::Navigated {
+                        from: prev,
+                        to: target,
+                    });
+                }
+                if self.phone_drawer_open {
+                    self.phone_drawer_open = false;
+                    self.events
+                        .push(ShellEvent::PhoneDrawerChanged { open: false });
+                }
+                if self.search_open {
+                    self.search_open = false;
+                    self.events.push(ShellEvent::SearchChanged { open: false });
+                }
+            }
+            ShellAction::GoBack => {
+                if let Some(prev) = self.back_stack.pop() {
+                    let from = std::mem::replace(&mut self.route, prev.clone());
+                    self.commands.push(ShellCommand::OpenRoute {
+                        route: prev.clone(),
+                    });
+                    self.events.push(ShellEvent::Navigated { from, to: prev });
+                }
+            }
+            ShellAction::Resize(width) => {
+                let clamped = if width.is_finite() {
+                    width.max(1.0)
+                } else {
+                    1.0
+                };
+                self.viewport_width = clamped;
+                let next = ShellLayout::from_width(clamped);
+                if next != self.layout {
+                    self.layout = next;
+                    if !next.is_phone() && self.phone_drawer_open {
+                        self.phone_drawer_open = false;
+                        self.events.push(ShellEvent::PhoneDrawerChanged {
+                            open: false,
+                        });
+                    }
+                    self.events.push(ShellEvent::Resized {
+                        width: clamped.round() as u32,
+                        layout: next,
+                    });
+                }
+            }
+            ShellAction::TogglePhoneDrawer => {
+                if self.layout.is_phone() {
+                    self.phone_drawer_open = !self.phone_drawer_open;
+                    self.events.push(ShellEvent::PhoneDrawerChanged {
+                        open: self.phone_drawer_open,
+                    });
+                } else if self.phone_drawer_open {
+                    self.phone_drawer_open = false;
+                    self.events
+                        .push(ShellEvent::PhoneDrawerChanged { open: false });
+                }
+            }
+            ShellAction::ClosePhoneDrawer => {
+                if self.phone_drawer_open {
+                    self.phone_drawer_open = false;
+                    self.events
+                        .push(ShellEvent::PhoneDrawerChanged { open: false });
+                }
+            }
+            ShellAction::ToggleInspector => {
+                if self.layout.allows_inspector() {
+                    self.inspector_open = !self.inspector_open;
+                    self.events.push(ShellEvent::InspectorChanged {
+                        open: self.inspector_open,
+                    });
+                }
+            }
+            ShellAction::OpenSearch => {
+                if !self.search_open {
+                    self.search_open = true;
+                    self.search_input.clear();
+                    self.events.push(ShellEvent::SearchChanged { open: true });
+                }
+            }
+            ShellAction::CloseSearch => {
+                if self.search_open {
+                    self.search_open = false;
+                    self.events.push(ShellEvent::SearchChanged { open: false });
+                }
+            }
+            ShellAction::ToggleSearch => {
+                if self.search_open {
+                    self.apply(ShellAction::CloseSearch);
+                } else {
+                    self.apply(ShellAction::OpenSearch);
+                }
+            }
+            ShellAction::SelectProject(project_id) => {
+                self.selected_project = Some(project_id.clone());
+                self.commands.push(ShellCommand::SelectProject {
+                    project_id: project_id.clone(),
+                });
+                self.events.push(ShellEvent::ProjectSelected { project_id });
+            }
+            ShellAction::SubmitPrompt => {
+                let prompt = self.composer.text.trim().to_owned();
+                if prompt.is_empty() {
+                    return;
+                }
+                self.composer.clear();
+                if let Some(rest) = prompt.strip_prefix('/') {
+                    let mut parts = rest.splitn(2, char::is_whitespace);
+                    let name = format!("/{}", parts.next().unwrap_or_default());
+                    let args =
+                        parts.next().unwrap_or_default().trim().to_owned();
+                    if name == "/clear" {
+                        return;
+                    }
+                    if name == "/models" {
+                        self.apply(ShellAction::Navigate(ShellRoute::Models));
+                        return;
+                    }
+                    self.commands
+                        .push(ShellCommand::RunSlashCommand { name, args });
+                    self.events.push(ShellEvent::PromptSubmitted {
+                        route: self.route.clone(),
+                        prompt,
+                    });
+                    return;
+                }
+                match self.route.clone() {
+                    ShellRoute::Run(run_id) => {
+                        if let Some(run) =
+                            self.runs.iter_mut().find(|r| r.id == run_id)
+                        {
+                            let msg_id =
+                                format!("m-user-{}", run.transcript.len() + 1);
+                            run.transcript.push(TranscriptItem::User {
+                                id: msg_id,
+                                author: "you".to_owned(),
+                                body: prompt.clone(),
+                            });
+                            run.status = RunStatus::Running;
+                        }
+                        self.commands.push(ShellCommand::SendMessage {
+                            run_id,
+                            prompt: prompt.clone(),
+                        });
+                        self.events.push(ShellEvent::PromptSubmitted {
+                            route: self.route.clone(),
+                            prompt,
+                        });
+                    }
+                    _ => {
+                        let new_id = format!("run-{}", self.runs.len() + 1);
+                        let project_id = self
+                            .selected_project
+                            .clone()
+                            .unwrap_or_else(|| "heiko".to_owned());
+                        let title = prompt
+                            .lines()
+                            .next()
+                            .unwrap_or("New run")
+                            .chars()
+                            .take(48)
+                            .collect::<String>();
+                        let model = self
+                            .models
+                            .iter()
+                            .find(|m| m.active)
+                            .map(|m| m.id.clone())
+                            .unwrap_or_else(|| "claude-sonnet-4".to_owned());
+                        self.runs.insert(
+                            0,
+                            RunSummary {
+                                id: new_id.clone(),
+                                project_id: project_id.clone(),
+                                title,
+                                status: RunStatus::Running,
+                                needs_attention: false,
+                                model,
+                                repository: project_id,
+                                branch: "main".to_owned(),
+                                tokens_used: 0,
+                                token_budget: 1_000_000,
+                                transcript: vec![TranscriptItem::User {
+                                    id: "m-1".to_owned(),
+                                    author: "you".to_owned(),
+                                    body: prompt.clone(),
+                                }],
+                            },
+                        );
+                        self.commands.push(ShellCommand::NewRun {
+                            project_id: self.selected_project.clone(),
+                            prompt: prompt.clone(),
+                        });
+                        self.events.push(ShellEvent::PromptSubmitted {
+                            route: self.route.clone(),
+                            prompt,
+                        });
+                        self.apply(ShellAction::Navigate(ShellRoute::Run(
+                            new_id,
+                        )));
+                    }
+                }
+            }
+            ShellAction::ApplySlashCommand(cmd) => {
+                if cmd == "/clear" {
+                    self.composer.clear();
+                } else if cmd == "/models" {
+                    self.composer.clear();
+                    self.apply(ShellAction::Navigate(ShellRoute::Models));
+                } else {
+                    self.set_composer_text(format!("{cmd} "));
+                }
+            }
+            ShellAction::StopActiveRun => {
+                if let ShellRoute::Run(run_id) = &self.route {
+                    if let Some(run) =
+                        self.runs.iter_mut().find(|r| &r.id == run_id)
+                    {
+                        run.status = RunStatus::Stopped;
+                    }
+                    self.commands.push(ShellCommand::StopRun {
+                        run_id: run_id.clone(),
+                    });
+                }
+            }
+            ShellAction::ActivateModel(model_id) => {
+                for model in &mut self.models {
+                    model.active = model.id == model_id;
+                }
+            }
+            ShellAction::TogglePlugin(plugin_name) => {
+                if let Some(plugin) =
+                    self.plugins.iter_mut().find(|p| p.name == plugin_name)
+                {
+                    plugin.enabled = !plugin.enabled;
+                }
+            }
+        }
+    }
+
+    /// Whether the right inspector panel is currently visible.
+    pub const fn inspector_visible(&self) -> bool {
+        self.inspector_open && self.layout.allows_inspector()
+    }
+
+    /// Whether the phone navigation drawer is currently visible.
+    pub const fn phone_drawer_visible(&self) -> bool {
+        self.phone_drawer_open && self.layout.is_phone()
+    }
+
+    /// Number of items currently requiring attention in the Inbox / runs list.
+    pub fn attention_count(&self) -> usize {
+        self.inbox.len()
+    }
+
+    /// Active run when the route is [`ShellRoute::Run`], or the first run as fallback for inspector previews.
+    pub fn active_run(&self) -> Option<&RunSummary> {
+        if let ShellRoute::Run(id) = &self.route {
+            self.runs.iter().find(|r| &r.id == id)
+        } else {
+            self.runs.first()
+        }
+    }
+
+    /// Sets the composer text directly (used by slash commands and headless tests).
+    pub fn set_composer_text(&mut self, text: impl Into<String>) {
+        self.composer = TextEdit::new(text);
+    }
+
+    /// Current composer text.
+    pub fn composer_text(&self) -> &str {
+        &self.composer.text
+    }
+
+    /// Matching slash commands when the composer starts with `/`.
+    pub fn slash_suggestions(&self) -> Vec<&'static SlashCommand> {
+        let trimmed = self.composer.text.trim_start();
+        if !trimmed.starts_with('/') || trimmed.contains(' ') {
+            return Vec::new();
+        }
+        let query = trimmed.to_ascii_lowercase();
+        SLASH_COMMANDS
+            .iter()
+            .filter(|cmd| cmd.name.starts_with(&query))
+            .collect()
+    }
+
+    /// Drains all queued outgoing [`ShellCommand`]s.
+    pub fn drain_commands(&mut self) -> Vec<ShellCommand> {
+        std::mem::take(&mut self.commands)
+    }
+
+    /// Drains all recorded [`ShellEvent`]s.
+    pub fn take_events(&mut self) -> Vec<ShellEvent> {
+        std::mem::take(&mut self.events)
+    }
+
+    /// Serializable snapshot of the shell state.
+    pub fn snapshot(&self) -> ShellStateSnapshot {
+        ShellStateSnapshot {
+            route: self.route.clone(),
+            layout: self.layout,
+            viewport_width: self.viewport_width.round() as u32,
+            back_stack: self.back_stack.clone(),
+            phone_drawer_open: self.phone_drawer_open,
+            inspector_open: self.inspector_open,
+            inspector_visible: self.inspector_visible(),
+            search_open: self.search_open,
+            search_query: self.search_input.text.clone(),
+            composer_text: self.composer.text.clone(),
+            selected_project: self.selected_project.clone(),
+            pending_commands: self.commands.len(),
+        }
+    }
+}

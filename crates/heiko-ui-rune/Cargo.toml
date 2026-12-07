@@ -9,20 +9,16 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
-heiko-agent = { workspace = true, features = ["serde"] }
-heiko-ai.workspace = true
-heiko-crdt.workspace = true
-heiko-remote.workspace = true
-heiko-store.workspace = true
-heiko-terminal.workspace = true
 heiko-ui-data.workspace = true
 heiko-ui-kit-rune.workspace = true
-heiko-ui-plugin.workspace = true
 heiko-ui-tree-rune.workspace = true
-rune.workspace = true
+rune = { workspace = true, features = ["tooling"] }
 serde.workspace = true
 serde_json.workspace = true
-tokio = { workspace = true, features = ["rt-multi-thread", "sync", "time"] }
 
 [dev-dependencies]
 hegeltest.workspace = true
+
+[[test]]
+name = "tests"
+path = "tests/main.rs"
