@@ -5,6 +5,12 @@ return function(heiko)
 local decide = {}
 heiko.decide = decide
 
+-- Whether `p` is a finite probability in `[0, 1]` (rejecting `NaN`, `inf`, and
+-- non-numbers).
+function decide.valid_p(p)
+	return type(p) == "number" and p == p and p >= 0 and p <= 1
+end
+
 -- Asks the decider `request` (`{ state, questions }`, each question saying its
 -- `kind`): its answers by question, and what it cost; or nil and why.
 -- It awaits: the model may have changed when it returns.
@@ -33,7 +39,7 @@ function decide.scores(request, ids)
 		if type(answer) ~= "table" or type(answer.probability) ~= "number" then
 			return nil, "The decider gave no answer to " .. tostring(id)
 		end
-		if answer.probability < 0 or answer.probability > 1 or answer.probability ~= answer.probability then
+		if not decide.valid_p(answer.probability) then
 			return nil, "The decider gave an out-of-range answer to " .. tostring(id)
 		end
 		scores[at] = answer.probability
@@ -72,7 +78,7 @@ function decide.scores_all(items)
 						err = "The decider gave no answer to " .. tostring(id)
 						break
 					end
-					if ans.probability < 0 or ans.probability > 1 or ans.probability ~= ans.probability then
+					if not decide.valid_p(ans.probability) then
 						err = "The decider gave an out-of-range answer to " .. tostring(id)
 						break
 					end

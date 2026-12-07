@@ -5,9 +5,9 @@ local opt = heiko.values.opt
 
 local M = {}
 
-M.SHORTEST = 60
+M.SHORTEST = heiko.time.SOONEST
 M.DAY = 86400
-M.LONGEST = 366 * M.DAY
+M.LONGEST = heiko.time.FURTHEST
 M.MAX_SCHEDULED = 100
 M.MAX_TEXT = 4000
 
@@ -21,61 +21,11 @@ local WEEKDAYS = {
 	Sun = 6,
 }
 
-local SCALES = {
-	s = 1,
-	m = 60,
-	h = 3600,
-	d = M.DAY,
-}
-
--- Maximum digit string for each unit that fits in signed 64-bit seconds
--- (`i64::MAX / scale`), matching `heiko_clock::duration`.
-local MAX_DIGITS_FOR_UNIT = {
-	s = "9223372036854775807",
-	m = "153722867280912930",
-	h = "2562047788015215",
-	d = "106751991167300",
-}
-
 local trim = heiko.text.trim
-
-local function digits_le(a: string, b: string): boolean
-	if #a ~= #b then
-		return #a < #b
-	end
-	return a <= b
-end
 
 -- Parses a positive duration string (`"15m"`, `"2h"`, `"1d"`, `"60s"`) into
 -- whole seconds, or `nil` if invalid or out of signed 64-bit range.
-function M.duration(text: string): number?
-	local s = trim(text)
-	if #s < 2 then
-		return nil
-	end
-	local unit = string.sub(s, -1)
-	local scale = SCALES[unit]
-	local max_digits = MAX_DIGITS_FOR_UNIT[unit]
-	if scale == nil or max_digits == nil then
-		return nil
-	end
-	local digits = string.sub(s, 1, -2)
-	if not string.match(digits, "^[0-9]+$") then
-		return nil
-	end
-	local normalized = string.gsub(digits, "^0+", "")
-	if normalized == "" then
-		return nil
-	end
-	if not digits_le(normalized, max_digits) then
-		return nil
-	end
-	local count = tonumber(normalized)
-	if count == nil or count <= 0 then
-		return nil
-	end
-	return count * scale
-end
+M.duration = heiko.time.parse_duration
 
 -- Parses `"HH:MM"` (`00:00`..`23:59`, optional leading zero) into seconds into
 -- the local day, or `nil`.
@@ -101,12 +51,7 @@ end
 
 -- Whether `name` can name a self-scheduled plan: lowercase ASCII letters,
 -- digits, `-` and `_`, starting with a letter, at most 40 bytes.
-function M.valid_name(name: string): boolean
-	if #name < 1 or #name > 40 then
-		return false
-	end
-	return string.match(name, "^[a-z][a-z0-9_-]*$") ~= nil
-end
+M.valid_name = heiko.time.valid_wake_name
 
 local function parse_schedule(every: string?, at: string?, days: { string }?): ({ [string]: any }?, string?)
 	if every ~= nil and at == nil then
@@ -288,12 +233,9 @@ function M.validate_plan(input: { [string]: any }): { [string]: any }
 		when = { kind = "daily", at = at_str, days = array(days) }
 	end
 
-	if when.kind == "once" and next_at < now + M.SHORTEST then
-		local shown = tostring(on_local or tostring(next_at))
-		return { error = "That is " .. shown .. ": a minute from now is the soonest" }
-	end
-	if next_at > now + M.LONGEST then
-		return { error = "A year ahead is the furthest" }
+	local horizon_err = heiko.time.check_horizon(next_at, now, on_local or tostring(next_at), when.kind == "once")
+	if horizon_err ~= nil then
+		return { error = horizon_err }
 	end
 	if not input.replacing and (tonumber(input.current_count) or 0) >= M.MAX_SCHEDULED then
 		return {

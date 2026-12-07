@@ -62,23 +62,6 @@ for key, value in pairs(DEFAULT) do
 	SCHEMA.properties[key] = { type = kind }
 end
 
--- The settings, the defaults under what the person set.
-local function settings_of(env)
-	local out = table.clone(DEFAULT)
-	for key, value in pairs(env.settings or {}) do
-		out[key] = value
-	end
-	return out
-end
-
--- The window a pass measures by: the settings', else the model's.
-local function window_of(view, settings)
-	if settings.window ~= nil and settings.window > 0 then
-		return settings.window
-	end
-	return view.window
-end
-
 -- Whether a pass is due between turns: past the share of the window, and
 -- past the cooldown since the last pass that asked the decider.
 local function due(model, tokens, window, settings)
@@ -88,11 +71,6 @@ local function due(model, tokens, window, settings)
 	local last = model.last_pass
 	local cooled = last == nil or math.max(tokens - last, 0) >= window * settings.cooldown_percent / 100
 	return tokens * 100 / window >= settings.compact_at_percent and cooled
-end
-
--- Whether the context is within the start reserve of the window.
-local function overfull(tokens, window, settings)
-	return window ~= nil and window > 0 and tokens > math.max(window - settings.start_reserve_tokens, 0)
 end
 
 -- What a pass judged: `12 calls judged in 1 decider request · …`.
@@ -276,7 +254,7 @@ local function pass(view, model, settings)
 		calls_dropped = stats.calls_dropped,
 		reduction_ratio = reduction,
 		detail = detail(stats),
-		window = window_of(view, settings) or json.null,
+		window = heiko.compaction.window_of(view, settings) or json.null,
 	})
 	model.passes = array(passes)
 	model.ledger = array(judged)
@@ -505,8 +483,8 @@ return heiko.plugin({
 		if not env.run.decide then
 			return nil
 		end
-		local settings = settings_of(env)
-		local window = window_of(view, settings)
+		local settings = env.settings
+		local window = heiko.compaction.window_of(view, settings)
 		local trigger = view.trigger
 		local wanted
 		if trigger == "overflow" then
@@ -514,7 +492,7 @@ return heiko.plugin({
 		elseif trigger == "start" then
 			-- A fork reads its parent's transcript from the parent's
 			-- prompt cache: only a rewrite that must fit the window runs.
-			wanted = overfull(view.tokens, window, settings)
+			wanted = heiko.compaction.overfull(view.tokens, window, settings.start_reserve_tokens)
 		elseif trigger == "turn_end" then
 			wanted = due(model, view.tokens, window, settings)
 		else
@@ -540,7 +518,7 @@ return heiko.plugin({
 		return rewritten
 	end,
 	after_tool_result = function(result, model, env)
-		local settings = settings_of(env)
+		local settings = env.settings
 		if not env.run.decide or not settings.output_enabled or result.nested then
 			return nil
 		end

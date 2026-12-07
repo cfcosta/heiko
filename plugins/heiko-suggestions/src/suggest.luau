@@ -284,12 +284,8 @@ end
 -- The newest model of `wanted` (semantic tier like `"fast"` or family like
 -- `"luna"`) the plan offers, from `env.models`, or `wanted` when none match.
 function suggest.model_of(models, wanted)
-	for _, m in ipairs(models or {}) do
-		if m.tier == wanted or m.family == wanted or (wanted == "fast" and m.family == "luna") then
-			return m.id
-		end
-	end
-	return wanted
+	local found = heiko.find_model(models, wanted)
+	return found and found.id or wanted
 end
 
 return suggest

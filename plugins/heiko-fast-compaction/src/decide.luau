@@ -200,8 +200,8 @@ function decide.predicate(answers, id)
 	if type(answer) ~= "table" or type(answer.probability) ~= "number" then
 		return nil, "The decider gave no yes/no answer for `" .. id .. "`"
 	end
-	if answer.probability < 0 or answer.probability > 1 then
-		return nil, "The decider's answer for `" .. id .. "` is out of range: " .. answer.probability
+	if not heiko.decide.valid_p(answer.probability) then
+		return nil, "The decider's answer for `" .. id .. "` is out of range: " .. tostring(answer.probability)
 	end
 	return answer.probability
 end

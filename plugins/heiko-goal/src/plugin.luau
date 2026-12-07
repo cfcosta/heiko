@@ -106,7 +106,7 @@ local function message_tree(said, state)
 	if (state.held or {})[tostring(said.continuation)] then
 		return ui.stack({})
 	end
-	local first = string.match(said.text, "^[^\n]*")
+	local first = heiko.text.first_line(said.text)
 	first = string.gsub(string.sub(first, #goal.CONTINUATION_PREFIX + 1), "%.+$", "")
 	return ui.toned(said({ text = first, detail = "before_stop" }), "neutral")
 end

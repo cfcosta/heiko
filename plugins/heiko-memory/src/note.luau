@@ -469,25 +469,6 @@ function M.is_superseded(note)
 end
 
 -- A copy of `note`, its lists and tables its own.
-function M.copy(note)
-	local out = table.clone(note)
-	out.tags = heiko.values.copy_list(note.tags or {})
-	out.source = table.clone(note.source)
-	out.source.files = heiko.values.copy_list(note.source.files or {})
-	if note.source.imported then
-		out.source.imported = table.clone(note.source.imported)
-	end
-	out.links = array({})
-	for _, link in ipairs(note.links or {}) do
-		table.insert(out.links, table.clone(link))
-	end
-	if note.attempts then
-		out.attempts = array({})
-		for _, attempt in ipairs(note.attempts) do
-			table.insert(out.attempts, table.clone(attempt))
-		end
-	end
-	return out
-end
+M.copy = heiko.values.copy
 
 return M

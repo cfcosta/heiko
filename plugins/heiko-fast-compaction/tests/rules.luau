@@ -624,3 +624,26 @@ t.property("a cut result names an archive holding it", function(draw)
 	end
 	t.equal(count, #archives)
 end, { cases = 100 })
+
+t.case("decide.predicate rejects NaN and infinite probabilities instead of silently dropping calls", function()
+	local nan = 0 / 0
+	local p, why = decide.predicate({ q1 = { probability = nan } }, "q1")
+	t.equal(p, nil)
+	t.contains(why, "out of range")
+
+	local p_inf, why_inf = decide.predicate({ q1 = { probability = math.huge } }, "q1")
+	t.equal(p_inf, nil)
+	t.contains(why_inf, "out of range")
+end)
+
+t.property("decide.predicate accepts finite [0, 1] and rejects NaN, infinities, and out-of-range numbers", function(draw)
+	local bad = draw(g.sampled_from({ 0 / 0, math.huge, -math.huge, -0.0001, 1.0001 }))
+	local got, err = decide.predicate({ q = { probability = bad } }, "q")
+	t.equal(got, nil)
+	t.contains(err, "out of range")
+
+	local good = draw(g.integers({ min = 0, max = 1000 })) / 1000
+	local ok_p, ok_err = decide.predicate({ q = { probability = good } }, "q")
+	t.equal(ok_p, good)
+	t.equal(ok_err, nil)
+end, { cases = 60 })

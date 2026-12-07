@@ -102,11 +102,9 @@ local function schedule(args, model, env)
 	end
 	local now = env.now.unix
 	local at = when(args, env)
-	if at < now + wake.SOONEST then
-		error("That is " .. local_time(at) .. ": a minute from now is the soonest", 0)
-	end
-	if at > now + wake.FURTHEST then
-		error("A year ahead is the furthest", 0)
+	local horizon_err = heiko.time.check_horizon(at, now, local_time)
+	if horizon_err ~= nil then
+		error(horizon_err, 0)
 	end
 	local run = env.run.id
 	local key = wake.key(run, name)
@@ -132,7 +130,7 @@ local function scheduled(_, _, env)
 	local lines = { "It is " .. now .. ". " .. #list .. " of the " .. wake.MAX_WAITING .. " this chat may have:" }
 	local waiting_ = array({})
 	for _, one in ipairs(list) do
-		local first = string.match(one.note, "^[^\n]*")
+		local first = heiko.text.first_line(one.note)
 		local due_text = local_time(one.at)
 		table.insert(lines, "- " .. one.name .. " · " .. due_text .. " · " .. first)
 		table.insert(waiting_, { key = one.name, value = due_text .. " · " .. first })
@@ -362,7 +360,7 @@ return heiko.plugin({
 					end
 				end
 				model.retry = retry
-				for _, project in ipairs(heiko.await(cmd.projects())) do
+				for _, project in ipairs(heiko.store.projects()) do
 					wake_due(heiko.store.of(project), now, model)
 				end
 			end,

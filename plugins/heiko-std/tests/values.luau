@@ -128,7 +128,7 @@ t.case("shallow_copy preserves locked array metatables and strip_nulls drops jso
 
 	local parsed = json.decode('{"keep":"ok","drop":null,"nested":{"a":null,"b":2},"list":[1,null,3],"empty":[]}')
 	local cleaned = values.strip_nulls(parsed)
-	t.equal(cleaned, { keep = "ok", nested = { b = 2 }, list = { 1, 3 }, empty = {} })
+	t.equal(cleaned, { keep = "ok", nested = { b = 2 }, list = { 1, 3 }, empty = array({}) })
 	t.equal(values.is_array(cleaned.list), true, "list stays array")
 	t.equal(values.is_array(cleaned.empty), true, "empty list stays array")
 	t.equal(values.strip_nulls(json.null), nil)
@@ -157,3 +157,22 @@ t.property("strip_nulls is idempotent and leaves no json.null anywhere", functio
 	end
 	t.equal(has_null(cleaned), false, "no json.null remains")
 end)
+
+t.case("same distinguishes empty object {} from empty array({}), while same_entries and t.equal treat empty tables alike", function()
+	t.equal(values.same({}, array({})), false)
+	t.equal(values.same({ items = {} }, { items = array({}) }), false)
+	t.equal(values.same_entries({}, array({})), true)
+	t.equal(values.same_entries({ items = {} }, { items = array({}) }), true)
+	t.equal({}, array({}))
+	t.equal({ items = {} }, { items = array({}) })
+end)
+
+t.property("same vs same_entries agree on nested empty arrays and objects", function(draw)
+	local left_is_arr = draw(g.booleans())
+	local right_is_arr = draw(g.booleans())
+	local key = draw(g.from_regex("[a-z]{1,5}"))
+	local left = { [key] = left_is_arr and array({}) or {} }
+	local right = { [key] = right_is_arr and array({}) or {} }
+	t.equal(values.same(left, right), left_is_arr == right_is_arr)
+	t.equal(values.same_entries(left, right), true)
+end, { cases = 40 })

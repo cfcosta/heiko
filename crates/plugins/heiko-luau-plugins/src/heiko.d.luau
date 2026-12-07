@@ -176,6 +176,7 @@ type StoreTx = {
 	list: (prefix: string?) -> { StoreEntry },
 	put: (key: string, value: any) -> (),
 	delete: (key: string) -> (),
+	bump: (key: string?, by: number?) -> number,
 }
 
 type StoreHandle = {
@@ -190,6 +191,7 @@ type StoreHandle = {
 
 type HeikoStore = StoreHandle & {
 	of: (project: string) -> StoreHandle,
+	projects: () -> { { id: string, name: string } },
 }
 
 type HeikoText = {
@@ -211,6 +213,7 @@ type HeikoText = {
 	codes: (s: string) -> { number },
 	escape_rich: (s: any) -> string,
 	strip_ansi: (s: string?) -> string,
+	list: (items: { any }?) -> string,
 }
 
 type HeikoCount = {
@@ -224,6 +227,7 @@ type HeikoValues = {
 	shallow_copy: <T>(value: T) -> T,
 	copy_list: <T>(list: { T }?) -> { T },
 	same: (a: any, b: any) -> boolean,
+	same_entries: (a: any, b: any) -> boolean,
 	is_array: (value: any) -> boolean,
 	contains: (list: { any }?, value: any) -> boolean,
 	opt: <T>(value: T?) -> T?,
@@ -244,6 +248,7 @@ type HeikoFiles = {
 	remove: (path: string) -> (),
 	rename: (from: string, to: string) -> (),
 	mkdir: (path: string) -> (),
+	normalize_remote: (url: string?) -> string?,
 }
 
 type HeikoHttp = {
@@ -251,15 +256,55 @@ type HeikoHttp = {
 }
 
 type HeikoTime = {
+	SOONEST: number,
+	FURTHEST: number,
 	format: (at: number) -> string,
 	parse: (text: string) -> number?,
 	duration: (text: string) -> number?,
+	parse_duration: (text: string?) -> number?,
+	valid_wake_name: (name: string?) -> boolean,
+	check_horizon: (
+		at: number,
+		now: number,
+		shown: (string | number | (at: number) -> string)?,
+		check_soonest: boolean?
+	) -> string?,
 }
 
 type HeikoDecide = {
+	valid_p: (p: any) -> boolean,
 	ask: (request: DecideRequest) -> ({ [string]: any }?, number | string),
 	scores: (request: DecideRequest, ids: { string }) -> ({ number }?, number | string),
 	scores_all: (items: { { request: DecideRequest, ids: { string } } }) -> { { scores: { number }?, cost: number, error: string? } },
+}
+
+type HeikoCompaction = {
+	window_of: (
+		view: { window: number?, [string]: any }?,
+		settings: { window: number?, [string]: any }?
+	) -> number?,
+	overfull: (tokens: number, window: number?, reserve: number?) -> boolean,
+	backoff_turn: (turn: number, failures: number, max_backoff: number?) -> number,
+	cut_tail: (
+		messages: { { [string]: any } },
+		keep_tokens: number
+	) -> { first_kept: number, split: boolean, turn_start: number? },
+	format_call_args: (call: { args: { [string]: any }?, order: { string }?, json: string?, [string]: any }) -> string,
+	format_call_json: (call: { args: { [string]: any }?, order: { string }?, json: string?, [string]: any }) -> string,
+	transcript: (
+		messages: { { [string]: any } }?,
+		opts: {
+			user_label: string?,
+			assistant_label: string?,
+			thinking: boolean?,
+			thinking_label: string?,
+			calls_label: string?,
+			per_call_label: string?,
+			result_label: string?,
+			result_chars: number?,
+			truncated: ((more: number) -> string)?,
+		}?
+	) -> string,
 }
 
 type CmdStore = {
@@ -632,8 +677,13 @@ type Heiko = {
 	http: HeikoHttp,
 	time: HeikoTime,
 	decide: HeikoDecide,
+	compaction: HeikoCompaction,
 	infer: (request: InferRequest) -> InferEnvelope,
 	infer_all: (requests: { InferRequest }) -> { InferEnvelope },
+	find_model: (
+		models: { { id: string, family: string?, tier: string?, efforts: { string }?, [string]: any } }?,
+		wanted: string?
+	) -> { id: string, family: string?, tier: string?, efforts: { string }?, [string]: any }?,
 	now: (env: Env) -> number,
 	now_ms: (env: Env) -> number,
 	test: HeikoTest,

@@ -205,20 +205,10 @@ function goal.parse(input)
 	return { kind = "set", condition = condition, continuations = continuations, budget = budget }
 end
 
--- The first line of `text`, as Rust's `lines` reads it, if it has one.
-local function first_line(text)
-	if text == "" then
-		return nil
-	end
-	local line = string.match(text, "^([^\n]*)")
-	return (string.gsub(line, "\r$", ""))
-end
-
 -- The condition of a message that set a goal: `/goal ...`, as typed or
 -- as `set_input` wrote it.
 function goal.set_message(text)
-	local line = first_line(text)
-	local command = line and goal.parse(line)
+	local command = text ~= "" and goal.parse(heiko.text.first_line(text)) or nil
 	return command and command.kind == "set" and command.condition or nil
 end
 

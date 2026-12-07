@@ -468,3 +468,120 @@ t.case("heiko.try, heiko.files, heiko.http, heiko.time, and heiko.now_ms work en
 	t.equal(http_got.bad, nil)
 	t.equal(string.find(http_got.err2, "network down", 1, true) ~= nil, true, http_got.err2)
 end)
+
+t.case("store CAS distinguishes {} from array({}), tx.bump updates atomically, and store.projects lists projects", function()
+	local run = t.run({
+		store = { items = array({}) },
+		stores = {
+			beta = {},
+		},
+		project = "alpha",
+	})
+	local got = run:call(function()
+		-- Expecting `{}` when the store holds `array({})` must fail CAS.
+		local wrong = heiko.store.commit({
+			expect = { items = {} },
+			put = { items = { "x" } },
+		})
+		local right = heiko.store.commit({
+			expect = { items = array({}) },
+			put = { items = array({ "x" }) },
+		})
+		local rev = heiko.store.transact(function(tx)
+			tx.put("doc", { ok = true })
+			local r1 = tx.bump()
+			local r2 = tx.bump("rev", 2)
+			return { r1, r2 }
+		end)
+		return { wrong = wrong, right = right, rev = rev, stored_rev = heiko.store.get("rev") }
+	end)
+	t.errors(function()
+		run:call(function()
+			return heiko.store.projects()
+		end)
+	end, "only a job reaches every project")
+	local projects = run:job("list_projects")
+	t.equal(got.wrong, false, "CAS must reject {} when key holds array({})")
+	t.equal(got.right, true, "CAS succeeds when array({}) matches")
+	t.equal(got.rev, { 1, 3 })
+	t.equal(got.stored_rev, 3)
+	t.equal(#projects, 2)
+end)
+
+t.case("t.run shallow-merges partial settings over plugin.settings.default", function()
+	local partial = t.run({ settings = { alpha = 99 } })
+	t.equal(partial.data.settings, { alpha = 99, beta = "two" })
+
+	local untouched = t.run({})
+	t.equal(untouched.data.settings, { alpha = 10, beta = "two" })
+end)
+
+t.property("partial settings merge preserves unspecified defaults and overrides specified keys", function(draw)
+	local g = t.gen
+	local override_alpha = draw(g.booleans())
+	local override_beta = draw(g.booleans())
+	local alpha = draw(g.integers({ min = -50, max = 50 }))
+	local beta = draw(g.sampled_from({ "x", "y", "custom" }))
+	local given = {}
+	if override_alpha then
+		given.alpha = alpha
+	end
+	if override_beta then
+		given.beta = beta
+	end
+	local run = t.run({ settings = given })
+	t.equal(run.data.settings, {
+		alpha = override_alpha and alpha or 10,
+		beta = override_beta and beta or "two",
+	})
+end, { cases = 40 })
+
+t.case("decide.valid_p, find_model, files.normalize_remote, and pure time helpers cover edge cases", function()
+	-- decide.valid_p
+	t.equal(heiko.decide.valid_p(0), true)
+	t.equal(heiko.decide.valid_p(0.5), true)
+	t.equal(heiko.decide.valid_p(1), true)
+	t.equal(heiko.decide.valid_p(0 / 0), false)
+	t.equal(heiko.decide.valid_p(math.huge), false)
+	t.equal(heiko.decide.valid_p(-math.huge), false)
+	t.equal(heiko.decide.valid_p(-0.01), false)
+	t.equal(heiko.decide.valid_p(1.01), false)
+	t.equal(heiko.decide.valid_p("0.5"), false)
+
+	-- heiko.find_model bidirectional family <-> tier matching
+	local models = {
+		{ id = "m-fast", tier = "fast" },
+		{ id = "m-sol", family = "sol" },
+		{ id = "m-deep", tier = "deep" },
+	}
+	t.equal(heiko.find_model(models, "luna").id, "m-fast")
+	t.equal(heiko.find_model(models, "fast").id, "m-fast")
+	t.equal(heiko.find_model(models, "balanced").id, "m-sol")
+	t.equal(heiko.find_model(models, "sol").id, "m-sol")
+	t.equal(heiko.find_model(models, "astra").id, "m-deep")
+	t.equal(heiko.find_model(models, "m-deep").id, "m-deep")
+	t.equal(heiko.find_model(models, "terra"), nil)
+	t.equal(heiko.find_model(models, ""), nil)
+
+	-- files.normalize_remote including IPv6
+	t.equal(heiko.files.normalize_remote("https://[::1]:8080/acme/app.git"), "[::1]/acme/app")
+	t.equal(heiko.files.normalize_remote("ssh://git@[::1]:22/acme/app.git"), "[::1]/acme/app")
+	t.equal(heiko.files.normalize_remote("git@[::1]:acme/app.git"), "[::1]/acme/app")
+	t.equal(heiko.files.normalize_remote("[::1]:acme/app.git"), "[::1]/acme/app")
+	t.equal(heiko.files.normalize_remote("/srv/git/app.git"), "/srv/git/app")
+	t.equal(heiko.files.normalize_remote("   "), nil)
+
+	-- pure time helpers
+	t.equal(heiko.time.parse_duration("90s"), 90)
+	t.equal(heiko.time.parse_duration(" 15m "), 900)
+	t.equal(heiko.time.parse_duration("2h"), 7200)
+	t.equal(heiko.time.parse_duration("3d"), 259200)
+	t.equal(heiko.time.parse_duration("0s"), nil)
+	t.equal(heiko.time.parse_duration("999999999999999999999d"), nil)
+	t.equal(heiko.time.valid_wake_name("recheck_1-a"), true)
+	t.equal(heiko.time.valid_wake_name("1bad"), false)
+	t.equal(heiko.time.valid_wake_name(string.rep("a", 41)), false)
+	t.equal(heiko.time.check_horizon(1030, 1000, "09:00"), "That is 09:00: a minute from now is the soonest")
+	t.equal(heiko.time.check_horizon(1060, 1000, "09:01"), nil)
+	t.equal(heiko.time.check_horizon(1000 + heiko.time.FURTHEST + 1, 1000, "later"), "A year ahead is the furthest")
+end)

@@ -14,25 +14,7 @@ local M = {}
 local HISTORY = ".history"
 
 -- `s` quoted as Rust's `{:?}` quotes it, for messages.
-function M.quoted(s)
-	local out = string.gsub(s, '[%c"\\]', function(c)
-		if c == '"' then
-			return '\\"'
-		elseif c == "\\" then
-			return "\\\\"
-		elseif c == "\n" then
-			return "\\n"
-		elseif c == "\r" then
-			return "\\r"
-		elseif c == "\t" then
-			return "\\t"
-		elseif c == "\0" then
-			return "\\0"
-		end
-		return string.format("\\u{%x}", string.byte(c))
-	end)
-	return '"' .. out .. '"'
-end
+M.quoted = unicode.debug_quote
 
 -- Why a store operation failed: `kind` is `"exists"`, `"missing"`,
 -- `"note"` (it would not read back) or `"io"`.

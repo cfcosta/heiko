@@ -1,5 +1,7 @@
 -- A chat's wake-ups (ADR 0039): their names, the message a chat wakes
 -- on, and that message read back.
+local heiko = require("heiko")
+
 local wake = {}
 
 -- The most a chat may have waiting: one that schedules in a loop stops
@@ -7,8 +9,8 @@ local wake = {}
 wake.MAX_WAITING = 100
 
 -- The soonest a wake-up may be, and the furthest, in seconds from now.
-wake.SOONEST = 60
-wake.FURTHEST = 366 * 86400
+wake.SOONEST = heiko.time.SOONEST
+wake.FURTHEST = heiko.time.FURTHEST
 
 -- How long a turn that did not start waits to be tried again.
 wake.RETRY = 30
@@ -25,9 +27,7 @@ wake.NO_REPEATS = "A chat wakes itself once: repeating is for agents. "
 
 -- Whether `name` can name a wake-up: lower-case letters, digits, `-` and
 -- `_`, starting with a letter, at most 40.
-function wake.valid_name(name)
-	return #name >= 1 and #name <= 40 and string.match(name, "^[a-z][a-z0-9_-]*$") ~= nil
-end
+wake.valid_name = heiko.time.valid_wake_name
 
 -- Where the chat `run`'s wake-ups are in the store, and the one `name`.
 function wake.prefix(run)
@@ -84,7 +84,7 @@ function wake.parse(text)
 		return nil
 	end
 	for _, one in ipairs(woken) do
-		one.note = string.gsub(one.note, "%s+$", "")
+		one.note = heiko.text.trim_end(one.note)
 	end
 	return woken
 end

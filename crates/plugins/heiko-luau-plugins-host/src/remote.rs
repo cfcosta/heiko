@@ -140,14 +140,30 @@ pub fn normalize(url: &str) -> Option<String> {
     if url.is_empty() {
         return None;
     }
-    let parsed = gix::url::parse(BStr::new(url)).ok()?;
+    // `gix::url` only recognizes bracketed IPv6 SCP URLs when `[` is at byte 0;
+    // strip an SCP `user@` prefix before `[` since `normalize` discards `user`.
+    let candidate = if !url.contains("://")
+        && let Some((user, rest)) = url.split_once("@[")
+        && !user.contains(['/', ':'])
+        && rest.contains("]:")
+    {
+        &url[user.len() + 1..]
+    } else {
+        url
+    };
+    let parsed = gix::url::parse(BStr::new(candidate)).ok()?;
     let path = parsed.path.to_str().ok()?;
     let path = path.trim_matches('/');
     let path = path.strip_suffix(".git").unwrap_or(path);
     let path = path.trim_end_matches('/');
     Some(match parsed.host() {
         Some(host) if !host.is_empty() => {
-            format!("{}/{path}", host.to_ascii_lowercase())
+            let host = host.to_ascii_lowercase();
+            if host.contains(':') && !host.starts_with('[') {
+                format!("[{host}]/{path}")
+            } else {
+                format!("{host}/{path}")
+            }
         }
         _ => format!("/{path}"),
     })
@@ -296,6 +312,18 @@ mod tests {
         );
         assert_eq!(
             normalize("https://[::1]:8080/acme/app.git").as_deref(),
+            Some("[::1]/acme/app")
+        );
+        assert_eq!(
+            normalize("ssh://git@[::1]:22/acme/app.git").as_deref(),
+            Some("[::1]/acme/app")
+        );
+        assert_eq!(
+            normalize("git@[::1]:acme/app.git").as_deref(),
+            Some("[::1]/acme/app")
+        );
+        assert_eq!(
+            normalize("[::1]:acme/app.git").as_deref(),
             Some("[::1]/acme/app")
         );
         assert_eq!(

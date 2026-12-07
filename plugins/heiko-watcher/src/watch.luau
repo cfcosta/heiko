@@ -67,30 +67,7 @@ function watch.recent(lines)
 	return out
 end
 
--- Whether `code` reads as a letter or a digit, as Rust's
--- `is_alphanumeric` does: ASCII exactly; beyond it, anything but the
--- white space, punctuation and symbol blocks below.
-local NOT_LETTERS = {
-	{ 0x80, 0xBF },
-	{ 0xD7, 0xD7 },
-	{ 0xF7, 0xF7 },
-	{ 0x2000, 0x2BFF },
-	{ 0x3000, 0x303F },
-	{ 0xFE30, 0xFE4F },
-	{ 0xFF00, 0xFF0F },
-	{ 0x1F000, 0x1FFFF },
-}
-local function alphanumeric(code)
-	if code < 0x80 then
-		return string.match(utf8.char(code), "%w") ~= nil
-	end
-	for _, range in ipairs(NOT_LETTERS) do
-		if code >= range[1] and code <= range[2] then
-			return false
-		end
-	end
-	return true
-end
+local alphanumeric = unicode.is_alnum
 
 local function control(code)
 	return code < 0x20 or (code >= 0x7F and code <= 0x9F)
@@ -204,41 +181,17 @@ end
 -- `cmd.transcript()`: flat text, tool results cut to their first
 -- RESULT_CHARS characters.
 function watch.conversation(messages)
-	local parts = {}
-	for _, message in ipairs(messages) do
-		local text = message.text or ""
-		if message.role == "user" then
-			if text ~= "" then
-				table.insert(parts, "[Person]: " .. text)
-			end
-		elseif message.role == "assistant" then
-			if text ~= "" then
-				table.insert(parts, "[Agent]: " .. text)
-			end
-			for _, call in ipairs(message.calls or {}) do
-				local args = {}
-				local call_args = call.args or {}
-				-- In the order the model gave them.
-				for _, key in ipairs(call.order or heiko.values.sorted_keys(call_args)) do
-					table.insert(args, key .. "=" .. json.encode(call_args[key]))
-				end
-				table.insert(parts, "[Agent ran]: " .. call.name .. "(" .. table.concat(args, ", ") .. ")")
-			end
-		elseif text ~= "" then
-			-- Cut at a character, counted by the C library: a result may be
-			-- long.
-			local stop = utf8.offset(text, watch.RESULT_CHARS + 1)
-			local cut = stop and string.sub(text, 1, stop - 1) or text
-			local total = utf8.len(text) or #text
-			local more = stop and (total - watch.RESULT_CHARS) or 0
-			if more > 0 then
-				table.insert(parts, "[Result]: " .. cut .. "\n[... " .. more .. " more characters]")
-			else
-				table.insert(parts, "[Result]: " .. cut)
-			end
-		end
-	end
-	return table.concat(parts, "\n\n")
+	return heiko.compaction.transcript(messages, {
+		user_label = "[Person]: ",
+		assistant_label = "[Agent]: ",
+		thinking = false,
+		per_call_label = "[Agent ran]: ",
+		result_label = "[Result]: ",
+		result_chars = watch.RESULT_CHARS,
+		truncated = function(more)
+			return "\n[... " .. more .. " more characters]"
+		end,
+	})
 end
 
 -- The value of the line `key: value`, trimmed.
@@ -441,7 +394,8 @@ end
 -- The note shown above the composer, if one is: the newest, while it is
 -- new and written past fewer than BAND_LIMIT times.
 function watch.band(state)
-	local note = state.notes[#state.notes]
+	local list = state.notes or {}
+	local note = list[#list]
 	if note and note.status == "new" and note.typed_past < watch.BAND_LIMIT then
 		return note
 	end
@@ -450,7 +404,8 @@ end
 
 -- Whether a message written now is written past a note.
 function watch.unanswered(state)
-	local note = state.notes[#state.notes]
+	local list = state.notes or {}
+	local note = list[#list]
 	return note ~= nil and note.status == "new"
 end
 
@@ -458,7 +413,7 @@ end
 -- first: what the prompt says was already said.
 function watch.seen(state)
 	local lines = {}
-	for _, note in ipairs(state.notes) do
+	for _, note in ipairs(state.notes or {}) do
 		table.insert(lines, note.line)
 	end
 	return watch.recent(lines)
@@ -466,7 +421,7 @@ end
 
 function watch.known(state)
 	local lines = {}
-	for _, note in ipairs(state.notes) do
+	for _, note in ipairs(state.notes or {}) do
 		if note.status == "knew" then
 			table.insert(lines, note.line)
 		end
@@ -476,7 +431,7 @@ end
 
 -- The plugin's line in the run's plugin list.
 function watch.status(state)
-	local n = #state.notes
+	local n = #(state.notes or {})
 	if n == 0 then
 		return nil
 	end

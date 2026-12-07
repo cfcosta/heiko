@@ -49,29 +49,7 @@ end
 
 -- `text` quoted as Rust's `{:?}` writes a string: the quotes, backslash
 -- and control characters escaped.
-function scan.quoted(text)
-	local out = {}
-	for _, point in utf8.codes(text) do
-		if point == 0x22 then
-			table.insert(out, '\\"')
-		elseif point == 0x5C then
-			table.insert(out, "\\\\")
-		elseif point == 0x0A then
-			table.insert(out, "\\n")
-		elseif point == 0x0D then
-			table.insert(out, "\\r")
-		elseif point == 0x09 then
-			table.insert(out, "\\t")
-		elseif point == 0x00 then
-			table.insert(out, "\\0")
-		elseif point < 0x20 or point == 0x7F then
-			table.insert(out, string.format("\\u{%x}", point))
-		else
-			table.insert(out, utf8.char(point))
-		end
-	end
-	return '"' .. table.concat(out) .. '"'
-end
+scan.quoted = unicode.debug_quote
 
 -- Whether `name` is one a skill can have: nil, or why not.
 function scan.check_name(name)
@@ -310,7 +288,7 @@ function scan.section(skills, budget_chars)
 			table.insert(omitted, skill.name)
 			return false
 		end
-		local base = prefix ~= nil and (string.gsub(text, "%s+$", "") .. prefix) or text
+		local base = prefix ~= nil and (heiko.text.trim_end(text) .. prefix) or text
 		local candidate = base .. entry
 		if included > 0 and #candidate > budget then
 			overflowed = true
@@ -339,7 +317,7 @@ function scan.section(skills, budget_chars)
 	end
 	if #omitted > 0 then
 		table.sort(omitted)
-		text = string.gsub(text, "%s+$", "")
+		text = heiko.text.trim_end(text)
 			.. "\n\nAlso available (use `"
 			.. scan.SEARCH_TOOL
 			.. "` to search descriptions or `"

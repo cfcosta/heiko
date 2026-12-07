@@ -95,12 +95,11 @@ return heiko.plugin({
 			end
 			local reads = "Reads with each chat's model."
 			if family(settings) then
-				reads = "No " .. settings.family .. " model on the plan: reads with each chat's model."
-				for _, model in ipairs(env.models) do
-					if model.family == settings.family then
-						reads = "Reads with " .. model.id .. "."
-						break
-					end
+				local found = heiko.find_model(env.models, settings.family)
+				if found then
+					reads = "Reads with " .. found.id .. "."
+				else
+					reads = "No " .. settings.family .. " model on the plan: reads with each chat's model."
 				end
 			end
 			return ui.stack({
@@ -190,9 +189,8 @@ return heiko.plugin({
 	},
 
 	view = function(state)
-		state = watch.state(table.clone(state))
 		local notes = {}
-		for _, note in ipairs(state.notes) do
+		for _, note in ipairs(state.notes or {}) do
 			notes[note.key] = heads_up(note)
 		end
 		local band = watch.band(state)

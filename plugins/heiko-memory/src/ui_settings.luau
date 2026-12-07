@@ -14,16 +14,6 @@ M.FAMILIES = { "sol", "luna", "astra", "terra" }
 -- The efforts it offers; `auto` leaves it to the model.
 M.EFFORTS = { "auto", "low", "medium", "high" }
 
-local FAMILY_TIER = { luna = "fast", sol = "balanced", astra = "deep" }
-
-local function matches_family(model, wanted)
-	if model.family == wanted or model.tier == wanted then
-		return true
-	end
-	local tier = FAMILY_TIER[wanted]
-	return tier ~= nil and model.tier == tier
-end
-
 -- The model notes are written with and its effort, of `settings` and the
 -- plan's `models` (`{ id, family, tier, efforts }`, newest of each family
 -- first): nil for the run's own. A family the plan does not offer falls
@@ -33,16 +23,15 @@ function M.model(settings, models)
 	if settings.follow_chat then
 		return nil
 	end
-	for _, model in ipairs(models or {}) do
-		if matches_family(model, settings.family) then
-			local effort = settings.reasoning
-			if effort == "auto" or not table.find(model.efforts or {}, effort) then
-				effort = nil
-			end
-			return { model = model.id, effort = effort }
-		end
+	local model = heiko.find_model(models, settings.family)
+	if model == nil then
+		return nil
 	end
-	return nil
+	local effort = settings.reasoning
+	if effort == "auto" or not table.find(model.efforts or {}, effort) then
+		effort = nil
+	end
+	return { model = model.id, effort = effort }
 end
 
 -- What the pane says memory runs as: `Runs as gpt-6-luna · low.`, or the

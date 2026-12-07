@@ -453,13 +453,15 @@ local function env_of(env, roots)
 			if scope == "you" then
 				return opened(roots[memory.DATA])
 			end
+			local opt = heiko.values.opt
 			local listed = {}
 			for _, repo in ipairs(repos) do
 				table.insert(listed, {
 					name = repo.name,
 					project = repo.project,
-					folder = repo.folder ~= json.null and repo.folder or nil,
-					remote = repo.remote ~= json.null and repo.remote or nil,
+					folder = opt(repo.folder),
+					remote = opt(repo.remote),
+					normalized = opt(repo.normalized),
 				})
 			end
 			local by = import.claim(scope.place, listed)

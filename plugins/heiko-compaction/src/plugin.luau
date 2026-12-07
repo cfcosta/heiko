@@ -560,10 +560,7 @@ return heiko.plugin({
 	rewrite_context = function(view, model, env)
 		local opt = heiko.values.opt
 		local settings = env.settings
-		local window = opt(view.window)
-		if opt(settings.window) ~= nil and settings.window > 0 then
-			window = settings.window
-		end
+		local window = heiko.compaction.window_of(view, settings)
 		local function record_status(rewritten)
 			local largest = largest_results(view.messages, rewritten)
 			model.last_status = {

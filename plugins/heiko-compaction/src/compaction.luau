@@ -25,14 +25,12 @@ compaction.MAX_BACKOFF_TURNS = 32
 compaction.TOOL_RESULT_MAX_CHARS = 2000
 
 -- Whether the estimate has passed the window less the reserve.
-function compaction.should_compact(tokens, window, reserve)
-	return tokens > math.max(window - reserve, 0)
-end
+compaction.should_compact = heiko.compaction.overfull
 
 -- The turn a failed summary is tried again from: 2, 4, 8… turns after
 -- the `failures`-th failure in a row, at most 32.
 function compaction.retry_at(turn, failures)
-	return turn + math.min(2 ^ failures, compaction.MAX_BACKOFF_TURNS)
+	return heiko.compaction.backoff_turn(turn, failures, compaction.MAX_BACKOFF_TURNS)
 end
 
 -- Where to cut `messages` so that at least `keep` tokens of the newest
@@ -41,44 +39,7 @@ end
 -- result, else the last one there is. `first_kept` is the first message
 -- kept; `split` says the cut falls inside the turn that `turn_start`,
 -- the user message before it, starts.
-function compaction.find_cut_point(messages, keep)
-	local cuts = {}
-	for at, message in ipairs(messages) do
-		if message.role ~= "toolResult" then
-			table.insert(cuts, at)
-		end
-	end
-	if #cuts == 0 then
-		return { first_kept = 1, split = false }
-	end
-	local added = 0
-	local cut = cuts[1]
-	for at = #messages, 1, -1 do
-		local tokens = messages[at].tokens
-		if tokens ~= 0 then
-			added += tokens
-			if added >= keep then
-				cut = cuts[#cuts]
-				for _, candidate in ipairs(cuts) do
-					if candidate >= at then
-						cut = candidate
-						break
-					end
-				end
-				break
-			end
-		end
-	end
-	if messages[cut].role == "user" then
-		return { first_kept = cut, split = false }
-	end
-	for at = cut, 1, -1 do
-		if messages[at].role == "user" then
-			return { first_kept = cut, turn_start = at, split = true }
-		end
-	end
-	return { first_kept = cut, split = false }
-end
+compaction.find_cut_point = heiko.compaction.cut_tail
 
 -- Which messages a compaction summarizes and which it keeps, when the
 -- first `summarized` (0 or 1) are an earlier summary, never summarized
@@ -123,58 +84,16 @@ end
 
 -- A call's arguments as pi writes them: `key=value, ...`, each value as
 -- compact JSON, in the model's order when known.
-function compaction.arguments(call)
-	local args = call.args
-	if type(args) ~= "table" then
-		local ok, decoded = pcall(json.decode, call.json or "{}")
-		args = ok and type(decoded) == "table" and decoded or {}
-	end
-	local keys = call.order
-	if type(keys) ~= "table" or #keys == 0 then
-		keys = heiko.values.sorted_keys(args)
-	end
-	local written = {}
-	for _, key in ipairs(keys) do
-		if args[key] ~= nil then
-			table.insert(written, key .. "=" .. json.encode(args[key]))
-		end
-	end
-	return table.concat(written, ", ")
-end
+compaction.arguments = heiko.compaction.format_call_args
 
 -- `messages` as the flat text that goes inside `<conversation>` tags
 -- (pi's `serializeConversation`): the person's text, an answer's
 -- thinking, text and calls, and each result cut to its first 2,000
 -- characters, each part on its own, by blank lines.
 function compaction.serialize(messages)
-	local parts = {}
-	for _, message in ipairs(messages) do
-		if message.role == "user" then
-			if message.text ~= "" then
-				table.insert(parts, "[User]: " .. message.text)
-			end
-		elseif message.role == "assistant" then
-			if message.thinking ~= nil then
-				table.insert(parts, "[Assistant thinking]: " .. message.thinking)
-			end
-			if message.text ~= "" then
-				table.insert(parts, "[Assistant]: " .. message.text)
-			end
-			local calls = {}
-			for _, call in ipairs(message.calls or {}) do
-				table.insert(calls, call.name .. "(" .. compaction.arguments(call) .. ")")
-			end
-			if #calls > 0 then
-				table.insert(parts, "[Assistant tool calls]: " .. table.concat(calls, "; "))
-			end
-		elseif message.text ~= "" then
-			table.insert(
-				parts,
-				"[Tool result]: " .. compaction.truncate(message.text, compaction.TOOL_RESULT_MAX_CHARS)
-			)
-		end
-	end
-	return table.concat(parts, "\n\n")
+	return heiko.compaction.transcript(messages, {
+		result_chars = compaction.TOOL_RESULT_MAX_CHARS,
+	})
 end
 
 -- The files tool calls touched, carried from one compaction to the next

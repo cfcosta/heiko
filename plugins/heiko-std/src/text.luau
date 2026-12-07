@@ -280,4 +280,19 @@ function text.strip_ansi(s)
 	return (string.gsub(s, "\27%[[0-9;?]*[A-Za-z]", ""))
 end
 
+-- Joins `items` in English: `""`, `"a"`, `"a and b"`, `"a, b and c"`.
+function text.list(items)
+	if type(items) ~= "table" or #items == 0 then
+		return ""
+	end
+	if #items == 1 then
+		return tostring(items[1])
+	end
+	local head = {}
+	for i = 1, #items - 1 do
+		table.insert(head, tostring(items[i]))
+	end
+	return table.concat(head, ", ") .. " and " .. tostring(items[#items])
+end
+
 end

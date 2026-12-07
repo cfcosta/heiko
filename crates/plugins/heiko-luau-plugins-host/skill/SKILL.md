@@ -552,8 +552,9 @@ so far, to count steps without reading it.
   `heiko.all(commands)`, `heiko.give(command)` and `heiko.log(text)` (above).
 - `heiko.secret(name)`: a secret in an HTTP request (above).
 - `heiko.text`, `heiko.count`, `heiko.values`, `heiko.store`, `heiko.files`,
-  `heiko.http`, `heiko.time`, `heiko.decide`, `heiko.infer`, `heiko.infer_all`,
-  `heiko.now` and `heiko.now_ms`: the standard part (below).
+  `heiko.http`, `heiko.time`, `heiko.decide`, `heiko.compaction`,
+  `heiko.infer`, `heiko.infer_all`, `heiko.find_model`, `heiko.now` and
+  `heiko.now_ms`: the standard part (below).
 - `heiko.machine(spec)`: a lifecycle as data (below).
 
 ### The standard part
@@ -580,6 +581,7 @@ What most plugins need and should not write again. It is part of
 | `heiko.text.codes(s)`                         | its characters as an array of code points                                                                                                                             |
 | `heiko.text.escape_rich(s)`                   | escapes markdown metacharacters for safe interpolation inside `ui.rich`                                                                                               |
 | `heiko.text.strip_ansi(s)`                    | removes ANSI CSI/SGR escape sequences from command output                                                                                                             |
+| `heiko.text.list(items)`                      | joins items in English (`""`, `"a"`, `"a and b"`, `"a, b and c"`)                                                                                                     |
 | `heiko.count.plural(n, one, many)`            | `1 note`, `3 notes`; `many` is `one` with an `s` unless given                                                                                                         |
 | `heiko.count.tokens(n)`                       | `900`, `184k`, `1.2M`, rounded down                                                                                                                                   |
 | `heiko.values.count(map)`                     | how many keys                                                                                                                                                         |
@@ -587,6 +589,7 @@ What most plugins need and should not write again. It is part of
 | `heiko.values.shallow_copy(value)`            | a shallow copy preserving locked `array({})` metatables (safe where `table.clone` throws)                                                                             |
 | `heiko.values.copy_list(list)`                | a shallow copy of `list` marked as a JSON array                                                                                                                       |
 | `heiko.values.same(a, b)`                     | deep structural equality (distinguishes empty `array({})` from `{}`)                                                                                                  |
+| `heiko.values.same_entries(a, b)`             | deep key/value equality (treats empty `array({})` and `{}` alike)                                                                                                     |
 | `heiko.values.is_array(value)`                | whether a table is a list                                                                                                                                             |
 | `heiko.values.contains(list, value)`          | whether `list` holds `value`                                                                                                                                          |
 | `heiko.values.opt(value)`                     | normalizes `json.null` to `nil`, leaving every other value untouched                                                                                                  |
@@ -595,17 +598,29 @@ What most plugins need and should not write again. It is part of
 | `heiko.store.get(key)`, `list(prefix)`        | with `uses.store`: awaited reads of the plugin's store                                                                                                                |
 | `heiko.store.put(key, value)`, `delete(key)`  | writes, given: they land when the step ends                                                                                                                           |
 | `heiko.store.commit({ expect, put, delete })` | awaited atomic compare-and-swap commit (`json.null` expects an absent key)                                                                                            |
-| `heiko.store.transact(fn, opts)`              | optimistic CAS retry loop over pure store mutations (`tx.{get, list, put, delete}` with read-your-writes and deep-copied `expect`)                                    |
+| `heiko.store.transact(fn, opts)`              | optimistic CAS retry loop over pure store mutations (`tx.{get, list, put, delete, bump}` with read-your-writes and deep-copied `expect`)                              |
 | `heiko.store.bump(key?, by?)`                 | atomically increments `key` (default `"rev"`, by `1`) via CAS and returns the new value                                                                               |
-| `heiko.store.of(project)`                     | the same store helpers on the plugin's store in the project with the id `project`, in a job                                                                           |
+| `heiko.store.of(project)`, `projects()`       | store helpers for `project` in a job, and awaited list of `{ id, name }` projects (`uses.chats`)                                                                      |
 | `heiko.files.*`                               | with `uses.files`: awaited wrappers for `read`, `list`, `image`, `frontmatter`, `roots`, `remote`, `repositories`, `repository`, `write`, `remove`, `rename`, `mkdir` |
+| `heiko.files.normalize_remote(url)`           | pure canonicalization of a Git remote URL or path (`github.com/o/n`, `[::1]/o/n`, `/srv/r`) matching `remote`                                                         |
 | `heiko.http.request(request)`                 | with `uses.network`: awaited HTTP request returning `(response, nil)` or `(nil, error)`; never raises                                                                 |
 | `heiko.time.format(at)`, `parse`, `duration`  | awaited host local-time formatting (`YYYY-MM-DD HH:MM`), parsing, and duration parsing                                                                                |
+| `heiko.time.parse_duration(text)`             | pure duration parser (`60s`, `15m`, `2h`, `3d`) returning whole positive seconds or `nil`                                                                             |
+| `heiko.time.valid_wake_name(name)`            | pure wake-up / schedule identifier check (`^[a-z][a-z0-9_-]*$`, 1..40 bytes)                                                                                          |
+| `heiko.time.check_horizon(at, now, shown)`    | pure horizon check against `[now + SOONEST, now + FURTHEST]` (`SOONEST = 60`, `FURTHEST = 366 * 86400`)                                                               |
+| `heiko.decide.valid_p(p)`                     | whether `p` is a finite probability in `[0, 1]` (rejecting `NaN` and `inf`)                                                                                           |
 | `heiko.decide.ask(request)`                   | with `uses.decide`: `(answers, cost)` or `(nil, why)`; never raises                                                                                                   |
 | `heiko.decide.scores(request, ids)`           | array of probabilities in `[0, 1]` for `ids` in order, plus `cost`; or `(nil, why)`                                                                                   |
 | `heiko.decide.scores_all(items)`              | parallel batch of `{ request, ids }` via `heiko.all`, returning `{ { scores, cost, error }, ... }`                                                                    |
 | `heiko.infer(request)`                        | with `uses.infer`: `{ ok, value, error, reason }`; with `tools`, `value` is `{ text, calls }`                                                                         |
 | `heiko.infer_all(requests)`                   | parallel batch of single-shot `infer` requests via `heiko.all`, returning envelopes in order                                                                          |
+| `heiko.find_model(models, wanted)`            | first entry in `models` matching `wanted` by `id`, `family`, or `tier` (mapping `luna`<->`fast`, `sol`<->`balanced`, `astra`<->`deep`)                                |
+| `heiko.compaction.window_of(view, settings)`  | effective context window (`settings.window` when positive, else `view.window`)                                                                                        |
+| `heiko.compaction.overfull(tokens, win, res)` | whether `tokens` exceeds `max(win - res, 0)`                                                                                                                          |
+| `heiko.compaction.backoff_turn(turn, fails)`  | exponential turn backoff (`turn + min(2 ^ fails, max_backoff)`)                                                                                                       |
+| `heiko.compaction.cut_tail(messages, keep)`   | finds `{ first_kept, split, turn_start? }` keeping `keep` recent tokens without splitting tool results                                                                |
+| `heiko.compaction.format_call_args(call)`     | formats call arguments as `k=v, ...` in `call.order` (or sorted keys), plus `format_call_json(call)`                                                                  |
+| `heiko.compaction.transcript(messages, opts)` | serializes messages into flat conversation text with customizable role/call/result labels and truncation                                                              |
 | `heiko.now(env)`, `heiko.now_ms(env)`         | the step's time in Unix seconds or milliseconds                                                                                                                       |
 
 The text functions count characters, not bytes (except `cut_bytes`).

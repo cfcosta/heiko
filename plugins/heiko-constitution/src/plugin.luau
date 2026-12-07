@@ -118,7 +118,7 @@ end
 
 -- What rule `rule` last caught, for its caption.
 local function caught(rule, shown)
-	local snippet = heiko.text.prefix(string.match(shown, "^[^\n]*"), TITLE_CHARS)
+	local snippet = heiko.text.prefix(heiko.text.first_line(shown), TITLE_CHARS)
 	store.transact(function(tx)
 		local last = heiko.values.copy(tx.get("caught") or {})
 		last[rule] = snippet
@@ -357,7 +357,7 @@ end
 
 -- Changes the project's constitution with `edit`, which checks what
 -- it changes, and saves it; `failed` says what could not be done.
-local function edit(env, failed, change)
+local function edit(env, failed, change, after)
 	local err = store.transact(function(tx)
 		local constitution, why = rules.from_stored(tx.get("constitution"))
 		if constitution == nil then
@@ -368,27 +368,32 @@ local function edit(env, failed, change)
 			return failed .. ": " .. refused
 		end
 		tx.put("constitution", stored(constitution))
+		if after then
+			after(tx)
+		end
+		tx.bump()
 		return nil
 	end)
 	if err ~= nil then
 		error(err, 0)
 	end
-	store.bump()
 end
 
 -- Changes the rule being written with `change`; `fresh` drops what
 -- trying it gave.
 local function drafting(fresh, change)
-	local draft = store.get("editor")
-	if draft == nil then
-		return
-	end
-	change(draft)
-	store.put("editor", draft)
-	if fresh then
-		store.delete("trying")
-	end
-	store.bump()
+	store.transact(function(tx)
+		local draft = tx.get("editor")
+		if draft == nil then
+			return
+		end
+		change(draft)
+		tx.put("editor", draft)
+		if fresh then
+			tx.delete("trying")
+		end
+		tx.bump()
+	end)
 end
 
 -- The review queue's keys `args` names: `id`, and each of `ids`.
@@ -429,6 +434,7 @@ local function settle(ids, what)
 		end
 		if changed then
 			tx.put("handled", list)
+			tx.bump()
 		end
 		return changed
 	end)
@@ -439,14 +445,18 @@ local actions = {
 	open = function(args, _, env)
 		local constitution = constitution_of()
 		local rule = constitution and args.rule and rules.find(constitution, args.rule)
-		store.put("editor", page.draft(rule))
-		store.delete("trying")
-		store.bump()
+		store.transact(function(tx)
+			tx.put("editor", page.draft(rule))
+			tx.delete("trying")
+			tx.bump()
+		end)
 	end,
 	close = function(_, _, env)
-		store.delete("editor")
-		store.delete("trying")
-		store.bump()
+		store.transact(function(tx)
+			tx.delete("editor")
+			tx.delete("trying")
+			tx.bump()
+		end)
 	end,
 	-- Enter in the rule's field: what it said is the rule.
 	write = function(args, _, env)
@@ -488,23 +498,31 @@ local actions = {
 			return
 		end
 		if page.problem(draft) then
-			draft.tried_to_save = true
-			store.put("editor", draft)
-			store.bump()
+			store.transact(function(tx)
+				local current = tx.get("editor")
+				if current == nil then
+					return
+				end
+				current.tried_to_save = true
+				tx.put("editor", current)
+				tx.bump()
+			end)
 			return
 		end
 		local text = heiko.text.trim(draft.text)
+		local function clear_editor(tx)
+			tx.delete("editor")
+			tx.delete("trying")
+		end
 		if draft.editing then
 			edit(env, "Could not save the rule", function(constitution)
 				return rules.replace(constitution, draft.editing, text, draft.places, draft.review, draft.block)
-			end)
+			end, clear_editor)
 		else
 			edit(env, "Could not add the rule", function(constitution)
 				return rules.add(constitution, text, draft.places, draft.review, draft.block)
-			end)
+			end, clear_editor)
 		end
-		store.delete("editor")
-		store.delete("trying")
 	end,
 	-- Tries the rule being written on the latest calls and answers it
 	-- reads, with the decider.
@@ -514,28 +532,39 @@ local actions = {
 			return
 		end
 		if page.problem(draft) then
-			draft.tried_to_save = true
-			store.put("editor", draft)
-			store.bump()
+			store.transact(function(tx)
+				local current = tx.get("editor")
+				if current == nil then
+					return
+				end
+				current.tried_to_save = true
+				tx.put("editor", current)
+				tx.bump()
+			end)
 			return
 		end
 		if not env.run.decide then
-			store.put("trying", { failed = "Trying a rule asks the decider: add a TypeSafe key on the Models screen." })
+			store.transact(function(tx)
+				tx.put("trying", { failed = "Trying a rule asks the decider: add a TypeSafe key on the Models screen." })
+				tx.bump()
+			end)
 		else
 			local calls, answers = page.trial_samples(draft, store.get("samples") or {})
 			local trials, cost = page.try(draft, calls, answers)
 			-- The rule as it is now: changed or closed while the decider answered,
 			-- what it gave is not this rule's.
-			if not heiko.values.same(store.get("editor"), draft) then
-				return
-			end
-			if trials == nil then
-				store.put("trying", { failed = cost })
-			else
-				store.put("trying", { trials = trials, cost = cost })
-			end
+			store.transact(function(tx)
+				if not heiko.values.same(tx.get("editor"), draft) then
+					return
+				end
+				if trials == nil then
+					tx.put("trying", { failed = cost })
+				else
+					tx.put("trying", { trials = trials, cost = cost })
+				end
+				tx.bump()
+			end)
 		end
-		store.bump()
 	end,
 	remove = function(args, _, env)
 		edit(env, "Could not remove the rule", function(constitution)
@@ -566,26 +595,28 @@ local actions = {
 	-- Asks to remove rules that cannot be read, to be confirmed, or
 	-- takes the question back.
 	ask_reset = function(args, _, env)
-		if args.yes then
-			store.put("resetting", true)
-		else
-			store.delete("resetting")
-		end
-		store.bump()
+		store.transact(function(tx)
+			if args.yes then
+				tx.put("resetting", true)
+			else
+				tx.delete("resetting")
+			end
+			tx.bump()
+		end)
 	end,
 	-- Removes them, as confirmed: no rules, to start again.
 	reset = function(_, _, env)
-		store.put("constitution", stored(rules.default()))
-		store.delete("resetting")
-		store.bump()
+		store.transact(function(tx)
+			tx.put("constitution", stored(rules.default()))
+			tx.delete("resetting")
+			tx.bump()
+		end)
 	end,
 	-- A flagged call or answer looked fine: off the queue, for good.
 	-- `id` is one of the queue's, or `ids` several: a held answer the
 	-- person lets through from the inbox.
 	fine = function(args)
-		if settle(queued(args), "fine") then
-			store.bump()
-		end
+		settle(queued(args), "fine")
 	end,
 	-- The person sends a held final answer back from the inbox: its run
 	-- is told each rule it breaks, and answers again. `ids` are the
@@ -614,9 +645,7 @@ local actions = {
 		if not ok then
 			error("Could not send the answer back: " .. tostring(why), 0)
 		end
-		if settle(ids, "sent_back") then
-			store.bump()
-		end
+		settle(ids, "sent_back")
 	end,
 }
 
@@ -636,7 +665,7 @@ return heiko.plugin({
 		state.project = env.run.project
 		if state.title == nil then
 			local raw_input = heiko.values.opt(plan.input)
-			state.title = heiko.text.prefix(string.match(type(raw_input) == "string" and raw_input or "", "^[^\n]*"), TITLE_CHARS)
+			state.title = heiko.text.prefix(heiko.text.first_line(type(raw_input) == "string" and raw_input or ""), TITLE_CHARS)
 		end
 		if not env.run.decide then
 			state.starting = checks.starting(false)

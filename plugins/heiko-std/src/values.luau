@@ -36,17 +36,15 @@ function values.copy(value)
 	return out
 end
 
--- Whether `a` and `b` hold the same, however deep. Empty lists (`array({})`)
--- and empty objects (`{}`) serialize differently in JSON and are distinct.
-function values.same(a, b)
+local function same_with(a, b, strict)
 	if type(a) ~= "table" or type(b) ~= "table" then
 		return a == b
 	end
-	if next(a) == nil and next(b) == nil then
+	if strict and next(a) == nil and next(b) == nil then
 		return values.is_array(a) == values.is_array(b)
 	end
 	for key, value in pairs(a) do
-		if not values.same(value, b[key]) then
+		if not same_with(value, b[key], strict) then
 			return false
 		end
 	end
@@ -56,6 +54,18 @@ function values.same(a, b)
 		end
 	end
 	return true
+end
+
+-- Whether `a` and `b` hold the same, however deep. Empty lists (`array({})`)
+-- and empty objects (`{}`) serialize differently in JSON and are distinct.
+function values.same(a, b)
+	return same_with(a, b, true)
+end
+
+-- Whether `a` and `b` hold the same keys and values, treating empty lists
+-- (`array({})`) and empty tables (`{}`) alike.
+function values.same_entries(a, b)
+	return same_with(a, b, false)
 end
 
 -- Normalizes JSON `null` (`json.null`) to Lua `nil`, leaving every other

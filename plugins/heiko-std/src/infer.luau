@@ -59,4 +59,29 @@ function heiko.infer_all(requests)
 	return out
 end
 
+local TIER_FOR_FAMILY = { luna = "fast", sol = "balanced", astra = "deep" }
+local FAMILY_FOR_TIER = { fast = "luna", balanced = "sol", deep = "astra" }
+
+-- The first entry in `models` (`{ id, family, tier, ... }` each) matching
+-- `wanted` by `id`, `family`, or `tier` (mapping `luna`<->`fast`,
+-- `sol`<->`balanced`, and `astra`<->`deep`), or nil when none match.
+function heiko.find_model(models, wanted)
+	if type(models) ~= "table" or type(wanted) ~= "string" or wanted == "" then
+		return nil
+	end
+	local tier = TIER_FOR_FAMILY[wanted]
+	local family = FAMILY_FOR_TIER[wanted]
+	for _, model in ipairs(models) do
+		if type(model) == "table" then
+			if model.id == wanted or model.family == wanted or model.tier == wanted then
+				return model
+			end
+			if (tier ~= nil and model.tier == tier) or (family ~= nil and model.family == family) then
+				return model
+			end
+		end
+	end
+	return nil
+end
+
 end

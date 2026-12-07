@@ -17,11 +17,6 @@ local views = require("views")
 local opt = heiko.values.opt
 local check = views.check
 
--- Bumps `rev` inside an active store transaction so pages redraw.
-local function bump(store)
-	store.put("rev", (store.get("rev") or 0) + 1)
-end
-
 -- Runs `f(store)` inside `heiko.store.transact`, fencing on `rev` and
 -- rolling back `model` in place if a concurrent write forces a retry.
 local function run_tx(model, f)
@@ -174,7 +169,7 @@ end
 -- A change's answer: what the model reads, the line its step shows, and
 -- what undoes it.
 local function changed(store, issue, line, before)
-	bump(store)
+	store.bump()
 	return { issue = brief(issues.all(store), issue), line = line, undo = before and { restore = before } or nil }
 end
 
@@ -228,7 +223,7 @@ local function start_chat(model, at, id, opts)
 	local ok, started = pcall(heiko.await, heiko.cmd.chats.start({ text = opening(reserved.issue), issue = id }))
 	run_tx(model, function(store)
 		store.delete(STARTING .. id)
-		bump(store)
+		store.bump()
 	end)
 	if not ok then
 		return id .. " was not started: " .. tostring(started)
@@ -345,16 +340,7 @@ local function headline(text)
 end
 
 -- `names` as a sentence lists them: "a", "a and b", "a, b and c".
-local function listed(names)
-	local n = #names
-	if n == 0 then
-		return ""
-	end
-	if n == 1 then
-		return names[1]
-	end
-	return table.concat(names, ", ", 1, n - 1) .. " and " .. names[n]
-end
+local listed = heiko.text.list
 
 -- The move that waits for `id`, or nil.
 local function move_of(store, id)
@@ -487,7 +473,7 @@ local tools = {
 				blocked_by = args.blocked_by,
 				found_while = issues.of_run(issues.all(store), env.run.id),
 			}, { maker = "agent", made_in = env.run.id })
-			bump(store)
+			store.bump()
 			local undo = { forget = issue.id }
 			model.notes = model.notes or array({})
 			table.insert(model.notes, { id = issue.id, title = issue.title, said = array({ "filed" }), calls = array({ env.run.call }), undo = undo })
@@ -557,7 +543,7 @@ local tools = {
 				criteria = args.criteria,
 				parent = args.parent,
 			})
-			bump(store)
+			store.bump()
 			local line = (joins and "joined " or "opened ") .. issue.id .. ": " .. issue.title
 			return { issue = brief(issues.all(store), issue), line = line }
 		end,
@@ -611,7 +597,7 @@ local tools = {
 				if move == nil then
 					return { issue = brief(all, all[target]), line = why }
 				end
-				bump(store)
+				store.bump()
 				return {
 					issue = brief(all, all[target]),
 					line = "asked to move " .. target .. " to " .. graph.TITLES[to] .. ": the link is made when the person confirms",
@@ -721,7 +707,7 @@ local tools = {
 			if move == nil then
 				return { issue = brief(all, issue), line = why }
 			end
-			bump(store)
+			store.bump()
 			fold(model, env, issue, "asked to move to " .. graph.TITLES[to])
 			return { issue = brief(all, issue), line = "asked to move " .. id .. " to " .. graph.TITLES[to], move = move.id }
 		end,
@@ -767,19 +753,19 @@ local actions = {
 			error("say what the issue is", 0)
 		end
 		issues.create(store, heiko.now(env), { title = title, description = description })
-		bump(store)
+		store.bump()
 	end,
 	-- The person confirms a move a run proposed: the one way, but a run
 	-- starting, that an issue changes its column.
 	confirm = function(args, model, env, store)
 		if issues.confirm(store, heiko.now(env), args.move) ~= nil then
-			bump(store)
+			store.bump()
 		end
 	end,
 	-- The person refuses it: the move goes, the issue stays.
 	refuse = function(args, model, env, store)
 		if issues.refuse(store, heiko.now(env), args.move) ~= nil then
-			bump(store)
+			store.bump()
 		end
 	end,
 	-- The person starts a run on an issue. Runs outside `atomic`: it
@@ -805,12 +791,12 @@ local actions = {
 				note.title = was.title
 			end
 		end
-		bump(store)
+		store.bump()
 	end,
 	-- Beads' JSONL the person pasted, into this project.
 	import = function(args, model, env, store)
 		local n = issues.import(store, heiko.now(env), beads.import(args.text or ""))
-		bump(store)
+		store.bump()
 		return "Imported " .. heiko.count.plural(n, "issue") .. "."
 	end,
 	-- Links or removes an external GitHub issue (`owner/repo#number`) on an issue.
@@ -828,7 +814,7 @@ local actions = {
 			url = args.url,
 			remove = args.remove,
 		})
-		bump(store)
+		store.bump()
 	end,
 }
 
@@ -985,7 +971,7 @@ return heiko.plugin({
 		local had = issues.of_run(all, input.run)
 		local id = issues.started(store, heiko.now(env), input)
 		if had == nil and id ~= nil then
-			bump(store)
+			store.bump()
 		end
 		return id
 	end),
@@ -993,7 +979,7 @@ return heiko.plugin({
 	-- run with no issue proposes nothing.
 	run_landed = refreshing(function(input, model, env, store)
 		if issues.landed(store, heiko.now(env), input, listed) then
-			bump(store)
+			store.bump()
 		end
 		return nil
 	end),
@@ -1019,7 +1005,7 @@ return heiko.plugin({
 			line = said ~= "" and said or ("Move " .. id .. " to In review?"),
 		})
 		if move ~= nil then
-			bump(store)
+			store.bump()
 		end
 		return nil
 	end),
@@ -1032,7 +1018,7 @@ return heiko.plugin({
 			any = true
 		end
 		if any then
-			bump(store)
+			store.bump()
 		end
 	end),
 	view = function(model, env)

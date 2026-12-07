@@ -9,9 +9,28 @@ local heiko = require("heiko")
 return heiko.plugin({
 	uses = {
 		store = true,
+		chats = true,
 		decide = true,
 		infer = true,
 		files = { "workspace", { "data/heiko-std", write = true } },
 		network = { "example.com" },
+	},
+	settings = {
+		schema = {
+			type = "object",
+			properties = {
+				alpha = { type = "integer" },
+				beta = { type = "string" },
+			},
+		},
+		default = { alpha = 10, beta = "two" },
+	},
+	jobs = {
+		list_projects = {
+			every = 3600,
+			run = function()
+				return heiko.store.projects()
+			end,
+		},
 	},
 })

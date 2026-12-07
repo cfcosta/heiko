@@ -24,9 +24,6 @@ zoom(id, n) opens line id+n into the two lines of n/2 messages it was made from;
 -- What closes the view message.
 local VIEW_SUFFIX = "\n</chat>"
 
--- The most turns a failed compaction waits before it tries again.
-local MAX_BACKOFF_TURNS = 32
-
 -- The message that stands for everything folded: the view.
 local function view_message(history)
 	return VIEW_PREFIX .. tree.render(history) .. VIEW_SUFFIX
@@ -46,37 +43,6 @@ local function kept(history)
 	return { entries = array(history.entries), nodes = history.nodes, view = array(history.view) }
 end
 
--- The first message to keep so that at least `keep` tokens of the newest
--- stay, as heiko-compaction cuts: back from the newest, then on to the
--- next message that is not a tool result, else the last one there is.
-local function first_kept(messages, keep)
-	local cuts = {}
-	for at, message in ipairs(messages) do
-		if message.role ~= "toolResult" then
-			table.insert(cuts, at)
-		end
-	end
-	if #cuts == 0 then
-		return 1
-	end
-	local added = 0
-	for at = #messages, 1, -1 do
-		local tokens = messages[at].tokens
-		if tokens ~= 0 then
-			added += tokens
-			if added >= keep then
-				for _, cut in ipairs(cuts) do
-					if cut >= at then
-						return cut
-					end
-				end
-				return cuts[#cuts]
-			end
-		end
-	end
-	return cuts[1]
-end
-
 -- Folds the messages before the kept tail into the history and puts the
 -- view in their place. Nothing when the tail is all there is; nil and
 -- why when a line could not be built, the history left as it was.
@@ -92,7 +58,7 @@ local function compact(view, model, env)
 		offset = 1
 	end
 	local rest = table.move(messages, offset + 1, #messages, 1, {})
-	local kept_from = offset + first_kept(rest, settings.keep_recent_tokens)
+	local kept_from = offset + heiko.compaction.cut_tail(rest, settings.keep_recent_tokens).first_kept
 	if kept_from - 1 <= offset then
 		return nil
 	end
@@ -213,13 +179,9 @@ return heiko.plugin({
 			model.retry_at = nil
 			return rewritten
 		end
-		local window = view.window
-		if settings.window ~= nil and settings.window > 0 then
-			window = settings.window
-		end
+		local window = heiko.compaction.window_of(view, settings)
 		local due = view.turn >= (model.retry_at or 0)
-			and window ~= nil
-			and view.tokens > math.max(window - settings.reserve_tokens, 0)
+			and heiko.compaction.overfull(view.tokens, window, settings.reserve_tokens)
 		if not due then
 			return nil
 		end
@@ -228,7 +190,7 @@ return heiko.plugin({
 		-- summary after it steps in.
 		if why ~= nil then
 			model.failures = (model.failures or 0) + 1
-			model.retry_at = view.turn + math.min(2 ^ model.failures, MAX_BACKOFF_TURNS)
+			model.retry_at = heiko.compaction.backoff_turn(view.turn, model.failures)
 			heiko.log(why)
 			return nil
 		end

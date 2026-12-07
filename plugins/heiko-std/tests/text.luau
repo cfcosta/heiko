@@ -145,7 +145,7 @@ t.case("tail, clip, lines, and escape_rich handle edge cases cleanly", function(
 	t.equal(text.tail(bad, 2), "bc")
 	t.equal(text.clip(bad, 1, 2), "\xff … bc")
 	-- Accurate line splitting without double-counting.
-	t.equal(text.lines(""), {})
+	t.equal(text.lines(""), array({}))
 	t.equal(text.lines("a"), { "a" })
 	t.equal(text.lines("a\nb\n"), { "a", "b" })
 	t.equal(text.lines("a\r\nb\r\nc"), { "a", "b", "c" })
@@ -193,4 +193,28 @@ t.property("trim_start and trim_end compose to trim, and starts_with/ends_with m
 	local prefix = drawn(draw, 8)
 	t.equal(text.starts_with(prefix .. s, prefix), true, "starts_with prefix")
 	t.equal(text.ends_with(s .. prefix, prefix), true, "ends_with suffix")
+end)
+
+t.case("text.list formats 0, 1, 2, and 3+ items in English", function()
+	t.equal(text.list(nil), "")
+	t.equal(text.list({}), "")
+	t.equal(text.list({ "alpha" }), "alpha")
+	t.equal(text.list({ "alpha", "beta" }), "alpha and beta")
+	t.equal(text.list({ "alpha", "beta", "gamma" }), "alpha, beta and gamma")
+	t.equal(text.list({ 1, 2, 3, 4 }), "1, 2, 3 and 4")
+end)
+
+t.property("text.list preserves item count and order", function(draw)
+	local items = draw(g.lists(g.from_regex("[a-z]{1,6}"), { min = 0, max = 6 }))
+	local got = text.list(items)
+	if #items == 0 then
+		t.equal(got, "")
+	elseif #items == 1 then
+		t.equal(got, items[1])
+	elseif #items == 2 then
+		t.equal(got, items[1] .. " and " .. items[2])
+	else
+		t.ends_with(got, ", " .. items[#items - 1] .. " and " .. items[#items])
+		t.starts_with(got, items[1] .. ", ")
+	end
 end)

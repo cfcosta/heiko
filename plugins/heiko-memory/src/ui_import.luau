@@ -287,13 +287,7 @@ function M.summary(imports)
 	if #from == 0 then
 		return nil
 	end
-	local said
-	if #from == 1 then
-		said = from[1]
-	else
-		local last = table.remove(from)
-		said = table.concat(from, ", ") .. " and " .. last
-	end
+	local said = heiko.text.list(from)
 	local thens = {}
 	local function count(n, one, many, rest)
 		if n > 0 then

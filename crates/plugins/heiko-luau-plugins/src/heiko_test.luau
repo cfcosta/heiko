@@ -56,25 +56,7 @@ function test.bytes(base64)
 	return { base64 = base64 }
 end
 
-local function same(a, b)
-	if type(a) ~= type(b) then
-		return false
-	end
-	if type(a) ~= "table" then
-		return a == b
-	end
-	for key, value in pairs(a) do
-		if not same(value, b[key]) then
-			return false
-		end
-	end
-	for key in pairs(b) do
-		if a[key] == nil then
-			return false
-		end
-	end
-	return true
-end
+local same = heiko.values.same
 
 local function shown(value)
 	if type(value) == "table" then
@@ -86,7 +68,7 @@ end
 -- Fails the case unless `got` and `want` are the same, tables compared
 -- by what they hold.
 function test.equal(got, want, what)
-	if not same(got, want) then
+	if not heiko.values.same_entries(got, want) then
 		error((what and (what .. ": ") or "") .. "expected " .. shown(want) .. ", got " .. shown(got), 2)
 	end
 end
@@ -319,14 +301,7 @@ local function parse_local(text, offset)
 end
 
 -- A number, then `s`, `m`, `h` or `d`, in seconds; nil when it is none.
-local function duration_of(text)
-	local number, unit = string.match(text, "^%s*(%d+)([smhd])%s*$")
-	number = tonumber(number)
-	if not number or number <= 0 then
-		return nil
-	end
-	return number * ({ s = 1, m = 60, h = 3600, d = 86400 })[unit]
-end
+local duration_of = heiko.time.parse_duration
 
 -- `commit` on the table `store`, as the host's store does it: every
 -- write, only while every expected key holds its value.
@@ -349,20 +324,25 @@ local function commit_on(store, args)
 	return true
 end
 
-local function deep_copy(value)
-	if type(value) ~= "table" then
-		return value
+local deep_copy = heiko.values.copy
+
+local function merge_settings(defaults, given)
+	if given == nil then
+		return deep_copy(defaults)
 	end
-	local out = {}
-	for key, item in pairs(value) do
-		out[key] = deep_copy(item)
+	if
+		type(defaults) == "table"
+		and type(given) == "table"
+		and not heiko.values.is_array(defaults)
+		and not heiko.values.is_array(given)
+	then
+		local out = deep_copy(defaults)
+		for key, value in pairs(given) do
+			out[key] = deep_copy(value)
+		end
+		return out
 	end
-	-- An array's metatable is hidden: it reads as `false`.
-	local meta = getmetatable(value)
-	if meta == getmetatable(array({})) then
-		return array(out)
-	end
-	return setmetatable(out, meta)
+	return deep_copy(given)
 end
 
 -- A fake run: `spec` may give `now` (an ISO date), `id`, `kind`,
@@ -390,42 +370,7 @@ end
 -- A remote's URL as the host's `ctx.files.remote` normalises it: the
 -- host lowercased, then the path, with no scheme, user, port, `.git` or
 -- trailing slash; a local path stays a path.
-function test.normalize_remote(url)
-	url = string.match(url, "^%s*(.-)%s*$")
-	if url == "" then
-		return nil
-	end
-	local host, path
-	local scheme_at = string.find(url, "://", 1, true)
-	if scheme_at then
-		local rest = string.sub(url, scheme_at + 3)
-		local slash = string.find(rest, "/", 1, true)
-		local authority = slash and string.sub(rest, 1, slash - 1) or rest
-		path = slash and string.sub(rest, slash + 1) or ""
-		host = string.match(authority, "([^@]*)$")
-		host = string.match(host, "^([^:]*)")
-	elseif string.sub(url, 1, 1) ~= "/" and string.find(url, ":", 1, true) then
-		local colon = string.find(url, ":", 1, true)
-		local authority = string.sub(url, 1, colon - 1)
-		if not string.find(authority, "/", 1, true) then
-			host = string.match(authority, "([^@]*)$")
-			path = string.sub(url, colon + 1)
-		else
-			path = url
-		end
-	else
-		path = url
-	end
-	path = string.match(path, "^/*(.-)/*$")
-	if string.sub(path, -4) == ".git" then
-		path = string.sub(path, 1, -5)
-	end
-	path = string.match(path, "^(.-)/*$")
-	if host ~= nil and host ~= "" then
-		return string.lower(host) .. "/" .. path
-	end
-	return "/" .. path
-end
+test.normalize_remote = heiko.files.normalize_remote
 
 function test.run(spec)
 	spec = spec or {}
@@ -1173,7 +1118,7 @@ function test.run(spec)
 				name = spec.project_name or project,
 				repos = project_repos,
 			},
-			settings = spec.settings or defaults,
+			settings = merge_settings(defaults, spec.settings),
 			models = spec.models or array({}),
 		},
 	}
@@ -1368,7 +1313,7 @@ function test.run(spec)
 	-- The settings page, of `settings` or the run's.
 	function run:settings_view(settings)
 		local page = need(plugin.settings and plugin.settings.view, "settings.view")
-		return draw(page, settings or run.data.settings)
+		return draw(page, settings ~= nil and merge_settings(defaults, settings) or run.data.settings)
 	end
 	-- `seen` is the model as the device that sent the action had it
 	-- (`env.seen`): the run's own, as it stands, when not given; an

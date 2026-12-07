@@ -13,13 +13,7 @@ local inbox = {}
 inbox.SEND_BACK = "send_back"
 inbox.LET_THROUGH = "fine"
 
--- `A`, `A and B`, `A, B and C`.
-local function listed(names)
-	if #names <= 1 then
-		return names[1] or ""
-	end
-	return table.concat(names, ", ", 1, #names - 1) .. " and " .. names[#names]
-end
+local listed = heiko.text.list
 
 -- What waits of final answers, a group a run, in the order each run's
 -- first was held: `{ run, ids, rules, shown }`, `ids` the queue's keys

@@ -35,7 +35,7 @@ local function awaited(commands)
 	end
 
 	-- Optimistic compare-and-swap transaction over pure store mutations.
-	-- `fn(tx)` receives `{ get, list, put, delete }`; every read key is
+	-- `fn(tx)` receives `{ get, list, put, delete, bump }`; every read key is
 	-- recorded in `expect` (by deep copy, so in-place edits never corrupt
 	-- expectations) and `tx.list(prefix)` merges buffered writes/deletes.
 	-- Concurrent writes retry `fn` cleanly (up to `opts.attempts`, default 8).
@@ -111,6 +111,14 @@ local function awaited(commands)
 				pending[key] = nil
 				deleted[key] = true
 			end
+			function tx.bump(key, by)
+				key = tostring(key or "rev")
+				by = by or 1
+				local current = tx.get(key)
+				local next_val = (type(current) == "number" and current or 0) + by
+				tx.put(key, next_val)
+				return next_val
+			end
 			local results = table.pack(fn(tx))
 			local has_write = next(pending) ~= nil or next(deleted) ~= nil
 			if not has_write then
@@ -132,12 +140,8 @@ local function awaited(commands)
 	-- project's pages and sidebar entry draw again on), returning the new
 	-- value.
 	function store.bump(key, by)
-		key = key or "rev"
-		by = by or 1
 		return store.transact(function(tx)
-			local next_val = (tx.get(key) or 0) + by
-			tx.put(key, next_val)
-			return next_val
+			return tx.bump(key, by)
 		end)
 	end
 
@@ -152,6 +156,12 @@ heiko.store = store
 -- has `chats`.
 function store.of(project)
 	return awaited(heiko.cmd.stores(project))
+end
+
+-- The projects known to the host (`{ id, name }` each), awaited: for a job, in
+-- a plugin whose `uses` has `chats`.
+function store.projects()
+	return heiko.await(heiko.cmd.projects())
 end
 
 end

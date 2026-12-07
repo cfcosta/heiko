@@ -427,31 +427,12 @@ function Machine:handles(state, event)
 	return arms ~= nil and type(state) == "table" and arms[state[self.tag]] ~= nil
 end
 
-local ARRAY_META = getmetatable(array({}))
-
-local function copy(value)
-	if type(value) ~= "table" then
-		return value
-	end
-	local out = {}
-	for key, item in pairs(value) do
-		out[key] = copy(item)
-	end
-	local meta = getmetatable(value)
-	if type(meta) == "table" then
-		return setmetatable(out, meta)
-	elseif meta ~= nil and meta == ARRAY_META then
-		return array(out)
-	end
-	return out
-end
-
 -- The state after `event` (a table whose `event` names it) from
 -- `state` (nil: `initial`), and the effects to carry out. An event with
 -- no arm from the state changes nothing, unless the machine is strict.
 function Machine:step(state, event)
 	if state == nil then
-		state = copy(self.initial)
+		state = heiko.values.copy(self.initial)
 	end
 	local ok, why = self:shape(state)
 	if not ok then
@@ -1922,8 +1903,9 @@ require("heiko_actor")(heiko, { tool_text = tool_text })
 
 -- The standard part (`plugins/heiko-std`): `heiko.text`, `heiko.count`,
 -- `heiko.values`, `heiko.store`, `heiko.files`, `heiko.http`, `heiko.decide`,
--- `heiko.infer`, `heiko.now`, `heiko.now_ms` and `heiko.time`.
-for _, part in ipairs({ "text", "count", "values", "store", "files", "http", "decide", "infer", "clock" }) do
+-- `heiko.infer`, `heiko.find_model`, `heiko.now`, `heiko.now_ms`,
+-- `heiko.time`, and `heiko.compaction`.
+for _, part in ipairs({ "text", "count", "values", "store", "files", "http", "decide", "infer", "clock", "compaction" }) do
 	require("heiko_" .. part)(heiko)
 end
 

@@ -426,6 +426,34 @@ t.case("a place is the repository's that holds it", function()
 	t.equal(import.normalize_remote("/srv/git/app.git"), "/srv/git/app")
 end)
 
+t.case("IPv6 remotes normalize identically across HTTPS, SSH, and SCP", function()
+	t.equal(import.normalize_remote("https://[::1]:8080/acme/app.git"), "[::1]/acme/app")
+	t.equal(import.normalize_remote("ssh://git@[::1]:22/acme/app.git"), "[::1]/acme/app")
+	t.equal(import.normalize_remote("git@[::1]:acme/app.git"), "[::1]/acme/app")
+	t.equal(import.normalize_remote("[::1]:acme/app.git"), "[::1]/acme/app")
+	t.equal(import.normalize_remote("https://[2001:DB8::1]:443/acme/app.git/"), "[2001:db8::1]/acme/app")
+	t.equal(
+		import.claim(
+			{ remote = "https://[::1]:8080/acme/app.git" },
+			{ { name = "app", normalized = "[::1]/acme/app" } }
+		).name,
+		"app"
+	)
+end)
+
+t.property("bracketed IPv6 remotes match across HTTPS, SSH, and SCP spellings", function(draw)
+	local addr = draw(g.sampled_from({ "::1", "2001:DB8::1", "fe80::42" }))
+	local owner = draw(g.sampled_from({ "acme", "org-1" }))
+	local repo = draw(g.sampled_from({ "app", "service_2" }))
+	local port = draw(g.sampled_from({ "", ":22", ":8080" }))
+	local suffix = draw(g.sampled_from({ "", ".git", ".git/", "/" }))
+	local want = "[" .. string.lower(addr) .. "]/" .. owner .. "/" .. repo
+	t.equal(import.normalize_remote("https://[" .. addr .. "]" .. port .. "/" .. owner .. "/" .. repo .. suffix), want)
+	t.equal(import.normalize_remote("ssh://git@[" .. addr .. "]" .. port .. "/" .. owner .. "/" .. repo .. suffix), want)
+	t.equal(import.normalize_remote("git@[" .. addr .. "]:" .. owner .. "/" .. repo .. suffix), want)
+	t.equal(import.normalize_remote("[" .. addr .. "]:" .. owner .. "/" .. repo .. suffix), want)
+end, { cases = 50 })
+
 t.property("chunks join into the text, none longer than asked", function(draw)
 	local text = draw(g.text({ max = 400 }))
 	local max = draw(g.integers({ min = 1, max = 80 }))

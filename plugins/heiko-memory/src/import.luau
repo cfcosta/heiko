@@ -111,9 +111,7 @@ for _, kind in ipairs({ "fact", "convention", "decision", "gotcha", "procedure",
 	TYPES[kind] = true
 end
 
-local function starts(text, prefix)
-	return string.sub(text, 1, #prefix) == prefix
-end
+local starts = heiko.text.starts_with
 
 -- `text` without every `prefix` at its start, as Rust's
 -- `trim_start_matches`.
@@ -129,49 +127,17 @@ end
 -- A remote's URL as one string whichever way it is written: the host
 -- lowercased, then the path, without a scheme, user, port, `.git` or
 -- trailing slash. A local path stays a path. nil for an empty one.
-function import.normalize_remote(url)
-	url = heiko.text.trim(url)
-	if url == "" then
-		return nil
-	end
-	local host, path
-	local scheme = string.find(url, "://", 1, true)
-	local colon = string.find(url, ":", 1, true)
-	if scheme ~= nil then
-		local rest = string.sub(url, scheme + 3)
-		local slash = string.find(rest, "/", 1, true)
-		local authority = slash and string.sub(rest, 1, slash - 1) or rest
-		path = slash and string.sub(rest, slash + 1) or ""
-		host = string.match(authority, "([^@]*)$")
-		host = string.match(host, "^([^:]*)")
-	elseif not starts(url, "/") and colon ~= nil and not string.find(string.sub(url, 1, colon - 1), "/", 1, true) then
-		local authority = string.sub(url, 1, colon - 1)
-		path = string.sub(url, colon + 1)
-		host = string.match(authority, "([^@]*)$")
-	else
-		path = url
-	end
-	path = string.gsub(path, "^/+", "")
-	path = string.gsub(path, "/+$", "")
-	if string.sub(path, -4) == ".git" then
-		path = string.sub(path, 1, -5)
-	end
-	path = string.gsub(path, "/+$", "")
-	if host ~= nil and host ~= "" then
-		return string.lower(host) .. "/" .. path
-	end
-	return "/" .. path
-end
+import.normalize_remote = heiko.files.normalize_remote
 
 -- Whether a repository with `folder` and `remote` is `place`: the folder
 -- is the repository's or inside it, or both push to the same remote.
-function import.matches(place, folder, remote)
+function import.matches(place, folder, remote, normalized)
 	if place.folder ~= nil and folder ~= nil and read.path_under(place.folder, folder) then
 		return true
 	end
-	if place.remote ~= nil and remote ~= nil then
+	if place.remote ~= nil and (normalized ~= nil or remote ~= nil) then
 		local mine = import.normalize_remote(place.remote)
-		local theirs = import.normalize_remote(remote)
+		local theirs = normalized or (remote and import.normalize_remote(remote))
 		return mine ~= nil and theirs ~= nil and mine == theirs
 	end
 	return false
@@ -219,15 +185,16 @@ end
 
 -- The repositories `env` lists, a JSON null of theirs nil.
 local function listed(env)
+	local opt = heiko.values.opt
 	local out = {}
 	for _, repo in ipairs(env.repos or {}) do
-		local function given(value)
-			if value == json.null then
-				return nil
-			end
-			return value
-		end
-		table.insert(out, { id = given(repo.id), name = given(repo.name), folder = given(repo.folder), remote = given(repo.remote) })
+		table.insert(out, {
+			id = opt(repo.id),
+			name = opt(repo.name),
+			folder = opt(repo.folder),
+			remote = opt(repo.remote),
+			normalized = opt(repo.normalized),
+		})
 	end
 	return out
 end
@@ -235,7 +202,7 @@ end
 -- The repository listed in `repos` that claims `place`.
 function import.claim(place, repos)
 	for _, repo in ipairs(repos) do
-		if import.matches(place, repo.folder, repo.remote) then
+		if import.matches(place, repo.folder, repo.remote, repo.normalized) then
 			return repo
 		end
 	end

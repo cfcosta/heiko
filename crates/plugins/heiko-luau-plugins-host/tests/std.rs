@@ -70,11 +70,12 @@ fn every_part_is_in_the_heiko_a_plugin_requires() {
 local heiko = require("heiko")
 local t = heiko.test
 t.case("the standard is there", function()
-  for _, name in ipairs({ "text", "count", "values", "store", "files", "http", "time", "decide" }) do
+  for _, name in ipairs({ "text", "count", "values", "store", "files", "http", "time", "decide", "compaction" }) do
     t.equal(type(heiko[name]), "table", name)
   end
   t.equal(type(heiko.infer), "function")
   t.equal(type(heiko.infer_all), "function")
+  t.equal(type(heiko.find_model), "function")
   t.equal(type(heiko.try), "function")
   t.equal(type(heiko.now), "function")
   t.equal(type(heiko.now_ms), "function")
@@ -219,7 +220,7 @@ t.case("all std exports and cmd namespaces are documented", function()
     end
   end
 
-  local std_namespaces = {{ "text", "count", "values", "store", "files", "http", "time", "decide" }}
+  local std_namespaces = {{ "text", "count", "values", "store", "files", "http", "time", "decide", "compaction" }}
   for _, ns in ipairs(std_namespaces) do
     for name, fn in pairs(heiko[ns]) do
       if type(fn) == "function" and string.sub(name, 1, 1) ~= "_" then
@@ -239,7 +240,7 @@ t.case("all std exports and cmd namespaces are documented", function()
     end
   end
 
-  for _, fn in ipairs({{ "infer", "infer_all", "now", "now_ms" }}) do
+  for _, fn in ipairs({{ "infer", "infer_all", "find_model", "now", "now_ms" }}) do
     check(skill, missing_skill, "heiko." .. fn)
     check(readme, missing_readme, "heiko." .. fn)
   end
@@ -305,7 +306,7 @@ t.case("all public exports are declared in heiko.d.luau", function()
   end
 
   check_table("heiko", heiko)
-  for _, ns in ipairs({{ "text", "count", "values", "store", "files", "http", "time", "decide", "cmd", "ui", "test" }}) do
+  for _, ns in ipairs({{ "text", "count", "values", "store", "files", "http", "time", "decide", "compaction", "cmd", "ui", "test" }}) do
     check_table("heiko." .. ns, heiko[ns])
   end
 
@@ -329,4 +330,110 @@ fn a_package_may_not_name_a_file_as_a_part_of_heiko() {
         let error = files.modules().unwrap_err();
         assert_eq!(error, format!("src/{name}.luau: `{name}` is taken"));
     }
+}
+
+/// `heiko.files.normalize_remote` (and `heiko.test.normalize_remote`) agrees
+/// 1:1 with `heiko_luau_plugins_host::remote::normalize` across HTTPS, SSH,
+/// SCP, `file://`, local paths, and IPv6 bracketed remotes.
+#[test]
+fn normalize_remote_matches_host_across_git_url_forms() {
+    let urls = [
+        "",
+        "   ",
+        "git@github.com:acme/app.git",
+        "git@GitHub.COM:acme/app.git/",
+        "ssh://git@GitHub.com:22/acme/app/",
+        "https://github.com/acme/app.git",
+        "https://user:pass@Example.COM:8443/acme/app.git/",
+        "https://[::1]:8080/acme/app.git",
+        "ssh://git@[::1]:22/acme/app.git",
+        "git@[::1]:acme/app.git",
+        "[::1]:acme/app.git",
+        "https://[2001:DB8::1]:443/Org/Repo.git/",
+        "ssh://[2001:DB8::1]/~alice/repo.git",
+        "git@github.com:/~alice/repo.git",
+        "file:///srv/git/app.git",
+        "file://LocalHost/srv/git/app.git/",
+        "/srv/git/app.git",
+        "/srv/git/app/",
+        "git@github.com:",
+        "ssh://github.com",
+    ];
+    let pairs: Vec<(String, Option<String>)> = urls
+        .into_iter()
+        .map(|u| (u.to_owned(), heiko_luau_plugins_host::remote::normalize(u)))
+        .collect();
+    let pairs_json = serde_json::to_string(&pairs).unwrap();
+    passes(&format!(
+        r#"
+local heiko = require("heiko")
+local t = heiko.test
+
+t.case("normalize_remote matches host remote::normalize", function()
+  local cases = json.decode({pairs_json:?})
+  for _, entry in ipairs(cases) do
+    local url = entry[1]
+    local want = heiko.values.opt(entry[2])
+    t.equal(heiko.files.normalize_remote(url), want, url)
+    t.equal(t.normalize_remote(url), want, "test.normalize_remote: " .. url)
+  end
+end)
+"#
+    ));
+}
+
+#[hegel::test(test_cases = 50)]
+fn normalize_remote_luau_agrees_with_rust_host(tc: hegel::TestCase) {
+    use hegel::generators as gs;
+
+    let count = tc.draw(gs::integers::<usize>().min_value(1).max_value(8));
+    let mut pairs = Vec::with_capacity(count);
+    for _ in 0..count {
+        let form = tc.draw(gs::integers::<u8>().max_value(6));
+        let host = tc.draw(gs::sampled_from(vec![
+            "github.com",
+            "GitHub.COM",
+            "gitlab.example.org",
+            "127.0.0.1",
+            "[::1]",
+            "[2001:DB8::1]",
+        ]));
+        let user = tc.draw(gs::sampled_from(vec!["", "git@", "deploy@"]));
+        let port = tc.draw(gs::sampled_from(vec!["", ":22", ":443", ":8080"]));
+        let path = tc.draw(gs::sampled_from(vec![
+            "acme/app",
+            "acme/app.git",
+            "acme/app.git/",
+            "Org/Sub/Repo/",
+            "~alice/repo.git",
+        ]));
+        let pad = tc.draw(gs::sampled_from(vec!["", " ", "  \t"]));
+        let url = match form {
+            0 => format!("{pad}https://{user}{host}{port}/{path}{pad}"),
+            1 => format!("{pad}http://{user}{host}{port}/{path}{pad}"),
+            2 => format!("{pad}ssh://{user}{host}{port}/{path}{pad}"),
+            3 => format!("{pad}git://{host}{port}/{path}{pad}"),
+            4 => format!("{pad}{user}{host}:{path}{pad}"),
+            5 => format!("{pad}file:///{path}{pad}"),
+            _ => format!("{pad}/srv/{path}{pad}"),
+        };
+        let expected = heiko_luau_plugins_host::remote::normalize(&url);
+        pairs.push((url, expected));
+    }
+    let pairs_json = serde_json::to_string(&pairs).unwrap();
+    passes(&format!(
+        r#"
+local heiko = require("heiko")
+local t = heiko.test
+
+t.case("property batch parity", function()
+  local cases = json.decode({pairs_json:?})
+  for _, entry in ipairs(cases) do
+    local url = entry[1]
+    local want = heiko.values.opt(entry[2])
+    t.equal(heiko.files.normalize_remote(url), want, url)
+  end
+end)
+"#
+    ));
 }

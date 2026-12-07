@@ -117,7 +117,7 @@ return heiko.plugin({
 				if not env.settings.on then
 					return
 				end
-				for _, project in ipairs(heiko.await(cmd.projects())) do
+				for _, project in ipairs(heiko.store.projects()) do
 					local store = heiko.store.of(project)
 					local request = store.get("request")
 					if request ~= nil and answer(store, request, env) then

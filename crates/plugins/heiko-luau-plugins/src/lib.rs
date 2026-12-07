@@ -51,13 +51,21 @@ pub const HEIKO_ACTOR_MODULE: &str = include_str!("heiko_actor.luau");
 /// The package whose files are the standard part of `heiko`
 /// (`heiko.text`, `heiko.count`, `heiko.values`, `heiko.store`, `heiko.files`,
 /// `heiko.http`, `heiko.decide`, `heiko.infer`, `heiko.now`, `heiko.now_ms`,
-/// `heiko.time`; ADR 0058), in heiko's packages folder.
+/// `heiko.time`, `heiko.compaction`; ADR 0058), in heiko's packages folder.
 pub const STD: &str = "heiko-std";
 /// Its parts: `src/<part>.luau` there, installed into `heiko` as the
 /// module `heiko_<part>`. No plugin may name a file of its own so.
-pub const STD_PARTS: [&str; 9] = [
-    "text", "count", "values", "store", "files", "http", "decide", "infer",
+pub const STD_PARTS: [&str; 10] = [
+    "text",
+    "count",
+    "values",
+    "store",
+    "files",
+    "http",
+    "decide",
+    "infer",
     "clock",
+    "compaction",
 ];
 
 /// The `heiko_test` module the tests run with: `heiko.test`, apart from
