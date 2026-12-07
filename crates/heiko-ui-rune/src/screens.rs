@@ -2,34 +2,43 @@
 
 use std::borrow::Cow;
 
-use heiko_ui_data::theme::{
-    Color as TokenColor,
-    Face,
-    Palette,
-    REM,
-    Type,
-    control,
-    radius,
-    size,
-    sp_rems,
+use heiko_ui_data::theme::{Palette, control};
+use heiko_ui_kit_rune::{
+    assets::{Icon, State, icon},
+    pieces::{self, BtnKind, BtnSize, ComposerLook, Hang, Phrase},
+    theme::{
+        IconSize,
+        Theme,
+        Type,
+        Weight,
+        color as kit_color,
+        radius,
+        size,
+        sp,
+        text_style,
+        text_style_weighted,
+    },
 };
 use rune::{
-    Color,
+    Cursor,
     El,
     GrowthSpec,
     ScrollSpec,
-    TextStyle,
     col,
     edit_access,
     el,
     hairline,
     row,
+    spacer,
     text,
     text_input,
+    tok,
 };
 
 use crate::state::{
+    InboxItem,
     RunStatus,
+    RunSummary,
     RuneShellState,
     ShellAction,
     ShellLayout,
@@ -38,34 +47,6 @@ use crate::state::{
     SpineStepState,
     TranscriptItem,
 };
-
-/// Converts a Heiko sRGB design token color into Rune's linear sRGB [`Color`].
-pub(crate) fn color(c: TokenColor) -> Color {
-    Color {
-        r: rune::color::srgb_decode(f32::from(c.red()) / 255.0),
-        g: rune::color::srgb_decode(f32::from(c.green()) / 255.0),
-        b: rune::color::srgb_decode(f32::from(c.blue()) / 255.0),
-        a: f32::from(c.alpha()) / 255.0,
-    }
-}
-
-/// Converts a Heiko [`Type`] token into a Rune [`TextStyle`].
-pub(crate) fn text_style(t: Type) -> TextStyle {
-    let weight = t.weight.map_or(400.0, |w| w.0);
-    let mut style = TextStyle::new(t.size, weight);
-    if t.face == Face::Mono {
-        style = style.mono();
-    }
-    if let Some(lh) = t.line_height {
-        style = style.lh(t.size * lh);
-    }
-    style
-}
-
-/// Spacing in points derived from `heiko_ui_data::theme::sp_rems`.
-pub(crate) const fn sp(steps: f32) -> f32 {
-    sp_rems(steps) * REM
-}
 
 /// Formats token counts compactly (e.g., `184k`, `1M`) with no dollar amounts.
 pub(crate) fn format_tokens(tokens: u64) -> String {
@@ -84,30 +65,65 @@ pub(crate) fn format_tokens(tokens: u64) -> String {
     }
 }
 
-/// Renders the active route inside the shell's main content panel.
-pub fn render_screen(s: &RuneShellState, layout: ShellLayout) -> El {
-    match &s.route {
-        ShellRoute::Inbox => inbox_screen(s, layout),
-        ShellRoute::NewRun => new_run_screen(s, layout),
-        ShellRoute::Run(run_id) => run_screen(s, run_id, layout),
-        ShellRoute::History => history_screen(s, layout),
-        ShellRoute::Models => models_screen(s, layout),
-        ShellRoute::Plugins => plugins_screen(s, layout),
-        ShellRoute::Repositories => repositories_screen(s, layout),
-        ShellRoute::Setup => setup_screen(layout),
-        ShellRoute::Pairing => pairing_screen(layout),
+/// Maps a [`RunSummary`] to its ADR 0075 status mark [`State`].
+pub(crate) fn run_state(run: &RunSummary) -> State {
+    match run.status {
+        RunStatus::Running => State::Working,
+        RunStatus::Waiting => State::Asks,
+        RunStatus::Failed => State::Failing,
+        RunStatus::Done if run.needs_attention => State::ReadyToLand,
+        RunStatus::Done => State::Met,
+        RunStatus::Stopped => State::Idle,
     }
 }
 
-fn page_shell(layout: ShellLayout, title: &str, body: El) -> El {
-    let p = Palette::HEIKO;
+/// Maps a [`RunStatus`] to its ADR 0075 status mark [`State`].
+pub(crate) fn status_to_state(status: RunStatus) -> State {
+    match status {
+        RunStatus::Running => State::Working,
+        RunStatus::Waiting => State::Asks,
+        RunStatus::Failed => State::Failing,
+        RunStatus::Done => State::ReadyToLand,
+        RunStatus::Stopped => State::Idle,
+    }
+}
+
+fn status_display_label(status: RunStatus) -> &'static str {
+    match status {
+        RunStatus::Running => "Working",
+        RunStatus::Waiting => "Waiting",
+        RunStatus::Done => "Done",
+        RunStatus::Failed => "Failed",
+        RunStatus::Stopped => "Stopped",
+    }
+}
+
+fn active_model_name(s: &RuneShellState) -> &str {
+    s.active_run()
+        .map(|r| r.model.as_str())
+        .or_else(|| s.models.iter().find(|m| m.active).map(|m| m.id.as_str()))
+        .unwrap_or("gpt-6.2-sol")
+}
+
+/// Renders the active route inside the shell's main content panel.
+pub fn render_screen(s: &RuneShellState, layout: ShellLayout) -> El {
+    let t = Theme::heiko();
+    match &s.route {
+        ShellRoute::Inbox => inbox_screen(s, layout, &t),
+        ShellRoute::NewRun => new_run_screen(s, layout, &t),
+        ShellRoute::Run(run_id) => run_screen(s, run_id, layout, &t),
+        ShellRoute::History => history_screen(s, layout, &t),
+        ShellRoute::Models => models_screen(s, layout, &t),
+        ShellRoute::Plugins => plugins_screen(s, layout, &t),
+        ShellRoute::Repositories => repositories_screen(s, layout, &t),
+        ShellRoute::Setup => setup_screen(layout, &t),
+        ShellRoute::Pairing => pairing_screen(layout, &t),
+    }
+}
+
+fn page_shell(layout: ShellLayout, title: &str, body: El, t: &Theme) -> El {
     let pad_x = if layout.is_phone() { sp(4.0) } else { sp(6.0) };
     let pad_y = if layout.is_phone() { sp(4.0) } else { sp(5.0) };
-    let heading_type = if layout.is_phone() {
-        Type::PHONE_TITLE
-    } else {
-        Type::HEADING
-    };
 
     col()
         .w_full()
@@ -124,146 +140,440 @@ fn page_shell(layout: ShellLayout, title: &str, body: El) -> El {
                 .px(pad_x)
                 .py(pad_y)
                 .gap(sp(4.0))
-                .child(
-                    text(title)
-                        .font(text_style(heading_type))
-                        .color(color(p.bright))
-                        .truncate(),
-                )
-                .child(hairline(color(p.rule)).w_full())
+                .child(pieces::page_title(title, layout.is_phone(), t))
+                .child(hairline(t.hairline).w_full())
                 .child(body),
         )
 }
 
-fn status_color(status: RunStatus) -> Color {
-    let p = Palette::HEIKO;
-    match status {
-        RunStatus::Running => color(p.roles.live),
-        RunStatus::Waiting => color(p.roles.waiting),
-        RunStatus::Done => color(p.muted),
-        RunStatus::Failed => color(p.red),
-        RunStatus::Stopped => color(p.dim),
+// ── Inbox screen (two-pane on desktop/narrow, single-column on phone) ─────────
+
+fn inbox_screen(s: &RuneShellState, layout: ShellLayout, t: &Theme) -> El {
+    if layout.is_phone() {
+        return phone_inbox_screen(s, t);
     }
-}
 
-fn inbox_screen(s: &RuneShellState, layout: ShellLayout) -> El {
-    let p = Palette::HEIKO;
-    let mut list = col().w_full().min_w(0.0).gap(sp(2.0));
-
-    if s.inbox.is_empty() {
-        list = list.child(
-            text("All caught up.")
-                .font(text_style(Type::BODY))
-                .color(color(p.muted)),
-        );
+    let left_w = if layout == ShellLayout::Desktop {
+        320.0
     } else {
-        for item in &s.inbox {
-            let run_id = item.run_id.clone();
-            let row_key = format!("inbox-item-{}", item.id);
-            let card = col()
-                .key(row_key)
-                .role("button")
-                .label(item.title.clone())
-                .focusable(true)
-                .w_full()
-                .min_w(0.0)
-                .px(sp(3.5))
-                .py(sp(3.0))
+        256.0
+    };
+    let count = s.attention_count();
+
+    let left_header = row()
+        .w_full()
+        .h(size::TOP_BAR)
+        .min_w(0.0)
+        .px(sp(3.5))
+        .center_y()
+        .justify_between()
+        .gap(sp(2.0))
+        .border_sides([0.0, 0.0, size::LINE, 0.0], t.border)
+        .child(
+            row()
+                .center_y()
                 .gap(sp(1.5))
-                .radius(radius::CARD)
-                .fill(color(p.card))
-                .border(size::LINE, color(p.border))
-                .on_press(move |state: &mut RuneShellState| {
-                    state.apply(ShellAction::Navigate(ShellRoute::Run(
-                        run_id.clone(),
-                    )));
-                })
                 .child(
                     row()
-                        .w_full()
-                        .min_w(0.0)
-                        .items_center()
-                        .justify_between()
-                        .gap(sp(2.0))
+                        .center_y()
+                        .gap(sp(1.5))
+                        .h(size::TAB)
+                        .px(sp(2.0))
+                        .radius(radius::CONTROL)
+                        .fill(t.card)
                         .child(
-                            row()
-                                .grow(1.0)
-                                .min_w(0.0)
-                                .items_center()
-                                .gap(sp(2.0))
-                                .child(
-                                    el().size(size::DOT, size::DOT)
-                                        .radius(radius::FULL)
-                                        .fill(status_color(item.status)),
-                                )
-                                .child(
-                                    text(&item.title)
-                                        .font(text_style(Type::ENTRY))
-                                        .color(color(p.text))
-                                        .truncate(),
-                                ),
+                            text("Waiting")
+                                .font(text_style(Type::CONTROL))
+                                .color(t.text),
                         )
-                        .child(
-                            text(item.status.label())
-                                .font(text_style(Type::COUNT))
-                                .color(status_color(item.status)),
-                        ),
+                        .child(pieces::badge(count.to_string(), count > 0, t)),
                 )
                 .child(
-                    text(&item.summary)
-                        .font(text_style(Type::CAPTION))
-                        .color(color(p.muted))
-                        .wrap(),
-                );
-            list = list.child(card);
-        }
-    }
+                    row()
+                        .center_y()
+                        .h(size::TAB)
+                        .px(sp(2.0))
+                        .radius(radius::CONTROL)
+                        .cursor(Cursor::Pointer)
+                        .hover_fill(t.card)
+                        .child(
+                            text("Done")
+                                .font(text_style(Type::CONTROL))
+                                .color(t.dim),
+                        ),
+                ),
+        )
+        .child(
+            pieces::btn_with(
+                Some(icon(Icon::Plus, IconSize::SMALL, t.text_soft)),
+                "New run",
+                None,
+                BtnKind::Secondary,
+                BtnSize::Small,
+                false,
+                t,
+            )
+            .key("inbox-new-run")
+            .on_press(|state: &mut RuneShellState| {
+                state.apply(ShellAction::Navigate(ShellRoute::NewRun));
+            }),
+        );
 
-    page_shell(layout, "Inbox", list)
+    let left_list = col()
+        .w_full()
+        .grow(1.0)
+        .min_w(0.0)
+        .min_h(0.0)
+        .scroll(ScrollSpec {
+            stick_bottom: false,
+        })
+        .child(render_inbox_list(s, false, t));
+
+    let left_pane = col()
+        .w(left_w)
+        .h_full()
+        .shrink_by(0.0)
+        .min_h(0.0)
+        .border_sides([0.0, size::LINE, 0.0, 0.0], t.hairline)
+        .child(left_header)
+        .child(left_list);
+
+    let preview_pane = render_inbox_preview(s, layout, t);
+
+    row()
+        .w_full()
+        .h_full()
+        .min_w(0.0)
+        .min_h(0.0)
+        .child(left_pane)
+        .child(preview_pane)
 }
 
-fn new_run_screen(s: &RuneShellState, layout: ShellLayout) -> El {
-    let p = Palette::HEIKO;
-    let pad_x = if layout.is_phone() { sp(4.0) } else { sp(6.0) };
-    let pad_y = if layout.is_phone() { sp(4.0) } else { sp(6.0) };
-
-    let mut recent = col().w_full().min_w(0.0).gap(sp(1.5));
-    for run in s.runs.iter().take(4) {
-        let run_id = run.id.clone();
-        recent = recent.child(
+fn phone_inbox_screen(s: &RuneShellState, t: &Theme) -> El {
+    let count = s.attention_count();
+    let tab_strip = row()
+        .w_full()
+        .min_w(0.0)
+        .px(sp(3.5))
+        .py(sp(2.5))
+        .center_y()
+        .gap(sp(2.0))
+        .border_sides([0.0, 0.0, size::LINE, 0.0], t.hairline)
+        .child(
             row()
-                .key(format!("recent-run-{}", run.id))
-                .role("button")
-                .label(run.title.clone())
-                .focusable(true)
-                .w_full()
-                .min_w(0.0)
-                .min_h(control::MEDIUM)
-                .px(sp(3.0))
-                .py(sp(2.0))
-                .items_center()
-                .justify_between()
-                .gap(sp(2.0))
+                .center_y()
+                .gap(sp(1.5))
+                .h(size::BUTTON)
+                .px(sp(2.5))
                 .radius(radius::CONTROL)
-                .fill(color(p.card))
-                .border(size::LINE, color(p.border))
+                .fill(t.card)
+                .child(
+                    text("Waiting")
+                        .font(text_style(Type::CONTROL))
+                        .color(t.text),
+                )
+                .child(pieces::badge(count.to_string(), count > 0, t)),
+        )
+        .child(
+            row()
+                .center_y()
+                .h(size::BUTTON)
+                .px(sp(2.5))
+                .radius(radius::CONTROL)
+                .child(
+                    text("Done").font(text_style(Type::CONTROL)).color(t.dim),
+                ),
+        );
+
+    col()
+        .w_full()
+        .h_full()
+        .min_w(0.0)
+        .min_h(0.0)
+        .child(tab_strip)
+        .child(
+            col()
+                .w_full()
+                .grow(1.0)
+                .min_w(0.0)
+                .min_h(0.0)
+                .scroll(ScrollSpec {
+                    stick_bottom: false,
+                })
+                .child(render_inbox_list(s, true, t)),
+        )
+}
+
+fn render_inbox_list(s: &RuneShellState, is_phone: bool, t: &Theme) -> El {
+    let mut list = col().w_full().min_w(0.0);
+
+    if s.inbox.is_empty() {
+        return list.child(
+            row().w_full().padding(sp(5.0)).child(
+                text("All caught up.")
+                    .font(text_style(Type::BODY))
+                    .color(t.muted),
+            ),
+        );
+    }
+
+    for (idx, item) in s.inbox.iter().enumerate() {
+        let selected = !is_phone && idx == 0;
+        list = list.child(inbox_row(item, selected, is_phone, t));
+    }
+
+    list
+}
+
+fn inbox_row(
+    item: &InboxItem,
+    selected: bool,
+    is_phone: bool,
+    t: &Theme,
+) -> El {
+    let run_id = item.run_id.clone();
+    let st = status_to_state(item.status);
+    let glyph = pieces::status_icon(st, t);
+
+    let mut r = row()
+        .key(format!("inbox-item-{}", item.id))
+        .role("button")
+        .label(item.title.clone())
+        .focusable(true)
+        .w_full()
+        .min_w(0.0)
+        .items_start()
+        .gap(sp(2.5))
+        .px(sp(3.5))
+        .py(if is_phone { sp(3.5) } else { sp(3.0) })
+        .cursor(Cursor::Pointer)
+        .border_sides([0.0, 0.0, size::LINE, 0.0], t.hairline)
+        .motion(tok::motion::SNAPPY)
+        .on_press(move |state: &mut RuneShellState| {
+            state.apply(ShellAction::Navigate(ShellRoute::Run(run_id.clone())));
+        });
+
+    r = if selected {
+        r.fill(t.card)
+    } else {
+        r.hover_fill(t.card)
+    };
+
+    r.child(row().pt(sp(0.5)).child(glyph)).child(
+        col()
+            .grow(1.0)
+            .min_w(0.0)
+            .gap(sp(0.75))
+            .child(
+                row()
+                    .w_full()
+                    .min_w(0.0)
+                    .center_y()
+                    .justify_between()
+                    .gap(sp(2.0))
+                    .child(
+                        text(&item.title)
+                            .font(text_style_weighted(
+                                Type::ENTRY,
+                                Weight::SEMIBOLD,
+                            ))
+                            .color(t.text)
+                            .truncate()
+                            .grow(1.0)
+                            .min_w(0.0),
+                    ),
+            )
+            .child(
+                text(&item.summary)
+                    .font(text_style(Type::CAPTION))
+                    .color(t.text_soft)
+                    .truncate(),
+            ),
+    )
+}
+
+fn render_inbox_preview(
+    s: &RuneShellState,
+    layout: ShellLayout,
+    t: &Theme,
+) -> El {
+    let Some(item) = s.inbox.first() else {
+        return col().grow(1.0).h_full().min_w(0.0).center().child(
+            text("Select an item to preview.")
+                .font(text_style(Type::BODY))
+                .color(t.dim),
+        );
+    };
+
+    let run = s.runs.iter().find(|r| r.id == item.run_id);
+    let open_run_id = item.run_id.clone();
+    let header_title =
+        run.map(|r| r.title.as_str()).unwrap_or(item.title.as_str());
+    let st = run
+        .map(run_state)
+        .unwrap_or_else(|| status_to_state(item.status));
+
+    let preview_header = row()
+        .w_full()
+        .h(size::TOP_BAR)
+        .min_w(0.0)
+        .px(sp(5.0))
+        .center_y()
+        .justify_between()
+        .gap(sp(2.0))
+        .border_sides([0.0, 0.0, size::LINE, 0.0], t.border)
+        .child(
+            row()
+                .min_w(0.0)
+                .center_y()
+                .gap(sp(2.0))
+                .child(pieces::status_icon(st, t))
+                .child(
+                    text(header_title)
+                        .font(text_style_weighted(
+                            Type::CONTROL,
+                            Weight::SEMIBOLD,
+                        ))
+                        .color(t.text)
+                        .truncate(),
+                ),
+        )
+        .child(
+            row()
+                .key("inbox-open-run")
+                .role("button")
+                .label("Open the run")
+                .focusable(true)
+                .center_y()
+                .gap(sp(2.0))
+                .h(size::BUTTON_SMALL)
+                .px(sp(2.0))
+                .radius(radius::CONTROL)
+                .cursor(Cursor::Pointer)
+                .hover_fill(t.card)
                 .on_press(move |state: &mut RuneShellState| {
                     state.apply(ShellAction::Navigate(ShellRoute::Run(
-                        run_id.clone(),
+                        open_run_id.clone(),
                     )));
                 })
                 .child(
-                    text(&run.title)
+                    text("Open the run")
                         .font(text_style(Type::CONTROL))
-                        .color(color(p.text))
-                        .truncate(),
+                        .color(t.text_soft),
                 )
-                .child(
-                    text(run.status.label())
-                        .font(text_style(Type::COUNT))
-                        .color(status_color(run.status)),
-                ),
+                .child(pieces::kbd("↵", t)),
         );
+
+    let mut feed_items: Vec<El> = Vec::new();
+    if let Some(run) = run {
+        for entry in &run.transcript {
+            feed_items.push(render_transcript_item(
+                entry,
+                layout.is_phone(),
+                t,
+            ));
+        }
+    } else {
+        feed_items.push(pieces::you_message("C", &item.summary, t));
+    }
+
+    let preview_body = col()
+        .w_full()
+        .grow(1.0)
+        .min_w(0.0)
+        .min_h(0.0)
+        .items_center()
+        .px(sp(6.0))
+        .py(sp(5.0))
+        .scroll(ScrollSpec {
+            stick_bottom: false,
+        })
+        .child(
+            col()
+                .w_full()
+                .max_w(size::THREAD)
+                .min_w(0.0)
+                .children(feed_items),
+        );
+
+    let composer_wrap = col()
+        .w_full()
+        .min_w(0.0)
+        .items_center()
+        .px(sp(6.0))
+        .pb(sp(4.0))
+        .child(col().w_full().max_w(size::THREAD).min_w(0.0).child(
+            composer_bar(
+                s,
+                layout,
+                "Send",
+                "Or answer in your own words",
+                ComposerLook::Run,
+                t,
+            ),
+        ));
+
+    col()
+        .grow(1.0)
+        .h_full()
+        .min_w(0.0)
+        .min_h(0.0)
+        .child(preview_header)
+        .child(preview_body)
+        .child(composer_wrap)
+}
+
+// ── New run screen ────────────────────────────────────────────────────────────
+
+fn new_run_screen(s: &RuneShellState, layout: ShellLayout, t: &Theme) -> El {
+    let pad_x = if layout.is_phone() { sp(4.0) } else { sp(6.0) };
+    let pad_y = if layout.is_phone() { sp(5.0) } else { sp(10.0) };
+
+    let mut ready_rows = col()
+        .w_full()
+        .min_w(0.0)
+        .radius(radius::BOX)
+        .fill(t.card)
+        .border(size::LINE, t.border);
+
+    let count = s.runs.iter().take(3).count();
+    for (idx, run) in s.runs.iter().take(3).enumerate() {
+        let run_id = run.id.clone();
+        let is_last = idx + 1 == count;
+        let mut r = row()
+            .key(format!("recent-run-{}", run.id))
+            .role("button")
+            .label(run.title.clone())
+            .focusable(true)
+            .w_full()
+            .min_w(0.0)
+            .min_h(size::TABLE_ROW)
+            .px(sp(3.5))
+            .py(sp(2.0))
+            .center_y()
+            .gap(sp(3.0))
+            .cursor(Cursor::Pointer)
+            .hover_fill(t.raised)
+            .on_press(move |state: &mut RuneShellState| {
+                state.apply(ShellAction::Navigate(ShellRoute::Run(
+                    run_id.clone(),
+                )));
+            })
+            .child(text(&run.id).font(text_style(Type::NAME)).color(t.dim))
+            .child(
+                text(&run.title)
+                    .font(text_style(Type::CONTROL))
+                    .color(t.text)
+                    .truncate()
+                    .grow(1.0)
+                    .min_w(0.0),
+            )
+            .child(pieces::mono_pill(run.status.label(), t));
+
+        if !is_last {
+            r = r.border_sides([0.0, 0.0, size::LINE, 0.0], t.hairline);
+        }
+        ready_rows = ready_rows.child(r);
     }
 
     col()
@@ -271,119 +581,79 @@ fn new_run_screen(s: &RuneShellState, layout: ShellLayout) -> El {
         .h_full()
         .min_w(0.0)
         .min_h(0.0)
+        .items_center()
         .px(pad_x)
         .py(pad_y)
-        .gap(sp(4.0))
-        .child(
-            text("New run")
-                .font(text_style(if layout.is_phone() {
-                    Type::PHONE_TITLE
-                } else {
-                    Type::PAGE_TITLE
-                }))
-                .color(color(p.bright))
-                .truncate(),
-        )
-        .child(composer_bar(s, layout, "Start run", true))
+        .scroll(ScrollSpec {
+            stick_bottom: false,
+        })
         .child(
             col()
                 .w_full()
+                .max_w(size::THREAD)
                 .min_w(0.0)
-                .gap(sp(2.0))
+                .gap(sp(5.0))
+                .child(pieces::page_title(
+                    "What should this run do?",
+                    layout.is_phone(),
+                    t,
+                ))
+                .child(composer_bar(
+                    s,
+                    layout,
+                    "Start",
+                    "Add jitter on top of the Retry-After hint",
+                    ComposerLook::New,
+                    t,
+                ))
                 .child(
-                    text("Recent runs")
-                        .font(text_style(Type::LABEL))
-                        .color(color(p.muted)),
-                )
-                .child(recent),
+                    col()
+                        .w_full()
+                        .min_w(0.0)
+                        .gap(sp(2.0))
+                        .child(
+                            text("Ready to pick up")
+                                .font(text_style(Type::CAPTION))
+                                .color(t.dim),
+                        )
+                        .child(ready_rows),
+                ),
         )
 }
 
-fn run_screen(s: &RuneShellState, run_id: &str, layout: ShellLayout) -> El {
-    let p = Palette::HEIKO;
+// ── Run screen with continuous hairline transcript spine ──────────────────────
+
+fn run_screen(
+    s: &RuneShellState,
+    run_id: &str,
+    layout: ShellLayout,
+    t: &Theme,
+) -> El {
     let Some(run) = s.runs.iter().find(|r| r.id == run_id) else {
         return page_shell(
             layout,
             "Run not found",
             text("Select a run from the sidebar or start a new run.")
                 .font(text_style(Type::BODY))
-                .color(color(p.muted)),
+                .color(t.muted),
+            t,
         );
     };
 
-    let pad_x = if layout.is_phone() { sp(3.0) } else { sp(5.0) };
+    let pad_x = if layout.is_phone() { sp(3.5) } else { sp(6.0) };
+    let is_phone = layout.is_phone();
     let target_id = run.id.clone();
     let target_id_for_build = run.id.clone();
     let row_count = run.transcript.len();
 
-    let header = row()
+    let run_head = col()
         .w_full()
         .min_w(0.0)
-        .px(pad_x)
-        .py(sp(3.0))
-        .items_center()
-        .justify_between()
-        .gap(sp(2.0))
-        .border_sides([0.0, 0.0, 0.0, size::LINE], color(p.hairline))
-        .child(
-            col()
-                .grow(1.0)
-                .min_w(0.0)
-                .gap(sp(0.5))
-                .child(
-                    text(&run.title)
-                        .font(text_style(Type::SUBTITLE))
-                        .color(color(p.bright))
-                        .truncate(),
-                )
-                .child(
-                    text(format!(
-                        "{} · {} · {} / {} tokens",
-                        run.repository,
-                        run.branch,
-                        format_tokens(run.tokens_used),
-                        format_tokens(run.token_budget),
-                    ))
-                    .font(text_style(Type::CAPTION))
-                    .color(color(p.muted))
-                    .truncate(),
-                ),
-        )
-        .child(
-            row()
-                .items_center()
-                .gap(sp(2.0))
-                .child(
-                    text(run.status.label())
-                        .font(text_style(Type::COUNT))
-                        .color(status_color(run.status)),
-                )
-                .child(
-                    el().key("run-stop-btn")
-                        .role("button")
-                        .label("Stop")
-                        .focusable(true)
-                        .disabled(run.status != RunStatus::Running)
-                        .h(size::BUTTON_SMALL)
-                        .px(sp(2.5))
-                        .center()
-                        .radius(radius::CONTROL)
-                        .fill(color(p.card))
-                        .border(size::LINE, color(p.border_strong))
-                        .on_press(|state: &mut RuneShellState| {
-                            state.apply(ShellAction::StopActiveRun);
-                        })
-                        .child(
-                            text("Stop").font(text_style(Type::LABEL)).color(
-                                if run.status == RunStatus::Running {
-                                    color(p.red)
-                                } else {
-                                    color(p.dim)
-                                },
-                            ),
-                        ),
-                ),
-        );
+        .items_start()
+        .gap(sp(2.5))
+        .pb(sp(3.5))
+        .child(pieces::name_tag(&run.branch, t))
+        .child(pieces::page_title(&run.title, is_phone, t));
 
     let feed = col()
         .key("run-transcript-scroll")
@@ -391,206 +661,212 @@ fn run_screen(s: &RuneShellState, run_id: &str, layout: ShellLayout) -> El {
         .grow(1.0)
         .min_w(0.0)
         .min_h(0.0)
+        .items_center()
         .px(pad_x)
-        .py(sp(3.0))
+        .pt(sp(5.0))
+        .pb(sp(2.0))
         .scroll(ScrollSpec { stick_bottom: true })
         .child(
             col()
-                .key("run-transcript-rows")
                 .w_full()
+                .max_w(size::THREAD)
                 .min_w(0.0)
-                .gap(sp(2.5))
-                .growth(GrowthSpec::default())
-                .virtual_rows(
-                    row_count,
-                    56.0,
-                    move |state: &RuneShellState, idx| {
-                        state
-                            .runs
-                            .iter()
-                            .find(|r| r.id == target_id)
-                            .and_then(|r| r.transcript.get(idx))
-                            .map(|item| Cow::Borrowed(item.id()))
-                            .unwrap_or_else(|| Cow::Owned(format!("row-{idx}")))
-                    },
-                    move |state: &RuneShellState, idx| {
-                        state
-                            .runs
-                            .iter()
-                            .find(|r| r.id == target_id_for_build)
-                            .and_then(|r| r.transcript.get(idx))
-                            .map(render_transcript_item)
-                            .unwrap_or_else(el)
-                    },
+                .child(run_head)
+                .child(
+                    col()
+                        .key("run-transcript-rows")
+                        .w_full()
+                        .min_w(0.0)
+                        .growth(GrowthSpec::default())
+                        .virtual_rows(
+                            row_count,
+                            44.0,
+                            move |state: &RuneShellState, idx| {
+                                state
+                                    .runs
+                                    .iter()
+                                    .find(|r| r.id == target_id)
+                                    .and_then(|r| r.transcript.get(idx))
+                                    .map(|item| Cow::Borrowed(item.id()))
+                                    .unwrap_or_else(|| {
+                                        Cow::Owned(format!("row-{idx}"))
+                                    })
+                            },
+                            move |state: &RuneShellState, idx| {
+                                let theme = Theme::heiko();
+                                state
+                                    .runs
+                                    .iter()
+                                    .find(|r| r.id == target_id_for_build)
+                                    .and_then(|r| r.transcript.get(idx))
+                                    .map(|item| {
+                                        render_transcript_item(
+                                            item, is_phone, &theme,
+                                        )
+                                    })
+                                    .unwrap_or_else(el)
+                            },
+                        ),
                 ),
         );
 
     let composer_wrap = col()
         .w_full()
         .min_w(0.0)
+        .items_center()
         .px(pad_x)
-        .py(sp(3.0))
-        .border_sides([0.0, size::LINE, 0.0, 0.0], color(p.hairline))
-        .child(composer_bar(s, layout, "Send", false));
+        .pb(sp(4.0))
+        .child(col().w_full().max_w(size::THREAD).min_w(0.0).child(
+            composer_bar(
+                s,
+                layout,
+                "Send",
+                "Steer the run",
+                if is_phone {
+                    ComposerLook::Phone
+                } else {
+                    ComposerLook::Run
+                },
+                t,
+            ),
+        ));
 
     col()
         .w_full()
         .h_full()
         .min_w(0.0)
         .min_h(0.0)
-        .child(header)
         .child(feed)
         .child(composer_wrap)
 }
 
-fn render_transcript_item(item: &TranscriptItem) -> El {
-    let p = Palette::HEIKO;
+fn render_transcript_item(
+    item: &TranscriptItem,
+    is_phone: bool,
+    t: &Theme,
+) -> El {
     match item {
-        TranscriptItem::User { author, body, .. } => col()
+        TranscriptItem::User { body, .. } => col()
             .w_full()
             .min_w(0.0)
-            .px(sp(3.5))
-            .py(sp(3.0))
-            .gap(sp(1.0))
-            .radius(radius::BUBBLE)
-            .fill(color(p.card))
-            .border(size::LINE, color(p.border))
-            .child(
-                text(author)
-                    .font(text_style(Type::LABEL))
-                    .color(color(p.muted)),
-            )
-            .child(
-                text(body)
-                    .font(text_style(Type::MESSAGE))
-                    .color(color(p.text))
-                    .wrap(),
-            ),
-        TranscriptItem::Assistant { agent, body, .. } => col()
+            .pb(sp(3.5))
+            .child(pieces::you_message("C", body, t)),
+        TranscriptItem::Assistant { body, .. } => col()
             .w_full()
             .min_w(0.0)
-            .py(sp(1.5))
-            .gap(sp(1.0))
-            .child(
-                text(agent)
-                    .font(text_style(Type::LABEL))
-                    .color(color(p.roles.agent)),
-            )
-            .child(
+            .pt(sp(2.0))
+            .pb(sp(3.0))
+            .child(pieces::feed_line(true, t))
+            .child(pieces::feed_said(
                 text(body)
                     .font(text_style(Type::PROSE))
-                    .color(color(p.text))
+                    .color(t.text)
                     .wrap(),
-            ),
-        TranscriptItem::Step { step, .. } => render_spine_step(step),
+                is_phone,
+                t,
+            )),
+        TranscriptItem::Step { step, .. } => {
+            render_spine_step(step, is_phone, t)
+        }
     }
 }
 
-/// Renders one ADR 0060 / ADR 0074 spine row: numbered square, verb, subject, receipt.
-fn render_spine_step(step: &SpineStep) -> El {
-    let p = Palette::HEIKO;
-    let verb_color = color(p.roles.kind(step.kind));
-    let (bg, border, state_badge) = match step.state {
-        SpineStepState::Refused => (
-            color(p.danger_surface),
-            color(p.danger_edge),
-            Some(("refused", color(p.red))),
-        ),
-        SpineStepState::Failed => (
-            color(p.danger_surface),
-            color(p.red_border),
-            Some(("failed", color(p.red))),
-        ),
-        SpineStepState::WaitsOnYou => (
-            color(p.card),
-            color(p.accent_border),
-            Some(("waiting", color(p.roles.waiting))),
-        ),
-        SpineStepState::Running => (
-            color(p.well),
-            color(p.border),
-            Some(("running", color(p.roles.live))),
-        ),
-        SpineStepState::Stopped => (
-            color(p.well),
-            color(p.border),
-            Some(("stopped", color(p.dim))),
-        ),
-        SpineStepState::Done => (color(p.well), color(p.border), None),
-    };
+/// Renders one ADR 0060 / ADR 0075 spine step directly on the continuous 1px vertical spine.
+fn render_spine_step(step: &SpineStep, is_phone: bool, t: &Theme) -> El {
+    let hang = if is_phone { Hang::Phone } else { Hang::Feed };
+    let receipt_el = (!step.receipt.is_empty()).then(|| {
+        text(&step.receipt)
+            .font(text_style(Type::CAPTION))
+            .color(t.dim)
+    });
 
-    let mut right = row().items_center().gap(sp(2.0));
-    if !step.receipt.is_empty() {
-        right = right.child(
-            text(&step.receipt)
-                .font(text_style(Type::NUM))
-                .color(color(p.muted))
-                .truncate(),
+    if step.state == SpineStepState::WaitsOnYou {
+        let ask_row = pieces::feed_row_saying(
+            pieces::status_icon(State::Asks, t),
+            &step.verb,
+            el().w(0.0).h(0.0),
+            None,
+            t,
         );
-    }
-    if let Some((badge_text, badge_color)) = state_badge {
-        right = right.child(
-            text(badge_text)
-                .font(text_style(Type::COUNT))
-                .color(badge_color),
-        );
-    }
-
-    row()
-        .w_full()
-        .min_w(0.0)
-        .min_h(size::FEED_ROW)
-        .px(sp(2.5))
-        .py(sp(1.5))
-        .items_center()
-        .justify_between()
-        .gap(sp(2.0))
-        .radius(radius::BOX)
-        .fill(bg)
-        .border(size::LINE, border)
+        let card = pieces::ask_card(
+            &step.subject,
+            vec![
+                pieces::btn("Confirm", BtnKind::Primary, BtnSize::Medium, t),
+                pieces::btn("Decline", BtnKind::Secondary, BtnSize::Medium, t),
+            ],
+            hang,
+            is_phone,
+            t,
+        )
         .child(
             row()
-                .grow(1.0)
-                .min_w(0.0)
-                .items_center()
-                .gap(sp(2.0))
+                .flex_wrap()
+                .center_y()
+                .gap(sp(3.5))
+                .pt(sp(1.0))
                 .child(
-                    el().size(size::STEP, size::STEP)
-                        .center()
-                        .radius(radius::SMALL)
-                        .fill(color(p.raised))
-                        .border(size::LINE, color(p.border_strong))
-                        .child(
-                            text(step.index.to_string())
-                                .font(text_style(Type::COUNT))
-                                .color(color(p.text_soft)),
-                        ),
+                    text("Add a note")
+                        .font(text_style(Type::CAPTION))
+                        .color(t.text_soft),
                 )
                 .child(
-                    text(&step.verb)
-                        .font(text_style(Type::TOOL))
-                        .color(verb_color),
-                )
-                .child(
-                    text(&step.subject)
-                        .font(text_style(Type::PATH))
-                        .color(color(p.text_soft))
-                        .truncate(),
+                    text("Cancel the run")
+                        .font(text_style(Type::CAPTION))
+                        .color(t.text_soft),
                 ),
-        )
-        .child(right)
+        );
+
+        return col()
+            .w_full()
+            .min_w(0.0)
+            .pb(sp(2.5))
+            .child(pieces::feed_line(true, t))
+            .child(ask_row)
+            .child(card);
+    }
+
+    let glyph = match step.state {
+        SpineStepState::Running => pieces::status_icon(State::Working, t),
+        SpineStepState::Failed | SpineStepState::Refused => {
+            pieces::status_icon(State::Failing, t)
+        }
+        SpineStepState::Done
+        | SpineStepState::Stopped
+        | SpineStepState::WaitsOnYou => {
+            pieces::feed_icon(pieces::tool_icon(&step.verb, Some(step.kind)), t)
+        }
+    };
+
+    let is_path = step.subject.contains('/') || step.subject.contains('.');
+    let row_el = pieces::feed_row(
+        glyph,
+        &step.verb,
+        &step.subject,
+        is_path,
+        receipt_el,
+        t,
+    );
+
+    col()
+        .w_full()
+        .min_w(0.0)
+        .child(pieces::feed_line(true, t))
+        .child(row_el)
 }
 
-/// Composer input with `/` slash command popover and real-verb submit button.
+// ── Composer ──────────────────────────────────────────────────────────────────
+
 fn composer_bar(
     s: &RuneShellState,
     layout: ShellLayout,
     submit_verb: &'static str,
-    large: bool,
+    placeholder: &'static str,
+    look: ComposerLook,
+    t: &Theme,
 ) -> El {
-    let p = Palette::HEIKO;
-    let can_submit = !s.composer.text.trim().is_empty();
     let suggestions = s.slash_suggestions();
+    let is_new = look == ComposerLook::New;
+    let model = active_model_name(s).to_owned();
 
     let mut container = col().w_full().min_w(0.0).gap(sp(2.0));
 
@@ -599,11 +875,12 @@ fn composer_bar(
             .key("slash-popover")
             .w_full()
             .min_w(0.0)
-            .p_all(sp(2.0))
-            .gap(sp(1.0))
+            .padding(sp(1.5))
+            .gap(sp(0.5))
             .radius(radius::BOX)
-            .fill(color(p.raised))
-            .border(size::LINE, color(p.border_strong));
+            .fill(t.raised)
+            .border(size::LINE, t.border_strong)
+            .motion(tok::motion::SNAPPY);
 
         for cmd in suggestions {
             let cmd_name = cmd.name.to_owned();
@@ -618,11 +895,12 @@ fn composer_bar(
                     .min_h(size::ROW)
                     .px(sp(2.5))
                     .py(sp(1.5))
-                    .items_center()
+                    .center_y()
                     .justify_between()
                     .gap(sp(2.0))
                     .radius(radius::CONTROL)
-                    .fill(color(p.card))
+                    .hover_fill(t.card)
+                    .cursor(Cursor::Pointer)
                     .on_press(move |state: &mut RuneShellState| {
                         state.apply(ShellAction::ApplySlashCommand(
                             cmd_name.clone(),
@@ -631,13 +909,13 @@ fn composer_bar(
                     .child(
                         text(cmd.hint)
                             .font(text_style(Type::TOOL))
-                            .color(color(p.accent_text))
+                            .color(t.accent_text)
                             .truncate(),
                     )
                     .child(
                         text(cmd.summary)
                             .font(text_style(Type::CAPTION))
-                            .color(color(p.muted))
+                            .color(t.muted)
                             .truncate(),
                     ),
             );
@@ -645,7 +923,7 @@ fn composer_bar(
         container = container.child(popover);
     }
 
-    let field_style = text_style(if large {
+    let field_style = text_style(if is_new {
         Type::COMPOSER_LARGE
     } else {
         Type::COMPOSER
@@ -655,16 +933,13 @@ fn composer_bar(
         .label("Prompt")
         .w_full()
         .min_w(0.0)
-        .min_h(if large {
+        .min_h(if is_new {
             size::COMPOSER_NEW
         } else {
             control::MEDIUM
         })
-        .color(color(p.text))
-        .placeholder(
-            "Ask heiko to work on a task, or type / for commands",
-            color(p.dim),
-        )
+        .color(t.text)
+        .placeholder(placeholder, t.dim)
         .on_edit(edit_access(|state: &mut RuneShellState| {
             &mut state.composer
         }))
@@ -672,71 +947,85 @@ fn composer_bar(
             state.apply(ShellAction::SubmitPrompt);
         });
 
-    let btn_h = if layout.is_phone() {
-        size::BUTTON_TOUCH
+    let sentence = if is_new {
+        pieces::with_sentence(
+            [
+                Phrase::Said("for".to_owned()),
+                Phrase::Word(pieces::word("no issue", t)),
+                Phrase::Said("with".to_owned()),
+                Phrase::Word(pieces::word(model, t)),
+                Phrase::Word(pieces::word("auto", t)),
+            ],
+            t,
+        )
     } else {
-        size::BUTTON_MEDIUM
+        pieces::with_sentence(
+            [
+                Phrase::Said("with".to_owned()),
+                Phrase::Word(pieces::word(model, t)),
+                Phrase::Word(pieces::word("auto", t)),
+            ],
+            t,
+        )
     };
-    let submit_btn = el()
-        .key("composer-submit")
-        .role("button")
-        .label(submit_verb)
-        .focusable(true)
-        .disabled(!can_submit)
-        .h(btn_h)
-        .px(sp(3.5))
-        .center()
-        .radius(radius::CONTROL)
-        .fill(if can_submit {
-            color(p.roles.primary)
-        } else {
-            color(p.raised)
-        })
-        .on_press(|state: &mut RuneShellState| {
-            state.apply(ShellAction::SubmitPrompt);
-        })
-        .child(text(submit_verb).font(text_style(Type::CONTROL)).color(
-            if can_submit {
-                color(p.roles.on_primary)
-            } else {
-                color(p.dim)
+
+    let hints = vec![
+        pieces::kbd("@", t).cursor(Cursor::Pointer),
+        pieces::kbd("/", t).cursor(Cursor::Pointer).on_press(
+            |state: &mut RuneShellState| {
+                state.set_composer_text("/");
             },
+        ),
+    ];
+
+    let btn_sz = if layout.is_phone() {
+        BtnSize::Touch
+    } else {
+        BtnSize::Base
+    };
+    let submit_btn = pieces::btn_with(
+        None,
+        submit_verb,
+        Some(pieces::kbd_on("↵", t)),
+        BtnKind::Primary,
+        btn_sz,
+        false,
+        t,
+    )
+    .key("composer-submit")
+    .focusable(true)
+    .motion(tok::motion::SNAPPY)
+    .on_press(|state: &mut RuneShellState| {
+        state.apply(ShellAction::SubmitPrompt);
+    });
+
+    let mut actions = Vec::new();
+    if is_new && !layout.is_phone() {
+        actions.push(pieces::btn(
+            "Save for later",
+            BtnKind::Secondary,
+            BtnSize::Base,
+            t,
         ));
+    }
+    actions.push(submit_btn);
 
-    let box_el = col()
-        .w_full()
-        .min_w(0.0)
-        .p_all(sp(3.0))
-        .gap(sp(2.5))
-        .radius(radius::BUBBLE)
-        .fill(color(p.card))
-        .border(size::LINE, color(p.border_strong))
-        .child(field)
-        .child(
-            row()
-                .w_full()
-                .min_w(0.0)
-                .items_center()
-                .justify_between()
-                .gap(sp(2.0))
-                .child(
-                    text("/ commands · Ctrl+K search")
-                        .font(text_style(Type::CAPTION))
-                        .color(color(p.dim))
-                        .truncate(),
-                )
-                .child(submit_btn),
-        );
+    let shell =
+        pieces::composer_shell(field, sentence, hints, actions, look, t)
+            .mt(0.0)
+            .mb(0.0);
 
-    container.child(box_el)
+    container.child(shell)
 }
 
-fn history_screen(s: &RuneShellState, layout: ShellLayout) -> El {
-    let p = Palette::HEIKO;
-    let mut rows = col().w_full().min_w(0.0).gap(sp(2.0));
+// ── Secondary screens (History, Models, Plugins, Repositories, Setup, Pairing)
+
+fn history_screen(s: &RuneShellState, layout: ShellLayout, t: &Theme) -> El {
+    let mut rows = col().w_full().min_w(0.0);
 
     for run in &s.runs {
         let run_id = run.id.clone();
+        let st = run_state(run);
         rows = rows.child(
             row()
                 .key(format!("history-run-{}", run.id))
@@ -746,57 +1035,64 @@ fn history_screen(s: &RuneShellState, layout: ShellLayout) -> El {
                 .w_full()
                 .min_w(0.0)
                 .min_h(size::TABLE_ROW)
-                .px(sp(3.5))
+                .px(sp(3.0))
                 .py(sp(2.5))
-                .items_center()
+                .center_y()
                 .justify_between()
-                .gap(sp(2.0))
-                .radius(radius::CARD)
-                .fill(color(p.card))
-                .border(size::LINE, color(p.border))
+                .gap(sp(2.5))
+                .cursor(Cursor::Pointer)
+                .hover_fill(t.card)
+                .border_sides([0.0, 0.0, size::LINE, 0.0], t.hairline)
                 .on_press(move |state: &mut RuneShellState| {
                     state.apply(ShellAction::Navigate(ShellRoute::Run(
                         run_id.clone(),
                     )));
                 })
                 .child(
-                    col()
+                    row()
                         .grow(1.0)
                         .min_w(0.0)
-                        .gap(sp(0.5))
+                        .center_y()
+                        .gap(sp(2.5))
+                        .child(pieces::status_icon(st, t))
                         .child(
-                            text(&run.title)
-                                .font(text_style(Type::ENTRY))
-                                .color(color(p.text))
-                                .truncate(),
-                        )
-                        .child(
-                            text(format!(
-                                "{} · {} · {}",
-                                run.repository, run.branch, run.model
-                            ))
-                            .font(text_style(Type::CAPTION))
-                            .color(color(p.muted))
-                            .truncate(),
+                            col()
+                                .grow(1.0)
+                                .min_w(0.0)
+                                .gap(sp(0.5))
+                                .child(
+                                    text(&run.title)
+                                        .font(text_style(Type::ENTRY))
+                                        .color(t.text)
+                                        .truncate(),
+                                )
+                                .child(
+                                    text(format!(
+                                        "{} · {} · {}",
+                                        run.repository, run.branch, run.model
+                                    ))
+                                    .font(text_style(Type::CAPTION))
+                                    .color(t.dim)
+                                    .truncate(),
+                                ),
                         ),
                 )
                 .child(
                     text(format!(
                         "{} · {}",
                         format_tokens(run.tokens_used),
-                        run.status.label()
+                        status_display_label(run.status)
                     ))
                     .font(text_style(Type::NUM))
-                    .color(status_color(run.status)),
+                    .color(pieces::status_color(st, t)),
                 ),
         );
     }
 
-    page_shell(layout, "History", rows)
+    page_shell(layout, "History", rows, t)
 }
 
-fn models_screen(s: &RuneShellState, layout: ShellLayout) -> El {
-    let p = Palette::HEIKO;
+fn models_screen(s: &RuneShellState, layout: ShellLayout, t: &Theme) -> El {
     let mut rows = col().w_full().min_w(0.0).gap(sp(2.0));
 
     for model in &s.models {
@@ -812,23 +1108,20 @@ fn models_screen(s: &RuneShellState, layout: ShellLayout) -> El {
                 .min_h(size::SETTING_ROW)
                 .px(sp(3.5))
                 .py(sp(2.5))
-                .items_center()
+                .center_y()
                 .justify_between()
                 .gap(sp(2.0))
                 .radius(radius::CARD)
-                .fill(if model.active {
-                    color(p.raised)
-                } else {
-                    color(p.card)
-                })
+                .fill(if model.active { t.raised } else { t.card })
                 .border(
                     size::LINE,
                     if model.active {
-                        color(p.accent_border)
+                        t.accent_border
                     } else {
-                        color(p.border)
+                        t.border
                     },
                 )
+                .cursor(Cursor::Pointer)
                 .on_press(move |state: &mut RuneShellState| {
                     state.apply(ShellAction::ActivateModel(id.clone()));
                 })
@@ -840,7 +1133,7 @@ fn models_screen(s: &RuneShellState, layout: ShellLayout) -> El {
                         .child(
                             text(&model.name)
                                 .font(text_style(Type::ENTRY))
-                                .color(color(p.text))
+                                .color(t.text)
                                 .truncate(),
                         )
                         .child(
@@ -850,7 +1143,7 @@ fn models_screen(s: &RuneShellState, layout: ShellLayout) -> El {
                                 format_tokens(model.context_tokens)
                             ))
                             .font(text_style(Type::CAPTION))
-                            .color(color(p.muted))
+                            .color(t.muted)
                             .truncate(),
                         ),
                 )
@@ -858,18 +1151,18 @@ fn models_screen(s: &RuneShellState, layout: ShellLayout) -> El {
                     text(if model.active { "active" } else { "select" })
                         .font(text_style(Type::LABEL))
                         .color(if model.active {
-                            color(p.accent_text)
+                            t.accent_text
                         } else {
-                            color(p.muted)
+                            t.muted
                         }),
                 ),
         );
     }
 
-    page_shell(layout, "Models", rows)
+    page_shell(layout, "Models and accounts", rows, t)
 }
 
-fn plugins_screen(s: &RuneShellState, layout: ShellLayout) -> El {
+fn plugins_screen(s: &RuneShellState, layout: ShellLayout, t: &Theme) -> El {
     let p = Palette::HEIKO;
     let mut rows = col().w_full().min_w(0.0).gap(sp(2.0));
 
@@ -890,12 +1183,13 @@ fn plugins_screen(s: &RuneShellState, layout: ShellLayout) -> El {
                 .min_h(size::SETTING_ROW)
                 .px(sp(3.5))
                 .py(sp(2.5))
-                .items_center()
+                .center_y()
                 .justify_between()
                 .gap(sp(2.0))
                 .radius(radius::CARD)
-                .fill(color(p.card))
-                .border(size::LINE, color(p.border))
+                .fill(t.card)
+                .border(size::LINE, t.border)
+                .cursor(Cursor::Pointer)
                 .on_press(move |state: &mut RuneShellState| {
                     state.apply(ShellAction::TogglePlugin(name.clone()));
                 })
@@ -907,43 +1201,35 @@ fn plugins_screen(s: &RuneShellState, layout: ShellLayout) -> El {
                         .child(
                             text(&plugin.name)
                                 .font(text_style(Type::NAME))
-                                .color(color(accent))
+                                .color(kit_color(accent))
                                 .truncate(),
                         )
                         .child(
                             text(&plugin.summary)
                                 .font(text_style(Type::CAPTION))
-                                .color(color(p.muted))
+                                .color(t.muted)
                                 .wrap(),
                         ),
                 )
                 .child(
                     text(if plugin.enabled { "on" } else { "off" })
                         .font(text_style(Type::COUNT))
-                        .color(if plugin.enabled {
-                            color(p.roles.live)
-                        } else {
-                            color(p.dim)
-                        }),
+                        .color(if plugin.enabled { t.green } else { t.dim }),
                 ),
         );
     }
 
-    page_shell(layout, "Plugins", rows)
+    page_shell(layout, "Plugins", rows, t)
 }
 
-fn repositories_screen(s: &RuneShellState, layout: ShellLayout) -> El {
-    let p = Palette::HEIKO;
+fn repositories_screen(
+    s: &RuneShellState,
+    layout: ShellLayout,
+    t: &Theme,
+) -> El {
     let mut rows = col().w_full().min_w(0.0).gap(sp(2.0));
 
     for repo in &s.repositories {
-        let mark = color(p.mark(&repo.name));
-        let letter = repo
-            .name
-            .chars()
-            .next()
-            .map(|c| c.to_ascii_uppercase().to_string())
-            .unwrap_or_else(|| "R".to_owned());
         rows = rows.child(
             row()
                 .key(format!("repo-{}", repo.name))
@@ -952,29 +1238,19 @@ fn repositories_screen(s: &RuneShellState, layout: ShellLayout) -> El {
                 .min_h(size::SETTING_ROW)
                 .px(sp(3.5))
                 .py(sp(2.5))
-                .items_center()
+                .center_y()
                 .justify_between()
                 .gap(sp(2.0))
                 .radius(radius::CARD)
-                .fill(color(p.card))
-                .border(size::LINE, color(p.border))
+                .fill(t.card)
+                .border(size::LINE, t.border)
                 .child(
                     row()
                         .grow(1.0)
                         .min_w(0.0)
-                        .items_center()
+                        .center_y()
                         .gap(sp(2.5))
-                        .child(
-                            el().size(size::SQUARE, size::SQUARE)
-                                .center()
-                                .radius(radius::SMALL)
-                                .fill(mark)
-                                .child(
-                                    text(letter)
-                                        .font(text_style(Type::SQUARE))
-                                        .color(color(p.roles.on_primary)),
-                                ),
-                        )
+                        .child(icon(Icon::Branch, IconSize::LARGE, t.text_soft))
                         .child(
                             col()
                                 .grow(1.0)
@@ -983,13 +1259,13 @@ fn repositories_screen(s: &RuneShellState, layout: ShellLayout) -> El {
                                 .child(
                                     text(&repo.name)
                                         .font(text_style(Type::ENTRY))
-                                        .color(color(p.text))
+                                        .color(t.text)
                                         .truncate(),
                                 )
                                 .child(
                                     text(&repo.branch)
                                         .font(text_style(Type::PATH))
-                                        .color(color(p.roles.branch))
+                                        .color(t.roles.branch)
                                         .truncate(),
                                 ),
                         ),
@@ -1001,16 +1277,15 @@ fn repositories_screen(s: &RuneShellState, layout: ShellLayout) -> El {
                         format!("{} changed", repo.changed_files)
                     })
                     .font(text_style(Type::NUM))
-                    .color(color(p.muted)),
+                    .color(t.muted),
                 ),
         );
     }
 
-    page_shell(layout, "Repositories", rows)
+    page_shell(layout, "Repositories", rows, t)
 }
 
-fn setup_screen(layout: ShellLayout) -> El {
-    let p = Palette::HEIKO;
+fn setup_screen(layout: ShellLayout, t: &Theme) -> El {
     let body = col()
         .w_full()
         .min_w(0.0)
@@ -1019,28 +1294,27 @@ fn setup_screen(layout: ShellLayout) -> El {
             col()
                 .w_full()
                 .min_w(0.0)
-                .p_all(sp(4.0))
+                .padding(sp(4.0))
                 .gap(sp(2.0))
                 .radius(radius::CARD)
-                .fill(color(p.card))
-                .border(size::LINE, color(p.border))
+                .fill(t.card)
+                .border(size::LINE, t.border)
                 .child(
                     text("Workspace checks")
                         .font(text_style(Type::SECTION))
-                        .color(color(p.bright)),
+                        .color(t.bright),
                 )
                 .child(
                     text("Connect a model account and add a repository to start running tasks.")
                         .font(text_style(Type::BODY))
-                        .color(color(p.text_soft))
+                        .color(t.text_soft)
                         .wrap(),
                 ),
         );
-    page_shell(layout, "Setup", body)
+    page_shell(layout, "Setup", body, t)
 }
 
-fn pairing_screen(layout: ShellLayout) -> El {
-    let p = Palette::HEIKO;
+fn pairing_screen(layout: ShellLayout, t: &Theme) -> El {
     let body = col()
         .w_full()
         .min_w(0.0)
@@ -1049,100 +1323,212 @@ fn pairing_screen(layout: ShellLayout) -> El {
             col()
                 .w_full()
                 .min_w(0.0)
-                .p_all(sp(4.0))
+                .padding(sp(4.0))
                 .gap(sp(2.0))
                 .radius(radius::CARD)
-                .fill(color(p.card))
-                .border(size::LINE, color(p.border))
+                .fill(t.card)
+                .border(size::LINE, t.border)
                 .child(
                     text("Pair a phone")
                         .font(text_style(Type::SECTION))
-                        .color(color(p.bright)),
+                        .color(t.bright),
                 )
                 .child(
                     text("Scan the pairing code from the mobile app to follow runs and answer prompts.")
                         .font(text_style(Type::BODY))
-                        .color(color(p.text_soft))
+                        .color(t.text_soft)
                         .wrap(),
                 ),
         );
-    page_shell(layout, "Pairing", body)
+    page_shell(layout, "Phones", body, t)
 }
 
-/// Renders the right-hand inspector panel (Desktop only).
+// ── Embedded right-hand inspector inside the rounded content panel ────────────
+
+/// Renders the embedded right-hand inspector panel (Desktop only, inside the rounded content panel).
 pub fn inspector_panel(s: &RuneShellState) -> El {
-    let p = Palette::HEIKO;
-    let mut body = col()
+    let t = Theme::heiko();
+    let mut upper = col().w_full().min_w(0.0).padding(sp(4.5)).gap(sp(1.0));
+
+    if let Some(run) = s.active_run() {
+        let st = run_state(run);
+        let turns = run
+            .transcript
+            .iter()
+            .filter(|i| matches!(i, TranscriptItem::Assistant { .. }))
+            .count();
+
+        upper = upper
+            .child(pieces::prop_row(
+                "Status",
+                row()
+                    .center_y()
+                    .gap(sp(1.75))
+                    .child(pieces::status_icon(st, &t))
+                    .child(
+                        text(status_display_label(run.status))
+                            .font(text_style_weighted(
+                                Type::CONTROL,
+                                Weight::SEMIBOLD,
+                            ))
+                            .color(t.text),
+                    ),
+                &t,
+            ))
+            .child(pieces::prop_row(
+                "Turn",
+                text(turns.to_string())
+                    .font(text_style(Type::CONTROL))
+                    .color(t.text),
+                &t,
+            ))
+            .child(pieces::prop_row("Model", pieces::pill(&run.model, &t), &t))
+            .child(pieces::prop_row("Mode", pieces::pill("auto", &t), &t))
+            .child(pieces::prop_row(
+                "Agent",
+                text("coder")
+                    .font(text_style_weighted(Type::CONTROL, Weight::SEMIBOLD))
+                    .color(t.text),
+                &t,
+            ))
+            .child(pieces::prop_row(
+                "Started",
+                text("today 11:58")
+                    .font(text_style(Type::CONTROL))
+                    .color(t.text),
+                &t,
+            ));
+
+        // Repositories section
+        let mut repos_col =
+            col().w_full().min_w(0.0).mt(sp(4.5)).gap(sp(2.0)).child(
+                text("Repositories")
+                    .font(text_style(Type::BASE))
+                    .color(t.dim),
+            );
+        if s.repositories.is_empty() {
+            repos_col = repos_col.child(
+                row()
+                    .center_y()
+                    .gap(sp(2.0))
+                    .child(icon(Icon::Branch, IconSize::BASE, t.text_soft))
+                    .child(
+                        text(&run.repository)
+                            .font(text_style_weighted(
+                                Type::CONTROL,
+                                Weight::SEMIBOLD,
+                            ))
+                            .color(t.text)
+                            .truncate(),
+                    ),
+            );
+        } else {
+            for repo in &s.repositories {
+                repos_col = repos_col.child(
+                    row()
+                        .center_y()
+                        .gap(sp(2.0))
+                        .child(icon(Icon::Branch, IconSize::BASE, t.text_soft))
+                        .child(
+                            text(&repo.name)
+                                .font(text_style_weighted(
+                                    Type::CONTROL,
+                                    Weight::SEMIBOLD,
+                                ))
+                                .color(t.text)
+                                .truncate(),
+                        ),
+                );
+            }
+        }
+        upper = upper.child(repos_col);
+
+        // Context section
+        upper = upper.child(
+            col()
+                .w_full()
+                .min_w(0.0)
+                .mt(sp(4.5))
+                .gap(sp(1.5))
+                .child(
+                    text("Context").font(text_style(Type::BASE)).color(t.dim),
+                )
+                .child(
+                    text(format!("{} tokens", format_tokens(run.tokens_used)))
+                        .font(text_style_weighted(
+                            Type::CONTROL,
+                            Weight::SEMIBOLD,
+                        ))
+                        .color(t.text),
+                ),
+        );
+    } else {
+        upper = upper.child(
+            text("No active run")
+                .font(text_style(Type::CAPTION))
+                .color(t.muted),
+        );
+    }
+
+    let footer = col()
+        .w_full()
+        .min_w(0.0)
+        .child(
+            row()
+                .w_full()
+                .min_w(0.0)
+                .h(size::TOP_BAR)
+                .px(sp(4.5))
+                .center_y()
+                .justify_between()
+                .cursor(Cursor::Pointer)
+                .hover_fill(t.card)
+                .border_sides([size::LINE, 0.0, 0.0, 0.0], t.hairline)
+                .child(
+                    text("Details")
+                        .font(text_style(Type::CONTROL))
+                        .color(t.text_soft),
+                )
+                .child(icon(Icon::Chevron, IconSize::SMALL, t.dim)),
+        )
+        .child(
+            row()
+                .w_full()
+                .min_w(0.0)
+                .h(size::TOP_BAR)
+                .px(sp(4.5))
+                .center_y()
+                .justify_between()
+                .cursor(Cursor::Pointer)
+                .hover_fill(t.card)
+                .border_sides([size::LINE, 0.0, 0.0, 0.0], t.hairline)
+                .child(
+                    text("Events")
+                        .font(text_style(Type::CONTROL))
+                        .color(t.text_soft),
+                )
+                .child(
+                    row()
+                        .center_y()
+                        .gap(sp(2.0))
+                        .child(
+                            text("0")
+                                .font(text_style(Type::CAPTION))
+                                .color(t.dim),
+                        )
+                        .child(icon(Icon::Up, IconSize::SMALL, t.dim)),
+                ),
+        );
+
+    col()
         .key("shell-inspector")
         .w(size::PROPS)
         .h_full()
         .shrink_by(0.0)
-        .p_all(sp(4.0))
-        .gap(sp(3.0))
-        .fill(color(p.panel))
-        .border_sides([size::LINE, 0.0, 0.0, 0.0], color(p.hairline))
-        .child(
-            text("Inspector")
-                .font(text_style(Type::SECTION))
-                .color(color(p.bright)),
-        );
-
-    if let Some(run) = s.active_run() {
-        body = body
-            .child(inspector_row("Run", &run.title))
-            .child(inspector_row("Status", run.status.label()))
-            .child(inspector_row("Model", &run.model))
-            .child(inspector_row("Repository", &run.repository))
-            .child(inspector_row("Branch", &run.branch))
-            .child(inspector_row(
-                "Tokens",
-                &format!(
-                    "{} / {}",
-                    format_tokens(run.tokens_used),
-                    format_tokens(run.token_budget)
-                ),
-            ));
-    } else {
-        body = body.child(
-            text("No active run")
-                .font(text_style(Type::CAPTION))
-                .color(color(p.muted)),
-        );
-    }
-
-    body
-}
-
-fn inspector_row(name: &str, value: &str) -> El {
-    let p = Palette::HEIKO;
-    row()
-        .w_full()
-        .min_w(0.0)
-        .min_h(size::PROP_ROW)
-        .items_center()
-        .justify_between()
-        .gap(sp(2.0))
-        .border_sides([0.0, 0.0, 0.0, size::LINE], color(p.hairline))
-        .child(
-            text(name)
-                .font(text_style(Type::LABEL))
-                .color(color(p.muted)),
-        )
-        .child(
-            text(value)
-                .font(text_style(Type::CAPTION))
-                .color(color(p.text_soft))
-                .truncate(),
-        )
-}
-
-/// Extension helper to keep uniform padding calls concise.
-trait ElPaddingExt {
-    fn p_all(self, p: f32) -> Self;
-}
-
-impl ElPaddingExt for El {
-    fn p_all(self, p: f32) -> Self {
-        self.padding(p)
-    }
+        .min_h(0.0)
+        .fill(t.bg)
+        .border_sides([0.0, 0.0, 0.0, size::LINE], t.hairline)
+        .child(upper)
+        .child(spacer())
+        .child(footer)
 }

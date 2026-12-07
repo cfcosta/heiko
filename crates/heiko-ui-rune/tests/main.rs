@@ -89,7 +89,13 @@ fn sidebar_nav_and_back_button_navigate_between_routes() {
     runner.click("nav-plugins").expect("click Plugins");
     assert_eq!(runner.state().route, ShellRoute::Plugins);
 
-    runner.click("btn-back").expect("click Back");
+    runner.send_key(KeyEvent {
+        key: Key::Left,
+        mods: Mods {
+            alt: true,
+            ..Mods::default()
+        },
+    });
     assert_eq!(runner.state().route, ShellRoute::History);
 
     runner.click("btn-inspector").expect("toggle inspector off");
