@@ -1,0 +1,1124 @@
+//! Integration and property tests for `heiko-ui-tree-rune`.
+
+use std::{collections::BTreeMap, rc::Rc};
+
+use hegel::{Generator as _, TestCase, generators as gs};
+use heiko_ui_data::{
+    probe::{ProbeRect, SCROLLER, runs_out_rect},
+    theme::{Palette, ToolKind},
+};
+use heiko_ui_plugin::Link;
+use heiko_ui_tree_rune::{
+    Act,
+    BarLabel,
+    BarsLook,
+    BoardCard,
+    BoardColumn,
+    ButtonSize,
+    Draw,
+    GapSize,
+    GraphNode,
+    KeyValue,
+    Kind,
+    MAX_CHILDREN,
+    MAX_DEPTH,
+    Node,
+    Segment,
+    State,
+    StepState,
+    Tab,
+    Tone,
+    open_key,
+    tab_key,
+};
+use rune::{Cx, El, Env, Runtime, col};
+use serde_json::{Map, Value, json};
+
+#[derive(Default)]
+struct Harness {
+    tree: Option<Node>,
+    ui: BTreeMap<String, Value>,
+    acts: Vec<Act>,
+    width: f32,
+    height: f32,
+}
+
+impl Harness {
+    fn new(tree: Node, width: f32, height: f32) -> Self {
+        Self {
+            tree: Some(tree),
+            ui: BTreeMap::new(),
+            acts: Vec::new(),
+            width,
+            height,
+        }
+    }
+}
+
+fn render_harness(state: &Harness, _cx: &mut Cx<Harness>) -> El {
+    let on_act = Rc::new(|s: &mut Harness, act: Act| {
+        if let Act::Ui { ref key, ref value } = act {
+            match value {
+                Some(v) => {
+                    s.ui.insert(key.clone(), v.clone());
+                }
+                None => {
+                    s.ui.remove(key);
+                }
+            }
+        }
+        s.acts.push(act);
+    });
+
+    let draw = Draw::<Harness>::new(&Palette::HEIKO, "root")
+        .ui(&state.ui)
+        .on_act(on_act)
+        .width(state.width)
+        .window((state.width, state.height));
+
+    let child = state.tree.as_ref().map_or_else(col, |node| draw.draw(node));
+
+    col()
+        .w(state.width)
+        .min_w(0.0)
+        .max_w(state.width)
+        .child(child)
+}
+
+fn assert_layout_within_bounds(rt: &Runtime<Harness>, width: f32) {
+    let elements = rt.elements();
+    let boxes: Vec<(&str, ProbeRect)> = elements
+        .iter()
+        .map(|el| {
+            let kind = if el.scroll_axes[0] { SCROLLER } else { el.role };
+            let rect = ProbeRect {
+                x: el.rect[0],
+                y: el.rect[1],
+                width: el.rect[2],
+                height: el.rect[3],
+            };
+            (kind, rect)
+        })
+        .collect();
+
+    for (info, &(kind, rect)) in elements.iter().zip(&boxes) {
+        if rect.width <= 0.0 || rect.height <= 0.0 {
+            continue;
+        }
+        assert!(
+            !runs_out_rect(kind, rect, boxes.iter().copied(), width),
+            "element {:?} (role={}, key={:?}, text={:?}) ran out of width {width}: rect={rect:?}",
+            info.path,
+            info.role,
+            info.key,
+            info.text,
+        );
+    }
+}
+
+fn sample_link() -> Link {
+    Link {
+        plugin: None,
+        page: "details".to_owned(),
+        params: BTreeMap::new(),
+    }
+}
+
+fn all_node_variants() -> Vec<Node> {
+    let mut setting_map = Map::new();
+    setting_map.insert("key".to_owned(), json!("flag"));
+
+    vec![
+        Node::Text {
+            text: "Plain body text".into(),
+        },
+        Node::Rich {
+            text: "Text with `inline_code` and **bold** words".into(),
+        },
+        Node::Mono {
+            text: "crates/heiko-ui-tree-rune/src/lib.rs".into(),
+        },
+        Node::Num {
+            text: "42 files".into(),
+        },
+        Node::Say {
+            text: "Assistant prose with `cargo nextest` and **emphasis**.".into(),
+        },
+        Node::Heading {
+            text: "SECTION LABEL".into(),
+        },
+        Node::Header {
+            title: "Page Header".into(),
+            meta: vec![Node::Num { text: "3 open".into() }],
+            actions: vec![Node::primary_button(
+                "Create",
+                ButtonSize::Medium,
+                "create",
+                json!({}),
+            )],
+        },
+        Node::Markdown {
+            text: "# Heading\n\nParagraph with **bold**, *italic*, `code`, and [link](https://example.com).\n\n- item one\n- item two\n\n> quoted line\n\n```rust\nfn main() {}\n```\n\n| A | B |\n|---|---|\n| 1 | 2 |\n\n---".into(),
+        },
+        Node::Icon {
+            name: "memory".into(),
+            tone: Tone::Info,
+        },
+        Node::Icon {
+            name: "nonexistent-icon".into(),
+            tone: Tone::Neutral,
+        },
+        Node::Badge {
+            text: "7".into(),
+            hot: true,
+        },
+        Node::Pill {
+            text: "P1".into(),
+            mono: true,
+        },
+        Node::Pill {
+            text: "fact".into(),
+            mono: false,
+        },
+        Node::Status {
+            state: State::Working,
+            count: Some(3),
+            label: Some("3 working".into()),
+        },
+        Node::Rows {
+            rows: vec![
+                KeyValue {
+                    key: "Branch".into(),
+                    value: "main".into(),
+                },
+                KeyValue {
+                    key: "Status".into(),
+                    value: "clean".into(),
+                },
+            ],
+        },
+        Node::Table {
+            head: vec!["Name".into(), "State".into()],
+            rows: vec![vec![
+                Node::text("heiko-ui-tree-rune"),
+                Node::Status {
+                    state: State::Met,
+                    count: None,
+                    label: None,
+                },
+            ]],
+            widths: vec![2.0, 1.0],
+        },
+        Node::Title {
+            text: "Ledger".into(),
+            subtitle: Some("What changed recently".into()),
+        },
+        Node::List {
+            items: vec![Node::text("First"), Node::text("Second")],
+        },
+        Node::Code {
+            lang: Some("rust".into()),
+            text: "pub fn add(a: i32, b: i32) -> i32 {\n    a + b\n}".into(),
+            first_line: Some(10),
+        },
+        Node::Toned {
+            text: "All tests passed".into(),
+            tone: Tone::Good,
+            mono: false,
+        },
+        Node::Toned {
+            text: "error[E0425]: cannot find value".into(),
+            tone: Tone::Bad,
+            mono: true,
+        },
+        Node::Stack {
+            children: vec![Node::text("Top"), Node::text("Bottom")],
+        },
+        Node::Row {
+            children: vec![
+                Node::status(State::Done, "Done"),
+                Node::text("Completed step"),
+            ],
+        },
+        Node::Line {
+            children: vec![Node::mono("src/lib.rs"), Node::text("updated")],
+        },
+        Node::Scroll {
+            height: Some(8.0),
+            children: vec![Node::text("Line 1"), Node::text("Line 2")],
+        },
+        Node::Rule,
+        Node::Gap {
+            size: GapSize::Medium,
+        },
+        Node::Card {
+            children: vec![Node::text("Inside card")],
+        },
+        Node::Ask {
+            text: "Proceed with landing?".into(),
+            answers: vec![
+                Node::primary_button("Yes", ButtonSize::Large, "yes", json!({})),
+                Node::ghost_button("No", ButtonSize::Large, "no", json!({})),
+            ],
+            children: vec![Node::quiet("Changes are verified.")],
+        },
+        Node::Change {
+            id: Some("kzv123".into()),
+            title: "Implement Rune tree renderer".into(),
+            mono: false,
+            named: true,
+            trailing: vec![Node::Badge {
+                text: "2".into(),
+                hot: false,
+            }],
+            to: Some(sample_link()),
+            action: None,
+            args: Value::Null,
+        },
+        Node::RuleRow {
+            name: "R1".into(),
+            text: "Never commit broken builds".into(),
+            checks: "cargo nextest run --release".into(),
+            example: Some("all green".into()),
+            total: 10,
+            marks: vec![3, 7],
+            labels: vec![
+                BarLabel {
+                    at: 0,
+                    text: "0%".into(),
+                },
+                BarLabel {
+                    at: 9,
+                    text: "100%".into(),
+                },
+            ],
+            state: State::Met,
+            count: Some(2),
+            actions: vec![Node::ghost_button("Run", ButtonSize::Small, "run", json!({}))],
+        },
+        Node::Server {
+            state: State::Met,
+            name: "sqlite-mcp".into(),
+            command: "npx sqlite-mcp".into(),
+            actions: vec![Node::ghost_button(
+                "Restart",
+                ButtonSize::Small,
+                "restart",
+                json!({}),
+            )],
+            children: vec![Node::Tool {
+                name: "query".into(),
+            }],
+        },
+        Node::Tool {
+            name: "exec_command".into(),
+        },
+        Node::Note {
+            title: "Architecture note".into(),
+            pill: Some("ADR".into()),
+            links: Some("4 links".into()),
+            age: Some("2d".into()),
+            text: "Rune replaces GPUI for headless and native UI.".into(),
+            to: None,
+            action: Some("open_note".into()),
+            args: json!({"id": "n1"}),
+        },
+        Node::Setting {
+            label: "Theme mode".into(),
+            children: vec![Node::Segments {
+                choices: vec![
+                    Segment {
+                        label: "Dark".into(),
+                        value: json!("dark"),
+                    },
+                    Segment {
+                        label: "Light".into(),
+                        value: json!("light"),
+                    },
+                ],
+                picked: json!("dark"),
+                action: "set_theme".into(),
+                args: json!({}),
+            }],
+        },
+        Node::Switch {
+            label: "Compact idle chats".into(),
+            detail: Some("Saves memory when idle".into()),
+            on: true,
+            action: "toggle_compact".into(),
+            args: json!({"enabled": false}),
+        },
+        Node::Section {
+            id: "details".into(),
+            title: "Details".into(),
+            open: true,
+            small: false,
+            lead: vec![],
+            children: vec![Node::text("Section content")],
+        },
+        Node::Input {
+            id: "prompt".into(),
+            placeholder: Some("Type here...".into()),
+            multiline: false,
+            submit: Some("send".into()),
+            keep: false,
+            secret: false,
+            focus: None,
+        },
+        Node::Search {
+            id: "filter".into(),
+            placeholder: Some("Filter items...".into()),
+            submit: Some("filter".into()),
+            focus: None,
+        },
+        Node::Keys {
+            id: "nav".into(),
+            keys: vec!["j".into(), "k".into()],
+            through: vec![],
+            action: "nav_key".into(),
+            focus: None,
+            children: vec![Node::text("Key-driven region")],
+        },
+        Node::Image {
+            key: "img-1".into(),
+            mime: "image/png".into(),
+            fetch: json!({}),
+            height: Some(6.0),
+        },
+        Node::Qr {
+            text: "https://heiko.local/pair?code=123456".into(),
+            size: 120.0,
+        },
+        Node::Fetched {
+            key: "sub-1".into(),
+            fetch: json!({}),
+        },
+        Node::Diff {
+            text: "@@ -1,2 +1,2 @@\n-let old = 1;\n+let new = 2;\n let keep = 3;\n".into(),
+            path: Some("src/lib.rs".into()),
+        },
+        Node::Marked {
+            text: "fn find_match(haystack: &str) -> bool".into(),
+            spans: vec![(4, 13)],
+        },
+        Node::Terminal {
+            id: "term-1".into(),
+            text: "\x1b[32mok\x1b[0m build finished\r\n".into(),
+            cols: 60,
+            rows: 6,
+            live: false,
+            fold: true,
+        },
+        Node::Ticker {
+            id: "tick-1".into(),
+            since: 1_000,
+            until: Some(85_000),
+        },
+        Node::Due {
+            id: "due-1".into(),
+            at: 2_000_000_000_000,
+        },
+        Node::Ago {
+            id: "ago-1".into(),
+            at: 1_700_000_000_000,
+        },
+        Node::Spacer,
+        Node::Graph {
+            height: 10.0,
+            nodes: vec![
+                GraphNode {
+                    id: "a".into(),
+                    label: Some("Root".into()),
+                    x: 0.25,
+                    y: 0.5,
+                    tone: Tone::Info,
+                    focus: true,
+                    to: None,
+                },
+                GraphNode {
+                    id: "b".into(),
+                    label: Some("Leaf".into()),
+                    x: 0.75,
+                    y: 0.5,
+                    tone: Tone::Good,
+                    focus: false,
+                    to: Some(sample_link()),
+                },
+            ],
+            edges: vec![("a".into(), "b".into())],
+        },
+        Node::Board {
+            action: "move_card".into(),
+            columns: vec![
+                BoardColumn {
+                    id: "todo".into(),
+                    title: "Todo".into(),
+                    cards: vec![BoardCard {
+                        id: "c1".into(),
+                        children: vec![Node::text("Write tests")],
+                    }],
+                },
+                BoardColumn {
+                    id: "done".into(),
+                    title: "Done".into(),
+                    cards: vec![],
+                },
+            ],
+        },
+        Node::Tabs {
+            id: "main-tabs".into(),
+            before: vec![Node::Num { text: "2".into() }],
+            tabs: vec![
+                Tab {
+                    label: "Overview".into(),
+                    badge: Some("1".into()),
+                    hot: false,
+                    children: vec![Node::text("Overview body")],
+                },
+                Tab {
+                    label: "Logs".into(),
+                    badge: None,
+                    hot: false,
+                    children: vec![Node::text("Logs body")],
+                },
+            ],
+        },
+        Node::Empty {
+            text: "Nothing here yet".into(),
+        },
+        Node::Button {
+            label: "Save".into(),
+            action: "save".into(),
+            args: json!({"id": 1}),
+            kind: Kind::Primary,
+            icon: Some("check".into()),
+            size: ButtonSize::Medium,
+            wide: false,
+        },
+        Node::Button {
+            label: String::new(),
+            action: "close".into(),
+            args: Value::Null,
+            kind: Kind::Ghost,
+            icon: Some("close".into()),
+            size: ButtonSize::Small,
+            wide: false,
+        },
+        Node::Segments {
+            choices: vec![
+                Segment {
+                    label: "Daily".into(),
+                    value: json!("day"),
+                },
+                Segment {
+                    label: "Weekly".into(),
+                    value: json!("week"),
+                },
+            ],
+            picked: json!("day"),
+            action: "cadence".into(),
+            args: json!({"scope": "all"}),
+        },
+        Node::Link {
+            label: "Open details".into(),
+            to: sample_link(),
+        },
+        Node::Toggle {
+            rest: setting_map.clone(),
+        },
+        Node::Choice {
+            rest: setting_map.clone(),
+        },
+        Node::Field { rest: setting_map },
+        Node::Bars {
+            lit: 6,
+            total: 10,
+            look: BarsLook::Hot,
+            marks: vec![8],
+            labels: vec![BarLabel {
+                at: 0,
+                text: "usage".into(),
+            }],
+        },
+        Node::Step {
+            tool: "read".into(),
+            kind: Some(ToolKind::Look),
+            subject: "src/lib.rs".into(),
+            receipt: "24 lines".into(),
+            state: StepState::Done,
+            icon: None,
+        },
+        Node::Figure {
+            text: "99.4%".into(),
+        },
+        Node::Invalid {
+            why: "bad piece".into(),
+        },
+    ]
+}
+
+#[test]
+fn every_node_variant_renders_cleanly_at_desktop_and_phone_sizes() {
+    for (width, height) in [(1280.0_f32, 800.0_f32), (390.0_f32, 844.0_f32)] {
+        let tree = Node::Stack {
+            children: all_node_variants(),
+        };
+        let mut rt = Runtime::new(
+            Harness::new(tree, width, height),
+            render_harness,
+            (width, height),
+            Env::new(true, 1.0),
+        );
+        rt.frame(0.0);
+        assert!(!rt.elements().is_empty());
+        assert_layout_within_bounds(&rt, width);
+
+        // Also render Modal at both sizes.
+        let modal_tree = Node::Modal {
+            title: "Confirm action".into(),
+            children: vec![Node::text("Are you sure?")],
+            dismiss: Some("cancel".into()),
+        };
+        let mut modal_rt = Runtime::new(
+            Harness::new(modal_tree, width, height),
+            render_harness,
+            (width, height),
+            Env::new(true, 1.0),
+        );
+        modal_rt.frame(0.0);
+        assert!(modal_rt.find("root:modal").is_some());
+        assert_layout_within_bounds(&modal_rt, width);
+    }
+}
+
+#[test]
+fn button_click_dispatches_plugin_act_into_state() {
+    let tree = Node::Stack {
+        children: vec![
+            Node::primary_button(
+                "Deploy",
+                ButtonSize::Medium,
+                "deploy",
+                json!({"env": "prod"}),
+            ),
+            Node::Button {
+                label: String::new(),
+                action: "dismiss".into(),
+                args: json!({"id": 7}),
+                kind: Kind::Ghost,
+                icon: Some("close".into()),
+                size: ButtonSize::Small,
+                wide: false,
+            },
+        ],
+    };
+    let mut rt = Runtime::new(
+        Harness::new(tree, 1280.0, 800.0),
+        render_harness,
+        (1280.0, 800.0),
+        Env::new(true, 1.0),
+    );
+    rt.frame(0.0);
+
+    let (x, y) = rt.find("root.0:button").expect("primary button found");
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    rt.frame(1.0 / 60.0);
+
+    let (ix, iy) = rt.find("root.1:button").expect("icon button found");
+    rt.pointer_down(ix, iy);
+    rt.pointer_up(ix, iy);
+    rt.frame(1.0 / 60.0);
+
+    assert_eq!(
+        rt.state.acts,
+        vec![
+            Act::Plugin {
+                action: "deploy".into(),
+                args: json!({"env": "prod"}),
+            },
+            Act::Plugin {
+                action: "dismiss".into(),
+                args: json!({"id": 7}),
+            },
+        ]
+    );
+}
+
+#[test]
+fn tabs_click_dispatches_ui_act_and_switches_tab() {
+    let tree = Node::Tabs {
+        id: "views".into(),
+        before: vec![],
+        tabs: vec![
+            Tab {
+                label: "First".into(),
+                badge: None,
+                hot: false,
+                children: vec![Node::text("First tab body")],
+            },
+            Tab {
+                label: "Second".into(),
+                badge: Some("2".into()),
+                hot: true,
+                children: vec![Node::text("Second tab body")],
+            },
+        ],
+    };
+    let mut rt = Runtime::new(
+        Harness::new(tree, 1280.0, 800.0),
+        render_harness,
+        (1280.0, 800.0),
+        Env::new(true, 1.0),
+    );
+    rt.frame(0.0);
+    assert!(
+        rt.elements()
+            .iter()
+            .any(|e| e.text.as_deref() == Some("First tab body"))
+    );
+
+    let (x, y) = rt.find("root:tab1").expect("second tab found");
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    rt.frame(1.0 / 60.0);
+
+    assert_eq!(
+        rt.state.acts,
+        vec![Act::Ui {
+            key: tab_key("views"),
+            value: Some(Value::from(1)),
+        }]
+    );
+    assert!(
+        rt.elements()
+            .iter()
+            .any(|e| e.text.as_deref() == Some("Second tab body"))
+    );
+}
+
+#[test]
+fn section_fold_and_terminal_fold_dispatch_ui_acts() {
+    let tree = Node::Stack {
+        children: vec![
+            Node::Section {
+                id: "advanced".into(),
+                title: "Advanced".into(),
+                open: false,
+                small: false,
+                lead: vec![],
+                children: vec![Node::text("Secret settings")],
+            },
+            Node::Terminal {
+                id: "build".into(),
+                text: "line 1\r\nline 2\r\n".into(),
+                cols: 40,
+                rows: 4,
+                live: false,
+                fold: true,
+            },
+        ],
+    };
+    let mut rt = Runtime::new(
+        Harness::new(tree, 1280.0, 800.0),
+        render_harness,
+        (1280.0, 800.0),
+        Env::new(true, 1.0),
+    );
+    rt.frame(0.0);
+    assert!(
+        !rt.elements()
+            .iter()
+            .any(|e| e.text.as_deref() == Some("Secret settings"))
+    );
+
+    let (sx, sy) = rt.find("root.0:section").expect("section header found");
+    rt.pointer_down(sx, sy);
+    rt.pointer_up(sx, sy);
+    rt.frame(1.0 / 60.0);
+
+    assert!(
+        rt.elements()
+            .iter()
+            .any(|e| e.text.as_deref() == Some("Secret settings"))
+    );
+
+    let (tx, ty) = rt
+        .find("root.1:expand")
+        .expect("terminal expand link found");
+    rt.pointer_down(tx, ty);
+    rt.pointer_up(tx, ty);
+    rt.frame(1.0 / 60.0);
+
+    assert_eq!(
+        rt.state.acts,
+        vec![
+            Act::Ui {
+                key: open_key("advanced"),
+                value: Some(Value::Bool(true)),
+            },
+            Act::Ui {
+                key: "build.expanded".into(),
+                value: Some(Value::Bool(true)),
+            },
+        ]
+    );
+}
+
+#[test]
+fn board_compact_tabs_and_desktop_drag_drop_dispatch_acts() {
+    let board = Node::Board {
+        action: "move_issue".into(),
+        columns: vec![
+            BoardColumn {
+                id: "todo".into(),
+                title: "Todo".into(),
+                cards: vec![BoardCard {
+                    id: "issue-1".into(),
+                    children: vec![Node::text("Fix parser")],
+                }],
+            },
+            BoardColumn {
+                id: "doing".into(),
+                title: "Doing".into(),
+                cards: vec![],
+            },
+        ],
+    };
+
+    // Phone width: board collapses to tabs and clicking tab 1 dispatches Act::Ui.
+    let mut phone_rt = Runtime::new(
+        Harness::new(board.clone(), 390.0, 844.0),
+        render_harness,
+        (390.0, 844.0),
+        Env::new(true, 1.0),
+    );
+    phone_rt.frame(0.0);
+    let (tx, ty) = phone_rt
+        .find("root:tab1")
+        .expect("compact board tab1 found");
+    phone_rt.pointer_down(tx, ty);
+    phone_rt.pointer_up(tx, ty);
+    phone_rt.frame(1.0 / 60.0);
+    assert_eq!(
+        phone_rt.state.acts,
+        vec![Act::Ui {
+            key: tab_key("root:board"),
+            value: Some(Value::from(1)),
+        }]
+    );
+
+    // Desktop width: dragging card from column 0 to column 1 dispatches Act::Plugin.
+    let mut desk_rt = Runtime::new(
+        Harness::new(board, 1280.0, 800.0),
+        render_harness,
+        (1280.0, 800.0),
+        Env::new(true, 1.0),
+    );
+    desk_rt.frame(0.0);
+    let (cx, cy) = desk_rt.find("root.0.0:card").expect("card found");
+    let (dx, dy) = desk_rt.find("root.1:column").expect("target column found");
+    desk_rt.pointer_down(cx, cy);
+    desk_rt.pointer_move(cx + 12.0, cy);
+    desk_rt.pointer_move(dx, dy);
+    desk_rt.pointer_up(dx, dy);
+    desk_rt.frame(1.0 / 60.0);
+
+    assert_eq!(
+        desk_rt.state.acts,
+        vec![Act::Plugin {
+            action: "move_issue".into(),
+            args: json!({
+                "card": "issue-1",
+                "from": "todo",
+                "to": "doing",
+            }),
+        }]
+    );
+}
+
+#[test]
+fn over_depth_and_over_children_are_clamped_strictly() {
+    // Build a stack nested MAX_DEPTH + 4 levels deep.
+    let mut deep = Node::text("unreachable leaf");
+    for _ in 0..(MAX_DEPTH + 4) {
+        deep = Node::Stack {
+            children: vec![deep],
+        };
+    }
+    let mut rt = Runtime::new(
+        Harness::new(deep, 1280.0, 800.0),
+        render_harness,
+        (1280.0, 800.0),
+        Env::new(true, 1.0),
+    );
+    rt.frame(0.0);
+    assert!(
+        rt.elements()
+            .iter()
+            .any(|e| e.text.as_deref() == Some("the view nests too deep"))
+    );
+    assert!(
+        !rt.elements()
+            .iter()
+            .any(|e| e.text.as_deref() == Some("unreachable leaf"))
+    );
+
+    // Build a stack with MAX_CHILDREN + 50 children.
+    let wide = Node::Stack {
+        children: (0..(MAX_CHILDREN + 50))
+            .map(|i| Node::text(format!("item-{i}")))
+            .collect(),
+    };
+    let mut wide_rt = Runtime::new(
+        Harness::new(wide, 1280.0, 800.0),
+        render_harness,
+        (1280.0, 800.0),
+        Env::new(true, 1.0),
+    );
+    wide_rt.frame(0.0);
+    let rendered_items = wide_rt
+        .elements()
+        .iter()
+        .filter(|e| e.text.as_deref().is_some_and(|t| t.starts_with("item-")))
+        .count();
+    assert_eq!(rendered_items, MAX_CHILDREN);
+}
+
+fn short_text() -> impl hegel::PrintableGenerator<String> {
+    gs::text().codec("ascii").max_size(24)
+}
+
+#[hegel::composite]
+fn arb_leaf(tc: &TestCase) -> Node {
+    let tag: u8 = tc.draw(gs::integers::<u8>().min_value(0).max_value(18));
+    match tag {
+        0 => Node::Text {
+            text: tc.draw(short_text()),
+        },
+        1 => Node::Rich {
+            text: format!(
+                "{} `code` **{}**",
+                tc.draw(short_text()),
+                tc.draw(short_text())
+            ),
+        },
+        2 => Node::Mono {
+            text: tc.draw(short_text()),
+        },
+        3 => Node::Num {
+            text: tc.draw(short_text()),
+        },
+        4 => Node::Say {
+            text: tc.draw(short_text()),
+        },
+        5 => Node::Heading {
+            text: tc.draw(short_text()),
+        },
+        6 => Node::Badge {
+            text: tc.draw(short_text()),
+            hot: tc.draw(gs::booleans()),
+        },
+        7 => Node::Pill {
+            text: tc.draw(short_text()),
+            mono: tc.draw(gs::booleans()),
+        },
+        8 => Node::Status {
+            state: tc.draw(
+                gs::sampled_from(vec![
+                    State::Working,
+                    State::Done,
+                    State::Met,
+                    State::Stopped,
+                    State::Ask,
+                    State::Ready,
+                    State::Flagged,
+                    State::Held,
+                    State::Goal,
+                    State::Idle,
+                ])
+                .print_as_debug(),
+            ),
+            count: tc.draw(gs::optional(gs::integers::<u32>().max_value(99))),
+            label: None,
+        },
+        9 => Node::Rule,
+        10 => Node::Gap {
+            size: tc.draw(
+                gs::sampled_from(vec![
+                    GapSize::Small,
+                    GapSize::Medium,
+                    GapSize::Large,
+                ])
+                .print_as_debug(),
+            ),
+        },
+        11 => Node::Button {
+            label: tc.draw(short_text()),
+            action: "act".into(),
+            args: Value::Null,
+            kind: tc.draw(
+                gs::sampled_from(vec![Kind::Primary, Kind::Plain, Kind::Ghost])
+                    .print_as_debug(),
+            ),
+            icon: None,
+            size: tc.draw(
+                gs::sampled_from(vec![
+                    ButtonSize::Small,
+                    ButtonSize::Medium,
+                    ButtonSize::Large,
+                ])
+                .print_as_debug(),
+            ),
+            wide: tc.draw(gs::booleans()),
+        },
+        12 => Node::Bars {
+            lit: tc.draw(gs::integers::<u32>().max_value(20)),
+            total: tc.draw(gs::integers::<u32>().min_value(1).max_value(20)),
+            look: tc.draw(
+                gs::sampled_from(vec![BarsLook::Calm, BarsLook::Hot])
+                    .print_as_debug(),
+            ),
+            marks: vec![],
+            labels: vec![],
+        },
+        13 => Node::Code {
+            lang: Some("rust".into()),
+            text: tc.draw(short_text()),
+            first_line: tc.draw(gs::optional(
+                gs::integers::<u32>().min_value(1).max_value(100),
+            )),
+        },
+        14 => Node::Toned {
+            text: tc.draw(short_text()),
+            tone: tc.draw(
+                gs::sampled_from(vec![
+                    Tone::Neutral,
+                    Tone::Good,
+                    Tone::Warn,
+                    Tone::Bad,
+                    Tone::Info,
+                ])
+                .print_as_debug(),
+            ),
+            mono: tc.draw(gs::booleans()),
+        },
+        15 => Node::Figure {
+            text: tc.draw(short_text()),
+        },
+        16 => Node::Empty {
+            text: tc.draw(short_text()),
+        },
+        17 => Node::Step {
+            tool: tc.draw(short_text()),
+            kind: None,
+            subject: tc.draw(short_text()),
+            receipt: tc.draw(short_text()),
+            state: tc.draw(
+                gs::sampled_from(vec![
+                    StepState::Done,
+                    StepState::Running,
+                    StepState::Failed,
+                    StepState::Waits,
+                    StepState::Stopped,
+                ])
+                .print_as_debug(),
+            ),
+            icon: None,
+        },
+        _ => Node::Invalid {
+            why: tc.draw(short_text()),
+        },
+    }
+}
+
+#[hegel::composite]
+fn arb_tree(tc: &TestCase, budget: usize) -> Node {
+    if budget == 0 || tc.draw(gs::weighted_booleans(0.4)) {
+        return tc.draw(arb_leaf().print_as_debug());
+    }
+    let kind: u8 = tc.draw(gs::integers::<u8>().min_value(0).max_value(7));
+    let count: usize =
+        tc.draw(gs::integers::<usize>().min_value(0).max_value(4));
+    let mut children = Vec::with_capacity(count);
+    for _ in 0..count {
+        children.push(tc.draw(arb_tree(budget - 1).print_as_debug()));
+    }
+    match kind {
+        0 => Node::Stack { children },
+        1 => Node::Row { children },
+        2 => Node::Line { children },
+        3 => Node::Card { children },
+        4 => Node::List { items: children },
+        5 => Node::Section {
+            id: "s".into(),
+            title: tc.draw(short_text()),
+            open: tc.draw(gs::booleans()),
+            small: tc.draw(gs::booleans()),
+            lead: vec![],
+            children,
+        },
+        6 => Node::Tabs {
+            id: "t".into(),
+            before: vec![],
+            tabs: vec![Tab {
+                label: tc.draw(short_text()),
+                badge: None,
+                hot: false,
+                children,
+            }],
+        },
+        _ => Node::Scroll {
+            height: Some(12.0),
+            children,
+        },
+    }
+}
+
+#[test]
+fn line_with_rich_and_wide_figure_stays_within_phone_width() {
+    let tree = Node::Line {
+        children: vec![
+            Node::Rich {
+                text: " `code` ****".into(),
+            },
+            Node::Figure {
+                text: "000000000000000000000000".into(),
+            },
+        ],
+    };
+    let mut rt = Runtime::new(
+        Harness::new(tree, 390.0, 844.0),
+        render_harness,
+        (390.0, 844.0),
+        Env::new(true, 1.0),
+    );
+    rt.frame(0.0);
+    assert_layout_within_bounds(&rt, 390.0);
+}
+
+#[hegel::test(test_cases = 40)]
+fn arbitrary_recursive_trees_never_panic_and_obey_layout_invariants(
+    tc: TestCase,
+) {
+    // Allow budgets above MAX_DEPTH to exercise depth clamping too.
+    let budget: usize = tc.draw(
+        gs::integers::<usize>()
+            .min_value(0)
+            .max_value(MAX_DEPTH + 3),
+    );
+    let tree = tc.draw(arb_tree(budget).print_as_debug());
+    let (width, height) = tc.draw(gs::sampled_from(vec![
+        (1280.0_f32, 800.0_f32),
+        (390.0_f32, 844.0_f32),
+    ]));
+
+    let mut rt = Runtime::new(
+        Harness::new(tree, width, height),
+        render_harness,
+        (width, height),
+        Env::new(true, 1.0),
+    );
+    rt.frame(0.0);
+    assert_layout_within_bounds(&rt, width);
+}
