@@ -124,17 +124,6 @@ pub fn repeated_workflow(changed: bool) -> Fixture {
     }
 }
 
-/// The initial deterministic corpus. Live runners can reuse these inputs.
-pub fn corpus() -> Vec<Fixture> {
-    vec![
-        search(),
-        test_log(2_400),
-        semantic_changes(),
-        repeated_workflow(false),
-        repeated_workflow(true),
-    ]
-}
-
 /// Original and changed inputs used by the Agent-owned matrix.
 pub fn matrix_corpus() -> Vec<Fixture> {
     let mut changed_search = search_with_path("src/Å: next step.rs");

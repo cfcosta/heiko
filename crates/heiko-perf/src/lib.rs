@@ -296,7 +296,7 @@ impl Report {
 
 /// Writes [`report`] to `path` as JSON and beside it, as `.txt`, as a
 /// table; each whole, to a file beside it first, then over it.
-pub fn write(path: &std::path::Path) -> std::io::Result<()> {
+fn write(path: &std::path::Path) -> std::io::Result<()> {
     let report = report();
     let whole = |path: &std::path::Path, text: String| {
         let beside = path.with_extension("tmp");

@@ -44,10 +44,6 @@ impl DotSet {
     pub fn insert(&mut self, dot: Dot) -> bool {
         self.0.insert(dot)
     }
-
-    pub fn dots(&self) -> &BTreeSet<Dot> {
-        &self.0
-    }
 }
 
 impl DotStore for DotSet {

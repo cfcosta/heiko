@@ -16,7 +16,10 @@
     clippy::disallowed_methods,
     reason = "a test is a synchronous entry point (ADR 0028)"
 )]
-#![allow(dead_code, reason = "tests/replay.rs uses the replay alone")]
+#![allow(
+    dead_code,
+    reason = "tests/reasoning/replayed.rs uses the replay alone"
+)]
 
 use std::{collections::BTreeMap, sync::Arc};
 

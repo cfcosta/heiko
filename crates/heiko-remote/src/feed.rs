@@ -153,11 +153,6 @@ impl<C: Copy + Eq + Hash> Feed<C> {
         self.conns.remove(&conn);
     }
 
-    /// The connections, for closing some.
-    pub fn conns(&self) -> impl Iterator<Item = C> + '_ {
-        self.conns.keys().copied()
-    }
-
     /// The messages after `last`, if the buffer still has them all.
     fn missed(&self, last: u64) -> Option<Vec<Down>> {
         if last == self.seq {

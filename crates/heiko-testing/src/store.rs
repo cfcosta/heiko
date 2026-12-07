@@ -161,15 +161,6 @@ impl FaultyStore {
         self
     }
 
-    /// Fails calls according to a custom `(call_index, op)` predicate.
-    pub fn fail_with(
-        self,
-        rule: impl Fn(usize, StoreOp) -> Option<FaultKind> + Send + Sync + 'static,
-    ) -> Self {
-        self.state.lock().unwrap().rule = Some(Box::new(rule));
-        self
-    }
-
     /// Arms a one-shot failure at `call_index` (relative to the current call
     /// log length if `reset_counts` was called, or absolute otherwise).
     pub fn arm_at(&self, call_index: usize, kind: FaultKind) {

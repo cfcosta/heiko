@@ -3,8 +3,6 @@
 //! slow, obvious way; what draws issue graphs; and the plugin's Luau, to
 //! call its modules with what was drawn.
 
-#![allow(dead_code, reason = "each test file uses its own part")]
-
 pub mod store;
 
 use std::{collections::BTreeMap, sync::Arc, time::Duration};
@@ -40,105 +38,6 @@ pub struct Model {
 }
 
 impl Model {
-    /// Whether `blocker` blocks `id`, read off every link of every issue.
-    fn blocks(&self, blocker: &str, id: &str) -> bool {
-        self.issues.values().any(|issue| {
-            issue.id == id
-                && issue
-                    .links
-                    .iter()
-                    .any(|(on, kind)| on == blocker && kind == "blocks")
-        })
-    }
-
-    /// The issues not Done that block `id`.
-    pub fn open_blockers(&self, id: &str) -> Vec<String> {
-        self.issues
-            .values()
-            .filter(|other| {
-                other.column != "done" && self.blocks(&other.id, id)
-            })
-            .map(|other| other.id.clone())
-            .collect()
-    }
-
-    /// The column `id` shows in: the one it is kept in, but Blocked for
-    /// a Ready issue that waits on one not Done.
-    pub fn shown(&self, id: &str) -> &str {
-        let issue = &self.issues[id];
-        if issue.column == "ready" && !self.open_blockers(id).is_empty() {
-            return "blocked";
-        }
-        &issue.column
-    }
-
-    /// The issues shown in `column`: by priority, then age, then id.
-    pub fn in_column(&self, column: &str) -> Vec<String> {
-        let mut found: Vec<&Issue> = self
-            .issues
-            .values()
-            .filter(|issue| self.shown(&issue.id) == column)
-            .collect();
-        found.sort_by(|a, b| {
-            (a.priority, a.created, &a.id).cmp(&(b.priority, b.created, &b.id))
-        });
-        found.into_iter().map(|issue| issue.id.clone()).collect()
-    }
-
-    /// Ready: kept in Ready, nothing not Done blocking it.
-    pub fn ready(&self) -> Vec<String> {
-        self.in_column("ready")
-    }
-
-    /// Shown blocked: kept so, or Ready and waiting.
-    pub fn is_blocked(&self, id: &str) -> bool {
-        self.shown(id) == "blocked"
-    }
-
-    /// Whether some way leads from `from` to `to` through `blocks`
-    /// links, blocker to blocked: every path walked.
-    pub fn reaches(&self, from: &str, to: &str) -> bool {
-        fn walk(
-            model: &Model,
-            at: &str,
-            to: &str,
-            seen: &mut Vec<String>,
-        ) -> bool {
-            if at == to {
-                return true;
-            }
-            if seen.iter().any(|s| s == at) {
-                return false;
-            }
-            seen.push(at.to_owned());
-            let found = model.issues.keys().any(|next| {
-                model.blocks(at, next) && walk(model, next, to, seen)
-            });
-            seen.pop();
-            found
-        }
-        walk(self, from, to, &mut Vec::new())
-    }
-
-    /// An epic's children, and how many are Done.
-    pub fn progress(&self, epic: &str) -> (usize, usize) {
-        let children: Vec<&Issue> = self
-            .issues
-            .values()
-            .filter(|issue| {
-                issue
-                    .links
-                    .iter()
-                    .any(|(on, kind)| on == epic && kind == "parent")
-            })
-            .collect();
-        let done = children
-            .iter()
-            .filter(|issue| issue.column == "done")
-            .count();
-        (done, children.len())
-    }
-
     /// The issues as the plugin keeps them, by id.
     pub fn luau(&self) -> Value {
         Value::Object(
@@ -340,24 +239,6 @@ impl Plugin {
             Some(error) => Err(error),
             None => Ok(outcome.value),
         }
-    }
-
-    pub async fn tool(
-        &self,
-        store: &Arc<heiko_luau_plugins_host::store::Kv>,
-        run: &str,
-        now: i64,
-        name: &str,
-        args: Value,
-    ) -> Result<Value, String> {
-        self.call(
-            store,
-            run,
-            now,
-            heiko_luau_plugins_host::runtime::Hook::Tool(name.into()),
-            args,
-        )
-        .await
     }
 }
 

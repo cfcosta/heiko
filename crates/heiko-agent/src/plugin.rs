@@ -534,15 +534,10 @@ impl RunPlan {
     }
 
     /// Converts every [`Exposure::Direct`] tool currently in the plan to
-    /// [`Exposure::Nested`], keeping its owning plugin and compiled
-    /// schema intact so it remains callable from tools (`codemode`)
-    /// without being declared in `Settings::tools`.
-    pub fn nest_direct_tools(&mut self) {
-        self.nest_direct_tools_except(&[]);
-    }
-
-    /// Converts every [`Exposure::Direct`] tool currently in the plan to
-    /// [`Exposure::Nested`], except any tool named in `keep_direct`.
+    /// [`Exposure::Nested`], except any tool named in `keep_direct`,
+    /// keeping its owning plugin and compiled schema intact so it
+    /// remains callable from tools (`codemode`) without being declared
+    /// in `Settings::tools`.
     pub fn nest_direct_tools_except(&mut self, keep_direct: &[String]) {
         for tool in &mut self.tools {
             if tool.exposure() == crate::tool::Exposure::Direct
@@ -776,12 +771,6 @@ impl PluginCtx {
     /// messages stamps them with it.
     pub fn now(&self) -> Timestamp {
         (self.clock)()
-    }
-
-    /// How the run retries failed model requests. A plugin's own
-    /// requests go through it too.
-    pub fn retry_policy(&self) -> RetryPolicy {
-        self.retry
     }
 
     /// Whether this context's provider accepts an output token ceiling

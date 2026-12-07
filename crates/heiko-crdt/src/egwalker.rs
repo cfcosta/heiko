@@ -322,11 +322,6 @@ impl EgText {
         replay_events(&self.events, Some(order))
     }
 
-    /// Returns the causally ready event dots in canonical topological order.
-    pub fn ready_topological_order(&self) -> Vec<Dot> {
-        canonical_topo_order(&self.events)
-    }
-
     fn single_event_delta(ev: TextEvent) -> Self {
         let mut events = BTreeMap::new();
         let mut context = DotContext::new();

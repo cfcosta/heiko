@@ -214,16 +214,6 @@ impl DotContext {
         })
     }
 
-    /// Returns the contiguous frontier starting at `1` for `replica` (`0` if
-    /// unseen or if counter `1` is missing).
-    pub fn contiguous(&self, replica: ReplicaId) -> u64 {
-        self.intervals
-            .get(&replica)
-            .and_then(|ranges| ranges.first())
-            .filter(|&&(start, _)| start == 1)
-            .map_or(0, |&(_, end)| end)
-    }
-
     /// Returns the highest counter present for `replica` (`0` if unseen).
     pub fn max_counter(&self, replica: ReplicaId) -> u64 {
         self.intervals

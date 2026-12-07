@@ -260,11 +260,6 @@ impl FakeChatGpt {
         self.state.borrow_mut().revoke_statuses.extend(statuses);
     }
 
-    /// The `models` array `GET /v1/models` returns.
-    pub fn set_models(&self, models: Value) {
-        self.state.borrow_mut().models = models;
-    }
-
     /// Answers `GET /v1/models` with `status` and `body` instead.
     pub fn fail_models(&self, status: u16, body: Value) {
         self.state.borrow_mut().models_reply = Some((status, body));

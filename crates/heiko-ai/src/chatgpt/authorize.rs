@@ -206,10 +206,6 @@ impl SignIn {
         self.redirect_uri
     }
 
-    pub fn registration(&self) -> &Registration {
-        &self.registration
-    }
-
     /// Checks what came back: the redirect URL, a request target
     /// (`/auth/callback?…`) or a bare query string, as the user may paste
     /// it.

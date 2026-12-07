@@ -84,16 +84,6 @@ impl Refusal {
         Self::new(Recovery::Restricted, status, code, None, body, message)
     }
 
-    /// Request rejected for an unsupported model, field, or route.
-    pub fn fix_request(
-        status: Option<u16>,
-        code: Option<String>,
-        body: String,
-        message: impl Into<String>,
-    ) -> Self {
-        Self::new(Recovery::FixRequest, status, code, None, body, message)
-    }
-
     /// How the retry policy treats it: as [`crate::retry::classify`]
     /// does, so a code that says the input no longer fits overflows.
     pub fn class(&self) -> Class {

@@ -148,7 +148,6 @@ pub struct Command {
     env: Vec<(OsString, OsString)>,
     size: Size,
     idle: Duration,
-    preview_interval: Duration,
     replay_cap: usize,
     interactive: bool,
 }
@@ -163,7 +162,6 @@ impl Command {
             env: Vec::new(),
             size: Size::TOOL,
             idle: DEFAULT_IDLE,
-            preview_interval: DEFAULT_PREVIEW_INTERVAL,
             replay_cap: DEFAULT_REPLAY_CAP,
             interactive: false,
         }
@@ -212,12 +210,6 @@ impl Command {
     /// run ends; [`DEFAULT_IDLE`] by default.
     pub fn idle(mut self, idle: Duration) -> Self {
         self.idle = idle;
-        self
-    }
-
-    /// The least time between two [`Event::Screen`]s.
-    pub fn preview_interval(mut self, interval: Duration) -> Self {
-        self.preview_interval = interval;
         self
     }
 
@@ -376,12 +368,17 @@ impl Command {
             record: true,
             ..Options::default()
         };
-        let preview_interval = self.preview_interval;
         let replay_cap = self.replay_cap;
         std::thread::Builder::new()
             .name("heiko-terminal".into())
             .spawn(move || {
-                feed(options, preview_interval, replay_cap, from_reader, events)
+                feed(
+                    options,
+                    DEFAULT_PREVIEW_INTERVAL,
+                    replay_cap,
+                    from_reader,
+                    events,
+                )
             })?;
         tokio::spawn(read(master, child, self.idle, to_terminal));
         kill_guard.0 = None;

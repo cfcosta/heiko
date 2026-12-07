@@ -70,17 +70,6 @@ impl Default for Options {
     }
 }
 
-/// How far to scroll the viewport.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Scroll {
-    /// To the oldest row kept.
-    Top,
-    /// To the active screen, where output goes.
-    Bottom,
-    /// By this many rows; negative is up.
-    Delta(isize),
-}
-
 /// While recording, at most this many rows scroll into the scrollback
 /// between two recordings: [`Terminal::write`] feeds bytes in pieces
 /// small enough ([`record_piece`]).
@@ -202,15 +191,6 @@ impl Terminal {
         }
         self.inner.resize(size.cols, size.rows, 1, 1)?;
         Ok(())
-    }
-
-    /// Scrolls the viewport [`Terminal::snapshot`] shows.
-    pub fn scroll(&mut self, scroll: Scroll) {
-        self.inner.scroll_viewport(match scroll {
-            Scroll::Top => ScrollViewport::Top,
-            Scroll::Bottom => ScrollViewport::Bottom,
-            Scroll::Delta(rows) => ScrollViewport::Delta(rows),
-        });
     }
 
     /// The rows recorded since the last call, as plain text (see

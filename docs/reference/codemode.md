@@ -392,7 +392,7 @@ At `start`, the plugin puts the Luau signatures of the run's `Direct`
 tools (`RunPlan::tools`) in `plan.context`, within 6,000 tokens
 (chars / 4), shared round-robin across namespaces, cheapest first, as
 pi's `selectCatalog` does, and then nests those `Direct` tools
-(`RunPlan::nest_direct_tools`) so only `ModelOnly` tools (`codemode`,
+(`RunPlan::nest_direct_tools_except`) so only `ModelOnly` tools (`codemode`,
 `edit`, `write`, `ask`, `spawn`) are declared in `Settings::tools`.
 Tools that do not fit the budget are named in a trailing comment and
 left to `describe_tool(name)` and `search_tools`. The text is a heading

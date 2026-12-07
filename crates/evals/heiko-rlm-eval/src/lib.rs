@@ -10,8 +10,6 @@
 //! default limits; and codemode with limits raised and the strategy of
 //! the paper in the instructions (chunk, fan out, aggregate in code).
 
-use std::path::PathBuf;
-
 pub mod access;
 pub mod arm;
 pub mod metrics;
@@ -24,17 +22,6 @@ pub mod task;
 pub enum EvalError {
     #[error(transparent)]
     Io(#[from] std::io::Error),
-    #[error("cannot write {}: {source}", path.display())]
-    Write {
-        path: PathBuf,
-        source: std::io::Error,
-    },
     #[error(transparent)]
     Store(#[from] heiko_store::StoreError),
-    /// Which trial failed, and why.
-    #[error("{trial}: {source}")]
-    Trial {
-        trial: String,
-        source: Box<EvalError>,
-    },
 }

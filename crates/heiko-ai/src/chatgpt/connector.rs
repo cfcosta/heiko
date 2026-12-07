@@ -84,11 +84,6 @@ impl<D: Dialer> ChatGptConnector<D> {
             access: Arc::new(RwLock::new(String::new())),
         }
     }
-
-    /// The `session_id` header value sent on every WebSocket upgrade.
-    pub fn session_id(&self) -> &str {
-        &self.session_id
-    }
 }
 
 impl<D: Dialer> Connector for ChatGptConnector<D> {
@@ -140,13 +135,13 @@ mod tests {
         let first = ChatGptConnector::new(chatgpt.clone(), account.clone());
         let second = ChatGptConnector::new(chatgpt, account);
 
-        let parsed = Uuid::parse_str(first.session_id()).expect("valid uuid");
+        let parsed = Uuid::parse_str(&first.session_id).expect("valid uuid");
         assert_eq!(parsed.get_version_num(), 4);
-        assert_ne!(first.session_id(), second.session_id());
+        assert_ne!(first.session_id, second.session_id);
 
         let req_a = first.request();
         let req_b = first.request();
-        assert_eq!(req_a.headers()["session_id"], first.session_id());
-        assert_eq!(req_b.headers()["session_id"], first.session_id());
+        assert_eq!(req_a.headers()["session_id"], first.session_id);
+        assert_eq!(req_b.headers()["session_id"], first.session_id);
     }
 }

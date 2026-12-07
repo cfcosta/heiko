@@ -210,8 +210,6 @@ impl PluginCtx {
     pub fn plugin(&self) -> &str;
     /// The run's clock, for stamping messages a plugin makes.
     pub fn now(&self) -> Timestamp;
-    /// The run's retry policy, for a plugin's own model requests.
-    pub fn retry_policy(&self) -> RetryPolicy;
     /// Whether the provider accepts an output token ceiling on side requests.
     pub fn supports_output_token_limit(&self) -> bool;
     /// Asks the model once outside the run's conversation: its own

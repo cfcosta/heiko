@@ -22,11 +22,6 @@ pub struct Launch {
 }
 
 impl Launch {
-    /// Whether the program starts as it is.
-    pub fn is_direct(&self) -> bool {
-        self.prefix.is_empty() && self.env.is_empty()
-    }
-
     /// The process to start for `program` with `args`: the program it
     /// executes, then its arguments.
     pub fn argv<I, S>(
@@ -107,7 +102,6 @@ mod tests {
             .map(OsString::from)
             .collect();
         assert_eq!(all, expected);
-        assert_eq!(launch.is_direct(), prefix.is_empty());
     }
 
     /// A launcher's words and variables, as drawn.

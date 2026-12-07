@@ -696,10 +696,6 @@ fn spawn_parameters(
     })
 }
 
-/// What a call to `spawn` below the main chat answers by default.
-pub const ONLY_MAIN_SPAWNS: &str =
-    heiko_ui_plugin::sub_agent_policy::DEFAULT_ONLY_MAIN_SPAWNS;
-
 /// A workspace name for a sub-agent of `parent`: its caller's name and
 /// twelve random hex digits, so no process takes over a workspace an
 /// earlier one left behind.
@@ -856,10 +852,10 @@ impl AgentTool for Spawn {
 }
 
 /// `spawn` on a run below the main chat. Runs nest one level (ADR
-/// 0016), so every call fails with [`ONLY_MAIN_SPAWNS`]. It is declared
-/// all the same, with the main chat's description and arguments, so the
-/// run's tools match main's and it can read main's prompt cache (ADR
-/// 0022).
+/// 0016), so every call fails with the policy's `only_main_spawns`
+/// refusal. It is declared all the same, with the main chat's
+/// description and arguments, so the run's tools match main's and it
+/// can read main's prompt cache (ADR 0022).
 pub struct RefusingSpawn {
     description: String,
     parameters: Value,

@@ -68,5 +68,5 @@ pub use crate::{
     },
     scroll::{ScrollTo, Scroller},
     selection::{Point, Selection, text_of},
-    terminal::{Options, Scroll, Size, Terminal},
+    terminal::{Options, Size, Terminal},
 };

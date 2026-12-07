@@ -114,11 +114,6 @@ impl Outbox {
         self.replica
     }
 
-    /// The computer (`host_id`) the pending requests belong to, if any.
-    pub fn target_host(&self) -> Option<ReplicaId> {
-        self.target_host
-    }
-
     /// Binds this outbox to `host_id`.
     ///
     /// If pending requests belonged to a *different* computer, they are
@@ -215,7 +210,7 @@ mod tests {
         // Reload after restart: same replica, same pending, monotonic counter.
         let mut reloaded = Outbox::load(dir.path());
         assert_eq!(reloaded.replica(), replica);
-        assert_eq!(reloaded.target_host(), Some(host_a));
+        assert_eq!(reloaded.target_host, Some(host_a));
         assert_eq!(reloaded.len(), 2);
 
         // Re-pair with same computer: pending stays!
