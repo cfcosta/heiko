@@ -12,8 +12,6 @@ local heiko = require("heiko")
 local rules = {}
 
 rules.DEFAULT_MAX_HOLDS = 3
-rules.DEFAULT_REVIEW = 0.5
-rules.DEFAULT_BLOCK = 0.8
 
 -- What a target that is the final answer reads back as.
 rules.FINAL_ANSWER = "final answer"
@@ -276,7 +274,6 @@ local function collect(value, key, found)
 		end
 	end
 end
-rules.collect = collect
 
 -- The rules for a call to `tool` with `args`, each with what it is
 -- about: `{ rule, fields, names }`, `fields` the values of its fields

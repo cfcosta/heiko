@@ -70,7 +70,6 @@ function M.compose(input: { [string]: any }): { [string]: any }
 	local prompt = tostring(heiko.values.opt(input.prompt) or "")
 	local answer = tostring(heiko.values.opt(input.answer) or "")
 	local run_id = tostring(heiko.values.opt(input.run_id) or "")
-	local run_title = tostring(heiko.values.opt(input.run_title) or "")
 	local slug = tostring(heiko.values.opt(input.slug) or "untitled")
 	if slug == "" then
 		slug = "untitled"

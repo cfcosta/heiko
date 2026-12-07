@@ -12,12 +12,6 @@ local plan = require("plan")
 
 local decide = {}
 
--- What happens to a tool call, in the order decisions escalate: the call
--- and its result stay; the call stays and its result is cut to its head
--- and a note naming the archive that holds it whole; the call and its
--- result go.
-decide.ACTIONS = { keep = 1, drop_result = 2, drop_call = 3 }
-
 -- A Predicate question's JSON text, as the decider's request writes it.
 function decide.predicate_json(instructions, yes, no)
 	local fields = { { "type", '"predicate"' }, { "instructions", state.string(instructions) } }

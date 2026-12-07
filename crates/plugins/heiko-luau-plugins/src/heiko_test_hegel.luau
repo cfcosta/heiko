@@ -424,8 +424,7 @@ function test.machine(name, spec, opts)
 end
 
 -- `value` as Luau source: keys sorted, so the same value reads the same.
-local function literal(value, depth)
-	depth = depth or 0
+local function literal(value)
 	if type(value) == "string" then
 		return string.format("%q", value)
 	elseif type(value) ~= "table" then
@@ -441,13 +440,13 @@ local function literal(value, depth)
 	local parts = {}
 	local n = #value
 	for i = 1, n do
-		table.insert(parts, literal(value[i], depth + 1))
+		table.insert(parts, literal(value[i]))
 	end
 	for _, key in ipairs(keys) do
 		if type(key) ~= "number" or key < 1 or key > n or key % 1 ~= 0 then
 			local name = type(key) == "string" and string.match(key, "^[%a_][%w_]*$") and key
 				or "[" .. literal(key) .. "]"
-			table.insert(parts, name .. " = " .. literal(value[key], depth + 1))
+			table.insert(parts, name .. " = " .. literal(value[key]))
 		end
 	end
 	return "{ " .. table.concat(parts, ", ") .. " }"

@@ -30,7 +30,6 @@ local FIELD_NAMES = {
 local function tenths_of(record)
 	return estimate.json_tenths(state.record_json(record))
 end
-history.tenths_of = tenths_of
 
 -- `record`, holding only `piece` of one field, labeled as such.
 -- `index` picks the call or result for fields of those.

@@ -112,9 +112,7 @@ local function compact(view, model, env)
 		messages = kept_from - 1 - offset,
 		entries = #history.entries,
 		lines = #history.view,
-		bytes = tree.view_bytes(history, 0),
 		asked = grown.asked,
-		tokens_before = view.tokens,
 	}
 	local keep = {}
 	for at = kept_from, #messages do

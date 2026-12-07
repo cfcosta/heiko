@@ -454,8 +454,6 @@
     "models": false
   },
   "actions": [
-    "check",
-    "comment",
     "confirm",
     "import",
     "link_github",

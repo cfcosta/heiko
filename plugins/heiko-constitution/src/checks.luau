@@ -399,16 +399,13 @@ function checks.fold(state, record, answer, shown)
 	})
 end
 
--- The run's status line, and its tone.
+-- The run's status line.
 function checks.status(state)
 	local stats = state.stats
 	if checks.is_empty(stats) then
-		if state.starting == nil then
-			return nil
-		end
-		return state.starting, "neutral"
+		return state.starting
 	end
-	return checks.summary(stats), #stats.blocked > 0 and "bad" or "neutral"
+	return checks.summary(stats)
 end
 
 -- What a project's runs say about its rules, from each run's stats:

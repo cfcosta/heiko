@@ -176,14 +176,6 @@ local function parse_skill(dir, name, ok, front)
 	}
 end
 
--- One skill's folder, `name` in `dir`: the skill, or nil and why it is
--- not one.
-function scan.read(dir, name)
-	local folder = dir .. "/" .. name
-	local ok, front = pcall(heiko.await, cmd.files.frontmatter(folder .. "/" .. scan.SKILL_FILE))
-	return parse_skill(dir, name, ok, front)
-end
-
 -- `dir`'s skills: every folder in it, by name, with a `SKILL.md` that has
 -- a description. A folder without one, or with a name another skill
 -- has, is a problem. A missing folder holds nothing.

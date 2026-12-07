@@ -787,19 +787,6 @@ local actions = {
 	start = function(args, model, env)
 		return start_chat(model, heiko.now(env), args.issue)
 	end,
-	check = function(args, model, env, store)
-		issues.check(store, heiko.now(env), args.id, args.at, args.done)
-		bump(store)
-	end,
-	-- The person's comment on an issue.
-	comment = function(args, model, env, store)
-		local id = args.issue or (args.params and args.params.issue)
-		if not id then
-			return nil
-		end
-		issues.comment(store, heiko.now(env), id, args.text, "the person")
-		bump(store)
-	end,
 	-- Undoes a change a run's card shows: an issue it filed is forgotten;
 	-- one it changed gets its fields back, never its column or its runs.
 	undo = function(args, model, env, store)

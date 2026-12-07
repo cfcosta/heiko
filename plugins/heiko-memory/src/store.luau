@@ -39,7 +39,6 @@ end
 local function failure(kind, message)
 	return { kind = kind, message = message }
 end
-M.failure = failure
 
 local Notes = {}
 Notes.__index = Notes

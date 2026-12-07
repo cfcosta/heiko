@@ -625,7 +625,7 @@ t.case("the tools that moved issues are gone", function()
 			run:tool(name, { id = id })
 		end, "no tool " .. name)
 	end
-	for _, name in ipairs({ "move", "ask", "cancel", "close", "block", "reopen", "defer", "let_go" }) do
+	for _, name in ipairs({ "move", "ask", "cancel", "close", "block", "reopen", "defer", "let_go", "check", "comment" }) do
 		t.errors(function()
 			run:action(name, { id = id, card = id, to = "done" })
 		end)

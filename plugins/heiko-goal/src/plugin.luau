@@ -11,8 +11,6 @@ local heiko = require("heiko")
 local ui = heiko.ui
 local goal = require("goal")
 
-local NAME = "heiko-goal"
-
 -- The `/goal` popover's inputs, by id: their drafts are the limits.
 local CONTINUATIONS = "goal-continuations"
 local BUDGET = "goal-budget"

@@ -4,13 +4,6 @@ local heiko = require("heiko")
 
 local M = {}
 
-local UNDERSCORE = 95
-
--- Whether `code` is part of a word: a letter, a digit or `_`.
-function M.in_word(code)
-	return code == UNDERSCORE or unicode.is_alnum(code)
-end
-
 -- The words of `text`, in order, lowercased: runs of letters, digits
 -- and `_`. `retry_after` is one word, `retry-after` two.
 M.words = unicode.words

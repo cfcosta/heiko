@@ -18,7 +18,6 @@ local page = require("page")
 local inbox = require("inbox")
 
 local store = heiko.store
-local NAME = checks.NAME
 
 -- How many past calls, and answers, the store keeps for Try it.
 local SAMPLE_CALLS = 24

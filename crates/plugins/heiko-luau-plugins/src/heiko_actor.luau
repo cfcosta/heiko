@@ -361,7 +361,7 @@ end
 -- gives its value, or raises its error, as every other command's.
 local ENVELOPED = { infer = true, infer_turn = true }
 
-local function unwrap(values, level)
+local function unwrap(values)
 	local envelope = unpack_values(values)
 	if type(envelope) ~= "table" then
 		return envelope
@@ -400,7 +400,7 @@ function heiko.await(c)
 		error(answer.error, 0)
 	end
 	if ENVELOPED[c.op] then
-		return unwrap(answer.values, 2)
+		return unwrap(answer.values)
 	end
 	return unpack_values(answer.values)
 end
@@ -488,7 +488,7 @@ function heiko._infer_with_tools(args)
 		if answer.ok == false then
 			error(answer.error, 0)
 		end
-		local turn_answer = unwrap(answer.values, 2)
+		local turn_answer = unwrap(answer.values)
 		text = turn_answer.text or ""
 		local asked = turn_answer.calls or {}
 		if #asked == 0 then

@@ -31,7 +31,6 @@ ask.NO_ONE_TO_ASK =
 -- `text` as Rust's `{:?}` writes a string: quoted, its quotes,
 -- backslashes and the characters it does not print escaped.
 local debug_string = unicode.debug_quote
-ask.debug_string = debug_string
 
 local function count(list)
 	return list and #list or 0

@@ -637,7 +637,6 @@ local plugin = heiko.plugin({
 		-- The notes first: what comes after reads the model as it is then.
 		local scopes = memory.scopes(env)
 		state.effort = plan.effort
-		state.model = plan.model
 		-- Set by the run's first request.
 		state.own_from = nil
 		state.turn_since = now_ms(env)
