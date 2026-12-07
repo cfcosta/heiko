@@ -1,0 +1,1662 @@
+//! Live bridge connecting [`HeadlessWorkspace`] (`heiko-ui-state`),
+//! [`heiko_ui_tree_rune::Draw`], and `remote::drive` channels to
+//! [`RuneShellState`] with zero GPUI dependency (ADR 0028, ADR 0045, ADR 0075).
+
+use heiko_agent::{
+    event::{RunEvent, StopReason},
+    tool::RunId as AgentRunId,
+};
+use heiko_crdt::dot::ReplicaId;
+use heiko_ui_data::theme::{Palette, ToolKind};
+use heiko_ui_plugin::{ProjectId, tree::Node};
+use heiko_ui_state::{
+    attention::{Attention, Facts, Status as AttentionStatus},
+    catalog::Catalog,
+    models::{Effort, ModelChoice},
+    pairing::PairStep,
+    remote::{RemoteChannels, RemoteOut},
+    route::Route,
+    setup::SetupStep,
+    update::HostUpdate,
+    view::{Item, RunStatus as ViewRunStatus, RunView, ToolCard, ToolState},
+    workspace::{
+        AppliedEvent,
+        WorkspaceEvent,
+        headless::{HeadlessWorkspace, TextFieldState},
+    },
+};
+use heiko_ui_tree_rune::{Draw, OnAct};
+use rune::El;
+
+use crate::state::{
+    InboxItem,
+    MAX_BACK_STACK,
+    ModelEntry,
+    PluginEntry,
+    ProjectSummary,
+    RepoEntry,
+    RunStatus,
+    RunSummary,
+    RuneShellState,
+    ShellAction,
+    ShellCommand,
+    ShellRoute,
+    SpineStep,
+    SpineStepState,
+    TranscriptItem,
+};
+
+/// Live bridge between toolkit-free [`HeadlessWorkspace`] state,
+/// `remote::drive` channels, plugin [`Node`] rendering, and [`RuneShellState`].
+pub struct RuneAppBridge {
+    /// Authoritative toolkit-free workspace state (`heiko-ui-state`).
+    pub workspace: HeadlessWorkspace,
+    /// Projected Rune shell view state rendered by [`crate::shell::view`].
+    pub shell: RuneShellState,
+    remote: Option<RemoteChannels>,
+    alerts: Vec<(String, String)>,
+    needs_replica_persist: bool,
+}
+
+impl RuneAppBridge {
+    /// Creates a new bridge with an empty [`HeadlessWorkspace`] stamped by
+    /// `replica` and a [`RuneShellState`] sized for `viewport_width`.
+    pub fn new(replica: ReplicaId, viewport_width: f32) -> Self {
+        Self::with_workspace(HeadlessWorkspace::new(replica), viewport_width)
+    }
+
+    /// Creates a bridge around an existing [`HeadlessWorkspace`].
+    pub fn with_workspace(
+        workspace: HeadlessWorkspace,
+        viewport_width: f32,
+    ) -> Self {
+        let mut bridge = Self {
+            workspace,
+            shell: RuneShellState::new(viewport_width),
+            remote: None,
+            alerts: Vec::new(),
+            needs_replica_persist: false,
+        };
+        bridge.sync_shell();
+        bridge
+    }
+
+    /// Alerts received from [`HostUpdate::Alert`] or [`RemoteOut::Alert`].
+    pub fn alerts(&self) -> &[(String, String)] {
+        &self.alerts
+    }
+
+    /// Drains accumulated alerts.
+    pub fn take_alerts(&mut self) -> Vec<(String, String)> {
+        std::mem::take(&mut self.alerts)
+    }
+
+    /// Whether the remote driver requested persisting a `replica.cbor` snapshot.
+    pub fn take_needs_replica_persist(&mut self) -> bool {
+        std::mem::take(&mut self.needs_replica_persist)
+    }
+
+    /// Applies one [`HostUpdate`] to [`HeadlessWorkspace`] at `now_nanos`,
+    /// projects the updated live state into [`RuneShellState`], and returns
+    /// any follow-up [`WorkspaceEvent`]s for `Host::drive` / `remote::drive`.
+    pub fn apply_host_update(
+        &mut self,
+        update: &HostUpdate,
+        now_nanos: u64,
+    ) -> Vec<WorkspaceEvent> {
+        if let HostUpdate::Alert { title, message } = update {
+            self.alerts.push((title.clone(), message.clone()));
+        }
+        let applied = self.workspace.apply(update, now_nanos);
+        self.sync_shell();
+        applied.events
+    }
+
+    /// Applies one streamed [`RunEvent`] directly to [`HeadlessWorkspace`] at
+    /// `now_nanos` and projects the updated transcript, steps, and run status
+    /// into [`RuneShellState`].
+    pub fn apply_run_event(
+        &mut self,
+        event: &RunEvent,
+        now_nanos: u64,
+    ) -> AppliedEvent {
+        let applied = self.workspace.apply_streamed(event, now_nanos);
+        self.sync_shell();
+        applied
+    }
+
+    /// Edits the collaborative composer draft on [`HeadlessWorkspace`] at
+    /// `now_nanos`, mirrors the text into [`RuneShellState`], and returns any
+    /// causal Class A [`WorkspaceEvent::Ui`] delta produced.
+    pub fn edit_composer(
+        &mut self,
+        now_nanos: u64,
+        edit: impl FnOnce(&mut TextFieldState),
+    ) -> Option<WorkspaceEvent> {
+        let event = self.workspace.edit_composer(now_nanos, edit);
+        self.sync_composer_into_shell();
+        event
+    }
+
+    /// Toggles whether `project_id` is expanded in the sidebar/phone list and
+    /// returns the resulting [`WorkspaceEvent::OpenProjects`].
+    pub fn toggle_project_open(&mut self, project_id: &str) -> WorkspaceEvent {
+        let event = self
+            .workspace
+            .toggle_project_open(&ProjectId::from(project_id));
+        self.sync_shell();
+        event
+    }
+
+    /// Applies one [`ShellAction`] to [`RuneShellState`], syncs composer edits
+    /// and queued [`ShellCommand`]s into [`HeadlessWorkspace`], re-projects
+    /// [`RuneShellState`], and returns all [`WorkspaceEvent`]s for the host.
+    pub fn apply_shell_action(
+        &mut self,
+        action: ShellAction,
+        now_nanos: u64,
+    ) -> Vec<WorkspaceEvent> {
+        let mut events = Vec::new();
+        if let Some(draft_event) = self.sync_composer_from_shell(now_nanos) {
+            events.push(draft_event);
+        }
+        let activated_model = match &action {
+            ShellAction::ActivateModel(id) => Some(id.clone()),
+            _ => None,
+        };
+        self.shell.apply(action);
+        if let Some(model_id) = activated_model {
+            let agent = self.default_agent_name();
+            let choice = self
+                .workspace
+                .synced
+                .catalog
+                .models
+                .fit(ModelChoice::new(model_id, Effort::Auto));
+            self.workspace
+                .synced
+                .catalog
+                .models
+                .settings
+                .set_default(&agent, choice.clone());
+            events.push(WorkspaceEvent::SetDefaultModel {
+                agent,
+                choice,
+                class_a: None,
+            });
+        }
+        events.extend(self.drain_shell_commands(now_nanos));
+        self.sync_shell();
+        events
+    }
+
+    /// Drains all queued [`ShellCommand`]s from [`RuneShellState`] and
+    /// translates every one into real [`WorkspaceEvent`]s ready for
+    /// `Host::drive` (`HostEventsTx`) or `remote::drive` (`RemoteEventsTx`).
+    pub fn drain_shell_commands(
+        &mut self,
+        now_nanos: u64,
+    ) -> Vec<WorkspaceEvent> {
+        let commands = self.shell.drain_commands();
+        let mut events = Vec::with_capacity(commands.len());
+        for command in commands {
+            match command {
+                ShellCommand::NewRun { project_id, prompt } => {
+                    if let Some(clear_ev) =
+                        self.workspace.clear_composer_draft(now_nanos)
+                    {
+                        events.push(clear_ev);
+                    }
+                    let project = self.resolve_project_id(project_id);
+                    let model = self.active_model_choice();
+                    events.push(WorkspaceEvent::NewRun {
+                        prompt,
+                        model,
+                        project,
+                        images: Vec::new(),
+                        issue: None,
+                    });
+                }
+                ShellCommand::SendMessage { run_id, prompt } => {
+                    if let Some(clear_ev) =
+                        self.workspace.clear_composer_draft(now_nanos)
+                    {
+                        events.push(clear_ev);
+                    }
+                    let model = self.active_model_choice();
+                    events.push(WorkspaceEvent::Say {
+                        run: AgentRunId(run_id.into()),
+                        text: prompt,
+                        model,
+                        images: Vec::new(),
+                        class_a: None,
+                    });
+                }
+                ShellCommand::StopRun { run_id } => {
+                    events.push(WorkspaceEvent::Cancel {
+                        run: AgentRunId(run_id.into()),
+                    });
+                }
+                ShellCommand::OpenRoute { route } => {
+                    let target = shell_route_to_workspace(&route);
+                    events.extend(self.workspace.navigate(target));
+                }
+                ShellCommand::SelectProject { project_id } => {
+                    let id = ProjectId::from(project_id);
+                    events.extend(self.workspace.select_project(&id));
+                }
+                ShellCommand::RunSlashCommand { name, args } => {
+                    if let Some(clear_ev) =
+                        self.workspace.clear_composer_draft(now_nanos)
+                    {
+                        events.push(clear_ev);
+                    }
+                    let prompt = if args.is_empty() {
+                        name
+                    } else {
+                        format!("{name} {args}")
+                    };
+                    let model = self.active_model_choice();
+                    if let Route::Run(run) = self.workspace.route() {
+                        events.push(WorkspaceEvent::Say {
+                            run: run.clone(),
+                            text: prompt,
+                            model,
+                            images: Vec::new(),
+                            class_a: None,
+                        });
+                    } else {
+                        let project = self.resolve_project_id(None);
+                        events.push(WorkspaceEvent::NewRun {
+                            prompt,
+                            model,
+                            project,
+                            images: Vec::new(),
+                            issue: None,
+                        });
+                    }
+                }
+            }
+        }
+        events
+    }
+
+    /// Renders a Rust or Luau plugin [`Node`] tree into a Rune [`El`] using
+    /// [`heiko_ui_tree_rune::Draw`].
+    pub fn render_plugin_node<S: 'static>(
+        &self,
+        node: &Node,
+        width: f32,
+        compact: bool,
+        on_act: Option<OnAct<S>>,
+    ) -> El {
+        self.render_plugin_node_with_ui(
+            None,
+            "plugin-node",
+            node,
+            width,
+            compact,
+            on_act,
+        )
+    }
+
+    /// Renders a plugin [`Node`] tree with that plugin's live `UiState` map
+    /// attached from [`HeadlessWorkspace::synced`].
+    pub fn render_plugin_node_for_plugin<S: 'static>(
+        &self,
+        plugin: &str,
+        id: impl Into<String>,
+        node: &Node,
+        width: f32,
+        compact: bool,
+        on_act: Option<OnAct<S>>,
+    ) -> El {
+        self.render_plugin_node_with_ui(
+            Some(plugin),
+            id,
+            node,
+            width,
+            compact,
+            on_act,
+        )
+    }
+
+    fn render_plugin_node_with_ui<S: 'static>(
+        &self,
+        plugin: Option<&str>,
+        id: impl Into<String>,
+        node: &Node,
+        width: f32,
+        compact: bool,
+        on_act: Option<OnAct<S>>,
+    ) -> El {
+        let palette = &Palette::HEIKO;
+        let mut draw =
+            Draw::<S>::new(palette, id).width(width).compact(compact);
+        if let Some(plugin_name) = plugin {
+            draw = draw.ui(self.workspace.synced.ui_state.of(plugin_name));
+        }
+        if let Some(handler) = on_act {
+            draw = draw.on_act(handler);
+        }
+        draw.draw(node)
+    }
+
+    /// Attaches live `remote::drive` channels to this bridge.
+    pub fn attach_remote_channels(&mut self, channels: RemoteChannels) {
+        self.remote = Some(channels);
+    }
+
+    /// Detaches and returns the attached [`RemoteChannels`], if any.
+    pub fn detach_remote_channels(&mut self) -> Option<RemoteChannels> {
+        self.remote.take()
+    }
+
+    /// Whether [`RemoteChannels`] are currently attached.
+    pub fn has_remote_channels(&self) -> bool {
+        self.remote.is_some()
+    }
+
+    /// Drains all queued [`RemoteOut`] messages from the attached
+    /// `remote::drive` channel into [`HeadlessWorkspace`] + [`RuneShellState`]
+    /// and flushes outgoing [`WorkspaceEvent`]s into `channels.events_tx`.
+    ///
+    /// Returns the number of [`RemoteOut`] messages processed.
+    pub fn poll_remote(&mut self, now_nanos: u64) -> usize {
+        let mut outgoing = self.drain_shell_commands(now_nanos);
+        let Some(mut channels) = self.remote.take() else {
+            return 0;
+        };
+
+        let mut incoming = Vec::new();
+        while let Ok(out) = channels.updates_rx.try_recv() {
+            incoming.push(out);
+        }
+        let processed = incoming.len();
+
+        for out in incoming {
+            match out {
+                RemoteOut::PhoneName(name) => {
+                    self.workspace.fields.phone_name.set_text(name);
+                }
+                RemoteOut::RestoreReplica(replica) => {
+                    let update = HostUpdate::Snapshot(Box::new(replica.synced));
+                    let applied = self.workspace.apply(&update, now_nanos);
+                    outgoing.extend(applied.events);
+                }
+                RemoteOut::RestoreClassA(class_a) => {
+                    let update =
+                        HostUpdate::ClassADelta(Box::new(class_a.state));
+                    let applied = self.workspace.apply(&update, now_nanos);
+                    outgoing.extend(applied.events);
+                }
+                RemoteOut::ResetCrdt => {
+                    self.workspace.synced.crdt = Default::default();
+                    self.workspace.sync_composer_draft();
+                }
+                RemoteOut::StartPairing(step) => {
+                    outgoing.extend(self.workspace.navigate(Route::Pair(step)));
+                }
+                RemoteOut::Pairing(update) => {
+                    self.workspace.pairing.update(update);
+                }
+                RemoteOut::NavigateBack => {
+                    outgoing.extend(self.workspace.go_back());
+                }
+                RemoteOut::Host(update) => {
+                    if let HostUpdate::Alert { title, message } = &update {
+                        self.alerts.push((title.clone(), message.clone()));
+                    }
+                    let applied = self.workspace.apply(&update, now_nanos);
+                    outgoing.extend(applied.events);
+                }
+                RemoteOut::RootHeartbeat(_)
+                | RemoteOut::MerkleReply { .. }
+                | RemoteOut::MerklePut { .. } => {}
+                RemoteOut::PersistReplica => {
+                    self.needs_replica_persist = true;
+                }
+                RemoteOut::Alert { title, message } => {
+                    self.alerts.push((title, message));
+                }
+            }
+        }
+
+        for event in outgoing {
+            channels.events_tx.send(event);
+        }
+        self.remote = Some(channels);
+        self.sync_shell();
+        processed
+    }
+
+    /// Projects [`HeadlessWorkspace`] state into [`RuneShellState`].
+    pub fn sync_shell(&mut self) {
+        let catalog = &self.workspace.synced.catalog;
+
+        self.shell.route = project_route(self.workspace.route());
+        let mut back_stack: Vec<ShellRoute> = self
+            .workspace
+            .back_stack()
+            .iter()
+            .map(project_route)
+            .collect();
+        if back_stack.len() > MAX_BACK_STACK {
+            let excess = back_stack.len() - MAX_BACK_STACK;
+            back_stack.drain(0..excess);
+        }
+        self.shell.back_stack = back_stack;
+        self.shell.selected_project =
+            self.workspace.project.as_ref().map(|p| p.0.clone());
+
+        self.shell.projects = catalog
+            .listed_projects()
+            .map(|project| {
+                let active_runs = self
+                    .workspace
+                    .synced
+                    .runs
+                    .iter()
+                    .filter(|run| {
+                        !self.workspace.synced.closed.contains(&run.id)
+                            && run.status.is_live()
+                            && resolve_run_project(catalog, run) == project.id
+                    })
+                    .count();
+                ProjectSummary {
+                    id: project.id.0.clone(),
+                    name: project.name.clone(),
+                    repo_count: catalog.repos_of(&project.id).len(),
+                    active_runs,
+                }
+            })
+            .collect();
+
+        self.shell.repositories = catalog
+            .listed()
+            .map(|repo| RepoEntry {
+                name: repo.name.clone(),
+                branch: repo.trunk.clone().unwrap_or_else(|| "main".to_owned()),
+                changed_files: repo.open_prs as usize,
+            })
+            .collect();
+
+        let default_agent = self.default_agent_name();
+        let active_model = catalog.models.default_for(&default_agent).model;
+        self.shell.models = catalog
+            .models
+            .options
+            .iter()
+            .map(|option| {
+                let provider = catalog.models.provider_label_for(&option.id);
+                let provider = if provider.is_empty() {
+                    option.provider.clone()
+                } else {
+                    provider.to_owned()
+                };
+                ModelEntry {
+                    id: option.id.clone(),
+                    name: option.label().to_owned(),
+                    provider,
+                    context_tokens: option.context,
+                    active: option.id == active_model,
+                }
+            })
+            .collect();
+
+        self.shell.plugins = catalog
+            .plugins
+            .iter()
+            .map(|plugin| PluginEntry {
+                name: plugin.name.clone(),
+                summary: plugin.description.clone(),
+                enabled: true,
+                accent: plugin.accent,
+            })
+            .collect();
+
+        let person = if catalog.person.trim().is_empty() {
+            "you"
+        } else {
+            catalog.person.as_str()
+        };
+
+        let mut inbox = Vec::new();
+        self.shell.runs = self
+            .workspace
+            .synced
+            .runs
+            .iter()
+            .map(|run| {
+                let attention = attention_of(run);
+                let unread = self.workspace.unread(run);
+                let needs_attention = attention.needs_you() || unread > 0;
+                let status = project_run_status(&run.status, &attention);
+                let project_id = resolve_run_project(catalog, run).0;
+                let (repository, branch) = run
+                    .repos
+                    .first()
+                    .and_then(|id| catalog.repo_by_id(id))
+                    .map(|repo| {
+                        (
+                            repo.name.clone(),
+                            repo.trunk
+                                .clone()
+                                .unwrap_or_else(|| "main".to_owned()),
+                        )
+                    })
+                    .unwrap_or_else(|| {
+                        let repo_name = if project_id.is_empty() {
+                            "workspace".to_owned()
+                        } else {
+                            project_id.clone()
+                        };
+                        (repo_name, "main".to_owned())
+                    });
+
+                let tokens_used = run.context.used.max(run.usage.tokens);
+                let token_budget = run
+                    .context
+                    .window
+                    .or(run.limits.max_tokens)
+                    .unwrap_or(1_000_000);
+                let transcript = project_transcript(run, person);
+
+                if needs_attention
+                    && !self.workspace.synced.closed.contains(&run.id)
+                {
+                    inbox.push(InboxItem {
+                        id: format!("inbox-{}", run.id.0),
+                        run_id: run.id.0.to_string(),
+                        title: run.title.clone(),
+                        summary: attention_summary(&attention, unread),
+                        status,
+                    });
+                }
+
+                RunSummary {
+                    id: run.id.0.to_string(),
+                    project_id,
+                    title: run.title.clone(),
+                    status,
+                    needs_attention,
+                    model: run.model.clone(),
+                    repository,
+                    branch,
+                    tokens_used,
+                    token_budget,
+                    transcript,
+                }
+            })
+            .collect();
+        self.shell.inbox = inbox;
+        self.sync_composer_into_shell();
+    }
+
+    fn sync_composer_into_shell(&mut self) {
+        let workspace_text = self.workspace.fields.composer.text();
+        if self.shell.composer_text() != workspace_text {
+            self.shell.set_composer_text(workspace_text.to_owned());
+        }
+    }
+
+    fn sync_composer_from_shell(
+        &mut self,
+        now_nanos: u64,
+    ) -> Option<WorkspaceEvent> {
+        let shell_text = self.shell.composer_text().to_owned();
+        if self.workspace.fields.composer.text() != shell_text {
+            self.workspace.fields.composer.set_text(shell_text);
+            self.workspace.composer_changed(now_nanos)
+        } else {
+            None
+        }
+    }
+
+    fn default_agent_name(&self) -> String {
+        let agent = &self.workspace.synced.catalog.agent;
+        if agent.is_empty() {
+            "coder".to_owned()
+        } else {
+            agent.clone()
+        }
+    }
+
+    fn active_model_choice(&self) -> ModelChoice {
+        let models = &self.workspace.synced.catalog.models;
+        if let Some(active) = self.shell.models.iter().find(|m| m.active) {
+            return models
+                .fit(ModelChoice::new(active.id.clone(), Effort::Auto));
+        }
+        models.default_for(&self.default_agent_name())
+    }
+
+    fn resolve_project_id(&self, explicit: Option<String>) -> ProjectId {
+        explicit
+            .map(ProjectId::from)
+            .or_else(|| self.workspace.project.clone())
+            .or_else(|| {
+                self.workspace
+                    .synced
+                    .catalog
+                    .listed_projects()
+                    .next()
+                    .map(|p| p.id.clone())
+            })
+            .unwrap_or_default()
+    }
+}
+
+/// Projects a toolkit-free [`Route`] into a [`ShellRoute`].
+pub fn project_route(route: &Route) -> ShellRoute {
+    match route {
+        Route::Inbox { .. }
+        | Route::Runs
+        | Route::More
+        | Route::Issues { .. }
+        | Route::Issue { .. }
+        | Route::Plugin { .. } => ShellRoute::Inbox,
+        Route::NewRun => ShellRoute::NewRun,
+        Route::Run(id)
+        | Route::Plan(id)
+        | Route::PullRequest(id)
+        | Route::Compare { main: id, .. } => ShellRoute::Run(id.0.to_string()),
+        Route::History => ShellRoute::History,
+        Route::Models => ShellRoute::Models,
+        Route::Plugins => ShellRoute::Plugins,
+        Route::Repositories => ShellRoute::Repositories,
+        Route::Setup(_) => ShellRoute::Setup,
+        Route::Pair(_) => ShellRoute::Pairing,
+    }
+}
+
+/// Translates a [`ShellRoute`] back into a toolkit-free [`Route`].
+pub fn shell_route_to_workspace(route: &ShellRoute) -> Route {
+    match route {
+        ShellRoute::Inbox => Route::inbox(),
+        ShellRoute::NewRun => Route::NewRun,
+        ShellRoute::Run(id) => Route::Run(AgentRunId(id.as_str().into())),
+        ShellRoute::History => Route::History,
+        ShellRoute::Models => Route::Models,
+        ShellRoute::Plugins => Route::Plugins,
+        ShellRoute::Repositories => Route::Repositories,
+        ShellRoute::Setup => Route::Setup(SetupStep::Welcome),
+        ShellRoute::Pairing => Route::Pair(PairStep::Welcome),
+    }
+}
+
+fn resolve_run_project(catalog: &Catalog, run: &RunView) -> ProjectId {
+    if let Some(home) = run.repos.first().and_then(|id| catalog.repo_by_id(id))
+    {
+        return home.project.clone();
+    }
+    if run.project.0.is_empty()
+        && let Some(first) = catalog.listed_projects().next()
+    {
+        return first.id.clone();
+    }
+    run.project.clone()
+}
+
+fn attention_of(run: &RunView) -> Attention {
+    let facts = Facts {
+        status: AttentionStatus::of(&run.status),
+        turn: run.turn,
+        asks: None,
+        forecast: run.landing_forecast(),
+        ending: run.ending.clone(),
+        queued: None,
+        main_conflicts: run
+            .main_conflicts
+            .as_ref()
+            .map(|conflicts| conflicts.files.clone()),
+    };
+    Attention::of(&facts)
+}
+
+fn project_run_status(
+    status: &ViewRunStatus,
+    attention: &Attention,
+) -> RunStatus {
+    if matches!(
+        attention,
+        Attention::Asks { .. }
+            | Attention::WouldConflict { .. }
+            | Attention::ReadyToLand { .. }
+            | Attention::ConflictsOnMain { .. }
+            | Attention::Queued(_)
+    ) {
+        return RunStatus::Waiting;
+    }
+    match status {
+        ViewRunStatus::Planning | ViewRunStatus::Running => RunStatus::Running,
+        ViewRunStatus::Interrupted => RunStatus::Stopped,
+        ViewRunStatus::Finished(StopReason::Stop) => RunStatus::Done,
+        ViewRunStatus::Finished(StopReason::Error(_)) => RunStatus::Failed,
+        ViewRunStatus::Finished(
+            StopReason::Cancelled | StopReason::Limit(_),
+        ) => RunStatus::Stopped,
+    }
+}
+
+fn attention_summary(attention: &Attention, unread: usize) -> String {
+    match attention {
+        Attention::Asks { question } => question.clone(),
+        Attention::ReadyToLand { changes } => {
+            format!(
+                "Ready to land ({}).",
+                heiko_ui_state::attention::count(*changes, "change")
+            )
+        }
+        Attention::WouldConflict { files } => {
+            format!(
+                "Landing would conflict in {}.",
+                heiko_ui_state::attention::count(files.len(), "file")
+            )
+        }
+        Attention::ConflictsOnMain { files } => {
+            format!(
+                "Conflicts on main in {}.",
+                heiko_ui_state::attention::count(files.len(), "file")
+            )
+        }
+        Attention::Queued(queued) => {
+            format!("Queued at #{} to land.", queued.position)
+        }
+        Attention::Failed => "Run stopped with an error.".to_owned(),
+        Attention::Interrupted => "Run was interrupted.".to_owned(),
+        Attention::Working { turn } => {
+            if unread > 0 {
+                format!(
+                    "{} unread while working (turn {turn}).",
+                    heiko_ui_state::attention::count(unread, "reply")
+                )
+            } else {
+                format!("Working on turn {turn}.")
+            }
+        }
+        Attention::Landed => "Landed.".to_owned(),
+        Attention::Dropped => "Dropped.".to_owned(),
+        Attention::Idle => {
+            if unread > 0 {
+                format!(
+                    "{} unread.",
+                    heiko_ui_state::attention::count(unread, "reply")
+                )
+            } else {
+                "Waiting for your next message.".to_owned()
+            }
+        }
+    }
+}
+
+fn project_transcript(run: &RunView, person: &str) -> Vec<TranscriptItem> {
+    let mut out = Vec::with_capacity(run.items.len());
+    let mut step_index = 0usize;
+    let agent_name = if run.agent.is_empty() {
+        "heiko".to_owned()
+    } else {
+        run.agent.clone()
+    };
+
+    for (idx, item) in run.items.iter().enumerate() {
+        match item {
+            Item::User(body) => out.push(TranscriptItem::User {
+                id: format!("u-{idx}"),
+                author: person.to_owned(),
+                body: body.clone(),
+            }),
+            Item::Heiko(body) => out.push(TranscriptItem::User {
+                id: format!("h-{idx}"),
+                author: "heiko".to_owned(),
+                body: body.clone(),
+            }),
+            Item::Text(body) => out.push(TranscriptItem::Assistant {
+                id: format!("a-{idx}"),
+                agent: agent_name.clone(),
+                body: body.clone(),
+            }),
+            Item::Tool(card) => {
+                step_index += 1;
+                out.push(TranscriptItem::Step {
+                    id: card.call_id.clone(),
+                    step: project_tool_card(step_index, card),
+                });
+            }
+            Item::Plugin(note) => out.push(TranscriptItem::Assistant {
+                id: format!("p-{idx}"),
+                agent: note.plugin.clone(),
+                body: note.text.clone(),
+            }),
+            Item::Pictures(_)
+            | Item::Thinking { .. }
+            | Item::Anchor { .. }
+            | Item::Landed(_)
+            | Item::ForkReady { .. }
+            | Item::Rewrite { .. }
+            | Item::Retry { .. }
+            | Item::TurnEnd { .. }
+            | Item::Stop { .. } => {}
+        }
+    }
+    out
+}
+
+fn project_tool_card(index: usize, card: &ToolCard) -> SpineStep {
+    let kind = ToolKind::of(&card.tool).unwrap_or(ToolKind::Run);
+    let (receipt, state) = match &card.state {
+        ToolState::Running => (String::new(), SpineStepState::Running),
+        ToolState::Done { summary } => {
+            (summary.clone().unwrap_or_default(), SpineStepState::Done)
+        }
+        ToolState::Failed(error) => (error.clone(), SpineStepState::Failed),
+        ToolState::Blocked { reason, .. } => {
+            (reason.clone(), SpineStepState::Refused)
+        }
+        ToolState::Flagged { plugin } => {
+            (format!("flagged by {plugin}"), SpineStepState::WaitsOnYou)
+        }
+    };
+    SpineStep {
+        index,
+        kind,
+        verb: card.tool.clone(),
+        subject: card.summary.clone(),
+        receipt,
+        state,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::{collections::BTreeMap, rc::Rc, sync::Arc};
+
+    use hegel::{TestCase, generators as gs};
+    use heiko_agent::tool::ToolOutput;
+    use heiko_ui_plugin::{
+        PluginInfo,
+        RepoId,
+        UiEvent,
+        UiState,
+        provider::ModelOption,
+        tree::{Act, ButtonSize, Kind, Node},
+    };
+    use heiko_ui_state::{
+        catalog::{Project, Repo},
+        remote::{Platform, drive},
+    };
+    use rune::{Env, Runtime};
+    use serde_json::json;
+
+    use super::*;
+
+    fn test_replica() -> ReplicaId {
+        ReplicaId::from_bytes([7u8; 16])
+    }
+
+    fn sample_catalog() -> Catalog {
+        let mut catalog = Catalog {
+            agent: "coder".to_owned(),
+            person: "alice".to_owned(),
+            ..Catalog::default()
+        };
+        let repo_a = Repo {
+            id: RepoId("repo-a".to_owned()),
+            project: ProjectId("proj-alpha".to_owned()),
+            name: "alpha-core".to_owned(),
+            path: "/tmp/alpha".to_owned(),
+            trunk: Some("main".to_owned()),
+            open_prs: 2,
+            ..Repo::default()
+        };
+        let repo_b = Repo {
+            id: RepoId("repo-b".to_owned()),
+            project: ProjectId("proj-beta".to_owned()),
+            name: "beta-docs".to_owned(),
+            path: "/tmp/beta".to_owned(),
+            trunk: Some("trunk".to_owned()),
+            open_prs: 0,
+            ..Repo::default()
+        };
+        catalog.projects = vec![
+            Project::new("proj-alpha", "Alpha", [RepoId("repo-a".to_owned())]),
+            Project::new("proj-beta", "Beta", [RepoId("repo-b".to_owned())]),
+        ];
+        catalog.repos = vec![repo_a, repo_b];
+        catalog.models.options = vec![
+            ModelOption {
+                id: "gpt-5.4".to_owned(),
+                name: Some("GPT-5.4".to_owned()),
+                context: 256_000,
+                reasoning: true,
+                efforts: Vec::new(),
+                provider: "openai".to_owned(),
+                provider_label: "OpenAI".to_owned(),
+                tier: None,
+            },
+            ModelOption {
+                id: "claude-sonnet-4".to_owned(),
+                name: Some("Claude Sonnet 4".to_owned()),
+                context: 200_000,
+                reasoning: true,
+                efforts: Vec::new(),
+                provider: "anthropic".to_owned(),
+                provider_label: "Anthropic".to_owned(),
+                tier: None,
+            },
+        ];
+        catalog.plugins = vec![PluginInfo {
+            name: "checks".to_owned(),
+            description: "Runs verification checks".to_owned(),
+            ..PluginInfo::default()
+        }];
+        catalog
+    }
+
+    #[test]
+    fn run_event_streaming_projects_transcript_and_spine_steps() {
+        let mut bridge = RuneAppBridge::new(test_replica(), 1440.0);
+        let catalog = sample_catalog();
+        bridge.apply_host_update(&HostUpdate::catalog(catalog), 10);
+
+        let run_id = AgentRunId("run-stream-1".into());
+        let mut run = RunView::new(
+            run_id.clone(),
+            "Streamed bridge run",
+            "coder",
+            "gpt-5.4",
+        );
+        run.project = ProjectId("proj-alpha".to_owned());
+        run.repos = vec![RepoId("repo-a".to_owned())];
+        run.items
+            .push(Item::User("Inspect bridge projection".to_owned()));
+        bridge.apply_host_update(&HostUpdate::Run(Box::new(run)), 20);
+
+        bridge.apply_run_event(
+            &RunEvent::TurnStart {
+                run: run_id.clone(),
+                turn: 1,
+            },
+            30,
+        );
+        bridge.apply_run_event(
+            &RunEvent::ToolStart {
+                run: run_id.clone(),
+                call_id: "call-1".to_owned(),
+                tool: Arc::from("read"),
+                args: json!({ "path": "crates/heiko-ui-rune/src/bridge.rs" }),
+                parent: None,
+            },
+            40,
+        );
+
+        let summary = bridge
+            .shell
+            .runs
+            .iter()
+            .find(|r| r.id == "run-stream-1")
+            .expect("projected run");
+        assert_eq!(summary.status, RunStatus::Running);
+        assert!(summary.transcript.iter().any(|item| matches!(
+            item,
+            TranscriptItem::Step { id, step }
+                if id == "call-1"
+                    && step.verb == "read"
+                    && step.kind == ToolKind::Look
+                    && step.state == SpineStepState::Running
+        )));
+
+        bridge.apply_run_event(
+            &RunEvent::ToolEnd {
+                run: run_id.clone(),
+                call_id: "call-1".to_owned(),
+                output: Arc::new(ToolOutput::text("ok\nline2")),
+                is_error: false,
+                parent: None,
+            },
+            50,
+        );
+        bridge.apply_run_event(
+            &RunEvent::TextDelta {
+                run: run_id.clone(),
+                parent: None,
+                delta: "Bridge projection ".to_owned(),
+            },
+            60,
+        );
+        bridge.apply_run_event(
+            &RunEvent::TextDelta {
+                run: run_id.clone(),
+                parent: None,
+                delta: "is live.".to_owned(),
+            },
+            70,
+        );
+        bridge.apply_run_event(
+            &RunEvent::RunEnd {
+                run: run_id,
+                parent: None,
+                stop: StopReason::Stop,
+                cost: 0.0,
+            },
+            80,
+        );
+
+        let summary = bridge
+            .shell
+            .runs
+            .iter()
+            .find(|r| r.id == "run-stream-1")
+            .expect("projected run after completion");
+        assert_eq!(summary.status, RunStatus::Done);
+        assert!(summary.transcript.iter().any(|item| matches!(
+            item,
+            TranscriptItem::Step { id, step }
+                if id == "call-1" && step.state == SpineStepState::Done
+        )));
+        assert!(summary.transcript.iter().any(|item| matches!(
+            item,
+            TranscriptItem::Assistant { body, .. }
+                if body == "Bridge projection is live."
+        )));
+    }
+
+    #[test]
+    fn new_run_send_message_and_cancel_translate_to_workspace_events() {
+        let mut bridge = RuneAppBridge::new(test_replica(), 1440.0);
+        bridge.apply_host_update(&HostUpdate::catalog(sample_catalog()), 10);
+
+        // Navigate to NewRun and submit a prompt -> WorkspaceEvent::NewRun
+        bridge
+            .apply_shell_action(ShellAction::Navigate(ShellRoute::NewRun), 20);
+        let draft_ev = bridge.edit_composer(25, |field| {
+            field.insert("Implement Rune bridge");
+        });
+        assert!(matches!(draft_ev, Some(WorkspaceEvent::Ui { .. })));
+        assert_eq!(bridge.shell.composer_text(), "Implement Rune bridge");
+
+        let events = bridge.apply_shell_action(ShellAction::SubmitPrompt, 30);
+        assert!(
+            events.iter().any(|ev| matches!(
+                ev,
+                WorkspaceEvent::NewRun { prompt, project, .. }
+                    if prompt == "Implement Rune bridge"
+                        && project.0 == "proj-alpha"
+            )),
+            "expected WorkspaceEvent::NewRun, got {events:?}"
+        );
+
+        // Host confirms the new run and we open it
+        let run_id = AgentRunId("run-live-9".into());
+        let run = RunView::new(run_id.clone(), "Live run", "coder", "gpt-5.4");
+        bridge.apply_host_update(&HostUpdate::Run(Box::new(run)), 40);
+        bridge.apply_shell_action(
+            ShellAction::Navigate(ShellRoute::Run("run-live-9".to_owned())),
+            45,
+        );
+
+        // Send a follow-up message -> WorkspaceEvent::Say
+        bridge.shell.set_composer_text("Add tests");
+        let say_events =
+            bridge.apply_shell_action(ShellAction::SubmitPrompt, 50);
+        assert!(
+            say_events.iter().any(|ev| matches!(
+                ev,
+                WorkspaceEvent::Say { run, text, .. }
+                    if run.0.as_ref() == "run-live-9" && text == "Add tests"
+            )),
+            "expected WorkspaceEvent::Say, got {say_events:?}"
+        );
+
+        // Stop active run -> WorkspaceEvent::Cancel
+        let cancel_events =
+            bridge.apply_shell_action(ShellAction::StopActiveRun, 60);
+        assert!(
+            cancel_events.iter().any(|ev| matches!(
+                ev,
+                WorkspaceEvent::Cancel { run } if run.0.as_ref() == "run-live-9"
+            )),
+            "expected WorkspaceEvent::Cancel, got {cancel_events:?}"
+        );
+
+        // Toggle project open -> WorkspaceEvent::OpenProjects
+        let open_ev = bridge.toggle_project_open("proj-beta");
+        assert!(matches!(open_ev, WorkspaceEvent::OpenProjects(_)));
+    }
+
+    struct PluginTestState {
+        bridge: RuneAppBridge,
+        node: Node,
+        acts: Vec<Act>,
+    }
+
+    fn plugin_test_view(
+        state: &PluginTestState,
+        _cx: &mut rune::Cx<PluginTestState>,
+    ) -> El {
+        let on_act: OnAct<PluginTestState> =
+            Rc::new(|s: &mut PluginTestState, act: Act| {
+                s.acts.push(act);
+            });
+        state
+            .bridge
+            .render_plugin_node(&state.node, 480.0, false, Some(on_act))
+    }
+
+    #[test]
+    fn render_plugin_node_renders_inside_rune_runtime_and_dispatches_act() {
+        let node = Node::row([
+            Node::text("Plugin panel"),
+            Node::button(
+                "Run check",
+                Kind::Primary,
+                ButtonSize::Small,
+                "run_check",
+                json!({ "target": "all" }),
+            ),
+        ]);
+
+        let state = PluginTestState {
+            bridge: RuneAppBridge::new(test_replica(), 1200.0),
+            node,
+            acts: Vec::new(),
+        };
+
+        let mut runtime = Runtime::new(
+            state,
+            plugin_test_view,
+            (800.0, 600.0),
+            Env::new(true, 1.0),
+        );
+        runtime.frame(0.0);
+        runtime.settle_all();
+
+        let elements = runtime.elements();
+        assert!(
+            elements.iter().any(|el| {
+                el.text
+                    .as_deref()
+                    .is_some_and(|t| t.contains("Plugin panel"))
+            }),
+            "expected rendered plugin text, got {elements:#?}"
+        );
+        assert!(
+            elements.iter().any(|el| {
+                el.text.as_deref().is_some_and(|t| t.contains("Run check"))
+            }),
+            "expected rendered plugin button, got {elements:#?}"
+        );
+
+        let button_target = elements
+            .iter()
+            .find(|el| {
+                el.text.as_deref().is_some_and(|t| t.contains("Run check"))
+            })
+            .map(|el| {
+                el.key
+                    .clone()
+                    .or_else(|| el.test_id.clone())
+                    .unwrap_or_else(|| el.path.clone())
+            })
+            .expect("plugin button target");
+        runtime
+            .try_click(&button_target)
+            .expect("click plugin button");
+        runtime.frame(0.0);
+
+        assert!(
+            runtime.state.acts.iter().any(|act| matches!(
+                act,
+                Act::Plugin { action, args }
+                    if action == "run_check" && args == &json!({ "target": "all" })
+            )),
+            "expected Act::Plugin(run_check), got {:?}",
+            runtime.state.acts
+        );
+    }
+
+    #[test]
+    fn attach_and_poll_remote_channels_drains_updates_and_flushes_events() {
+        let dir = std::env::temp_dir()
+            .join(format!("heiko-rune-bridge-remote-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("create temp dir");
+
+        let platform = Platform {
+            dir: dir.clone(),
+            scan: Arc::new(|| Ok(None)),
+            name: "RunePhone".to_owned(),
+        };
+        let channels = drive(platform).expect("start remote driver");
+        let handle = channels.handle.clone();
+
+        let mut bridge = RuneAppBridge::new(test_replica(), 390.0);
+        bridge.attach_remote_channels(channels);
+        assert!(bridge.has_remote_channels());
+
+        // Give the background Tokio remote driver a moment to emit initial
+        // cold-start RemoteOuts (PhoneName + StartPairing(Welcome)).
+        let mut total_processed = 0usize;
+        for step in 0..40 {
+            total_processed += bridge.poll_remote(100 + step);
+            if bridge.shell.route == ShellRoute::Pairing
+                && bridge.workspace.fields.phone_name.text() == "RunePhone"
+            {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert!(
+            total_processed > 0,
+            "expected cold-start RemoteOut messages from remote::drive"
+        );
+        assert_eq!(bridge.workspace.fields.phone_name.text(), "RunePhone");
+        assert_eq!(bridge.shell.route, ShellRoute::Pairing);
+
+        // Queue a shell command and verify poll_remote drains & flushes it.
+        bridge.shell.apply(ShellAction::Navigate(ShellRoute::Inbox));
+        assert!(!bridge.shell.commands.is_empty());
+        let _ = bridge.poll_remote(500);
+        assert!(bridge.shell.commands.is_empty());
+        assert_eq!(bridge.shell.route, ShellRoute::Inbox);
+
+        let _ = bridge.detach_remote_channels();
+        handle.stop();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    // -----------------------------------------------------------------------
+    // Property-based state machine (`#[hegel::state_machine]`)
+    // -----------------------------------------------------------------------
+
+    struct BridgeMachine {
+        bridge: RuneAppBridge,
+        clock: u64,
+        known_runs: Vec<String>,
+        known_projects: Vec<String>,
+        next_run_seq: u32,
+        next_call_seq: u32,
+        all_translated_events: Vec<WorkspaceEvent>,
+    }
+
+    impl BridgeMachine {
+        fn new(viewport_width: f32) -> Self {
+            Self {
+                bridge: RuneAppBridge::new(test_replica(), viewport_width),
+                clock: 1_000,
+                known_runs: Vec::new(),
+                known_projects: Vec::new(),
+                next_run_seq: 0,
+                next_call_seq: 0,
+                all_translated_events: Vec::new(),
+            }
+        }
+
+        fn tick(&mut self) -> u64 {
+            self.clock += 10;
+            self.clock
+        }
+    }
+
+    #[hegel::state_machine]
+    impl BridgeMachine {
+        #[rule(weight = 3)]
+        fn host_catalog(&mut self, tc: TestCase) {
+            let count =
+                tc.draw(gs::integers::<usize>().min_value(1).max_value(3));
+            let mut catalog = Catalog {
+                agent: "coder".to_owned(),
+                person: "tester".to_owned(),
+                ..Catalog::default()
+            };
+            let mut projects = Vec::new();
+            let mut repos = Vec::new();
+            self.known_projects.clear();
+            for i in 0..count {
+                let pid = format!("proj-{i}");
+                let rid = format!("repo-{i}");
+                self.known_projects.push(pid.clone());
+                projects.push(Project::new(
+                    pid.clone(),
+                    format!("Project {i}"),
+                    [RepoId(rid.clone())],
+                ));
+                repos.push(Repo {
+                    id: RepoId(rid),
+                    project: ProjectId(pid),
+                    name: format!("repo-{i}"),
+                    path: format!("/tmp/repo-{i}"),
+                    trunk: Some("main".to_owned()),
+                    ..Repo::default()
+                });
+            }
+            catalog.projects = projects;
+            catalog.repos = repos;
+            catalog.models.options.push(ModelOption {
+                id: "gpt-5.4".to_owned(),
+                name: Some("GPT-5.4".to_owned()),
+                context: 256_000,
+                reasoning: true,
+                efforts: Vec::new(),
+                provider: "openai".to_owned(),
+                provider_label: "OpenAI".to_owned(),
+                tier: None,
+            });
+            let now = self.tick();
+            let events = self
+                .bridge
+                .apply_host_update(&HostUpdate::catalog(catalog), now);
+            self.all_translated_events.extend(events);
+        }
+
+        #[rule(weight = 3)]
+        fn host_add_run(&mut self, tc: TestCase) {
+            self.next_run_seq += 1;
+            let id = format!("run-{}", self.next_run_seq);
+            let title = tc.draw(gs::sampled_from(vec![
+                "Fix parser",
+                "Add Rune tests",
+                "Audit CRDT",
+            ]));
+            let mut run = RunView::new(
+                AgentRunId(id.clone().into()),
+                title,
+                "coder",
+                "gpt-5.4",
+            );
+            if !self.known_projects.is_empty() {
+                let idx = tc.draw(
+                    gs::integers::<usize>()
+                        .max_value(self.known_projects.len() - 1),
+                );
+                run.project = ProjectId(self.known_projects[idx].clone());
+            }
+            let now = self.tick();
+            let events = self
+                .bridge
+                .apply_host_update(&HostUpdate::Run(Box::new(run)), now);
+            self.known_runs.push(id);
+            self.all_translated_events.extend(events);
+        }
+
+        #[rule(weight = 4)]
+        fn host_stream_run_event(&mut self, tc: TestCase) {
+            tc.assume(!self.known_runs.is_empty());
+            let idx = tc.draw(
+                gs::integers::<usize>().max_value(self.known_runs.len() - 1),
+            );
+            let run = AgentRunId(self.known_runs[idx].clone().into());
+            let kind = tc.draw(gs::integers::<u8>().max_value(3));
+            let event = match kind {
+                0 => RunEvent::TurnStart { run, turn: 1 },
+                1 => RunEvent::TextDelta {
+                    run,
+                    parent: None,
+                    delta: "chunk ".to_owned(),
+                },
+                2 => {
+                    self.next_call_seq += 1;
+                    RunEvent::ToolStart {
+                        run,
+                        call_id: format!("c-{}", self.next_call_seq),
+                        tool: Arc::from("read"),
+                        args: json!({ "path": "src/lib.rs" }),
+                        parent: None,
+                    }
+                }
+                _ => RunEvent::RunEnd {
+                    run,
+                    parent: None,
+                    stop: StopReason::Stop,
+                    cost: 0.0,
+                },
+            };
+            let now = self.tick();
+            let events = self
+                .bridge
+                .apply_host_update(&HostUpdate::Event(event), now);
+            self.all_translated_events.extend(events);
+        }
+
+        #[rule(weight = 2)]
+        fn host_ui_state(&mut self, tc: TestCase) {
+            let open = tc.draw(gs::booleans());
+            let mut ui_state = UiState::default();
+            ui_state.apply(&UiEvent {
+                plugin: "checks".to_owned(),
+                key: "panel.open".to_owned(),
+                value: Some(json!(open)),
+            });
+            let now = self.tick();
+            let events = self
+                .bridge
+                .apply_host_update(&HostUpdate::UiState(ui_state), now);
+            self.all_translated_events.extend(events);
+        }
+
+        #[rule(weight = 4)]
+        fn shell_navigate(&mut self, tc: TestCase) {
+            let route = if !self.known_runs.is_empty()
+                && tc.draw(gs::booleans())
+            {
+                let idx = tc.draw(
+                    gs::integers::<usize>()
+                        .max_value(self.known_runs.len() - 1),
+                );
+                ShellRoute::Run(self.known_runs[idx].clone())
+            } else {
+                let choices = [
+                    ShellRoute::Inbox,
+                    ShellRoute::NewRun,
+                    ShellRoute::History,
+                    ShellRoute::Models,
+                    ShellRoute::Plugins,
+                    ShellRoute::Repositories,
+                    ShellRoute::Setup,
+                    ShellRoute::Pairing,
+                ];
+                let idx = tc
+                    .draw(gs::integers::<usize>().max_value(choices.len() - 1));
+                choices[idx].clone()
+            };
+            let now = self.tick();
+            let events = self
+                .bridge
+                .apply_shell_action(ShellAction::Navigate(route), now);
+            self.all_translated_events.extend(events);
+        }
+
+        #[rule(weight = 3)]
+        fn shell_edit_and_submit_composer(&mut self, tc: TestCase) {
+            let text = tc.draw(gs::sampled_from(vec![
+                "Check build",
+                "Run clippy",
+                "/plan",
+            ]));
+            let now = self.tick();
+            if let Some(ev) = self.bridge.edit_composer(now, |field| {
+                field.set_text(text);
+            }) {
+                self.all_translated_events.push(ev);
+            }
+            if tc.draw(gs::booleans()) {
+                let now2 = self.tick();
+                let events = self
+                    .bridge
+                    .apply_shell_action(ShellAction::SubmitPrompt, now2);
+                assert!(
+                    events.iter().any(|ev| matches!(
+                        ev,
+                        WorkspaceEvent::NewRun { .. }
+                            | WorkspaceEvent::Say { .. }
+                    )),
+                    "submitting non-empty prompt must emit NewRun or Say, got {events:?}"
+                );
+                self.all_translated_events.extend(events);
+            }
+        }
+
+        #[rule(weight = 2)]
+        fn shell_stop_active_run(&mut self, _tc: TestCase) {
+            let on_run = matches!(self.bridge.shell.route, ShellRoute::Run(_));
+            let now = self.tick();
+            let events = self
+                .bridge
+                .apply_shell_action(ShellAction::StopActiveRun, now);
+            if on_run {
+                assert!(
+                    events
+                        .iter()
+                        .any(|ev| matches!(ev, WorkspaceEvent::Cancel { .. })),
+                    "StopActiveRun on a Run route must emit WorkspaceEvent::Cancel"
+                );
+            }
+            self.all_translated_events.extend(events);
+        }
+
+        #[rule(weight = 2)]
+        fn shell_select_project(&mut self, tc: TestCase) {
+            tc.assume(!self.known_projects.is_empty());
+            let idx = tc.draw(
+                gs::integers::<usize>()
+                    .max_value(self.known_projects.len() - 1),
+            );
+            let project_id = self.known_projects[idx].clone();
+            let now = self.tick();
+            let events = self.bridge.apply_shell_action(
+                ShellAction::SelectProject(project_id),
+                now,
+            );
+            self.all_translated_events.extend(events);
+        }
+
+        #[invariant(always_run)]
+        fn shell_stays_faithfully_projected_from_workspace(
+            &self,
+            _tc: TestCase,
+        ) {
+            let ws = &self.bridge.workspace;
+            let sh = &self.bridge.shell;
+
+            // 1. Route matches workspace route projection.
+            assert_eq!(sh.route, project_route(ws.route()));
+
+            // 2. Runs list matches synced.runs exactly in length, IDs, and titles.
+            assert_eq!(sh.runs.len(), ws.synced.runs.len());
+            for (proj, raw) in sh.runs.iter().zip(ws.synced.runs.iter()) {
+                assert_eq!(proj.id, raw.id.0.as_ref());
+                assert_eq!(proj.title, raw.title);
+            }
+
+            // 3. Projects list matches catalog.listed_projects() in order, IDs, and names.
+            let listed: Vec<_> = ws.synced.catalog.listed_projects().collect();
+            assert_eq!(sh.projects.len(), listed.len());
+            for (proj, raw) in sh.projects.iter().zip(listed.iter()) {
+                assert_eq!(proj.id, raw.id.0);
+                assert_eq!(proj.name, raw.name);
+                assert_eq!(
+                    proj.repo_count,
+                    ws.synced.catalog.repos_of(&raw.id).len()
+                );
+            }
+
+            // 4. Selected project matches workspace.project.
+            assert_eq!(
+                sh.selected_project.as_deref(),
+                ws.project.as_ref().map(|p| p.0.as_str())
+            );
+
+            // 5. Composer text matches workspace composer field.
+            assert_eq!(sh.composer_text(), ws.fields.composer.text());
+
+            // 6. No un-drained ShellCommands left behind after bridge actions.
+            assert!(sh.commands.is_empty());
+
+            // 7. Every translated WorkspaceEvent is valid (non-empty prompt/run id).
+            for event in &self.all_translated_events {
+                match event {
+                    WorkspaceEvent::NewRun { prompt, .. } => {
+                        assert!(!prompt.trim().is_empty());
+                    }
+                    WorkspaceEvent::Say { run, text, .. } => {
+                        assert!(!run.0.is_empty());
+                        assert!(!text.trim().is_empty());
+                    }
+                    WorkspaceEvent::Cancel { run } => {
+                        assert!(!run.0.is_empty());
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
+
+    #[hegel::test(test_cases = 100)]
+    fn bridge_state_machine_preserves_projection_and_command_translation(
+        tc: TestCase,
+    ) {
+        let width = tc.draw(gs::sampled_from(vec![390.0_f32, 900.0, 1440.0]));
+        let machine = BridgeMachine::new(width);
+        hegel::stateful::machine(machine).steps(40).run(tc);
+    }
+
+    fn plugin_ui_state_view(
+        state: &PluginTestState,
+        _cx: &mut rune::Cx<PluginTestState>,
+    ) -> El {
+        state.bridge.render_plugin_node_for_plugin(
+            "demo",
+            "demo-sec",
+            &state.node,
+            600.0,
+            false,
+            None::<OnAct<PluginTestState>>,
+        )
+    }
+
+    #[test]
+    fn render_plugin_node_for_plugin_passes_live_ui_state() {
+        let mut bridge = RuneAppBridge::new(test_replica(), 1200.0);
+        let mut ui_state = UiState::default();
+        ui_state.apply(&UiEvent {
+            plugin: "demo".to_owned(),
+            key: heiko_ui_plugin::tree::open_key("sec-1"),
+            value: Some(json!(true)),
+        });
+        bridge.apply_host_update(&HostUpdate::UiState(ui_state), 10);
+
+        let node = Node::Section {
+            id: "sec-1".to_owned(),
+            title: "Details".to_owned(),
+            open: false,
+            small: false,
+            lead: Vec::new(),
+            children: vec![Node::text("Expanded body")],
+        };
+        let ui_map: &BTreeMap<String, serde_json::Value> =
+            bridge.workspace.synced.ui_state.of("demo");
+        assert_eq!(
+            ui_map.get(&heiko_ui_plugin::tree::open_key("sec-1")),
+            Some(&json!(true))
+        );
+
+        let state = PluginTestState {
+            bridge,
+            node,
+            acts: Vec::new(),
+        };
+        let mut runtime = Runtime::new(
+            state,
+            plugin_ui_state_view,
+            (800.0, 600.0),
+            Env::new(true, 1.0),
+        );
+        runtime.frame(0.0);
+        runtime.settle_all();
+        assert!(runtime.elements().iter().any(|el| {
+            el.text
+                .as_deref()
+                .is_some_and(|t| t.contains("Expanded body"))
+        }));
+    }
+}

@@ -5587,12 +5587,17 @@ name = "heiko-ui-rune"
 version = "0.1.0"
 dependencies = [
  "hegeltest",
+ "heiko-agent",
+ "heiko-crdt",
  "heiko-ui-data",
  "heiko-ui-kit-rune",
+ "heiko-ui-plugin",
+ "heiko-ui-state",
  "heiko-ui-tree-rune",
  "rune",
  "serde",
  "serde_json",
+ "tokio",
 ]
 
 [[package]]
