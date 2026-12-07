@@ -14,7 +14,7 @@ use super::{
 use crate::{
     models::ModelChoice,
     route::Route,
-    view::{Origin, RunStatus, RunView},
+    view::{Origin, RunView},
 };
 
 impl Workspace {
@@ -222,20 +222,10 @@ impl Workspace {
         model: &ModelChoice,
         cx: &mut Context<Self>,
     ) {
-        let Some(at) = self.runs.iter().position(|view| &view.id == run) else {
-            return;
-        };
-        let mut view = self.runs.remove(at);
-        view.switch_model(&model.model, model.effort.label());
-        if self.crdt.is_closed(run) != Some(true) {
-            self.closed.remove(run);
+        if self.replica().resumed(run, prompt, pictures, model) {
+            self.bump_runs_shape();
+            self.after_update(cx);
         }
-        self.flows.start_resuming(run.clone(), view.status.clone());
-        view.push_user(prompt);
-        view.push_pictures(pictures);
-        view.status = RunStatus::Planning;
-        self.runs.insert(0, view);
-        self.after_update(cx);
     }
 
     /// The host could not go on with the run: it ends as it had, without
@@ -247,34 +237,14 @@ impl Workspace {
         title: String,
         cx: &mut Context<Self>,
     ) {
-        for view in &mut self.runs {
-            if &view.id == run {
-                view.title.clone_from(&title);
-            }
-            for child in &mut view.children {
-                if &child.id == run {
-                    child.title.clone_from(&title);
-                }
-            }
-        }
+        self.replica().retitle(run, &title);
         cx.notify();
     }
 
     pub fn resume_failed(&mut self, run: &RunId, cx: &mut Context<Self>) {
-        let Some(status) = self.flows.resume_failed(run) else {
-            return;
-        };
-        if let Some(view) = self.runs.iter_mut().find(|view| &view.id == run) {
-            view.status = status;
-            if matches!(view.items.last(), Some(crate::view::Item::Pictures(_)))
-            {
-                view.items.pop();
-            }
-            if matches!(view.items.last(), Some(crate::view::Item::User(_))) {
-                view.items.pop();
-            }
+        if self.replica().resume_failed(run) {
+            self.after_update(cx);
         }
-        self.after_update(cx);
     }
 
     /// Whether the composer's message goes on with the open, finished

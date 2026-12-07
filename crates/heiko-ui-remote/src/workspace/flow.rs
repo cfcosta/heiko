@@ -175,7 +175,7 @@ impl RunFlow {
 ///
 /// Entries are pruned automatically whenever a run returns to `Idle`.
 #[derive(Default)]
-pub(crate) struct RunFlows {
+pub struct RunFlows {
     entries: HashMap<RunId, RunFlow>,
 }
 

@@ -6,21 +6,6 @@ use super::*;
 pub(super) const MAX_BRANCH_CODE: usize = 16;
 
 impl Workspace {
-    /// Caps [`Workspace::branch_code`] before inserting `keep` so long
-    /// sessions do not retain unbounded comparison diffs.
-    pub(super) fn trim_branch_code(&mut self, keep: &(RunId, RunId)) {
-        while self.branch_code.len() >= MAX_BRANCH_CODE
-            && !self.branch_code.contains_key(keep)
-        {
-            let Some(victim) =
-                self.branch_code.keys().find(|k| *k != keep).cloned()
-            else {
-                break;
-            };
-            self.branch_code.remove(&victim);
-        }
-    }
-
     /// The code of a comparison, as the host found it.
     pub fn set_branch_code(
         &mut self,
@@ -29,9 +14,7 @@ impl Workspace {
         code: CodeState,
         cx: &mut Context<Self>,
     ) {
-        let key = (main.clone(), fork.clone());
-        self.trim_branch_code(&key);
-        self.branch_code.insert(key, code);
+        self.replica().set_branch_code(main, fork, code);
         cx.notify();
     }
 
@@ -75,7 +58,7 @@ impl Workspace {
             self.pr_title
                 .update(cx, |input, cx| input.set_text(title, cx));
         }
-        self.pull_requests.insert(run.clone(), pr);
+        self.replica().set_pull_request(run, pr);
         cx.notify();
     }
 
@@ -86,16 +69,14 @@ impl Workspace {
         state: PrState,
         cx: &mut Context<Self>,
     ) {
-        if matches!(state, PrState::Failed(_)) {
+        let failed = matches!(state, PrState::Failed(_));
+        if failed {
             self.forget_answer_of(run);
         }
-        if let Some(pr) = self.pull_requests.get_mut(run) {
-            pr.state = state;
+        if self.replica().set_pull_request_state(run, state) {
             self.settle_inbox(cx);
             cx.notify();
-        } else if matches!(state, PrState::Failed(_))
-            && self.route == Route::PullRequest(run.clone())
-        {
+        } else if failed && self.route == Route::PullRequest(run.clone()) {
             // Preparing the draft failed: leave the loading screen only on
             // the device that opened it.
             self.back(cx);
@@ -110,21 +91,7 @@ impl Workspace {
         prs: usize,
         cx: &mut Context<Self>,
     ) {
-        if let Some(pr) = self.pull_requests.get_mut(run) {
-            if let Some((number, url)) = pr.state.number_and_url() {
-                let url = url.to_owned();
-                pr.state = PrState::Merged { number, url };
-            }
-            for sibling in &mut pr.siblings {
-                if let Some((number, url)) = sibling.state.number_and_url() {
-                    let url = url.to_owned();
-                    sibling.state = PrState::Merged { number, url };
-                }
-            }
-        }
-        if let Some(view) = self.runs.iter_mut().find(|view| &view.id == run) {
-            view.ending = Some(Ending::Merged { prs });
-        }
+        self.replica().set_pull_request_merged(run, prs);
         self.settle_inbox(cx);
         cx.notify();
     }

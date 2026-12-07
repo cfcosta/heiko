@@ -3,18 +3,15 @@
 use std::time::Duration;
 
 use gpui::Context;
-use heiko_agent::{
-    event::{RunEvent, StopReason},
-    tool::RunId,
-};
-use heiko_crdt::{dot::Hlc, store::JoinSemilattice as _};
+use heiko_agent::{event::RunEvent, tool::RunId};
+use heiko_crdt::dot::Hlc;
 
 use super::{
     ClassAStamp,
     SystemBars,
     Workspace,
     WorkspaceEvent,
-    fork::{inherited_items, replies},
+    fork::replies,
 };
 use crate::{
     catalog::Catalog,
@@ -23,7 +20,7 @@ use crate::{
     setup::SetupStep,
     theme::PHONE_MAX,
     update::HostUpdate,
-    view::{ChildKind, ChildRun, Ending, Origin, RunUpdate, RunView},
+    view::{RunUpdate, RunView},
 };
 
 impl WorkspaceEvent {
@@ -136,17 +133,17 @@ impl Workspace {
         self.hlc.tick(now)
     }
 
-    /// Projects the winning Class A CRDT values into the workspace's visible
-    /// `ui_state`, `closed`, and `catalog.models.settings`.
-    pub(crate) fn project_class_a(&mut self) {
-        self.crdt.project_ui(&mut self.ui_state);
-        self.crdt.project_closed(&mut self.closed);
-        self.crdt.project_hidden(&mut self.catalog);
-        self.crdt
-            .project_model_settings(&mut self.catalog.models.settings);
+    pub(crate) fn sync_next_model(&mut self) {
         if !self.next_model_picked {
             self.next_model = self.catalog.models.default_for("coder");
         }
+    }
+
+    /// Projects the winning Class A CRDT values into the workspace's visible
+    /// `ui_state`, `closed`, and `catalog.models.settings`.
+    pub(crate) fn project_class_a(&mut self) {
+        self.replica().project_class_a();
+        self.sync_next_model();
     }
 
     /// The `ClassAState.drafts` key for what `self.composer` is currently
@@ -258,15 +255,10 @@ impl Workspace {
         run: RunId,
         cx: &mut Context<Self>,
     ) {
-        let stamp = self.tick_hlc();
-        let replica = self.hlc.replica();
-        let delta = self.crdt.set_closed(&run, true, replica, stamp);
-        self.project_class_a();
+        let event = self.replica().stamp_close_run(run);
+        self.sync_next_model();
         self.bump_runs_shape();
-        cx.emit(WorkspaceEvent::CloseRun {
-            run,
-            class_a: Some(ClassAStamp::new(stamp, Some(delta))),
-        });
+        cx.emit(event);
     }
 
     pub fn set_catalog(&mut self, catalog: Catalog, cx: &mut Context<Self>) {
@@ -277,14 +269,9 @@ impl Workspace {
             self.query
                 .update(cx, |input, cx| input.set_text(sample, cx));
         }
-        self.closed.extend(catalog.closed_runs.iter().cloned());
-        crate::plugins::know(&catalog.plugins);
         let signed_in = !self.catalog.pull_requests && catalog.pull_requests;
-        self.catalog = catalog;
-        // Re-project winning Class A CRDT state so a stale Catalog broadcast
-        // never overwrites a newer local edit to `closed` or `models.settings`.
-        self.project_class_a();
-        self.catalog.settle_projects();
+        self.replica().set_catalog(catalog);
+        self.sync_next_model();
         self.restore_projects();
         self.rebuild_plugin_keys();
         if signed_in {
@@ -320,25 +307,9 @@ impl Workspace {
 
     /// Adds a run at the top of the list and opens it. A fork is listed
     /// under the run it came from, too.
-    pub fn push_run(&mut self, mut run: RunView, cx: &mut Context<Self>) {
+    pub fn push_run(&mut self, run: RunView, cx: &mut Context<Self>) {
         let id = run.id.clone();
-        // A fork is the conversation up to its turn, then its own.
-        if let Origin::Fork { from, turn } = &run.origin
-            && let Some(parent) = self.run(from)
-        {
-            let inherited = inherited_items(parent, *turn);
-            run.items.splice(0..0, inherited);
-            run.turn = run.turn.max(*turn);
-        }
-        if let Origin::Fork { from, .. } = &run.origin
-            && let Some(parent) =
-                self.runs.iter_mut().find(|view| &view.id == from)
-        {
-            parent
-                .children
-                .push(ChildRun::of(&run, ChildKind::Fork, None));
-        }
-        self.runs.insert(0, run);
+        self.replica().push_run(run);
         self.bump_runs_shape();
         self.navigate(Route::Run(id), cx);
     }
@@ -359,18 +330,6 @@ impl Workspace {
     fn apply_update(&mut self, update: HostUpdate, cx: &mut Context<Self>) {
         match update {
             HostUpdate::Event(event) => self.apply_event(&event, cx),
-            HostUpdate::Reasoned {
-                run,
-                secs,
-                answered,
-            } => {
-                if let Some(view) =
-                    self.runs.iter_mut().find(|view| view.id == run)
-                {
-                    view.reasoned(secs, answered);
-                }
-                cx.notify();
-            }
             HostUpdate::History(runs) => self.add_history(runs, cx),
             HostUpdate::Run(run) => self.push_run(*run, cx),
             HostUpdate::Catalog(catalog) => self.set_catalog(*catalog, cx),
@@ -393,33 +352,8 @@ impl Workspace {
             HostUpdate::LandingPreview { run, preview } => {
                 self.set_landing_preview(&run, preview, cx)
             }
-            HostUpdate::Forecast { run, forecast } => {
-                if let Some(view) =
-                    self.runs.iter_mut().find(|view| view.id == run)
-                {
-                    view.forecast = forecast;
-                }
-                cx.notify();
-            }
             HostUpdate::Landed { run, landing } => {
                 self.landed(&run, landing, cx)
-            }
-            HostUpdate::RepoForecast {
-                run,
-                repo,
-                added,
-                removed,
-                forecast,
-            } => {
-                if let Some(view) =
-                    self.runs.iter_mut().find(|view| view.id == run)
-                {
-                    let landing = view.landing_in(&repo);
-                    landing.added = added;
-                    landing.removed = removed;
-                    landing.forecast = forecast;
-                }
-                cx.notify();
             }
             HostUpdate::Dropped { run, result } => {
                 self.dropped(&run, result, cx)
@@ -445,73 +379,18 @@ impl Workspace {
             HostUpdate::BranchCode { main, fork, code } => {
                 self.set_branch_code(&main, &fork, code, cx)
             }
-            HostUpdate::Steered { run, text } => {
-                // A message opens a closed conversation again unless a newer
-                // `CloseRun` already won in the Class A CRDT.
-                if self.crdt.is_closed(&run) != Some(true)
-                    && self.closed.remove(&run)
-                {
-                    self.bump_runs_shape();
-                }
-                self.flows.steer(run, text);
-                cx.notify();
-            }
             HostUpdate::Resumed {
                 run,
                 prompt,
                 model,
                 pictures,
             } => self.resumed(&run, prompt, pictures, &model, cx),
-            HostUpdate::Pictures { run, pictures } => {
-                if let Some(view) =
-                    self.runs.iter_mut().find(|view| view.id == run)
-                {
-                    view.push_pictures(pictures);
-                }
-                cx.notify();
-            }
             HostUpdate::Picture {
                 picture,
                 data,
                 error,
             } => self.picture_came(&picture, data, error.as_deref(), cx),
             HostUpdate::ResumeFailed(run) => self.resume_failed(&run, cx),
-            HostUpdate::PluginRecord { run, plugin, body }
-            | HostUpdate::PluginFold { run, plugin, body } => {
-                // Pluginless phones apply the computer's `PluginFolded`
-                // instead of consulting the local plugin registry.
-                if !self.draws_remote_views() {
-                    if let Some(view) =
-                        self.runs.iter_mut().find(|view| view.id == run)
-                        && let Some((state, effects)) =
-                            view.fold_collecting(&plugin, &body)
-                        && self.mirrored
-                    {
-                        cx.emit(HostUpdate::PluginFolded {
-                            run,
-                            plugin,
-                            state,
-                            effects,
-                        });
-                    }
-                    cx.notify();
-                }
-            }
-            HostUpdate::PluginFolded {
-                run,
-                plugin,
-                state,
-                effects,
-            } => {
-                if self.draws_remote_views() {
-                    if let Some(view) =
-                        self.runs.iter_mut().find(|view| view.id == run)
-                    {
-                        view.apply_fold_effects(&plugin, state, &effects);
-                    }
-                    cx.notify();
-                }
-            }
             HostUpdate::Views { answers } => self.take_views(answers, cx),
             HostUpdate::Called {
                 id,
@@ -540,32 +419,53 @@ impl Workspace {
                 self.restore(*synced, cx);
                 self.ask_views_again();
             }
-            HostUpdate::Ui(event) => {
-                self.ui_state.apply(&event);
-                cx.notify();
-            }
-            HostUpdate::UiState(state) => {
-                self.ui_state = state;
-                self.project_class_a();
-                cx.notify();
-            }
-            HostUpdate::ClassADelta(delta) => {
-                if let Some(max) = delta.max_hlc() {
-                    let now = self.now();
-                    self.hlc.receive(max, now);
-                }
-                let closed_changed = !delta.closed.is_empty();
-                self.crdt.join(*delta);
-                self.project_class_a();
-                self.sync_composer_draft(cx);
-                if closed_changed {
+            update @ (HostUpdate::Reasoned { .. }
+            | HostUpdate::Forecast { .. }
+            | HostUpdate::RepoForecast { .. }
+            | HostUpdate::Steered { .. }
+            | HostUpdate::Pictures { .. }
+            | HostUpdate::PluginRecord { .. }
+            | HostUpdate::PluginFold { .. }
+            | HostUpdate::PluginFolded { .. }
+            | HostUpdate::Ui(_)
+            | HostUpdate::UiState(_)
+            | HostUpdate::ClassADelta(_)
+            | HostUpdate::BranchKept(_)) => {
+                let out = self.replica().apply_update(&update);
+                if out.runs_shape_changed {
                     self.bump_runs_shape();
                 }
-                cx.notify();
-            }
-            HostUpdate::BranchKept(run) => {
-                self.kept_branch = Some(run);
-                cx.notify();
+                if self.mirrored {
+                    for echoed in out.mirror_updates {
+                        cx.emit(echoed);
+                    }
+                }
+                if let Some(ev) = out.close_run {
+                    cx.emit(ev);
+                }
+                match &update {
+                    HostUpdate::UiState(_) => {
+                        self.sync_next_model();
+                        cx.notify();
+                    }
+                    HostUpdate::ClassADelta(_) => {
+                        self.sync_next_model();
+                        self.sync_composer_draft(cx);
+                        cx.notify();
+                    }
+                    HostUpdate::PluginRecord { .. }
+                    | HostUpdate::PluginFold { .. } => {
+                        if !self.draws_remote_views() {
+                            cx.notify();
+                        }
+                    }
+                    HostUpdate::PluginFolded { .. } => {
+                        if self.draws_remote_views() {
+                            cx.notify();
+                        }
+                    }
+                    _ => cx.notify(),
+                }
             }
             HostUpdate::MerkleReply { .. }
             | HostUpdate::MerklePut { .. }
@@ -586,23 +486,12 @@ impl Workspace {
         HostUpdate::Snapshot(Box::new(self.synced()))
     }
 
-    /// Shows `runs` in place of the ones shown, as a host that
-    /// reconnected has them; the screen stays if its run is still there.
-    pub(super) fn replace_runs(
-        &mut self,
-        runs: Vec<RunView>,
-        cx: &mut Context<Self>,
-    ) {
-        self.runs = runs;
+    pub(super) fn settle_replaced_runs(&mut self, cx: &mut Context<Self>) {
         let live: std::collections::HashSet<&RunId> =
             self.runs.iter().map(|run| &run.id).collect();
         self.run_ui.retain_live(&live);
         self.open_notes.retain(|(id, _)| live.contains(id));
         self.landings.retain_live(&live);
-        self.pull_requests.retain(|id, _| live.contains(id));
-        self.proposed.retain(|id| live.contains(id));
-        self.branch_code
-            .retain(|(a, b), _| live.contains(a) && live.contains(b));
         if self
             .current
             .as_ref()
@@ -622,12 +511,11 @@ impl Workspace {
 
     /// Adds runs from earlier sessions below the ones already shown.
     pub fn add_history(&mut self, runs: Vec<RunView>, cx: &mut Context<Self>) {
-        for run in runs {
-            if self.run(&run.id).is_none() {
-                // What happened while heiko was closed is not news.
-                self.run_ui.set_seen(&run.id, replies(&run));
-                self.runs.push(run);
-            }
+        let prev_len = self.runs.len();
+        self.replica().add_history(runs);
+        for run in &self.runs[prev_len..] {
+            // What happened while heiko was closed is not news.
+            self.run_ui.set_seen(&run.id, replies(run));
         }
         if self.current.is_none() {
             self.current = self.runs.first().map(|run| run.id.clone());
@@ -640,182 +528,30 @@ impl Workspace {
     /// the parent that lists it as a child.
     pub fn apply_event(&mut self, event: &RunEvent, cx: &mut Context<Self>) {
         self.watch_reasoning(event, cx);
-        if Self::is_streaming_delta(event) {
-            let fold_plugins = !self.draws_remote_views();
-            let mut folded = Vec::new();
-            for run in &mut self.runs {
-                if let Some((plugin, state, effects)) =
-                    run.apply_with_plugins(event, fold_plugins)
-                {
-                    folded.push((run.id.clone(), plugin, state, effects));
-                }
-            }
+        let out = self.replica().apply_event(event);
+        if out.is_streaming_delta {
             if self.mirrored {
-                for (run, plugin, state, effects) in folded {
-                    cx.emit(HostUpdate::PluginFolded {
-                        run,
-                        plugin,
-                        state,
-                        effects,
-                    });
+                for echoed in out.mirror_updates {
+                    cx.emit(echoed);
                 }
             }
             cx.notify();
             return;
         }
-        if matches!(
-            event,
-            RunEvent::RunStart { .. }
-                | RunEvent::RunEnd { .. }
-                | RunEvent::TurnStart { .. }
-        ) {
+        if out.runs_shape_changed {
             self.bump_runs_shape();
         }
-        let mut child_title: Option<(RunId, String)> = None;
-        // A sub-agent is a chat of its own (ADR 0009), started on the
-        // task its parent's call handed it.
-        if let RunEvent::RunStart {
-            run,
-            parent: Some(parent),
-            agent,
-            call,
-        } = event
-            && self.run(run).is_none()
-            && let Some(view) = self.run(parent)
-        {
-            // The call may be the model's or one a tool made, such as a
-            // codemode script's.
-            let spawn_args = call
-                .as_deref()
-                .and_then(|call| view.call(call))
-                .filter(|(tool, _)| *tool == heiko_ui_plugin::vcs::SPAWN)
-                .map(|(_, args)| args);
-            let task = spawn_args
-                .and_then(|args| args.get("task")?.as_str())
-                .map(str::to_owned)
-                .unwrap_or_default();
-            let explicit_title = spawn_args
-                .and_then(|args| args.get("title")?.as_str())
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-                .map(str::to_owned);
-            let plain = crate::titles::placeholder_plain(&task);
-            let title = if let Some(explicit) = explicit_title {
-                explicit
-            } else if self.draws_remote_views() {
-                plain.clone()
-            } else {
-                crate::titles::placeholder(&task)
-            };
-            let mut child = RunView::new(
-                run.clone(),
-                title.clone(),
-                agent.to_string(),
-                view.model.clone(),
-            )
-            .in_run_of(view)
-            .with_origin(Origin::SubAgent {
-                parent: parent.clone(),
-            });
-            // A sub-agent works on its caller's issue (ADR 0075).
-            child.issue = view.issue.clone();
-            child.update(RunUpdate::User(task));
-            // Newest first, as the sidebar lists a run's children.
-            self.runs.insert(0, child);
-            if !self.draws_remote_views() && title != plain {
-                child_title = Some((run.clone(), title));
-            }
-        }
-        let fold_plugins = !self.draws_remote_views();
-        let mut folded = Vec::new();
-        for run in &mut self.runs {
-            if let Some((plugin, state, effects)) =
-                run.apply_with_plugins(event, fold_plugins)
-            {
-                folded.push((run.id.clone(), plugin, state, effects));
-            }
-        }
-        if let Some((run, title)) = child_title {
-            self.apply(HostUpdate::Titled { run, title }, cx);
-        }
         if self.mirrored {
-            for (run, plugin, state, effects) in folded {
-                cx.emit(HostUpdate::PluginFolded {
-                    run,
-                    plugin,
-                    state,
-                    effects,
-                });
+            for echoed in out.mirror_updates {
+                cx.emit(echoed);
             }
         }
-        // A fork that finishes waits in its parent's chat, to land or
-        // be dropped.
-        if let RunEvent::RunEnd { run, .. } = event
-            && let Some(Origin::Fork { from, .. }) =
-                self.run(run).map(|view| view.origin.clone())
-            && let Some(parent) =
-                self.runs.iter_mut().find(|view| view.id == from)
-        {
-            parent.fork_finished(run);
+        if let Some(ev) = out.close_run {
+            self.sync_next_model();
+            cx.emit(ev);
         }
-        // A sub-agent that failed or was stopped was dropped: its chat
-        // closes. One that finished stays until its work lands.
-        if let RunEvent::RunEnd { run, stop, .. } = event
-            && matches!(stop, StopReason::Cancelled | StopReason::Error(_))
-            && self.run(run).is_some_and(|view| {
-                matches!(view.origin, Origin::SubAgent { .. })
-            })
-        {
-            if let Some(view) =
-                self.runs.iter_mut().find(|view| view.id == *run)
-            {
-                view.ending = Some(Ending::Dropped);
-            }
-            if self.draws_remote_views() {
-                if self.crdt.is_closed(run) != Some(false) {
-                    self.closed.insert(run.clone());
-                }
-            } else if self.closed.insert(run.clone()) {
-                self.emit_close_run(run.clone(), cx);
-            }
-        }
-        // What it did not read, the host sends again if the run stopped
-        // on its own, as a message that resumes it.
-        if let RunEvent::RunEnd { run, .. } = event {
-            self.flows.run_ended(run);
-        }
-        match event {
-            // The run read one message it was steered with: it is in the
-            // transcript now.
-            RunEvent::Steered { run, text } => {
-                self.flows.steered(run, text);
-            }
-            RunEvent::RunStart { run, .. } => {
-                self.flows.run_started(run);
-            }
-            // Top-level or nested, at any depth: a script's `vcs_land`
-            // proposes as the model's does. A set, so a nested call and
-            // the call that made it propose once.
-            RunEvent::ToolEnd { run, call_id, .. }
-                if self
-                    .run(run)
-                    .is_some_and(|view| view.proposes_landing(call_id)) =>
-            {
-                self.proposed.insert(run.clone());
-            }
-            // A run that proposed its landing stopped: its landing card
-            // opens for the person to confirm (ADR 0014). Cancelled or
-            // failed, its proposal goes with it: resumed, it proposes
-            // again or lands nothing. The proposal is removed first, so
-            // it goes whichever way the run ended.
-            RunEvent::RunEnd { run, stop, .. }
-                if self.proposed.remove(run)
-                    && *stop == StopReason::Stop
-                    && !self.draws_remote_views() =>
-            {
-                self.preview_landing(run, cx);
-            }
-            _ => {}
+        if let Some(run) = out.preview_landing {
+            self.preview_landing(&run, cx);
         }
         self.after_update(cx);
     }

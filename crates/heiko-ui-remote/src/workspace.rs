@@ -70,8 +70,6 @@ use crate::{
         ChildKind,
         CodeState,
         Ending,
-        Item,
-        LandedCard,
         LandingRecord,
         Origin,
         RunStatus,
@@ -117,6 +115,7 @@ mod run_ui;
 mod submit;
 mod synced;
 
+pub use flow::RunFlows;
 use keys::CONTEXT;
 pub use keys::{
     ResolvedPluginKey,
@@ -124,7 +123,7 @@ pub use keys::{
     reserved_keystrokes,
     resolve_plugin_keys,
 };
-pub use synced::Synced;
+pub use synced::{AppliedEvent, AppliedUpdate, ReplicaRole, Synced};
 
 /// Causal Class A metadata carried directly on a Class A [`WorkspaceEvent`].
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]

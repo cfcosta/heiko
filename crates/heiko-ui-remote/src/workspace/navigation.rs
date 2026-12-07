@@ -105,8 +105,11 @@ impl Workspace {
             let (main, fork) = (main.clone(), fork.clone());
             let key = (main.clone(), fork.clone());
             if !self.branch_code.contains_key(&key) {
-                self.trim_branch_code(&key);
-                self.branch_code.insert(key, CodeState::Loading);
+                self.replica().set_branch_code(
+                    &main,
+                    &fork,
+                    CodeState::Loading,
+                );
                 cx.emit(WorkspaceEvent::CompareCode { main, fork });
             }
         }

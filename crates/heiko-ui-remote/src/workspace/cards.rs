@@ -116,7 +116,7 @@ impl Workspace {
         result: Result<heiko_store::Table, String>,
         cx: &mut Context<Self>,
     ) {
-        self.query_result = Some(result);
+        self.replica().set_query_result(result);
         cx.notify();
     }
 

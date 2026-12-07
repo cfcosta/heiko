@@ -795,20 +795,12 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         let id = project.id.clone();
-        if !project.hidden && self.mirrored {
-            let delta = self.crdt.show_project(id.as_str());
+        let delta = self.replica().add_repo(project, repo);
+        if self.mirrored
+            && let Some(delta) = delta
+        {
             cx.emit(crate::update::HostUpdate::ClassADelta(Box::new(delta)));
         }
-        match self.catalog.project_mut(&id) {
-            Some(listed) => *listed = project,
-            None => self.catalog.projects.push(project),
-        }
-        let name = repo.name.clone();
-        match self.catalog.repo_mut(&name) {
-            Some(listed) => *listed = repo,
-            None => self.catalog.repos.push(repo),
-        }
-        self.catalog.settle_projects();
         if self.catalog.is_listed_project(&id) {
             self.open_projects.insert(id.clone());
             self.project = Some(id);

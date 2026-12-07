@@ -33,16 +33,10 @@ impl Workspace {
         prompt: Option<String>,
         cx: &mut Context<Self>,
     ) {
-        let Some(at) = self.runs.iter().position(|view| &view.id == run) else {
-            return;
-        };
-        let mut view = self.runs.remove(at);
-        self.closed.remove(run);
-        self.flows.start_resuming(run.clone(), view.status.clone());
-        view.items.extend(prompt.map(Item::Heiko));
-        view.status = RunStatus::Planning;
-        self.runs.insert(0, view);
-        cx.notify();
+        if self.replica().heiko_starts(run, prompt) {
+            self.bump_runs_shape();
+            cx.notify();
+        }
     }
 
     /// The work a call of `run` left going ended
@@ -57,13 +51,8 @@ impl Workspace {
         turn: bool,
         cx: &mut Context<Self>,
     ) {
-        if let Some(view) = self.runs.iter_mut().find(|view| &view.id == run) {
-            // A turn heiko starts reads it as its prompt, which no event
-            // brings back; a steer comes back as the run reads it.
-            view.call_ended(ended, text.filter(|_| !turn));
-        }
-        if turn {
-            self.heiko_starts(run, None, cx);
+        if self.replica().call_ended(run, ended, text, turn) {
+            self.bump_runs_shape();
         }
         cx.notify();
     }
@@ -105,17 +94,8 @@ impl Workspace {
             Ok(landing) => landing,
             Err(error) => {
                 self.forget_answer_of(run);
-                // One that works in several repositories keeps what it
-                // has in the others: its card says which one failed.
-                let home = self
-                    .run(run)
-                    .filter(|view| view.repos.len() > 1)
-                    .and_then(|view| view.repos.first().cloned());
-                match home {
-                    Some(home) => self.landing_failed(run, &home, error),
-                    None => {
-                        self.landings.finish_landing_err(run, error);
-                    }
+                if !self.replica().landed_err(run, error.clone()) {
+                    self.landings.finish_landing_err(run, error);
                 }
                 cx.notify();
                 return;
@@ -124,50 +104,14 @@ impl Workspace {
         // The person who just asked for it follows it to its parent; a
         // chat that waited in the queue lands while they are elsewhere.
         let asked = self.landings.finish_landing_ok(run);
-        let Some(child) = self.run(run) else {
+        let Some((parent, close_run)) = self.replica().landed_ok(run, landing)
+        else {
             return;
         };
-        let parent = match &child.origin {
-            Origin::Fork { from, .. } => Some(from.clone()),
-            Origin::SubAgent { parent } => Some(parent.clone()),
-            Origin::Root => None,
-        };
-        let card = LandedCard::from_record(LandingRecord {
-            from: run.0.to_string(),
-            title: child.title.clone(),
-            landing,
-            recovered: false,
-            kept: false,
-            repo: None,
-        });
-        let changes = card.changes.len();
-        if let Some(parent) = &parent
-            && let Some(view) =
-                self.runs.iter_mut().find(|view| &view.id == parent)
-        {
-            view.items.retain(
-                |item| !matches!(item, Item::ForkReady { fork } if fork == run),
-            );
-            view.items.push(Item::Landed(card));
-        }
-        // One that works in several repositories landed in each at
-        // once (ADR 0076).
-        if let Some(view) = self.runs.iter_mut().find(|view| &view.id == run) {
-            view.landed_everywhere_now();
-            view.ending = Some(Ending::Landed {
-                on: parent.clone().unwrap_or_else(|| run.clone()),
-                changes,
-            });
-        }
-        // Every interface applies this alike; the host keeps it closed. On a
-        // phone, do not override a newer Class A reopen (`is_closed == false`).
-        if self.draws_remote_views() {
-            if self.crdt.is_closed(run) != Some(false) {
-                self.closed.insert(run.clone());
-            }
-        } else {
-            self.closed.insert(run.clone());
-            self.emit_close_run(run.clone(), cx);
+        self.bump_runs_shape();
+        if let Some(ev) = close_run {
+            self.sync_next_model();
+            cx.emit(ev);
         }
         // Asked for from the inbox, the inbox stays.
         if asked && !matches!(self.route, Route::Inbox { .. }) {
@@ -175,20 +119,8 @@ impl Workspace {
                 Some(parent) => self.navigate(Route::Run(parent), cx),
                 None => self.navigate(Route::inbox(), cx),
             }
-        }
-    }
-
-    /// `run`'s landing in `repo` did not happen, for `error`.
-    fn landing_failed(
-        &mut self,
-        run: &RunId,
-        repo: &heiko_ui_plugin::RepoId,
-        error: String,
-    ) {
-        self.forget_answer_of(run);
-        if let Some(view) = self.runs.iter_mut().find(|view| &view.id == run) {
-            view.settle_landings();
-            view.landing_in(repo).failed = Some(error);
+        } else {
+            cx.notify();
         }
     }
 
@@ -200,42 +132,11 @@ impl Workspace {
         record: LandingRecord,
         cx: &mut Context<Self>,
     ) {
-        let run = RunId(record.from.as_str().into());
-        let Some(parent) = self
-            .run(&run)
-            .and_then(|child| child.origin.parent().cloned())
-        else {
-            return;
-        };
-        let changes = record.landing.changes.len();
-        if let Some(view) = self.runs.iter_mut().find(|view| view.id == parent)
-        {
-            view.items.retain(
-                |item| !matches!(item, Item::ForkReady { fork } if *fork == run),
-            );
-            let shown = view.items.iter().any(
-                |item| matches!(item, Item::Landed(card) if card.from == run),
-            );
-            if !shown {
-                view.items
-                    .push(Item::Landed(LandedCard::from_record(record)));
-            }
+        if let Some(ev) = self.replica().landing_finished(record) {
+            self.sync_next_model();
+            cx.emit(ev);
         }
-        if let Some(view) = self.runs.iter_mut().find(|view| view.id == run) {
-            view.landed_everywhere_now();
-            view.ending = Some(Ending::Landed {
-                on: parent,
-                changes,
-            });
-        }
-        if self.draws_remote_views() {
-            if self.crdt.is_closed(&run) != Some(false) {
-                self.closed.insert(run.clone());
-            }
-        } else {
-            self.closed.insert(run.clone());
-            self.emit_close_run(run, cx);
-        }
+        self.bump_runs_shape();
         cx.notify();
     }
 
@@ -247,24 +148,7 @@ impl Workspace {
         record: LandingRecord,
         cx: &mut Context<Self>,
     ) {
-        let run = RunId(record.from.as_str().into());
-        let Some(parent) = self
-            .run(&run)
-            .and_then(|child| child.origin.parent().cloned())
-        else {
-            return;
-        };
-        let card = LandedCard::from_record(record);
-        for view in self.runs.iter_mut() {
-            if view.id == parent {
-                view.items.retain(
-                    |item| !matches!(item, Item::ForkReady { fork } if *fork == run),
-                );
-            }
-            if view.id == parent || view.id == run {
-                view.items.push(Item::Landed(card.clone()));
-            }
-        }
+        self.replica().landed_itself(record);
         cx.notify();
     }
 
@@ -300,30 +184,11 @@ impl Workspace {
             return;
         }
         let asked = self.landings.finish_dropping_ok(run);
-        let parent = self.run(run).and_then(|child| match &child.origin {
-            Origin::Fork { from, .. } => Some(from.clone()),
-            Origin::SubAgent { parent } => Some(parent.clone()),
-            Origin::Root => None,
-        });
-        if let Some(view) = parent.as_ref().and_then(|parent| {
-            self.runs.iter_mut().find(|view| &view.id == parent)
-        }) {
-            view.items.retain(
-                |item| !matches!(item, Item::ForkReady { fork } if fork == run),
-            );
-        }
-        if let Some(view) = self.runs.iter_mut().find(|view| &view.id == run) {
-            view.ending = Some(Ending::Dropped);
-        }
-        // Every interface applies this alike; the host keeps it closed. On a
-        // phone, do not override a newer Class A reopen (`is_closed == false`).
-        if self.draws_remote_views() {
-            if self.crdt.is_closed(run) != Some(false) {
-                self.closed.insert(run.clone());
-            }
-        } else {
-            self.closed.insert(run.clone());
-            self.emit_close_run(run.clone(), cx);
+        let (parent, close_run) = self.replica().dropped_ok(run);
+        self.bump_runs_shape();
+        if let Some(ev) = close_run {
+            self.sync_next_model();
+            cx.emit(ev);
         }
         // Asked for from the inbox, the inbox stays.
         let from_inbox = matches!(self.route, Route::Inbox { .. });
@@ -331,6 +196,8 @@ impl Workspace {
             (asked && !from_inbox) || self.route == Route::Run(run.clone())
         }) {
             self.navigate(Route::Run(parent), cx);
+        } else {
+            cx.notify();
         }
     }
 
@@ -360,10 +227,7 @@ impl Workspace {
         for waiting in &queue {
             self.landings.cancel(&RunId(waiting.run.as_str().into()));
         }
-        if let Some(view) = self.runs.iter_mut().find(|view| &view.id == main) {
-            view.landing_queue = queue;
-            view.main_conflicts = conflicts;
-        }
+        self.replica().set_landing_queue(main, queue, conflicts);
         cx.notify();
     }
 
