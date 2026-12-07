@@ -386,9 +386,9 @@ function checks.fold(state, record, answer, shown)
 	end
 	local detail
 	if record.hold ~= nil and record.max_holds ~= nil then
-		detail = "before_stop · continuation " .. record.hold .. " / " .. record.max_holds
+		detail = "continuation " .. record.hold .. " / " .. record.max_holds
 	else
-		detail = "before_stop · " .. checks.two(record.score)
+		detail = checks.two(record.score)
 	end
 	note(state, said .. record.rule .. ' ("' .. record.text .. '")', detail, "warn", {
 		kind = kind,

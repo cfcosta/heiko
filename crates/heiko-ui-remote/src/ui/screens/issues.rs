@@ -214,7 +214,7 @@ pub fn render(
         return ui::screen(
             "issues",
             compact,
-            ui::empty("No plugin keeps this project's issues.", t),
+            ui::empty("Issues aren't enabled for this project.", t),
         )
         .into_any_element();
     };

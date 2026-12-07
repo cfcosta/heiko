@@ -108,7 +108,7 @@ local function message_tree(said, state)
 	end
 	local first = heiko.text.first_line(said.text)
 	first = string.gsub(string.sub(first, #goal.CONTINUATION_PREFIX + 1), "%.+$", "")
-	return ui.toned(said({ text = first, detail = "before_stop" }), "neutral")
+	return ui.toned(first, "neutral")
 end
 
 -- Whether each of the goal's checks was met, oldest first.

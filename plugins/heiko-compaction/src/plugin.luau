@@ -371,7 +371,7 @@ local function compact_in_context(view, model, env)
 		files,
 		model,
 		env,
-		"Compacted while idle, before the prompt cache expired"
+		"Compacted while idle"
 	)
 end
 

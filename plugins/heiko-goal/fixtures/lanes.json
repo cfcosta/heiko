@@ -41,29 +41,41 @@
     },
     "notes": {
       "g0": {
-        "checks": [false],
+        "checks": [
+          false
+        ],
         "detail": "check 1 · turn 9 · p 0.12 · continuing 1 of 2",
         "kind": "not_met",
         "text": "the goal is not met yet",
         "tone": "warn"
       },
       "g1": {
-        "checks": [false, false],
+        "checks": [
+          false,
+          false
+        ],
         "detail": "check 2 · turn 11 · p 0.11 · continuing 2 of 2",
         "kind": "not_met",
         "text": "the goal is not met yet",
         "tone": "warn"
       },
       "g2": {
-        "checks": [false, false, false],
+        "checks": [
+          false,
+          false,
+          false
+        ],
         "detail": "check 3 · turn 13 · p 0.11 · not continuing",
         "kind": "not_met",
         "text": "the goal is not met yet",
         "tone": "warn"
       },
       "g3": {
-        "checks": [false, false, false],
-        "detail": "before_stop",
+        "checks": [
+          false,
+          false,
+          false
+        ],
         "kind": "stopped",
         "text": "stopped the goal: out of continuations, and it is not met",
         "tone": "bad"
@@ -303,7 +315,12 @@
               }
             ]
           ],
-          "widths": [0.6, 4, 1.5, 1.5]
+          "widths": [
+            0.6,
+            4,
+            1.5,
+            1.5
+          ]
         }
       ],
       "piece": "stack"

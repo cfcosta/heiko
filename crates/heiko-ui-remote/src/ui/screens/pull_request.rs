@@ -346,7 +346,7 @@ fn draft(
                     .flex()
                     .flex_col()
                     .gap(sp(2.))
-                    .child(field_label("Description, written from the run", t))
+                    .child(field_label("Description", t))
                     .child(
                         div()
                             .id("pr-description")

@@ -385,7 +385,7 @@ end
 function goal.stopped(state, why)
 	state.goal = goal.machine:step(state.goal, { event = "stop", why = why })
 	local said = why == "budget" and "out of budget" or "out of continuations"
-	note(state, "stopped the goal: " .. said .. ", and it is not met", "before_stop", "bad", "stopped")
+	note(state, "stopped the goal: " .. said .. ", and it is not met", nil, "bad", "stopped")
 end
 
 -- More continuations (and budget, when `budget` is given), and the goal active again.

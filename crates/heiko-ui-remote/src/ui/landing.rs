@@ -306,8 +306,8 @@ pub fn controls(
                 format!("Drop {}?", run.title),
                 actions,
                 vec![
-                    "Its changes are abandoned and it closes.".into(),
-                    "The operation log still has them.".into(),
+                    "Its changes will be discarded and this fork will close."
+                        .into(),
                 ],
                 true,
                 hang,

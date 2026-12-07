@@ -2115,7 +2115,7 @@ fn rewrite(
     t: &Theme,
 ) -> AnyElement {
     let did = if idle {
-        "Compacted while idle, before the prompt cache expired"
+        "Compacted while idle"
     } else {
         "Rewrote the context"
     };

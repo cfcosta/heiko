@@ -223,7 +223,7 @@ impl Workspace {
                                 .truncate()
                                 .text_color(t.text_soft)
                                 .child(format!(
-                                    "\u{201c}{text}\u{201d}. Lands after this tool batch."
+                                    "\u{201c}{text}\u{201d} — sends after the current step."
                                 )),
                         ),
                 )

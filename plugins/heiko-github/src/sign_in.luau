@@ -139,7 +139,7 @@ function sign_in.step(state, token)
 		at = "before_repositories",
 		title = "GitHub",
 		heading = heading,
-		detail = "heiko clones the repositories you pick next from GitHub, pushes to them and opens pull requests. The sign-in stays in heiko's secret store, readable only by you.",
+		detail = "Clone repositories, push changes, and open pull requests.",
 		body = sign_in.form(state, token, true),
 	}
 end

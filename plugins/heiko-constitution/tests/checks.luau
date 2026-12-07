@@ -167,7 +167,7 @@ t.case("a final answer that breaks a rule goes back until the cap", function()
 	t.equal(held.decision, "continue")
 	t.equal(has(held.message, "rule R6"), true, held.message)
 	t.equal(r:before_stop(stop("Done. cargo test: 12 passed.")), nil)
-	t.equal(r.state.notes.c0.detail, "before_stop · continuation 1 / 3")
+	t.equal(r.state.notes.c0.detail, "continuation 1 / 3")
 	local held_note = r.state.notes.c0.held
 	t.equal({ held_note.kind, held_note.rule, held_note.hold, held_note.max_holds }, { "held", "R6", 1, 3 })
 	t.equal(r.state.stats.held, { "R6" })

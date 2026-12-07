@@ -333,9 +333,9 @@ impl Workspace {
                         .px(sp(3.5))
                         .pt(sp(2.5))
                         .pb(sp(1.))
-                        .child(ui::mono(
+                        .child(ui::text(
                             option.provider_label.clone(),
-                            Type::MICRO,
+                            Type::LABEL,
                             t.dim,
                         ))
                         .into_any_element(),
@@ -418,9 +418,9 @@ impl Workspace {
                     .border_b_1()
                     .border_color(t.border_strong)
                     .child(self.model_search.clone())
-                    .child(ui::mono(
+                    .child(ui::text(
                         format!("on your {}", models.access.label),
-                        Type::MICRO,
+                        Type::CAPTION,
                         t.dim,
                     )),
             )
@@ -462,7 +462,7 @@ impl Workspace {
                                 ui::text("Reasoning", Type::CAPTION, t.muted)
                                     .flex_1(),
                             )
-                            .child(ui::mono(
+                            .child(ui::text(
                                 match (&target, live) {
                                     (PickerTarget::Run(_), true) => {
                                         "from your next message, once this run stops"
@@ -472,7 +472,7 @@ impl Workspace {
                                     }
                                     _ => "for the run",
                                 },
-                                Type::MICRO,
+                                Type::CAPTION,
                                 t.dim,
                             )),
                     )

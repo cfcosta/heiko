@@ -282,11 +282,6 @@ fn list(
                 .min_h(size::TOP_BAR)
                 .px(sp(2.))
                 .child(ui::sub_heading("Built in", t))
-                .child(ui::badge(
-                    ws.catalog.built_in().count().to_string(),
-                    false,
-                    t,
-                ))
                 .children(yours),
         )
         // Choices first: who fills a slot several plugins can.
@@ -783,11 +778,6 @@ fn reach(row: &Row<'_>, t: &Theme) -> Option<AnyElement> {
                     })
                     .collect(),
                 t,
-            ))
-            .child(div().typeset(Type::CAPTION).text_color(t.dim).child(
-                "What the plugin declares. heiko calls only its seams, gives \
-                 it only its services and takes only its slots; the rest \
-                 is a statement, not a limit, for a plugin built into it.",
             ))
             .into_any_element(),
     )

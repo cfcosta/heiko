@@ -63,9 +63,7 @@ pub fn render(
         rows.push(
             ui::feed_row_of(
                 ui::status_icon(State::Idle, t),
-                div()
-                    .text_color(t.dim)
-                    .child("No plugin changed this run's plan."),
+                div().text_color(t.dim).child("Default settings used."),
                 None,
                 t,
             )
@@ -96,15 +94,10 @@ pub fn render(
     let chat = ui::thread(compact).child(
         ui::thread_column()
             .child(ui::sub_heading("Preparing the run", t))
-            .child(ui::feed(feed, t))
-            .child(div().typeset(Type::SMALL).text_color(t.dim).child(
-                "The effort holds until the run stops. Your next \
-                         message is scored again, on whatever model it goes \
-                         to.",
-            )),
+            .child(ui::feed(feed, t)),
     );
     let props = ui::prop_group(
-        Some("Plan after start".into()),
+        Some("Run settings".into()),
         plan.iter()
             .map(|field| {
                 ui::prop_row(

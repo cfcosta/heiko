@@ -485,8 +485,7 @@ fn paired(ws: &Workspace, t: &Theme, cx: &mut Context<Workspace>) -> Div {
         .child(div().flex().child(ui::status_icon(State::Met, t)))
         .child(heading_block(
             format!("Paired with {}", computer_name(computer)),
-            "This phone now has its own key, kept in its keystore. You can \
-             revoke it from your computer at any time.",
+            "You can revoke this phone from your computer at any time.",
             t,
         ))
         .child(

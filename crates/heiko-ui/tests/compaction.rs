@@ -272,7 +272,7 @@ fn an_idle_chat_is_compacted_from_its_cache() {
     let luau = view.plugin_states[heiko_luau_plugins::NAME].json();
     assert_eq!(
         luau["rewrites"]["rewrite-0"]["says"].as_str(),
-        Some("Compacted while idle, before the prompt cache expired")
+        Some("Compacted while idle")
     );
     assert!(
         luau["rewrites"]["rewrite-0"]["body"]

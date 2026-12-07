@@ -222,7 +222,7 @@ pub fn render(
         .flex_col()
         .px(sp(6.))
         .pb(sp(8.))
-        .child(ui::section_title("Ask the store", t))
+        .child(ui::section_title("Query runs", t))
         .child(
             div()
                 .mt(sp(2.))
@@ -348,10 +348,6 @@ fn query_result(result: &Result<heiko_store::Table, String>, t: &Theme) -> Div {
         .mt(sp(4.))
         .flex()
         .flex_col()
-        .border_1()
-        .border_color(t.border)
-        .rounded(crate::theme::radius::CARD)
-        .overflow_hidden()
         .child(ui::table_head(cells(&table.columns), &align, &weights, t))
         .children(table.rows.iter().map(|row| {
             ui::table_row(cells(row), &align, &weights, t).min_h(size::ROW)

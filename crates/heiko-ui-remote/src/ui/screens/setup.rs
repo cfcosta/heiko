@@ -124,6 +124,8 @@ pub fn render(
         .flex_col();
     let page = if compact {
         column.px(sp(4.)).pt(sp(6.)).pb(sp(8.))
+    } else if matches!(step, SetupStep::Repos) {
+        column.px(sp(6.)).pt(sp(8.)).pb(sp(8.))
     } else {
         column.px(sp(6.)).pt(sp(16.)).pb(sp(12.))
     };
@@ -422,14 +424,6 @@ fn headline(
         .child(rise(motion, "sub", 40, ui::description(sub.to_owned(), t)))
 }
 
-/// Quiet words under a screen: where things are kept.
-fn footnote(text: impl Into<SharedString>, t: &Theme) -> Div {
-    div()
-        .typeset(Type::CAPTION)
-        .text_color(t.dim)
-        .child(text.into())
-}
-
 /// A row of actions, or a column of them on a phone.
 fn actions(compact: bool) -> Div {
     div()
@@ -562,10 +556,7 @@ fn welcome(
             "Connect a forge",
             "Clone what you pick, open pull requests.",
         ),
-        (
-            "Pick repositories",
-            "Cloned into heiko's storage, with every turn versioned.",
-        ),
+        ("Pick repositories", "Choose repositories to work on."),
     ];
     let rows = steps
         .into_iter()
@@ -577,9 +568,8 @@ fn welcome(
         .child(headline(
             motion,
             (
-                "Coding agents on your repositories",
-                "heiko runs agents on the repositories you choose. Every turn \
-                 is a change you can go back to, fork or compare.",
+                "Set up heiko",
+                "Connect a model provider and choose repositories to work in.",
             ),
             compact,
             t,
@@ -588,9 +578,7 @@ fn welcome(
             motion,
             "steps",
             80,
-            group("Three steps", Some("about a minute".into()), t)
-                .mt(sp(8.))
-                .children(rows),
+            group("Steps", None, t).mt(sp(8.)).children(rows),
         ))
         .child(rise(
             motion,
@@ -601,19 +589,6 @@ fn welcome(
                     cx.listener(|ws, _, _, cx| ws.start_setup_steps(cx)),
                 ),
             ),
-        ))
-        .child(rise(
-            motion,
-            "note",
-            160,
-            footnote(
-                format!(
-                    "Tokens stay in {}, readable only by you",
-                    ws.setup.config
-                ),
-                t,
-            )
-            .mt(sp(5.)),
         ))
 }
 
@@ -772,29 +747,41 @@ fn repos(
             ),
         )
         .children(status_row)
-        .children(rows)
-        .when(hidden > 0 || ws.repos_expanded, |list| {
-            let label = if ws.repos_expanded {
-                "Show fewer".to_owned()
-            } else {
-                format!("Show {hidden} more")
-            };
-            list.child(
-                div().flex().py(sp(2.)).child(
-                    div()
-                        .id("repos-more")
-                        .child(ui::btn(
-                            label,
-                            BtnKind::Ghost,
-                            BtnSize::Small,
-                            t,
-                        ))
-                        .on_click(cx.listener(|ws, _, _, cx| {
-                            ws.toggle_repos_expanded(cx)
-                        })),
-                ),
-            )
-        });
+        .child(
+            div()
+                .id("setup-repo-rows")
+                .flex()
+                .flex_col()
+                .when(!compact, |list| {
+                    list.max_h(px(340.))
+                        .overflow_y_scroll()
+                        .border_b_1()
+                        .border_color(t.border)
+                })
+                .children(rows)
+                .when(hidden > 0 || ws.repos_expanded, |list| {
+                    let label = if ws.repos_expanded {
+                        "Show fewer".to_owned()
+                    } else {
+                        format!("Show {hidden} more")
+                    };
+                    list.child(
+                        div().flex().py(sp(2.)).child(
+                            div()
+                                .id("repos-more")
+                                .child(ui::btn(
+                                    label,
+                                    BtnKind::Ghost,
+                                    BtnSize::Small,
+                                    t,
+                                ))
+                                .on_click(cx.listener(|ws, _, _, cx| {
+                                    ws.toggle_repos_expanded(cx)
+                                })),
+                        ),
+                    )
+                }),
+        );
     let into = ws.adding_into(cx);
     let needs_project_name =
         matches!(ws.adding_to, crate::workspace::AddTo::New(_))
@@ -802,6 +789,15 @@ fn repos(
     let can_create_empty =
         matches!(into, Some(crate::workspace::AddTo::New(_)));
     let can_submit = !needs_project_name && (count > 0 || can_create_empty);
+    let action_label = match (&ws.adding_to, count) {
+        (crate::workspace::AddTo::New(_), 0) => "Create project".to_owned(),
+        (crate::workspace::AddTo::Project(_), 0) => {
+            "Add repositories".to_owned()
+        }
+        (crate::workspace::AddTo::Own, 0) => "Clone repositories".to_owned(),
+        (_, 1) => "Clone 1 repository".to_owned(),
+        (_, n) => format!("Clone {n} repositories"),
+    };
     div()
         .flex()
         .flex_col()
@@ -813,45 +809,26 @@ fn repos(
                     crate::workspace::AddTo::Project(_) => "Add a repository",
                     crate::workspace::AddTo::Own => "Pick repositories",
                 },
-                "heiko clones each into its own storage, as a jj \
-                 repository. Runs work there, never in your checkouts.",
+                "Choose repositories for this project.",
             ),
             compact,
             t,
         ))
-        .child(rise(motion, "list", 80, list.mt(sp(8.))))
+        .child(rise(motion, "list", 80, list.mt(sp(6.))))
         .child(rise(
             motion,
             "actions",
             120,
             actions(compact)
-                .mt(sp(7.))
+                .mt(sp(5.))
                 .child(
-                    main_action(
-                        "clone",
-                        if needs_project_name {
-                            "Name your project".to_owned()
-                        } else {
-                            match count {
-                                0 if can_create_empty => {
-                                    "Create project".to_owned()
-                                }
-                                0 => "Pick a repository".to_owned(),
-                                1 => "Clone 1 repository".to_owned(),
-                                n => format!("Clone {n} repositories"),
-                            }
-                        },
-                        compact,
-                        t,
-                    )
-                    .when(!can_submit, |button| button.opacity(0.5))
-                    .on_click(cx.listener(
-                        move |ws, _, _, cx| {
+                    main_action("clone", action_label, compact, t)
+                        .when(!can_submit, |button| button.opacity(0.5))
+                        .on_click(cx.listener(move |ws, _, _, cx| {
                             if can_submit {
                                 ws.clone_selected(cx)
                             }
-                        },
-                    )),
+                        })),
                 )
                 .child(
                     way_on("repos-skip", "Skip for now", compact, t).on_click(
@@ -859,9 +836,6 @@ fn repos(
                     ),
                 ),
         ))
-        .child(
-            footnote(format!("Cloned into {}", ws.setup.storage), t).mt(sp(5.)),
-        )
 }
 
 /// What a choice between providers calls a step's provider: the name the
@@ -1166,11 +1140,7 @@ fn ready(
         .flex_col()
         .child(headline(
             motion,
-            (
-                "Start your first run",
-                "Describe a task. heiko works on a new change in the \
-                 repository; open a pull request when you like the result.",
-            ),
+            ("Start your first run", "Describe a task."),
             compact,
             t,
         ))

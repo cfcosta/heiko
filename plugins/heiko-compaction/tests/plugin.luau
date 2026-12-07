@@ -223,7 +223,7 @@ t.case("an idle chat is summarized in its own conversation", function()
 	t.equal(asked[1].instructions, nil)
 	t.equal(asked[1].task, compaction.in_context_request(false))
 	t.equal(rewrite.rewrite.keep, { 4 })
-	t.equal(rewrite.rewrite.says, "Compacted while idle, before the prompt cache expired")
+	t.equal(rewrite.rewrite.says, "Compacted while idle")
 	t.equal(contains(rewrite.rewrite.insert[1].text, "idle summary"), true)
 	-- The next one updates the summary the conversation opens with.
 	local next = { user(rewrite.rewrite.insert[1].text), { role = "assistant", text = "done", tokens = 1 }, user("next"), {

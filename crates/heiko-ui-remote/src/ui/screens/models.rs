@@ -73,23 +73,15 @@ pub fn render(
     } else {
         (&WEIGHTS, &["Model", "Context", "In the picker"])
     };
-    let mut table = div()
-        .flex()
-        .flex_col()
-        .mt(sp(2.))
-        .border_1()
-        .border_color(t.border)
-        .rounded(crate::theme::radius::CARD)
-        .overflow_hidden()
-        .child(ui::table_head(
-            titles
-                .iter()
-                .map(|title| title.into_any_element())
-                .collect(),
-            &[],
-            weights,
-            t,
-        ));
+    let mut table = div().flex().flex_col().mt(sp(2.)).child(ui::table_head(
+        titles
+            .iter()
+            .map(|title| title.into_any_element())
+            .collect(),
+        &[],
+        weights,
+        t,
+    ));
     let mut current_provider: Option<&str> = None;
     for option in &models.options {
         if group_by_provider

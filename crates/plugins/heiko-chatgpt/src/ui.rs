@@ -225,11 +225,9 @@ fn step(_: &AtSetup, view: &mut ViewCx<'_, ChatGptUi>) -> Option<SetupView> {
                     },
                 },
             )]));
-            body.push(Node::quiet("heiko can't read your conversations"));
             (
                 "Connect heiko to ChatGPT",
-                "Runs use your ChatGPT plan through OpenAI's Responses API. One \
-                 sign-in in the browser; nothing to paste, no key to keep.",
+                "Sign in with your ChatGPT Plus or Pro account in the browser.",
                 link(LinkState::Idle, Some("plan usage"), "not connected"),
                 body,
             )
@@ -259,10 +257,6 @@ fn step(_: &AtSetup, view: &mut ViewCx<'_, ChatGptUi>) -> Option<SetupView> {
                 oauth_paste_input(
                     "chatgpt-callback",
                     "http://localhost:1455/auth/callback?…",
-                ),
-                Node::quiet(
-                    "listening on this machine · nothing is saved until the \
-                     browser comes back",
                 ),
             ],
         ),

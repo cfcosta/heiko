@@ -140,7 +140,7 @@ end
 function M.board_page(params, _model, _env)
 	local ok, all = pcall(issues.all, heiko.store)
 	if not ok then
-		return ui.empty("Issues need the plugin's store.")
+		return ui.empty("Issues are unavailable.")
 	end
 	if view_of(params) == "beads" then
 		return ui.stack({
