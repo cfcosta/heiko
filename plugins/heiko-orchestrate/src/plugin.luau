@@ -7,47 +7,31 @@
 -- instructions and read each other's prompt cache (ADR 0022).
 local heiko = require("heiko")
 
-local ORCHESTRATE = "You lead this run's work as an orchestrator. "
-	.. "Handle simple requests directly yourself — quick questions, reading a few files, status checks, "
-	.. "small targeted edits, and coordination. Do not spawn sub-agents for "
-	.. "trivial lookups or one-off checks. Delegate substantial work with "
-	.. "`spawn`: multi-file implementation or refactoring, deep research, "
-	.. "long test or benchmark runs, or independent tasks that genuinely "
-	.. "benefit from running side by side. Always give each `spawn` a short "
-	.. "3-6 word `title` describing its goal (never instructions like "
-	.. "'Do not edit files'). When you spawn sub-agents, end your turn while "
-	.. "they work; as each lands, heiko starts a turn of yours with what it "
-	.. "did so you can check it against what was asked, resolve any "
-	.. "conflicts, commit, and decide what comes next."
+local ORCHESTRATE = "Sub-agent mechanics (`spawn`): each sub-agent runs "
+	.. "asynchronously in its own isolated snapshot of your committed workspace "
+	.. "(up to 8 at once). Forked sub-agents inherit this conversation and "
+	.. "reuse your prompt cache when kept on your model; `fresh = true` starts "
+	.. "clean from `task` alone; `land = false` keeps candidate commits beside "
+	.. "yours instead of landing on top. Give each `spawn` a 3-6 word goal "
+	.. "`title`, end your turn while active sub-agents work, and reserve "
+	.. "`spawn` for substantial or parallel tasks."
 
 local POLICY = {
 	max_running = 8,
 	only_main_spawns = "A sub-agent starts no sub-agents of its own; do this work here, and say in your answer what is left for the run that started you.",
 	report_end = "This message is from heiko, not the person: "
-		.. "your sub-agents came back. Check what landed against what the person "
-		.. "asked, resolve any conflicts and commit, then handle any small "
-		.. "follow-up directly or spawn substantial next steps and end your "
-		.. "turn while they work. Tell the person in a line or two what landed, "
-		.. "what failed, and what you started. When nothing is left to do, say "
-		.. "the request is done.",
-	spawn_description_template = "Delegate substantial work (multi-file "
-		.. "coding, deep research, long test/benchmark runs, or parallel "
-		.. "subtasks) to a sub-agent, and go on at once: nothing waits for it. "
-		.. "Do not use `spawn` for simple lookups, reading a file, or small "
-		.. "edits you can do directly. Always pass a short 3-6 word `title` "
-		.. "naming the goal. It forks this conversation, so it knows what you "
-		.. "know and `task` can be short; with `fresh` it starts from `task` "
-		.. "alone. With `land` false its commits stay beside yours, for "
-		.. "candidates you compare before taking one. It works in a chat of its "
-		.. "own on a copy of your committed code: {commit_first}. Up to "
-		.. "{max_running} run at once; give each its own part, so their changes "
-		.. "clash little. Spawn only the substantial tasks that can start now, "
-		.. "then end your turn: when one finishes, its commits land on top of "
-		.. "yours and heiko starts a turn of yours with what it did. Changes "
-		.. "that clash with yours land as conflicts for you to resolve. It runs "
-		.. "on your model and effort unless `model` or `effort` say otherwise; "
-		.. "another model cannot reuse your prompt cache, so it reads this whole "
-		.. "conversation at full price.",
+		.. "your sub-agents came back. Review what landed against the request, "
+		.. "resolve any conflicts, commit when ready, and either finish "
+		.. "directly or spawn any remaining independent work.",
+	spawn_description_template = "Start an asynchronous sub-agent on an "
+		.. "isolated copy of your committed workspace ({commit_first}; up to "
+		.. "{max_running} concurrent). Reserve for substantial or parallel "
+		.. "work rather than trivial lookups or small edits. Always pass a 3-6 "
+		.. "word goal `title`. By default it forks this conversation and reuses "
+		.. "your prompt cache on the same model (switching `model` misses the "
+		.. "cache); `fresh = true` starts from `task` alone; `land = false` "
+		.. "keeps commits beside yours for comparison instead of landing them "
+		.. "on top when finished.",
 	title_description = "Short 3-6 word title for this sub-agent's chat in "
 		.. "the sidebar and crew tray (e.g. 'Audit cache isolation'). Describe "
 		.. "the goal, not instructions like 'Do not edit files'.",
@@ -66,8 +50,8 @@ local POLICY = {
 	forwarded_header_template = "This message is from heiko, not the person: "
 		.. "the person wrote to sub-agent `{title}` ({run}) after its last turn, "
 		.. "so it never read this. Its work is yours now: take it as written to you.",
-	finished_template = "Sub-agent `{title}` ({run}) finished.\n\n{answer}\n\n{note}{unread}",
-	failed_template = "Sub-agent `{title}` ({run}) came back with nothing to land: {failed}.{unread}",
+	finished_template = "Sub-agent `{title}` ({run}) finished.{meter}\n\n{answer}\n\n{note}{unread}",
+	failed_template = "Sub-agent `{title}` ({run}) came back with nothing to land: {failed}.{meter}{unread}",
 }
 
 return heiko.plugin({

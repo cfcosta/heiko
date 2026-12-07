@@ -6,8 +6,9 @@ t.case("every run but a sub-agent leads its work and is told so once", function(
 	local out = main:start({ input = "build the feature" })
 	t.equal(type(out), "table")
 	t.equal(#out.context, 1)
-	t.equal(string.find(out.context[1], "work as an orchestrator", 1, true) ~= nil, true)
-	t.equal(string.find(out.context[1], "Handle simple requests directly", 1, true) ~= nil, true)
+	t.equal(string.find(out.context[1], "Sub-agent mechanics (`spawn`)", 1, true) ~= nil, true)
+	t.equal(string.find(out.context[1], "isolated snapshot", 1, true) ~= nil, true)
+	t.equal(string.find(out.context[1], "$", 1, true), nil, "never includes dollar amounts")
 	t.equal(heiko.values.opt(out.instructions), nil, "must stay out of instructions to preserve shared prompt cache")
 	-- Resuming does not re-inject the orchestration prompt until a
 	-- conversation-dropping compaction clears it.
@@ -24,7 +25,7 @@ t.case("every run but a sub-agent leads its work and is told so once", function(
 	local chat = t.run({ kind = "chat" })
 	local led = chat:start({ input = "hello" })
 	t.equal(type(led), "table")
-	t.equal(string.find(led.context[1], "work as an orchestrator", 1, true) ~= nil, true)
+	t.equal(string.find(led.context[1], "Sub-agent mechanics (`spawn`)", 1, true) ~= nil, true)
 	t.equal(t.run({ kind = "sub_agent" }):start({ input = "hello" }), nil, "a sub-agent gets no orchestration context")
 
 	-- A fork carries its parent's note in the conversation it forks: it is
@@ -86,6 +87,8 @@ t.case("fills heiko.sub-agent-policy with concurrency cap and templates", functi
 	t.equal(plugin.fills, { "heiko.sub-agent-policy" })
 	t.equal(plugin.sub_agent_policy.max_running, 8)
 	t.equal(string.find(plugin.sub_agent_policy.report_end, "your sub-agents came back", 1, true) ~= nil, true)
+	t.equal(string.find(plugin.sub_agent_policy.finished_template, "{meter}", 1, true) ~= nil, true)
+	t.equal(string.find(plugin.sub_agent_policy.failed_template, "{meter}", 1, true) ~= nil, true)
 	t.equal(
 		string.find(plugin.sub_agent_policy.spawn_description_template, "{max_running}", 1, true) ~= nil,
 		true

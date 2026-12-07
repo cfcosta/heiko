@@ -263,23 +263,23 @@ impl Host {
             let run = RunId(waiting.run.as_str().into());
             let end = waiting.sub_agent.clone().unwrap_or_default();
             let unread = policy.unread_note(&end.unread);
+            let record = self.store.run(&run.0).await.ok().flatten();
+            let meter = record
+                .as_ref()
+                .map(heiko_ui_plugin::sub_agent_policy::format_run_meter)
+                .unwrap_or_default();
             if let Some(failed) = &end.failed {
                 sections.push(policy.format_failed(
                     &waiting.title,
                     &waiting.run,
                     failed,
+                    &meter,
                     &unread,
                 ));
                 continue;
             }
-            let answer = self
-                .store
-                .run(&run.0)
-                .await
-                .ok()
-                .flatten()
-                .and_then(|record| record.result)
-                .unwrap_or_default();
+            let answer =
+                record.and_then(|record| record.result).unwrap_or_default();
             if let Some(kept) = &end.kept {
                 let limit = end.limit.as_deref().and_then(limit_of);
                 let note = self
@@ -289,6 +289,7 @@ impl Host {
                 sections.push(policy.format_finished(
                     &waiting.title,
                     &waiting.run,
+                    &meter,
                     &answer,
                     &note,
                     &unread,
@@ -310,6 +311,7 @@ impl Host {
             sections.push(policy.format_finished(
                 &waiting.title,
                 &waiting.run,
+                &meter,
                 &answer,
                 &note,
                 &unread,

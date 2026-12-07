@@ -1802,6 +1802,11 @@ fn what_waits_lands_after_a_main_turn_that_finishes_slowly() {
         .block_on(host.sub_agent_ended(&children[0], Vec::new()))
         .unwrap();
     let prompt = first.resolve.expect("heiko's turn reports the first");
+    assert!(
+        prompt.contains("[sub-agent] model ") && prompt.contains(" out tokens"),
+        "expected token/turn receipt in sub-agent report: {prompt}"
+    );
+    assert!(!prompt.contains('$'), "{prompt}");
     let second = host
         .block_on(host.sub_agent_ended(&children[1], Vec::new()))
         .unwrap();
@@ -2959,7 +2964,7 @@ fn main_chats_and_sub_agents_send_the_same_prefix() {
     let first = |request: &heiko_testing::scripted::Request| {
         format!("{:?}", request.transcript.first())
     };
-    assert!(first(main).contains("work as an orchestrator"));
+    assert!(first(main).contains("Sub-agent mechanics (`spawn`)"));
     assert!(first(main).contains("function tools.vcs_land("));
     for (kind, other) in [("sub-agent", sub_agent), ("chat", chat)] {
         assert_eq!(names(other), names(main), "{kind}'s tool order");

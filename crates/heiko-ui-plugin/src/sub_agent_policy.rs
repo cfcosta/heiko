@@ -20,11 +20,9 @@ pub const DEFAULT_ONLY_MAIN_SPAWNS: &str = "A sub-agent starts no \
 
 /// Default closing paragraph appended to main-chat sub-agent drain reports.
 pub const DEFAULT_REPORT_END: &str = "This message is from heiko, not the \
-    person: your sub-agents came back. Check what landed against what the \
-    person asked, resolve any conflicts and commit, then spawn what comes \
-    next (follow-ups, fixes, tests) and end your turn while they work. Tell \
-    the person in a line or two what landed, what failed, and what you \
-    started. When nothing is left to do, say the request is done.";
+    person: your sub-agents came back. Review what landed against the request, \
+    resolve any conflicts, commit when ready, and either finish directly or \
+    spawn any remaining independent work.";
 
 /// Declarative sub-agent orchestration policy filled by `heiko.sub-agent-policy`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -55,10 +53,10 @@ pub struct SubAgentConfig {
     /// Header for unread messages forwarded directly to main (`{title}`, `{run}`).
     pub forwarded_header_template: String,
     /// Report section template for a finished/kept sub-agent
-    /// (`{title}`, `{run}`, `{answer}`, `{note}`, `{unread}`).
+    /// (`{title}`, `{run}`, `{meter}`, `{answer}`, `{note}`, `{unread}`).
     pub finished_template: String,
     /// Report section template for a failed/retained sub-agent
-    /// (`{title}`, `{run}`, `{failed}`, `{unread}`).
+    /// (`{title}`, `{run}`, `{failed}`, `{meter}`, `{unread}`).
     pub failed_template: String,
 }
 
@@ -69,25 +67,15 @@ impl Default for SubAgentConfig {
             only_main_spawns: DEFAULT_ONLY_MAIN_SPAWNS.to_owned(),
             report_end: DEFAULT_REPORT_END.to_owned(),
             spawn_description_template:
-                "Delegate substantial work (multi-file \
-                coding, deep research, long test/benchmark runs, or parallel \
-                subtasks) to a sub-agent, and go on at once: nothing waits for \
-                it. Do not use `spawn` for simple lookups, reading a file, or \
-                small edits you can do directly. Always pass a short 3-6 word \
-                `title` naming the goal. It forks this conversation, so it \
-                knows what you know and `task` can be short; with `fresh` it \
-                starts from `task` alone. With `land` false its commits stay \
-                beside yours, for candidates you compare before taking one. It \
-                works in a chat of its own on a copy of your committed code: \
-                {commit_first}. Up to {max_running} run at once; give each its \
-                own part, so their changes clash little. Spawn only the \
-                substantial tasks that can start now, then end your turn: when \
-                one finishes, its commits land on top of yours and heiko \
-                starts a turn of yours with what it did. Changes that clash \
-                with yours land as conflicts for you to resolve. It runs on \
-                your model and effort unless `model` or `effort` say \
-                otherwise; another model cannot reuse your prompt cache, so it \
-                reads this whole conversation at full price."
+                "Start an asynchronous sub-agent on an isolated copy of your \
+                committed workspace ({commit_first}; up to {max_running} \
+                concurrent). Reserve for substantial or parallel work rather \
+                than trivial lookups or small edits. Always pass a 3-6 word \
+                goal `title`. By default it forks this conversation and reuses \
+                your prompt cache on the same model (switching `model` misses \
+                the cache); `fresh = true` starts from `task` alone; \
+                `land = false` keeps commits beside yours for comparison \
+                instead of landing them on top when finished."
                     .to_owned(),
             title_description:
                 "Short 3-6 word title for this sub-agent's chat \
@@ -120,11 +108,12 @@ impl Default for SubAgentConfig {
                 its last turn, so it never read this. Its work is yours now: \
                 take it as written to you."
                 .to_owned(),
-            finished_template: "Sub-agent `{title}` ({run}) finished.\n\n\
+            finished_template:
+                "Sub-agent `{title}` ({run}) finished.{meter}\n\n\
                 {answer}\n\n{note}{unread}"
-                .to_owned(),
+                    .to_owned(),
             failed_template: "Sub-agent `{title}` ({run}) came back with \
-                nothing to land: {failed}.{unread}"
+                nothing to land: {failed}.{meter}{unread}"
                 .to_owned(),
         }
     }
@@ -177,13 +166,20 @@ impl SubAgentConfig {
         &self,
         title: &str,
         run: &str,
+        meter: &str,
         answer: &str,
         note: &str,
         unread: &str,
     ) -> String {
+        let meter_line = if meter.is_empty() {
+            String::new()
+        } else {
+            format!("\n{meter}")
+        };
         self.finished_template
             .replace("{title}", title)
             .replace("{run}", run)
+            .replace("{meter}", &meter_line)
             .replace("{answer}", answer)
             .replace("{note}", note)
             .replace("{unread}", unread)
@@ -195,14 +191,34 @@ impl SubAgentConfig {
         title: &str,
         run: &str,
         failed: &str,
+        meter: &str,
         unread: &str,
     ) -> String {
+        let meter_line = if meter.is_empty() {
+            String::new()
+        } else {
+            format!("\n{meter}")
+        };
         self.failed_template
             .replace("{title}", title)
             .replace("{run}", run)
             .replace("{failed}", failed)
+            .replace("{meter}", &meter_line)
             .replace("{unread}", unread)
     }
+}
+
+/// Compact 1-line resource receipt (`model | turns | in / out tokens`) for a
+/// completed sub-agent's [`heiko_store::RunRecord`]. Never includes dollar amounts.
+pub fn format_run_meter(record: &heiko_store::RunRecord) -> String {
+    let turns = record.turns.max(0);
+    let turn_word = if turns == 1 { "turn" } else { "turns" };
+    format!(
+        "[sub-agent] model {} | {turns} {turn_word} | {} in / {} out tokens",
+        record.model,
+        record.input_tokens.max(0),
+        record.output_tokens.max(0),
+    )
 }
 
 /// Each message as a Markdown blockquote, separated by blank lines.
@@ -224,4 +240,98 @@ pub fn quoted(messages: &[String]) -> String {
 pub trait SubAgentPolicy: Send + Sync {
     /// The active sub-agent concurrency limit, wording, and report templates.
     fn config(&self) -> SubAgentConfig;
+}
+
+#[cfg(test)]
+mod tests {
+    use hegel::{TestCase, generators as gs};
+    use heiko_store::{RunKind, RunRecord, Status};
+
+    use super::*;
+
+    fn sample_record(
+        model: &str,
+        turns: i64,
+        input_tokens: i64,
+        output_tokens: i64,
+        cost_usd: f64,
+    ) -> RunRecord {
+        RunRecord {
+            id: "run_1".into(),
+            workflow_id: None,
+            agent: "coder".into(),
+            kind: RunKind::Subagent {
+                parent: "main_1".into(),
+                fork_seq: None,
+            },
+            model: model.into(),
+            status: Status::Done,
+            input_tokens,
+            output_tokens,
+            cost_usd,
+            turns,
+            result: Some("implemented".into()),
+            error: None,
+            title: Some("Audit cache".into()),
+            ending: None,
+            created_at: "2026-12-06T00:00:00.000Z".into(),
+        }
+    }
+
+    #[test]
+    fn sub_agent_meter_reports_tokens_and_turns_without_currency() {
+        let cfg = SubAgentConfig::default();
+        let rec = sample_record("gpt-6.2-sol", 3, 18_400, 920, 12.34);
+        let meter = format_run_meter(&rec);
+        assert_eq!(
+            meter,
+            "[sub-agent] model gpt-6.2-sol | 3 turns | 18400 in / 920 out tokens"
+        );
+        assert!(!meter.contains('$'));
+
+        let section = cfg.format_finished(
+            "Audit cache",
+            "run_1",
+            &meter,
+            "All clean.",
+            "Landed 1 commit.",
+            "",
+        );
+        assert!(
+            section.starts_with(
+                "Sub-agent `Audit cache` (run_1) finished.\n[sub-agent] model gpt-6.2-sol | 3 turns | 18400 in / 920 out tokens\n\nAll clean."
+            ),
+            "{section}"
+        );
+
+        let empty_meter = cfg.format_finished(
+            "Audit cache",
+            "run_1",
+            "",
+            "All clean.",
+            "Landed 1 commit.",
+            "",
+        );
+        assert!(
+            empty_meter.starts_with(
+                "Sub-agent `Audit cache` (run_1) finished.\n\nAll clean."
+            ),
+            "{empty_meter}"
+        );
+    }
+
+    #[hegel::test(test_cases = 60)]
+    fn sub_agent_meter_never_emits_dollar_amounts(tc: TestCase) {
+        let turns = tc.draw(gs::integers::<i64>().min_value(-5).max_value(200));
+        let input =
+            tc.draw(gs::integers::<i64>().min_value(-10).max_value(5_000_000));
+        let output =
+            tc.draw(gs::integers::<i64>().min_value(-10).max_value(500_000));
+        let rec = sample_record("gpt-6.2-astra", turns, input, output, 99.99);
+        let meter = format_run_meter(&rec);
+        assert!(!meter.contains('$'), "{meter}");
+        assert!(!meter.contains("99.99"), "{meter}");
+        assert!(meter.starts_with("[sub-agent] model gpt-6.2-astra | "));
+        assert!(meter.ends_with(" out tokens"));
+    }
 }
