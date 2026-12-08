@@ -288,30 +288,32 @@ fn draw(view: &ViewCx<'_, McpUi>) -> Node {
 /// The page's tree, for the servers of `project` (its id) or the user's
 /// alone: one tree, on a computer and on a phone, whose rows wrap.
 pub fn tree(project: Option<&str>, servers: &Servers, held: &Held) -> Node {
-    let mut page = vec![header(project, servers)];
-    let files = servers
-        .user_file
-        .iter()
-        .chain(&servers.repo_files)
-        .map(String::as_str)
-        .collect::<Vec<_>>()
-        .join(", ");
-    if !files.is_empty() {
-        page.push(Node::num(files));
+    let mut page = Vec::new();
+    let has_any = !servers.servers.is_empty() || !servers.pending.is_empty();
+    if has_any {
+        page.push(summary_bar(project, servers));
     }
-    page.extend(servers.pending.iter().map(|row| pending(project, row)));
-    page.extend(servers.errors.iter().map(Node::problem));
-    if servers.servers.is_empty() {
-        page.push(Node::Empty {
-            text:
-                "No servers yet. Add one here, or in ~/.config/heiko/mcp.json."
-                    .into(),
+    if !servers.errors.is_empty() {
+        page.push(Node::Card {
+            children: servers.errors.iter().map(Node::problem).collect(),
         });
     }
-    for server in &servers.servers {
-        let removing = held.removing.as_deref() == Some(server.name.as_str());
-        let open = held.open.contains(&server.name);
-        page.push(server_node(project, server, removing, open));
+    if !servers.pending.is_empty() {
+        page.push(Node::heading("Pending approval"));
+        page.extend(servers.pending.iter().map(|row| pending(project, row)));
+    }
+    if !has_any {
+        page.push(empty_state());
+    } else if !servers.servers.is_empty() {
+        for server in &servers.servers {
+            let removing =
+                held.removing.as_deref() == Some(server.name.as_str());
+            let open = held.open.contains(&server.name);
+            page.push(server_node(project, server, removing, open));
+        }
+    }
+    if let Some(files) = config_files_section(servers) {
+        page.extend(files);
     }
     if let Some(editor) = &held.editor {
         page.push(editor_card(editor, held));
@@ -329,21 +331,59 @@ fn sent(act: &Act) -> Value {
     serde_json::to_value(act).unwrap_or(Value::Null)
 }
 
-/// The page's head, for the top bar: its title, and what can be done:
-/// add a server, or connect them before a run does. Each server's icon
-/// says its state, so the head counts none.
-fn header(project: Option<&str>, servers: &Servers) -> Node {
-    let mut actions = vec![Node::Button {
-        label: "Add a server".into(),
-        action: ADD.into(),
-        args: Value::Null,
-        kind: Kind::Plain,
-        icon: Some("plus".into()),
-        size: ButtonSize::default(),
-        wide: false,
-    }];
+/// Top summary and action bar. The page shell already renders the
+/// `"MCP servers"` title, so this bar surfaces live counts and actions
+/// without repeating the heading.
+fn summary_bar(project: Option<&str>, servers: &Servers) -> Node {
+    let mut items = Vec::new();
+    if !servers.servers.is_empty() {
+        let count_text = if servers.started {
+            format!(
+                "{}/{} connected",
+                servers.connected(),
+                servers.servers.len()
+            )
+        } else {
+            counted(servers.servers.len(), "server")
+        };
+        items.push(Node::num(count_text));
+        let total_tools: usize =
+            servers.servers.iter().map(|s| s.tools.len()).sum();
+        if total_tools > 0 {
+            items.push(Node::num(counted(total_tools, "tool")));
+        }
+        let failed = servers.failed();
+        if failed > 0 {
+            items.push(Node::Toned {
+                text: format!("{failed} failed"),
+                tone: Tone::Bad,
+                mono: false,
+            });
+        }
+        let sign_in = servers.needs_sign_in();
+        if sign_in > 0 {
+            let text = if sign_in == 1 {
+                "1 needs sign-in".to_owned()
+            } else {
+                format!("{sign_in} need sign-in")
+            };
+            items.push(Node::Toned {
+                text,
+                tone: Tone::Warn,
+                mono: false,
+            });
+        }
+    }
+    if !servers.pending.is_empty() {
+        items.push(Node::Toned {
+            text: format!("{} pending approval", servers.pending.len()),
+            tone: Tone::Warn,
+            mono: false,
+        });
+    }
+    items.push(Node::Spacer);
     if !servers.started && !servers.servers.is_empty() {
-        actions.push(Node::button(
+        items.push(Node::button(
             "Connect now",
             Kind::Plain,
             ButtonSize::default(),
@@ -354,11 +394,111 @@ fn header(project: Option<&str>, servers: &Servers) -> Node {
             }),
         ));
     }
-    Node::Header {
-        title: "MCP servers".into(),
-        meta: vec![],
-        actions,
+    items.push(Node::Button {
+        label: "Add a server".into(),
+        action: ADD.into(),
+        args: Value::Null,
+        kind: Kind::Plain,
+        icon: Some("plus".into()),
+        size: ButtonSize::default(),
+        wide: false,
+    });
+    Node::row(items)
+}
+
+/// Empty state card shown when no servers are configured or pending.
+fn empty_state() -> Node {
+    Node::Card {
+        children: vec![
+            Node::row([
+                Node::Icon {
+                    name: "plug".into(),
+                    tone: Tone::Neutral,
+                },
+                Node::rich("**No MCP servers configured**"),
+            ]),
+            Node::text(
+                "Connect local commands or remote HTTP endpoints to expose \
+                 their tools, resources, and prompts to runs.",
+            ),
+            Node::row([
+                Node::Button {
+                    label: "Add a server".into(),
+                    action: ADD.into(),
+                    args: Value::Null,
+                    kind: Kind::Primary,
+                    icon: Some("plus".into()),
+                    size: ButtonSize::Medium,
+                    wide: false,
+                },
+                Node::quiet("Or edit ~/.config/heiko/mcp.json"),
+            ]),
+        ],
     }
+}
+
+/// Shortens `/home/<user>/...` or `/Users/<user>/...` to `~/...` purely
+/// and deterministically without reading host environment variables.
+pub fn shorten_path(path: &str) -> String {
+    for prefix in ["/home/", "/Users/"] {
+        if let Some(rest) = path.strip_prefix(prefix) {
+            return match rest.split_once('/') {
+                Some((_, tail)) if !tail.is_empty() => format!("~/{tail}"),
+                _ => "~".to_owned(),
+            };
+        }
+    }
+    path.to_owned()
+}
+
+/// Extracts the repository directory name from a `.heiko/mcp.json` path.
+fn repo_label(path: &str) -> String {
+    let trimmed = path
+        .strip_suffix("/.heiko/mcp.json")
+        .or_else(|| path.strip_suffix("\\.heiko\\mcp.json"));
+    if let Some(dir) = trimmed
+        && let Some(name) = dir.rsplit(['/', '\\']).next()
+        && !name.is_empty()
+    {
+        return name.to_owned();
+    }
+    "repo".to_owned()
+}
+
+/// Dedicated section listing each watched config file on its own row.
+fn config_files_section(servers: &Servers) -> Option<Vec<Node>> {
+    let mut rows = Vec::new();
+    if let Some(path) = &servers.user_file {
+        rows.push(Node::Change {
+            id: Some("global".into()),
+            title: shorten_path(path),
+            mono: true,
+            named: true,
+            trailing: vec![],
+            to: None,
+            action: None,
+            args: Value::Null,
+        });
+    }
+    for path in &servers.repo_files {
+        rows.push(Node::Change {
+            id: Some(repo_label(path)),
+            title: shorten_path(path),
+            mono: true,
+            named: true,
+            trailing: vec![],
+            to: None,
+            action: None,
+            args: Value::Null,
+        });
+    }
+    if rows.is_empty() {
+        return None;
+    }
+    Some(vec![
+        Node::heading("Config files"),
+        Node::Card { children: rows },
+    ])
 }
 
 /// The editor of a server the page adds, over the page: its name, and
@@ -428,10 +568,79 @@ fn editor_card(editor: &Editor, held: &Held) -> Node {
     }
 }
 
-/// A repository server that asks to start, a server's row as the
-/// others are: its whole entry, then whose file starts it and, in a
-/// project, the way to approve it. Approving runs what the entry says.
+/// Classifies a server transport string as `"http"` or `"stdio"`.
+pub fn transport_kind(transport: &str) -> &'static str {
+    if transport.starts_with("http://") || transport.starts_with("https://") {
+        "http"
+    } else {
+        "stdio"
+    }
+}
+
+/// Connection status text and semantic tone for a server card.
+pub fn status_badge(server: &ServerRow) -> (&'static str, Tone) {
+    if !server.enabled || server.state.as_deref() == Some("disabled") {
+        return ("Disabled", Tone::Neutral);
+    }
+    match server.state.as_deref() {
+        Some("connected") => ("Connected", Tone::Good),
+        Some("connecting") => ("Connecting", Tone::Info),
+        Some("failed") => ("Failed", Tone::Bad),
+        Some(super::NEEDS_AUTH) => ("Needs sign-in", Tone::Warn),
+        Some("disconnected") | Some("closed") => ("Disconnected", Tone::Warn),
+        _ => ("Not started", Tone::Neutral),
+    }
+}
+
+/// Scope pill label for a server: its repository name or `"global"`.
+pub fn scope_label(server: &ServerRow) -> &str {
+    if let Some(repo) = server.repo.as_deref().filter(|r| !r.is_empty()) {
+        repo
+    } else if server.defined == Defined::Repo {
+        "repo"
+    } else {
+        "global"
+    }
+}
+
+/// Summary label for a server's collapsible tools/capabilities section.
+fn capabilities_summary(server: &ServerRow) -> String {
+    let mut parts = Vec::new();
+    if !server.tools.is_empty() {
+        parts.push(counted(server.tools.len(), "tool"));
+    }
+    if !server.resources.is_empty() {
+        parts.push(counted(server.resources.len(), "resource"));
+    }
+    if !server.templates.is_empty() {
+        parts.push(counted(server.templates.len(), "template"));
+    }
+    if !server.prompts.is_empty() {
+        parts.push(counted(server.prompts.len(), "prompt"));
+    }
+    parts.join(" · ")
+}
+
+/// A repository server that asks to start: its name, repo scope,
+/// transport, full entry JSON, and Approve action.
 fn pending(project: Option<&str>, row: &PendingRow) -> Node {
+    let mut head = vec![
+        Node::Status {
+            state: State::Ask,
+            count: None,
+            label: Some("Pending approval".into()),
+        },
+        Node::rich(format!("**{}**", row.name)),
+    ];
+    if !row.repo.is_empty() {
+        head.push(pill(&row.repo));
+    }
+    head.push(Node::Spacer);
+    head.push(Node::Pill {
+        text: transport_kind(&row.transport).into(),
+        mono: true,
+    });
+
     let mut answer = vec![
         Node::quiet(
             "The project's .heiko/mcp.json starts it. It asks again if the \
@@ -442,7 +651,7 @@ fn pending(project: Option<&str>, row: &PendingRow) -> Node {
     if let Some(project) = project {
         answer.push(Node::primary_button(
             "Approve",
-            ButtonSize::Large,
+            ButtonSize::Medium,
             ACT,
             sent(&Act::Approve {
                 project: project.to_owned(),
@@ -451,20 +660,17 @@ fn pending(project: Option<&str>, row: &PendingRow) -> Node {
             }),
         ));
     }
-    Node::Server {
-        state: State::Ask,
-        name: row.name.clone(),
-        command: row.transport.clone(),
-        actions: vec![],
-        children: vec![
-            Node::Code {
-                lang: None,
-                text: super::entry_text(&row.entry),
-                first_line: None,
-            },
-            Node::row(answer),
-        ],
+    let mut children = vec![Node::row(head)];
+    if !row.transport.is_empty() {
+        children.push(Node::mono(row.transport.clone()));
     }
+    children.push(Node::Code {
+        lang: None,
+        text: super::entry_text(&row.entry),
+        first_line: None,
+    });
+    children.push(Node::row(answer));
+    Node::Card { children }
 }
 
 /// A server's state as its icon says it: connected, at work, failed,
@@ -515,10 +721,10 @@ pub fn sign_in_line(server: &ServerRow) -> Option<String> {
     Some(parts.join(" · "))
 }
 
-/// Where a server comes from and how its tools reach runs:
-/// `settings · codemode · shared`.
+/// Where a server comes from and whether its connection is shared:
+/// `settings · shared` or `user file · per repository`.
 fn origin(server: &ServerRow) -> String {
-    let mut parts = vec![server.defined.label(), server.exposure.as_str()];
+    let mut parts = vec![server.defined.label()];
     if server.shared {
         parts.push("shared");
     }
@@ -528,26 +734,17 @@ fn origin(server: &ServerRow) -> String {
     parts.join(" · ")
 }
 
-/// What can be done to a server, at its row's end: see its details,
-/// connect it again, edit or remove it, sign in or out. Signing in is
-/// the one that stands out.
+/// What can be done to a server, at its card's top right: connect it
+/// again, edit or remove it, sign in or out. Signing in stands out.
 fn server_actions(
     project: Option<&str>,
     server: &ServerRow,
     removing: bool,
-    open: bool,
 ) -> Vec<Node> {
     let (project, name) = (project.map(str::to_owned), server.name.clone());
     let waiting = server.state.as_deref() == Some(super::NEEDS_AUTH);
     let signed_in = server.auth.as_ref().is_some_and(|auth| auth.signed_in);
     let mut actions = Vec::new();
-    if !server.tools.is_empty() || has_more(server) {
-        actions.push(row_button(
-            if open { "Hide details" } else { "Details" },
-            DETAILS,
-            json!({ "name": name }),
-        ));
-    }
     if server.state.is_some() && server.enabled {
         actions.push(row_button(
             "Reconnect",
@@ -601,59 +798,70 @@ fn server_actions(
     actions
 }
 
-/// One server (the board's `.srv`): its state's icon, its name and how
-/// it is reached, and what can be done; under them its description and
-/// sign-in, then a row of its last error and its tools with, at its
-/// end, whether it is on; and, when `open`, its details (where it comes
-/// from, its tools whole, resources and prompts).
+/// One configured server card: status, name, scope and exposure pills,
+/// actions, transport line, optional description/sign-in/error,
+/// collapsible tools and capabilities, and enable/disable footer.
 fn server_node(
     project: Option<&str>,
     server: &ServerRow,
     removing: bool,
     open: bool,
 ) -> Node {
-    let mut children = Vec::new();
+    let (status_text, status_tone) = status_badge(server);
+    let mut head = vec![
+        Node::Status {
+            state: state_of(server.state.as_deref()),
+            count: None,
+            label: Some(status_text.into()),
+        },
+        Node::rich(format!("**{}**", server.name)),
+        Node::Toned {
+            text: status_text.into(),
+            tone: status_tone,
+            mono: false,
+        },
+        pill(scope_label(server)),
+    ];
+    if !server.exposure.is_empty() {
+        head.push(pill(&server.exposure));
+    }
+    head.push(Node::Spacer);
+    head.extend(server_actions(project, server, removing));
+
+    let mut children = vec![Node::row(head)];
+    if !server.transport.is_empty() {
+        children.push(Node::row([
+            Node::Pill {
+                text: transport_kind(&server.transport).into(),
+                mono: true,
+            },
+            Node::mono(server.transport.clone()),
+        ]));
+    }
     if let Some(description) = &server.description {
         children.push(Node::text(description.clone()));
     }
     if let Some(line) = sign_in_line(server) {
         children.push(Node::num(line));
     }
-    // Its last error, or its tools, and at the row's end whether it is
-    // on.
-    let mut last = tool_names(server);
     if let Some(error) = &server.error {
-        last.insert(0, Node::toned_mono(error.clone(), Tone::Bad));
+        children.push(Node::toned_mono(error.clone(), Tone::Bad));
     }
-    last.extend(toggle(project, server));
-    children.push(Node::row(last));
-    if open {
-        children.extend(details(server));
+    if !server.tools.is_empty() || has_more(server) {
+        children.push(Node::Section {
+            id: format!("mcp-server-{}", server.name),
+            title: capabilities_summary(server),
+            open,
+            small: true,
+            lead: vec![],
+            children: details(server),
+        });
     }
-    Node::Server {
-        state: state_of(server.state.as_deref()),
-        name: server.name.clone(),
-        command: server.transport.clone(),
-        actions: server_actions(project, server, removing, open),
-        children,
-    }
-}
+    let mut footer = vec![Node::num(origin(server))];
+    footer.extend(toggle(project, server));
+    children.push(Node::row(footer));
 
-/// A server's first [`CHIPS`] tools, a chip each, and the rest counted.
-fn tool_names(server: &ServerRow) -> Vec<Node> {
-    let more = server.tools.len().saturating_sub(CHIPS);
-    let mut names: Vec<Node> = server
-        .tools
-        .iter()
-        .take(CHIPS)
-        .map(|tool| Node::Tool {
-            name: tool.tool.clone(),
-        })
-        .collect();
-    if more > 0 {
-        names.push(Node::num(format!("+{more}")));
-    }
-    names
+    Node::Card { children }
 }
 
 /// Whether `server` is one of the user's that is on and runs once per
@@ -750,24 +958,14 @@ fn first_line(text: &str) -> String {
     text.lines().next().unwrap_or_default().to_owned()
 }
 
-/// A server's details: where it comes from and how much it has, its
-/// tools whole, then its resources, resource templates and prompts.
+/// A server's details: its tools table (name, description, exposure,
+/// hints, called-as), then its resources, resource templates and prompts.
 fn details(server: &ServerRow) -> Vec<Node> {
-    let mut counts = vec![
-        Node::num(origin(server)),
-        Node::num(counted(server.tools.len(), "tool")),
-    ];
-    let mut count = |n: usize, noun: &str| {
-        if n > 0 {
-            counts.push(Node::num(counted(n, noun)));
-        }
-    };
-    count(server.resources.len(), "resource");
-    count(server.templates.len(), "template");
-    count(server.prompts.len(), "prompt");
-    let mut details = vec![Node::row(counts)];
+    let mut details = Vec::new();
     if !server.tools.is_empty() {
-        details.push(Node::heading("Tools"));
+        if has_more(server) {
+            details.push(Node::heading("Tools"));
+        }
         details.push(Node::Table {
             head: vec![
                 "Tool".into(),

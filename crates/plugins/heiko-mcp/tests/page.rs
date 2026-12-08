@@ -71,19 +71,21 @@ fn children(node: &Node) -> &[Node] {
     match node {
         Node::Stack { children }
         | Node::Row { children }
+        | Node::Card { children }
+        | Node::Section { children, .. }
         | Node::Server { children, .. } => children,
         other => panic!("no children in {other:?}"),
     }
 }
 
-fn labels(actions: &[Node]) -> Vec<(&str, Kind, ButtonSize)> {
-    actions
+fn buttons(nodes: &[Node]) -> Vec<(&str, Kind, ButtonSize)> {
+    nodes
         .iter()
-        .map(|action| match action {
+        .filter_map(|node| match node {
             Node::Button {
                 label, kind, size, ..
-            } => (label.as_str(), *kind, *size),
-            other => panic!("not a button: {other:?}"),
+            } => Some((label.as_str(), *kind, *size)),
+            _ => None,
         })
         .collect()
 }
@@ -106,171 +108,272 @@ fn switch(project: Option<&str>, name: &str, enabled: bool) -> Node {
     }
 }
 
-/// The page is the board's: the head for the bar, the files, then a
-/// server's row each, the one that asks to start first.
+/// The page has no duplicate `"MCP servers"` heading; it renders a
+/// summary/action bar, pending approval cards, structured server cards,
+/// and a dedicated Config files section.
 #[test]
-fn the_page_is_the_board() {
+fn the_page_renders_structured_cards_and_config_files() {
     let tree = page::tree(Some("p"), &servers(), &Held::default());
     let page = children(&tree);
-    assert_eq!(page.len(), 5, "{page:?}");
-    let Node::Header {
-        title,
-        meta,
-        actions,
-    } = &page[0]
-    else {
-        panic!("the head is first: {:?}", page[0]);
-    };
-    assert_eq!(title, "MCP servers");
-    assert!(meta.is_empty(), "no counts of states: {meta:?}");
-    assert_eq!(
-        labels(actions),
-        [("Add a server", Kind::Plain, ButtonSize::Medium)]
-    );
-    assert!(matches!(
-        &actions[0],
-        Node::Button { icon: Some(icon), .. } if icon == "plus"
-    ));
-    assert_eq!(
-        page[1],
-        Node::Num {
-            text: "~/.config/heiko/mcp.json, \
-                   ~/Code/heiko-agent/.heiko/mcp.json"
-                .into(),
-        }
+    assert_eq!(page.len(), 7, "{page:?}");
+
+    // No duplicate "MCP servers" header in the tree.
+    assert!(
+        !matches!(&page[0], Node::Header { title, .. } if title == "MCP servers"),
+        "must not duplicate page shell title: {:?}",
+        page[0]
     );
 
-    // The server that asks to start: its entry, then the sentence and
-    // Approve.
-    let Node::Server {
-        state,
-        name,
-        command,
-        actions,
-        children: asked,
-    } = &page[2]
-    else {
-        panic!("a server's row: {:?}", page[2]);
-    };
+    // 0: Summary and action bar.
+    let bar = children(&page[0]);
+    assert!(bar.contains(&Node::Num {
+        text: "1/2 connected".into(),
+    }));
+    assert!(bar.contains(&Node::Num {
+        text: "2 tools".into(),
+    }));
+    assert!(bar.contains(&Node::Toned {
+        text: "1 failed".into(),
+        tone: Tone::Bad,
+        mono: false,
+    }));
+    assert!(bar.contains(&Node::Toned {
+        text: "1 pending approval".into(),
+        tone: Tone::Warn,
+        mono: false,
+    }));
     assert_eq!(
-        (*state, name.as_str(), command.as_str()),
-        (State::Ask, "db", "./scripts/db-mcp --readonly")
+        buttons(bar),
+        [("Add a server", Kind::Plain, ButtonSize::Medium)]
     );
-    assert!(actions.is_empty());
+
+    // 1-2: Pending approval heading + card.
+    assert_eq!(
+        page[1],
+        Node::Heading {
+            text: "Pending approval".into(),
+        }
+    );
+    let pending = children(&page[2]);
+    let pending_head = children(&pending[0]);
     assert!(matches!(
-        &asked[0],
+        &pending_head[0],
+        Node::Status {
+            state: State::Ask,
+            ..
+        }
+    ));
+    assert_eq!(pending_head[1], Node::rich("**db**"));
+    assert_eq!(pending_head[2], page::pill("heiko-agent"));
+    assert_eq!(
+        pending_head.last(),
+        Some(&Node::Pill {
+            text: "stdio".into(),
+            mono: true,
+        })
+    );
+    assert_eq!(pending[1], Node::mono("./scripts/db-mcp --readonly"));
+    assert!(matches!(
+        &pending[2],
         Node::Code { lang: None, text, .. }
             if text == "{\n  \"command\": \"./scripts/db-mcp\"\n}"
     ));
-    let answer = children(&asked[1]);
+    let answer = children(&pending[3]);
     assert_eq!(
-        answer[0],
+        buttons(answer),
+        [("Approve", Kind::Primary, ButtonSize::Medium)]
+    );
+
+    // 3: Connected HTTP server card.
+    let linear = children(&page[3]);
+    let linear_head = children(&linear[0]);
+    assert!(matches!(
+        &linear_head[0],
+        Node::Status {
+            state: State::Met,
+            ..
+        }
+    ));
+    assert_eq!(linear_head[1], Node::rich("**linear**"));
+    assert_eq!(
+        linear_head[2],
         Node::Toned {
-            text: "The project's .heiko/mcp.json starts it. It asks again \
-                   if the entry changes."
-                .into(),
-            tone: Tone::Neutral,
+            text: "Connected".into(),
+            tone: Tone::Good,
             mono: false,
         }
     );
-    assert_eq!(answer[1], Node::Spacer);
+    assert_eq!(linear_head[3], page::pill("global"));
+    assert_eq!(linear_head[4], page::pill("direct"));
     assert_eq!(
-        labels(&answer[2..]),
-        [("Approve", Kind::Primary, ButtonSize::Large)]
-    );
-
-    // A connected server: its tools as chips, where the switch
-    // reaches, and the switch.
-    let Node::Server {
-        state,
-        name,
-        command,
-        actions,
-        children: connected,
-    } = &page[3]
-    else {
-        panic!("a server's row: {:?}", page[3]);
-    };
-    assert_eq!(
-        (*state, name.as_str(), command.as_str()),
-        (State::Met, "linear", "https://mcp.linear.app/mcp")
+        buttons(linear_head),
+        [("Reconnect", Kind::Ghost, ButtonSize::Small)]
     );
     assert_eq!(
-        labels(actions),
-        [
-            ("Details", Kind::Ghost, ButtonSize::Small),
-            ("Reconnect", Kind::Ghost, ButtonSize::Small),
-        ]
-    );
-    assert_eq!(
-        connected,
-        &[Node::row([
-            Node::Tool {
-                name: "list_issues".into(),
+        linear[1],
+        Node::row([
+            Node::Pill {
+                text: "http".into(),
+                mono: true,
             },
-            Node::Tool {
-                name: "create_issue".into(),
-            },
-            Node::Spacer,
-            Node::Toned {
-                text: "This project only".into(),
-                tone: Tone::Neutral,
-                mono: false,
-            },
-            switch(Some("p"), "linear", true),
-        ])]
+            Node::mono("https://mcp.linear.app/mcp"),
+        ])
     );
-
-    // One that failed: what went wrong as the tool wrote it, over the
-    // switch.
-    let Node::Server {
-        state,
-        actions,
-        children: failed,
+    let Node::Section {
+        id,
+        title,
+        open,
+        small,
+        children: section_body,
         ..
-    } = &page[4]
+    } = &linear[2]
     else {
-        panic!("a server's row: {:?}", page[4]);
+        panic!("expected collapsible tools section: {:?}", linear[2]);
     };
-    assert_eq!(*state, State::Stopped);
+    assert_eq!(id, "mcp-server-linear");
+    assert_eq!(title, "2 tools");
+    assert!(!open);
+    assert!(*small);
+    let Node::Table { rows, .. } = &section_body[0] else {
+        panic!("expected tools table: {:?}", section_body[0]);
+    };
+    assert_eq!(rows.len(), 2);
+    let linear_footer = children(&linear[3]);
     assert_eq!(
-        labels(actions),
+        linear_footer.last(),
+        Some(&switch(Some("p"), "linear", true))
+    );
+
+    // 4: Failed stdio server card with error details and edit/remove actions.
+    let browser = children(&page[4]);
+    let browser_head = children(&browser[0]);
+    assert!(matches!(
+        &browser_head[0],
+        Node::Status {
+            state: State::Stopped,
+            ..
+        }
+    ));
+    assert_eq!(
+        browser_head[2],
+        Node::Toned {
+            text: "Failed".into(),
+            tone: Tone::Bad,
+            mono: false,
+        }
+    );
+    assert_eq!(
+        buttons(browser_head),
         [
             ("Reconnect", Kind::Ghost, ButtonSize::Small),
             ("Edit", Kind::Ghost, ButtonSize::Small),
             ("Remove", Kind::Ghost, ButtonSize::Small),
         ]
     );
-    // Its error shares the row with whether it is on, as the board's.
-    assert_eq!(failed.len(), 1);
     assert_eq!(
-        children(&failed[0]).first(),
-        Some(&Node::Toned {
+        browser[1],
+        Node::row([
+            Node::Pill {
+                text: "stdio".into(),
+                mono: true,
+            },
+            Node::mono("npx @playwright/mcp"),
+        ])
+    );
+    assert_eq!(
+        browser[2],
+        Node::Toned {
             text: "PLAYWRIGHT_BROWSERS is not set".into(),
             tone: Tone::Bad,
             mono: true,
-        })
+        }
     );
     assert_eq!(
-        children(&failed[0]).last(),
+        children(&browser[3]).last(),
         Some(&switch(Some("p"), "browser", true))
     );
 
-    // A state is an icon, never a word.
-    let written = tree.value().to_string();
-    for word in [
-        "connected",
-        "failed",
-        "needs approval",
-        "left for later",
-        "needs sign-in",
-    ] {
-        assert!(!written.contains(word), "{word} in {written}");
-    }
+    // 5-6: Dedicated Config files section (one clean row per file).
+    assert_eq!(
+        page[5],
+        Node::Heading {
+            text: "Config files".into(),
+        }
+    );
+    let config_rows = children(&page[6]);
+    assert_eq!(config_rows.len(), 2);
+    assert!(matches!(
+        &config_rows[0],
+        Node::Change {
+            id: Some(id),
+            title,
+            mono: true,
+            named: true,
+            ..
+        } if id == "global" && title == "~/.config/heiko/mcp.json"
+    ));
+    assert!(matches!(
+        &config_rows[1],
+        Node::Change {
+            id: Some(id),
+            title,
+            mono: true,
+            named: true,
+            ..
+        } if id == "heiko-agent" && title == "~/Code/heiko-agent/.heiko/mcp.json"
+    ));
+
     assert_eq!(Node::read(&tree.value()), tree, "the tree reads back");
 }
 
-/// Servers not started yet can be connected from the head; outside a
+/// Empty state renders a clean card with a primary Add a server action
+/// and shortened config file rows without raw `/home/...` walls.
+#[test]
+fn empty_state_and_shortened_config_paths() {
+    let servers = Servers {
+        user_file: Some("/home/cfcosta/.config/heiko/mcp.json".into()),
+        repo_files: vec![
+            "/home/cfcosta/Code/cfcosta/tau-agent/.heiko/mcp.json".into(),
+        ],
+        ..Servers::default()
+    };
+    let tree = page::tree(None, &servers, &Held::default());
+    let page = children(&tree);
+    assert_eq!(page.len(), 3, "{page:?}");
+
+    // 0: Empty state card with primary Add a server button.
+    let card = children(&page[0]);
+    let actions = children(&card[2]);
+    assert_eq!(
+        buttons(actions),
+        [("Add a server", Kind::Primary, ButtonSize::Medium)]
+    );
+
+    // 1-2: Config files section with shortened paths.
+    assert_eq!(
+        page[1],
+        Node::Heading {
+            text: "Config files".into(),
+        }
+    );
+    let rows = children(&page[2]);
+    assert_eq!(rows.len(), 2);
+    assert!(matches!(
+        &rows[0],
+        Node::Change { id: Some(id), title, .. }
+            if id == "global" && title == "~/.config/heiko/mcp.json"
+    ));
+    assert!(matches!(
+        &rows[1],
+        Node::Change { id: Some(id), title, .. }
+            if id == "tau-agent" && title == "~/Code/cfcosta/tau-agent/.heiko/mcp.json"
+    ));
+    let written = tree.value().to_string();
+    assert!(!written.contains("/home/cfcosta"), "{written}");
+    assert_eq!(Node::read(&tree.value()), tree, "the tree reads back");
+}
+
+/// Servers not started yet can be connected from the top bar; outside a
 /// project nothing approves a repository's server.
 #[test]
 fn the_head_connects_servers_not_started() {
@@ -281,32 +384,38 @@ fn the_head_connects_servers_not_started() {
     }
     let tree = page::tree(None, &servers, &Held::default());
     let page = children(&tree);
-    let Node::Header { actions, .. } = &page[0] else {
-        panic!("the head is first");
-    };
+    let bar = children(&page[0]);
     assert_eq!(
-        labels(actions),
+        buttons(bar),
         [
-            ("Add a server", Kind::Plain, ButtonSize::Medium),
             ("Connect now", Kind::Plain, ButtonSize::Medium),
+            ("Add a server", Kind::Plain, ButtonSize::Medium),
         ]
     );
-    let asked = children(&page[2]);
-    assert_eq!(children(&asked[1]).len(), 2, "no Approve: {asked:?}");
-    let Node::Server { state, .. } = &page[3] else {
-        panic!("a server's row");
-    };
-    assert_eq!(*state, State::Idle);
+    // Pending card outside a project has no Approve button.
+    let pending = children(&page[2]);
+    assert!(buttons(children(&pending[3])).is_empty());
+
+    // Configured server shows Not started and "Every project".
+    let linear = children(&page[3]);
+    assert_eq!(
+        children(&linear[0])[2],
+        Node::Toned {
+            text: "Not started".into(),
+            tone: Tone::Neutral,
+            mono: false,
+        }
+    );
     assert!(matches!(
-        children(children(&page[3]).last().unwrap()),
+        children(linear.last().unwrap()),
         [.., Node::Toned { text, .. }, Node::Segments { .. }]
             if text == "Every project"
     ));
 }
 
 /// A server the page cannot turn on says why where its switch would
-/// be; skipped entries are a cross and what was wrong; more tools than
-/// fit are counted.
+/// be; skipped entries are grouped in a card; many tools stay inside
+/// the collapsible section without overflowing the card.
 #[test]
 fn locked_servers_errors_and_many_tools() {
     let mut servers = servers();
@@ -319,8 +428,9 @@ fn locked_servers_errors_and_many_tools() {
         .collect();
     let tree = page::tree(Some("p"), &servers, &Held::default());
     let page = children(&tree);
+    let error_card = children(&page[1]);
     assert_eq!(
-        page[2],
+        error_card[0],
         Node::row([
             Node::Status {
                 state: State::Stopped,
@@ -330,22 +440,33 @@ fn locked_servers_errors_and_many_tools() {
             Node::text("mcp.json: `x` has no command"),
         ])
     );
-    let row = children(children(&page[3]).last().unwrap());
-    assert_eq!(row.len(), CHIPS + 3, "{row:?}");
-    assert_eq!(row[CHIPS], Node::Num { text: "+3".into() });
-    assert_eq!(row[CHIPS + 1], Node::Spacer);
+    let linear = children(&page[2]);
+    let Node::Section {
+        title,
+        children: body,
+        ..
+    } = &linear[2]
+    else {
+        panic!("expected collapsible tools section: {:?}", linear[2]);
+    };
+    assert_eq!(title, &format!("{} tools", CHIPS + 3));
+    let Node::Table { rows, .. } = &body[0] else {
+        panic!("expected tools table");
+    };
+    assert_eq!(rows.len(), CHIPS + 3);
+    let footer = children(linear.last().unwrap());
     assert_eq!(
-        row[CHIPS + 2],
-        Node::Toned {
+        footer.last(),
+        Some(&Node::Toned {
             text: "off in its entry".into(),
             tone: Tone::Neutral,
             mono: false,
-        }
+        })
     );
 }
 
-/// A server's details open under its row: where it comes from and how
-/// much it has as numbers, its tools as a table with pills.
+/// A server's collapsible details section opens when marked open in UI
+/// state, showing its tools table with pills.
 #[test]
 fn details_open_under_the_server() {
     let servers = servers();
@@ -354,32 +475,18 @@ fn details_open_under_the_server() {
         ..Held::default()
     };
     let tree = page::tree(Some("p"), &servers, &held);
-    let Node::Server {
-        actions, children, ..
-    } = &children(&tree)[3]
+    let linear = children(&children(&tree)[3]);
+    let Node::Section {
+        open,
+        children: body,
+        ..
+    } = &linear[2]
     else {
-        panic!("a server's row");
+        panic!("expected collapsible tools section");
     };
-    assert_eq!(labels(actions)[0].0, "Hide details");
-    assert_eq!(
-        children[1],
-        Node::row([
-            Node::Num {
-                text: "user file · direct · per repository".into(),
-            },
-            Node::Num {
-                text: "2 tools".into(),
-            },
-        ])
-    );
-    assert_eq!(
-        children[2],
-        Node::Heading {
-            text: "Tools".into(),
-        }
-    );
-    let Node::Table { rows, .. } = &children[3] else {
-        panic!("the tools' table: {:?}", children[3]);
+    assert!(*open);
+    let Node::Table { rows, .. } = &body[0] else {
+        panic!("the tools' table: {:?}", body[0]);
     };
     assert_eq!(rows.len(), 2);
     assert_eq!(
@@ -410,7 +517,7 @@ fn the_editor_is_a_modal() {
         panic!("the editor is a modal: {tree:?}");
     };
     assert_eq!(title, "Add server");
-    let [.., wrong, buttons] = children.as_slice() else {
+    let [.., wrong, footer_buttons] = children.as_slice() else {
         panic!("{children:?}");
     };
     assert!(matches!(
@@ -419,7 +526,7 @@ fn the_editor_is_a_modal() {
             if text == "The entry is not JSON"
     ));
     assert_eq!(
-        labels(self::children(buttons)),
+        buttons(self::children(footer_buttons)),
         [
             ("Cancel", Kind::Ghost, ButtonSize::Medium),
             ("Save", Kind::Primary, ButtonSize::Medium),
