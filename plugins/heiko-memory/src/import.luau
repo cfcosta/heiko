@@ -1146,9 +1146,20 @@ local function plan(env, request)
 	return todo
 end
 
--- Proposes a Claude Code note as it is.
-local function copy(env, proposals, checkpoint, item)
-	local found = read.item(env.files, item, 0)
+-- Proposes a Claude Code note as it is, using pre-read `text` and cached
+-- `scope_of` when provided so a batch stays well within the hook step limit.
+local function copy(env, proposals, checkpoint, item, pre_read, scope_of)
+	local found
+	if pre_read ~= nil then
+		if pre_read.ok then
+			local parsed = read.parse_note(pre_read.text, item.path)
+			if parsed ~= nil then
+				found = { note = parsed }
+			end
+		end
+	else
+		found = read.item(env.files, item, 0)
+	end
 	if found == nil or found.note == nil then
 		failed(env, proposals, item)
 		mark(checkpoint, item, 0)
@@ -1164,7 +1175,7 @@ local function copy(env, proposals, checkpoint, item)
 		mark(checkpoint, item, 0)
 		return
 	end
-	local memory = env.scope(scope)
+	local memory = scope_of and scope_of(scope) or env.scope(scope)
 	local taken = import.slug(note.title)
 	import.admit(proposals, {
 		type = note.kind,
@@ -1264,8 +1275,16 @@ local function read_with_model(env, todo, tick)
 			return true
 		end
 		local parts = read.chunks(found.text, import.CHUNK)
-		for n, part in ipairs(parts) do
-			env.files.write(read.join(env.dir, part_name(n)), part)
+		if env.files.write_many ~= nil then
+			local writes = {}
+			for n, part in ipairs(parts) do
+				writes[n] = { path = read.join(env.dir, part_name(n)), text = part }
+			end
+			env.files.write_many(writes)
+		else
+			for n, part in ipairs(parts) do
+				env.files.write(read.join(env.dir, part_name(n)), part)
+			end
 		end
 		reading = { key = item.key, part = 1, parts = #parts, ["end"] = found.offset }
 		checkpoint.reading = reading
@@ -1332,16 +1351,36 @@ function import.tick(env, model)
 	local proposals = import.proposals(env)
 	local tick = { checkpoint = checkpoint, proposals = proposals, start = plain(proposals) }
 	-- Claude Code's notes, as they are, a batch a tick.
-	local copied = 0
+	local batch = {}
 	while #todo.items > 0 and todo.items[1].tool == read.CLAUDE and todo.items[1].material == read.SAVED do
-		if copied == import.BATCH then
+		if #batch == import.BATCH then
 			break
 		end
-		copied += 1
-		local item = table.remove(todo.items, 1)
-		todo.done += 1
-		copy(env, tick.proposals, checkpoint, item)
-		todo.line = string.format("Reading Claude Code notes · %d of %d", todo.done, todo.saved)
+		table.insert(batch, table.remove(todo.items, 1))
+	end
+	local copied = #batch
+	if copied > 0 then
+		local pre_reads = nil
+		if env.files.read_many ~= nil then
+			local specs = {}
+			for i, item in ipairs(batch) do
+				specs[i] = { path = item.path }
+			end
+			pre_reads = env.files.read_many(specs)
+		end
+		local scope_cache = {}
+		local function scope_of(scope)
+			local key = scope == "you" and "you" or ((scope.place.folder or "") .. "\0" .. (scope.place.remote or ""))
+			if scope_cache[key] == nil then
+				scope_cache[key] = env.scope(scope) or false
+			end
+			return scope_cache[key] or nil
+		end
+		for i, item in ipairs(batch) do
+			todo.done += 1
+			copy(env, tick.proposals, checkpoint, item, pre_reads and pre_reads[i] or nil, scope_of)
+			todo.line = string.format("Reading Claude Code notes · %d of %d", todo.done, todo.saved)
+		end
 	end
 	if copied > 0 then
 		if not keep_going(env, tick) then

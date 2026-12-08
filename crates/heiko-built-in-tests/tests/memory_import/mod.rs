@@ -29,6 +29,19 @@ return heiko.plugin({
 				return { url = read.remote(host.files, args.folder) }
 			end,
 		},
+		scan = {
+			description = "scans home through the real mailbox and host.files",
+			call = function(args, model, env)
+				local found = read.scan(host.files, args.home)
+				local walked = 0
+				for _, item in ipairs(found.items) do
+					if item.place and item.place.remote == "https://example.com/parent.git" then
+						walked += 1
+					end
+				end
+				return { items = #found.items, failed = #found.failed, walked = walked }
+			end,
+		},
 	},
 })
 "#;
@@ -58,8 +71,8 @@ fn loaded() -> &'static Loaded {
     })
 }
 
-/// What the `remote` tool answers `args` with.
-fn call(args: Value) -> Value {
+/// What `tool` answers `args` with.
+fn call_tool(tool: &str, args: Value) -> Value {
     let loaded = loaded();
     let declared = loaded.declaration.uses.files.clone();
     let files = Files::new(&declared, None, None).writing(&declared);
@@ -79,7 +92,7 @@ fn call(args: Value) -> Value {
     };
     let started = std::time::Instant::now();
     let outcome = block_on_io(loaded.call(
-        &Hook::Tool("remote".into()),
+        &Hook::Tool(tool.into()),
         args,
         &context,
         reach,
@@ -93,6 +106,11 @@ fn call(args: Value) -> Value {
         outcome.logs
     );
     outcome.value
+}
+
+/// What the `remote` tool answers `args` with.
+fn call(args: Value) -> Value {
+    call_tool("remote", args)
 }
 
 fn write(path: &Path, text: &str) {
@@ -146,4 +164,75 @@ fn a_folder_remote_comes_from_its_repository_config() {
     let none = dir.join("none");
     write(&none.join(".git/config"), "[core]\n\tbare = false\n");
     assert_eq!(remote_of(&none), Value::Null);
+}
+
+/// Scanning a realistic home directory with 60+ Claude projects, large (>64 KiB)
+/// chats, deleted worktree folders, and memory-only projects stays well within
+/// the mailbox's 256-step hook limit.
+#[test]
+fn scan_with_many_projects_and_large_chats_stays_within_step_limit() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().canonicalize().unwrap();
+    let claude = home.join(".claude/projects");
+    let big_pad = "x".repeat(70 * 1024);
+
+    // 40 projects with large (>64 KiB, <64 lines) chats, half pointing to
+    // deleted folders that must walk up to find a remote.
+    let parent_repo = home.join("repos");
+    write(
+        &parent_repo.join(".git/config"),
+        "[remote \"origin\"]\n\turl = https://example.com/parent.git\n",
+    );
+    for i in 0..40 {
+        let slug = format!("proj-{i:02}");
+        let folder = if i < 20 {
+            let repo = parent_repo.join(&slug);
+            write(
+                &repo.join(".git/config"),
+                &format!(
+                    "[remote \"origin\"]\n\turl = https://example.com/{slug}.git\n"
+                ),
+            );
+            repo
+        } else {
+            parent_repo.join("deleted/deep/worktree").join(&slug)
+        };
+        let line1 = serde_json::to_string(&json!({
+            "cwd": folder.display().to_string(),
+            "timestamp": "2026-04-10T12:00:00Z",
+        }))
+        .unwrap();
+        let line2 = serde_json::to_string(&json!({
+            "type": "user",
+            "message": { "content": big_pad },
+        }))
+        .unwrap();
+        write(
+            &claude.join(format!("-tmp-{slug}/chat-1.jsonl")),
+            &format!("{line1}\n{line2}\n"),
+        );
+    }
+
+    // 25 memory-only projects (no chats) forcing `decode_many` across real dirs.
+    for i in 0..25 {
+        let name = format!("mem{i:02}");
+        let target = home.join("notes").join(&name);
+        std::fs::create_dir_all(&target).unwrap();
+        let encoded: String = target
+            .display()
+            .to_string()
+            .chars()
+            .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
+            .collect();
+        write(
+            &claude.join(encoded).join("memory/tip.md"),
+            &format!("---\nname: Tip {name}\ntype: project\n---\nBody.\n"),
+        );
+    }
+
+    let result =
+        call_tool("scan", json!({ "home": home.display().to_string() }));
+    assert_eq!(result["items"], json!(65));
+    assert_eq!(result["failed"], json!(0));
+    assert_eq!(result["walked"], json!(20));
 }

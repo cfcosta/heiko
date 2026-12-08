@@ -308,6 +308,11 @@ impl Actor {
         self
     }
 
+    /// The plugin name this actor runs under.
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+
     /// Takes `message` in one step, which may run for `limit`.
     pub fn deliver(
         &self,

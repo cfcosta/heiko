@@ -1944,3 +1944,73 @@ return heiko.plugin({{
         }
     }
 }
+
+#[test]
+fn step_limit_error_reports_plugin_hook_ops_and_recent_calls() {
+    use std::sync::Arc;
+
+    use heiko_luau_plugins_host::{
+        runtime::{Context, Files, Hook, NoReach, StoreRef, load},
+        store::{Fuse, Kv},
+    };
+    use serde_json::json;
+
+    let mut files = Files::named("chatty");
+    files.source = r#"
+local heiko = require("heiko")
+return heiko.plugin({
+	uses = { store = true },
+	jobs = {
+		spin = {
+			every = 60,
+			label = "Spin",
+			run = function()
+				for i = 1, 300 do
+					heiko.await(heiko.cmd.store.get("item-" .. tostring(i)))
+				end
+			end,
+		},
+	},
+})
+"#
+    .into();
+
+    let outcome = block_on_io(async {
+        let loaded = load("chatty", files).await.unwrap();
+        let kv = Arc::new(Kv::memory(Fuse::never()).await.unwrap());
+        let cx = Context {
+            store: Some(StoreRef(kv)),
+            ..Context::default()
+        };
+        loaded
+            .call(
+                &Hook::Job("spin".into()),
+                json!(null),
+                &cx,
+                Arc::new(NoReach),
+                CancellationToken::new(),
+            )
+            .await
+    });
+    let error = outcome.error.expect("expected step-limit error");
+    assert!(
+        error.contains("the hook exceeded the 256-step limit"),
+        "missing base step-limit message: {error}"
+    );
+    assert!(
+        error.contains("plugin: chatty"),
+        "missing plugin name in diagnostic: {error}"
+    );
+    assert!(
+        error.contains("hook: jobs.spin.run"),
+        "missing hook path in diagnostic: {error}"
+    );
+    assert!(
+        error.contains("store_get=256"),
+        "missing op count in diagnostic: {error}"
+    );
+    assert!(
+        error.contains("store_get(item-256)"),
+        "missing recent call target in diagnostic: {error}"
+    );
+}

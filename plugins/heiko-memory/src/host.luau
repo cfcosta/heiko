@@ -1,7 +1,7 @@
 -- What memory reaches of the host, as awaited commands (ADR 0056, ADR 0058).
 local heiko = require("heiko")
 
-local CHUNK = 32
+local CHUNK = 64
 
 local function batch_run(commands)
 	local out = {}
@@ -62,6 +62,48 @@ function files.read_many(specs)
 		end
 	end
 	return out
+end
+
+-- Resolves the Git remote of each path in `paths` in batched `heiko.all`
+-- rounds, returning `{ ok = true, url = ... }` or `{ ok = false, error = ... }`
+-- in order.
+function files.remote_many(paths)
+	if #paths == 0 then
+		return {}
+	end
+	local commands = {}
+	for i, path in ipairs(paths) do
+		commands[i] = heiko.cmd.files.remote(path)
+	end
+	local answers = batch_run(commands)
+	local out = {}
+	for i, answer in ipairs(answers) do
+		if answer.ok then
+			local found = type(answer.values) == "table" and answer.values[1] or nil
+			out[i] = { ok = true, url = type(found) == "table" and found.url or nil }
+		else
+			out[i] = { ok = false, error = answer.error }
+		end
+	end
+	return out
+end
+
+-- Writes each `{ path, text }` spec in batched `heiko.all` rounds, raising
+-- the first error if any write fails.
+function files.write_many(writes)
+	if #writes == 0 then
+		return
+	end
+	local commands = {}
+	for i, spec in ipairs(writes) do
+		commands[i] = heiko.cmd.files.write(spec.path, spec.text)
+	end
+	local answers = batch_run(commands)
+	for _, answer in ipairs(answers) do
+		if not answer.ok then
+			error(tostring(answer.error), 0)
+		end
+	end
 end
 
 return { files = files }

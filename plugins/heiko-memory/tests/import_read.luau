@@ -395,6 +395,81 @@ t.case("scanning hundreds of chats batches reads within the hook step limit", fu
 	t.equal(#scan.failed, 0)
 end)
 
+t.case("scanning many projects with large chats, decoded dirs, and deleted folders stays within the hook step limit", function()
+	local files = {}
+	local remotes = {}
+	local big_pad = string.rep("x", 70 * 1024)
+	-- 40 projects with large (>64 KiB, <64 lines) chats whose cwd/timestamp are on line 1,
+	-- half pointing to deleted worktree folders that must walk up to find a remote.
+	for i = 1, 40 do
+		local slug = string.format("proj-%02d", i)
+		local folder = i <= 20 and ("/work/repos/" .. slug) or ("/work/deleted/sub/deep/" .. slug)
+		if i <= 20 then
+			remotes[folder] = "https://github.com/acme/" .. slug .. ".git"
+		end
+		local line1 = json.encode({ cwd = folder, timestamp = "2026-04-10T12:00:00Z" }) .. "\n"
+		local line2 = json.encode({ type = "user", message = { content = big_pad } }) .. "\n"
+		files[string.format("%s/.claude/projects/-work-%s/chat-1.jsonl", HOME, slug)] = line1 .. line2
+	end
+	remotes["/work"] = "https://github.com/acme/parent.git"
+	-- 30 projects with only memory notes (no chats), forcing `read.decode` for every one.
+	for i = 1, 30 do
+		local name = string.format("mem-%02d", i)
+		local dir = "/work/notes/" .. name
+		files[dir .. "/keep.txt"] = ""
+		remotes[dir] = "https://github.com/acme/" .. name .. ".git"
+		files[string.format("%s/.claude/projects/-work-notes-%s/memory/tip.md", HOME, name)] =
+			"---\nname: Tip " .. name .. "\ntype: project\n---\nUseful note.\n"
+	end
+	-- 30 Codex sessions across distinct folders.
+	for i = 1, 30 do
+		local folder = string.format("/work/codex/repo-%02d", i)
+		remotes[folder] = "https://github.com/acme/codex-" .. i .. ".git"
+		local meta = json.encode({
+			type = "session_meta",
+			payload = { id = "sess-" .. i, cwd = folder, timestamp = "2026-04-10T12:00:00Z" },
+		}) .. "\n"
+		files[string.format("%s/.codex/sessions/2026/04/10/rollout-%02d.jsonl", HOME, i)] = meta
+	end
+	local scan = with(files, function()
+		return read.scan(host.files, HOME)
+	end, remotes)
+	t.equal(#scan.items, 100)
+	t.equal(#scan.failed, 0)
+	local found_decoded, found_claude_remotes, found_codex_remotes = 0, 0, 0
+	for _, item in ipairs(scan.items) do
+		if item.tool == read.CLAUDE and item.material == read.SAVED and item.place ~= nil then
+			if string.sub(item.place.folder, 1, #"/work/notes/") == "/work/notes/" and item.place.remote ~= nil then
+				found_decoded += 1
+			end
+		elseif item.tool == read.CLAUDE and item.material == read.CHAT and item.place ~= nil and item.place.remote ~= nil then
+			found_claude_remotes += 1
+		elseif item.tool == read.CODEX and item.material == read.CHAT and item.place ~= nil and item.place.remote ~= nil then
+			found_codex_remotes += 1
+		end
+	end
+	t.equal(found_decoded, 30)
+	t.equal(found_claude_remotes, 20)
+	t.equal(found_codex_remotes, 30)
+end)
+
+t.case("batched head escalation finds cwd past 64 KiB across multiple chats", function()
+	local files = {}
+	local filler = json.encode({ type = "summary", text = string.rep("a", 70 * 1024) }) .. "\n"
+	for i = 1, 10 do
+		local line2 = json.encode({ cwd = "/work/app", timestamp = "2026-04-11T08:00:00Z" }) .. "\n"
+		files[string.format("%s/.claude/projects/-work-app/chat-%02d.jsonl", HOME, i)] = filler .. line2
+	end
+	local scan = with(files, function()
+		return read.scan(host.files, HOME)
+	end)
+	t.equal(#scan.items, 10)
+	for _, item in ipairs(scan.items) do
+		t.equal(item.place.folder, "/work/app")
+		t.equal(item.date, "2026-04-11")
+	end
+end)
+
 t.property("a remote is one remote however it is written", function(draw)
 	local owner = draw(g.from_regex("[a-z0-9][a-z0-9-]{0,8}"))
 	local name = draw(g.from_regex("[a-z0-9][a-z0-9._-]{0,8}[a-z0-9]"))

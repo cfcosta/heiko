@@ -326,6 +326,87 @@ local function read_many(files, specs)
 	return out
 end
 
+-- Resolves the Git remote of each path in `paths` in order, batching when
+-- `files.remote_many` is available.
+local function remote_many(files, paths)
+	if #paths == 0 then
+		return {}
+	end
+	if files.remote_many ~= nil then
+		return files.remote_many(paths)
+	end
+	local out = {}
+	for i, path in ipairs(paths) do
+		local ok, found = pcall(files.remote, path)
+		if ok then
+			out[i] = { ok = true, url = type(found) == "table" and found.url or nil }
+		else
+			out[i] = { ok = false, error = tostring(found) }
+		end
+	end
+	return out
+end
+
+local function parent_dir(path)
+	if path == "/" then
+		return nil
+	end
+	local parent = string.match(path, "^(.*)/[^/]*$")
+	if parent == nil then
+		return nil
+	end
+	return parent == "" and "/" or parent
+end
+
+-- Resolves remotes for every folder in `folders` in batched `remote_many`
+-- rounds (walking up parent directories when a folder no longer exists) and
+-- populates `known[folder] = { remote = url or false }`.
+local function preload_remotes(files, known, folders)
+	local pending = {}
+	local seen_orig = {}
+	for _, folder in ipairs(folders) do
+		if type(folder) == "string" and known[folder] == nil and not seen_orig[folder] then
+			seen_orig[folder] = true
+			table.insert(pending, { orig = folder, cur = folder })
+		end
+	end
+	if #pending == 0 then
+		return
+	end
+	local path_result = {}
+	while #pending > 0 do
+		local to_query = {}
+		local seen_cur = {}
+		for _, item in ipairs(pending) do
+			if path_result[item.cur] == nil and not seen_cur[item.cur] then
+				seen_cur[item.cur] = true
+				table.insert(to_query, item.cur)
+			end
+		end
+		if #to_query > 0 then
+			local answers = remote_many(files, to_query)
+			for i, path in ipairs(to_query) do
+				path_result[path] = answers[i] or { ok = false }
+			end
+		end
+		local next_pending = {}
+		for _, item in ipairs(pending) do
+			local res = path_result[item.cur]
+			if res ~= nil and res.ok then
+				known[item.orig] = { remote = res.url or false }
+			else
+				local parent = parent_dir(item.cur)
+				if parent == nil then
+					known[item.orig] = { remote = false }
+				else
+					table.insert(next_pending, { orig = item.orig, cur = parent })
+				end
+			end
+		end
+		pending = next_pending
+	end
+end
+
 -- The files in `entries` ending in `.ext`, `{ path, entry }` each, sorted.
 local function filter_files(dir, entries, ext)
 	local found = {}
@@ -401,78 +482,81 @@ end
 -- The bytes base64 `text` holds.
 read.base64 = base64.decode
 
--- The first `count` whole lines of the file at `path`, read a little at a
--- time: a chat's head without the whole of it.
-local function first_lines(files, path, size, count)
-	local limit = HEAD_BYTES
-	while true do
-		local cap = math.min(limit, read.MAX_BYTES)
-		local ok, text = pcall(files.read, path, { limit = cap, lossy = true })
-		if not ok then
-			return {}
-		end
-		local all = cap >= size or cap >= read.MAX_BYTES
-		local lines = read.lines(text)
-		if not all and string.sub(text, -1) ~= "\n" then
-			-- The last line may go on past what was read.
-			table.remove(lines)
-		end
-		if #lines >= count or all then
-			-- Rust's `BufRead::lines` stops at a line that is not UTF-8, which
-			-- the lossy text cannot tell from one holding U+FFFD: then the
-			-- lines are read again as bytes.
-			local raw = nil
-			if string.find(text, "\u{FFFD}", 1, true) then
-				local read_ok, bytes = pcall(files.read, path, { limit = cap, bytes = true })
-				raw = read_ok and read.lines(read.base64(bytes)) or {}
-			end
-			local out = {}
-			for i = 1, math.min(count, #lines) do
-				if raw ~= nil and (raw[i] == nil or utf8.len(raw[i]) == nil) then
-					break
-				end
-				out[i] = lines[i]
-			end
-			return out
-		end
-		limit *= 4
-	end
-end
-
 -- Batched `first_lines` for many `{ path, size }` items: reads the initial
--- `HEAD_BYTES` slice of every item in parallel, falling back to `first_lines`
--- only for files that need a larger read or non-UTF-8 byte check.
-local function first_lines_many(files, items, count)
+-- `HEAD_BYTES` slice of every item in parallel, escalating in batched rounds
+-- only for files that still need more lines (unless `done(lines)` says we
+-- already have enough) and batching any non-UTF-8 byte re-reads at the end.
+local function first_lines_many(files, items, count, done)
 	if #items == 0 then
 		return {}
 	end
-	local cap = math.min(HEAD_BYTES, read.MAX_BYTES)
-	local specs = {}
-	for i, item in ipairs(items) do
-		specs[i] = { path = item.path, options = { limit = cap, lossy = true } }
-	end
-	local results = read_many(files, specs)
 	local out = {}
-	for i, item in ipairs(items) do
-		local res = results[i]
-		if res == nil or not res.ok then
-			out[i] = {}
-		else
-			local text = res.text
-			local all = cap >= item.size or cap >= read.MAX_BYTES
-			local lines = read.lines(text)
-			if not all and string.sub(text, -1) ~= "\n" then
-				table.remove(lines)
-			end
-			if (#lines >= count or all) and not string.find(text, "\u{FFFD}", 1, true) then
-				local slice = {}
-				for j = 1, math.min(count, #lines) do
-					slice[j] = lines[j]
-				end
-				out[i] = slice
+	local pending = {}
+	for i = 1, #items do
+		pending[i] = i
+	end
+	local need_bytes = {}
+	local limit = HEAD_BYTES
+	while #pending > 0 do
+		local cap = math.min(limit, read.MAX_BYTES)
+		local specs = {}
+		for j, idx in ipairs(pending) do
+			specs[j] = { path = items[idx].path, options = { limit = cap, lossy = true } }
+		end
+		local results = read_many(files, specs)
+		local next_pending = {}
+		for j, idx in ipairs(pending) do
+			local item = items[idx]
+			local res = results[j]
+			if res == nil or not res.ok then
+				out[idx] = {}
 			else
-				out[i] = first_lines(files, item.path, item.size, count)
+				local text = res.text
+				local all = cap >= item.size or cap >= read.MAX_BYTES
+				local lines = read.lines(text)
+				if not all and string.sub(text, -1) ~= "\n" then
+					-- The last line may go on past what was read.
+					table.remove(lines)
+				end
+				local enough = #lines >= count or all or (done ~= nil and done(lines))
+				if enough then
+					if string.find(text, "\u{FFFD}", 1, true) then
+						table.insert(need_bytes, { idx = idx, path = item.path, cap = cap, lines = lines })
+					else
+						local slice = {}
+						for k = 1, math.min(count, #lines) do
+							slice[k] = lines[k]
+						end
+						out[idx] = slice
+					end
+				else
+					table.insert(next_pending, idx)
+				end
 			end
+		end
+		pending = next_pending
+		if cap >= read.MAX_BYTES then
+			break
+		end
+		limit *= 4
+	end
+	if #need_bytes > 0 then
+		local byte_specs = {}
+		for j, nb in ipairs(need_bytes) do
+			byte_specs[j] = { path = nb.path, options = { limit = nb.cap, bytes = true } }
+		end
+		local byte_results = read_many(files, byte_specs)
+		for j, nb in ipairs(need_bytes) do
+			local res = byte_results[j]
+			local raw = (res ~= nil and res.ok) and read.lines(read.base64(res.text)) or {}
+			local slice = {}
+			for k = 1, math.min(count, #nb.lines) do
+				if raw[k] == nil or utf8.len(raw[k]) == nil then
+					break
+				end
+				slice[k] = nb.lines[k]
+			end
+			out[nb.idx] = slice
 		end
 	end
 	return out
@@ -491,46 +575,103 @@ function read.encode(path)
 	return table.concat(out)
 end
 
+-- Decodes every encoded Claude Code project name in `names` in order,
+-- sharing directory listings across names and batching frontier reads via
+-- `list_many` while preserving the exact longest-first DFS backtracking order.
+local function decode_many(files, names)
+	if #names == 0 then
+		return {}
+	end
+	local dir_cache = {}
+	local tasks = {}
+	for i, name in ipairs(names) do
+		tasks[i] = {
+			stack = { { dir = "/", rest = name } },
+			done = false,
+			result = nil,
+		}
+	end
+	while true do
+		local needed = {}
+		local seen = {}
+		local any_active = false
+		for _, task in ipairs(tasks) do
+			if not task.done then
+				while #task.stack > 0 do
+					local frame = task.stack[#task.stack]
+					if frame.rest == "" then
+						task.result = frame.dir
+						task.done = true
+						break
+					end
+					-- Every component starts with what `/` became.
+					if string.sub(frame.rest, 1, 1) ~= "-" then
+						table.remove(task.stack)
+					else
+						local entries = dir_cache[frame.dir]
+						if entries == nil then
+							if not seen[frame.dir] then
+								seen[frame.dir] = true
+								table.insert(needed, frame.dir)
+							end
+							any_active = true
+							break
+						end
+						table.remove(task.stack)
+						local rest = string.sub(frame.rest, 2)
+						local fits = {}
+						for _, entry in ipairs(entries) do
+							local encoded = read.encode(entry.name)
+							if starts(rest, encoded) then
+								local after = string.sub(rest, #encoded + 1)
+								if after == "" or string.sub(after, 1, 1) == "-" then
+									table.insert(fits, { name = entry.name, len = #encoded, dir = entry.dir })
+								end
+							end
+						end
+						-- The longest first: `heiko-agent` before `heiko`.
+						table.sort(fits, function(a, b)
+							if a.len ~= b.len then
+								return a.len > b.len
+							end
+							return a.name < b.name
+						end)
+						-- Push in reverse so `fits[1]` sits on top of the stack.
+						for j = #fits, 1, -1 do
+							local fit = fits[j]
+							if fit.dir then
+								table.insert(task.stack, {
+									dir = join(frame.dir, fit.name),
+									rest = string.sub(rest, fit.len + 1),
+								})
+							end
+						end
+					end
+				end
+				if not task.done and #task.stack == 0 then
+					task.done = true
+				end
+			end
+		end
+		if not any_active or #needed == 0 then
+			break
+		end
+		local listed = list_many(files, needed)
+		for i, dir in ipairs(needed) do
+			dir_cache[dir] = listed[i] or {}
+		end
+	end
+	local out = {}
+	for i, task in ipairs(tasks) do
+		out[i] = task.result
+	end
+	return out
+end
+
 -- The existing folder whose `encode` is `name`, found by walking from `/`
 -- along folders whose names fit; nil when none does.
 function read.decode(files, name)
-	local function walk(dir, rest)
-		if rest == "" then
-			return dir
-		end
-		-- Every component starts with what `/` became.
-		if string.sub(rest, 1, 1) ~= "-" then
-			return nil
-		end
-		rest = string.sub(rest, 2)
-		local fits = {}
-		for _, entry in ipairs(list(files, dir)) do
-			local encoded = read.encode(entry.name)
-			if starts(rest, encoded) then
-				local after = string.sub(rest, #encoded + 1)
-				if after == "" or string.sub(after, 1, 1) == "-" then
-					table.insert(fits, { name = entry.name, len = #encoded, dir = entry.dir })
-				end
-			end
-		end
-		-- The longest first: `heiko-agent` before `heiko`.
-		table.sort(fits, function(a, b)
-			if a.len ~= b.len then
-				return a.len > b.len
-			end
-			return a.name < b.name
-		end)
-		for _, fit in ipairs(fits) do
-			if fit.dir then
-				local found = walk(join(dir, fit.name), string.sub(rest, fit.len + 1))
-				if found ~= nil then
-					return found
-				end
-			end
-		end
-		return nil
-	end
-	return walk("/", name)
+	return decode_many(files, { name })[1]
 end
 
 -- A non-empty string representation of a YAML scalar value, or nil.
@@ -617,7 +758,7 @@ local function head_from_lines(lines)
 end
 
 -- Every note and chat under `root` (`~/.claude`).
-local function scan_claude(files, root, place_of, scan)
+local function scan_claude(files, root, place_of, preload, scan)
 	local projects = {}
 	for _, entry in ipairs(list(files, join(root, "projects"))) do
 		if entry.dir then
@@ -652,7 +793,10 @@ local function scan_claude(files, root, place_of, scan)
 			end
 		end
 	end
-	local chat_lines = first_lines_many(files, all_chats, HEAD_LINES)
+	local chat_lines = first_lines_many(files, all_chats, HEAD_LINES, function(lines)
+		local found = head_from_lines(lines)
+		return found.cwd ~= nil and found.date ~= nil
+	end)
 	for i, item in ipairs(all_chats) do
 		item.chat.head = head_from_lines(chat_lines[i] or {})
 	end
@@ -665,16 +809,38 @@ local function scan_claude(files, root, place_of, scan)
 		local res = note_reads[i]
 		item.note.text = (res ~= nil and res.ok) and res.text or nil
 	end
-	for _, project in ipairs(projects) do
-		local chats = project.chats
+	local to_decode_idx = {}
+	local to_decode_names = {}
+	for i, project in ipairs(projects) do
 		local folder = nil
-		for _, chat in ipairs(chats) do
+		for _, chat in ipairs(project.chats) do
 			if chat.head.cwd ~= nil then
 				folder = chat.head.cwd
 				break
 			end
 		end
-		folder = folder or read.decode(files, project.name)
+		project.folder = folder
+		if folder == nil then
+			table.insert(to_decode_idx, i)
+			table.insert(to_decode_names, project.name)
+		end
+	end
+	if #to_decode_names > 0 then
+		local decoded = decode_many(files, to_decode_names)
+		for j, idx in ipairs(to_decode_idx) do
+			projects[idx].folder = decoded[j]
+		end
+	end
+	local folders = {}
+	for _, project in ipairs(projects) do
+		if project.folder ~= nil then
+			table.insert(folders, project.folder)
+		end
+	end
+	preload(folders)
+	for _, project in ipairs(projects) do
+		local chats = project.chats
+		local folder = project.folder
 		local place = folder and place_of(folder) or nil
 		for _, note in ipairs(project.notes) do
 			local parsed = note.text and read.parse_note(note.text, note.path)
@@ -912,12 +1078,25 @@ local function entry_of(files, path)
 end
 
 -- The items of the memory folder.
-local function memories(files, dir, place_of, scan)
+local function memories(files, dir, place_of, preload, scan)
 	local index = join(dir, "MEMORY.md")
 	local listed = {}
 	local text = text_of(files, index)
 	if text ~= nil then
-		for n, section in ipairs(sections(text, "# Task Group:")) do
+		local parsed = sections(text, "# Task Group:")
+		local index_cwds = {}
+		local index_folders = {}
+		for n, section in ipairs(parsed) do
+			local heading = section.heading
+			local dash = string.find(heading, " — ", 1, true)
+			local cwd = heiko.text.trim(dash and string.sub(heading, 1, dash - 1) or heading)
+			index_cwds[n] = cwd
+			if starts(cwd, "/") then
+				table.insert(index_folders, cwd)
+			end
+		end
+		preload(index_folders)
+		for n, section in ipairs(parsed) do
 			for word in string.gmatch(heiko.text.one_line(section.text), "%S+") do
 				local at = string.find(word, "rollout_summaries/", 1, true)
 				if at ~= nil then
@@ -926,9 +1105,7 @@ local function memories(files, dir, place_of, scan)
 					listed[name] = true
 				end
 			end
-			local heading = section.heading
-			local dash = string.find(heading, " — ", 1, true)
-			local cwd = heiko.text.trim(dash and string.sub(heading, 1, dash - 1) or heading)
+			local cwd = index_cwds[n]
 			table.insert(scan.items, {
 				tool = read.CODEX,
 				material = read.SAVED,
@@ -962,6 +1139,8 @@ local function memories(files, dir, place_of, scan)
 		rollout_specs[i] = { path = rollout.path }
 	end
 	local rollout_reads = read_many(files, rollout_specs)
+	local rollout_parsed = {}
+	local rollout_folders = {}
 	for i, rollout in ipairs(rollouts) do
 		local res = rollout_reads[i]
 		local body = (res ~= nil and res.ok) and res.text or nil
@@ -973,51 +1152,72 @@ local function memories(files, dir, place_of, scan)
 				threads[found.thread_id] = true
 			end
 			if not listed[file_name(rollout.path)] then
-				table.insert(scan.items, {
-					tool = read.CODEX,
-					material = read.SAVED,
-					key = rollout.path,
-					path = rollout.path,
-					place = found.cwd and place_of(found.cwd) or nil,
-					about_you = false,
-					fingerprint = of_file(rollout.entry),
-					size = rollout.entry.size,
-					session = found.thread_id,
-					date = found.updated_at and read.day(found.updated_at) or nil,
-				})
+				table.insert(rollout_parsed, { rollout = rollout, found = found })
+				if found.cwd ~= nil then
+					table.insert(rollout_folders, found.cwd)
+				end
 			end
 		end
+	end
+	preload(rollout_folders)
+	for _, entry_item in ipairs(rollout_parsed) do
+		local rollout = entry_item.rollout
+		local found = entry_item.found
+		table.insert(scan.items, {
+			tool = read.CODEX,
+			material = read.SAVED,
+			key = rollout.path,
+			path = rollout.path,
+			place = found.cwd and place_of(found.cwd) or nil,
+			about_you = false,
+			fingerprint = of_file(rollout.entry),
+			size = rollout.entry.size,
+			session = found.thread_id,
+			date = found.updated_at and read.day(found.updated_at) or nil,
+		})
 	end
 	local raw = join(dir, "raw_memories.md")
 	text = text_of(files, raw)
 	if text ~= nil then
+		local raw_parsed = {}
+		local raw_folders = {}
 		for _, section in ipairs(sections(text, "## Thread")) do
 			local thread = string.gsub(heiko.text.trim(section.heading), "^`+", "")
 			thread = string.gsub(thread, "`+$", "")
 			if not threads[thread] then
 				local newline = string.find(section.text, "\n", 1, true)
 				local found = header(newline and string.sub(section.text, newline + 1) or "")
-				table.insert(scan.items, {
-					tool = read.CODEX,
-					material = read.SAVED,
-					key = raw .. "#" .. thread,
-					path = raw,
-					place = found.cwd and place_of(found.cwd) or nil,
-					about_you = false,
-					fingerprint = read.of_text(section.text),
-					size = #section.text,
-					session = thread,
-					date = found.updated_at and read.day(found.updated_at) or nil,
-					section = section.text,
-				})
+				table.insert(raw_parsed, { thread = thread, section = section, found = found })
+				if found.cwd ~= nil then
+					table.insert(raw_folders, found.cwd)
+				end
 			end
+		end
+		preload(raw_folders)
+		for _, entry_item in ipairs(raw_parsed) do
+			local found = entry_item.found
+			local section = entry_item.section
+			local thread = entry_item.thread
+			table.insert(scan.items, {
+				tool = read.CODEX,
+				material = read.SAVED,
+				key = raw .. "#" .. thread,
+				path = raw,
+				place = found.cwd and place_of(found.cwd) or nil,
+				about_you = false,
+				fingerprint = read.of_text(section.text),
+				size = #section.text,
+				session = thread,
+				date = found.updated_at and read.day(found.updated_at) or nil,
+				section = section.text,
+			})
 		end
 	end
 end
 
 -- Everything under `root` (`~/.codex`).
-local function scan_codex(files, root, place_of, scan)
-	memories(files, join(root, "memories"), place_of, scan)
+local function scan_codex(files, root, place_of, preload, scan)
+	memories(files, join(root, "memories"), place_of, preload, scan)
 	local skip = imported(files, root)
 	local sessions = {}
 	jsonl_under(files, join(root, "sessions"), sessions)
@@ -1029,24 +1229,35 @@ local function scan_codex(files, root, place_of, scan)
 		session_specs[i] = { path = session.path, size = session.entry.size }
 	end
 	local session_lines = first_lines_many(files, session_specs, 1)
+	local kept_sessions = {}
+	local session_folders = {}
 	for i, session in ipairs(sessions) do
 		local meta = parse_session_meta((session_lines[i] or {})[1])
 		if meta == nil then
 			table.insert(scan.failed, session.path)
 		elseif not meta.subagent and not (meta.id and skip[meta.id]) then
-			table.insert(scan.items, {
-				tool = read.CODEX,
-				material = read.CHAT,
-				key = session.path,
-				path = session.path,
-				place = meta.cwd and place_of(meta.cwd) or nil,
-				about_you = false,
-				fingerprint = of_file(session.entry),
-				size = session.entry.size,
-				session = meta.id,
-				date = meta.date,
-			})
+			table.insert(kept_sessions, { session = session, meta = meta })
+			if meta.cwd ~= nil then
+				table.insert(session_folders, meta.cwd)
+			end
 		end
+	end
+	preload(session_folders)
+	for _, entry_item in ipairs(kept_sessions) do
+		local session = entry_item.session
+		local meta = entry_item.meta
+		table.insert(scan.items, {
+			tool = read.CODEX,
+			material = read.CHAT,
+			key = session.path,
+			path = session.path,
+			place = meta.cwd and place_of(meta.cwd) or nil,
+			about_you = false,
+			fingerprint = of_file(session.entry),
+			size = session.entry.size,
+			session = meta.id,
+			date = meta.date,
+		})
 	end
 end
 
@@ -1120,9 +1331,18 @@ end
 -- the paths that did not read.
 function read.scan(files, home)
 	local scan = { items = {}, failed = {} }
-	local place_of = read.remotes(files)
-	scan_claude(files, read.root(home, read.CLAUDE), place_of, scan)
-	scan_codex(files, read.root(home, read.CODEX), place_of, scan)
+	local known = {}
+	local function place_of(folder)
+		if known[folder] == nil then
+			known[folder] = { remote = read.remote(files, folder) or false }
+		end
+		return { folder = folder, remote = known[folder].remote or nil }
+	end
+	local function preload(folders)
+		preload_remotes(files, known, folders)
+	end
+	scan_claude(files, read.root(home, read.CLAUDE), place_of, preload, scan)
+	scan_codex(files, read.root(home, read.CODEX), place_of, preload, scan)
 	return scan
 end
 

@@ -1217,7 +1217,7 @@ impl Loaded {
             self.files.root.module,
             &model,
         ) {
-            Ok(actor) => actor,
+            Ok(actor) => actor.named(&self.declaration.name),
             Err(error) => return failed(error),
         };
         let logs = Arc::new(crate::mailbox::KeepLogs::default());

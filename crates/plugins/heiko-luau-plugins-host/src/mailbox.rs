@@ -14,6 +14,7 @@
 //! thread and its own next steps, and nothing else of the host.
 
 use std::{
+    collections::{BTreeMap, VecDeque},
     sync::{
         Arc,
         atomic::{AtomicU64, Ordering},
@@ -148,6 +149,8 @@ pub struct Mailbox {
     /// Owned by the lock: a step takes its guard to a thread that may
     /// block, as ADR 0028 has a blocking resource with state.
     actor: Arc<tokio::sync::Mutex<Actor>>,
+    /// Plugin name for diagnostic logs.
+    plugin: String,
     keep: Arc<dyn Keep>,
     next: AtomicU64,
     /// What it draws after a step that changed the model, and a live
@@ -187,6 +190,12 @@ impl std::fmt::Debug for Mailbox {
 /// Maximum awaited command steps a single hook invocation may take.
 const MAX_HOOK_STEPS: usize = 256;
 
+/// Number of recent awaited host commands kept for step-limit diagnostics.
+const RECENT_COMMANDS: usize = 8;
+
+/// Maximum characters shown for a single command target in diagnostic logs.
+const MAX_TARGET_CHARS: usize = 64;
+
 /// Maximum wall-clock duration a single hook invocation may run.
 const MAX_HOOK_WALL: Duration = Duration::from_secs(300);
 
@@ -194,10 +203,84 @@ const MAX_HOOK_WALL: Duration = Duration::from_secs(300);
 /// the actor lock.
 const GIVE_LIMIT: Duration = Duration::from_secs(30);
 
+fn truncate_target(text: &str) -> String {
+    let mut chars = text.chars();
+    let head: String = chars.by_ref().take(MAX_TARGET_CHARS).collect();
+    if chars.next().is_some() {
+        format!("{head}…")
+    } else {
+        head
+    }
+}
+
+/// Formats an awaited host command into a concise, safe diagnostic label.
+/// Never logs file contents, store values, HTTP bodies/headers, or secrets.
+fn summarize_command(command: &crate::actor::Command) -> String {
+    if command.op == "all" {
+        if let Ok(inner) = serde_json::from_value::<Vec<crate::actor::Command>>(
+            command.args.clone(),
+        ) {
+            let mut counts: BTreeMap<String, usize> = BTreeMap::new();
+            for item in &inner {
+                *counts.entry(item.op.clone()).or_default() += 1;
+            }
+            let mut pairs: Vec<(String, usize)> = counts.into_iter().collect();
+            pairs.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+            let breakdown = pairs
+                .into_iter()
+                .map(|(op, count)| format!("{op}×{count}"))
+                .collect::<Vec<_>>()
+                .join(", ");
+            return if breakdown.is_empty() {
+                "all(0)".to_owned()
+            } else {
+                format!("all({}: {breakdown})", inner.len())
+            };
+        }
+        return "all".to_owned();
+    }
+    if let Some(obj) = command.args.as_object() {
+        for key in ["path", "dir", "name", "key", "prefix", "project", "tool"] {
+            if let Some(val) = obj.get(key).and_then(Value::as_str)
+                && !val.is_empty()
+            {
+                return format!("{}({})", command.op, truncate_target(val));
+            }
+        }
+    }
+    command.op.clone()
+}
+
+fn format_step_limit_diagnostics(
+    op_counts: &BTreeMap<String, usize>,
+    recent: &VecDeque<String>,
+) -> (String, String) {
+    let mut pairs: Vec<(&str, usize)> =
+        op_counts.iter().map(|(op, &n)| (op.as_str(), n)).collect();
+    pairs.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(b.0)));
+    let ops = if pairs.is_empty() {
+        "none".to_owned()
+    } else {
+        pairs
+            .into_iter()
+            .map(|(op, n)| format!("{op}={n}"))
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    let last = if recent.is_empty() {
+        "none".to_owned()
+    } else {
+        recent.iter().cloned().collect::<Vec<_>>().join(", ")
+    };
+    (ops, last)
+}
+
 impl Mailbox {
     pub fn new(actor: Actor, keep: Arc<dyn Keep>) -> Self {
+        let plugin = actor.name().to_owned();
         Self {
             actor: Arc::new(tokio::sync::Mutex::new(actor)),
+            plugin,
             keep,
             next: AtomicU64::new(1),
             drawing: None,
@@ -277,13 +360,32 @@ impl Mailbox {
         cancel: &CancellationToken,
     ) -> (Ended, Option<Value>) {
         let id = id.to_owned();
+        let hook_label = match &message {
+            Message::Call { path, .. } if !path.is_empty() => path.join("."),
+            Message::Call { .. } => "hook".to_owned(),
+            Message::Answer { .. } | Message::Cancel { .. } => {
+                format!("resumed({id})")
+            }
+        };
         let deadline = tokio::time::Instant::now() + MAX_HOOK_WALL;
         let mut steps = 0usize;
+        let mut op_counts: BTreeMap<String, usize> = BTreeMap::new();
+        let mut recent: VecDeque<String> =
+            VecDeque::with_capacity(RECENT_COMMANDS);
         loop {
             steps += 1;
             if steps > MAX_HOOK_STEPS {
+                let (ops, last) =
+                    format_step_limit_diagnostics(&op_counts, &recent);
+                eprintln!(
+                    "heiko-luau-plugins: {}'s {hook_label} exceeded the \
+                     {MAX_HOOK_STEPS}-step limit (ops: {ops}; last: {last})",
+                    self.plugin
+                );
                 let error = format!(
-                    "the hook exceeded the {MAX_HOOK_STEPS}-step limit"
+                    "the hook exceeded the {MAX_HOOK_STEPS}-step limit \
+                     (plugin: {}; hook: {hook_label}; ops: {ops}; last: {last})",
+                    self.plugin
                 );
                 return (Ended::Error { error }, None);
             }
@@ -318,6 +420,11 @@ impl Mailbox {
                 let error = "the hook neither ended nor awaits".into();
                 return (Ended::Error { error }, None);
             };
+            *op_counts.entry(command.op.clone()).or_default() += 1;
+            if recent.len() == RECENT_COMMANDS {
+                recent.pop_front();
+            }
+            recent.push_back(summarize_command(&command));
             // `allow` and `ask` observe run cancellation directly so they can
             // publish withdrawal records (`Record::Answered { Withdrawn }`) and
             // return their exact cancellation error before the command drops
@@ -563,5 +670,59 @@ impl Mailbox {
         limit: Duration,
     ) -> Result<Step, String> {
         self.step(&answer.to(id), executor, limit, None).await
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+    use crate::actor::Command;
+
+    #[test]
+    fn summarize_command_formats_single_all_and_redacts_sensitive_fields() {
+        let read = Command {
+            op: "files_read".into(),
+            args: json!({ "path": "/home/user/.claude/projects/a/chat.jsonl", "text": "secret body" }),
+        };
+        assert_eq!(
+            summarize_command(&read),
+            "files_read(/home/user/.claude/projects/a/chat.jsonl)"
+        );
+
+        let secret = Command {
+            op: "secret_get".into(),
+            args: json!({ "value": "top-secret-token", "headers": { "Authorization": "Bearer x" } }),
+        };
+        assert_eq!(summarize_command(&secret), "secret_get");
+
+        let batch = Command {
+            op: "all".into(),
+            args: json!([
+                { "op": "files_read", "args": { "path": "/a" } },
+                { "op": "files_read", "args": { "path": "/b" } },
+                { "op": "files_list", "args": { "path": "/c" } }
+            ]),
+        };
+        assert_eq!(
+            summarize_command(&batch),
+            "all(3: files_read×2, files_list×1)"
+        );
+    }
+
+    #[test]
+    fn format_step_limit_diagnostics_sorts_ops_and_preserves_recent_order() {
+        let mut counts = BTreeMap::new();
+        counts.insert("files_list".into(), 10);
+        counts.insert("files_remote".into(), 200);
+        counts.insert("all".into(), 10);
+        let recent = VecDeque::from([
+            "files_remote(/a)".to_owned(),
+            "files_remote(/b)".to_owned(),
+        ]);
+        let (ops, last) = format_step_limit_diagnostics(&counts, &recent);
+        assert_eq!(ops, "files_remote=200, all=10, files_list=10");
+        assert_eq!(last, "files_remote(/a), files_remote(/b)");
     }
 }
