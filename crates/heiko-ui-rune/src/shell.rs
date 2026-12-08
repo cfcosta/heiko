@@ -554,6 +554,9 @@ fn sidebar(s: &RuneShellState, width: f32, in_drawer: bool, t: &Theme) -> El {
                     .into_iter()
                     .enumerate()
             {
+                if entry.label.eq_ignore_ascii_case("Issues") {
+                    continue;
+                }
                 let link = entry.to.clone();
                 let label = entry.label.clone();
                 let trailing = entry.detail.map(|d| pieces::row_meta(d, t));
@@ -640,14 +643,48 @@ fn sidebar(s: &RuneShellState, width: f32, in_drawer: bool, t: &Theme) -> El {
             ShellRoute::History,
             t,
         ))
-        .child(sidebar_nav_item(
-            format!("{key_prefix}nav-pairing"),
-            "Phones",
-            None,
-            s.route == ShellRoute::Pairing,
-            ShellRoute::Pairing,
-            t,
-        ))
+        .child({
+            let phones_plugin = if !in_drawer
+                && s.workspace_backed
+                && let Some(erased) =
+                    heiko_ui_state::plugins::registry().get("heiko-phones")
+                && let Some(first_page) = erased.pages().first()
+            {
+                Some(first_page.name.to_owned())
+            } else {
+                None
+            };
+            if let Some(page) = phones_plugin {
+                let is_active = s.with_workspace(|ws| {
+                    matches!(
+                        ws.route(),
+                        Route::Plugin { plugin, .. } if plugin == "heiko-phones"
+                    )
+                });
+                pieces::side_row(None, "Phones", None, is_active, t)
+                    .key(format!("{key_prefix}nav-pairing"))
+                    .role("button")
+                    .label("Phones")
+                    .focusable(true)
+                    .motion(tok::motion::SNAPPY)
+                    .on_press(move |state: &mut RuneShellState| {
+                        state.navigate_workspace(Route::Plugin {
+                            plugin: "heiko-phones".to_owned(),
+                            page: page.clone(),
+                            params: Default::default(),
+                        });
+                    })
+            } else {
+                sidebar_nav_item(
+                    format!("{key_prefix}nav-pairing"),
+                    "Phones",
+                    None,
+                    s.route == ShellRoute::Pairing,
+                    ShellRoute::Pairing,
+                    t,
+                )
+            }
+        })
         .child(sidebar_nav_item(
             format!("{key_prefix}nav-models"),
             "Models and accounts",
@@ -662,6 +699,9 @@ fn sidebar(s: &RuneShellState, width: f32, in_drawer: bool, t: &Theme) -> El {
                 .into_iter()
                 .enumerate()
         {
+            if entry.label.eq_ignore_ascii_case("Phones") {
+                continue;
+            }
             let link = entry.to.clone();
             let label = entry.label.clone();
             let trailing = entry.detail.map(|d| pieces::row_meta(d, t));

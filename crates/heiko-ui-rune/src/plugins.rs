@@ -101,10 +101,7 @@ pub fn with_plugin<R>(
                 .map(|r| {
                     (
                         r.info(),
-                        r.plugin_states
-                            .get(name)
-                            .cloned()
-                            .unwrap_or_default(),
+                        r.plugin_states.get(name).cloned().unwrap_or_default(),
                     )
                 })
                 .collect()
@@ -176,7 +173,9 @@ pub fn contributions_by<Cx: PointCx, Out: 'static>(
 }
 
 /// All `points::SETUP` plugin contributions for the current workspace setup.
-pub fn plugin_setup_steps(state: &RuneShellState) -> Vec<(SetupStep, SetupView)> {
+pub fn plugin_setup_steps(
+    state: &RuneShellState,
+) -> Vec<(SetupStep, SetupView)> {
     let picked = state.with_workspace(|ws| ws.setup.picked());
     let at = AtSetup { repos: picked };
     contributions_by(state, points::SETUP, &at)
@@ -216,9 +215,8 @@ pub fn plugin_tree(
     width: f32,
 ) -> El {
     let palette = &Palette::HEIKO;
-    let ui_snapshot: BTreeMap<String, Value> = state.with_workspace(|ws| {
-        ws.synced.ui_state.of(plugin).clone()
-    });
+    let ui_snapshot: BTreeMap<String, Value> =
+        state.with_workspace(|ws| ws.synced.ui_state.of(plugin).clone());
     let compact = state.is_compact();
     let window = if state.phone_preview {
         (390.0, 844.0)
@@ -274,6 +272,25 @@ pub fn plugin_tree(
         ti
     };
 
+    let fetched_trees = std::sync::Arc::clone(&state.fetched_trees);
+    let pending_fetches = std::sync::Arc::clone(&state.pending_fetches);
+    let fetch_hook = move |key: &str,
+                           fetch: &Value|
+          -> Option<Result<std::sync::Arc<Node>, String>> {
+        let cache_key = (plugin.to_owned(), key.to_owned());
+        let mut cache = fetched_trees
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if let Some(entry) = cache.get(&cache_key) {
+            return entry.clone();
+        }
+        cache.insert(cache_key, None);
+        if let Ok(mut pending) = pending_fetches.lock() {
+            pending.push((plugin.to_owned(), key.to_owned(), fetch.clone()));
+        }
+        None
+    };
+
     Draw::<RuneShellState>::new(palette, id)
         .width(width)
         .window(window)
@@ -281,6 +298,7 @@ pub fn plugin_tree(
         .ui(&ui_snapshot)
         .on_act(on_act)
         .on_input(&input_hook)
+        .fetches(&fetch_hook)
         .draw(node)
 }
 
@@ -340,10 +358,15 @@ pub fn dispatch_plugin_action(
             ws.synced.runs.iter().find(|r| &r.id == id).cloned()
         })
     });
-    let ((), requests) =
-        with_plugin(state, erased.as_ref(), run.as_ref(), &origin.params, |p, env| {
+    let ((), requests) = with_plugin(
+        state,
+        erased.as_ref(),
+        run.as_ref(),
+        &origin.params,
+        |p, env| {
             p.on_action(action, args, env);
-        });
+        },
+    );
     for (by, req) in requests {
         apply_plugin_request(state, by, req);
     }
@@ -386,11 +409,13 @@ pub fn apply_plugin_request(
     let now = now_nanos();
     match request {
         Request::Act(action) => {
-            state.pending_workspace_events.push(WorkspaceEvent::PluginAct {
-                plugin: plugin.to_owned(),
-                action,
-                asker: None,
-            });
+            state
+                .pending_workspace_events
+                .push(WorkspaceEvent::PluginAct {
+                    plugin: plugin.to_owned(),
+                    action,
+                    asker: None,
+                });
         }
         Request::Navigate(link) => {
             let route = link_to_route(state, plugin, link);
@@ -414,13 +439,13 @@ pub fn apply_plugin_request(
             });
         }
         Request::Settings { project, value } => {
-            state
-                .pending_workspace_events
-                .push(WorkspaceEvent::PluginSettings {
+            state.pending_workspace_events.push(
+                WorkspaceEvent::PluginSettings {
                     plugin: plugin.to_owned(),
                     project,
                     settings: value,
-                });
+                },
+            );
         }
         Request::Record { run, body } => {
             state
@@ -574,10 +599,7 @@ pub fn link_to_route(
     from_plugin: &str,
     mut link: Link,
 ) -> Route {
-    let plugin = link
-        .plugin
-        .take()
-        .unwrap_or_else(|| from_plugin.to_owned());
+    let plugin = link.plugin.take().unwrap_or_else(|| from_plugin.to_owned());
     let plugin = intern(&plugin).to_owned();
     if let Some(proj) = link.params.get_mut("project")
         && proj.is_empty()
@@ -587,7 +609,8 @@ pub fn link_to_route(
     }
     if let Some(run_p) = link.params.get_mut("run")
         && run_p.is_empty()
-        && let Some(active) = state.with_workspace(|ws| ws.route().run().cloned())
+        && let Some(active) =
+            state.with_workspace(|ws| ws.route().run().cloned())
     {
         *run_p = active.0.to_string();
     }

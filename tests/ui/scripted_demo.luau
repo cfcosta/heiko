@@ -217,16 +217,19 @@ t.screen("full scripted demo session in Luau creates, switches, steers, and canc
 	host:step()
 	app:assert_text("gpt-5.4")
 
-	-- Start two scripted runs.
+	-- Start two scripted runs (submitting run 1 auto-navigates to scripted-1).
 	app:click("composer-input")
 	app:type("Add rate limiting to API")
 	app:click("composer-submit")
 	host:step()
+	app:assert_route('Run(RunId("scripted-1"))')
 
+	app:click("nav-new-run")
 	app:click("composer-input")
 	app:type("Update API changelog")
 	app:click("composer-submit")
 	host:step()
+	app:assert_route('Run(RunId("scripted-2"))')
 
 	-- Both runs appear in the sidebar and clicking switches between them.
 	app:assert_visible("nav-run-scripted-1")

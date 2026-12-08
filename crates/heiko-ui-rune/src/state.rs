@@ -392,6 +392,17 @@ pub struct ShellStateSnapshot {
     pub pending_commands: usize,
 }
 
+/// Shared cache of resolved [`heiko_ui_plugin::tree::Node::Fetched`] subtrees
+/// keyed by `(plugin, key)`. `None` indicates an in-flight fetch.
+pub type FetchedTreeCache = Arc<
+    Mutex<
+        HashMap<
+            (String, String),
+            Option<Result<Arc<heiko_ui_plugin::tree::Node>, String>>,
+        >,
+    >,
+>;
+
 /// Complete Rune shell state (Rune frontend state).
 #[derive(Clone)]
 pub struct RuneShellState {
@@ -403,6 +414,14 @@ pub struct RuneShellState {
     /// Outgoing [`WorkspaceEvent`]s produced by UI interactions for `Host::drive`
     /// or `remote::drive` (and inspected by Luau `t.screen` tests).
     pub pending_workspace_events: Vec<WorkspaceEvent>,
+    /// Cached [`heiko_ui_plugin::tree::Node::Fetched`] subtrees keyed by
+    /// `(plugin, key)`. `None` means a fetch is currently in flight.
+    pub fetched_trees: FetchedTreeCache,
+    /// Outgoing `PluginFetch` requests queued during `view()` / `plugin_tree()`.
+    pub pending_fetches: Arc<Mutex<Vec<(String, String, serde_json::Value)>>>,
+    /// Set when the user submits a new run from `Route::NewRun` so the next
+    /// arriving `HostUpdate::Run` navigates directly into that run.
+    pub pending_open_new_run: bool,
     /// URLs or local paths requested to open externally (e.g. OAuth sign-in).
     pub open_urls: Vec<String>,
     /// Strings requested to copy to the system clipboard (`Request::Copy`).
@@ -471,6 +490,9 @@ impl RuneShellState {
             ))),
             workspace_backed: false,
             pending_workspace_events: Vec::new(),
+            fetched_trees: Arc::new(Mutex::new(HashMap::new())),
+            pending_fetches: Arc::new(Mutex::new(Vec::new())),
+            pending_open_new_run: false,
             open_urls: Vec::new(),
             pending_clipboard: Vec::new(),
             phone_preview: false,
@@ -615,6 +637,27 @@ impl RuneShellState {
         if let HostUpdate::PluginReply { plugin, reply, .. } = update {
             crate::plugins::dispatch_plugin_reply(self, plugin, reply.clone());
         }
+        if let HostUpdate::PluginFetched { plugin, key, reply } = update {
+            let decoded = if let Some(err) =
+                reply.get("error").and_then(serde_json::Value::as_str)
+            {
+                Err(err.to_owned())
+            } else if let Some(tree) = reply.get("tree") {
+                Ok(Arc::new(heiko_ui_plugin::tree::Node::read(tree)))
+            } else {
+                Ok(Arc::new(heiko_ui_plugin::tree::Node::read(reply)))
+            };
+            if let Ok(mut cache) = self.fetched_trees.lock() {
+                cache.insert((plugin.clone(), key.clone()), Some(decoded));
+            }
+        }
+        if let HostUpdate::Run(view) = update
+            && self.pending_open_new_run
+            && self.with_workspace(|ws| matches!(ws.route(), Route::NewRun))
+        {
+            self.pending_open_new_run = false;
+            self.navigate_workspace(Route::Run(view.id.clone()));
+        }
         self.pending_workspace_events.extend(events);
         self.sync_from_workspace();
     }
@@ -678,6 +721,17 @@ impl RuneShellState {
 
     /// Drains pending [`WorkspaceEvent`]s produced by UI interactions.
     pub fn take_workspace_events(&mut self) -> Vec<WorkspaceEvent> {
+        if let Ok(mut fetches) = self.pending_fetches.lock() {
+            for (plugin, key, action) in fetches.drain(..) {
+                self.pending_workspace_events.push(
+                    WorkspaceEvent::PluginFetch {
+                        plugin,
+                        key,
+                        action,
+                    },
+                );
+            }
+        }
         std::mem::take(&mut self.pending_workspace_events)
     }
 
@@ -1212,6 +1266,7 @@ impl RuneShellState {
                                 .map(ProjectId::from)
                                 .unwrap_or_default();
                             let issue = self.selected_issue.take();
+                            self.pending_open_new_run = true;
                             self.pending_workspace_events.push(
                                 WorkspaceEvent::NewRun {
                                     prompt: prompt.clone(),

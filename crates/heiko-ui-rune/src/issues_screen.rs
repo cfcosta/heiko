@@ -138,7 +138,7 @@ pub(crate) fn issues_screen(
                                     list.child(issue_list_row(issue, None, t));
                             }
                             body = body.child(list);
-                        } else {
+                        } else if layout.is_phone() {
                             let mut board =
                                 col().w_full().min_w(0.0).gap(sp(3.5));
                             for column in &book.columns {
@@ -166,6 +166,56 @@ pub(crate) fn issues_screen(
                                 board = board.child(board_column_section(
                                     "Other", &ungrouped, t,
                                 ));
+                            }
+                            body = body.child(board);
+                        } else {
+                            let mut board = row()
+                                .key("issues-kanban-board")
+                                .w_full()
+                                .min_w(0.0)
+                                .gap(sp(2.5))
+                                .items_start();
+                            for column in &book.columns {
+                                let col_label = if column.title.is_empty() {
+                                    column.id.as_str()
+                                } else {
+                                    column.title.as_str()
+                                };
+                                let col_issues: Vec<&IssueHead> =
+                                    book.in_column(&column.id).collect();
+                                board = board.child(
+                                    board_column_section(
+                                        col_label,
+                                        &col_issues,
+                                        t,
+                                    )
+                                    .grow(1.0)
+                                    .min_w(0.0)
+                                    .padding(sp(2.5))
+                                    .radius(radius::CARD)
+                                    .fill(t.panel)
+                                    .border(size::LINE, t.hairline),
+                                );
+                            }
+                            let ungrouped: Vec<&IssueHead> = book
+                                .issues
+                                .iter()
+                                .filter(|i| {
+                                    !col_titles.contains_key(i.column.as_str())
+                                })
+                                .collect();
+                            if !ungrouped.is_empty() {
+                                board = board.child(
+                                    board_column_section(
+                                        "Other", &ungrouped, t,
+                                    )
+                                    .grow(1.0)
+                                    .min_w(0.0)
+                                    .padding(sp(2.5))
+                                    .radius(radius::CARD)
+                                    .fill(t.panel)
+                                    .border(size::LINE, t.hairline),
+                                );
                             }
                             body = body.child(board);
                         }

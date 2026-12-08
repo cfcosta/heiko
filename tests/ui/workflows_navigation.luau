@@ -22,7 +22,7 @@ t.screen("desktop sidebar navigates cleanly across every core route", function(a
 		{ id = "nav-issues", prefix = "Issues" },
 		{ id = "nav-plugins", route = "Plugins" },
 		{ id = "nav-history", route = "History" },
-		{ id = "nav-pairing", prefix = "Pair(" },
+		{ id = "nav-pairing", prefix = 'Plugin { plugin: "heiko-phones"' },
 		{ id = "nav-models", route = "Models" },
 		{ id = "nav-inbox", prefix = "Inbox" },
 	}

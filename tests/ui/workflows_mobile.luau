@@ -182,21 +182,24 @@ t.screen("mobile scripted session creates, steers, switches via drawer, and canc
 	host:step()
 	app:assert_text("gpt-5.4")
 
-	-- Start two runs from phone composer.
+	-- Start two runs from phone composer (run 1 auto-navigates to mrun-1).
 	app:click("composer-input")
 	app:type("Fix safe area inset")
 	app:click("composer-submit")
 	host:step()
+	app:assert_route('Run(RunId("mrun-1"))')
 	app:assert_layout_clean()
 
+	app:click("phone-new-run-btn")
 	app:click("composer-input")
 	app:type("Polish touch targets")
 	app:click("composer-submit")
 	host:step()
+	app:assert_route('Run(RunId("mrun-2"))')
 	app:assert_layout_clean()
 
-	-- Open phone drawer and select run 1.
-	app:click("phone-drawer-btn")
+	-- Open phone drawer via bottom More tab and select run 1.
+	app:click("tab-more")
 	app:assert_visible("phone-drawer-panel")
 	app:assert_visible("drawer-nav-run-mrun-1")
 	app:assert_layout_clean()
@@ -218,9 +221,8 @@ t.screen("mobile scripted session creates, steers, switches via drawer, and canc
 	host:step()
 	app:assert_layout_clean()
 
-	-- Navigate back to NewRun, then open phone drawer to switch to run 2.
-	app:click("btn-back")
-	app:click("phone-drawer-btn")
+	-- Open phone drawer via bottom More tab to switch to run 2.
+	app:click("tab-more")
 	app:assert_visible("drawer-nav-run-mrun-2")
 	app:click("drawer-nav-run-mrun-2")
 	app:assert_route('Run(RunId("mrun-2"))')
