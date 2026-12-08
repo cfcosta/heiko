@@ -43,7 +43,14 @@ local function claude_chat(folder, said)
 end
 
 local function only_saved()
-	return { claude_saved = true, claude_chats = false, codex_saved = false, codex_chats = false }
+	return {
+		claude_saved = true,
+		claude_chats = false,
+		codex_saved = false,
+		codex_chats = false,
+		antigravity_saved = false,
+		antigravity_chats = false,
+	}
 end
 
 -- A world of the test's own: the files, the repositories heiko lists, the
@@ -571,6 +578,53 @@ t.case("proposals wait for the repository that claims their folder", function()
 
 	w:act({ act = "not_now", repo = "later" })
 	t.equal(next(w:imports().banners), nil)
+end)
+
+t.case("Antigravity artifacts and transcripts import through the model and merge with other tools", function()
+	local w = world(fake_model)
+	local shop = w:folder("shop", "https://github.com/acme/shop.git")
+	w:list("shop", "git@github.com:acme/shop", nil)
+	local ag = HOME .. "/.gemini/antigravity-cli"
+	w.files[ag .. "/history.jsonl"] = json.encode({
+		conversationId = "ag-1",
+		workspace = shop,
+		timestamp = 1764500000000,
+	}) .. "\n"
+	w.files[ag .. "/brain/ag-1/walkthrough.md"] = "# Nextest\n\nremember repository: Run nextest in release\n"
+	w.files[ag .. "/brain/ag-1/.system_generated/logs/transcript.jsonl"] = json.encode({
+		type = "USER_INPUT",
+		content = "remember repository: Avoid debug cargo test",
+		created_at = "2026-12-01T10:00:00Z",
+	}) .. "\n"
+
+	-- Also add a Claude Code note with the same title so we verify cross-tool merge & in_both.
+	local claude_proj = HOME .. "/.claude/projects/" .. read.encode(shop)
+	w.files[claude_proj .. "/memory/nextest.md"] = note_file("Run nextest in release", "project", "Always pass --release.")
+
+	t.equal(w:import({}), nil)
+	local imports = w:imports()
+	t.equal(imports.tally.read["antigravity.saved"], 1)
+	t.equal(imports.tally.read["antigravity.chats"], 1)
+	t.equal(#imports.pending, 2)
+
+	local merged, chat_prop
+	for _, p in ipairs(imports.pending) do
+		if p.title == "Run nextest in release" then
+			merged = p
+		elseif p.title == "Avoid debug cargo test" then
+			chat_prop = p
+		end
+	end
+	t.equal(merged ~= nil, true)
+	t.equal(merged.in_both, true)
+	t.equal(merged.origins[2], "Antigravity · walkthrough.md, 2026-12-01")
+	t.equal(chat_prop ~= nil, true)
+	t.equal(chat_prop.origins, { "Antigravity · chat on 2026-12-01" })
+
+	local kept = w:act({ act = "keep", ids = { chat_prop.id } })
+	t.equal(kept.kept, 1)
+	local saved = w:notes_in(repo_notes("shop"))[1]
+	t.equal(saved.source.imported.from, "antigravity")
 end)
 
 t.case("nothing is found without the tools", function()

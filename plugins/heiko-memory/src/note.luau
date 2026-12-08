@@ -52,7 +52,7 @@ M.LINKS = { "relates", "refines", "supersedes", "contradicts", "derived_from", "
 M.BY = { "user", "agent", "inferred" }
 
 -- The coding agents a note may be imported from.
-M.TOOLS = { "claude_code", "codex" }
+M.TOOLS = { "claude_code", "codex", "antigravity" }
 
 -- What came of an attempt; `untested` is one tried and not yet checked.
 M.OUTCOMES = { "worked", "failed", "untested" }

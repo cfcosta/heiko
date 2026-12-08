@@ -41,10 +41,16 @@ function M.ago(now, then_)
 end
 
 -- Who wrote a note, in words.
+local IMPORTED_BY = {
+	claude_code = "from Claude Code",
+	codex = "from Codex",
+	antigravity = "from Antigravity",
+}
+
 local function by_of(source)
 	local imported = source.imported
 	if imported then
-		return imported.from == "codex" and "from Codex" or "from Claude Code"
+		return IMPORTED_BY[imported.from] or "from Claude Code"
 	end
 	if source.by == "user" then
 		return "from the user"

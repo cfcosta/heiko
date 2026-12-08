@@ -416,9 +416,10 @@ local function mark_stale(model, env, paths, why, written_by)
 	end
 end
 
--- What memory reads outside repositories: what Claude Code and Codex
--- kept, when the person imports it (ADR 0044).
-local CLAUDE, CODEX = "~/.claude", "~/.codex"
+-- What memory reads outside repositories: what Claude Code, Codex and
+-- Antigravity kept, when the person imports it (ADR 0044).
+local CLAUDE, CODEX, ANTIGRAVITY, ANTIGRAVITY_CLI =
+	"~/.claude", "~/.codex", "~/.gemini/antigravity", "~/.gemini/antigravity-cli"
 
 -- What an import reaches, outside any run: the tools' folders, the
 -- import's own in memory's, the repositories heiko lists, the scopes'
@@ -431,6 +432,10 @@ local function env_of(env, roots)
 		home = string.sub(roots[CLAUDE], 1, #roots[CLAUDE] - #"/.claude")
 	elseif roots[CODEX] then
 		home = string.sub(roots[CODEX], 1, #roots[CODEX] - #"/.codex")
+	elseif roots[ANTIGRAVITY] then
+		home = string.sub(roots[ANTIGRAVITY], 1, #roots[ANTIGRAVITY] - #"/.gemini/antigravity")
+	elseif roots[ANTIGRAVITY_CLI] then
+		home = string.sub(roots[ANTIGRAVITY_CLI], 1, #roots[ANTIGRAVITY_CLI] - #"/.gemini/antigravity-cli")
 	end
 	local repos = files.repositories and files.repositories() or {}
 	local function opened(dir)
@@ -522,7 +527,14 @@ end
 
 local plugin = heiko.plugin({
 	uses = {
-		files = { { memory.REPOSITORY, write = true }, { memory.DATA, write = true }, CLAUDE, CODEX },
+		files = {
+			{ memory.REPOSITORY, write = true },
+			{ memory.DATA, write = true },
+			CLAUDE,
+			CODEX,
+			ANTIGRAVITY,
+			ANTIGRAVITY_CLI,
+		},
 		infer = true,
 		transcript = true,
 	},

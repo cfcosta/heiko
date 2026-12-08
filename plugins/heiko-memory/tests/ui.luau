@@ -23,6 +23,8 @@ local ROOTS = {
 	[memory.DATA] = USER_NOTES,
 	["~/.claude"] = HOME .. "/.claude",
 	["~/.codex"] = HOME .. "/.codex",
+	["~/.gemini/antigravity"] = HOME .. "/.gemini/antigravity",
+	["~/.gemini/antigravity-cli"] = HOME .. "/.gemini/antigravity-cli",
 }
 
 local function run_with(spec)
@@ -528,7 +530,11 @@ t.case("the review page shows what waits, by tab, and keeps what is ticked", fun
 	local before = run:app_page_of("import", {})
 	t.equal(find(before, "title").text, "No notes to keep")
 	run:job("import")
-	t.equal(shows(run:app_page_of("import", {}), "Nothing waits. Import to read what Claude Code and Codex kept."), true, "nothing yet")
+	t.equal(
+		shows(run:app_page_of("import", {}), "Nothing waits. Import to read what Claude Code, Codex and Antigravity kept."),
+		true,
+		"nothing yet"
+	)
 	run:action("import", { request = {} })
 	t.equal(run.interfaces[#run.interfaces], { action = "open", args = { page = "import" } })
 	settle(run)
@@ -573,7 +579,7 @@ t.case("a banner on a project's notes leads to what its repository's tools kept"
 	local run = run_with({ files = files })
 	run:job("import")
 	local page = run:page("notes", {})
-	t.equal(shows(page, "Claude Code and Codex know this repository"), true, "the banner")
+	t.equal(shows(page, "Other agents know this repository"), true, "the banner")
 	t.equal(shows(page, "Claude Code kept 1 note for ~/work/shop."), true, "what they kept")
 	local bring = find(page, "button", "Bring what they kept")
 	t.equal(bring.kind, "primary")
@@ -676,6 +682,48 @@ t.case("the setup step shows each tool found and where its folders go", function
 	t.equal(run.interfaces[#run.interfaces], { action = "setup_done", args = {} })
 	local checkpoint = json.decode(run.files[USER_NOTES .. "/import/checkpoint.json"])
 	t.equal(checkpoint.running ~= nil and checkpoint.running ~= json.null, true, "the import started")
+end)
+
+t.case("Antigravity appears in banners, setup cards, and note metadata", function()
+	local ag = HOME .. "/.gemini/antigravity-cli"
+	local files = {
+		[ag .. "/history.jsonl"] = json.encode({
+			conversationId = "ag-ui",
+			workspace = SHOP,
+			timestamp = 1764500000000,
+		}) .. "\n",
+		[ag .. "/brain/ag-ui/walkthrough.md"] = "# Walkthrough\n\nDetails.\n",
+		[ag .. "/brain/ag-ui/.system_generated/logs/transcript.jsonl"] = json.encode({
+			type = "USER_INPUT",
+			content = "Check build.",
+			created_at = "2026-12-02T10:00:00Z",
+		}) .. "\n",
+	}
+	local run = run_with({ files = files })
+	run:job("import")
+	local page = run:page("notes", {})
+	t.equal(shows(page, "Other agents know this repository"), true, "banner heading")
+	t.equal(shows(page, "Antigravity kept 1 artifact for ~/work/shop."), true, "banner body")
+
+	local step = run:setup(run:app(), { { name = "acme/shop", folder = SHOP } })
+	t.equal(step ~= nil, true, "setup step shown for Antigravity")
+	t.equal(string.find(step.detail, "^Antigravity is on this computer%.") ~= nil, true, step.detail)
+	t.equal(shows(step.body, "Antigravity"), true, "card heading")
+	t.equal(shows(step.body, "~/.gemini/antigravity"), true, "card path")
+	t.equal(shows(step.body, "Its artifacts · 1 artifact"), true, "artifacts switch")
+	t.equal(shows(step.body, "Its chats · 1 conversation"), true, "chats switch")
+	t.equal(shows(step.body, "shop · 1 artifact"), true, "folder mapping")
+
+	local entry = ui_notes.entry({
+		id = "ag-note",
+		type = "fact",
+		title = "From AG",
+		description = "Short",
+		body = "Body.",
+		updated = 1000,
+		source = { by = "inferred", imported = { from = "antigravity", path = "~/.gemini/antigravity-cli/brain/ag-ui/walkthrough.md" } },
+	}, 2000)
+	t.equal(entry.by, "from Antigravity")
 end)
 
 t.case("the settings pane binds its settings and says what memory runs as", function()

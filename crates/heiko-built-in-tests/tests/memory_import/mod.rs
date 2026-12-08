@@ -236,3 +236,105 @@ fn scan_with_many_projects_and_large_chats_stays_within_step_limit() {
     assert_eq!(result["failed"], json!(0));
     assert_eq!(result["walked"], json!(20));
 }
+
+/// Scanning a realistic Antigravity home directory with 120+ brain directories
+/// (user conversations with artifacts + large transcripts, subagent
+/// conversations, and deleted worktree folders) stays well within the
+/// mailbox's 256-step hook limit.
+#[test]
+fn scan_with_many_antigravity_brain_dirs_stays_within_step_limit() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().canonicalize().unwrap();
+    let ag = home.join(".gemini/antigravity-cli");
+    let big_pad = "x".repeat(70 * 1024);
+
+    let parent_repo = home.join("repos");
+    write(
+        &parent_repo.join(".git/config"),
+        "[remote \"origin\"]\n\turl = https://example.com/parent.git\n",
+    );
+
+    let mut history_lines = Vec::new();
+    // 20 user conversations (10 live repos, 10 deleted worktrees walking up to parent_repo),
+    // each with 1 markdown artifact and 1 large transcript.
+    for i in 0..20 {
+        let id = format!("user-{i:03}");
+        let folder = if i < 10 {
+            let repo = parent_repo.join(format!("ag-{i:02}"));
+            write(
+                &repo.join(".git/config"),
+                &format!(
+                    "[remote \"origin\"]\n\turl = https://example.com/ag-{i:02}.git\n"
+                ),
+            );
+            repo
+        } else {
+            parent_repo
+                .join("deleted/deep/worktree")
+                .join(format!("ag-{i:02}"))
+        };
+        history_lines.push(
+            serde_json::to_string(&json!({
+                "conversationId": id,
+                "workspace": folder.display().to_string(),
+                "timestamp": 1_764_500_000_000_u64 + i,
+            }))
+            .unwrap(),
+        );
+        let conv = ag.join("brain").join(&id);
+        write(
+            &conv.join("walkthrough.md"),
+            &format!("# Walkthrough {i}\n"),
+        );
+        let line1 = serde_json::to_string(&json!({
+            "type": "USER_INPUT",
+            "content": format!("Work on {id}"),
+            "created_at": "2026-12-01T10:00:00Z",
+        }))
+        .unwrap();
+        let line2 = serde_json::to_string(&json!({
+            "type": "PLANNER_RESPONSE",
+            "content": big_pad,
+            "created_at": "2026-12-01T10:00:05Z",
+        }))
+        .unwrap();
+        write(
+            &conv.join(".system_generated/logs/transcript.jsonl"),
+            &format!("{line1}\n{line2}\n"),
+        );
+    }
+    write(
+        &ag.join("history.jsonl"),
+        &(history_lines.join("\n") + "\n"),
+    );
+
+    // 100 subagent conversations (not in history.jsonl) that must be skipped cheaply.
+    for i in 0..100 {
+        let id = format!("sub-{i:03}");
+        let line1 = serde_json::to_string(&json!({
+            "type": "SYSTEM_MESSAGE",
+            "content": format!("[Message] timestamp=2026-12-01T10:00:00Z sender=user-000 content=Sub {i}"),
+            "created_at": "2026-12-01T10:00:00Z",
+        }))
+        .unwrap();
+        let line2 = serde_json::to_string(&json!({
+            "type": "PLANNER_RESPONSE",
+            "content": big_pad,
+            "created_at": "2026-12-01T10:00:05Z",
+        }))
+        .unwrap();
+        write(
+            &ag.join("brain")
+                .join(&id)
+                .join(".system_generated/logs/transcript.jsonl"),
+            &format!("{line1}\n{line2}\n"),
+        );
+    }
+
+    let result =
+        call_tool("scan", json!({ "home": home.display().to_string() }));
+    // 20 user conversations * (1 artifact + 1 transcript) = 40 items; 10 deleted * 2 = 20 walked.
+    assert_eq!(result["items"], json!(40));
+    assert_eq!(result["failed"], json!(0));
+    assert_eq!(result["walked"], json!(20));
+}

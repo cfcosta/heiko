@@ -366,6 +366,159 @@ t.case("a Codex session reads as text", function()
 	)
 end)
 
+t.case("Antigravity's scan finds artifacts and transcripts across CLI and IDE roots, skipping subagents", function()
+	local ag_cli = HOME .. "/.gemini/antigravity-cli"
+	local ag_ide = HOME .. "/.gemini/antigravity"
+	local app = HOME .. "/work/app"
+	local ide_repo = HOME .. "/work/ide-repo"
+	local files = {
+		[app .. "/.keep"] = "",
+		[ide_repo .. "/.keep"] = "",
+		[ag_cli .. "/history.jsonl"] = lines({
+			{ conversationId = "conv-cli", display = "Fix build", timestamp = 1764500000000, workspace = app },
+		}),
+		-- CLI user conversation: mapped by history.jsonl, with artifact + metadata + resolved + transcript.
+		[ag_cli .. "/brain/conv-cli/walkthrough.md"] = "# Build Fix\n\nAlways pass `--release`.\n",
+		[ag_cli .. "/brain/conv-cli/walkthrough.md.metadata.json"] = '{"summary":"Build fix"}\n',
+		[ag_cli .. "/brain/conv-cli/walkthrough.md.resolved"] = "# resolved\n",
+		[ag_cli .. "/brain/conv-cli/.system_generated/logs/transcript.jsonl"] = lines({
+			{ type = "USER_INPUT", content = "Why did the build fail?", created_at = "2026-11-30T15:34:36Z" },
+			{ type = "PLANNER_RESPONSE", content = "Checking Cargo.toml.", created_at = "2026-11-30T15:34:37Z" },
+		}),
+		-- CLI subagent conversation: starts with [Message] timestamp=... sender=... and has no USER_INPUT -> skipped.
+		[ag_cli .. "/brain/conv-sub/.system_generated/logs/transcript.jsonl"] = lines({
+			{
+				type = "SYSTEM_MESSAGE",
+				content = "[Message] timestamp=2026-11-30T15:35:00Z sender=parent-id priority=HIGH content=Inspect files",
+				created_at = "2026-11-30T15:35:00Z",
+			},
+			{ type = "PLANNER_RESPONSE", content = "Done.", created_at = "2026-11-30T15:35:05Z" },
+		}),
+		-- CLI corrupted transcript: reported in scan.failed.
+		[ag_cli .. "/brain/conv-bad/.system_generated/logs/transcript.jsonl"] = "not json\n",
+		-- IDE user conversation: no history.jsonl, workspace inferred from tool_calls (ignoring /.gemini/).
+		[ag_ide .. "/brain/conv-ide/architecture.md"] = "# Architecture\n\nUse append-only logs.\n",
+		[ag_ide .. "/brain/conv-ide/.system_generated/logs/transcript.jsonl"] = lines({
+			{ type = "USER_INPUT", content = "Document the architecture.", created_at = "2026-12-01T10:00:00Z" },
+			{
+				type = "PLANNER_RESPONSE",
+				content = "Reading files.",
+				created_at = "2026-12-01T10:00:02Z",
+				tool_calls = {
+					{ name = "read_file", args = { Path = HOME .. "/.gemini/antigravity/brain/conv-ide/notes.md" } },
+					{ name = "read_file", args = { Path = ide_repo .. "/src/lib.rs" } },
+				},
+			},
+		}),
+	}
+	local scan = with(files, function()
+		return read.scan(host.files, HOME)
+	end, {
+		[app] = "git@github.com:acme/app.git",
+		[ide_repo .. "/src"] = "https://github.com/acme/ide-repo.git",
+	})
+	local saved = of(scan.items, read.ANTIGRAVITY, read.SAVED)
+	t.equal(#saved, 2)
+	local chats = of(scan.items, read.ANTIGRAVITY, read.CHAT)
+	t.equal(#chats, 2)
+	-- Sorted by path: `.gemini/antigravity` before `.gemini/antigravity-cli`.
+	t.equal(name_of(saved[1].path), "architecture.md")
+	t.equal(saved[1].session, "conv-ide")
+	t.equal(saved[1].date, "2026-12-01")
+	t.equal(import.matches(saved[1].place, ide_repo, nil), true)
+	t.equal(saved[1].place.remote, "https://github.com/acme/ide-repo.git")
+	t.equal(name_of(saved[2].path), "walkthrough.md")
+	t.equal(saved[2].session, "conv-cli")
+	t.equal(saved[2].date, "2026-11-30")
+	t.equal(saved[2].place.folder, app)
+	t.equal(saved[2].place.remote, "git@github.com:acme/app.git")
+	t.equal(chats[1].session, "conv-ide")
+	t.equal(chats[2].session, "conv-cli")
+	t.equal(#scan.failed, 1)
+	t.equal(string.find(scan.failed[1], "conv-bad", 1, true) ~= nil, true)
+end)
+
+t.case("an Antigravity transcript reads as text, and again from where it stopped", function()
+	local first = lines({
+		{ type = "SYSTEM_MESSAGE", content = "internal system prompt", created_at = "2026-12-01T10:00:00Z" },
+		{ type = "USER_INPUT", content = "Always run cargo nextest in release mode.", created_at = "2026-12-01T10:00:01Z" },
+		{
+			type = "PLANNER_RESPONSE",
+			content = "Running nextest now.",
+			tool_calls = { { name = "run_command", args = { CommandLine = "cargo nextest run --release" } } },
+			created_at = "2026-12-01T10:00:02Z",
+		},
+		{ type = "GENERIC", content = "12 passed; 0 failed", created_at = "2026-12-01T10:00:05Z" },
+		{ type = "EPHEMERAL_MESSAGE", created_at = "2026-12-01T10:00:06Z" },
+		{ type = "ERROR_MESSAGE", error = "transient", created_at = "2026-12-01T10:00:07Z" },
+	})
+	local more = lines({
+		{ type = "USER_INPUT", content = "Also run clippy.", created_at = "2026-12-01T10:01:00Z" },
+	})
+	local path = "/a/transcript.jsonl"
+	local function chat(text)
+		return { tool = read.ANTIGRAVITY, material = read.CHAT, path = path, size = #text }
+	end
+	local partial = first .. '{"type":"USER_IN'
+	local got = with({ [path] = partial }, function()
+		return read.item(host.files, chat(partial), 0)
+	end)
+	t.equal(
+		got.text,
+		"[user]\nAlways run cargo nextest in release mode.\n\n[assistant]\nRunning nextest now.\n\n"
+			.. '[call run_command] {"CommandLine":"cargo nextest run --release"}\n\n[result]\n12 passed; 0 failed\n\n'
+	)
+	t.equal(got.offset, #first)
+	local again = with({ [path] = first .. more }, function()
+		return read.item(host.files, chat(first .. more), got.offset)
+	end)
+	t.equal(again.text, "[user]\nAlso run clippy.\n\n")
+	t.equal(again.offset, #first + #more)
+	local bad = with({ [path] = "not json\n" }, function()
+		return read.item(host.files, chat("not json\n"), 0)
+	end)
+	t.equal(bad, nil)
+end)
+
+t.case("scanning 240+ Antigravity brain dirs stays well within the hook step limit", function()
+	local ag = HOME .. "/.gemini/antigravity-cli"
+	local files = {}
+	local remotes = {}
+	local hist = {}
+	local big_pad = string.rep("x", 70 * 1024)
+	-- 30 user conversations with artifacts and large transcripts.
+	for i = 1, 30 do
+		local id = string.format("user-%03d", i)
+		local folder = string.format("/work/ag/repo-%02d", i)
+		remotes[folder] = "https://github.com/acme/ag-" .. i .. ".git"
+		table.insert(hist, { conversationId = id, workspace = folder, timestamp = 1764500000000 + i })
+		files[ag .. "/brain/" .. id .. "/plan.md"] = "# Plan " .. i .. "\n"
+		files[ag .. "/brain/" .. id .. "/.system_generated/logs/transcript.jsonl"] = lines({
+			{ type = "USER_INPUT", content = "Build feature " .. i, created_at = "2026-12-01T10:00:00Z" },
+			{ type = "PLANNER_RESPONSE", content = big_pad, created_at = "2026-12-01T10:00:05Z" },
+		})
+	end
+	-- 210 subagent conversations (not in history.jsonl) that must be skipped cheaply.
+	for i = 1, 210 do
+		local id = string.format("sub-%03d", i)
+		files[ag .. "/brain/" .. id .. "/.system_generated/logs/transcript.jsonl"] = lines({
+			{
+				type = "SYSTEM_MESSAGE",
+				content = "[Message] timestamp=2026-12-01T10:00:00Z sender=user-001 content=Subtask " .. i,
+				created_at = "2026-12-01T10:00:00Z",
+			},
+			{ type = "PLANNER_RESPONSE", content = big_pad, created_at = "2026-12-01T10:00:05Z" },
+		})
+	end
+	files[ag .. "/history.jsonl"] = lines(hist)
+	local scan = with(files, function()
+		return read.scan(host.files, HOME)
+	end, remotes)
+	t.equal(#of(scan.items, read.ANTIGRAVITY, read.SAVED), 30)
+	t.equal(#of(scan.items, read.ANTIGRAVITY, read.CHAT), 30)
+	t.equal(#scan.failed, 0)
+end)
+
 t.case("a home with neither tool has nothing", function()
 	local scan = with({ [HOME .. "/notes.txt"] = "" }, function()
 		return read.scan(host.files, HOME)

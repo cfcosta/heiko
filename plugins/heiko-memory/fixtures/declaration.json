@@ -16,7 +16,9 @@
       "repository/heiko-memory",
       "data/heiko-memory",
       "~/.claude",
-      "~/.codex"
+      "~/.codex",
+      "~/.gemini/antigravity",
+      "~/.gemini/antigravity-cli"
     ],
     "writes": [
       "repository/heiko-memory",

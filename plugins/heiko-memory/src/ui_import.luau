@@ -15,7 +15,7 @@ local ui = heiko.ui
 local M = {}
 
 -- What the way into an import says.
-M.IMPORT = "Import from Claude Code or Codex…"
+M.IMPORT = "Import from Claude Code, Codex or Antigravity…"
 -- What the project menu calls it: a menu is narrower than a page.
 M.IMPORT_MENU = "Import from other agents…"
 
@@ -69,15 +69,40 @@ local function kept(banner)
 	local parts, tools = {}, {}
 	for _, saved in ipairs(banner.saved) do
 		local tool, n = saved[1], saved[2]
-		table.insert(parts, tool == "codex" and plural(n, "task summary", "task summaries") or plural(n, "note", "notes"))
+		local count
+		if tool == "codex" then
+			count = plural(n, "task summary", "task summaries")
+		elseif tool == "antigravity" then
+			count = plural(n, "artifact", "artifacts")
+		else
+			count = plural(n, "note", "notes")
+		end
+		table.insert(parts, count)
 		table.insert(tools, import.label(tool))
 	end
 	if #tools == 1 then
 		return tools[1] .. " kept " .. parts[1] .. " for " .. banner.folder .. "."
 	elseif #tools == 2 then
 		return tools[1] .. " kept " .. parts[1] .. " for " .. banner.folder .. ", and " .. tools[2] .. " " .. parts[2] .. "."
+	elseif #tools > 2 then
+		local rest = {}
+		for i = 2, #tools - 1 do
+			table.insert(rest, tools[i] .. " " .. parts[i])
+		end
+		return tools[1]
+			.. " kept "
+			.. parts[1]
+			.. " for "
+			.. banner.folder
+			.. ", "
+			.. table.concat(rest, ", ")
+			.. ", and "
+			.. tools[#tools]
+			.. " "
+			.. parts[#tools]
+			.. "."
 	end
-	return "Claude Code or Codex worked in " .. banner.folder .. "."
+	return "Other agents worked in " .. banner.folder .. "."
 end
 
 -- The banner on `repo`'s notes, when its tools know it.
@@ -118,7 +143,7 @@ function M.banner(repo, imports)
 	end
 	table.insert(buttons, ui.button("Not now", "act", act({ act = "not_now", repo = repo }), "plain"))
 	return ui.stack({
-		ui.heading("Claude Code and Codex know this repository"),
+		ui.heading("Other agents know this repository"),
 		ui.text(text),
 		ui.row(buttons),
 		ui.rule(),
@@ -191,7 +216,7 @@ function M.inbox(repositories, imports)
 				title = "Memory",
 				line = line,
 				detail = ui.stack(shown),
-				prompt = "Claude Code and Codex know this repository",
+				prompt = "Other agents know this repository",
 				actions = actions,
 				open = { label = "Review " .. plural(#ready, "note"), page = "import", params = { repo = repo } },
 			})
@@ -280,7 +305,11 @@ function M.summary(imports)
 	if codex > 0 then
 		table.insert(from, plural(codex, "Codex summary", "Codex summaries"))
 	end
-	local chats = read_of("claude_code", "chat") + read_of("codex", "chat")
+	local antigravity = read_of("antigravity", "saved")
+	if antigravity > 0 then
+		table.insert(from, plural(antigravity, "Antigravity artifact"))
+	end
+	local chats = read_of("claude_code", "chat") + read_of("codex", "chat") + read_of("antigravity", "chat")
 	if chats > 0 then
 		table.insert(from, plural(chats, "chat", "chats"))
 	end
@@ -381,8 +410,16 @@ end
 local function proposal_row(pending)
 	local flags = { ui.pill(pending.type) }
 	if pending.in_both then
-		local first = pending.origins[1]
-		local other = (first ~= nil and string.sub(first, 1, #"Codex") == "Codex") and "Claude Code" or "Codex"
+		local first_label = pending.origins[1] and string.match(pending.origins[1], "^(.-) · ")
+		local others, seen = {}, {}
+		for i = 2, #(pending.origins or {}) do
+			local label = string.match(pending.origins[i], "^(.-) · ")
+			if label ~= nil and label ~= first_label and not seen[label] then
+				seen[label] = true
+				table.insert(others, label)
+			end
+		end
+		local other = #others > 0 and heiko.text.list(others) or (first_label == "Codex" and "Claude Code" or "Codex")
 		table.insert(flags, ui.pill("also in " .. other))
 	end
 	local f = pending.flags or {}
@@ -418,9 +455,9 @@ local function list(shown, imports)
 			if progress ~= nil and progress ~= json.null then
 				text = "Nothing yet: proposals show here as they come."
 			elseif M.any_found(imports) then
-				text = "Nothing waits. Import to read what Claude Code and Codex kept."
+				text = "Nothing waits. Import to read what Claude Code, Codex and Antigravity kept."
 			else
-				text = "Nothing waits, and neither Claude Code nor Codex is on this computer."
+				text = "Nothing waits, and none of Claude Code, Codex or Antigravity is on this computer."
 			end
 		else
 			text = "Nothing here."
@@ -540,14 +577,20 @@ end
 -- and not the folders heiko does not have.
 function M.choice(kept_)
 	local parts = {}
-	for _, key in ipairs({ "claude_saved", "claude_chats", "codex_saved", "codex_chats" }) do
+	for _, key in ipairs({ "claude_saved", "claude_chats", "codex_saved", "codex_chats", "antigravity_saved", "antigravity_chats" }) do
 		parts[key] = not (kept_ and kept_.parts and kept_.parts[key] == false)
 	end
 	return { parts = parts, others = (kept_ and kept_.others) == true }
 end
 
+local PART_PREFIX = {
+	claude_code = "claude_",
+	codex = "codex_",
+	antigravity = "antigravity_",
+}
+
 local function parts_key(tool, material)
-	return (tool == "claude_code" and "claude_" or "codex_") .. (material == "saved" and "saved" or "chats")
+	return (PART_PREFIX[tool] or (tool .. "_")) .. (material == "saved" and "saved" or "chats")
 end
 
 local function with(choice, change)
@@ -589,6 +632,11 @@ local function card(found, picked, choice)
 		saved_detail = "Notes it saved in " .. plural(folders, "folder", "folders") .. ". Copied as they are, without the model."
 		chats = "Its chats · " .. plural(found.chats, "conversation", "conversations")
 		chats_detail = "Your model reads them and writes down what was decided, fixed or preferred."
+	elseif tool == "antigravity" then
+		saved = "Its artifacts · " .. plural(found.saved, "artifact", "artifacts")
+		saved_detail = "Plans, audits and walkthroughs Antigravity wrote. Your model splits them into notes."
+		chats = "Its chats · " .. plural(found.chats, "conversation", "conversations")
+		chats_detail = "Read in full by your model. It keeps going after setup."
 	else
 		saved = "Its memories · " .. plural(found.saved, "summary", "summaries")
 		saved_detail = "What Codex kept from past tasks, grouped by folder. Your model splits them into notes."
@@ -606,6 +654,8 @@ local function card(found, picked, choice)
 	local one, many = "note", "notes"
 	if tool == "codex" then
 		one, many = "summary", "summaries"
+	elseif tool == "antigravity" then
+		one, many = "artifact", "artifacts"
 	end
 	local rows = {}
 	local claimed = {}
@@ -641,9 +691,15 @@ local function card(found, picked, choice)
 	for _, r in ipairs(rows) do
 		table.insert(table_rows, { ui.mono(r[1]), ui.text("→"), ui.text(r[2]) })
 	end
+	local path_label = "~/.claude"
+	if tool == "codex" then
+		path_label = "~/.codex"
+	elseif tool == "antigravity" then
+		path_label = "~/.gemini/antigravity"
+	end
 	return ui.card({
 		ui.heading(import.label(tool)),
-		ui.mono(tool == "codex" and "~/.codex" or "~/.claude"),
+		ui.mono(path_label),
 		what("saved", saved, saved_detail),
 		what("chat", chats, chats_detail),
 		ui.table({}, table_rows, { widths = { 4, 0.5, 4 } }),
@@ -713,7 +769,7 @@ function M.setup(imports, picked, choice)
 	for _, found in ipairs(imports.found) do
 		table.insert(names, import.label(found.tool))
 	end
-	local on = #names == 1 and (names[1] .. " is") or (table.concat(names, " and ") .. " are")
+	local on = #names == 1 and (names[1] .. " is") or (heiko.text.list(names) .. " are")
 	return {
 		step = "memories",
 		at = "after_repositories",

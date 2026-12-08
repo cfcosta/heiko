@@ -20,6 +20,8 @@ local ROOTS = {
 	[memory.DATA] = USER_NOTES,
 	["~/.claude"] = HOME .. "/.claude",
 	["~/.codex"] = HOME .. "/.codex",
+	["~/.gemini/antigravity"] = HOME .. "/.gemini/antigravity",
+	["~/.gemini/antigravity-cli"] = HOME .. "/.gemini/antigravity-cli",
 }
 
 -- Heiko's repositories: shop and tools are the project `the-shop`'s,
@@ -237,7 +239,7 @@ t.case("an import's ready notes are the item, and keeping them takes it away", f
 	local item = items[1]
 	t.equal(item.id, "import:shop")
 	t.equal(item.line, "1 note is ready to look at in shop")
-	t.equal(item.prompt, "Claude Code and Codex know this repository")
+	t.equal(item.prompt, "Other agents know this repository")
 	t.equal(t.ui.has_text(item.detail, "Claude Code kept 1 note for ~/work/shop."), true)
 	t.equal(item.actions[1].label, "Keep 1 note")
 	w.run:action(item.actions[1].action, item.actions[1].args)

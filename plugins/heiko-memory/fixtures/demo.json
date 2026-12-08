@@ -1168,7 +1168,7 @@
           "children": [
             {
               "piece": "heading",
-              "text": "Claude Code and Codex know this repository"
+              "text": "Other agents know this repository"
             },
             {
               "piece": "text",
@@ -2877,7 +2877,7 @@
               "repo": "docbert"
             }
           },
-          "prompt": "Claude Code and Codex know this repository",
+          "prompt": "Other agents know this repository",
           "title": "Memory"
         }
       ],
@@ -3184,6 +3184,8 @@
                 "choice": {
                   "others": false,
                   "parts": {
+                    "antigravity_chats": true,
+                    "antigravity_saved": true,
                     "claude_chats": true,
                     "claude_saved": false,
                     "codex_chats": true,
@@ -3202,6 +3204,8 @@
                 "choice": {
                   "others": false,
                   "parts": {
+                    "antigravity_chats": true,
+                    "antigravity_saved": true,
                     "claude_chats": false,
                     "claude_saved": true,
                     "codex_chats": true,
@@ -3300,6 +3304,8 @@
                 "choice": {
                   "others": false,
                   "parts": {
+                    "antigravity_chats": true,
+                    "antigravity_saved": true,
                     "claude_chats": true,
                     "claude_saved": true,
                     "codex_chats": true,
@@ -3318,6 +3324,8 @@
                 "choice": {
                   "others": false,
                   "parts": {
+                    "antigravity_chats": true,
+                    "antigravity_saved": true,
                     "claude_chats": true,
                     "claude_saved": true,
                     "codex_chats": false,
@@ -3392,6 +3400,8 @@
             "choice": {
               "others": true,
               "parts": {
+                "antigravity_chats": true,
+                "antigravity_saved": true,
                 "claude_chats": true,
                 "claude_saved": true,
                 "codex_chats": true,
@@ -3425,6 +3435,8 @@
                   ],
                   "others": false,
                   "parts": {
+                    "antigravity_chats": true,
+                    "antigravity_saved": true,
                     "claude_chats": true,
                     "claude_saved": true,
                     "codex_chats": true,

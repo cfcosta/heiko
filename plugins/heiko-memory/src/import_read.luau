@@ -1,6 +1,6 @@
 -- Readers for what other coding agents kept on this computer (ADR 0044):
--- Claude Code's memory notes and chats, and Codex's memories, task
--- summaries and sessions.
+-- Claude Code's memory notes and chats, Codex's memories, task summaries
+-- and sessions, and Antigravity's artifacts and transcripts.
 --
 -- Each reader takes `files` (`host.files`) and the person's home, never
 -- the process's: the app gives the real one, tests a folder of their own.
@@ -16,10 +16,10 @@
 -- named, not fatal.
 --
 -- An item: `{ tool, material, path, key, place, about_you, fingerprint,
--- size, session, date, section }`, `tool` "claude_code" or "codex",
--- `material` "saved" or "chat", `place` `{ folder, remote }` or nil, its
--- `key` in the checkpoint the path, with `#` and the section for a part
--- of a file.
+-- size, session, date, section }`, `tool` "claude_code", "codex" or
+-- "antigravity", `material` "saved" or "chat", `place` `{ folder, remote }`
+-- or nil, its `key` in the checkpoint the path, with `#` and the section
+-- for a part of a file.
 
 local heiko = require("heiko")
 
@@ -27,6 +27,7 @@ local read = {}
 
 read.CLAUDE = "claude_code"
 read.CODEX = "codex"
+read.ANTIGRAVITY = "antigravity"
 read.SAVED = "saved"
 read.CHAT = "chat"
 
@@ -1320,15 +1321,341 @@ local function read_codex_chat(files, item, offset)
 	return { text = table.concat(out), offset = after }
 end
 
--- Reading -----------------------------------------------------------------
+-- Antigravity -----------------------------------------------------------
 
--- `tool`'s folder under `home`: `~/.claude`, `~/.codex`.
-function read.root(home, tool)
-	return join(home, tool == read.CLAUDE and ".claude" or ".codex")
+-- Strips a leading `file://` scheme if present and returns an absolute path,
+-- or nil when `raw` is not an absolute filesystem path.
+local function normalize_local_path(raw)
+	if type(raw) ~= "string" then
+		return nil
+	end
+	local path = heiko.text.trim(raw)
+	if starts(path, "file://") then
+		path = string.sub(path, #"file://" + 1)
+	end
+	path = string.gsub(path, "/+$", "")
+	if path == "" then
+		return "/"
+	end
+	if not starts(path, "/") then
+		return nil
+	end
+	return path
 end
 
--- Every item both tools have under `home`: `{ items, failed }`, `failed`
--- the paths that did not read.
+-- Whether `path` points inside Antigravity's own `.gemini` state folder
+-- rather than a user workspace.
+local function is_gemini_internal(path)
+	return string.find(path, "/.gemini/", 1, true) ~= nil or ends(path, "/.gemini")
+end
+
+-- Extracts a workspace folder hint from an Antigravity transcript event's
+-- text or tool call arguments, ignoring `.gemini` internal paths.
+local function antigravity_cwd_from_event(event)
+	local direct = normalize_local_path(field(event, "cwd") or field(event, "workspace"))
+	if direct ~= nil and not is_gemini_internal(direct) then
+		return direct
+	end
+	local content = str(field(event, "content"))
+	if content ~= nil then
+		local cmd_cwd = string.match(content, "Command Working Directory:%s*(/[^\r\n]+)")
+		if cmd_cwd ~= nil then
+			local clean = normalize_local_path(cmd_cwd)
+			if clean ~= nil and not is_gemini_internal(clean) then
+				return clean
+			end
+		end
+		for uri in string.gmatch(content, "file://(/[^\"'%s<>%)%]]+)") do
+			local clean = normalize_local_path(uri)
+			if clean ~= nil and not is_gemini_internal(clean) then
+				return clean
+			end
+		end
+	end
+	if field(event, "type") == "PLANNER_RESPONSE" then
+		local calls = field(event, "tool_calls")
+		if heiko.values.is_array(calls) then
+			for _, tc in ipairs(calls) do
+				local args = field(tc, "args")
+				if type(args) == "table" then
+					for _, key in ipairs({ "Cwd", "cwd", "DirectoryPath", "SearchPath" }) do
+						local clean = normalize_local_path(args[key])
+						if clean ~= nil and not is_gemini_internal(clean) then
+							return clean
+						end
+					end
+					for _, key in ipairs({ "Path", "AbsolutePath", "TargetFile", "path" }) do
+						local clean = normalize_local_path(args[key])
+						if clean ~= nil and not is_gemini_internal(clean) then
+							return parent_dir(clean) or clean
+						end
+					end
+				end
+			end
+		end
+	end
+	return nil
+end
+
+-- What the start of an Antigravity transcript says: whether it is a subagent
+-- conversation, where it ran, when it started, and whether any JSON event
+-- parsed at all.
+local function antigravity_head_from_lines(lines)
+	local found = { events = 0, subagent = false, has_user_input = false }
+	local first_is_subagent = false
+	for _, line in ipairs(lines) do
+		local event = decode(line)
+		if type(event) == "table" then
+			found.events += 1
+			local kind = field(event, "type")
+			if found.events == 1 and kind == "SYSTEM_MESSAGE" then
+				local content = str(field(event, "content")) or ""
+				if
+					field(event, "is_subagent") == true
+					or (string.find(content, "[Message] timestamp=", 1, true) ~= nil and string.find(content, "sender=", 1, true) ~= nil)
+				then
+					first_is_subagent = true
+				end
+			end
+			if kind == "USER_INPUT" then
+				found.has_user_input = true
+			end
+			if found.date == nil then
+				found.date = read.day(field(event, "created_at")) or read.day(field(event, "timestamp"))
+			end
+			if found.cwd == nil then
+				found.cwd = antigravity_cwd_from_event(event)
+			end
+		end
+	end
+	found.subagent = first_is_subagent and not found.has_user_input
+	return found
+end
+
+-- Parses `history.jsonl` text into a `conversationId -> workspace` table.
+local function parse_antigravity_history(text)
+	local map = {}
+	if type(text) ~= "string" then
+		return map
+	end
+	for _, line in ipairs(read.lines(text)) do
+		local entry = decode(line)
+		if type(entry) == "table" then
+			local id = str(field(entry, "conversationId"))
+			local ws = normalize_local_path(field(entry, "workspace"))
+			if id ~= nil and ws ~= nil and not is_gemini_internal(ws) then
+				map[id] = ws
+			end
+		end
+	end
+	return map
+end
+
+-- Every artifact and transcript under Antigravity's roots
+-- (`~/.gemini/antigravity` and `~/.gemini/antigravity-cli`).
+local function scan_antigravity(files, roots, place_of, preload, scan)
+	local brain_dirs = {}
+	local history_specs = {}
+	for i, root in ipairs(roots) do
+		brain_dirs[i] = join(root, "brain")
+		history_specs[i] = { path = join(root, "history.jsonl") }
+	end
+	local brain_listings = list_many(files, brain_dirs)
+	local history_reads = read_many(files, history_specs)
+
+	local conversations = {}
+	local hist_by_root = {}
+	for i = 1, #roots do
+		local res = history_reads[i]
+		hist_by_root[i] = (res ~= nil and res.ok) and parse_antigravity_history(res.text) or {}
+		local brain = brain_dirs[i]
+		for _, entry in ipairs(brain_listings[i] or {}) do
+			if entry.dir then
+				table.insert(conversations, {
+					root_idx = i,
+					id = entry.name,
+					path = join(brain, entry.name),
+				})
+			end
+		end
+	end
+	if #conversations == 0 then
+		return
+	end
+	table.sort(conversations, function(a, b)
+		return read.path_less(a.path, b.path)
+	end)
+
+	-- Batch-list each conversation's root (for `*.md` artifacts) and its
+	-- `.system_generated/logs` folder (for `transcript.jsonl`) in one pass.
+	local conv_dirs = {}
+	for _, conv in ipairs(conversations) do
+		table.insert(conv_dirs, conv.path)
+		table.insert(conv_dirs, join(conv.path, ".system_generated/logs"))
+	end
+	local conv_listed = list_many(files, conv_dirs)
+
+	local with_hist = {}
+	local without_hist = {}
+	for i, conv in ipairs(conversations) do
+		conv.artifacts = filter_files(conv.path, conv_listed[2 * i - 1] or {}, "md")
+		conv.hist_cwd = hist_by_root[conv.root_idx][conv.id]
+		for _, entry in ipairs(conv_listed[2 * i] or {}) do
+			if not entry.dir and entry.name == "transcript.jsonl" then
+				conv.transcript = {
+					path = join(join(conv.path, ".system_generated/logs"), entry.name),
+					entry = entry,
+				}
+				break
+			end
+		end
+		if conv.transcript ~= nil then
+			local item = { path = conv.transcript.path, size = conv.transcript.entry.size, conv = conv }
+			if conv.hist_cwd ~= nil then
+				table.insert(with_hist, item)
+			else
+				table.insert(without_hist, item)
+			end
+		end
+	end
+
+	-- Conversations already mapped in `history.jsonl` only need their first
+	-- valid line for date and subagent check; unmapped ones scan up to
+	-- `HEAD_LINES` for a workspace path hint.
+	local with_hist_lines = first_lines_many(files, with_hist, HEAD_LINES, function(lines)
+		local head = antigravity_head_from_lines(lines)
+		return head.subagent or (head.date ~= nil and head.has_user_input)
+	end)
+	for i, item in ipairs(with_hist) do
+		item.conv.head = antigravity_head_from_lines(with_hist_lines[i] or {})
+	end
+
+	local without_hist_lines = first_lines_many(files, without_hist, HEAD_LINES, function(lines)
+		local head = antigravity_head_from_lines(lines)
+		return head.subagent or (head.date ~= nil and head.cwd ~= nil)
+	end)
+	for i, item in ipairs(without_hist) do
+		item.conv.head = antigravity_head_from_lines(without_hist_lines[i] or {})
+	end
+
+	local folders = {}
+	for _, conv in ipairs(conversations) do
+		local head = conv.head
+		if head == nil or not head.subagent then
+			conv.folder = conv.hist_cwd or (head and head.cwd) or nil
+			if conv.folder ~= nil then
+				table.insert(folders, conv.folder)
+			end
+		end
+	end
+	preload(folders)
+
+	for _, conv in ipairs(conversations) do
+		local head = conv.head
+		if head == nil or not head.subagent then
+			local place = conv.folder and place_of(conv.folder) or nil
+			local date = head and head.date or nil
+			for _, artifact in ipairs(conv.artifacts) do
+				table.insert(scan.items, {
+					tool = read.ANTIGRAVITY,
+					material = read.SAVED,
+					key = artifact.path,
+					path = artifact.path,
+					place = place,
+					about_you = false,
+					fingerprint = of_file(artifact.entry),
+					size = artifact.entry.size,
+					session = conv.id,
+					date = date,
+				})
+			end
+			if conv.transcript ~= nil then
+				if head ~= nil and head.events == 0 and conv.transcript.entry.size > 0 then
+					table.insert(scan.failed, conv.transcript.path)
+				elseif head ~= nil and head.events > 0 then
+					table.insert(scan.items, {
+						tool = read.ANTIGRAVITY,
+						material = read.CHAT,
+						key = conv.transcript.path,
+						path = conv.transcript.path,
+						place = place,
+						about_you = false,
+						fingerprint = of_file(conv.transcript.entry),
+						size = conv.transcript.entry.size,
+						session = conv.id,
+						date = date,
+					})
+				end
+			end
+		end
+	end
+end
+
+-- An Antigravity transcript from `offset` on, as text for the model.
+local function read_antigravity_chat(files, item, offset)
+	local lines, after = read.lines_from(files, item.path, offset, item.size)
+	local out = {}
+	local events = 0
+	for _, line in ipairs(read.lines(lines)) do
+		local event = decode(line)
+		if type(event) == "table" then
+			events += 1
+			local kind = field(event, "type")
+			if kind == "USER_INPUT" then
+				said_by(out, "user", str(field(event, "content")) or "")
+			elseif kind == "PLANNER_RESPONSE" then
+				local content = str(field(event, "content"))
+				if content ~= nil then
+					said_by(out, "assistant", content)
+				end
+				local calls = field(event, "tool_calls")
+				if heiko.values.is_array(calls) then
+					for _, tc in ipairs(calls) do
+						local name = str(field(tc, "name")) or "tool"
+						local args = field(tc, "args")
+						local encoded = args ~= nil and json.encode(args) or "{}"
+						table.insert(out, "[call " .. name .. "] " .. read.cut(encoded, CALL_CHARS) .. "\n\n")
+					end
+				end
+			elseif kind == "GENERIC" then
+				local content = str(field(event, "content"))
+				if content ~= nil then
+					local trimmed = heiko.text.trim(content)
+					if trimmed ~= "" then
+						table.insert(out, "[result]\n" .. read.cut(trimmed, RESULT_CHARS) .. "\n\n")
+					end
+				end
+			end
+		end
+	end
+	if events == 0 and heiko.text.trim(lines) ~= "" then
+		return nil, "not an Antigravity transcript"
+	end
+	return { text = table.concat(out), offset = after }
+end
+
+-- Reading -----------------------------------------------------------------
+
+-- `tool`'s folder under `home`: `~/.claude`, `~/.codex`, `~/.gemini/antigravity-cli`.
+function read.root(home, tool)
+	if tool == read.CLAUDE then
+		return join(home, ".claude")
+	elseif tool == read.CODEX then
+		return join(home, ".codex")
+	end
+	return join(home, ".gemini/antigravity-cli")
+end
+
+-- All Antigravity roots under `home` (desktop IDE and CLI).
+function read.antigravity_roots(home)
+	return {
+		join(home, ".gemini/antigravity"),
+		join(home, ".gemini/antigravity-cli"),
+	}
+end
+
+-- Every item the supported tools have under `home`: `{ items, failed }`,
+-- `failed` the paths that did not read.
 function read.scan(files, home)
 	local scan = { items = {}, failed = {} }
 	local known = {}
@@ -1343,6 +1670,7 @@ function read.scan(files, home)
 	end
 	scan_claude(files, read.root(home, read.CLAUDE), place_of, preload, scan)
 	scan_codex(files, read.root(home, read.CODEX), place_of, preload, scan)
+	scan_antigravity(files, read.antigravity_roots(home), place_of, preload, scan)
 	return scan
 end
 
@@ -1360,7 +1688,13 @@ function read.item(files, item, offset)
 		end
 		return { note = note }
 	elseif item.material == read.CHAT then
-		local ok, found, why = pcall(item.tool == read.CLAUDE and read_claude_chat or read_codex_chat, files, item, offset)
+		local reader = read_codex_chat
+		if item.tool == read.CLAUDE then
+			reader = read_claude_chat
+		elseif item.tool == read.ANTIGRAVITY then
+			reader = read_antigravity_chat
+		end
+		local ok, found, why = pcall(reader, files, item, offset)
 		if not ok then
 			return nil, tostring(found)
 		end
