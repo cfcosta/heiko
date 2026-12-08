@@ -30,6 +30,7 @@ use heiko_ui_plugin::{
         MAX_CHILDREN,
         MAX_DEPTH,
         Node,
+        State,
         TerminalSpec,
         TickerSpec,
         Tone,
@@ -60,6 +61,7 @@ use crate::{
         draw_markdown,
         draw_marked,
         draw_rich,
+        draw_rich_line,
     },
     style::{
         error_line,
@@ -959,15 +961,79 @@ impl<'a, S: 'static> Draw<'a, S> {
                 }
             }
             Node::Row { children } if marked_words(children) => {
-                let mut drawn =
-                    self.children(children, depth, path).into_iter();
-                let mut r =
-                    row().w_full().min_w(0.0).items_start().gap(sp(2.0));
-                if let Some(mark) = drawn.next() {
-                    r = r.child(mark);
-                }
-                for words in drawn {
-                    r = r.child(el().grow(1.0).min_w(0.0).child(words));
+                const MARK_SLOT_W: f32 = 20.0;
+                const MARK_SLOT_H: f32 = 18.0;
+
+                let lead = &children[0];
+                let body = &children[1];
+                let is_active = matches!(
+                    lead,
+                    Node::Status {
+                        state: State::Working,
+                        ..
+                    }
+                );
+                let single_mark = !matches!(
+                    lead,
+                    Node::Status {
+                        count: Some(c),
+                        ..
+                    } if *c > 1
+                );
+                let mark_drawn = self.piece(
+                    lead,
+                    depth + 1,
+                    &format!("{path}.0"),
+                    Place {
+                        first: true,
+                        joined: false,
+                    },
+                );
+                let mark_slot = if single_mark {
+                    el().w(MARK_SLOT_W)
+                        .h(MARK_SLOT_H)
+                        .center()
+                        .child(mark_drawn)
+                } else {
+                    el().min_w(MARK_SLOT_W)
+                        .h(MARK_SLOT_H)
+                        .items_center()
+                        .child(mark_drawn)
+                };
+                let body_drawn = match body {
+                    Node::Text { text: said } if is_active => {
+                        text(said.clone())
+                            .font(to_text_style(Type::CONTROL))
+                            .color(to_rune_color(p.text))
+                            .wrap_anywhere()
+                            .shrink()
+                    }
+                    _ => self.placed(
+                        body,
+                        depth + 1,
+                        &format!("{path}.1"),
+                        Place::default(),
+                    ),
+                };
+                let is_step_line = matches!(
+                    body,
+                    Node::Text { .. }
+                        | Node::Rich { .. }
+                        | Node::Mono { .. }
+                        | Node::Toned { .. }
+                );
+                let mut r = row()
+                    .w_full()
+                    .min_w(0.0)
+                    .items_start()
+                    .gap(sp(2.0))
+                    .child(mark_slot)
+                    .child(el().grow(1.0).min_w(0.0).child(body_drawn));
+                if is_step_line {
+                    r = r.px(sp(1.0)).py(sp(0.75)).radius(radius::SMALL);
+                    if is_active {
+                        r = r.fill(to_rune_color(p.card));
+                    }
                 }
                 r
             }
@@ -979,8 +1045,12 @@ impl<'a, S: 'static> Draw<'a, S> {
                 .gap(sp(2.0))
                 .children(self.children(children, depth, path)),
             Node::Line { children } => {
-                let mut drawn = self.children(children, depth, path);
-                let last = drawn.pop();
+                let items: Vec<&Node> =
+                    children.iter().take(MAX_CHILDREN).collect();
+                let (head_nodes, tail_node) = match items.split_last() {
+                    Some((last, rest)) => (rest, Some(*last)),
+                    None => (&[][..], None),
+                };
                 let mut r = row()
                     .w_full()
                     .min_w(0.0)
@@ -988,22 +1058,99 @@ impl<'a, S: 'static> Draw<'a, S> {
                     .clip_soft(0.0)
                     .items_center()
                     .gap(sp(3.0))
-                    .children(drawn.into_iter().map(|piece| {
-                        el().min_w(0.0)
-                            .max_w(self.width)
-                            .shrink()
-                            .clip_soft(0.0)
-                            .child(piece)
-                    }));
-                if let Some(tail) = last {
-                    r = r.child(
-                        el().grow(1.0)
-                            .min_w(0.0)
-                            .max_w(self.width)
-                            .shrink()
-                            .clip_soft(0.0)
-                            .child(tail),
-                    );
+                    .children(head_nodes.iter().enumerate().map(
+                        |(n, child)| {
+                            let piece = self.piece(
+                                child,
+                                depth + 1,
+                                &format!("{path}.{n}"),
+                                Place {
+                                    first: n == 0,
+                                    joined: false,
+                                },
+                            );
+                            el().min_w(0.0)
+                                .max_w(self.width)
+                                .shrink()
+                                .clip_soft(0.0)
+                                .child(piece)
+                        },
+                    ));
+                if let Some(tail) = tail_node {
+                    let tail_idx = head_nodes.len();
+                    let tail_el = match tail {
+                        Node::Text { text: said } if depth < MAX_DEPTH => {
+                            text(said.clone())
+                                .font(to_text_style(Type::SMALL))
+                                .color(to_rune_color(p.text_soft))
+                                .truncate()
+                                .shrink()
+                        }
+                        Node::Rich { text: said } if depth < MAX_DEPTH => {
+                            draw_rich_line(
+                                said,
+                                Type::SMALL,
+                                to_rune_color(p.text_soft),
+                                p,
+                            )
+                        }
+                        Node::Mono { text: said } if depth < MAX_DEPTH => {
+                            text(said.clone())
+                                .role("mono")
+                                .font(to_text_style(Type::PATH))
+                                .color(to_rune_color(p.text_soft))
+                                .truncate()
+                                .shrink()
+                        }
+                        Node::Toned {
+                            text: said,
+                            tone,
+                            mono,
+                        } if depth < MAX_DEPTH
+                            && !(*tone == Tone::Bad && *mono) =>
+                        {
+                            text(said.clone())
+                                .font(to_text_style(if *mono {
+                                    Type::PATH
+                                } else {
+                                    Type::SMALL
+                                }))
+                                .color(tone_color(
+                                    *tone,
+                                    to_rune_color(p.dim),
+                                    p,
+                                ))
+                                .truncate()
+                                .shrink()
+                        }
+                        other => self.piece(
+                            other,
+                            depth + 1,
+                            &format!("{path}.{tail_idx}"),
+                            Place {
+                                first: tail_idx == 0,
+                                joined: false,
+                            },
+                        ),
+                    };
+                    let is_text_tail = depth < MAX_DEPTH
+                        && matches!(
+                            tail,
+                            Node::Text { .. }
+                                | Node::Rich { .. }
+                                | Node::Mono { .. }
+                                | Node::Toned { .. }
+                        );
+                    let mut tail_wrap = el()
+                        .min_w(0.0)
+                        .max_w(self.width)
+                        .shrink()
+                        .clip_soft(0.0)
+                        .child(tail_el);
+                    if is_text_tail {
+                        tail_wrap = tail_wrap.grow(1.0);
+                    }
+                    r = r.child(tail_wrap);
                 }
                 r
             }
@@ -1502,16 +1649,54 @@ impl<'a, S: 'static> Draw<'a, S> {
                     .unwrap_or(*open);
 
                 let head = if *small {
+                    let lead_els: Vec<El> = lead
+                        .iter()
+                        .take(MAX_CHILDREN)
+                        .enumerate()
+                        .map(|(n, child)| {
+                            let child_path = format!("{path}:lead.{n}");
+                            match child {
+                                Node::Bars {
+                                    lit,
+                                    total,
+                                    look,
+                                    marks,
+                                    labels,
+                                } if lead.len() > 1 => {
+                                    let bar_w = size::BARS_MIN
+                                        .min((self.width * 0.28).max(48.0))
+                                        .min(self.width);
+                                    el().w(bar_w).min_w(0.0).child(draw_bars(
+                                        *lit, *total, *look, marks, labels, p,
+                                    ))
+                                }
+                                Node::Text { text: said } => {
+                                    el().grow(1.0).min_w(0.0).child(
+                                        text(said.clone())
+                                            .font(to_text_style(Type::CONTROL))
+                                            .color(to_rune_color(p.text))
+                                            .truncate()
+                                            .shrink(),
+                                    )
+                                }
+                                _ => self.placed(
+                                    child,
+                                    depth + 1,
+                                    &child_path,
+                                    Place {
+                                        first: n == 0,
+                                        joined: false,
+                                    },
+                                ),
+                            }
+                        })
+                        .collect();
                     let mut left = row()
                         .grow(1.0)
                         .min_w(0.0)
                         .items_center()
-                        .gap(sp(3.0))
-                        .children(self.children(
-                            lead,
-                            depth,
-                            &format!("{path}:lead"),
-                        ));
+                        .gap(sp(2.5))
+                        .children(lead_els);
                     if !title.is_empty() {
                         left = left.child(
                             text(title.clone())
@@ -1525,20 +1710,20 @@ impl<'a, S: 'static> Draw<'a, S> {
                         .w_full()
                         .min_w(0.0)
                         .items_center()
-                        .gap(sp(3.0))
-                        .child(left);
+                        .gap(sp(2.5))
+                        .pt(sp(1.5))
+                        .pb(sp(if is_open { 2.0 } else { 1.5 }))
+                        .child(left)
+                        .child(icon_el(
+                            if is_open { Icon::Up } else { Icon::Down },
+                            IconSize::BASE.0,
+                            to_rune_color(p.dim),
+                        ));
                     if is_open {
-                        h = h
-                            .pb(sp(1.5))
-                            .border_sides(
-                                [0.0, 0.0, size::LINE, 0.0],
-                                to_rune_color(p.border),
-                            )
-                            .child(icon_el(
-                                Icon::Up,
-                                IconSize::BASE.0,
-                                to_rune_color(p.dim),
-                            ));
+                        h = h.border_sides(
+                            [0.0, 0.0, size::LINE, 0.0],
+                            to_rune_color(p.hairline),
+                        );
                     }
                     h
                 } else {
@@ -1574,13 +1759,34 @@ impl<'a, S: 'static> Draw<'a, S> {
                     },
                 );
 
-                let mut section =
-                    col().w_full().min_w(0.0).gap(sp(3.0)).child(head);
-                if is_open {
-                    section =
-                        section.children(self.children(children, depth, path));
+                if *small {
+                    let mut section = col()
+                        .w_full()
+                        .min_w(0.0)
+                        .pt(sp(1.0))
+                        .pb(sp(1.0))
+                        .gap(sp(2.0))
+                        .child(head);
+                    if is_open && !children.is_empty() {
+                        section = section.child(
+                            col()
+                                .key(format!("{path}:body"))
+                                .w_full()
+                                .min_w(0.0)
+                                .gap(sp(0.75))
+                                .children(self.children(children, depth, path)),
+                        );
+                    }
+                    section
+                } else {
+                    let mut section =
+                        col().w_full().min_w(0.0).gap(sp(3.0)).child(head);
+                    if is_open {
+                        section = section
+                            .children(self.children(children, depth, path));
+                    }
+                    section
                 }
-                section
             }
             Node::Tabs { id, tabs, before } => {
                 let key = self.state_key(tab_key(id));
@@ -2391,17 +2597,28 @@ fn kept(what: &str, palette: &Palette) -> El {
     )
 }
 
+fn is_step_num(node: &Node) -> bool {
+    matches!(
+        node,
+        Node::Num { text }
+            if !text.is_empty()
+                && text.len() <= 3
+                && text.chars().all(|c| c.is_ascii_digit())
+    )
+}
+
 fn marked_words(children: &[Node]) -> bool {
     matches!(
         children,
         [
-            Node::Status { .. } | Node::Icon { .. },
+            lead,
             Node::Text { .. }
                 | Node::Rich { .. }
                 | Node::Mono { .. }
                 | Node::Toned { .. }
                 | Node::Stack { .. },
-        ]
+        ] if matches!(lead, Node::Status { .. } | Node::Icon { .. })
+            || is_step_num(lead)
     )
 }
 

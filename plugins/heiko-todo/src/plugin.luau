@@ -12,7 +12,7 @@ local function object(properties, required)
 end
 
 -- A step's mark: its state's icon once done or while it is the one
--- worked on, else its number.
+-- worked on, else its compact tabular number.
 local function check(done, label, current)
 	if done then
 		return ui.status("done")
@@ -20,7 +20,7 @@ local function check(done, label, current)
 	if current then
 		return ui.status("working")
 	end
-	return ui.pill(label or "", true)
+	return ui.num(label or "")
 end
 
 -- A call that set the run's steps has no line: the band over the
@@ -65,8 +65,10 @@ local function step_lines(list)
 	end
 	for at = first, last do
 		local step = list[at]
+		local done = step.status == "done"
 		local current = step.status == "in_progress"
-		table.insert(lines, ui.row({ check(step.status == "done", tostring(at), current), current and ui.text(step.text) or ui.toned(step.text, "neutral") }))
+		local label = done and ui.toned(step.text, "neutral") or ui.text(step.text)
+		table.insert(lines, ui.row({ check(done, tostring(at), current), label }))
 	end
 	if last < #list then
 		table.insert(lines, ui.toned("+ " .. (#list - last) .. " more", "neutral", true))

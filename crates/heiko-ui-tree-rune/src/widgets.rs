@@ -43,8 +43,14 @@ pub fn draw_bars(
     let idle_color = to_rune_color(palette.bar_idle);
     let mark_color = to_rune_color(palette.text);
 
-    let bar_row = row().w_full().min_w(0.0).h(bar_h).gap(sp(0.75)).children(
-        (0..count).map(|idx| {
+    let bar_gap = if count > 12 { sp(0.5) } else { sp(0.75) };
+    let bar_row = row()
+        .w_full()
+        .min_w(0.0)
+        .h(bar_h)
+        .gap(bar_gap)
+        .clip_soft(0.0)
+        .children((0..count).map(|idx| {
             let is_mark =
                 marks.iter().take(MAX_CHILDREN).any(|&m| m as usize == idx);
             let fill = if is_mark {
@@ -59,8 +65,7 @@ pub fn draw_bars(
                 .h_full()
                 .radius(radius::BAR)
                 .fill(fill)
-        }),
-    );
+        }));
 
     let mut stack = col().w_full().min_w(0.0).gap(sp(1.5)).child(bar_row);
     if !labels.is_empty() {

@@ -162,31 +162,152 @@ fn artifact_error(data: &CallData) -> Option<ArtifactStatus> {
         .map(|error| ArtifactStatus::Unavailable(error.to_owned()))
 }
 
-/// What a card or the inspector says of an artifact: what it is and
-/// where it came from, or why it is missing.
-fn artifact_line(status: &ArtifactStatus) -> Node {
-    let text = match status {
-        ArtifactStatus::Available {
-            metadata,
-            source,
-            source_complete,
-        } => format!(
-            "Artifact {} · SHA-256 {} · {} bytes · {} · observed source {}",
-            metadata.id,
-            metadata.digest,
-            metadata.size_bytes,
-            source,
-            match source_complete {
-                Some(true) => "complete",
-                Some(false) => "incomplete",
-                None => "completion unknown",
-            }
-        ),
-        ArtifactStatus::Unavailable(reason) => {
-            format!("Artifact unavailable: {reason}")
+/// Quiet error line when an artifact could not be kept or read.
+fn artifact_error_node(reason: &str) -> Node {
+    Node::Toned {
+        text: format!("Artifact unavailable: {reason}"),
+        tone: Bad,
+        mono: true,
+    }
+}
+
+/// Compact title and quiet metadata for one artifact in the narrow inspector.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct ArtifactSummary {
+    title: String,
+    meta: String,
+}
+
+fn short_prefix(text: &str, max_chars: usize) -> &str {
+    match text.char_indices().nth(max_chars) {
+        Some((idx, _)) => &text[..idx],
+        None => text,
+    }
+}
+
+fn strip_nix_store_hash(segment: &str) -> Option<&str> {
+    let (hash, rest) = segment.split_once('-')?;
+    (hash.len() == 32
+        && hash.bytes().all(|b| b.is_ascii_alphanumeric())
+        && !rest.is_empty())
+    .then_some(rest)
+}
+
+fn extract_http_context(source: &str) -> Option<String> {
+    let (method, url) = if let Some(rest) = source.strip_prefix("http ") {
+        let (method, url) = rest.split_once(' ')?;
+        (Some(method.trim()), url.trim())
+    } else if source.starts_with("http://") || source.starts_with("https://") {
+        (None, source)
+    } else {
+        return None;
+    };
+    let host = url
+        .strip_prefix("https://")
+        .or_else(|| url.strip_prefix("http://"))
+        .unwrap_or(url)
+        .split(['/', '?', '#'])
+        .next()
+        .unwrap_or("")
+        .trim();
+    match (method.filter(|m| !m.is_empty()), host.is_empty()) {
+        (Some(m), false) => Some(format!("{m} {host}")),
+        (Some(m), true) => Some(m.to_owned()),
+        (None, false) => Some(host.to_owned()),
+        (None, true) => None,
+    }
+}
+
+fn parse_source_path(source: &str) -> Option<(String, Option<String>)> {
+    if source.is_empty()
+        || source.starts_with("http ")
+        || source.starts_with("http://")
+        || source.starts_with("https://")
+    {
+        return None;
+    }
+    let looks_like_path = source.contains('/')
+        || source.contains('\\')
+        || (!source.chars().any(char::is_whitespace)
+            && source.rsplit_once('.').is_some_and(|(stem, ext)| {
+                !stem.is_empty() && !ext.is_empty()
+            }));
+    if !looks_like_path {
+        return None;
+    }
+    let segments: Vec<&str> = source
+        .split(['/', '\\'])
+        .filter(|seg| !seg.is_empty() && *seg != ".")
+        .collect();
+    if segments.is_empty() {
+        return None;
+    }
+    if segments.len() >= 3 && segments[0] == "nix" && segments[1] == "store" {
+        return if segments.len() == 3 {
+            let name = strip_nix_store_hash(segments[2]).unwrap_or(segments[2]);
+            Some((name.to_owned(), None))
+        } else {
+            let basename = *segments.last()?;
+            let parent = (segments.len() >= 5)
+                .then(|| segments[segments.len() - 2])
+                .filter(|dir| {
+                    !dir.is_empty() && *dir != ".." && dir.chars().count() <= 24
+                })
+                .map(str::to_owned);
+            Some((basename.to_owned(), parent))
+        };
+    }
+    let basename = *segments.last()?;
+    let parent = (segments.len() >= 2)
+        .then(|| segments[segments.len() - 2])
+        .filter(|dir| {
+            !matches!(
+                *dir,
+                "" | "."
+                    | ".."
+                    | "home"
+                    | "Users"
+                    | "tmp"
+                    | "var"
+                    | "root"
+                    | "private"
+            ) && dir.chars().count() <= 24
+        })
+        .map(str::to_owned);
+    Some((basename.to_owned(), parent))
+}
+
+fn artifact_summary(grant: &ArtifactGrant) -> ArtifactSummary {
+    let short_id = short_prefix(&grant.artifact.id, 8);
+    let short_digest = short_prefix(&grant.artifact.digest, 8);
+    let source = grant.source.trim();
+    let (title, context) = match parse_source_path(source) {
+        Some((basename, parent)) => (basename, parent),
+        None => {
+            let title = format!("Artifact {short_id}");
+            let context = extract_http_context(source).or_else(|| {
+                (!source.is_empty()
+                    && source != "unknown"
+                    && source.chars().count() <= 24)
+                    .then(|| source.to_owned())
+            });
+            (title, context)
         }
     };
-    Node::Mono { text }
+    let mut parts = vec![listing::size(grant.artifact.size_bytes)];
+    if !short_digest.is_empty() {
+        parts.push(short_digest.to_owned());
+    }
+    if let Some(ctx) = context {
+        parts.push(ctx);
+    }
+    if grant.source_complete == Some(false) {
+        parts.push("incomplete".into());
+    }
+    ArtifactSummary {
+        title,
+        meta: parts.join(" · "),
+    }
 }
 
 /// What a `read` gave the model: its lines, numbered from `first`, of a
@@ -597,8 +718,9 @@ impl UiPlugin for ToolsUi {
     }
 }
 
-/// The inspector's artifacts: each one the run was granted, what the host
-/// half last read of it, and buttons to read on as text or base64.
+/// The inspector's artifacts: each one the run was granted, rendered as a
+/// compact card with its title, quiet size/hash metadata, optional preview,
+/// and compact preview buttons.
 pub fn inspector(
     state: &State,
     run: &heiko_agent::tool::RunId,
@@ -608,31 +730,40 @@ pub fn inspector(
         text: format!("Artifacts · {}", state.grants.len()),
     }];
     if let Some(error) = &state.error {
-        pieces.push(artifact_line(&ArtifactStatus::Unavailable(error.clone())));
+        pieces.push(artifact_error_node(error));
     }
     for grant in state.grants.values() {
         let id = grant.artifact.id.clone();
-        let mut entry = vec![artifact_line(&ArtifactStatus::Available {
-            metadata: grant.artifact.clone(),
-            source: grant.source.clone(),
-            source_complete: grant.source_complete,
-        })];
+        let summary = artifact_summary(grant);
+        let mut entry = vec![
+            Node::Line {
+                children: vec![Node::rich(format!("**{}**", summary.title))],
+            },
+            Node::num(summary.meta),
+        ];
         let preview = previews.get(&id);
         let field = |key: &str| preview.and_then(|value| value.get(key));
         let next_offset = field("next_offset").and_then(Value::as_u64);
         let data = field("data").and_then(Value::as_str).unwrap_or("");
         if !data.is_empty() {
-            entry.push(Node::Mono {
-                text: format!(
-                    "Preview at byte {}: {data}",
-                    field("offset").and_then(Value::as_u64).unwrap_or(0)
-                ),
+            let offset = field("offset").and_then(Value::as_u64).unwrap_or(0);
+            if offset > 0 {
+                entry.push(Node::num(format!(
+                    "offset {}",
+                    listing::size(offset)
+                )));
+            }
+            entry.push(Node::Scroll {
+                height: Some(8.0),
+                children: vec![Node::Code {
+                    lang: None,
+                    text: data.to_owned(),
+                    first_line: None,
+                }],
             });
         }
         if let Some(error) = field("error").and_then(Value::as_str) {
-            entry.push(artifact_line(&ArtifactStatus::Unavailable(
-                error.to_owned(),
-            )));
+            entry.push(artifact_error_node(error));
         }
         let button = |encoding: &str, label: &str| Node::Button {
             label: label.into(),
@@ -643,16 +774,16 @@ pub fn inspector(
                 offset: next_offset.unwrap_or(0),
                 encoding: encoding.into(),
             }),
-            kind: Kind::Ghost,
+            kind: Kind::Plain,
             icon: None,
             size: ButtonSize::Small,
             wide: false,
         };
         entry.push(Node::row([
-            button("utf8", "Preview text"),
-            button("base64", "Preview base64"),
+            button("utf8", "Preview"),
+            button("base64", "Base64"),
         ]));
-        pieces.push(Node::stack(entry));
+        pieces.push(Node::Card { children: entry });
     }
     Node::stack(pieces)
 }
@@ -706,7 +837,7 @@ fn read_step(data: &CallData, step: Step) -> Step {
     // Provenance is the inspector's; the step says only that keeping it
     // failed.
     let body = match artifact_error(data) {
-        Some(missing) => Some(Body::Tree {
+        Some(ArtifactStatus::Unavailable(reason)) => Some(Body::Tree {
             node: Box::new(Node::stack(
                 text.map(|text| Node::Code {
                     lang,
@@ -714,12 +845,12 @@ fn read_step(data: &CallData, step: Step) -> Step {
                     first_line,
                 })
                 .into_iter()
-                .chain([artifact_line(&missing)]),
+                .chain([artifact_error_node(&reason)]),
             )),
             folds: true,
             inset: false,
         }),
-        None => text.map(|text| Body::Code {
+        _ => text.map(|text| Body::Code {
             lang,
             text,
             first_line,
@@ -1209,5 +1340,209 @@ mod tests {
             )),
             Some(("art-7c21".into(), 0, 4096))
         );
+    }
+
+    fn collect_visible_text(node: &Node, out: &mut Vec<String>) {
+        match node {
+            Node::Text { text }
+            | Node::Rich { text }
+            | Node::Mono { text }
+            | Node::Num { text }
+            | Node::Say { text }
+            | Node::Heading { text }
+            | Node::Toned { text, .. } => out.push(text.clone()),
+            Node::Button { label, .. } => out.push(label.clone()),
+            Node::Stack { children }
+            | Node::Row { children }
+            | Node::Line { children }
+            | Node::Card { children }
+            | Node::Scroll { children, .. } => {
+                for child in children {
+                    collect_visible_text(child, out);
+                }
+            }
+            Node::Code { text, .. } => out.push(text.clone()),
+            _ => {}
+        }
+    }
+
+    /// Inspector artifact cards show clean basenames/short labels and compact
+    /// size + 8-char hash metadata without dumping raw `/nix/store/...` paths,
+    /// 64-char SHA-256 hashes, full UUIDs, or `observed source complete` walls.
+    #[test]
+    fn inspector_artifacts_render_compact_cards_without_raw_walls() {
+        let full_id = "01a2542d-f06a-722b-8c75-476700ee3488";
+        let full_digest =
+            "f4dabae81234567890abcdef1234567890abcdef1234567890abcdef12345678";
+        let nix_path = "/nix/store/4k9v2m3x8p1q7r5w6n0j2b4c8d9f1g3h-heiko-skills/explorer-prompt.md";
+        let mut state = State::default();
+        state.grants.insert(
+            full_id.into(),
+            ArtifactGrant {
+                artifact: ArtifactMetadata {
+                    id: full_id.into(),
+                    digest: full_digest.into(),
+                    size_bytes: 1514,
+                },
+                owner_run_id: "run-1".into(),
+                source: nix_path.into(),
+                source_complete: Some(true),
+            },
+        );
+        let run = heiko_agent::tool::RunId("run-1".into());
+        let tree = inspector(&state, &run, &BTreeMap::new());
+        let mut texts = Vec::new();
+        collect_visible_text(&tree, &mut texts);
+        let joined = texts.join("\n");
+
+        assert!(joined.contains("Artifacts · 1"), "{joined}");
+        assert!(joined.contains("**explorer-prompt.md**"), "{joined}");
+        assert!(joined.contains("1.5 KB · f4dabae8"), "{joined}");
+        assert!(joined.contains("Preview"), "{joined}");
+        assert!(joined.contains("Base64"), "{joined}");
+        assert!(!joined.contains(full_id), "full UUID leaked: {joined}");
+        assert!(
+            !joined.contains(full_digest),
+            "64-char hash leaked: {joined}"
+        );
+        assert!(
+            !joined.contains("/nix/store/"),
+            "raw nix store path leaked: {joined}"
+        );
+        assert!(
+            !joined.contains("observed source"),
+            "internal status leaked: {joined}"
+        );
+
+        // The card itself is a Node::Card and preserves the full id in Action::Read args.
+        let Node::Stack { children } = &tree else {
+            panic!("expected stack");
+        };
+        let Node::Card { children: card } = &children[1] else {
+            panic!("expected artifact entry in Node::Card");
+        };
+        let Node::Row { children: actions } = card.last().unwrap() else {
+            panic!("expected action row");
+        };
+        assert_eq!(actions.len(), 2);
+        let Node::Button { args, .. } = &actions[0] else {
+            panic!("expected preview button");
+        };
+        assert_eq!(args["id"], full_id);
+        assert_eq!(args["encoding"], "utf8");
+    }
+
+    #[test]
+    fn artifact_summary_handles_paths_nix_http_and_fallbacks() {
+        let make = |source: &str, size_bytes: u64, complete: Option<bool>| {
+            artifact_summary(&ArtifactGrant {
+                artifact: ArtifactMetadata {
+                    id: "01a2542d-f06a-722b-8c75-476700ee3488".into(),
+                    digest: "f4dabae800000000000000000000000000000000000000000000000000000000".into(),
+                    size_bytes,
+                },
+                owner_run_id: "run-1".into(),
+                source: source.into(),
+                source_complete: complete,
+            })
+        };
+
+        assert_eq!(
+            make(
+                "/nix/store/4k9v2m3x8p1q7r5w6n0j2b4c8d9f1g3h-explorer-prompt.md",
+                1514,
+                Some(true)
+            ),
+            ArtifactSummary {
+                title: "explorer-prompt.md".into(),
+                meta: "1.5 KB · f4dabae8".into(),
+            }
+        );
+        assert_eq!(
+            make(
+                "/nix/store/4k9v2m3x8p1q7r5w6n0j2b4c8d9f1g3h-heiko-skills/prompts/explorer-prompt.md",
+                1514,
+                Some(true)
+            ),
+            ArtifactSummary {
+                title: "explorer-prompt.md".into(),
+                meta: "1.5 KB · f4dabae8 · prompts".into(),
+            }
+        );
+        assert_eq!(
+            make("crates/heiko-ui-rune/src/screens.rs", 94_200, Some(true)),
+            ArtifactSummary {
+                title: "screens.rs".into(),
+                meta: "92 KB · f4dabae8 · src".into(),
+            }
+        );
+        assert_eq!(
+            make("bash output", 1234, Some(false)),
+            ArtifactSummary {
+                title: "Artifact 01a2542d".into(),
+                meta: "1.2 KB · f4dabae8 · bash output · incomplete".into(),
+            }
+        );
+        assert_eq!(
+            make("unknown", 512, None),
+            ArtifactSummary {
+                title: "Artifact 01a2542d".into(),
+                meta: "512 B · f4dabae8".into(),
+            }
+        );
+        assert_eq!(
+            make(
+                "http GET https://api.github.com/repos/org/repo/issues",
+                4096,
+                Some(true)
+            ),
+            ArtifactSummary {
+                title: "Artifact 01a2542d".into(),
+                meta: "4.0 KB · f4dabae8 · GET api.github.com".into(),
+            }
+        );
+    }
+
+    #[hegel::test(test_cases = 200)]
+    fn artifact_summary_never_leaks_full_hash_uuid_or_nix_store_prefix(
+        tc: hegel::TestCase,
+    ) {
+        use hegel::generators as gs;
+        let full_id = "01a2542d-f06a-722b-8c75-476700ee3488";
+        let full_digest =
+            "f4dabae81234567890abcdef1234567890abcdef1234567890abcdef12345678";
+        let nix_hash = "4k9v2m3x8p1q7r5w6n0j2b4c8d9f1g3h";
+        let source = tc.draw(gs::sampled_from(vec![
+            format!("/nix/store/{nix_hash}-pkg/explorer-prompt.md"),
+            format!("/nix/store/{nix_hash}-explorer-prompt.md"),
+            format!("/nix/store/{nix_hash}-pkg/sub/file.txt"),
+            "/home/user/repo/src/lib.rs".into(),
+            "Cargo.toml".into(),
+            "bash output".into(),
+            "unknown".into(),
+            String::new(),
+            "http GET https://example.com/a/b/c".into(),
+        ]));
+        let size_bytes = tc.draw(gs::integers::<u64>().max_value(50_000_000));
+        let complete =
+            tc.draw(gs::sampled_from(vec![None, Some(true), Some(false)]));
+        let grant = ArtifactGrant {
+            artifact: ArtifactMetadata {
+                id: full_id.into(),
+                digest: full_digest.into(),
+                size_bytes,
+            },
+            owner_run_id: "run-1".into(),
+            source,
+            source_complete: complete,
+        };
+        let summary = artifact_summary(&grant);
+        let combined = format!("{}\n{}", summary.title, summary.meta);
+        assert!(!summary.title.is_empty());
+        assert!(!combined.contains(full_id));
+        assert!(!combined.contains(full_digest));
+        assert!(!combined.contains("/nix/store/"));
+        assert!(!combined.contains(nix_hash));
+        assert!(!combined.contains("observed source"));
     }
 }

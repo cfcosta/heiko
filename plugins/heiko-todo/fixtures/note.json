@@ -58,15 +58,12 @@
         {
           "children": [
             {
-              "mono": true,
-              "piece": "pill",
+              "piece": "num",
               "text": "3"
             },
             {
-              "mono": false,
-              "piece": "toned",
-              "text": "Cap the wait at the policy's longest delay",
-              "tone": "neutral"
+              "piece": "text",
+              "text": "Cap the wait at the policy's longest delay"
             }
           ],
           "piece": "row"
@@ -74,15 +71,12 @@
         {
           "children": [
             {
-              "mono": true,
-              "piece": "pill",
+              "piece": "num",
               "text": "4"
             },
             {
-              "mono": false,
-              "piece": "toned",
-              "text": "Add tests against the fake server",
-              "tone": "neutral"
+              "piece": "text",
+              "text": "Add tests against the fake server"
             }
           ],
           "piece": "row"

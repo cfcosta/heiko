@@ -1097,6 +1097,54 @@ fn line_with_rich_and_wide_figure_stays_within_phone_width() {
     assert_layout_within_bounds(&rt, 390.0);
 }
 
+#[test]
+fn artifact_card_stays_within_narrow_inspector_and_phone_widths() {
+    let tree = Node::stack([
+        Node::heading("Artifacts · 2"),
+        Node::Card {
+            children: vec![
+                Node::Line {
+                    children: vec![Node::rich(
+                        "**very-long-explorer-prompt-filename-exceeding-sidebar.md**",
+                    )],
+                },
+                Node::num("1.5 KB · f4dabae8 · prompts"),
+                Node::row([
+                    Node::Button {
+                        label: "Preview".into(),
+                        action: "act".into(),
+                        args: json!({"action": "read", "encoding": "utf8"}),
+                        kind: Kind::Plain,
+                        icon: None,
+                        size: ButtonSize::Small,
+                        wide: false,
+                    },
+                    Node::Button {
+                        label: "Base64".into(),
+                        action: "act".into(),
+                        args: json!({"action": "read", "encoding": "base64"}),
+                        kind: Kind::Plain,
+                        icon: None,
+                        size: ButtonSize::Small,
+                        wide: false,
+                    },
+                ]),
+            ],
+        },
+    ]);
+
+    for (width, height) in [(244.0_f32, 720.0_f32), (390.0_f32, 844.0_f32)] {
+        let mut rt = Runtime::new(
+            Harness::new(tree.clone(), width, height),
+            render_harness,
+            (width, height),
+            Env::new(true, 1.0),
+        );
+        rt.frame(0.0);
+        assert_layout_within_bounds(&rt, width);
+    }
+}
+
 #[hegel::test(test_cases = 40)]
 fn arbitrary_recursive_trees_never_panic_and_obey_layout_invariants(
     tc: TestCase,
@@ -1121,4 +1169,152 @@ fn arbitrary_recursive_trees_never_panic_and_obey_layout_invariants(
     );
     rt.frame(0.0);
     assert_layout_within_bounds(&rt, width);
+}
+
+#[test]
+fn todo_band_aligns_step_labels_and_toggles_cleanly() {
+    let steps = [
+        "Find where the loop reads the header",
+        "Pass the parsed header to the retry policy",
+        "Cap the wait at the policy's longest delay",
+        "Add tests against the fake server",
+    ];
+    let tree = Node::Section {
+        id: "todo-band".into(),
+        title: String::new(),
+        open: true,
+        small: true,
+        lead: vec![
+            Node::Bars {
+                lit: 1,
+                total: 4,
+                look: BarsLook::Calm,
+                marks: vec![],
+                labels: vec![],
+            },
+            Node::Num {
+                text: "2 of 4".into(),
+            },
+            Node::Text {
+                text: steps[1].into(),
+            },
+        ],
+        children: vec![
+            Node::Row {
+                children: vec![
+                    Node::Status {
+                        state: State::Done,
+                        count: None,
+                        label: None,
+                    },
+                    Node::Toned {
+                        text: steps[0].into(),
+                        tone: Tone::Neutral,
+                        mono: false,
+                    },
+                ],
+            },
+            Node::Row {
+                children: vec![
+                    Node::Status {
+                        state: State::Working,
+                        count: None,
+                        label: None,
+                    },
+                    Node::Text {
+                        text: steps[1].into(),
+                    },
+                ],
+            },
+            Node::Row {
+                children: vec![
+                    Node::Num { text: "3".into() },
+                    Node::Text {
+                        text: steps[2].into(),
+                    },
+                ],
+            },
+            Node::Row {
+                children: vec![
+                    Node::Num { text: "4".into() },
+                    Node::Text {
+                        text: steps[3].into(),
+                    },
+                ],
+            },
+        ],
+    };
+
+    // Desktop: all four step labels align on one crisp vertical line with uniform height.
+    let mut rt = Runtime::new(
+        Harness::new(tree.clone(), 760.0, 600.0),
+        render_harness,
+        (760.0, 600.0),
+        Env::new(true, 1.0),
+    );
+    rt.frame(0.0);
+    assert_layout_within_bounds(&rt, 760.0);
+
+    let elements = rt.elements();
+    // Skip the lead header text (y smallest) when matching step[1].
+    let step_rects: Vec<[f32; 4]> = steps
+        .iter()
+        .map(|label| {
+            elements
+                .iter()
+                .filter(|e| e.text.as_deref() == Some(*label))
+                .max_by(|a, b| a.rect[1].total_cmp(&b.rect[1]))
+                .unwrap_or_else(|| panic!("missing step label `{label}`"))
+                .rect
+        })
+        .collect();
+    let base_x = step_rects[0][0];
+    let base_h = step_rects[0][3];
+    for (idx, rect) in step_rects.iter().enumerate() {
+        assert!(
+            (rect[0] - base_x).abs() <= 0.5,
+            "step {idx} x={} does not align with step 0 x={base_x}",
+            rect[0]
+        );
+        assert!(
+            (rect[3] - base_h).abs() <= 1.0,
+            "step {idx} h={} differs from step 0 h={base_h}",
+            rect[3]
+        );
+    }
+
+    // Expand/collapse toggle works cleanly.
+    let (sx, sy) = rt.find("root:section").expect("todo section header found");
+    rt.pointer_down(sx, sy);
+    rt.pointer_up(sx, sy);
+    rt.frame(1.0);
+    assert!(
+        !rt.elements()
+            .iter()
+            .any(|e| e.text.as_deref() == Some(steps[0])),
+        "collapsing todo section hides step rows"
+    );
+
+    let (sx, sy) = rt
+        .find("root:section")
+        .expect("collapsed todo section header found");
+    rt.pointer_down(sx, sy);
+    rt.pointer_up(sx, sy);
+    rt.frame(2.0 / 60.0);
+    assert!(
+        rt.elements()
+            .iter()
+            .any(|e| e.text.as_deref() == Some(steps[0])),
+        "re-expanding todo section shows step rows"
+    );
+
+    // Phone width: lays out cleanly with zero overflow.
+    let mut phone = Runtime::new(
+        Harness::new(tree, 360.0, 800.0),
+        render_harness,
+        (360.0, 800.0),
+        Env::new(true, 1.0),
+    );
+    phone.frame(0.0);
+    assert_layout_within_bounds(&phone, 360.0);
 }

@@ -31,6 +31,29 @@ pub fn draw_rich(input: &str, ty: Type, color: Color, palette: &Palette) -> El {
         .shrink()
 }
 
+/// Renders single-line prose with inline `` `code` `` and `**bold**` markers,
+/// truncating with an ellipsis when it does not fit.
+pub fn draw_rich_line(
+    input: &str,
+    ty: Type,
+    color: Color,
+    palette: &Palette,
+) -> El {
+    let (plain, spans) = parse_rich_spans(input, palette);
+    if spans.is_empty() {
+        return text(plain)
+            .font(to_text_style(ty))
+            .color(color)
+            .truncate()
+            .shrink();
+    }
+    rich(plain, spans)
+        .font(to_text_style(ty))
+        .color(color)
+        .truncate()
+        .shrink()
+}
+
 /// Parses inline `` `code` `` and `**bold**` into plain text + Rune [`Span`]s.
 fn parse_rich_spans(input: &str, palette: &Palette) -> (String, Vec<Span>) {
     let mut out = String::with_capacity(input.len());
