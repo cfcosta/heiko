@@ -446,6 +446,7 @@ impl UiPlugin for AgentsUi {
             .provides(&[heiko_ui_plugin::services::names::AGENTS])
             .services(&[
                 heiko_ui_plugin::services::names::CONVERSATIONS,
+                heiko_ui_plugin::services::names::MODEL,
                 heiko_ui_plugin::services::names::OUTSIDE_TOOLS,
                 heiko_ui_plugin::services::names::OUTSIDE_RESOURCES,
                 heiko_ui_plugin::services::names::UNATTENDED,

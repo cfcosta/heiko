@@ -2856,3 +2856,57 @@ struct Idle {
     mailbox: crate::mailbox::Mailbox,
     logs: Arc<crate::mailbox::KeepLogs>,
 }
+
+#[cfg(test)]
+#[allow(
+    clippy::disallowed_methods,
+    reason = "a test is a synchronous entry point (ADR 0028)"
+)]
+mod tests {
+    use std::sync::Arc;
+
+    use heiko_luau_plugins::ui::LuauPluginsUi;
+    use heiko_ui_plugin::{
+        HostCx,
+        PluginHost,
+        Services,
+        SkillsDir,
+        UiPlugin,
+        services::names,
+    };
+
+    use super::Registry;
+
+    #[tokio::test]
+    async fn registry_open_receives_declared_skills_dir_service() {
+        let store = heiko_store_sqlite::memory().await.unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let skills_dir = dir.path().join("skills");
+
+        let declaration = LuauPluginsUi.declaration();
+        assert!(
+            declaration
+                .reach
+                .services
+                .iter()
+                .any(|service| service == names::SKILLS_DIR),
+            "heiko-luau-plugins must declare {}",
+            names::SKILLS_DIR
+        );
+
+        let services = Services::default()
+            .offer(names::SKILLS_DIR, SkillsDir(skills_dir.clone()))
+            .scoped(LuauPluginsUi.name(), &declaration.reach.services);
+        let cx = HostCx::new(
+            store,
+            tokio::runtime::Handle::current(),
+            services,
+            dir.path().to_path_buf(),
+            Vec::new(),
+            Arc::new(|_| {}),
+        );
+
+        let registry = Registry::new(&cx).await.unwrap();
+        assert_eq!(registry.0.skills.as_deref(), Some(skills_dir.as_path()));
+    }
+}

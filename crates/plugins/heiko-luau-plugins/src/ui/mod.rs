@@ -344,6 +344,7 @@ impl UiPlugin for LuauPluginsUi {
             .fills(&crate::SLOTS)
             .services(&[
                 heiko_ui_plugin::services::names::WORKSPACE_DIR,
+                heiko_ui_plugin::services::names::SKILLS_DIR,
                 heiko_ui_plugin::services::names::VCS,
                 heiko_ui_plugin::services::names::MODEL,
                 heiko_ui_plugin::services::names::CONVERSATIONS,

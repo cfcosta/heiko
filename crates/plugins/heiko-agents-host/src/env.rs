@@ -393,3 +393,82 @@ impl Env for HostEnv {
         })
     }
 }
+
+#[cfg(test)]
+#[allow(
+    clippy::disallowed_methods,
+    reason = "a test is a synchronous entry point (ADR 0028)"
+)]
+mod tests {
+    use std::sync::Arc;
+
+    use futures_util::future::BoxFuture;
+    use heiko_agents::ui::AgentsUi;
+    use heiko_ai::llm::{Llm, LlmError, LlmSession, Settings as LlmSettings};
+    use heiko_ui_plugin::{
+        HostCx,
+        Model,
+        Services,
+        UiPlugin,
+        provider::ModelOption,
+        services::names,
+    };
+
+    use super::{Env, HostEnv};
+
+    struct SignedInStub;
+
+    impl Llm for SignedInStub {
+        fn open(
+            &self,
+            _settings: LlmSettings,
+        ) -> BoxFuture<'static, Result<Box<dyn LlmSession>, LlmError>> {
+            unreachable!("stub is never opened")
+        }
+    }
+
+    #[tokio::test]
+    async fn host_env_receives_declared_model_service() {
+        let store = heiko_store_sqlite::memory().await.unwrap();
+        let expected = ModelOption {
+            id: "test-model".to_owned(),
+            name: Some("Test Model".to_owned()),
+            context: 128_000,
+            reasoning: false,
+            efforts: Vec::new(),
+            provider: "test-provider".to_owned(),
+            provider_label: "Test".to_owned(),
+            tier: None,
+        };
+        let offered = expected.clone();
+        let model = Model::new(|| Some(Arc::new(SignedInStub)), store.clone())
+            .with_models(move || vec![offered.clone()]);
+
+        let declaration = AgentsUi.declaration();
+        assert!(
+            declaration
+                .reach
+                .services
+                .iter()
+                .any(|service| service == names::MODEL),
+            "heiko-agents must declare {}",
+            names::MODEL
+        );
+
+        let services = Services::default()
+            .offer(names::MODEL, model)
+            .scoped(AgentsUi.name(), &declaration.reach.services);
+        let dir = tempfile::tempdir().unwrap();
+        let cx = HostCx::new(
+            store,
+            tokio::runtime::Handle::current(),
+            services,
+            dir.path().to_path_buf(),
+            Vec::new(),
+            Arc::new(|_| {}),
+        );
+
+        let env = HostEnv::new(cx);
+        assert_eq!(env.models(), vec![expected]);
+    }
+}
