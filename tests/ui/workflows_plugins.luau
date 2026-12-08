@@ -34,7 +34,6 @@ t.screen("plugin feature screens render cleanly across desktop and phone", funct
 		"memory-you",
 		"memory-note",
 		"memory-import-setup",
-		"memory-import-review",
 		"memory-import-banner",
 		"constitution",
 		"suggestions",

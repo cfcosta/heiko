@@ -176,9 +176,6 @@ pub static SCREENS: &[(&str, Screen)] = &[
         };
         setup_at(ws, step);
     }),
-    ("memory-import-review", |ws, _| {
-        memory_at(ws, None, "import");
-    }),
     ("memory-import-banner", |ws, _| {
         memory_at(ws, Some("docbert"), "notes");
     }),

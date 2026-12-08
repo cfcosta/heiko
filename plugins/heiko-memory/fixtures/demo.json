@@ -1149,86 +1149,10 @@
     "docbert": {
       "children": [
         {
-          "actions": [
-            {
-              "action": "import",
-              "args": {
-                "request": {}
-              },
-              "kind": "plain",
-              "label": "Import",
-              "piece": "button"
-            }
-          ],
+          "actions": [],
           "meta": [],
           "piece": "header",
           "title": "Memory"
-        },
-        {
-          "children": [
-            {
-              "piece": "heading",
-              "text": "Other agents know this repository"
-            },
-            {
-              "piece": "text",
-              "text": "Claude Code kept 9 notes for ~/Code/cfcosta/docbert, and Codex 4 task summaries. 2 notes are ready to look at."
-            },
-            {
-              "children": [
-                {
-                  "action": "heiko.open",
-                  "args": {
-                    "page": "import",
-                    "params": {
-                      "repo": "docbert"
-                    }
-                  },
-                  "kind": "primary",
-                  "label": "Review 2 notes",
-                  "piece": "button"
-                },
-                {
-                  "action": "act",
-                  "args": {
-                    "act": {
-                      "act": "import",
-                      "only": [
-                        {
-                          "folder": "/home/demo/Code/cfcosta/docbert",
-                          "remote": "git@github.com:cfcosta/docbert.git"
-                        }
-                      ]
-                    }
-                  },
-                  "kind": "plain",
-                  "label": "Read its 23 chats too",
-                  "piece": "button"
-                },
-                {
-                  "action": "act",
-                  "args": {
-                    "act": {
-                      "act": "not_now",
-                      "repo": "docbert"
-                    }
-                  },
-                  "kind": "plain",
-                  "label": "Not now",
-                  "piece": "button"
-                }
-              ],
-              "piece": "row"
-            },
-            {
-              "piece": "rule"
-            }
-          ],
-          "piece": "stack"
-        },
-        {
-          "piece": "gap",
-          "size": "small"
         },
         {
           "before": [
@@ -1385,17 +1309,7 @@
     "heiko-agent": {
       "children": [
         {
-          "actions": [
-            {
-              "action": "import",
-              "args": {
-                "request": {}
-              },
-              "kind": "plain",
-              "label": "Import",
-              "piece": "button"
-            }
-          ],
+          "actions": [],
           "meta": [],
           "piece": "header",
           "title": "Memory"
@@ -2074,17 +1988,7 @@
     "homelab": {
       "children": [
         {
-          "actions": [
-            {
-              "action": "import",
-              "args": {
-                "request": {}
-              },
-              "kind": "plain",
-              "label": "Import",
-              "piece": "button"
-            }
-          ],
+          "actions": [],
           "meta": [],
           "piece": "header",
           "title": "Memory"
@@ -2159,421 +2063,10 @@
       ],
       "piece": "stack"
     },
-    "import": {
-      "children": [
-        {
-          "piece": "title",
-          "subtitle": "From 501 Claude Code notes and 17 Codex summaries: 380 were about folders you left out, 15 said the same as another.",
-          "text": "7 notes to keep"
-        },
-        {
-          "children": [
-            {
-              "lit": 7,
-              "marks": [],
-              "piece": "bars",
-              "total": 20
-            },
-            {
-              "piece": "mono",
-              "text": "Reading Claude Code chats · 64 of 180 · 36%"
-            },
-            {
-              "action": "act",
-              "args": {
-                "act": "stop"
-              },
-              "kind": "plain",
-              "label": "Stop",
-              "piece": "button"
-            }
-          ],
-          "piece": "row"
-        },
-        {
-          "children": [
-            {
-              "mono": false,
-              "piece": "pill",
-              "text": "All 7"
-            },
-            {
-              "label": "About you 2",
-              "piece": "link",
-              "to": {
-                "page": "import",
-                "params": {
-                  "repo": "you"
-                },
-                "plugin": null
-              }
-            },
-            {
-              "label": "docbert 2",
-              "piece": "link",
-              "to": {
-                "page": "import",
-                "params": {
-                  "repo": "docbert"
-                },
-                "plugin": null
-              }
-            },
-            {
-              "label": "heiko-agent 3",
-              "piece": "link",
-              "to": {
-                "page": "import",
-                "params": {
-                  "repo": "heiko-agent"
-                },
-                "plugin": null
-              }
-            },
-            {
-              "label": "Need a look 2",
-              "piece": "link",
-              "to": {
-                "page": "import",
-                "params": {
-                  "look": "1"
-                },
-                "plugin": null
-              }
-            },
-            {
-              "piece": "spacer"
-            },
-            {
-              "id": "review-search",
-              "keep": true,
-              "multiline": false,
-              "piece": "input",
-              "placeholder": "Search",
-              "submit": null
-            }
-          ],
-          "piece": "row"
-        },
-        {
-          "piece": "heading",
-          "text": "About you · 2 · saved for every project"
-        },
-        {
-          "head": [],
-          "piece": "table",
-          "rows": [
-            [
-              {
-                "action": "act",
-                "args": {
-                  "act": {
-                    "act": "tick",
-                    "id": "p-1",
-                    "keep": false
-                  }
-                },
-                "detail": "The outcome first, then the detail that backs it. · Claude Code · memory/result-first.md",
-                "label": "Answers lead with the result",
-                "on": true,
-                "piece": "switch"
-              },
-              {
-                "children": [
-                  {
-                    "mono": false,
-                    "piece": "pill",
-                    "text": "preference"
-                  }
-                ],
-                "piece": "row"
-              }
-            ],
-            [
-              {
-                "action": "act",
-                "args": {
-                  "act": {
-                    "act": "tick",
-                    "id": "p-2",
-                    "keep": false
-                  }
-                },
-                "detail": "One change per commit; every commit passes the tests. · Claude Code · memory/small-commits.md, and 1 more",
-                "label": "Commits are small, and each one builds",
-                "on": true,
-                "piece": "switch"
-              },
-              {
-                "children": [
-                  {
-                    "mono": false,
-                    "piece": "pill",
-                    "text": "preference"
-                  },
-                  {
-                    "mono": false,
-                    "piece": "pill",
-                    "text": "also in Codex"
-                  }
-                ],
-                "piece": "row"
-              }
-            ]
-          ],
-          "widths": [
-            5,
-            2
-          ]
-        },
-        {
-          "piece": "heading",
-          "text": "docbert · 2"
-        },
-        {
-          "head": [],
-          "piece": "table",
-          "rows": [
-            [
-              {
-                "action": "act",
-                "args": {
-                  "act": {
-                    "act": "tick",
-                    "id": "p-6",
-                    "keep": false
-                  }
-                },
-                "detail": "Candidates come from BM25 before ColBERT reranks them. · Claude Code · memory/bm25-first.md",
-                "label": "Searches go through the BM25 index first",
-                "on": true,
-                "piece": "switch"
-              },
-              {
-                "children": [
-                  {
-                    "mono": false,
-                    "piece": "pill",
-                    "text": "fact"
-                  }
-                ],
-                "piece": "row"
-              }
-            ],
-            [
-              {
-                "action": "act",
-                "args": {
-                  "act": {
-                    "act": "tick",
-                    "id": "p-7",
-                    "keep": false
-                  }
-                },
-                "detail": "The cache is keyed by model, so a new model re-encodes. · Codex · task summary, 2026-10-02",
-                "label": "Embeddings are rebuilt when the model changes",
-                "on": true,
-                "piece": "switch"
-              },
-              {
-                "children": [
-                  {
-                    "mono": false,
-                    "piece": "pill",
-                    "text": "decision"
-                  }
-                ],
-                "piece": "row"
-              }
-            ]
-          ],
-          "widths": [
-            5,
-            2
-          ]
-        },
-        {
-          "piece": "heading",
-          "text": "heiko-agent · 3"
-        },
-        {
-          "head": [],
-          "piece": "table",
-          "rows": [
-            [
-              {
-                "action": "act",
-                "args": {
-                  "act": {
-                    "act": "tick",
-                    "id": "p-3",
-                    "keep": true
-                  }
-                },
-                "detail": "Says the suite needs the staging database; heiko has tests-use-the-fake-openai-server saying it runs offline. · Codex · task summary, 2026-10-09",
-                "label": "Run the integration suite with --features live",
-                "on": false,
-                "piece": "switch"
-              },
-              {
-                "children": [
-                  {
-                    "mono": false,
-                    "piece": "pill",
-                    "text": "procedure"
-                  },
-                  {
-                    "mono": false,
-                    "piece": "pill",
-                    "text": "disagrees with tests-use-the-fake-openai-server"
-                  }
-                ],
-                "piece": "row"
-              }
-            ],
-            [
-              {
-                "action": "act",
-                "args": {
-                  "act": {
-                    "act": "tick",
-                    "id": "p-4",
-                    "keep": false
-                  }
-                },
-                "detail": "Bind port 0 and read it back; a fixed port collides in CI. · Claude Code · chat on 2026-10-04",
-                "label": "The fixture server needs a free port",
-                "on": true,
-                "piece": "switch"
-              },
-              {
-                "children": [
-                  {
-                    "mono": false,
-                    "piece": "pill",
-                    "text": "gotcha"
-                  }
-                ],
-                "piece": "row"
-              }
-            ],
-            [
-              {
-                "action": "act",
-                "args": {
-                  "act": {
-                    "act": "tick",
-                    "id": "p-5",
-                    "keep": true
-                  }
-                },
-                "detail": "The chat pasted a secret; heiko kept it out of the note. · Codex · chat on 2026-09-22",
-                "label": "[redacted] token for the staging API",
-                "on": false,
-                "piece": "switch"
-              },
-              {
-                "children": [
-                  {
-                    "mono": false,
-                    "piece": "pill",
-                    "text": "fact"
-                  },
-                  {
-                    "mono": false,
-                    "piece": "pill",
-                    "text": "held a secret"
-                  }
-                ],
-                "piece": "row"
-              }
-            ]
-          ],
-          "widths": [
-            5,
-            2
-          ]
-        },
-        {
-          "children": [
-            {
-              "piece": "text",
-              "text": "5 to keep · 2 left for you to decide"
-            },
-            {
-              "piece": "spacer"
-            },
-            {
-              "action": "act",
-              "args": {
-                "act": {
-                  "act": "drop",
-                  "ids": [
-                    "p-1",
-                    "p-2",
-                    "p-3",
-                    "p-4",
-                    "p-5",
-                    "p-6",
-                    "p-7"
-                  ]
-                }
-              },
-              "kind": "plain",
-              "label": "Keep none",
-              "piece": "button"
-            },
-            {
-              "action": "act",
-              "args": {
-                "act": {
-                  "act": "keep",
-                  "ids": [
-                    "p-1",
-                    "p-2",
-                    "p-4",
-                    "p-6",
-                    "p-7"
-                  ]
-                }
-              },
-              "kind": "primary",
-              "label": "Keep 5 notes",
-              "piece": "button"
-            }
-          ],
-          "piece": "row"
-        },
-        {
-          "children": [
-            {
-              "piece": "heading",
-              "text": "Could not read 1 file"
-            },
-            {
-              "piece": "mono",
-              "text": "~/.codex/sessions/2026/09/30/rollout-cut-short.jsonl"
-            }
-          ],
-          "piece": "stack"
-        }
-      ],
-      "piece": "stack"
-    },
     "you": {
       "children": [
         {
-          "actions": [
-            {
-              "action": "import",
-              "args": {
-                "request": {}
-              },
-              "kind": "plain",
-              "label": "Import",
-              "piece": "button"
-            }
-          ],
+          "actions": [],
           "meta": [],
           "piece": "header",
           "title": "Your notes"
@@ -2786,101 +2279,6 @@
         }
       ],
       "edited": "2 days ago",
-      "inbox": [
-        {
-          "actions": [
-            {
-              "action": "import_keep",
-              "args": {
-                "repo": "docbert"
-              },
-              "label": "Keep 2 notes",
-              "primary": true,
-              "said": "You kept 2 notes"
-            },
-            {
-              "action": "act",
-              "args": {
-                "act": {
-                  "act": "not_now",
-                  "repo": "docbert"
-                }
-              },
-              "label": "Not now",
-              "said": "You left them for later"
-            }
-          ],
-          "detail": {
-            "children": [
-              {
-                "piece": "text",
-                "text": "Claude Code kept 9 notes for ~/Code/cfcosta/docbert, and Codex 4 task summaries."
-              },
-              {
-                "children": [
-                  {
-                    "piece": "mono",
-                    "text": "fact"
-                  },
-                  {
-                    "children": [
-                      {
-                        "piece": "text",
-                        "text": "Searches go through the BM25 index first"
-                      },
-                      {
-                        "mono": false,
-                        "piece": "toned",
-                        "text": "Candidates come from BM25 before ColBERT reranks them.",
-                        "tone": "neutral"
-                      }
-                    ],
-                    "piece": "stack"
-                  }
-                ],
-                "piece": "row"
-              },
-              {
-                "children": [
-                  {
-                    "piece": "mono",
-                    "text": "decision"
-                  },
-                  {
-                    "children": [
-                      {
-                        "piece": "text",
-                        "text": "Embeddings are rebuilt when the model changes"
-                      },
-                      {
-                        "mono": false,
-                        "piece": "toned",
-                        "text": "The cache is keyed by model, so a new model re-encodes.",
-                        "tone": "neutral"
-                      }
-                    ],
-                    "piece": "stack"
-                  }
-                ],
-                "piece": "row"
-              }
-            ],
-            "piece": "stack"
-          },
-          "icon": "memory",
-          "id": "import:docbert",
-          "line": "2 notes are ready to look at",
-          "open": {
-            "label": "Review 2 notes",
-            "page": "import",
-            "params": {
-              "repo": "docbert"
-            }
-          },
-          "prompt": "Other agents know this repository",
-          "title": "Memory"
-        }
-      ],
       "nav": {
         "detail": "3 notes"
       },
@@ -3410,15 +2808,12 @@
             }
           },
           "detail": null,
-          "label": "Also bring folders heiko does not have yet, to use when you add them",
+          "label": "Include other folders",
           "on": false,
           "piece": "switch"
         },
         {
           "children": [
-            {
-              "piece": "spacer"
-            },
             {
               "action": "setup_start",
               "args": {
@@ -3445,20 +2840,16 @@
                 }
               },
               "kind": "primary",
-              "label": "Read and show me the notes",
+              "label": "Import",
               "piece": "button"
             }
           ],
           "piece": "row"
-        },
-        {
-          "piece": "text",
-          "text": "Original files are not modified."
         }
       ],
       "piece": "stack"
     },
-    "detail": "Claude Code and Codex are on this computer. heiko can turn what they remember into its own notes, for the repositories you picked and about you. You see every note before it is kept.",
+    "detail": "Claude Code and Codex are on this computer. heiko can import what they remember into its own notes, for the repositories you picked and about you.",
     "heading": "Bring what your other agents learned",
     "step": "memories",
     "title": "Memories"

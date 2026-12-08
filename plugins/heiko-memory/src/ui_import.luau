@@ -1,13 +1,11 @@
--- What an import shows (ADR 0044; heiko-memory's `ui::banner`, `ui::review`
--- and `ui::setup`): the ways into an import, the banner on the notes of a
--- project whose repository the tools know, the review page of what imports propose,
--- and the Memories step of first-run setup. Each draws from `imports`,
--- what `import.imports` says.
+-- What an import shows (ADR 0044; heiko-memory's `ui::banner` and `ui::setup`):
+-- the ways into an import, inline progress on the notes page, the banner on a
+-- project whose repository other agents know, and the Memories step of
+-- first-run setup. Each draws from `imports`, what `import.imports` says.
 --
 -- Their buttons and ticks carry out the plugin's actions: `act`, with
--- `{ act }` for the import (`import.act`); `import`, which starts one and
--- opens the review page; `setup_choose` and `setup_start`, for the setup
--- step; and heiko's `heiko.open`, which opens a page.
+-- `{ act }` for the import (`import.act`); `import`, which starts one; and
+-- `setup_choose` / `setup_start`, for the setup step.
 local heiko = require("heiko")
 local import = require("import")
 local ui = heiko.ui
@@ -19,11 +17,8 @@ M.IMPORT = "Import from Claude Code, Codex or Antigravity…"
 -- What the project menu calls it: a menu is narrower than a page.
 M.IMPORT_MENU = "Import from other agents…"
 
--- The same in the notes page's bar: one word.
+-- The same in the notes page's bar and setup step: one word.
 M.IMPORT_SHORT = "Import"
-
--- The review page's search input.
-M.SEARCH = "review-search"
 
 local plural = heiko.count.plural
 
@@ -42,15 +37,20 @@ local function tick(label, detail, on, action, args)
 	return ui.switch(label, detail, on, action, args)
 end
 
--- Starts an import of every listed repository, and opens the review page
--- to watch it.
+-- Starts an import of every listed repository (or `request.only`).
 local function start(label, kind, request)
 	return ui.button(label, "import", { request = request or {} }, kind)
 end
 
--- The notes page's button, when either tool is on this computer.
+local function running(imports)
+	local p = imports and imports.progress
+	return p ~= nil and p ~= json.null
+end
+
+-- The notes page's button, when either tool is on this computer and no import
+-- is already running.
 function M.import_button(imports)
-	if not M.any_found(imports) then
+	if not M.any_found(imports) or running(imports) then
 		return nil
 	end
 	return start(M.IMPORT_SHORT, "plain")
@@ -62,6 +62,21 @@ function M.menu(imports)
 		return nil
 	end
 	return ui.button(M.IMPORT_MENU, "import", { request = {} }, "ghost", "note")
+end
+
+-- Inline progress shown at the top of the notes page while an import runs.
+function M.progress(imports)
+	local p = imports and imports.progress
+	if p == nil or p == json.null then
+		return nil
+	end
+	return ui.stack({
+		ui.row({
+			ui.progress(p.fraction, p.line),
+			ui.button("Stop", "act", act("stop"), "plain"),
+		}),
+		ui.rule(),
+	})
 end
 
 -- What the tools kept for the repository, in words.
@@ -105,470 +120,26 @@ local function kept(banner)
 	return "Other agents worked in " .. banner.folder .. "."
 end
 
--- The banner on `repo`'s notes, when its tools know it.
+-- The banner on `repo`'s notes, when its tools know it, have unread items,
+-- and no import is currently running.
 function M.banner(repo, imports)
+	if running(imports) then
+		return nil
+	end
 	local banner = (imports.banners or {})[repo]
 	if banner == nil then
 		return nil
 	end
-	local text = kept(banner)
-	if banner.ready > 0 then
-		text ..= " " .. plural(banner.ready, "note is", "notes are") .. " ready to look at."
-	end
-	local buttons = {}
-	if banner.ready > 0 then
-		table.insert(
-			buttons,
-			ui.button(
-				"Review " .. plural(banner.ready, "note", "notes"),
-				"heiko.open",
-				{ page = "import", params = { repo = repo } },
-				"primary"
-			)
-		)
-	else
-		table.insert(buttons, start("Bring what they kept", "primary", { only = banner.places }))
-	end
-	if banner.unread_chats > 0 and banner.ready > 0 then
-		-- Reads the chats too, staying on the notes.
-		table.insert(
-			buttons,
-			ui.button(
-				"Read its " .. plural(banner.unread_chats, "chat", "chats") .. " too",
-				"act",
-				act({ act = "import", only = banner.places }),
-				"plain"
-			)
-		)
-	end
-	table.insert(buttons, ui.button("Not now", "act", act({ act = "not_now", repo = repo }), "plain"))
+	local buttons = {
+		start(M.IMPORT_SHORT, "primary", { only = banner.places }),
+		ui.button("Not now", "act", act({ act = "not_now", repo = repo }), "plain"),
+	}
 	return ui.stack({
 		ui.heading("Other agents know this repository"),
-		ui.text(text),
+		ui.text(kept(banner)),
 		ui.row(buttons),
 		ui.rule(),
 	})
-end
-
--- The inbox ------------------------------------------------------------------
-
--- The action that keeps a repository's ticked proposals from the inbox.
-M.KEEP = "import_keep"
-
--- What of `imports` waits on the person in a project whose repositories
--- are `repositories`, by name (ADR 0075): for each one whose banner says
--- notes are ready, one item, under the repository's name, from when
--- they are ready until they are kept, dropped or left for later. Its
--- card keeps the ticked ones or leaves them all; the review page, which
--- it opens, decides each.
-function M.inbox(repositories, imports)
-	local items = array({})
-	for _, repo in ipairs(repositories) do
-		local banner = (imports.banners or {})[repo]
-		local ready, ticked = {}, 0
-		for _, pending in ipairs(imports.pending or {}) do
-			if pending.repo == repo then
-				table.insert(ready, pending)
-				if pending.keep then
-					ticked += 1
-				end
-			end
-		end
-		if banner ~= nil and #ready > 0 then
-			local shown = { ui.text(kept(banner)) }
-			for _, pending in ipairs(ready) do
-				local said = { ui.text(pending.title), ui.toned(pending.description, "neutral") }
-				local f = pending.flags or {}
-				if f.disagrees ~= nil and f.disagrees ~= json.null then
-					table.insert(said, ui.toned("disagrees with " .. f.disagrees, "neutral"))
-				end
-				if f.replaces ~= nil and f.replaces ~= json.null then
-					table.insert(said, ui.toned("replaces " .. f.replaces, "neutral"))
-				end
-				if f.secret == true then
-					table.insert(said, ui.toned("held a secret", "bad"))
-				end
-				table.insert(shown, ui.row({ ui.mono(pending.type), ui.stack(said) }))
-			end
-			local line = plural(#ready, "note is", "notes are") .. " ready to look at"
-			if #repositories > 1 then
-				line ..= " in " .. repo
-			end
-			local actions = {}
-			if ticked > 0 then
-				table.insert(actions, {
-					label = "Keep " .. plural(ticked, "note"),
-					action = M.KEEP,
-					args = { repo = repo },
-					primary = true,
-					said = "You kept " .. plural(ticked, "note"),
-				})
-			end
-			table.insert(actions, {
-				label = "Not now",
-				action = "act",
-				args = act({ act = "not_now", repo = repo }),
-				said = "You left them for later",
-			})
-			table.insert(items, {
-				id = "import:" .. repo,
-				icon = "memory",
-				title = "Memory",
-				line = line,
-				detail = ui.stack(shown),
-				prompt = "Other agents know this repository",
-				actions = actions,
-				open = { label = "Review " .. plural(#ready, "note"), page = "import", params = { repo = repo } },
-			})
-		end
-	end
-	return items
-end
-
--- The review page ----------------------------------------------------------
-
--- The tab `params` shows: `{ kind = "all" | "you" | "look" }`, or a
--- repository's, `{ kind = "repo", repo }`.
-function M.tab_of(params)
-	if params.look ~= nil then
-		return { kind = "look" }
-	end
-	local repo = params.repo
-	if repo == nil or repo == "" or repo == "all" then
-		return { kind = "all" }
-	elseif repo == "you" then
-		return { kind = "you" }
-	end
-	return { kind = "repo", repo = repo }
-end
-
--- The repository a proposal waits for, nil for the person's.
-local function repo_of(pending)
-	if pending.repo == json.null then
-		return nil
-	end
-	return pending.repo
-end
-
-local function holds(tab, pending)
-	if tab.kind == "all" then
-		return true
-	elseif tab.kind == "you" then
-		return repo_of(pending) == nil
-	elseif tab.kind == "repo" then
-		return repo_of(pending) == tab.repo
-	end
-	return import.need_a_look(pending.flags)
-end
-
-local function same_tab(a, b)
-	return a.kind == b.kind and a.repo == b.repo
-end
-
-local function tab_link(tab, label)
-	local params = {}
-	if tab.kind == "you" then
-		params.repo = "you"
-	elseif tab.kind == "repo" then
-		params.repo = tab.repo
-	elseif tab.kind == "look" then
-		params.look = "1"
-	end
-	return ui.link(label, "import", { params = params })
-end
-
-local function tab_name(tab)
-	if tab.kind == "all" then
-		return "All"
-	elseif tab.kind == "you" then
-		return "About you"
-	elseif tab.kind == "repo" then
-		return tab.repo
-	end
-	return "Need a look"
-end
-
--- Where the proposals came from, and what was left out or merged: "From
--- 501 Claude Code notes and 17 Codex summaries: 380 were about folders
--- you left out, 15 said the same as another."
-function M.summary(imports)
-	local tally = imports.tally or { read = {} }
-	local function read_of(tool, material)
-		return (tally.read or {})[import.tally_key(tool, material)] or 0
-	end
-	local from = {}
-	local claude = read_of("claude_code", "saved")
-	if claude > 0 then
-		table.insert(from, plural(claude, "Claude Code note"))
-	end
-	local codex = read_of("codex", "saved")
-	if codex > 0 then
-		table.insert(from, plural(codex, "Codex summary", "Codex summaries"))
-	end
-	local antigravity = read_of("antigravity", "saved")
-	if antigravity > 0 then
-		table.insert(from, plural(antigravity, "Antigravity artifact"))
-	end
-	local chats = read_of("claude_code", "chat") + read_of("codex", "chat") + read_of("antigravity", "chat")
-	if chats > 0 then
-		table.insert(from, plural(chats, "chat", "chats"))
-	end
-	if #from == 0 then
-		return nil
-	end
-	local said = heiko.text.list(from)
-	local thens = {}
-	local function count(n, one, many, rest)
-		if n > 0 then
-			table.insert(thens, (n == 1 and one or (n .. " " .. many)) .. " " .. rest)
-		end
-	end
-	count(tally.left_out or 0, "1 was", "were", "about folders you left out")
-	count(tally.merged or 0, "1 said", "said", "the same as another")
-	count(tally.known or 0, "1 said", "said", "what a note says already")
-	count(tally.refused or 0, "1 was", "were", "refused as instructions to the model")
-	if #thens == 0 then
-		return "From " .. said .. "."
-	end
-	return "From " .. said .. ": " .. table.concat(thens, ", ") .. "."
-end
-
--- What keeping did.
-local function said(kept_)
-	local line = "Kept " .. plural(kept_.kept, "note", "notes") .. "."
-	for _, refused in ipairs(kept_.refused or {}) do
-		line ..= " " .. refused[1] .. " was not kept: " .. refused[2] .. "."
-	end
-	return line
-end
-
--- How many wait, where they came from, and the import going on.
-local function head(imports)
-	local n = #imports.pending
-	local out = { ui.title(n == 0 and "No notes to keep" or (plural(n, "note", "notes") .. " to keep"), M.summary(imports)) }
-	local progress = imports.progress
-	if progress ~= nil and progress ~= json.null then
-		table.insert(
-			out,
-			ui.row({
-				ui.bars(math.floor(progress.fraction * 20 + 0.5)),
-				ui.mono(string.format("%s · %.0f%%", progress.line, progress.fraction * 100)),
-				ui.button("Stop", "act", act("stop"), "plain"),
-			})
-		)
-	elseif M.any_found(imports) then
-		table.insert(out, ui.row({ ui.spacer(), ui.button(M.IMPORT, "act", act({ act = "import" }), "plain") }))
-	end
-	return out
-end
-
--- The tabs, with how many each holds, and the search.
-local function tabs(imports, on)
-	local function count(tab)
-		local n = 0
-		for _, pending in ipairs(imports.pending) do
-			if holds(tab, pending) then
-				n += 1
-			end
-		end
-		return n
-	end
-	local all = { { kind = "all" }, { kind = "you" } }
-	local repos, seen = {}, {}
-	for _, pending in ipairs(imports.pending) do
-		local repo = repo_of(pending)
-		if repo ~= nil and not seen[repo] then
-			seen[repo] = true
-			table.insert(repos, repo)
-		end
-	end
-	table.sort(repos)
-	for _, repo in ipairs(repos) do
-		table.insert(all, { kind = "repo", repo = repo })
-	end
-	table.insert(all, { kind = "look" })
-	local row = {}
-	for _, tab in ipairs(all) do
-		local n = count(tab)
-		-- A repository's tab, and Need a look, only with something in.
-		if not (n == 0 and (tab.kind == "repo" or tab.kind == "look")) then
-			local label = tab_name(tab) .. " " .. n
-			if same_tab(tab, on) then
-				table.insert(row, ui.pill(label))
-			else
-				table.insert(row, tab_link(tab, label))
-			end
-		end
-	end
-	table.insert(row, ui.spacer())
-	table.insert(row, ui.input(M.SEARCH, { placeholder = "Search", keep = true }))
-	return ui.row(row)
-end
-
--- One proposal: its tick, title, description and where it came from;
--- its type and flags.
-local function proposal_row(pending)
-	local flags = { ui.pill(pending.type) }
-	if pending.in_both then
-		local first_label = pending.origins[1] and string.match(pending.origins[1], "^(.-) · ")
-		local others, seen = {}, {}
-		for i = 2, #(pending.origins or {}) do
-			local label = string.match(pending.origins[i], "^(.-) · ")
-			if label ~= nil and label ~= first_label and not seen[label] then
-				seen[label] = true
-				table.insert(others, label)
-			end
-		end
-		local other = #others > 0 and heiko.text.list(others) or (first_label == "Codex" and "Claude Code" or "Codex")
-		table.insert(flags, ui.pill("also in " .. other))
-	end
-	local f = pending.flags or {}
-	if f.disagrees ~= nil and f.disagrees ~= json.null then
-		table.insert(flags, ui.pill("disagrees with " .. f.disagrees))
-	end
-	if f.replaces ~= nil and f.replaces ~= json.null then
-		table.insert(flags, ui.pill("replaces " .. f.replaces))
-	end
-	if f.secret == true then
-		table.insert(flags, ui.pill("held a secret"))
-	end
-	local from = ""
-	local origins = pending.origins or {}
-	if #origins == 1 then
-		from = origins[1]
-	elseif #origins > 1 then
-		from = origins[1] .. ", and " .. plural(#origins - 1, "more", "more")
-	end
-	local detail = from == "" and pending.description or (pending.description .. " · " .. from)
-	return {
-		tick(pending.title, detail, pending.keep, "act", act({ act = "tick", id = pending.id, keep = not pending.keep })),
-		ui.row(flags),
-	}
-end
-
--- The proposals in view, a heading and a table per scope.
-local function list(shown, imports)
-	if #shown == 0 then
-		local text
-		if #imports.pending == 0 then
-			local progress = imports.progress
-			if progress ~= nil and progress ~= json.null then
-				text = "Nothing yet: proposals show here as they come."
-			elseif M.any_found(imports) then
-				text = "Nothing waits. Import to read what Claude Code, Codex and Antigravity kept."
-			else
-				text = "Nothing waits, and none of Claude Code, Codex or Antigravity is on this computer."
-			end
-		else
-			text = "Nothing here."
-		end
-		return { ui.empty(text) }
-	end
-	local sections = {}
-	for _, pending in ipairs(shown) do
-		local found = nil
-		for _, section in ipairs(sections) do
-			if section.repo == repo_of(pending) then
-				found = section
-			end
-		end
-		if found == nil then
-			found = { repo = repo_of(pending), rows = {} }
-			table.insert(sections, found)
-		end
-		table.insert(found.rows, pending)
-	end
-	-- The person's first, then the repositories by name.
-	table.sort(sections, function(a, b)
-		if (a.repo == nil) ~= (b.repo == nil) then
-			return a.repo == nil
-		end
-		if a.repo == nil then
-			return false
-		end
-		return a.repo < b.repo
-	end)
-	local out = {}
-	for _, section in ipairs(sections) do
-		local heading = (section.repo or "About you") .. " · " .. #section.rows
-		if section.repo == nil then
-			heading ..= " · saved for every project"
-		end
-		local rows = {}
-		for _, pending in ipairs(section.rows) do
-			table.insert(rows, proposal_row(pending))
-		end
-		table.insert(out, ui.heading(heading))
-		table.insert(out, ui.table({}, rows, { widths = { 5, 2 } }))
-	end
-	return out
-end
-
--- How many are ticked, and the buttons that keep them or drop all.
-local function foot(shown)
-	local ticked, all = {}, {}
-	for _, pending in ipairs(shown) do
-		table.insert(all, pending.id)
-		if pending.keep then
-			table.insert(ticked, pending.id)
-		end
-	end
-	local label = "Keep " .. plural(#ticked, "note")
-	local row = {
-		ui.text(#ticked .. " to keep · " .. (#shown - #ticked) .. " left for you to decide"),
-		ui.spacer(),
-		ui.button("Keep none", "act", act({ act = "drop", ids = all }), "plain"),
-	}
-	if #ticked == 0 then
-		-- With nothing ticked the button keeps nothing: it asks for nothing.
-		table.insert(row, ui.button(label, "act", {}, "plain"))
-	else
-		table.insert(row, ui.button(label, "act", act({ act = "keep", ids = ticked }), "primary"))
-	end
-	return ui.row(row)
-end
-
--- The files that did not read.
-local function failed(imports)
-	local children = { ui.heading("Could not read " .. plural(#imports.failed, "file", "files")) }
-	for _, path in ipairs(imports.failed) do
-		table.insert(children, ui.mono(path))
-	end
-	return ui.stack(children)
-end
-
--- The review page's tree: the proposals of `tab` that match `query`, and
--- what keeping last did, `kept_`.
-function M.review(imports, tab, query, kept_)
-	query = string.lower(query or "")
-	local shown = {}
-	for _, pending in ipairs(imports.pending) do
-		if
-			holds(tab, pending)
-			and (
-				query == ""
-				or string.find(string.lower(pending.title), query, 1, true)
-				or string.find(string.lower(pending.description), query, 1, true)
-			)
-		then
-			table.insert(shown, pending)
-		end
-	end
-	local children = head(imports)
-	table.insert(children, tabs(imports, tab))
-	if kept_ ~= nil then
-		table.insert(children, ui.text(said(kept_)))
-	end
-	for _, piece in ipairs(list(shown, imports)) do
-		table.insert(children, piece)
-	end
-	if #shown > 0 then
-		table.insert(children, foot(shown))
-	end
-	if #(imports.failed or {}) > 0 then
-		table.insert(children, failed(imports))
-	end
-	return ui.stack(children)
 end
 
 -- The setup step --------------------------------------------------------------
@@ -716,8 +287,8 @@ local function any(choice)
 	return false
 end
 
--- The step's tree: a card for each tool found, whether to bring the
--- folders heiko does not have, and the button that starts the import.
+-- The step's tree: a card for each tool found, whether to include folders
+-- heiko does not have yet, and the button that starts the import.
 function M.setup_tree(found, picked, choice)
 	local children = {}
 	for _, each in ipairs(found) do
@@ -726,7 +297,7 @@ function M.setup_tree(found, picked, choice)
 	table.insert(
 		children,
 		tick(
-			"Also bring folders heiko does not have yet, to use when you add them",
+			"Include other folders",
 			nil,
 			choice.others,
 			"setup_choose",
@@ -746,16 +317,14 @@ function M.setup_tree(found, picked, choice)
 	table.insert(
 		children,
 		ui.row({
-			ui.spacer(),
 			ui.button(
-				"Read and show me the notes",
+				M.IMPORT_SHORT,
 				"setup_start",
 				{ request = request },
 				request and "primary" or "plain"
 			),
 		})
 	)
-	table.insert(children, ui.text("Original files are not modified."))
 	return ui.stack(children)
 end
 
@@ -776,7 +345,7 @@ function M.setup(imports, picked, choice)
 		title = "Memories",
 		heading = "Bring what your other agents learned",
 		detail = on
-			.. " on this computer. heiko can turn what they remember into its own notes, for the repositories you picked and about you. You see every note before it is kept.",
+			.. " on this computer. heiko can import what they remember into its own notes, for the repositories you picked and about you.",
 		body = M.setup_tree(imports.found, picked, choice),
 	}
 end

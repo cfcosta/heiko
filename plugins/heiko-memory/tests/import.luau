@@ -190,15 +190,16 @@ function World:notes_in(dir)
 	end)
 end
 
-local function titles(pending)
+local function titles(notes)
 	local out = {}
-	for _, each in ipairs(pending) do
+	for _, each in ipairs(notes) do
 		table.insert(out, each.title)
 	end
+	table.sort(out)
 	return out
 end
 
-t.case("saved notes are proposed, and kept on request", function()
+t.case("saved notes are kept directly on import", function()
 	local w = world()
 	local shop = w:folder("shop", "git@github.com:acme/shop.git")
 	local projects = HOME .. "/.claude/projects/" .. read.encode(shop)
@@ -215,28 +216,8 @@ t.case("saved notes are proposed, and kept on request", function()
 
 	t.equal(w:import({ parts = only_saved() }), nil)
 	local imports = w:imports()
-	local pending = {}
-	for _, p in ipairs(imports.pending) do
-		table.insert(pending, { p.title, p.repo == json.null and "-" or p.repo, p.type, p.keep })
-	end
-	table.sort(pending, function(a, b)
-		return a[1] < b[1]
-	end)
-	t.equal(pending, {
-		{ "Answers are short", "-", "preference", true },
-		{ "Tests run with make check", "shop", "fact", true },
-	})
-	t.equal(#w:notes_in(repo_notes("shop")), 0, "nothing kept yet")
-	t.equal(string.match(imports.pending[1].origins[1], "^(.-) · "), "Claude Code")
 	t.equal(imports.tally.read["claude_code.saved"], 2)
-
-	local ids = {}
-	for _, p in ipairs(imports.pending) do
-		table.insert(ids, p.id)
-	end
-	local kept = w:act({ act = "keep", ids = ids })
-	t.equal(kept.kept, 2)
-	t.equal(#kept.refused, 0)
+	t.equal(imports.tally.kept, 2)
 	local notes = w:notes_in(repo_notes("shop"))
 	t.equal(#notes, 1)
 	t.equal(notes[1].title, "Tests run with make check")
@@ -245,15 +226,16 @@ t.case("saved notes are proposed, and kept on request", function()
 	t.equal(imported.from, "claude_code")
 	t.equal(string.sub(imported.path, 1, #"~/.claude/projects/"), "~/.claude/projects/", imported.path)
 	local mine = w:notes_in(USER_NOTES)
+	t.equal(#mine, 1)
 	t.equal(mine[1].title, "Answers are short")
-	t.equal(#w:imports().pending, 0)
 
 	-- A second import has nothing new to read.
 	w:import({ parts = only_saved() })
-	t.equal(#w:imports().pending, 0)
+	t.equal(#w:notes_in(repo_notes("shop")), 1)
+	t.equal(#w:notes_in(USER_NOTES), 1)
 end)
 
-t.case("proposals pass the checks notes do", function()
+t.case("imported notes pass the checks notes do", function()
 	local w = world()
 	local shop = w:folder("shop")
 	local projects = HOME .. "/.claude/projects/" .. read.encode(shop)
@@ -265,31 +247,21 @@ t.case("proposals pass the checks notes do", function()
 	w:import({ parts = only_saved() })
 	local imports = w:imports()
 	t.equal(imports.tally.refused, 1)
-	t.equal(titles(imports.pending), { "Plain", "Staging API" })
-	local staging = imports.pending[2]
-	t.equal(staging.flags.secret, true)
-	t.equal(staging.keep, false, "it waits for a look")
+	t.equal(imports.tally.kept, 2)
+	local notes = w:notes_in(repo_notes("shop"))
+	t.equal(titles(notes), { "Plain", "Staging API" })
 	local body = nil
-	for _, p in ipairs(w:run(import.proposals).proposals) do
-		if p.title == "Staging API" then
-			body = p.body
+	for _, n in ipairs(notes) do
+		if n.title == "Staging API" then
+			body = n.body
 		end
 	end
 	t.equal(string.find(body, safety.REDACTED, 1, true) ~= nil and string.find(body, "sk-proj", 1, true) == nil, true, body)
-
-	-- Unticked, then dropped: not kept.
-	local plain = imports.pending[1].id
-	w:act({ act = "tick", id = plain, keep = false })
-	t.equal(w:imports().pending[1].keep, false)
-	w:act({ act = "drop", ids = { plain } })
-	t.equal(titles(w:imports().pending), { "Staging API" })
-	t.equal(#w:notes_in(repo_notes("shop")), 0)
 end)
 
--- A model that proposes a note for each line `remember <scope>: <title>`
--- of what it is shown (`remember repository against <id>: …` disagrees
--- with that note): it searches each title first, then proposes it,
--- passing a proposal the search found with that title as `same_as`.
+-- A model that saves a note for each line `remember <scope>: <title>`
+-- of what it is shown: it searches each title first, then calls
+-- memory_propose, passing an existing note with that title as `same_as`.
 local function fake_model(request)
 	local wanted = {}
 	for line in string.gmatch(request.task, "[^\n]+") do
@@ -316,7 +288,7 @@ local function fake_model(request)
 	for n, each in ipairs(wanted) do
 		local same_as = nil
 		for line in string.gmatch(results[n] or "", "[^\n]+") do
-			if same_as == nil and string.find(line, "[proposed", 1, true) and string.find(line, each.title, 1, true) then
+			if same_as == nil and string.find(line, each.title, 1, true) then
 				same_as = string.match(line, "`([^`]*)`")
 			end
 		end
@@ -336,7 +308,7 @@ local function fake_model(request)
 	return { calls = calls }
 end
 
-t.case("the model merges what both tools say and flags disagreement", function()
+t.case("the model saves notes directly and deduplicates against existing notes", function()
 	local w = world(fake_model)
 	local shop = w:folder("shop", "https://github.com/acme/shop.git")
 	local projects = HOME .. "/.claude/projects/" .. read.encode(shop)
@@ -346,7 +318,7 @@ t.case("the model merges what both tools say and flags disagreement", function()
 		.. shop
 		.. "\n\n# Tests\n\nremember repository: Tests run with make check\nremember repository against uses-cargo-test: Tests run under nextest\n"
 	w:list("shop", "git@github.com:acme/shop", nil)
-	-- heiko has a note the summary disagrees with.
+	-- heiko already has a note in this repository.
 	w:run(function()
 		assert(memory.open(host.files, repo_notes("shop")):write({
 			type = "convention",
@@ -360,26 +332,10 @@ t.case("the model merges what both tools say and flags disagreement", function()
 	end)
 	t.equal(w:import({}), nil)
 	local imports = w:imports()
-	local function by_title(title)
-		for _, p in ipairs(imports.pending) do
-			if p.title == title then
-				return p
-			end
-		end
-		error(title .. " is proposed: " .. json.encode(titles(imports.pending)))
-	end
-	local make = by_title("Tests run with make check")
-	t.equal(make.in_both, true)
-	t.equal(#make.origins, 2)
-	t.equal(make.origins[2], "Codex · task summary, 2026-10-09")
-	t.equal(imports.tally.merged, 1)
-	local commits = by_title("Prefers small commits")
-	t.equal(commits.repo, json.null)
-	t.equal(commits.origins, { "Claude Code · chat on 2026-10-04" })
-	local nextest = by_title("Tests run under nextest")
-	t.equal(nextest.flags.disagrees, "uses-cargo-test")
-	t.equal(nextest.keep, false)
-	t.equal(#imports.pending, 3)
+	t.equal(imports.tally.known, 1)
+	t.equal(imports.tally.kept, 3)
+	t.equal(titles(w:notes_in(repo_notes("shop"))), { "Tests run under nextest", "Tests run with make check", "Uses cargo test" })
+	t.equal(titles(w:notes_in(USER_NOTES)), { "Prefers small commits" })
 	-- Every request was the person's model, through memory's writer, and
 	-- showed the material fenced as data.
 	t.equal(#w.requests > 0, true)
@@ -400,7 +356,7 @@ t.case("a second import reads only what is new", function()
 	t.equal(w:import({}), nil)
 	local first = #w.requests
 	t.equal(first > 0, true)
-	t.equal(w:imports().banners.shop.unread_chats, 0, "the chat is read to its end")
+	t.equal(w:imports().banners.shop, nil, "the chat is read to its end")
 	-- Nothing new: no request.
 	w:import({})
 	t.equal(#w.requests, first)
@@ -415,7 +371,7 @@ t.case("a second import reads only what is new", function()
 		t.equal(string.find(w.requests[n].task, "Second thing", 1, true) ~= nil, true)
 		t.equal(string.find(w.requests[n].task, "First thing", 1, true), nil)
 	end
-	t.equal(titles(w:imports().pending), { "First thing", "Second thing" })
+	t.equal(titles(w:notes_in(repo_notes("shop"))), { "First thing", "Second thing" })
 end)
 
 t.case("an import stops when asked, and carries on after a restart", function()
@@ -436,6 +392,8 @@ t.case("an import stops when asked, and carries on after a restart", function()
 	end)
 	t.equal(#w.requests, 1, "the model was asked")
 	t.equal(w:imports().progress ~= json.null, true)
+	-- Starting another import while one is already running is a clean no-op.
+	t.equal(w:act({ act = "import" }), nil)
 	w:act({ act = "stop" })
 	w:settle()
 	local checkpoint = w:checkpoint()
@@ -454,7 +412,7 @@ t.case("an import stops when asked, and carries on after a restart", function()
 	})
 	w.files[projects .. "/memory/n.md"] = note_file("Restarted", "project", "It came back.")
 	w:settle()
-	t.equal(titles(w:imports().pending), { "Restarted" })
+	t.equal(titles(w:notes_in(repo_notes("shop"))), { "Restarted" })
 	t.equal(w:checkpoint().running, nil)
 end)
 
@@ -488,33 +446,6 @@ t.case("a stop while the model reads is kept", function()
 	t.equal(#w.requests, 1, "it does not go on")
 end)
 
-t.case("a proposal kept while the model reads stays kept", function()
-	local w
-	local kept = false
-	w = world(function(request)
-		if #request.turns == 0 and not kept then
-			kept = true
-			local ids = {}
-			for _, p in ipairs(w:imports().pending) do
-				table.insert(ids, p.id)
-			end
-			t.equal(#ids, 1, "the saved note waits")
-			w:act({ act = "keep", ids = ids })
-		end
-		return { text = "thinking" }
-	end)
-	local shop = w:folder("shop")
-	local projects = HOME .. "/.claude/projects/" .. read.encode(shop)
-	w.files[projects .. "/memory/make-check.md"] =
-		note_file("Tests run with make check", "project", "Run `make check`, not cargo test.")
-	w.files[projects .. "/c1.jsonl"] = claude_chat(shop, { "remember repository: Y." })
-	w:list("shop", nil, shop)
-	t.equal(w:import(), nil)
-	t.equal(kept, true, "the model read while the note waited")
-	t.equal(#w:notes_in(repo_notes("shop")), 1, "kept")
-	t.equal(titles(w:imports().pending), {}, "nothing kept comes back")
-end)
-
 -- A model that cannot answer ends the import with why, once: it was left
 -- going, and the job failed on the same chunk every second, each failure
 -- said to the person. What it read stays read.
@@ -534,7 +465,7 @@ t.case("an import the model cannot answer ends once, with why", function()
 	t.equal(#w.requests, asked)
 end)
 
-t.case("signed out, only the saved notes are proposed", function()
+t.case("signed out, only the saved notes are kept", function()
 	local w = world()
 	w.signed_in = false
 	local shop = w:folder("shop")
@@ -544,11 +475,11 @@ t.case("signed out, only the saved notes are proposed", function()
 	w:list("shop", nil, shop)
 	local why = w:import({})
 	t.equal(string.find(why, "sign in", 1, true) ~= nil, true, why)
-	t.equal(#w:imports().pending, 1)
+	t.equal(titles(w:notes_in(repo_notes("shop"))), { "A" })
 	t.equal(w:checkpoint().running, nil)
 end)
 
-t.case("proposals wait for the repository that claims their folder", function()
+t.case("held notes flush automatically when their repository is added", function()
 	local w = world()
 	local later = w:folder("later", "git@github.com:acme/later.git")
 	local projects = HOME .. "/.claude/projects/" .. read.encode(later)
@@ -558,20 +489,22 @@ t.case("proposals wait for the repository that claims their folder", function()
 
 	w:import({ parts = only_saved() })
 	local imports = w:imports()
-	t.equal({ imports.held, #imports.pending }, { 0, 0 })
+	t.equal(imports.held, 0)
 	t.equal(imports.tally.left_out, 1)
 
 	w:import({ parts = only_saved(), others = true })
 	imports = w:imports()
-	t.equal({ imports.held, #imports.pending }, { 1, 0 })
+	t.equal(imports.held, 1)
 	t.equal(next(imports.banners), nil)
 
 	w:list("later", "https://github.com/acme/later", nil)
+	w:run(function(env)
+		import.tick(env)
+	end)
 	imports = w:imports()
 	t.equal(imports.held, 0)
-	t.equal(imports.pending[1].repo, "later")
+	t.equal(titles(w:notes_in(repo_notes("later"))), { "Later fact" })
 	local banner = imports.banners.later
-	t.equal(banner.ready, 1)
 	t.equal(banner.saved, { { "claude_code", 1 } })
 	t.equal(banner.unread_chats, 1)
 	t.equal(banner.folder, "~/work/later")
@@ -580,7 +513,7 @@ t.case("proposals wait for the repository that claims their folder", function()
 	t.equal(next(w:imports().banners), nil)
 end)
 
-t.case("Antigravity artifacts and transcripts import through the model and merge with other tools", function()
+t.case("Antigravity artifacts and transcripts import directly through the model", function()
 	local w = world(fake_model)
 	local shop = w:folder("shop", "https://github.com/acme/shop.git")
 	w:list("shop", "git@github.com:acme/shop", nil)
@@ -597,7 +530,7 @@ t.case("Antigravity artifacts and transcripts import through the model and merge
 		created_at = "2026-12-01T10:00:00Z",
 	}) .. "\n"
 
-	-- Also add a Claude Code note with the same title so we verify cross-tool merge & in_both.
+	-- Also add a Claude Code note with the same title so we verify deduplication.
 	local claude_proj = HOME .. "/.claude/projects/" .. read.encode(shop)
 	w.files[claude_proj .. "/memory/nextest.md"] = note_file("Run nextest in release", "project", "Always pass --release.")
 
@@ -605,26 +538,16 @@ t.case("Antigravity artifacts and transcripts import through the model and merge
 	local imports = w:imports()
 	t.equal(imports.tally.read["antigravity.saved"], 1)
 	t.equal(imports.tally.read["antigravity.chats"], 1)
-	t.equal(#imports.pending, 2)
-
-	local merged, chat_prop
-	for _, p in ipairs(imports.pending) do
-		if p.title == "Run nextest in release" then
-			merged = p
-		elseif p.title == "Avoid debug cargo test" then
-			chat_prop = p
+	t.equal(imports.tally.known, 1)
+	local saved = w:notes_in(repo_notes("shop"))
+	t.equal(titles(saved), { "Avoid debug cargo test", "Run nextest in release" })
+	local ag_note = nil
+	for _, n in ipairs(saved) do
+		if n.title == "Avoid debug cargo test" then
+			ag_note = n
 		end
 	end
-	t.equal(merged ~= nil, true)
-	t.equal(merged.in_both, true)
-	t.equal(merged.origins[2], "Antigravity · walkthrough.md, 2026-12-01")
-	t.equal(chat_prop ~= nil, true)
-	t.equal(chat_prop.origins, { "Antigravity · chat on 2026-12-01" })
-
-	local kept = w:act({ act = "keep", ids = { chat_prop.id } })
-	t.equal(kept.kept, 1)
-	local saved = w:notes_in(repo_notes("shop"))[1]
-	t.equal(saved.source.imported.from, "antigravity")
+	t.equal(ag_note ~= nil and ag_note.source.imported.from, "antigravity")
 end)
 
 t.case("nothing is found without the tools", function()
@@ -632,7 +555,7 @@ t.case("nothing is found without the tools", function()
 	w:rescan()
 	t.equal(#w:imports().found, 0)
 	w:import({})
-	t.equal(#w:imports().pending, 0)
+	t.equal(w:imports().tally.kept, 0)
 end)
 
 local ORIGIN = { from = "codex", material = "chat", path = "~/.codex/sessions/s.jsonl", session = "s" }

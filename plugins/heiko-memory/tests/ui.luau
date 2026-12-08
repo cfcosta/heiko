@@ -500,80 +500,19 @@ t.case("the person's notes are a page of the app, and its sidebar entry counts t
 	t.equal(run:project_data().nav.detail, "0 notes")
 end)
 
-t.case("an imported note says where it came from", function()
+t.case("an imported note is saved directly and says where it came from", function()
 	local files = {}
 	claude_note(files, SHOP, "make-check", "project", "Run `make check`.")
 	local run = run_with({ files = files })
 	run:job("import")
 	run:action("import", { request = { parts = { claude_saved = true, claude_chats = false, codex_saved = false, codex_chats = false } } })
 	settle(run)
-	local review = run:app_page_of("import", {})
-	local ids = {}
-	for _, each in ipairs(ticks(review)) do
-		if each.args.act and each.args.act.act == "tick" then
-			table.insert(ids, each.args.act.id)
-		end
-	end
-	t.equal(#ids, 1)
-	run:action("act", { act = { act = "keep", ids = ids } })
 	local page = run:page("notes", { note = "make-check" })
 	t.equal(find(page, "pill", "fact") ~= nil, true, "kind pill")
 	t.equal(shows(page, "from Claude Code"), true, "from Claude Code")
-	t.equal(shows(run:app_page_of("import", {}), "Kept 1 note."), true, "what keeping did")
 end)
 
-t.case("the review page shows what waits, by tab, and keeps what is ticked", function()
-	local files = {}
-	claude_note(files, SHOP, "make-check", "project", "Run `make check`.")
-	claude_note(files, SHOP, "terse", "feedback", "The person wants terse replies.")
-	local run = run_with({ files = files })
-	local before = run:app_page_of("import", {})
-	t.equal(find(before, "title").text, "No notes to keep")
-	run:job("import")
-	t.equal(
-		shows(run:app_page_of("import", {}), "Nothing waits. Import to read what Claude Code, Codex and Antigravity kept."),
-		true,
-		"nothing yet"
-	)
-	run:action("import", { request = {} })
-	t.equal(run.interfaces[#run.interfaces], { action = "open", args = { page = "import" } })
-	settle(run)
-	local page = run:app_page_of("import", {})
-	t.equal(find(page, "title").text, "2 notes to keep")
-	t.equal(find(page, "title").subtitle, "From 2 Claude Code notes.")
-	t.equal(find(page, "pill").text, "All 2")
-	t.equal(find(page, "link", "About you 1") ~= nil, true, "the person's tab")
-	t.equal(find(page, "link", "shop 1") ~= nil, true, "the repository's tab")
-	t.equal(find(page, "link", "Need a look 0"), nil)
-	t.equal(shows(page, "About you · 1 · saved for every project"), true, "the person's section")
-	t.equal(shows(page, "2 to keep · 0 left for you to decide"), true, "both ticked")
-	local yours = run:app_page_of("import", { repo = "you" })
-	t.equal(find(yours, "pill").text, "About you 1")
-	local searched = run:app_page_of("import", { drafts = { ["review-search"] = "TERSE" } })
-	t.equal(shows(searched, "1 to keep · 0 left for you to decide"), true, "one matches")
-
-	-- Unticking one keeps the other alone.
-	local tick = ticks(page, "make-check")
-	t.equal(tick ~= nil, true, "a tick per proposal")
-	t.equal(tick.on, true, "kept until unticked")
-	run:action(tick.action, tick.args)
-	local after = run:app_page_of("import", {})
-	t.equal(shows(after, "1 to keep · 1 left for you to decide"), true, "one unticked")
-	local keep = find(after, "button", "Keep 1 note")
-	t.equal(keep.kind, "primary")
-	run:action(keep.action, keep.args)
-	local kept = run:app_page_of("import", {})
-	t.equal(shows(kept, "Kept 1 note."), true, "what keeping did")
-	t.equal(find(kept, "title").text, "1 note to keep")
-	-- Keeping none drops what is in view.
-	local drop = find(kept, "button", "Keep none")
-	run:action(drop.action, drop.args)
-	t.equal(find(run:app_page_of("import", {}), "title").text, "No notes to keep")
-	-- With nothing ticked, the keep button asks for nothing.
-	t.equal(run:action("act", {}), nil)
-end)
-
-t.case("a banner on a project's notes leads to what its repository's tools kept", function()
+t.case("a banner on a project's notes imports directly and clears once read", function()
 	local files = {}
 	claude_note(files, SHOP, "make-check", "project", "Run `make check`.")
 	local run = run_with({ files = files })
@@ -581,20 +520,27 @@ t.case("a banner on a project's notes leads to what its repository's tools kept"
 	local page = run:page("notes", {})
 	t.equal(shows(page, "Other agents know this repository"), true, "the banner")
 	t.equal(shows(page, "Claude Code kept 1 note for ~/work/shop."), true, "what they kept")
-	local bring = find(page, "button", "Bring what they kept")
-	t.equal(bring.kind, "primary")
-	t.equal(find(page, "button", "Import") ~= nil, true, "the way to import")
-	run:action(bring.action, bring.args)
-	t.equal(run.interfaces[#run.interfaces].action, "open")
-	settle(run)
-	local ready = run:page("notes", {})
-	t.equal(shows(ready, "1 note is ready to look at."), true, "ready")
-	local review = find(ready, "button", "Review 1 note")
-	t.equal(review.action, "heiko.open")
-	t.equal(review.args, { page = "import", params = { repo = "shop" } })
-	t.equal(find(ready, "button", "Read its 1 chat too"), nil, "no chat to read")
-	run:action("act", find(ready, "button", "Not now").args)
+	local bring = nil
+	local function find_primary_import(node)
+		if type(node) ~= "table" then
+			return
+		end
+		if node.piece == "button" and node.label == "Import" and node.kind == "primary" then
+			bring = node
+			return
+		end
+		for _, child in ipairs(node.children or {}) do
+			find_primary_import(child)
+		end
+	end
+	find_primary_import(page)
+	t.equal(bring ~= nil, true, "primary Import button on banner")
+	run:action("act", find(page, "button", "Not now").args)
 	t.equal(not shows(run:page("notes", {}), "know this repository"), true, "not now hides it")
+	run:action(bring.action, bring.args)
+	settle(run)
+	t.equal(not shows(run:page("notes", {}), "know this repository"), true, "banner clears after import")
+	t.equal(shows(run:page("notes", { note = "make-check" }), "from Claude Code"), true, "note kept directly")
 	-- In the project's menu, the way to import.
 	t.equal(find(run:app().menu, "button", "Import from other agents…") ~= nil, true, "the menu's entry")
 end)
@@ -615,31 +561,6 @@ t.case("a banner is on the notes of the project its repository is in, and no oth
 	local site = run_with({ files = files, repos = repos, project = "the-site", run_repos = { { name = "site" } } })
 	t.equal(shows(site:page("notes", {}), "know this repository"), false, "another project's page")
 	t.equal(site:project_data().banners, nil)
-end)
-
-t.case("a banner offers to read the repository's chats too, once notes are ready", function()
-	local files = {}
-	claude_note(files, SHOP, "make-check", "project", "Run `make check`.")
-	local projects = HOME .. "/.claude/projects/" .. read.encode(SHOP)
-	files[projects .. "/s1.jsonl"] = json.encode({
-		type = "user",
-		cwd = SHOP,
-		timestamp = "2026-10-04T10:00:00Z",
-		message = { role = "user", content = "Always run make check." },
-	}) .. "\n"
-	local run = run_with({ files = files })
-	run:job("import")
-	-- Nothing is ready yet: the banner brings what they kept, chats too.
-	local before = run:page("notes", {})
-	t.equal(find(before, "button", "Bring what they kept") ~= nil, true, "the way to bring them")
-	t.equal(find(before, "button", "Read its 1 chat too"), nil, "no chats offered before notes are ready")
-	run:action("import", { request = { parts = { claude_saved = true, claude_chats = false, codex_saved = false, codex_chats = false } } })
-	settle(run)
-	local page = run:page("notes", {})
-	t.equal(find(page, "button", "Review 1 note") ~= nil, true, "ready")
-	local chats = find(page, "button", "Read its 1 chat too")
-	t.equal(chats ~= nil, true, "the chat to read")
-	t.equal(chats.args.act.act, "import")
 end)
 
 t.case("the setup step shows each tool found and where its folders go", function()
@@ -669,12 +590,12 @@ t.case("the setup step shows each tool found and where its folders go", function
 	t.equal(shows(body, "About you · 1 note"), true, "what is about the person")
 	t.equal(shows(body, "1 other folder"), true, "the folder heiko does not have")
 	t.equal(shows(body, "left out"), true, "left out, unless asked")
-	local others = ticks(body, "Also bring folders heiko does not have yet, to use when you add them")
+	local others = ticks(body, "Include other folders")
 	t.equal(others.on, false)
 	run:action(others.action, others.args)
 	local chosen = run:setup(run:app(), { { name = "acme/shop", folder = SHOP } })
 	t.equal(shows(chosen.body, "kept for when you add them"), true, "kept for later")
-	local go = find(chosen.body, "button", "Read and show me the notes")
+	local go = find(chosen.body, "button", "Import")
 	t.equal(go.kind, "primary")
 	t.equal(go.args.request.others, true)
 	t.equal(go.args.request.only, { { folder = SHOP } })
@@ -694,9 +615,9 @@ t.case("setup_start honors setup.json even when clicked with a stale button requ
 	local step = run:setup(run:app(), { { name = "acme/shop", folder = SHOP } })
 	-- Grab the button BEFORE toggling `others = true` (simulating a click
 	-- before the setup tree re-renders).
-	local stale_go = find(step.body, "button", "Read and show me the notes")
+	local stale_go = find(step.body, "button", "Import")
 	t.equal(stale_go.args.request.others, false)
-	local others = ticks(step.body, "Also bring folders heiko does not have yet, to use when you add them")
+	local others = ticks(step.body, "Include other folders")
 	run:action(others.action, others.args)
 	run:action(stale_go.action, stale_go.args)
 	local checkpoint = json.decode(run.files[USER_NOTES .. "/import/checkpoint.json"])

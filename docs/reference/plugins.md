@@ -1713,25 +1713,23 @@ gap L; it was the Rust crates `heiko-memory` and `heiko-memory-host` until
     chat (a chat past 8 MiB is read in parts), so a second import reads
     only what is new. Stop ends it; what was being read stays unread. A
     model ask that fails stops the import.
-  - **Keeping** writes a proposal through `memory.write` with
-    `source.imported = { from, path, session }`, `by = inferred`; a note
-    of the same title is superseded, and stays as history.
+  - **Keeping** writes every admitted note directly through
+    `memory.write` with `source.imported = { from, path, session }`,
+    `by = inferred`; a note of the same title is superseded, and stays
+    as history. Notes from folders heiko does not have yet are held and
+    written automatically once that repository is added.
   - **Where the person sees it.** A Memories step in first-run setup,
-    only when either tool is found: what each saved and its chats, both
-    ticked, where their folders go among the picked repositories, and
-    "Also bring folders heiko does not have yet". The review page
-    (`import`, `repo=you|<name>`, `look`) with All, About you, each
-    repository and Need a look. On the Memory tab, "Import from Claude
-    Code or Codex…" (also in a repository's menu), and a banner when the
-    tools know a repository: proposals wait for it, or there is what no
-    import read. The proposals ready for a repository are also an item
-    in its project's inbox (`project_data.inbox`): Keep N notes keeps
-    the ticked ones, Not now leaves them to the review page. Places match listed repositories by folder or by the
-    remote the host reads (`cmd.files.repositories()`), never by reading
-    project folders. All of it is drawn by the plugin's pages and `app`,
-    and acts through its actions, so the review page and the banner work
-    on a phone. No cost is shown: heiko runs on
-    the person's subscription.
+    only when another agent is found: what each saved and its chats,
+    both ticked, where their folders go among the picked repositories,
+    and "Include other folders". On the Memory tab, "Import" (and
+    "Import from other agents…" in a repository's menu), an inline
+    progress bar with Stop while an import runs, and a banner when
+    other agents have unread material for a repository. Places match
+    listed repositories by folder or by the remote the host reads
+    (`cmd.files.repositories()`), never by reading project folders. All
+    of it is drawn by the plugin's pages and `app`, and acts through
+    its actions, so the notes page and the banner work on a phone. No
+    cost is shown: heiko runs on the person's subscription.
 
 ### `heiko-constitution`: rules checked on specific calls
 

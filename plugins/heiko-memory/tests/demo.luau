@@ -458,13 +458,11 @@ t.fixture("demo", function()
 			end
 		end
 		pages[project] = ui_notes.page(book, {}, top, button)
-		local inbox = ui_import.inbox(repositories, all)
 		project_data[project] = {
 			nav = { detail = #book .. " notes" },
 			notes = #book,
 			edited = book[1] and book[1].edited or nil,
 			banners = #banners > 0 and banners or nil,
-			inbox = #inbox > 0 and inbox or nil,
 		}
 	end
 	pages["heiko-agent/rotation-must-drain-lanes-first"] =
@@ -477,7 +475,6 @@ t.fixture("demo", function()
 	pages.you = ui_notes.page(you_book, {}, { ui_notes.yours() }, button)
 	pages["you/lead-with-the-result"] =
 		ui_notes.page(you_book, { note = "lead-with-the-result" }, { ui_notes.yours() }, button)
-	pages.import = ui_import.review(all, ui_import.tab_of({}), "", nil)
 	local app = {
 		nav = { detail = heiko.count.plural(#you_book, "note") },
 		you = { notes = #you_book },

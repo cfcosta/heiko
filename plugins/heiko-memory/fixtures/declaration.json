@@ -276,7 +276,6 @@
   "actions": [
     "act",
     "import",
-    "import_keep",
     "setup_choose",
     "setup_start"
   ],
@@ -298,7 +297,6 @@
     }
   ],
   "pages": [
-    "import",
     "notes"
   ],
   "project_nav": {
@@ -315,8 +313,7 @@
     "icon": "memory"
   },
   "drafts": [
-    "search",
-    "review-search"
+    "search"
   ],
   "keys": {
     "ctrl-2": "notes"

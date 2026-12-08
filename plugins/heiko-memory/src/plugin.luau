@@ -507,12 +507,6 @@ local function setup_choice()
 	return saved_setup_choice() or ui_import.choice(nil)
 end
 
--- What keeping proposals last did, for the review page to say.
-local function last_kept()
-	local ok, text = pcall(host.files.read, host.files.roots()[memory.DATA] .. "/import/kept.json")
-	return ok and json.decode(text) or nil
-end
-
 -- A scope's notebook, as its page lists it.
 local function notebook(scope, env)
 	return scope and ui_notes.notebook(scope.notes, now_ms(env)) or {}
@@ -811,10 +805,10 @@ local plugin = heiko.plugin({
 	project_nav = { label = "Memory", page = "notes", icon = "memory" },
 	project_menu = { label = "Memory", page = "notes", icon = "memory" },
 	keys = { ["ctrl-2"] = "notes" },
-	drafts = { ui_notes.SEARCH, ui_import.SEARCH },
+	drafts = { ui_notes.SEARCH },
 
 	-- What it keeps of the app: the person's notes and what imports found
-	-- and propose (ADR 0044).
+	-- (ADR 0044).
 	app = function(_, _model, env)
 		local scopes = memory.scopes(env)
 		local book = notebook(scopes.user, env)
@@ -825,12 +819,11 @@ local plugin = heiko.plugin({
 			imports = imports,
 			menu = ui_import.menu(imports),
 			choice = setup_choice(),
-			kept = last_kept(),
 		}
 	end,
 
-	-- The Memories step, only when Claude Code or Codex is on this
-	-- computer, of the repositories picked so far.
+	-- The Memories step, only when Claude Code, Codex or Antigravity is on
+	-- this computer, of the repositories picked so far.
 	setup = function(app, _model, env)
 		if app == nil or app == json.null or app.imports == nil then
 			return nil
@@ -847,19 +840,16 @@ local plugin = heiko.plugin({
 	end,
 
 	-- What the sidebar's entry and the page of a project say: its notes,
-	-- and what the tools know of its repositories. The notes they kept
-	-- that are ready to look at wait in the project's inbox (ADR 0075).
+	-- and what the tools know of its repositories.
 	project_data = function(_, _model, env)
 		local book = project_book(memory.scopes(env), env)
 		local imports = import.imports(env_of(env))
 		local banners = banners_of(env, imports)
-		local inbox = ui_import.inbox(memory.repositories(env), imports)
 		return {
 			nav = { detail = heiko.count.plural(#book, "note") },
 			notes = #book,
 			edited = book[1] and book[1].edited or nil,
 			banners = #banners > 0 and banners or nil,
-			inbox = #inbox > 0 and inbox or nil,
 		}
 	end,
 
@@ -869,20 +859,19 @@ local plugin = heiko.plugin({
 		notes = function(params, _model, env)
 			local scopes = memory.scopes(env)
 			local imports = import.imports(env_of(env))
-			if params.project == nil then
-				return ui_notes.page(notebook(scopes.user, env), params, { ui_notes.yours() }, ui_import.import_button(imports))
-			end
 			local top = {}
+			local progress = ui_import.progress(imports)
+			if progress ~= nil then
+				table.insert(top, progress)
+			end
+			if params.project == nil then
+				table.insert(top, ui_notes.yours())
+				return ui_notes.page(notebook(scopes.user, env), params, top, ui_import.import_button(imports))
+			end
 			for _, known in ipairs(banners_of(env, imports)) do
 				table.insert(top, ui_import.banner(known.repository, imports))
 			end
 			return ui_notes.page(project_book(scopes, env), params, top, ui_import.import_button(imports))
-		end,
-		-- What imports propose, to keep or drop.
-		import = function(params, _model, env)
-			local imports = import.imports(env_of(env))
-			local query = (params.drafts or {})[ui_import.SEARCH] or ""
-			return ui_import.review(imports, ui_import.tab_of(params), query, last_kept())
 		end,
 	},
 
@@ -907,49 +896,20 @@ local plugin = heiko.plugin({
 	},
 
 	actions = {
-		-- What the person asks of an import (`import.act`): what keeping
-		-- did is kept for the review page.
+		-- What the person asks of an import (`import.act`).
 		act = function(args, _model, env)
 			if type(args.act) ~= "table" and type(args.act) ~= "string" then
 				return nil
 			end
-			local answer = import.act(env_of(env), args.act)
-			if type(args.act) == "table" and args.act.act == "keep" and answer then
-				host.files.write(host.files.roots()[memory.DATA] .. "/import/kept.json", json.encode(answer))
-			end
+			import.act(env_of(env), args.act)
 			return nil
 		end,
-		-- The inbox's Keep, for the repository `repo`: its ticked
-		-- proposals are kept as notes, and what is left of it, which the
-		-- review page decides, is left for later.
-		[ui_import.KEEP] = function(args, _model, env)
-			local of = env_of(env)
-			local ids = {}
-			for _, pending in ipairs(import.imports(of).pending) do
-				if pending.repo == args.repo and pending.keep then
-					table.insert(ids, pending.id)
-				end
-			end
-			if #ids > 0 then
-				local answer = import.act(of, { act = "keep", ids = ids })
-				if answer then
-					host.files.write(host.files.roots()[memory.DATA] .. "/import/kept.json", json.encode(answer))
-				end
-			end
-			for _, pending in ipairs(import.imports(of).pending) do
-				if pending.repo == args.repo then
-					import.act(of, { act = "not_now", repo = args.repo })
-					break
-				end
-			end
-			return nil
-		end,
-		-- Starts an import, and opens the review page to watch it.
+		-- Starts an import.
 		import = function(args, _model, env)
 			local request = table.clone(args.request or {})
 			request.act = "import"
 			import.act(env_of(env), request)
-			heiko.give(heiko.cmd.interface("open", { page = "import" }))
+			return nil
 		end,
 		-- What the setup step chose so far.
 		setup_choose = function(args)

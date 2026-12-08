@@ -639,9 +639,6 @@ fn luau_page(plugin: &str, action: &Value) -> Option<Value> {
                     let tree = open.unwrap_or(&demo["pages"][repo]);
                     ui::embed_project(tree, &luau, repo)
                 }
-                None if page == "import" => {
-                    ui::embed_app(&demo["pages"]["import"], &luau)
-                }
                 None if page == "notes" => {
                     let open = params
                         .get("note")
