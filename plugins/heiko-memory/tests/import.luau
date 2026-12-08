@@ -513,6 +513,39 @@ t.case("held notes flush automatically when their repository is added", function
 	t.equal(next(w:imports().banners), nil)
 end)
 
+t.case("flushing many held notes batches per tick and caches scope opens", function()
+	local w = world()
+	local later = w:folder("later", "git@github.com:acme/later.git")
+	local projects = HOME .. "/.claude/projects/" .. read.encode(later)
+	for i = 1, 45 do
+		w.files[projects .. string.format("/memory/n-%02d.md", i)] =
+			note_file(string.format("Held note %02d", i), "project", string.format("Body %02d.", i))
+	end
+	w:rescan()
+	w:import({ parts = only_saved(), others = true })
+	t.equal(w:imports().held, 45)
+
+	w:list("later", "https://github.com/acme/later", nil)
+	local model = {}
+	local ticks = 0
+	repeat
+		ticks += 1
+		local opens = 0
+		w:run(function(env)
+			local orig_scope = env.scope
+			env.scope = function(s)
+				opens += 1
+				return orig_scope(s)
+			end
+			import.tick(env, model)
+		end)
+		t.equal(opens, 1, "scope opened at most once per tick")
+	until not model.flushing_held or ticks > 10
+	t.equal(ticks, 3, "45 notes flush in 3 batches of 20")
+	t.equal(w:imports().held, 0)
+	t.equal(#w:notes_in(repo_notes("later")), 45)
+end)
+
 t.case("Antigravity artifacts and transcripts import directly through the model", function()
 	local w = world(fake_model)
 	local shop = w:folder("shop", "https://github.com/acme/shop.git")

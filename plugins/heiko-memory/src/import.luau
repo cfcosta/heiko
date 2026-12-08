@@ -75,8 +75,10 @@ import.CHUNK = 32000
 -- How often what the tools have is looked at again, at most, in seconds.
 import.RESCAN = 60
 
--- How many of Claude Code's notes a tick proposes.
-import.BATCH = 50
+-- How many saved or held notes a tick writes directly to disk (each write can
+-- take up to 4 file ops when superseding, so 20 stays well under the 256-step
+-- hook limit even alongside scope opens).
+import.BATCH = 20
 
 -- How many notes and proposals a search shows the model.
 local HITS = 5
@@ -450,30 +452,50 @@ function import.save(env, proposals, candidate, scope_of)
 	return write_to_scope(env, proposals, entry, scope)
 end
 
--- Writes any held notes whose repository is now in `env`. Returns true if any
--- held note was flushed.
+-- Per-tick scope cache so `memory.open` runs at most once per scope even
+-- though each `scope.write` invalidates the global open cache.
+local function make_scope_cache(env)
+	local cache = {}
+	return function(scope)
+		local key = scope == "you" and "you" or ((scope.place.folder or "") .. "\0" .. (scope.place.remote or ""))
+		if cache[key] == nil then
+			cache[key] = env.scope(scope) or false
+		end
+		return cache[key] or nil
+	end
+end
+
+-- Writes up to `import.BATCH` held notes whose repository is now in `env`.
+-- Returns `(flushed, more)` where `more` is true when the batch cap was hit
+-- and another tick should continue flushing.
 local function flush_held(env, proposals)
 	if #proposals.proposals == 0 then
-		return false
+		return false, false
 	end
-	local flushed = false
+	local scope_of = make_scope_cache(env)
+	local flushed = 0
+	local more = false
 	local kept_ids = {}
 	for _, entry in ipairs(proposals.proposals) do
-		local scope = env.scope(entry.scope)
+		local scope = scope_of(entry.scope)
 		if scope ~= nil then
+			if flushed >= import.BATCH then
+				more = true
+				break
+			end
 			local result = write_to_scope(env, proposals, entry, scope)
 			if result.kept or result.refused then
 				kept_ids[entry.id] = true
-				flushed = true
+				flushed += 1
 			end
 		end
 	end
-	if flushed then
+	if flushed > 0 then
 		retain(proposals, function(each)
 			return kept_ids[each.id] == true
 		end)
 	end
-	return flushed
+	return flushed > 0, more
 end
 
 -- The checkpoint -------------------------------------------------------------
@@ -1325,8 +1347,15 @@ function import.tick(env, model)
 	local checkpoint = import.checkpoint(env)
 	if checkpoint.running == nil then
 		local held = import.proposals(env)
-		if flush_held(env, held) then
+		local flushed, more = flush_held(env, held)
+		if model ~= nil then
+			model.flushing_held = more
+		end
+		if flushed then
 			save_proposals(env, held)
+			if more then
+				return
+			end
 		end
 		if model ~= nil and type(model.scan_at) == "number" and env.now - model.scan_at < import.RESCAN then
 			return
@@ -1366,14 +1395,7 @@ function import.tick(env, model)
 			end
 			pre_reads = env.files.read_many(specs)
 		end
-		local scope_cache = {}
-		local function scope_of(scope)
-			local key = scope == "you" and "you" or ((scope.place.folder or "") .. "\0" .. (scope.place.remote or ""))
-			if scope_cache[key] == nil then
-				scope_cache[key] = env.scope(scope) or false
-			end
-			return scope_cache[key] or nil
-		end
+		local scope_of = make_scope_cache(env)
 		for i, item in ipairs(batch) do
 			todo.done += 1
 			copy(env, tick.proposals, checkpoint, item, pre_reads and pre_reads[i] or nil, scope_of)

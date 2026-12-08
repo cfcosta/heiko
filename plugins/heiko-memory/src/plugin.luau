@@ -883,7 +883,7 @@ local plugin = heiko.plugin({
 				local roots = host.files.roots()
 				local dir = roots[memory.DATA] .. "/import"
 				local now = heiko.now(env)
-				if type(model.scan_at) == "number" and now - model.scan_at < import.RESCAN then
+				if not model.flushing_held and type(model.scan_at) == "number" and now - model.scan_at < import.RESCAN then
 					local ok, text = pcall(host.files.read, dir .. "/checkpoint.json")
 					local checkpoint = ok and json.decode(text) or nil
 					if type(checkpoint) ~= "table" or checkpoint.running == nil or checkpoint.running == json.null then
