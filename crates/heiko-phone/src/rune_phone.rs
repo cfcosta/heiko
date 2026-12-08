@@ -1,7 +1,8 @@
 //! Cross-platform Rune phone frontend for Heiko.
 //!
 //! Wires [`heiko_ui_state::remote::drive`] (`RemoteChannels`), QR pairing frame
-//! decoding ([`crate::qr::pairing_code`]), and [`heiko_ui_rune`] at phone
+//! decoding ([`crate::qr::pairing_code`]), and [`heiko_ui_rune`] over
+//! [`heiko_ui_state::workspace::headless::HeadlessWorkspace`] at phone
 //! geometry (`390×844`, [`ShellLayout::Phone`]) for mobile and desktop testing.
 //!
 //! Unlike `android.rs`, this module compiles and tests natively on desktop
@@ -9,41 +10,29 @@
 
 #![forbid(unsafe_code)]
 
-use std::sync::{Mutex, OnceLock};
-
-use heiko_agent::{
-    event::{RunEvent, StopReason},
-    tool::RunId as AgentRunId,
+use std::{
+    sync::{Mutex, OnceLock},
+    time::{SystemTime, UNIX_EPOCH},
 };
+
+use heiko_agent::tool::RunId as AgentRunId;
 use heiko_remote::PairingCode;
-use heiko_ui_data::theme::ToolKind;
 use heiko_ui_kit_rune::assets::with_heiko_fonts;
 use heiko_ui_plugin::ProjectId;
 use heiko_ui_rune::{
-    ModelEntry,
-    PluginEntry,
-    ProjectSummary,
-    RepoEntry,
-    RunStatus,
-    RunSummary,
     RuneShellState,
     ShellAction,
     ShellCommand,
     ShellLayout,
     ShellRoute,
-    SpineStep,
-    SpineStepState,
-    TranscriptItem,
     handle_key,
     view,
 };
 use heiko_ui_state::{
-    catalog::Catalog,
     models::{Effort, ModelChoice},
     pairing::{PairRequest, PairingUpdate},
     remote::{Platform, RemoteChannels, RemoteOut, drive},
-    update::HostUpdate,
-    view::{Item, RunStatus as HostRunStatus, RunView, ToolCard, ToolState},
+    route::Route,
     workspace::WorkspaceEvent,
 };
 use rune::{App, AppSpec, Tx, Waker};
@@ -54,8 +43,8 @@ use crate::qr::{Frame, pairing_code};
 pub const PHONE_VIEWPORT: (f32, f32) = (390.0, 844.0);
 const MIN_PHONE_SIZE: (f32, f32) = (320.0, 560.0);
 
-/// Cross-platform Rune phone shell state bridging [`RuneShellState`],
-/// [`RemoteChannels`], and QR pairing frame decoding.
+/// Cross-platform Rune phone shell state bridging a `HeadlessWorkspace`-backed
+/// [`RuneShellState`], [`RemoteChannels`], and QR pairing frame decoding.
 pub struct PhoneRuneState {
     pub shell: RuneShellState,
     pub phone_name: String,
@@ -67,12 +56,15 @@ pub struct PhoneRuneState {
 }
 
 impl PhoneRuneState {
-    /// Creates an unconnected phone state sized at [`PHONE_VIEWPORT`].
+    /// Creates an unconnected, `HeadlessWorkspace`-backed phone state sized at
+    /// [`PHONE_VIEWPORT`].
     pub fn new(phone_name: impl Into<String>) -> Self {
-        let mut shell = RuneShellState::new(PHONE_VIEWPORT.0);
+        let mut shell = RuneShellState::new_workspace(PHONE_VIEWPORT.0);
+        shell.window_size = PHONE_VIEWPORT;
         shell.apply(ShellAction::Resize(PHONE_VIEWPORT.0));
         shell.take_events();
         shell.drain_commands();
+        shell.take_workspace_events();
         Self {
             shell,
             phone_name: phone_name.into(),
@@ -148,7 +140,8 @@ impl PhoneRuneState {
     }
 
     /// Drains all pending [`RemoteOut`] updates from `RemoteChannels::updates_rx`
-    /// and forwards any queued [`ShellCommand`]s to `RemoteChannels::events_tx`.
+    /// and forwards any queued [`WorkspaceEvent`]s / [`ShellCommand`]s to
+    /// `RemoteChannels::events_tx`.
     ///
     /// Returns `true` when any update mutated the state.
     pub fn poll(&mut self) -> bool {
@@ -164,19 +157,21 @@ impl PhoneRuneState {
                 changed = true;
             }
         }
-        self.forward_shell_commands();
+        self.forward_events();
         changed
     }
 
-    /// Applies one [`RemoteOut`] event from the remote driver to the phone shell.
+    /// Applies one [`RemoteOut`] event from the remote driver to the
+    /// `HeadlessWorkspace`-backed phone shell.
     pub fn apply_remote_out(&mut self, out: RemoteOut) -> bool {
+        let now = now_nanos();
         match out {
             RemoteOut::PhoneName(name) => {
                 self.phone_name = name;
                 true
             }
-            RemoteOut::StartPairing(_step) => {
-                self.shell.apply(ShellAction::Navigate(ShellRoute::Pairing));
+            RemoteOut::StartPairing(step) => {
+                self.shell.navigate_workspace(Route::Pair(step));
                 self.connection_status = "Pairing required".to_owned();
                 true
             }
@@ -189,14 +184,18 @@ impl PhoneRuneState {
                 true
             }
             RemoteOut::Host(update) => {
-                apply_host_update(&mut self.shell, update)
+                self.shell.apply_host_update(&update, now);
+                true
             }
             RemoteOut::Alert { title, message } => {
                 self.last_alert = Some((title, message));
                 true
             }
             RemoteOut::ResetCrdt => {
-                self.shell.runs.clear();
+                self.shell.update_workspace(|ws| {
+                    ws.synced.runs.clear();
+                    ((), Vec::new())
+                });
                 self.shell.inbox.clear();
                 true
             }
@@ -216,11 +215,18 @@ impl PhoneRuneState {
         }
     }
 
-    fn forward_shell_commands(&mut self) {
+    fn forward_events(&mut self) {
+        let ws_events = self.shell.take_workspace_events();
         let commands = self.shell.drain_commands();
         let Some(remote) = &self.remote else {
             return;
         };
+        for ev in ws_events {
+            remote.events_tx.send(ev);
+        }
+        if commands.is_empty() {
+            return;
+        }
         let choice = default_model_choice(&self.shell);
         for command in commands {
             match command {
@@ -320,17 +326,21 @@ fn setup_phone_bridge(_shell: &mut RuneShellState, waker: Waker) {
 fn poll_phone_bridge(
     shell: &mut RuneShellState,
     _now: f64,
-    _tx: &mut Tx,
+    tx: &mut Tx,
 ) -> bool {
+    let mut changed = false;
     if let Ok(mut slot) = phone_bridge_slot().lock()
         && let Some(bridge) = slot.as_mut()
     {
         std::mem::swap(&mut bridge.state.shell, shell);
-        let changed = bridge.state.poll();
+        changed = bridge.state.poll();
         std::mem::swap(&mut bridge.state.shell, shell);
-        return changed;
     }
-    false
+    for text in shell.take_clipboard() {
+        tx.copy(text);
+        changed = true;
+    }
+    changed
 }
 
 fn shutdown_phone_bridge(_shell: &mut RuneShellState, _tx: &mut Tx) {
@@ -387,8 +397,15 @@ pub fn phone_app(platform: Platform) -> std::io::Result<App<RuneShellState>> {
         .on_quit(shutdown_phone_bridge))
 }
 
+fn now_nanos() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_nanos() as u64)
+        .unwrap_or(0)
+}
+
 fn apply_pairing_update(state: &mut PhoneRuneState, update: PairingUpdate) {
-    match update {
+    match &update {
         PairingUpdate::Progress(progress) => {
             state.connection_status = format!("{progress:?}");
         }
@@ -399,9 +416,6 @@ fn apply_pairing_update(state: &mut PhoneRuneState, update: PairingUpdate) {
         | PairingUpdate::Connected(computer) => {
             state.paired_computer = Some(computer.name.clone());
             state.connection_status = format!("Connected to {}", computer.name);
-            if state.shell.route == ShellRoute::Pairing {
-                state.shell.apply(ShellAction::Navigate(ShellRoute::Inbox));
-            }
         }
         PairingUpdate::Unreachable { computer, tries } => {
             state.paired_computer = Some(computer.name.clone());
@@ -415,10 +429,25 @@ fn apply_pairing_update(state: &mut PhoneRuneState, update: PairingUpdate) {
             state.connection_status = format!("Rejected: {reason}");
         }
         PairingUpdate::Unsent(count) => {
-            if count > 0 {
+            if *count > 0 {
                 state.connection_status = format!("{count} unsent");
             }
         }
+    }
+    let was_pairing = state.shell.route == ShellRoute::Pairing;
+    let connected = matches!(
+        update,
+        PairingUpdate::Paired(_) | PairingUpdate::Connected(_)
+    );
+    state.shell.update_workspace(|ws| {
+        ws.pairing.update(update);
+        ((), Vec::new())
+    });
+    if connected && was_pairing {
+        state.shell.navigate_workspace(Route::Inbox {
+            done: false,
+            item: None,
+        });
     }
 }
 
@@ -433,300 +462,25 @@ fn default_model_choice(state: &RuneShellState) -> ModelChoice {
     ModelChoice::new(model, Effort::Auto)
 }
 
-fn apply_host_update(state: &mut RuneShellState, update: HostUpdate) -> bool {
-    match update {
-        HostUpdate::Catalog(catalog) => {
-            apply_catalog(state, &catalog);
-            true
-        }
-        HostUpdate::History(runs) => {
-            state.runs = runs.iter().map(project_run_view).collect();
-            refresh_project_counts(state);
-            true
-        }
-        HostUpdate::Run(view) => {
-            upsert_run(state, project_run_view(&view));
-            refresh_project_counts(state);
-            true
-        }
-        HostUpdate::Event(event) => apply_run_event(state, event),
-        HostUpdate::Titled { run, title } => {
-            if let Some(summary) =
-                state.runs.iter_mut().find(|r| r.id == run.0.as_ref())
-            {
-                summary.title = title;
-                return true;
-            }
-            false
-        }
-        HostUpdate::Resumed { run, prompt, .. } => {
-            if let Some(summary) =
-                state.runs.iter_mut().find(|r| r.id == run.0.as_ref())
-            {
-                let msg_id = format!("m-user-{}", summary.transcript.len() + 1);
-                summary.transcript.push(TranscriptItem::User {
-                    id: msg_id,
-                    author: "you".to_owned(),
-                    body: prompt,
-                });
-                summary.status = RunStatus::Running;
-                return true;
-            }
-            false
-        }
-        HostUpdate::HeikoTurn { run, prompt } => {
-            if let Some(summary) =
-                state.runs.iter_mut().find(|r| r.id == run.0.as_ref())
-            {
-                let msg_id =
-                    format!("m-heiko-{}", summary.transcript.len() + 1);
-                summary.transcript.push(TranscriptItem::Assistant {
-                    id: msg_id,
-                    agent: "heiko".to_owned(),
-                    body: prompt,
-                });
-                summary.status = RunStatus::Running;
-                return true;
-            }
-            false
-        }
-        _ => false,
-    }
-}
-
-fn apply_catalog(state: &mut RuneShellState, catalog: &Catalog) {
-    state.projects = catalog
-        .projects
-        .iter()
-        .filter(|p| !p.hidden)
-        .map(|p| ProjectSummary {
-            id: p.id.0.clone(),
-            name: p.name.clone(),
-            repo_count: p.repos.len(),
-            active_runs: 0,
-        })
-        .collect();
-    if state.selected_project.is_none() {
-        state.selected_project = state.projects.first().map(|p| p.id.clone());
-    }
-    state.repositories = catalog
-        .repos
-        .iter()
-        .filter(|r| !r.hidden && r.kind.is_none())
-        .map(|r| RepoEntry {
-            name: r.name.clone(),
-            branch: r.trunk.clone().unwrap_or_else(|| "main".to_owned()),
-            changed_files: 0,
-        })
-        .collect();
-    state.plugins = catalog
-        .plugins
-        .iter()
-        .map(|p| PluginEntry {
-            name: p.name.clone(),
-            summary: p.description.clone(),
-            enabled: true,
-            accent: None,
-        })
-        .collect();
-    let default_id = catalog
-        .models
-        .settings
-        .defaults
-        .iter()
-        .find(|(agent, _)| agent == &catalog.agent)
-        .map(|(_, choice)| choice.model.as_str());
-    state.models = catalog
-        .models
-        .options
-        .iter()
-        .enumerate()
-        .map(|(idx, option)| ModelEntry {
-            id: option.id.clone(),
-            name: option.name.clone().unwrap_or_else(|| option.id.clone()),
-            provider: catalog.models.provider_label_for(&option.id).to_owned(),
-            context_tokens: option.context,
-            active: default_id.map(|id| id == option.id).unwrap_or(idx == 0),
-        })
-        .collect();
-    refresh_project_counts(state);
-}
-
-fn refresh_project_counts(state: &mut RuneShellState) {
-    for project in &mut state.projects {
-        project.active_runs = state
-            .runs
-            .iter()
-            .filter(|run| {
-                run.project_id == project.id
-                    && matches!(
-                        run.status,
-                        RunStatus::Running | RunStatus::Waiting
-                    )
-            })
-            .count();
-    }
-}
-
-fn upsert_run(state: &mut RuneShellState, summary: RunSummary) {
-    if let Some(existing) = state.runs.iter_mut().find(|r| r.id == summary.id) {
-        *existing = summary;
-    } else {
-        state.runs.insert(0, summary);
-    }
-}
-
-fn project_run_view(view: &RunView) -> RunSummary {
-    let status = match &view.status {
-        HostRunStatus::Planning | HostRunStatus::Running => RunStatus::Running,
-        HostRunStatus::Interrupted => RunStatus::Stopped,
-        HostRunStatus::Finished(StopReason::Stop) => RunStatus::Done,
-        HostRunStatus::Finished(StopReason::Cancelled) => RunStatus::Stopped,
-        HostRunStatus::Finished(_) => RunStatus::Failed,
-    };
-    let mut step_index = 0usize;
-    let mut transcript = Vec::new();
-    for (idx, item) in view.items.iter().enumerate() {
-        match item {
-            Item::User(body) => transcript.push(TranscriptItem::User {
-                id: format!("u-{idx}"),
-                author: "you".to_owned(),
-                body: body.clone(),
-            }),
-            Item::Text(body) | Item::Heiko(body) => {
-                transcript.push(TranscriptItem::Assistant {
-                    id: format!("a-{idx}"),
-                    agent: view.agent.clone(),
-                    body: body.clone(),
-                });
-            }
-            Item::Tool(card) => {
-                step_index += 1;
-                transcript.push(TranscriptItem::Step {
-                    id: card.call_id.clone(),
-                    step: project_tool_card(step_index, card),
-                });
-            }
-            _ => {}
-        }
-    }
-    let repository = view
-        .repos
-        .first()
-        .map(|repo| repo.0.clone())
-        .unwrap_or_else(|| view.project.0.clone());
-    RunSummary {
-        id: view.id.0.to_string(),
-        project_id: view.project.0.clone(),
-        title: view.title.clone(),
-        status,
-        needs_attention: matches!(
-            status,
-            RunStatus::Waiting | RunStatus::Failed
-        ),
-        model: view.model.clone(),
-        repository,
-        branch: "main".to_owned(),
-        tokens_used: view.usage.tokens,
-        token_budget: 1_000_000,
-        transcript,
-    }
-}
-
-fn project_tool_card(index: usize, card: &ToolCard) -> SpineStep {
-    let (state, receipt) = match &card.state {
-        ToolState::Running => (SpineStepState::Running, String::new()),
-        ToolState::Done { summary } => {
-            (SpineStepState::Done, summary.clone().unwrap_or_default())
-        }
-        ToolState::Failed(err) => (SpineStepState::Failed, err.clone()),
-        ToolState::Blocked { reason, .. } => {
-            (SpineStepState::Refused, reason.clone())
-        }
-        ToolState::Flagged { plugin } => {
-            (SpineStepState::WaitsOnYou, plugin.clone())
-        }
-    };
-    SpineStep {
-        index,
-        kind: tool_kind_for(&card.tool),
-        verb: card.tool.clone(),
-        subject: card.summary.clone(),
-        receipt,
-        state,
-    }
-}
-
-fn tool_kind_for(tool: &str) -> ToolKind {
-    match tool {
-        "read" | "list" => ToolKind::Look,
-        "glob" | "grep" | "search" => ToolKind::Search,
-        "write" | "edit" | "patch" => ToolKind::Change,
-        "bash" | "exec" | "run" => ToolKind::Run,
-        "ask" | "question" => ToolKind::People,
-        _ => ToolKind::Reach,
-    }
-}
-
-fn apply_run_event(state: &mut RuneShellState, event: RunEvent) -> bool {
-    match event {
-        RunEvent::TextDelta { run, delta, .. } => {
-            if let Some(summary) =
-                state.runs.iter_mut().find(|r| r.id == run.0.as_ref())
-            {
-                if let Some(TranscriptItem::Assistant { body, .. }) =
-                    summary.transcript.last_mut()
-                {
-                    body.push_str(&delta);
-                } else {
-                    let msg_id =
-                        format!("m-asst-{}", summary.transcript.len() + 1);
-                    summary.transcript.push(TranscriptItem::Assistant {
-                        id: msg_id,
-                        agent: "heiko".to_owned(),
-                        body: delta,
-                    });
-                }
-                summary.status = RunStatus::Running;
-                return true;
-            }
-            false
-        }
-        RunEvent::RunEnd { run, stop, .. } => {
-            if let Some(summary) =
-                state.runs.iter_mut().find(|r| r.id == run.0.as_ref())
-            {
-                summary.status = match stop {
-                    StopReason::Stop => RunStatus::Done,
-                    StopReason::Cancelled => RunStatus::Stopped,
-                    _ => RunStatus::Failed,
-                };
-                return true;
-            }
-            false
-        }
-        _ => false,
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use std::sync::Arc;
 
     use heiko_ui_kit_rune::assets::{FAMILIES, FONTS, register_fonts};
     use heiko_ui_rune::{RuneScreenRunner, RunnerCommand, RunnerResponse};
+    use heiko_ui_state::{catalog::Catalog, update::HostUpdate};
     use rune::{Env, Runtime};
 
     use super::*;
 
     const SAMPLE_PAIRING_CODE: &str = "heiko-pair://100.84.12.7:7443?host=cfcosta-desk&fp=4f92d5185b9ee12467aaed3073b6f93c7fc205488bce115497da1d60a3e6296c&code=K7QM-2XPA";
 
-    fn render_qr_luma(text: &str, scale: usize) -> (Vec<u8>, usize, usize) {
-        let qr = qrcode::QrCode::new(text.as_bytes()).expect("encode qr");
-        let quiet = 4usize;
+    fn render_qr_luma(payload: &str, scale: usize) -> (Vec<u8>, usize, usize) {
+        let qr = qrcode::QrCode::new(payload.as_bytes()).expect("encode qr");
         let modules = qr.width();
-        let side = (modules + quiet * 2) * scale;
         let colors = qr.to_colors();
+        let quiet = 4;
+        let side = (modules + 2 * quiet) * scale;
         let mut luma = vec![0xf0u8; side * side];
         for my in 0..modules {
             for mx in 0..modules {
@@ -800,6 +554,7 @@ mod tests {
         let mut phone =
             PhoneRuneState::connect(platform).expect("connect remote driver");
         assert!(phone.is_connected());
+        assert!(phone.shell.workspace_backed);
         assert_eq!(phone.layout(), ShellLayout::Phone);
         assert_eq!(phone.phone_name, "Pixel 9");
         assert_eq!(phone.shell.route, ShellRoute::Pairing);
@@ -826,6 +581,7 @@ mod tests {
         let (luma, width, height) = render_qr_luma(SAMPLE_PAIRING_CODE, 8);
         let frame = Frame::new(&luma, width, height, width).expect("frame");
         let mut phone = PhoneRuneState::new("Pixel 9");
+        assert!(phone.shell.workspace_backed);
         let decoded = phone.scan_frame(frame);
         assert_eq!(decoded.as_deref(), Some(SAMPLE_PAIRING_CODE));
         assert_eq!(
@@ -836,8 +592,9 @@ mod tests {
     }
 
     #[test]
-    fn projects_host_catalog_and_alerts_onto_phone_shell() {
+    fn projects_host_catalog_and_alerts_onto_workspace_backed_phone_shell() {
         let mut phone = PhoneRuneState::new("Pixel 9");
+        assert!(phone.shell.workspace_backed);
         let mut catalog = Catalog::default();
         catalog.projects.push(heiko_ui_state::catalog::Project::new(
             "heiko",
