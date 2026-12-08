@@ -531,9 +531,17 @@ fn open_external(target: &str) {
     #[cfg(target_os = "windows")]
     let spawn = std::process::Command::new(cmd)
         .args(["/C", "start", "", target])
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
         .spawn();
     #[cfg(not(target_os = "windows"))]
-    let spawn = std::process::Command::new(cmd).arg(target).spawn();
+    let spawn = std::process::Command::new(cmd)
+        .arg(target)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn();
 
     if let Err(err) = spawn {
         eprintln!("heiko: failed to open {target}: {err}");
