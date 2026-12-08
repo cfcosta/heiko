@@ -63,7 +63,7 @@
     },
     {
       "name": "issue_create",
-      "description": "Files a new persistent project issue, for later: it has no run. What you find outside your issue goes here rather than into your work: it is found while the issue you work on. With blocked_by, it is born waiting on those issues.",
+      "description": "Files a new persistent project issue and automatically starts a run for it when it is ready (unless blocked or the auto-start depth cap is reached). What you find outside your issue goes here rather than into your work: it is found while the issue you work on. With blocked_by, it is born waiting on those issues and is not auto-started.",
       "parameters": {
         "additionalProperties": false,
         "properties": {

@@ -45,7 +45,7 @@ local function atomic(f)
 end
 
 -- What a run is told of the issues, as it starts.
-local PROMPT = [[This project keeps persistent issues managed with the issue_* tools. A run started on an issue works on it from the start; issue_show (with no id) reads this run's issue, or says it has none. Use issue_open (with title and description, or with id to join an existing issue from issue_ready or issue_search) when tracking non-trivial code work, issue_check for criteria, issue_link_github to link external GitHub issues for pull requests, and issue_create to file out-of-scope follow-ups. Moves are confirmed by the person: propose them with issue_propose (in_review, done, or blocked), and use issue_dispatch to ask the person to start a ready issue in its own run.]]
+local PROMPT = [[This project keeps persistent issues managed with the issue_* tools. A run started on an issue works on it from the start; issue_show (with no id) reads this run's issue, or says it has none. Use issue_open (with title and description, or with id to join an existing issue from issue_ready or issue_search) when tracking non-trivial code work, issue_check for criteria, issue_link_github to link external GitHub issues for pull requests, and issue_create to file out-of-scope follow-ups (ready issues start a run automatically, unless blocked or capped). Moves are confirmed by the person: propose them with issue_propose (in_review, done, or blocked), and use issue_dispatch to ask the person to start a ready issue in its own run.]]
 
 -- One line of an issue, for the model.
 local function brief(all, issue)
@@ -228,7 +228,52 @@ local function start_chat(model, at, id, opts)
 	if not ok then
 		return id .. " was not started: " .. tostring(started)
 	end
-	return "Started the run " .. started.run .. " on " .. id .. "."
+	return "Started the run " .. started.run .. " on " .. id .. ".", started.run
+end
+
+-- Maximum depth of consecutive agent-filed (`issue_create`) ancestors
+-- allowed to auto-start a new run, preventing infinite auto-start chains.
+local MAX_AUTO_START_DEPTH = 2
+
+-- Whether `issue` was filed by an agent for another run (`issue_create`)
+-- rather than created by a person or opened in its own run (`issue_open`).
+local function is_agent_filed(issue)
+	if issue.maker ~= "agent" or issue.made_in == nil then
+		return false
+	end
+	for _, run in ipairs(issue.runs or {}) do
+		if run == issue.made_in then
+			return false
+		end
+	end
+	return true
+end
+
+-- Counts consecutive agent-filed (`issue_create`) hops leading back from
+-- `origin_id` via `found_while` links (falling back to `made_in`'s issue).
+-- A run with no issue, or working on a person-created or `issue_open`
+-- issue, has depth 0.
+local function auto_start_depth(all, origin_id)
+	local depth = 0
+	local seen = {}
+	local cur = origin_id
+	while cur ~= nil and not seen[cur] do
+		seen[cur] = true
+		local issue = all[cur]
+		if issue == nil or not is_agent_filed(issue) then
+			break
+		end
+		depth += 1
+		local parents = graph.links(issue, "found_while")
+		if #parents > 0 then
+			cur = parents[1]
+		elseif issue.made_in ~= nil then
+			cur = issues.of_run(all, issue.made_in)
+		else
+			cur = nil
+		end
+	end
+	return depth
 end
 
 -- Why a run with no issue has no move of its own to propose (ADR 0075).
@@ -450,7 +495,7 @@ local tools = {
 	},
 	issue_create = {
 		kind = "change",
-		description = "Files a new persistent project issue, for later: it has no run. What you find outside your issue goes here rather than into your work: it is found while the issue you work on. With blocked_by, it is born waiting on those issues.",
+		description = "Files a new persistent project issue and automatically starts a run for it when it is ready (unless blocked or the auto-start depth cap is reached). What you find outside your issue goes here rather than into your work: it is found while the issue you work on. With blocked_by, it is born waiting on those issues and is not auto-started.",
 		parameters = object({
 			title = { type = "string" },
 			description = { type = "string", description = "Markdown." },
@@ -461,23 +506,63 @@ local tools = {
 			parent = { type = "string", description = "The epic it is part of." },
 			blocked_by = string_list("The ids of the issues it waits on."),
 		}, { "title" }),
-		call = function(args, model, env, store)
-			local issue = issues.create(store, heiko.now(env), {
-				title = args.title,
-				description = args.description,
-				type = args.type,
-				priority = args.priority,
-				labels = args.labels,
-				criteria = args.criteria,
-				parent = args.parent,
-				blocked_by = args.blocked_by,
-				found_while = issues.of_run(issues.all(store), env.run.id),
-			}, { maker = "agent", made_in = env.run.id })
-			store.bump()
-			local undo = { forget = issue.id }
-			model.notes = model.notes or array({})
-			table.insert(model.notes, { id = issue.id, title = issue.title, said = array({ "filed" }), calls = array({ env.run.call }), undo = undo })
-			return { issue = brief(issues.all(store), issue), line = "filed " .. issue.id .. ": " .. issue.title, undo = undo }
+		call = function(args, model, env)
+			local now = heiko.now(env)
+			local created = run_tx(model, function(store)
+				local all_before = issues.all(store)
+				local origin = issues.of_run(all_before, env.run.id)
+				local issue = issues.create(store, now, {
+					title = args.title,
+					description = args.description,
+					type = args.type,
+					priority = args.priority,
+					labels = args.labels,
+					criteria = args.criteria,
+					parent = args.parent,
+					blocked_by = args.blocked_by,
+					found_while = origin,
+				}, { maker = "agent", made_in = env.run.id })
+				store.bump()
+				local undo = { forget = issue.id }
+				model.notes = model.notes or array({})
+				table.insert(model.notes, { id = issue.id, title = issue.title, said = array({ "filed" }), calls = array({ env.run.call }), undo = undo })
+				local all_after = issues.all(store)
+				return {
+					issue = brief(all_after, issue),
+					id = issue.id,
+					title = issue.title,
+					undo = undo,
+					ready = graph.is_ready(all_after, issue.id),
+					depth = auto_start_depth(all_before, origin),
+				}
+			end)
+			local line = "filed " .. created.id .. ": " .. created.title
+			local out = {
+				issue = created.issue,
+				line = line,
+				undo = created.undo,
+			}
+			if not created.ready then
+				out.auto_start = "skipped: issue is blocked"
+				out.line = line .. " (blocked; run not started)"
+				return out
+			end
+			if created.depth >= MAX_AUTO_START_DEPTH then
+				out.auto_start = "skipped: auto-start depth cap (" .. MAX_AUTO_START_DEPTH .. ") reached"
+				out.line = line .. " (auto-start depth cap reached; run not started)"
+				return out
+			end
+			local ok, message, run_id = pcall(start_chat, model, now, created.id, { ready = true })
+			if ok and run_id ~= nil then
+				out.run = run_id
+				out.auto_start = message
+				out.line = line .. " (started run " .. run_id .. ")"
+			elseif ok then
+				out.auto_start = message
+			else
+				out.auto_start = created.id .. " was not started: " .. tostring(message)
+			end
+			return out
 		end,
 		step = change_step,
 		subject = "title",
@@ -738,7 +823,8 @@ local tools = {
 			end
 			-- The store is read again after the person: the issue may have
 			-- moved, or been started, meanwhile.
-			return start_chat(model, heiko.now(env), issue.id, { ready = true })
+			local message = start_chat(model, heiko.now(env), issue.id, { ready = true })
+			return message
 		end,
 		subject = "id",
 	},
@@ -771,7 +857,8 @@ local actions = {
 	-- The person starts a run on an issue. Runs outside `atomic`: it
 	-- asks heiko for the run.
 	start = function(args, model, env)
-		return start_chat(model, heiko.now(env), args.issue)
+		local message = start_chat(model, heiko.now(env), args.issue)
+		return message
 	end,
 	-- Undoes a change a run's card shows: an issue it filed is forgotten;
 	-- one it changed gets its fields back, never its column or its runs.
@@ -918,11 +1005,12 @@ local function band(model)
 	return ui.section("issues-band", "", lines, { small = true, open = true, lead = lead }), id
 end
 
--- The actions that ask heiko for something, so run outside a transaction.
+-- The tools and actions that ask heiko for something, so run outside a transaction.
+local EXTERNAL_TOOLS = { issue_create = true }
 local EXTERNAL_ACTIONS = { start = true }
 
-for _, tool in pairs(tools) do
-	tool.call = refreshing(tool.call, tool.kind ~= "change")
+for name, tool in pairs(tools) do
+	tool.call = refreshing(tool.call, tool.kind ~= "change" or EXTERNAL_TOOLS[name] == true)
 end
 for name, action in pairs(actions) do
 	actions[name] = refreshing(action, EXTERNAL_ACTIONS[name] == true)
