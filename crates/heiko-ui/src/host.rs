@@ -375,6 +375,7 @@ pub use self::{
     landing::{LANDING_INTENT, LandingStep, LandingTarget},
     lanes::{ConflictsHook, DrainReport, QUEUE_PLUGIN},
     repos::NotAdded,
+    run_table::Unshown,
     startup::CUT_OFF,
 };
 use self::{
@@ -2508,7 +2509,36 @@ impl Host {
         let mut rt = self.run_table();
         match rt.get_mut(event.run()).and_then(|e| e.unshown.as_mut()) {
             Some(held) => {
-                held.push(event.clone());
+                held.push(Unshown::Event(event.clone()));
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// Keeps a plugin record for the interface until it has the view of
+    /// the new chat it is about ([`Host::take_unshown`]): whether it kept it.
+    pub fn hold_unshown_record(
+        &self,
+        run: &RunId,
+        plugin: &str,
+        body: &serde_json::Value,
+    ) -> bool {
+        if self
+            .unshown_count
+            .load(std::sync::atomic::Ordering::Acquire)
+            == 0
+        {
+            return false;
+        }
+        let mut rt = self.run_table();
+        match rt.get_mut(run).and_then(|e| e.unshown.as_mut()) {
+            Some(held) => {
+                held.push(Unshown::PluginRecord {
+                    run: run.clone(),
+                    plugin: plugin.to_owned(),
+                    body: body.clone(),
+                });
                 true
             }
             None => false,
@@ -2517,15 +2547,15 @@ impl Host {
 
     /// The interface has the view of the new chat `run`: what it said
     /// before, in order, and nothing is held for it any more.
-    pub fn take_unshown(&self, run: &RunId) -> Vec<RunEvent> {
+    pub fn take_unshown(&self, run: &RunId) -> Vec<Unshown> {
         let mut rt = self.run_table();
-        let events = rt
+        let items = rt
             .get_mut(run)
             .and_then(|e| e.unshown.take())
             .unwrap_or_default();
         self.unshown_count
             .store(rt.unshown_len(), std::sync::atomic::Ordering::Release);
-        events
+        items
     }
 
     /// Stops `run`: one of the host's, or a sub-agent going on.

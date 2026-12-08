@@ -815,10 +815,14 @@ pub(super) fn apply_push(
     out: &super::driver::OutTx,
 ) {
     match push {
-        Push::Record { run, plugin, body } => super::driver::send_update(
-            out,
-            HostUpdate::PluginRecord { run, plugin, body },
-        ),
+        Push::Record { run, plugin, body } => {
+            if !host.hold_unshown_record(&run, &plugin, &body) {
+                super::driver::send_update(
+                    out,
+                    HostUpdate::PluginRecord { run, plugin, body },
+                );
+            }
+        }
         Push::Catalog => host.catalog_changed(),
         Push::Alert { title, message } => {
             super::driver::send_alert(out, title, message);

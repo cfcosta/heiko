@@ -695,9 +695,7 @@ fn start_for_plugin(
         move |view, out| {
             let run = view.id.clone();
             send_update(out, HostUpdate::Run(Box::new(view)));
-            for event in titler.take_unshown(&run) {
-                let _ = out.send(HostOut::Streamed(event));
-            }
+            flush_unshown(&titler, &run, out);
             done.send(Ok(run.clone()));
             title_in_background(&titler, &run, &prompt, out);
         },
@@ -940,6 +938,24 @@ fn recover_in_background(host: &Arc<Host>, slots: Vec<RepoSlot>, out: &OutTx) {
 
 /// Starts a run with `start` on the host, then shows it and has its
 /// title written; a failure is an alert titled `failed`.
+/// Sends every event and plugin record buffered while `run`'s initial
+/// [`RunView`] was still being constructed, in arrival order.
+fn flush_unshown(host: &Host, run: &RunId, out: &OutTx) {
+    for item in host.take_unshown(run) {
+        match item {
+            Unshown::Event(event) => {
+                let _ = out.send(HostOut::Streamed(event));
+            }
+            Unshown::PluginRecord { run, plugin, body } => {
+                send_update(
+                    out,
+                    HostUpdate::PluginRecord { run, plugin, body },
+                );
+            }
+        }
+    }
+}
+
 fn start_on_host<F>(
     host: &Arc<Host>,
     prompt: &str,
@@ -957,9 +973,7 @@ fn start_on_host<F>(
         move |view, out| {
             let run = view.id.clone();
             send_update(out, HostUpdate::Run(Box::new(view)));
-            for event in titler.take_unshown(&run) {
-                let _ = out.send(HostOut::Streamed(event));
-            }
+            flush_unshown(&titler, &run, out);
             title_in_background(&titler, &run, &prompt, out);
         },
         alert_handler(failed),
@@ -2124,5 +2138,148 @@ impl Host {
             closed,
         };
         (host, channels)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use heiko_agent::agent::Agent;
+    use heiko_testing::scripted::ScriptedModel;
+    use heiko_ui_plugin::Push;
+    use serde_json::json;
+
+    use super::*;
+    use crate::accounts::Credentials;
+
+    #[test]
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "test entry point driving an in-memory host"
+    )]
+    fn push_record_while_unshown_is_buffered_until_run_view_arrives() {
+        let dir = tempfile::tempdir().unwrap();
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let store = runtime.block_on(heiko_store_sqlite::memory()).unwrap();
+        let config = HostConfig {
+            credentials: Credentials::new(dir.path().join("config")),
+            model: Some("gpt-6-luna".into()),
+            store: dir.path().join("runs.db"),
+            repos: dir.path().join("repos"),
+            settings: dir.path().join("models.json"),
+            project_list: dir.path().join("projects.json"),
+            home: Some(dir.path().join("home")),
+            services: Default::default(),
+        };
+        let (host, _events) = Host::with_agent(
+            runtime,
+            Agent::new(ScriptedModel::new()).name("coder"),
+            store,
+            config,
+        );
+        let host = Arc::new(host);
+
+        let run = RunId("run-unshown-push".into());
+        {
+            let mut rt = host.run_table();
+            rt.entry(&run).unshown = Some(Vec::new());
+            host.unshown_count
+                .store(rt.unshown_len(), std::sync::atomic::Ordering::Release);
+        }
+
+        let (tx, mut out_rx) = mpsc::unbounded_channel();
+        let out_tx = OutTx {
+            tx,
+            host: Arc::downgrade(&host),
+        };
+
+        // Both a TurnStart event and a Push::Record (such as heiko-direnv's
+        // Asked record) arrive while the run's RunView is still being built.
+        let turn_start = RunEvent::TurnStart {
+            run: run.clone(),
+            turn: 1,
+        };
+        assert!(host.hold_unshown(&turn_start));
+
+        let asked_body = json!({
+            "kind": "asked",
+            "repo": "rust-dev-tools.nix",
+            "envrc": "use flake\n",
+        });
+        hosted::apply_push(
+            &host,
+            Push::Record {
+                run: run.clone(),
+                plugin: "heiko-direnv".into(),
+                body: asked_body.clone(),
+            },
+            &out_tx,
+        );
+
+        // Nothing is emitted before HostUpdate::Run.
+        assert!(
+            out_rx.try_recv().is_err(),
+            "buffered event and plugin record must wait for HostUpdate::Run"
+        );
+
+        // Once start_on finishes, HostUpdate::Run goes out, followed by the
+        // buffered items in arrival order.
+        let view = RunView::new(
+            run.clone(),
+            "Investigate listing data quality",
+            "coder",
+            "gpt-6-luna",
+        );
+        send_update(&out_tx, HostUpdate::Run(Box::new(view)));
+        flush_unshown(&host, &run, &out_tx);
+
+        assert!(matches!(
+            out_rx.try_recv(),
+            Ok((HostOut::Update(HostUpdate::Run(ref v)), _)) if v.id == run
+        ));
+        assert!(matches!(
+            out_rx.try_recv(),
+            Ok((
+                HostOut::Streamed(RunEvent::TurnStart { run: ref id, turn: 1 }),
+                _,
+            )) if *id == run
+        ));
+        assert!(matches!(
+            out_rx.try_recv(),
+            Ok((
+                HostOut::Update(HostUpdate::PluginRecord {
+                    run: ref id,
+                    ref plugin,
+                    ref body,
+                }),
+                _,
+            )) if *id == run && plugin == "heiko-direnv" && *body == asked_body
+        ));
+        assert!(out_rx.try_recv().is_err());
+
+        // Subsequent Push::Record after flush is delivered immediately.
+        let loaded_body = json!({ "kind": "loaded" });
+        hosted::apply_push(
+            &host,
+            Push::Record {
+                run: run.clone(),
+                plugin: "heiko-direnv".into(),
+                body: loaded_body.clone(),
+            },
+            &out_tx,
+        );
+        assert!(matches!(
+            out_rx.try_recv(),
+            Ok((
+                HostOut::Update(HostUpdate::PluginRecord {
+                    run: ref id,
+                    ref plugin,
+                    ref body,
+                }),
+                _,
+            )) if *id == run && plugin == "heiko-direnv" && *body == loaded_body
+        ));
     }
 }

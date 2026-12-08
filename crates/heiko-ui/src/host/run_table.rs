@@ -348,6 +348,18 @@ mod follow_up {
 
 pub(super) use self::follow_up::RunFollowUp;
 
+/// An update for a newly started run buffered until the interface has
+/// received its [`heiko_ui_state::view::RunView`].
+#[derive(Debug, Clone)]
+pub enum Unshown {
+    Event(RunEvent),
+    PluginRecord {
+        run: RunId,
+        plugin: String,
+        body: serde_json::Value,
+    },
+}
+
 /// All in-memory host state belonging to a single run.
 #[derive(Default)]
 pub(super) struct RunEntry {
@@ -361,8 +373,8 @@ pub(super) struct RunEntry {
     pub(super) follow_up: RunFollowUp,
     /// Steering messages queued for this run that it has not read yet.
     pub(super) unread: Vec<Prompt>,
-    /// Events buffered before the interface has received this run's view.
-    pub(super) unshown: Option<Vec<RunEvent>>,
+    /// Updates buffered before the interface has received this run's view.
+    pub(super) unshown: Option<Vec<Unshown>>,
     /// Main chat's landing queue (ADR 0024).
     pub(super) lane: Option<queue::Lane>,
     /// Latest landing preview per parent `RunId`.
