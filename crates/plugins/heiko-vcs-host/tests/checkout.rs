@@ -589,3 +589,141 @@ fn a_run_workspace_cut_off_as_it_was_made_is_made_again() {
     );
     assert!(!dir.join(".jj").join("heiko-making").exists());
 }
+
+/// An HTTP server that answers every request with `401 Unauthorized` and
+/// records the `Authorization` header (if any) of each request.
+struct UnauthorizedServer {
+    url: String,
+    seen: std::sync::Arc<std::sync::Mutex<Vec<Option<String>>>>,
+    stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    handle: std::thread::JoinHandle<()>,
+}
+
+impl UnauthorizedServer {
+    fn start() -> Self {
+        use std::{
+            io::{BufRead as _, BufReader, Write as _},
+            sync::{
+                Arc,
+                Mutex,
+                atomic::{AtomicBool, Ordering},
+            },
+        };
+
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let addr = listener.local_addr().unwrap();
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let recorded = Arc::clone(&seen);
+        let stop = Arc::new(AtomicBool::new(false));
+        let done = Arc::clone(&stop);
+        let handle = std::thread::spawn(move || {
+            while !done.load(Ordering::Relaxed) {
+                match listener.accept() {
+                    Ok((mut stream, _)) => {
+                        stream.set_nonblocking(false).unwrap();
+                        let mut reader =
+                            BufReader::new(stream.try_clone().unwrap());
+                        let mut auth = None;
+                        let mut line = String::new();
+                        while reader.read_line(&mut line).unwrap_or(0) > 0 {
+                            let trimmed = line.trim_end_matches(['\r', '\n']);
+                            if trimmed.is_empty() {
+                                break;
+                            }
+                            if let Some((name, value)) = trimmed.split_once(':')
+                                && name.eq_ignore_ascii_case("authorization")
+                            {
+                                auth = Some(value.trim().to_owned());
+                            }
+                            line.clear();
+                        }
+                        recorded.lock().unwrap().push(auth);
+                        let _ = stream.write_all(
+                            b"HTTP/1.1 401 Unauthorized\r\n\
+                              WWW-Authenticate: Basic realm=\"GitHub\"\r\n\
+                              Content-Length: 0\r\n\
+                              Connection: close\r\n\
+                              \r\n",
+                        );
+                        let _ = stream.flush();
+                    }
+                    Err(err)
+                        if err.kind() == std::io::ErrorKind::WouldBlock =>
+                    {
+                        std::thread::sleep(std::time::Duration::from_millis(5));
+                    }
+                    Err(_) => break,
+                }
+            }
+        });
+        Self {
+            url: format!("http://{addr}/owner/private.git"),
+            seen,
+            stop,
+            handle,
+        }
+    }
+
+    fn finish(self) -> Vec<Option<String>> {
+        self.stop.store(true, std::sync::atomic::Ordering::Relaxed);
+        self.handle.join().unwrap();
+        self.seen.lock().unwrap().clone()
+    }
+}
+
+/// Fetching or cloning over HTTP against an endpoint that requires
+/// authentication never falls back to git's askpass or interactive terminal
+/// prompts (`Username for ...:`), and supplies `x-access-token:<token>` when
+/// a token is provided.
+#[test]
+fn http_fetch_never_prompts_and_sends_token_when_provided() {
+    let home = tempfile::tempdir().unwrap();
+
+    // 1. No token: fails immediately on 401 without prompting.
+    let server = UnauthorizedServer::start();
+    let err = CheckoutRepo::clone(
+        &server.url,
+        None,
+        home.path().join("no-token"),
+        Identity::default(),
+    )
+    .unwrap_err();
+    let seen = server.finish();
+    let msg = format!("{err:?}");
+    assert!(format!("{err}").contains("Cannot clone"), "{err}");
+    assert!(msg.contains("No credentials were returned"), "{msg}");
+    assert_eq!(seen, vec![None]);
+
+    // 2. Empty token: treated as no token, fails immediately without prompting.
+    let server = UnauthorizedServer::start();
+    let err = CheckoutRepo::clone(
+        &server.url,
+        Some(""),
+        home.path().join("empty-token"),
+        Identity::default(),
+    )
+    .unwrap_err();
+    let seen = server.finish();
+    let msg = format!("{err:?}");
+    assert!(format!("{err}").contains("Cannot clone"), "{err}");
+    assert!(msg.contains("No credentials were returned"), "{msg}");
+    assert_eq!(seen, vec![None]);
+
+    // 3. Token provided: credentials callback supplies the token to gix
+    //    (gix then refuses to transmit it over cleartext http://, proving
+    //    the identity was populated rather than returning no credentials).
+    let server = UnauthorizedServer::start();
+    let err = CheckoutRepo::clone(
+        &server.url,
+        Some("ghp_test_secret"),
+        home.path().join("with-token"),
+        Identity::default(),
+    )
+    .unwrap_err();
+    let seen = server.finish();
+    let msg = format!("{err:?}");
+    assert!(format!("{err}").contains("Cannot clone"), "{err}");
+    assert!(msg.contains("clear text over http"), "{msg}");
+    assert_eq!(seen, vec![None]);
+}

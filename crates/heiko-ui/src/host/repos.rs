@@ -1084,11 +1084,12 @@ impl Host {
         let full_name = self.forge_of(name).ok_or_else(|| {
             anyhow::anyhow!("{name} was not cloned from {}", forge.name())
         })?;
-        // Signed out, a public repository fetches as anyone; signed in,
-        // with the sign-in, or why its token cannot be had.
-        let remote = match forge.signed_in().await {
-            Some(_) => forge.remote(&full_name).await?,
-            None => Remote {
+        // Signed in, fetch with the forge's token (even if the account display
+        // name has not been cached yet); signed out, fetch anonymously so
+        // public repositories still update.
+        let remote = match forge.remote(&full_name).await {
+            Ok(remote) => remote,
+            Err(_) => Remote {
                 url: forge.clone_url(&full_name),
                 token: None,
             },

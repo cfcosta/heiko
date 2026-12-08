@@ -373,7 +373,10 @@ fn git_options(
     let mut options = GitSubprocessOptions::from_settings(settings)?;
     let environment = &mut options.environment;
     environment.insert("GIT_TERMINAL_PROMPT".into(), "0".into());
-    if let Some(token) = token {
+    environment.insert("GIT_ASKPASS".into(), "".into());
+    environment.insert("SSH_ASKPASS".into(), "".into());
+    environment.insert("GCM_INTERACTIVE".into(), "never".into());
+    if let Some(token) = token.filter(|token| !token.is_empty()) {
         for (key, value) in [
             ("GIT_CONFIG_COUNT", "2"),
             ("GIT_CONFIG_KEY_0", "credential.helper"),
@@ -491,14 +494,30 @@ mod tests {
         }));
     }
 
-    /// Without a token, nothing about credentials is set.
+    /// Without a token (or with an empty token), no credential helper is set,
+    /// and interactive prompting and askpass programs are disabled.
     #[test]
     fn no_token_sets_no_helper() {
-        let options = git_options(&settings(), None).unwrap();
-        assert_eq!(options.environment.len(), 1);
-        assert_eq!(
-            options.environment[std::ffi::OsStr::new("GIT_TERMINAL_PROMPT")],
-            *"0"
-        );
+        for token in [None, Some("")] {
+            let options = git_options(&settings(), token).unwrap();
+            assert_eq!(options.environment.len(), 4);
+            assert_eq!(
+                options.environment
+                    [std::ffi::OsStr::new("GIT_TERMINAL_PROMPT")],
+                *"0"
+            );
+            assert_eq!(
+                options.environment[std::ffi::OsStr::new("GIT_ASKPASS")],
+                *""
+            );
+            assert_eq!(
+                options.environment[std::ffi::OsStr::new("SSH_ASKPASS")],
+                *""
+            );
+            assert_eq!(
+                options.environment[std::ffi::OsStr::new("GCM_INTERACTIVE")],
+                *"never"
+            );
+        }
     }
 }

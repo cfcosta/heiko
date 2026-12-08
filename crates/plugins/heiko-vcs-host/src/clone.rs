@@ -119,12 +119,9 @@ pub(crate) fn fetch(
         gix::remote::Direction::Fetch,
     )?;
     let mut connection = remote.connect(gix::remote::Direction::Fetch)?;
-    if let Some(token) = token.map(str::to_owned) {
-        connection.set_credentials(move |action| match action {
-            Action::Get(context) => Ok(Some(answer(&token, context))),
-            Action::Store(_) | Action::Erase(_) => Ok(None),
-        });
-    }
+    // Always install a credentials callback so gix never falls back to git's
+    // askpass / terminal prompt (which hangs a GUI app on `Username for ...:`).
+    connection.set_credentials(credentials_callback(token));
     let outcome = connection
         .prepare_fetch(gix::progress::Discard, Default::default())?
         .receive(gix::progress::Discard, &AtomicBool::new(false))?;
@@ -262,6 +259,18 @@ pub(crate) fn set_remote(
     Ok(())
 }
 
+fn credentials_callback(
+    token: Option<&str>,
+) -> impl FnMut(Action) -> Result<Option<Outcome>, gix::Error> + 'static {
+    let token = token.filter(|token| !token.is_empty()).map(str::to_owned);
+    move |action| match action {
+        Action::Get(context) => {
+            Ok(token.as_deref().map(|token| answer(token, context)))
+        }
+        Action::Store(_) | Action::Erase(_) => Ok(None),
+    }
+}
+
 fn answer(token: &str, context: Context) -> Outcome {
     Outcome {
         identity: Account {
@@ -270,5 +279,30 @@ fn answer(token: &str, context: Context) -> Outcome {
             oauth_refresh_token: None,
         },
         next: context.into(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn credentials_callback_answers_with_token_and_never_stores() {
+        let mut cb = credentials_callback(Some("ghp_secret"));
+        let outcome = cb(Action::Get(Context::default()))
+            .unwrap()
+            .expect("returns credentials when token is set");
+        assert_eq!(outcome.identity.username, "x-access-token");
+        assert_eq!(outcome.identity.password, "ghp_secret");
+        assert!(cb(outcome.next.store()).unwrap().is_none());
+        assert!(cb(Action::Erase(BString::default())).unwrap().is_none());
+    }
+
+    #[test]
+    fn credentials_callback_returns_none_without_token() {
+        for token in [None, Some("")] {
+            let mut cb = credentials_callback(token);
+            assert!(cb(Action::Get(Context::default())).unwrap().is_none());
+        }
     }
 }
