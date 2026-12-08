@@ -136,3 +136,151 @@ t.screen("live HostUpdate Titled updates the open run header immediately", funct
 	app:assert_text("Honor Retry-After header cleanly")
 	app:assert_layout_clean()
 end)
+
+t.screen("composer effort picker updates effort and carries it into NewRun", function(app)
+	app:desktop()
+	app:open("new-run")
+	app:take_events()
+
+	app:assert_visible("composer-effort-picker")
+	app:click("composer-effort-picker")
+	app:assert_visible("effort-picker-popover")
+	app:assert_layout_clean()
+
+	app:click("pick-effort-high")
+	app:assert_text("high")
+	local set_events = app:take_events()
+	local saw_default = false
+	for _, ev in ipairs(set_events) do
+		if type(ev) == "table" and ev.SetDefaultModel ~= nil then
+			saw_default = true
+			t.equal(ev.SetDefaultModel.choice.effort, "high", "SetDefaultModel carries high effort")
+		end
+	end
+	t.equal(saw_default, true, "picking effort emits SetDefaultModel")
+
+	app:click("composer-input")
+	app:type("Deep architecture review")
+	app:click("composer-submit")
+	local run_events = app:take_events()
+	local saw_new_run = false
+	for _, ev in ipairs(run_events) do
+		if type(ev) == "table" and ev.NewRun ~= nil then
+			saw_new_run = true
+			t.equal(ev.NewRun.model.effort, "high", "NewRun carries selected high effort")
+		end
+	end
+	t.equal(saw_new_run, true, "submitting emits NewRun")
+end)
+
+t.screen("composer issue picker attaches selected issue to NewRun", function(app)
+	app:desktop()
+	app:open("new-run")
+	app:take_events()
+
+	app:assert_visible("composer-issue-picker")
+	app:click("composer-issue-picker")
+	app:assert_visible("issue-picker-popover")
+	app:assert_visible("pick-issue-is-14cd")
+	app:assert_layout_clean()
+
+	app:click("pick-issue-is-14cd")
+	app:assert_text("is-14cd")
+
+	app:click("composer-input")
+	app:type("Implement issue fix")
+	app:click("composer-submit")
+
+	local events = app:take_events()
+	local attached_issue = nil
+	for _, ev in ipairs(events) do
+		if type(ev) == "table" and ev.NewRun ~= nil then
+			attached_issue = ev.NewRun.issue
+		end
+	end
+	t.equal(attached_issue, "is-14cd", "NewRun carries the selected issue id")
+end)
+
+t.screen("composer @ mention picker inserts repository mention into prompt", function(app)
+	app:desktop()
+	app:open("new-run")
+
+	app:assert_visible("composer-mention-btn")
+	app:click("composer-mention-btn")
+	app:assert_visible("mention-popover")
+	app:assert_layout_clean()
+
+	-- Click the first visible mention-repo-* item.
+	local repo_btn = nil
+	for _, el in ipairs(app:elements()) do
+		if el.kind == "button" and string.sub(el.id, 1, 13) == "mention-repo-" then
+			repo_btn = el
+			break
+		end
+	end
+	t.equal(repo_btn ~= nil, true, "mention popover lists at least one repository")
+	local repo_name = string.sub(repo_btn.id, 14)
+	app:click(repo_btn.id)
+	app:assert_text("@" .. repo_name)
+	app:assert_layout_clean()
+end)
+
+t.screen("composer Save for later dispatches heiko-issues save action", function(app)
+	app:desktop()
+	app:open("new-run")
+	app:take_events()
+
+	app:click("composer-input")
+	app:type("Follow up on cache eviction")
+	app:assert_visible("composer-save-later")
+	app:click("composer-save-later")
+
+	local events = app:take_events()
+	local saw_save = false
+	for _, ev in ipairs(events) do
+		if type(ev) == "table" and ev.PluginAct ~= nil then
+			saw_save = true
+		end
+	end
+	t.equal(saw_save, true, "Save for later emits PluginAct to create an issue")
+	app:assert_layout_clean()
+end)
+
+t.screen("Fork button on active run emits WorkspaceEvent::Fork", function(app)
+	app:desktop()
+	app:open("run")
+	app:take_events()
+
+	app:click("composer-input")
+	app:type("Try alternative lock-free design")
+	app:assert_visible("btn-fork")
+	app:click("btn-fork")
+
+	local events = app:take_events()
+	local fork_prompt = nil
+	for _, ev in ipairs(events) do
+		if type(ev) == "table" and ev.Fork ~= nil then
+			fork_prompt = ev.Fork.prompt
+		end
+	end
+	t.equal(fork_prompt, "Try alternative lock-free design", "Fork emits WorkspaceEvent::Fork with composer prompt")
+	app:assert_layout_clean()
+end)
+
+t.screen("Inspector Details and Events toggles expand and collapse cleanly", function(app)
+	app:desktop()
+	app:open("run")
+	app:assert_visible("inspector-details-toggle")
+	app:assert_visible("inspector-events-toggle")
+
+	-- Open Events drawer and verify events list renders cleanly.
+	app:click("inspector-events-toggle")
+	app:assert_visible("inspector-events-list")
+	app:assert_layout_clean()
+
+	-- Toggle Details section closed and back open.
+	app:click("inspector-details-toggle")
+	app:assert_layout_clean()
+	app:click("inspector-details-toggle")
+	app:assert_layout_clean()
+end)

@@ -359,10 +359,16 @@ pub enum ShellAction {
     ToggleSearch,
     SelectProject(String),
     SubmitPrompt,
+    SaveForLater,
     ApplySlashCommand(String),
     StopActiveRun,
+    ForkActiveRun,
     ActivateModel(String),
+    SetEffort(heiko_ui_state::models::Effort),
+    SelectIssue(Option<String>),
     TogglePlugin(String),
+    ToggleInspectorDetails,
+    ToggleInspectorEvents,
 }
 
 /// Serializable projection of [`RuneShellState`] for persistence and JSON inspection.
@@ -408,6 +414,20 @@ pub struct RuneShellState {
     pub repos_expanded: bool,
     /// Whether the inline model picker popover above the composer is open.
     pub model_picker_open: bool,
+    /// Selected reasoning effort for new/steered/forked runs.
+    pub selected_effort: heiko_ui_state::models::Effort,
+    /// Whether the inline effort picker popover above the composer is open.
+    pub effort_picker_open: bool,
+    /// Selected issue ID attached to a new run (`None` = no issue).
+    pub selected_issue: Option<String>,
+    /// Whether the inline issue picker popover above the composer is open.
+    pub issue_picker_open: bool,
+    /// Whether the inline `@` repository mention popover is open.
+    pub mention_picker_open: bool,
+    /// Whether the Inspector's Details section is expanded.
+    pub inspector_details_open: bool,
+    /// Whether the Inspector's Events section is expanded.
+    pub inspector_events_open: bool,
     /// Expanded tool cards `(run_id, call_id)` on run/inbox screens.
     pub expanded_cards: HashSet<(String, String)>,
     pub setup_project_name: TextEdit,
@@ -463,6 +483,13 @@ impl RuneShellState {
             repo_row_menu: None,
             repos_expanded: false,
             model_picker_open: false,
+            selected_effort: heiko_ui_state::models::Effort::Auto,
+            effort_picker_open: false,
+            selected_issue: None,
+            issue_picker_open: false,
+            mention_picker_open: false,
+            inspector_details_open: true,
+            inspector_events_open: false,
             expanded_cards: HashSet::new(),
             setup_project_name: TextEdit::default(),
             setup_repo_filter: TextEdit::default(),
@@ -517,7 +544,10 @@ impl RuneShellState {
     }
 
     /// Runs `f` with a read lock on the underlying [`HeadlessWorkspace`].
-    pub fn with_workspace<R>(&self, f: impl FnOnce(&HeadlessWorkspace) -> R) -> R {
+    pub fn with_workspace<R>(
+        &self,
+        f: impl FnOnce(&HeadlessWorkspace) -> R,
+    ) -> R {
         let ws = self
             .workspace
             .lock()
@@ -678,7 +708,10 @@ impl RuneShellState {
         if self.workspace_backed {
             self.with_workspace(|ws| format!("{:?}", ws.route()))
         } else {
-            format!("{:?}", crate::bridge::shell_route_to_workspace(&self.route))
+            format!(
+                "{:?}",
+                crate::bridge::shell_route_to_workspace(&self.route)
+            )
         }
     }
 
@@ -1083,11 +1116,13 @@ impl RuneShellState {
             ShellAction::SelectProject(project_id) => {
                 if self.workspace_backed {
                     self.update_workspace(|ws| {
-                        let events =
-                            ws.select_project(&ProjectId::from(project_id.clone()));
+                        let events = ws.select_project(&ProjectId::from(
+                            project_id.clone(),
+                        ));
                         ((), events)
                     });
-                    self.events.push(ShellEvent::ProjectSelected { project_id });
+                    self.events
+                        .push(ShellEvent::ProjectSelected { project_id });
                     return;
                 }
                 self.selected_project = Some(project_id.clone());
@@ -1124,7 +1159,7 @@ impl RuneShellState {
                 }
                 if self.workspace_backed {
                     let ws_route = self.with_workspace(|ws| ws.route().clone());
-                    let model_choice = self.with_workspace(|ws| {
+                    let mut model_choice = self.with_workspace(|ws| {
                         let agent = if ws.synced.catalog.agent.is_empty() {
                             "coder"
                         } else {
@@ -1132,6 +1167,7 @@ impl RuneShellState {
                         };
                         ws.synced.catalog.models.default_for(agent)
                     });
+                    model_choice.effort = self.selected_effort;
                     match ws_route {
                         Route::Run(run) => {
                             self.pending_workspace_events.push(
@@ -1150,17 +1186,22 @@ impl RuneShellState {
                                 .clone()
                                 .map(ProjectId::from)
                                 .unwrap_or_default();
+                            let issue = self.selected_issue.take();
                             self.pending_workspace_events.push(
                                 WorkspaceEvent::NewRun {
                                     prompt: prompt.clone(),
                                     model: model_choice,
                                     project,
                                     images: Vec::new(),
-                                    issue: None,
+                                    issue,
                                 },
                             );
                         }
                     }
+                    self.model_picker_open = false;
+                    self.effort_picker_open = false;
+                    self.issue_picker_open = false;
+                    self.mention_picker_open = false;
                     self.events.push(ShellEvent::PromptSubmitted {
                         route: self.route.clone(),
                         prompt,
@@ -1243,6 +1284,42 @@ impl RuneShellState {
                     }
                 }
             }
+            ShellAction::SaveForLater => {
+                let text = self.composer.text.trim().to_owned();
+                if text.is_empty() {
+                    return;
+                }
+                self.composer.clear();
+                self.mention_picker_open = false;
+                if self.workspace_backed
+                    && let Some(proj_id) = self.selected_project.clone()
+                {
+                    let at = heiko_ui_plugin::points::AtProject {
+                        project: proj_id.clone().into(),
+                    };
+                    let books = crate::plugins::contributions_by(
+                        self,
+                        heiko_ui_plugin::points::ISSUES,
+                        &at,
+                    );
+                    if let Some((plugin, save_action)) = books
+                        .into_iter()
+                        .find_map(|(p, b)| b.save.map(|s| (p, s)))
+                    {
+                        let args = serde_json::json!({ "text": text });
+                        let mut origin =
+                            heiko_ui_state::plugins::Origin::default();
+                        origin.params.insert("project".to_owned(), proj_id);
+                        crate::plugins::dispatch_plugin_action(
+                            self,
+                            plugin,
+                            &save_action,
+                            &args,
+                            &origin,
+                        );
+                    }
+                }
+            }
             ShellAction::ApplySlashCommand(cmd) => {
                 if cmd == "/clear" {
                     self.composer.clear();
@@ -1274,9 +1351,37 @@ impl RuneShellState {
                     });
                 }
             }
+            ShellAction::ForkActiveRun => {
+                let prompt = self.composer.text.trim().to_owned();
+                if !prompt.is_empty() {
+                    self.composer.clear();
+                }
+                if self.workspace_backed
+                    && let Route::Run(run) =
+                        self.with_workspace(|ws| ws.route().clone())
+                {
+                    let mut model = self.with_workspace(|ws| {
+                        let agent = if ws.synced.catalog.agent.is_empty() {
+                            "coder"
+                        } else {
+                            ws.synced.catalog.agent.as_str()
+                        };
+                        ws.synced.catalog.models.default_for(agent)
+                    });
+                    model.effort = self.selected_effort;
+                    self.pending_workspace_events.push(WorkspaceEvent::Fork {
+                        run,
+                        turn: None,
+                        prompt,
+                        model,
+                        images: Vec::new(),
+                    });
+                }
+            }
             ShellAction::ActivateModel(model_id) => {
                 self.model_picker_open = false;
                 if self.workspace_backed {
+                    let effort = self.selected_effort;
                     self.update_workspace(|ws| {
                         let agent = if ws.synced.catalog.agent.is_empty() {
                             "coder".to_owned()
@@ -1286,7 +1391,7 @@ impl RuneShellState {
                         let choice = ws.synced.catalog.models.fit(
                             heiko_ui_state::models::ModelChoice::new(
                                 model_id.clone(),
-                                heiko_ui_state::models::Effort::Auto,
+                                effort,
                             ),
                         );
                         ws.synced
@@ -1309,12 +1414,51 @@ impl RuneShellState {
                     model.active = model.id == model_id;
                 }
             }
+            ShellAction::SetEffort(effort) => {
+                self.selected_effort = effort;
+                self.effort_picker_open = false;
+                if self.workspace_backed {
+                    self.update_workspace(|ws| {
+                        let agent = if ws.synced.catalog.agent.is_empty() {
+                            "coder".to_owned()
+                        } else {
+                            ws.synced.catalog.agent.clone()
+                        };
+                        let mut choice =
+                            ws.synced.catalog.models.default_for(&agent);
+                        choice.effort = effort;
+                        ws.synced
+                            .catalog
+                            .models
+                            .settings
+                            .set_default(&agent, choice.clone());
+                        (
+                            (),
+                            vec![WorkspaceEvent::SetDefaultModel {
+                                agent,
+                                choice,
+                                class_a: None,
+                            }],
+                        )
+                    });
+                }
+            }
+            ShellAction::SelectIssue(issue) => {
+                self.selected_issue = issue;
+                self.issue_picker_open = false;
+            }
             ShellAction::TogglePlugin(plugin_name) => {
                 if let Some(plugin) =
                     self.plugins.iter_mut().find(|p| p.name == plugin_name)
                 {
                     plugin.enabled = !plugin.enabled;
                 }
+            }
+            ShellAction::ToggleInspectorDetails => {
+                self.inspector_details_open = !self.inspector_details_open;
+            }
+            ShellAction::ToggleInspectorEvents => {
+                self.inspector_events_open = !self.inspector_events_open;
             }
         }
     }

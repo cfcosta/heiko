@@ -1098,6 +1098,217 @@ fn composer_bar(
         container = container.child(picker);
     }
 
+    if s.effort_picker_open {
+        let mut picker = col()
+            .key("effort-picker-popover")
+            .w_full()
+            .min_w(0.0)
+            .padding(sp(1.5))
+            .gap(sp(0.5))
+            .radius(radius::BOX)
+            .fill(t.raised)
+            .border(size::LINE, t.border_strong)
+            .motion(tok::motion::SNAPPY);
+        let efforts = [
+            heiko_ui_state::models::Effort::Auto,
+            heiko_ui_state::models::Effort::Low,
+            heiko_ui_state::models::Effort::Medium,
+            heiko_ui_state::models::Effort::High,
+            heiko_ui_state::models::Effort::Max,
+        ];
+        for effort in efforts {
+            let active = s.selected_effort == effort;
+            let label = effort.label();
+            picker = picker.child(
+                row()
+                    .key(format!("pick-effort-{label}"))
+                    .role("button")
+                    .label(label)
+                    .focusable(true)
+                    .w_full()
+                    .min_w(0.0)
+                    .min_h(size::ROW)
+                    .px(sp(2.5))
+                    .py(sp(1.5))
+                    .center_y()
+                    .justify_between()
+                    .radius(radius::CONTROL)
+                    .fill(if active {
+                        t.card
+                    } else {
+                        rune::Color::TRANSPARENT
+                    })
+                    .hover_fill(t.card)
+                    .cursor(Cursor::Pointer)
+                    .on_press(move |state: &mut RuneShellState| {
+                        state.apply(ShellAction::SetEffort(effort));
+                    })
+                    .child(
+                        text(label)
+                            .font(text_style(Type::CONTROL))
+                            .color(if active { t.accent_text } else { t.text }),
+                    ),
+            );
+        }
+        container = container.child(picker);
+    }
+
+    if s.issue_picker_open && is_new {
+        let mut picker = col()
+            .key("issue-picker-popover")
+            .w_full()
+            .min_w(0.0)
+            .max_h(240.0)
+            .padding(sp(1.5))
+            .gap(sp(0.5))
+            .radius(radius::BOX)
+            .fill(t.raised)
+            .border(size::LINE, t.border_strong)
+            .scroll(ScrollSpec {
+                stick_bottom: false,
+            })
+            .motion(tok::motion::SNAPPY);
+        let none_active = s.selected_issue.is_none();
+        picker = picker.child(
+            row()
+                .key("pick-issue-none")
+                .role("button")
+                .label("No issue")
+                .focusable(true)
+                .w_full()
+                .min_w(0.0)
+                .min_h(size::ROW)
+                .px(sp(2.5))
+                .py(sp(1.5))
+                .center_y()
+                .radius(radius::CONTROL)
+                .fill(if none_active {
+                    t.card
+                } else {
+                    rune::Color::TRANSPARENT
+                })
+                .hover_fill(t.card)
+                .cursor(Cursor::Pointer)
+                .on_press(|state: &mut RuneShellState| {
+                    state.apply(ShellAction::SelectIssue(None));
+                })
+                .child(
+                    text("No issue").font(text_style(Type::CONTROL)).color(
+                        if none_active { t.accent_text } else { t.text },
+                    ),
+                ),
+        );
+        if let Some(proj_id) = s.selected_project.clone() {
+            let at = AtProject {
+                project: proj_id.into(),
+            };
+            for (_, book) in contributions_by(s, points::ISSUES, &at) {
+                for issue in book.issues.iter().take(16) {
+                    let id = issue.id.clone();
+                    let active =
+                        s.selected_issue.as_deref() == Some(id.as_str());
+                    picker = picker.child(
+                        row()
+                            .key(format!("pick-issue-{}", issue.id))
+                            .role("button")
+                            .label(issue.title.clone())
+                            .focusable(true)
+                            .w_full()
+                            .min_w(0.0)
+                            .min_h(size::ROW)
+                            .px(sp(2.5))
+                            .py(sp(1.5))
+                            .center_y()
+                            .justify_between()
+                            .gap(sp(2.0))
+                            .radius(radius::CONTROL)
+                            .fill(if active {
+                                t.card
+                            } else {
+                                rune::Color::TRANSPARENT
+                            })
+                            .hover_fill(t.card)
+                            .cursor(Cursor::Pointer)
+                            .on_press(move |state: &mut RuneShellState| {
+                                state.apply(ShellAction::SelectIssue(Some(
+                                    id.clone(),
+                                )));
+                            })
+                            .child(
+                                text(&issue.title)
+                                    .font(text_style(Type::CONTROL))
+                                    .color(if active {
+                                        t.accent_text
+                                    } else {
+                                        t.text
+                                    })
+                                    .truncate()
+                                    .grow(1.0)
+                                    .min_w(0.0),
+                            )
+                            .child(pieces::mono_pill(&issue.id, t)),
+                    );
+                }
+            }
+        }
+        container = container.child(picker);
+    }
+
+    if s.mention_picker_open && !s.repositories.is_empty() {
+        let mut picker = col()
+            .key("mention-popover")
+            .w_full()
+            .min_w(0.0)
+            .max_h(200.0)
+            .padding(sp(1.5))
+            .gap(sp(0.5))
+            .radius(radius::BOX)
+            .fill(t.raised)
+            .border(size::LINE, t.border_strong)
+            .scroll(ScrollSpec {
+                stick_bottom: false,
+            })
+            .motion(tok::motion::SNAPPY);
+        for repo in s.repositories.iter().take(12) {
+            let repo_name = repo.name.clone();
+            picker = picker.child(
+                row()
+                    .key(format!("mention-repo-{}", repo.name))
+                    .role("button")
+                    .label(repo.name.clone())
+                    .focusable(true)
+                    .w_full()
+                    .min_w(0.0)
+                    .min_h(size::ROW)
+                    .px(sp(2.5))
+                    .py(sp(1.5))
+                    .center_y()
+                    .radius(radius::CONTROL)
+                    .hover_fill(t.card)
+                    .cursor(Cursor::Pointer)
+                    .on_press(move |state: &mut RuneShellState| {
+                        let cur = state.composer.text.to_owned();
+                        let next = if cur.ends_with('@') {
+                            format!("{cur}{repo_name} ")
+                        } else if cur.is_empty() {
+                            format!("@{repo_name} ")
+                        } else {
+                            format!("{cur} @{repo_name} ")
+                        };
+                        state.set_composer_text(next);
+                        state.mention_picker_open = false;
+                    })
+                    .child(
+                        text(format!("@{}", repo.name))
+                            .font(text_style(Type::CONTROL))
+                            .color(t.text)
+                            .truncate(),
+                    ),
+            );
+        }
+        container = container.child(picker);
+    }
+
     let field_style = text_style(if is_new {
         Type::COMPOSER_LARGE
     } else {
@@ -1131,16 +1342,52 @@ fn composer_bar(
         .hover_fill(t.card)
         .on_press(|state: &mut RuneShellState| {
             state.model_picker_open = !state.model_picker_open;
+            state.effort_picker_open = false;
+            state.issue_picker_open = false;
+            state.mention_picker_open = false;
+        });
+
+    let effort_label = s.selected_effort.label();
+    let effort_btn = pieces::word(effort_label, t)
+        .key("composer-effort-picker")
+        .role("button")
+        .label(effort_label)
+        .focusable(true)
+        .cursor(Cursor::Pointer)
+        .hover_fill(t.card)
+        .on_press(|state: &mut RuneShellState| {
+            state.effort_picker_open = !state.effort_picker_open;
+            state.model_picker_open = false;
+            state.issue_picker_open = false;
+            state.mention_picker_open = false;
+        });
+
+    let issue_label = s
+        .selected_issue
+        .clone()
+        .unwrap_or_else(|| "no issue".to_owned());
+    let issue_btn = pieces::word(&issue_label, t)
+        .key("composer-issue-picker")
+        .role("button")
+        .label(issue_label)
+        .focusable(true)
+        .cursor(Cursor::Pointer)
+        .hover_fill(t.card)
+        .on_press(|state: &mut RuneShellState| {
+            state.issue_picker_open = !state.issue_picker_open;
+            state.model_picker_open = false;
+            state.effort_picker_open = false;
+            state.mention_picker_open = false;
         });
 
     let sentence = if is_new {
         pieces::with_sentence(
             [
                 Phrase::Said("for".to_owned()),
-                Phrase::Word(pieces::word("no issue", t)),
+                Phrase::Word(issue_btn),
                 Phrase::Said("with".to_owned()),
                 Phrase::Word(model_btn),
-                Phrase::Word(pieces::word("auto", t)),
+                Phrase::Word(effort_btn),
             ],
             t,
         )
@@ -1149,19 +1396,34 @@ fn composer_bar(
             [
                 Phrase::Said("with".to_owned()),
                 Phrase::Word(model_btn),
-                Phrase::Word(pieces::word("auto", t)),
+                Phrase::Word(effort_btn),
             ],
             t,
         )
     };
 
     let hints = vec![
-        pieces::kbd("@", t).cursor(Cursor::Pointer),
-        pieces::kbd("/", t).cursor(Cursor::Pointer).on_press(
-            |state: &mut RuneShellState| {
+        pieces::kbd("@", t)
+            .key("composer-mention-btn")
+            .role("button")
+            .label("Mention")
+            .focusable(true)
+            .cursor(Cursor::Pointer)
+            .on_press(|state: &mut RuneShellState| {
+                state.mention_picker_open = !state.mention_picker_open;
+                state.model_picker_open = false;
+                state.effort_picker_open = false;
+                state.issue_picker_open = false;
+            }),
+        pieces::kbd("/", t)
+            .key("composer-slash-btn")
+            .role("button")
+            .label("Slash commands")
+            .focusable(true)
+            .cursor(Cursor::Pointer)
+            .on_press(|state: &mut RuneShellState| {
                 state.set_composer_text("/");
-            },
-        ),
+            }),
     ];
 
     let btn_sz = if layout.is_phone() {
@@ -1187,12 +1449,14 @@ fn composer_bar(
 
     let mut actions = Vec::new();
     if is_new && !layout.is_phone() {
-        actions.push(pieces::btn(
-            "Save for later",
-            BtnKind::Secondary,
-            BtnSize::Base,
-            t,
-        ));
+        actions.push(
+            pieces::btn("Save for later", BtnKind::Secondary, BtnSize::Base, t)
+                .key("composer-save-later")
+                .focusable(true)
+                .on_press(|state: &mut RuneShellState| {
+                    state.apply(ShellAction::SaveForLater);
+                }),
+        );
     }
     actions.push(submit_btn);
 
@@ -2327,7 +2591,11 @@ pub fn inspector_panel(s: &RuneShellState) -> El {
                 &t,
             ))
             .child(pieces::prop_row("Model", pieces::pill(&run.model, &t), &t))
-            .child(pieces::prop_row("Mode", pieces::pill("auto", &t), &t))
+            .child(pieces::prop_row(
+                "Mode",
+                pieces::pill(s.selected_effort.label(), &t),
+                &t,
+            ))
             .child(pieces::prop_row(
                 "Agent",
                 text("coder")
@@ -2414,65 +2682,126 @@ pub fn inspector_panel(s: &RuneShellState) -> El {
         );
     }
 
-    let footer = col()
-        .w_full()
-        .min_w(0.0)
-        .child(
-            row()
-                .w_full()
-                .min_w(0.0)
-                .h(size::TOP_BAR)
-                .px(sp(4.5))
-                .center_y()
-                .justify_between()
-                .cursor(Cursor::Pointer)
-                .hover_fill(t.card)
-                .border_sides([size::LINE, 0.0, 0.0, 0.0], t.hairline)
-                .child(
-                    text("Details")
-                        .font(text_style(Type::CONTROL))
-                        .color(t.text_soft),
-                )
-                .child(icon(Icon::Chevron, IconSize::SMALL, t.dim)),
-        )
-        .child(
-            row()
-                .w_full()
-                .min_w(0.0)
-                .h(size::TOP_BAR)
-                .px(sp(4.5))
-                .center_y()
-                .justify_between()
-                .cursor(Cursor::Pointer)
-                .hover_fill(t.card)
-                .border_sides([size::LINE, 0.0, 0.0, 0.0], t.hairline)
-                .child(
-                    text("Events")
-                        .font(text_style(Type::CONTROL))
-                        .color(t.text_soft),
-                )
-                .child(
-                    row()
-                        .center_y()
-                        .gap(sp(2.0))
-                        .child(
-                            text("0")
-                                .font(text_style(Type::CAPTION))
-                                .color(t.dim),
-                        )
-                        .child(icon(Icon::Up, IconSize::SMALL, t.dim)),
-                ),
-        );
+    let event_count =
+        s.active_run().map(|run| run.transcript.len()).unwrap_or(0);
 
-    col()
+    let mut footer = col().w_full().min_w(0.0).child(
+        row()
+            .key("inspector-details-toggle")
+            .role("button")
+            .label("Details")
+            .focusable(true)
+            .w_full()
+            .min_w(0.0)
+            .h(size::TOP_BAR)
+            .px(sp(4.5))
+            .center_y()
+            .justify_between()
+            .cursor(Cursor::Pointer)
+            .hover_fill(t.card)
+            .border_sides([size::LINE, 0.0, 0.0, 0.0], t.hairline)
+            .on_press(|state: &mut RuneShellState| {
+                state.apply(ShellAction::ToggleInspectorDetails);
+            })
+            .child(
+                text("Details")
+                    .font(text_style(Type::CONTROL))
+                    .color(t.text_soft),
+            )
+            .child(icon(Icon::Chevron, IconSize::SMALL, t.dim)),
+    );
+
+    if s.inspector_events_open {
+        let mut events_list = col()
+            .key("inspector-events-list")
+            .w_full()
+            .min_w(0.0)
+            .max_h(180.0)
+            .px(sp(4.5))
+            .py(sp(2.0))
+            .gap(sp(1.0))
+            .border_sides([size::LINE, 0.0, 0.0, 0.0], t.hairline)
+            .scroll(ScrollSpec {
+                stick_bottom: false,
+            });
+        if let Some(run) = s.active_run()
+            && !run.transcript.is_empty()
+        {
+            for item in run.transcript.iter().rev().take(10) {
+                let summary = match item {
+                    TranscriptItem::User { body, .. } => {
+                        format!("User: {body}")
+                    }
+                    TranscriptItem::Assistant { body, .. } => {
+                        format!("Assistant: {body}")
+                    }
+                    TranscriptItem::Step { step, .. } => {
+                        format!("{} {}", step.verb, step.subject)
+                    }
+                };
+                events_list = events_list.child(
+                    text(summary)
+                        .font(text_style(Type::CAPTION))
+                        .color(t.muted)
+                        .truncate(),
+                );
+            }
+        } else {
+            events_list = events_list.child(
+                text("No events yet.")
+                    .font(text_style(Type::CAPTION))
+                    .color(t.dim),
+            );
+        }
+        footer = footer.child(events_list);
+    }
+
+    footer = footer.child(
+        row()
+            .key("inspector-events-toggle")
+            .role("button")
+            .label("Events")
+            .focusable(true)
+            .w_full()
+            .min_w(0.0)
+            .h(size::TOP_BAR)
+            .px(sp(4.5))
+            .center_y()
+            .justify_between()
+            .cursor(Cursor::Pointer)
+            .hover_fill(t.card)
+            .border_sides([size::LINE, 0.0, 0.0, 0.0], t.hairline)
+            .on_press(|state: &mut RuneShellState| {
+                state.apply(ShellAction::ToggleInspectorEvents);
+            })
+            .child(
+                text("Events")
+                    .font(text_style(Type::CONTROL))
+                    .color(t.text_soft),
+            )
+            .child(
+                row()
+                    .center_y()
+                    .gap(sp(2.0))
+                    .child(
+                        text(event_count.to_string())
+                            .font(text_style(Type::CAPTION))
+                            .color(t.dim),
+                    )
+                    .child(icon(Icon::Up, IconSize::SMALL, t.dim)),
+            ),
+    );
+
+    let mut panel = col()
         .key("shell-inspector")
         .w(size::PROPS)
         .h_full()
         .shrink_by(0.0)
         .min_h(0.0)
         .fill(t.bg)
-        .border_sides([0.0, 0.0, 0.0, size::LINE], t.hairline)
-        .child(upper)
-        .child(spacer())
-        .child(footer)
+        .border_sides([0.0, 0.0, 0.0, size::LINE], t.hairline);
+    if s.inspector_details_open {
+        panel = panel.child(upper);
+    }
+    panel.child(spacer()).child(footer)
 }

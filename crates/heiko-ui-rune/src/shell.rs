@@ -273,7 +273,13 @@ fn breadcrumb_bar(s: &RuneShellState, layout: ShellLayout, t: &Theme) -> El {
     }
 
     if is_run {
-        actions.push(top_bar_action("btn-fork", "Fork", t.text_soft, t));
+        actions.push(
+            top_bar_action("btn-fork", "Fork", t.text_soft, t).on_press(
+                |state: &mut RuneShellState| {
+                    state.apply(ShellAction::ForkActiveRun);
+                },
+            ),
+        );
         actions.push(
             top_bar_action("run-stop-btn", "Cancel the run", t.text_soft, t)
                 .on_press(|state: &mut RuneShellState| {
