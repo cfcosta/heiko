@@ -79,12 +79,26 @@ function M.entry(n, now)
 	end
 	-- What was tried for the problem, oldest first.
 	local said = { worked = "Worked", failed = "Failed", untested = "Untested" }
+	local attempt_lines = {}
 	for _, attempt in ipairs(n.attempts or {}) do
 		local line = said[attempt.outcome] .. ": " .. attempt.what
 		if attempt.evidence ~= nil then
 			line ..= " (" .. attempt.evidence .. ")"
 		end
 		table.insert(body, line)
+		local md_line = "- **" .. said[attempt.outcome] .. ":** " .. attempt.what
+		if attempt.evidence ~= nil then
+			md_line ..= " (`" .. attempt.evidence .. "`)"
+		end
+		table.insert(attempt_lines, md_line)
+	end
+	local detail_parts = {}
+	local trimmed_body = heiko.text.trim(n.body)
+	if trimmed_body ~= "" then
+		table.insert(detail_parts, trimmed_body)
+	end
+	if #attempt_lines > 0 then
+		table.insert(detail_parts, table.concat(attempt_lines, "\n"))
 	end
 	local seen, paths = {}, {}
 	local function path(p)
@@ -108,14 +122,20 @@ function M.entry(n, now)
 			table.insert(links, { to = link.to, why = link.why or (string.gsub(link.type, "_", " ")) })
 		end
 	end
+	local by = by_of(n.source)
 	return {
 		id = n.id,
 		title = n.title,
 		kind = n.type,
+		stale = n.stale,
+		description = n.description ~= "" and n.description or nil,
+		detail_body = table.concat(detail_parts, "\n\n"),
 		body = body,
 		links = links,
 		paths = paths,
-		written_by = n.type .. " " .. by_of(n.source) .. (n.source.model and (", on " .. n.source.model) or ""),
+		by = by,
+		model = n.source.model,
+		written_by = n.type .. " " .. by .. (n.source.model and (", on " .. n.source.model) or ""),
 		edited = M.ago(now, n.updated),
 	}
 end
@@ -186,21 +206,17 @@ local function backlinks(book, id)
 	return out
 end
 
--- The first sentence, for lists.
+-- The first sentence, trimmed to a scannable length, for lists.
 local function snippet(n)
-	local first = n.body[1] or ""
+	local first = n.description or n.body[1] or ""
 	local stop = string.find(first, ". ", 1, true)
-	return stop and string.sub(first, 1, stop + 1) or first
-end
-
--- A note's page: the scope's, of the page it is drawn on.
-local function note_link(label, id)
-	return ui.link(label, "notes", { params = { note = id } })
-end
-
--- The list of every note.
-local function list_link(label)
-	return ui.link(label, "notes", {})
+	local short = stop and string.sub(first, 1, stop) or first
+	if #short > 160 then
+		local cut = string.sub(short, 1, 159)
+		local space = string.match(cut, "^(.*)%s+%S*$")
+		short = (space and #space >= 80 and space or cut) .. "…"
+	end
+	return short
 end
 
 local PLURALS = {
@@ -278,6 +294,9 @@ function M.list_tree(book, top, query, button)
 	for _, piece in ipairs(rest) do
 		table.insert(children, piece)
 	end
+	if #rest > 0 then
+		table.insert(children, ui.gap("small"))
+	end
 	local function tab(name, kind)
 		local count, rows = 0, {}
 		for _, n in ipairs(book) do
@@ -310,11 +329,25 @@ function M.yours()
 	return ui.header("Your notes")
 end
 
--- A row for each of `links`: the note, opening it, and why.
+-- A row for each of `links`: the note, opening it, with its kind and why.
 local function link_rows(links)
 	local out = {}
 	for _, link in ipairs(links) do
-		table.insert(out, ui.row({ note_link(link.note.title, link.note.id), ui.toned("why: " .. link.why, "neutral") }))
+		local trailing = {}
+		if link.note.kind and link.note.kind ~= "" then
+			table.insert(trailing, ui.pill(link.note.kind))
+		end
+		if link.why and link.why ~= "" then
+			table.insert(trailing, ui.toned(link.why, "neutral"))
+		end
+		table.insert(
+			out,
+			ui.change(link.note.title, {
+				trailing = trailing,
+				page = "notes",
+				params = { note = link.note.id },
+			})
+		)
 	end
 	return out
 end
@@ -324,7 +357,8 @@ end
 local ABOVE = { { 0.22, 0.2 }, { 0.78, 0.26 }, { 0.5, 0.06 } }
 local BELOW = { { 0.22, 0.7 }, { 0.5, 0.82 }, { 0.78, 0.66 } }
 
--- The note's links out and in, as a small map and as lists.
+-- The note's links out and in, as a small map and as lists. When the note
+-- has no neighbors yet, omit the empty graph canvas and zero-count footers.
 local function neighborhood(book, n)
 	local out = {}
 	for _, link in ipairs(n.links) do
@@ -334,6 +368,9 @@ local function neighborhood(book, n)
 		end
 	end
 	local back = backlinks(book, n.id)
+	if #out == 0 and #back == 0 then
+		return { ui.gap("small"), ui.toned("No linked notes yet.", "neutral") }
+	end
 	local nodes = { { id = "note", x = 0.5, y = 0.5, tone = "neutral", focus = true } }
 	local edges = {}
 	local spots = {}
@@ -361,36 +398,74 @@ local function neighborhood(book, n)
 		})
 	end
 	local lists = {
+		ui.gap("small"),
 		ui.heading("Neighborhood"),
-		ui.graph(nodes, edges, 12.5),
-		ui.heading("Links out · " .. #out),
+		ui.card({ ui.graph(nodes, edges, 11) }),
 	}
-	for _, piece in ipairs(link_rows(out)) do
-		table.insert(lists, piece)
+	if #out > 0 then
+		table.insert(lists, ui.gap("small"))
+		table.insert(lists, ui.heading("Links out · " .. #out))
+		table.insert(lists, ui.card(link_rows(out)))
 	end
-	table.insert(lists, ui.heading("Backlinks · " .. #back))
-	for _, piece in ipairs(link_rows(back)) do
-		table.insert(lists, piece)
+	if #back > 0 then
+		table.insert(lists, ui.gap("small"))
+		table.insert(lists, ui.heading("Backlinks · " .. #back))
+		table.insert(lists, ui.card(link_rows(back)))
 	end
 	return lists
 end
 
--- A note: the way back, who wrote it and when, its title and text, the
--- files it is about, and its links out and in.
-function M.note_tree(book, n)
-	local children = {
-		list_link("all notes"),
-		ui.mono(n.id .. " · " .. n.written_by .. " · edited " .. n.edited),
-		ui.title(n.title),
-		ui.markdown(table.concat(n.body, "\n\n")),
+-- A note: a clean top bar with back navigation and quiet metadata, the
+-- title, lead summary, Markdown body and referenced paths framed in a
+-- reading card, and its linked neighborhood below when non-empty.
+function M.note_tree(book, n, project)
+	local back_args = project and { page = "notes", project = project } or { page = "notes" }
+	local top_bar = {
+		ui.button("All notes", "heiko.open", back_args, "plain", "back", "small"),
+		ui.spacer(),
+		ui.pill(n.kind),
 	}
-	if #n.paths > 0 then
-		local paths = {}
-		for _, p in ipairs(n.paths) do
-			table.insert(paths, ui.pill(p, true))
-		end
-		table.insert(children, ui.row(paths))
+	if n.repository then
+		table.insert(top_bar, ui.pill(n.repository, true))
 	end
+	if n.by then
+		table.insert(top_bar, ui.toned(n.by, "neutral"))
+	elseif n.written_by then
+		table.insert(top_bar, ui.toned(n.written_by, "neutral"))
+	end
+	if n.model then
+		table.insert(top_bar, ui.num(n.model))
+	end
+	table.insert(top_bar, ui.num("edited " .. n.edited))
+
+	local article = {}
+	if n.stale ~= nil then
+		table.insert(article, ui.toned("May be stale: " .. n.stale .. ".", "warn"))
+	end
+	local body_md = n.detail_body
+	if body_md == nil then
+		body_md = table.concat(n.body or {}, "\n\n")
+	end
+	table.insert(article, ui.title(n.title, n.description))
+	if body_md ~= "" then
+		table.insert(article, ui.rule())
+		table.insert(article, ui.markdown(body_md))
+	end
+	table.insert(article, ui.rule())
+	local foot = {}
+	for _, p in ipairs(n.paths or {}) do
+		table.insert(foot, ui.pill(p, true))
+	end
+	if #foot > 0 then
+		table.insert(foot, ui.spacer())
+	end
+	table.insert(foot, ui.toned(n.id, "neutral", true))
+	table.insert(article, ui.row(foot))
+
+	local children = {
+		ui.row(top_bar),
+		ui.card(article),
+	}
 	for _, piece in ipairs(neighborhood(book, n)) do
 		table.insert(children, piece)
 	end
@@ -401,7 +476,7 @@ end
 function M.page(book, params, top, button)
 	local open = params.note and find(book, params.note)
 	if open then
-		return M.note_tree(book, open)
+		return M.note_tree(book, open, params.project)
 	end
 	local query = (params.drafts or {})[M.SEARCH] or ""
 	return M.list_tree(book, top, query, button)

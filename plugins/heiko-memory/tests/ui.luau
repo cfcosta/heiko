@@ -457,14 +457,32 @@ t.case("a project's notes page lists, filters, searches and opens its notes", fu
 	t.equal(find(none, "empty").text, "No notes match.")
 
 	local open = run:page("notes", { note = "lanes-drain" })
+	local back = find(open, "button", "All notes")
+	t.equal(back ~= nil, true, "back to all notes button")
+	t.equal(back.action, "heiko.open")
+	t.equal(back.icon, "back")
 	t.equal(find(open, "title").text, "lanes drain")
-	t.equal(shows(open, "lanes-drain · fact by the agent, on test · edited just now"), true, "who wrote it, and when")
-	t.equal(find(open, "pill").text, "src/lane.rs")
+	t.equal(find(open, "title").subtitle, "about lanes drain")
+	t.equal(find(open, "pill", "fact") ~= nil, true, "kind pill")
+	t.equal(shows(open, "by the agent"), true, "who wrote it")
+	t.equal(shows(open, "test"), true, "model")
+	t.equal(shows(open, "edited just now"), true, "when it was edited")
+	t.equal(shows(open, "lanes-drain"), true, "quiet slug")
+	t.equal(find(open, "pill", "src/lane.rs") ~= nil, true, "file path pill")
+	t.equal(shows(open, "Links out"), false, "no empty links out section")
 	t.equal(shows(open, "Backlinks · 1"), true, "its backlink")
-	t.equal(shows(open, "why: it says when"), true, "why it links")
+	t.equal(shows(open, "it says when"), true, "why it links")
 	local graph = find(open, "graph")
 	t.equal(#graph.nodes, 2)
 	t.equal(graph.nodes[2].to.params, { note = "cache-keys" })
+
+	write(run, fact("isolated note"))
+	local alone = run:page("notes", { note = "isolated-note" })
+	t.equal(find(alone, "graph"), nil, "no empty neighborhood graph without links")
+	t.equal(shows(alone, "Neighborhood"), false, "no neighborhood heading without links")
+	t.equal(shows(alone, "Links out"), false, "no links out heading without links")
+	t.equal(shows(alone, "Backlinks"), false, "no backlinks heading without links")
+	t.equal(shows(alone, "No linked notes yet."), true, "quiet empty-links notice")
 
 	local empty = run_with():page("notes", {})
 	t.equal(find(empty, "empty").text, "No notes yet.")
@@ -497,7 +515,8 @@ t.case("an imported note says where it came from", function()
 	t.equal(#ids, 1)
 	run:action("act", { act = { act = "keep", ids = ids } })
 	local page = run:page("notes", { note = "make-check" })
-	t.equal(shows(page, "fact from Claude Code"), true, "from Claude Code")
+	t.equal(find(page, "pill", "fact") ~= nil, true, "kind pill")
+	t.equal(shows(page, "from Claude Code"), true, "from Claude Code")
 	t.equal(shows(run:app_page_of("import", {}), "Kept 1 note."), true, "what keeping did")
 end)
 
@@ -690,5 +709,119 @@ t.screen("the notes page lays out cleanly on the desktop and a phone", function(
 		app:assert_layout_clean()
 		app:assert_visible("All")
 		app:assert_visible("Gotchas")
+	end
+end)
+
+-- A note detail page lays out cleanly both when it has linked neighbors
+-- (showing its reading card, neighborhood map, and link lists) and when
+-- it is isolated (omitting the empty graph canvas).
+t.screen("the note detail page lays out cleanly on desktop and phone", function(app)
+	local run = run_with()
+	write(run, fact("Spread reconnects with jitter", { type = "decision" }))
+	write(run, fact("Rotation must drain lanes first", {
+		type = "gotcha",
+		links = {
+			{ to = "crates/heiko-ai/src/ws/proto/pool.rs", type = "about" },
+			{ to = "spread-reconnects-with-jitter", type = "refines", why = "jitter moves the deadline" },
+		},
+	}))
+	write(run, fact("Standalone note without links", { type = "fact" }))
+	local linked = run:page("notes", { note = "rotation-must-drain-lanes-first" })
+	local alone = run:page("notes", { note = "standalone-note-without-links" })
+	for _, size in ipairs({ "desktop", "phone" }) do
+		app[size](app)
+		app:render_tree(linked)
+		app:assert_layout_clean()
+		app:assert_visible("All notes")
+		app:assert_visible("Rotation must drain lanes first")
+		app:assert_visible("Neighborhood")
+		app:render_tree(alone)
+		app:assert_layout_clean()
+		app:assert_visible("Standalone note without links")
+		app:assert_visible("No linked notes yet.")
+	end
+end)
+
+-- Recalled and saved notes in the run transcript align cleanly on the spine
+-- on both desktop and phone, collapsed and expanded.
+t.screen("recalled and saved notes lay out cleanly in the run transcript", function(app)
+	local recalled = ui_notes.mark({
+		kind = "recalled",
+		notes = { { id = "retries", title = "Retries" } },
+	}, "heiko-agent", function(id)
+		return id
+	end)
+	local saved = ui_notes.mark({
+		kind = "saved",
+		calls = { { details = { id = "jitter", title = "Spread reconnects with jitter" } } },
+	}, "heiko-agent", function(id)
+		return id
+	end)
+
+	app:open("run")
+	app:run_event({
+		PluginReport = {
+			run = "retry-after",
+			plugin = "heiko-luau-plugins",
+			body = {
+				kind = "view",
+				plugin = "heiko-memory",
+				view = { notes = { m0 = recalled } },
+			},
+		},
+	})
+	app:run_event({
+		ToolStart = {
+			run = "retry-after",
+			call_id = "mem-spine-check",
+			tool = "read",
+			args = { path = "src/lib.rs" },
+		},
+	})
+	app:run_event({
+		PluginReport = {
+			run = "retry-after",
+			plugin = "heiko-luau-plugins",
+			body = {
+				kind = "view",
+				plugin = "heiko-memory",
+				view = { notes = { m0 = recalled, m1 = saved } },
+			},
+		},
+	})
+
+	for _, size in ipairs({ "desktop", "phone" }) do
+		app[size](app)
+		app:assert_text("Recalled 1 note")
+		app:assert_text("Saved 1 note")
+		app:assert_layout_clean()
+
+		-- Both memory rows share the same spine-aligned x-offset as tool steps.
+		local elements = app:elements()
+		local tool_x, memory_x, recalled_x, saved_x
+		for _, el in ipairs(elements) do
+			if el.text == "read" then
+				tool_x = el.x
+			elseif el.text == "memory" and memory_x == nil then
+				memory_x = el.x
+			elseif el.text == "Recalled 1 note" then
+				recalled_x = el.x
+			elseif el.text == "Saved 1 note" then
+				saved_x = el.x
+			end
+		end
+		t.equal(tool_x ~= nil, true, "tool verb found on " .. size)
+		t.equal(memory_x, tool_x, "memory verb aligns with tool verb on " .. size)
+		t.equal(recalled_x ~= nil, true, "recalled subject found on " .. size)
+		t.equal(saved_x ~= nil, true, "saved subject found on " .. size)
+		t.equal(recalled_x > tool_x, true, "recalled subject sits right of spine verb on " .. size)
+		t.equal(saved_x > tool_x, true, "saved subject sits right of spine verb on " .. size)
+
+		-- Expanding a memory note reveals its indented link cleanly, then collapses again.
+		app:click("Recalled 1 note")
+		app:assert_text("Retries")
+		app:assert_layout_clean()
+		app:click("Recalled 1 note")
+		app:assert_layout_clean()
 	end
 end)

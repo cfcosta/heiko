@@ -1227,6 +1227,10 @@
           "piece": "stack"
         },
         {
+          "piece": "gap",
+          "size": "small"
+        },
+        {
           "before": [
             {
               "focus": null,
@@ -1264,7 +1268,7 @@
                       "links": null,
                       "piece": "note",
                       "pill": "gotcha",
-                      "text": "PDFs made from scans come in with empty pages. ",
+                      "text": "PDFs made from scans come in with empty pages.",
                       "title": "Scanned pages have no text layer",
                       "to": {
                         "page": "notes",
@@ -1279,7 +1283,7 @@
                       "links": "1 link",
                       "piece": "note",
                       "pill": "decision",
-                      "text": "ColBERT reranking costs grow with the candidate list. ",
+                      "text": "ColBERT reranking costs grow with the candidate list.",
                       "title": "Rerank only the top 50",
                       "to": {
                         "page": "notes",
@@ -1331,7 +1335,7 @@
                       "links": "1 link",
                       "piece": "note",
                       "pill": "decision",
-                      "text": "ColBERT reranking costs grow with the candidate list. ",
+                      "text": "ColBERT reranking costs grow with the candidate list.",
                       "title": "Rerank only the top 50",
                       "to": {
                         "page": "notes",
@@ -1357,7 +1361,7 @@
                       "links": null,
                       "piece": "note",
                       "pill": "gotcha",
-                      "text": "PDFs made from scans come in with empty pages. ",
+                      "text": "PDFs made from scans come in with empty pages.",
                       "title": "Scanned pages have no text layer",
                       "to": {
                         "page": "notes",
@@ -1419,7 +1423,7 @@
                       "links": "1 link",
                       "piece": "note",
                       "pill": "fact",
-                      "text": "429 means we sent too much; 503 means they are overloaded. ",
+                      "text": "429 means we sent too much; 503 means they are overloaded.",
                       "title": "429 vs 503 in the Responses API",
                       "to": {
                         "page": "notes",
@@ -1434,7 +1438,7 @@
                       "links": "2 links",
                       "piece": "note",
                       "pill": "decision",
-                      "text": "Connections opened together expire together unless the deadline moves. ",
+                      "text": "Connections opened together expire together unless the deadline moves.",
                       "title": "Spread reconnects with jitter",
                       "to": {
                         "page": "notes",
@@ -1449,7 +1453,7 @@
                       "links": "1 link",
                       "piece": "note",
                       "pill": "fact",
-                      "text": "The pool enforces the limit per socket, not per client. ",
+                      "text": "The pool enforces the limit per socket, not per client.",
                       "title": "16 in flight per connection",
                       "to": {
                         "page": "notes",
@@ -1464,7 +1468,7 @@
                       "links": "2 links",
                       "piece": "note",
                       "pill": "decision",
-                      "text": "When the server sends retry-after, it wins over our backoff, capped at max_delay. ",
+                      "text": "When the server sends retry-after, it wins over our backoff, capped at max_delay.",
                       "title": "Retry policy honors server hints",
                       "to": {
                         "page": "notes",
@@ -1479,7 +1483,7 @@
                       "links": "1 link",
                       "piece": "note",
                       "pill": "gotcha",
-                      "text": "Any edit to the transcript breaks the delta chain once. ",
+                      "text": "Any edit to the transcript breaks the delta chain once.",
                       "title": "Rewrites force one full resend",
                       "to": {
                         "page": "notes",
@@ -1494,7 +1498,7 @@
                       "links": "5 links",
                       "piece": "note",
                       "pill": "gotcha",
-                      "text": "A connection that is past its deadline can still carry lanes with a response in flight. ",
+                      "text": "A connection that is past its deadline can still carry lanes with a response in flight.",
                       "title": "Rotation must drain lanes first",
                       "to": {
                         "page": "notes",
@@ -1509,7 +1513,7 @@
                       "links": "2 links",
                       "piece": "note",
                       "pill": "fact",
-                      "text": "The Responses API needs both halves to resume a tool call. ",
+                      "text": "The Responses API needs both halves to resume a tool call.",
                       "title": "Continuation ids are call_id|item_id",
                       "to": {
                         "page": "notes",
@@ -1524,7 +1528,7 @@
                       "links": null,
                       "piece": "note",
                       "pill": "convention",
-                      "text": "heiko-testing runs a fake Responses server over WebSocket. ",
+                      "text": "heiko-testing runs a fake Responses server over WebSocket.",
                       "title": "Tests use the fake OpenAI server",
                       "to": {
                         "page": "notes",
@@ -1550,7 +1554,7 @@
                       "links": "1 link",
                       "piece": "note",
                       "pill": "fact",
-                      "text": "429 means we sent too much; 503 means they are overloaded. ",
+                      "text": "429 means we sent too much; 503 means they are overloaded.",
                       "title": "429 vs 503 in the Responses API",
                       "to": {
                         "page": "notes",
@@ -1565,7 +1569,7 @@
                       "links": "1 link",
                       "piece": "note",
                       "pill": "fact",
-                      "text": "The pool enforces the limit per socket, not per client. ",
+                      "text": "The pool enforces the limit per socket, not per client.",
                       "title": "16 in flight per connection",
                       "to": {
                         "page": "notes",
@@ -1580,7 +1584,7 @@
                       "links": "2 links",
                       "piece": "note",
                       "pill": "fact",
-                      "text": "The Responses API needs both halves to resume a tool call. ",
+                      "text": "The Responses API needs both halves to resume a tool call.",
                       "title": "Continuation ids are call_id|item_id",
                       "to": {
                         "page": "notes",
@@ -1606,7 +1610,7 @@
                       "links": null,
                       "piece": "note",
                       "pill": "convention",
-                      "text": "heiko-testing runs a fake Responses server over WebSocket. ",
+                      "text": "heiko-testing runs a fake Responses server over WebSocket.",
                       "title": "Tests use the fake OpenAI server",
                       "to": {
                         "page": "notes",
@@ -1632,7 +1636,7 @@
                       "links": "2 links",
                       "piece": "note",
                       "pill": "decision",
-                      "text": "Connections opened together expire together unless the deadline moves. ",
+                      "text": "Connections opened together expire together unless the deadline moves.",
                       "title": "Spread reconnects with jitter",
                       "to": {
                         "page": "notes",
@@ -1647,7 +1651,7 @@
                       "links": "2 links",
                       "piece": "note",
                       "pill": "decision",
-                      "text": "When the server sends retry-after, it wins over our backoff, capped at max_delay. ",
+                      "text": "When the server sends retry-after, it wins over our backoff, capped at max_delay.",
                       "title": "Retry policy honors server hints",
                       "to": {
                         "page": "notes",
@@ -1673,7 +1677,7 @@
                       "links": "1 link",
                       "piece": "note",
                       "pill": "gotcha",
-                      "text": "Any edit to the transcript breaks the delta chain once. ",
+                      "text": "Any edit to the transcript breaks the delta chain once.",
                       "title": "Rewrites force one full resend",
                       "to": {
                         "page": "notes",
@@ -1688,7 +1692,7 @@
                       "links": "5 links",
                       "piece": "note",
                       "pill": "gotcha",
-                      "text": "A connection that is past its deadline can still carry lanes with a response in flight. ",
+                      "text": "A connection that is past its deadline can still carry lanes with a response in flight.",
                       "title": "Rotation must drain lanes first",
                       "to": {
                         "page": "notes",
@@ -1712,157 +1716,215 @@
     "heiko-agent/rotation-must-drain-lanes-first": {
       "children": [
         {
-          "label": "all notes",
-          "piece": "link",
-          "to": {
-            "page": "notes",
-            "params": {},
-            "plugin": null
-          }
-        },
-        {
-          "piece": "mono",
-          "text": "rotation-must-drain-lanes-first · gotcha by the agent, on gpt-6.2-sol · edited 7 days ago"
-        },
-        {
-          "piece": "title",
-          "subtitle": null,
-          "text": "Rotation must drain lanes first"
-        },
-        {
-          "piece": "markdown",
-          "text": "A connection that is past its deadline can still carry lanes with a response in flight. Retiring it right away breaks their continuation: the next request would name a `previous_response_id` that the new socket has never seen.\n\nSo the pool marks the connection as draining, sends no new lanes to it, and closes it when its last lane finishes.\n\nJitter on the deadline only moves when draining starts. It does not replace it.\n\nFailed: Close the socket as soon as its deadline passes and retry in-flight lanes (continuation::tests::survives_rotation failed with unknown previous_response_id)\n\nWorked: Mark expired sockets draining and close only after the last lane finishes (cargo nextest run -p heiko-ai ws:: (52 passed))"
+          "children": [
+            {
+              "action": "heiko.open",
+              "args": {
+                "page": "notes"
+              },
+              "icon": "back",
+              "kind": "plain",
+              "label": "All notes",
+              "piece": "button",
+              "size": "small"
+            },
+            {
+              "piece": "spacer"
+            },
+            {
+              "mono": false,
+              "piece": "pill",
+              "text": "gotcha"
+            },
+            {
+              "mono": false,
+              "piece": "toned",
+              "text": "by the agent",
+              "tone": "neutral"
+            },
+            {
+              "piece": "num",
+              "text": "gpt-6.2-sol"
+            },
+            {
+              "piece": "num",
+              "text": "edited 7 days ago"
+            }
+          ],
+          "piece": "row"
         },
         {
           "children": [
             {
-              "mono": true,
-              "piece": "pill",
-              "text": "crates/heiko-ai/src/ws/proto/lane.rs"
+              "piece": "title",
+              "subtitle": "A connection that is past its deadline can still carry lanes with a response in flight. Retiring it right away breaks their continuation: the next request would name a `previous_response_id` that the new socket has never seen.",
+              "text": "Rotation must drain lanes first"
             },
             {
-              "mono": true,
-              "piece": "pill",
-              "text": "crates/heiko-ai/src/ws/proto/pool.rs"
+              "piece": "rule"
+            },
+            {
+              "piece": "markdown",
+              "text": "So the pool marks the connection as draining, sends no new lanes to it, and closes it when its last lane finishes.\n\nJitter on the deadline only moves when draining starts. It does not replace it.\n\n- **Failed:** Close the socket as soon as its deadline passes and retry in-flight lanes (`continuation::tests::survives_rotation failed with unknown previous_response_id`)\n- **Worked:** Mark expired sockets draining and close only after the last lane finishes (`cargo nextest run -p heiko-ai ws:: (52 passed)`)"
+            },
+            {
+              "piece": "rule"
+            },
+            {
+              "children": [
+                {
+                  "mono": true,
+                  "piece": "pill",
+                  "text": "crates/heiko-ai/src/ws/proto/lane.rs"
+                },
+                {
+                  "mono": true,
+                  "piece": "pill",
+                  "text": "crates/heiko-ai/src/ws/proto/pool.rs"
+                },
+                {
+                  "piece": "spacer"
+                },
+                {
+                  "mono": true,
+                  "piece": "toned",
+                  "text": "rotation-must-drain-lanes-first",
+                  "tone": "neutral"
+                }
+              ],
+              "piece": "row"
             }
           ],
-          "piece": "row"
+          "piece": "card"
+        },
+        {
+          "piece": "gap",
+          "size": "small"
         },
         {
           "piece": "heading",
           "text": "Neighborhood"
         },
         {
-          "edges": [
-            [
-              "note",
-              "out-0"
-            ],
-            [
-              "note",
-              "out-1"
-            ],
-            [
-              "note",
-              "back-2"
-            ],
-            [
-              "note",
-              "back-3"
-            ],
-            [
-              "note",
-              "back-4"
-            ]
-          ],
-          "height": 12.5,
-          "nodes": [
+          "children": [
             {
-              "focus": true,
-              "id": "note",
-              "label": null,
-              "to": null,
-              "tone": "neutral",
-              "x": 0.5,
-              "y": 0.5
-            },
-            {
-              "focus": false,
-              "id": "out-0",
-              "label": "Continuation ids are call_id|item_id",
-              "to": {
-                "page": "notes",
-                "params": {
-                  "note": "continuation-ids-are-call-id-item-id"
+              "edges": [
+                [
+                  "note",
+                  "out-0"
+                ],
+                [
+                  "note",
+                  "out-1"
+                ],
+                [
+                  "note",
+                  "back-2"
+                ],
+                [
+                  "note",
+                  "back-3"
+                ],
+                [
+                  "note",
+                  "back-4"
+                ]
+              ],
+              "height": 11,
+              "nodes": [
+                {
+                  "focus": true,
+                  "id": "note",
+                  "label": null,
+                  "to": null,
+                  "tone": "neutral",
+                  "x": 0.5,
+                  "y": 0.5
                 },
-                "plugin": null
-              },
-              "tone": "info",
-              "x": 0.22,
-              "y": 0.2
-            },
-            {
-              "focus": false,
-              "id": "out-1",
-              "label": "Spread reconnects with jitter",
-              "to": {
-                "page": "notes",
-                "params": {
-                  "note": "spread-reconnects-with-jitter"
+                {
+                  "focus": false,
+                  "id": "out-0",
+                  "label": "Continuation ids are call_id|item_id",
+                  "to": {
+                    "page": "notes",
+                    "params": {
+                      "note": "continuation-ids-are-call-id-item-id"
+                    },
+                    "plugin": null
+                  },
+                  "tone": "info",
+                  "x": 0.22,
+                  "y": 0.2
                 },
-                "plugin": null
-              },
-              "tone": "info",
-              "x": 0.78,
-              "y": 0.26
-            },
-            {
-              "focus": false,
-              "id": "back-2",
-              "label": "Spread reconnects with jitter",
-              "to": {
-                "page": "notes",
-                "params": {
-                  "note": "spread-reconnects-with-jitter"
+                {
+                  "focus": false,
+                  "id": "out-1",
+                  "label": "Spread reconnects with jitter",
+                  "to": {
+                    "page": "notes",
+                    "params": {
+                      "note": "spread-reconnects-with-jitter"
+                    },
+                    "plugin": null
+                  },
+                  "tone": "info",
+                  "x": 0.78,
+                  "y": 0.26
                 },
-                "plugin": null
-              },
-              "tone": "neutral",
-              "x": 0.22,
-              "y": 0.7
-            },
-            {
-              "focus": false,
-              "id": "back-3",
-              "label": "16 in flight per connection",
-              "to": {
-                "page": "notes",
-                "params": {
-                  "note": "16-in-flight-per-connection"
+                {
+                  "focus": false,
+                  "id": "back-2",
+                  "label": "Spread reconnects with jitter",
+                  "to": {
+                    "page": "notes",
+                    "params": {
+                      "note": "spread-reconnects-with-jitter"
+                    },
+                    "plugin": null
+                  },
+                  "tone": "neutral",
+                  "x": 0.22,
+                  "y": 0.7
                 },
-                "plugin": null
-              },
-              "tone": "neutral",
-              "x": 0.5,
-              "y": 0.82
-            },
-            {
-              "focus": false,
-              "id": "back-4",
-              "label": "Rewrites force one full resend",
-              "to": {
-                "page": "notes",
-                "params": {
-                  "note": "rewrites-force-one-full-resend"
+                {
+                  "focus": false,
+                  "id": "back-3",
+                  "label": "16 in flight per connection",
+                  "to": {
+                    "page": "notes",
+                    "params": {
+                      "note": "16-in-flight-per-connection"
+                    },
+                    "plugin": null
+                  },
+                  "tone": "neutral",
+                  "x": 0.5,
+                  "y": 0.82
                 },
-                "plugin": null
-              },
-              "tone": "neutral",
-              "x": 0.78,
-              "y": 0.66
+                {
+                  "focus": false,
+                  "id": "back-4",
+                  "label": "Rewrites force one full resend",
+                  "to": {
+                    "page": "notes",
+                    "params": {
+                      "note": "rewrites-force-one-full-resend"
+                    },
+                    "plugin": null
+                  },
+                  "tone": "neutral",
+                  "x": 0.78,
+                  "y": 0.66
+                }
+              ],
+              "piece": "graph"
             }
           ],
-          "piece": "graph"
+          "piece": "card"
+        },
+        {
+          "piece": "gap",
+          "size": "small"
         },
         {
           "piece": "heading",
@@ -1871,46 +1933,59 @@
         {
           "children": [
             {
-              "label": "Continuation ids are call_id|item_id",
-              "piece": "link",
+              "piece": "change",
+              "title": "Continuation ids are call_id|item_id",
               "to": {
                 "page": "notes",
                 "params": {
                   "note": "continuation-ids-are-call-id-item-id"
                 },
                 "plugin": null
-              }
+              },
+              "trailing": [
+                {
+                  "mono": false,
+                  "piece": "pill",
+                  "text": "fact"
+                },
+                {
+                  "mono": false,
+                  "piece": "toned",
+                  "text": "how a lane knows what it continues",
+                  "tone": "neutral"
+                }
+              ]
             },
             {
-              "mono": false,
-              "piece": "toned",
-              "text": "why: how a lane knows what it continues",
-              "tone": "neutral"
-            }
-          ],
-          "piece": "row"
-        },
-        {
-          "children": [
-            {
-              "label": "Spread reconnects with jitter",
-              "piece": "link",
+              "piece": "change",
+              "title": "Spread reconnects with jitter",
               "to": {
                 "page": "notes",
                 "params": {
                   "note": "spread-reconnects-with-jitter"
                 },
                 "plugin": null
-              }
-            },
-            {
-              "mono": false,
-              "piece": "toned",
-              "text": "why: jitter moves the deadline",
-              "tone": "neutral"
+              },
+              "trailing": [
+                {
+                  "mono": false,
+                  "piece": "pill",
+                  "text": "decision"
+                },
+                {
+                  "mono": false,
+                  "piece": "toned",
+                  "text": "jitter moves the deadline",
+                  "tone": "neutral"
+                }
+              ]
             }
           ],
-          "piece": "row"
+          "piece": "card"
+        },
+        {
+          "piece": "gap",
+          "size": "small"
         },
         {
           "piece": "heading",
@@ -1919,68 +1994,79 @@
         {
           "children": [
             {
-              "label": "Spread reconnects with jitter",
-              "piece": "link",
+              "piece": "change",
+              "title": "Spread reconnects with jitter",
               "to": {
                 "page": "notes",
                 "params": {
                   "note": "spread-reconnects-with-jitter"
                 },
                 "plugin": null
-              }
+              },
+              "trailing": [
+                {
+                  "mono": false,
+                  "piece": "pill",
+                  "text": "decision"
+                },
+                {
+                  "mono": false,
+                  "piece": "toned",
+                  "text": "draining still applies",
+                  "tone": "neutral"
+                }
+              ]
             },
             {
-              "mono": false,
-              "piece": "toned",
-              "text": "why: draining still applies",
-              "tone": "neutral"
-            }
-          ],
-          "piece": "row"
-        },
-        {
-          "children": [
-            {
-              "label": "16 in flight per connection",
-              "piece": "link",
+              "piece": "change",
+              "title": "16 in flight per connection",
               "to": {
                 "page": "notes",
                 "params": {
                   "note": "16-in-flight-per-connection"
                 },
                 "plugin": null
-              }
+              },
+              "trailing": [
+                {
+                  "mono": false,
+                  "piece": "pill",
+                  "text": "fact"
+                },
+                {
+                  "mono": false,
+                  "piece": "toned",
+                  "text": "draining sockets still count",
+                  "tone": "neutral"
+                }
+              ]
             },
             {
-              "mono": false,
-              "piece": "toned",
-              "text": "why: draining sockets still count",
-              "tone": "neutral"
-            }
-          ],
-          "piece": "row"
-        },
-        {
-          "children": [
-            {
-              "label": "Rewrites force one full resend",
-              "piece": "link",
+              "piece": "change",
+              "title": "Rewrites force one full resend",
               "to": {
                 "page": "notes",
                 "params": {
                   "note": "rewrites-force-one-full-resend"
                 },
                 "plugin": null
-              }
-            },
-            {
-              "mono": false,
-              "piece": "toned",
-              "text": "why: a resend can land on a draining socket",
-              "tone": "neutral"
+              },
+              "trailing": [
+                {
+                  "mono": false,
+                  "piece": "pill",
+                  "text": "gotcha"
+                },
+                {
+                  "mono": false,
+                  "piece": "toned",
+                  "text": "a resend can land on a draining socket",
+                  "tone": "neutral"
+                }
+              ]
             }
           ],
-          "piece": "row"
+          "piece": "card"
         }
       ],
       "piece": "stack"
@@ -2530,7 +2616,7 @@
                       "links": null,
                       "piece": "note",
                       "pill": "preference",
-                      "text": "Give the outcome first, then the detail that backs it. ",
+                      "text": "Give the outcome first, then the detail that backs it.",
                       "title": "Lead with the result",
                       "to": {
                         "page": "notes",
@@ -2571,7 +2657,7 @@
                       "links": null,
                       "piece": "note",
                       "pill": "preference",
-                      "text": "Give the outcome first, then the detail that backs it. ",
+                      "text": "Give the outcome first, then the detail that backs it.",
                       "title": "Lead with the result",
                       "to": {
                         "page": "notes",
@@ -2595,54 +2681,76 @@
     "you/lead-with-the-result": {
       "children": [
         {
-          "label": "all notes",
-          "piece": "link",
-          "to": {
-            "page": "notes",
-            "params": {},
-            "plugin": null
-          }
-        },
-        {
-          "piece": "mono",
-          "text": "lead-with-the-result · preference from the user, on gpt-6.2-sol · edited 6 days ago"
-        },
-        {
-          "piece": "title",
-          "subtitle": null,
-          "text": "Lead with the result"
-        },
-        {
-          "piece": "markdown",
-          "text": "Give the outcome first, then the detail that backs it. Skip filler and restating the prompt."
-        },
-        {
-          "piece": "heading",
-          "text": "Neighborhood"
-        },
-        {
-          "edges": [],
-          "height": 12.5,
-          "nodes": [
+          "children": [
             {
-              "focus": true,
-              "id": "note",
-              "label": null,
-              "to": null,
-              "tone": "neutral",
-              "x": 0.5,
-              "y": 0.5
+              "action": "heiko.open",
+              "args": {
+                "page": "notes"
+              },
+              "icon": "back",
+              "kind": "plain",
+              "label": "All notes",
+              "piece": "button",
+              "size": "small"
+            },
+            {
+              "piece": "spacer"
+            },
+            {
+              "mono": false,
+              "piece": "pill",
+              "text": "preference"
+            },
+            {
+              "mono": false,
+              "piece": "toned",
+              "text": "from the user",
+              "tone": "neutral"
+            },
+            {
+              "piece": "num",
+              "text": "gpt-6.2-sol"
+            },
+            {
+              "piece": "num",
+              "text": "edited 6 days ago"
             }
           ],
-          "piece": "graph"
+          "piece": "row"
         },
         {
-          "piece": "heading",
-          "text": "Links out · 0"
+          "children": [
+            {
+              "piece": "title",
+              "subtitle": "Give the outcome first, then the detail that backs it. Skip filler and restating the prompt.",
+              "text": "Lead with the result"
+            },
+            {
+              "piece": "rule"
+            },
+            {
+              "children": [
+                {
+                  "mono": true,
+                  "piece": "toned",
+                  "text": "lead-with-the-result",
+                  "tone": "neutral"
+                }
+              ],
+              "piece": "row"
+            }
+          ],
+          "piece": "card"
         },
         {
-          "piece": "heading",
-          "text": "Backlinks · 0"
+          "piece": "gap",
+          "size": "small"
+        },
+        {
+          "mono": false,
+          "piece": "toned",
+          "text": "No linked notes yet.",
+          "tone": "neutral"
         }
       ],
       "piece": "stack"
