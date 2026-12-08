@@ -5,8 +5,9 @@ use heiko_ui_kit_rune::{
     theme::{Theme, Type, radius, size, sp, text_style},
 };
 use heiko_ui_state::{
-    pairing::{PairStep, PairingUpdate, Progress},
+    pairing::{PairRequest, PairStep, PairingUpdate, Progress},
     route::Route,
+    workspace::WorkspaceEvent,
 };
 use rune::{El, col, edit_access, row, text, text_input};
 
@@ -158,7 +159,17 @@ pub(crate) fn pairing_screen(
             let scan_btn = pieces::btn("Scan QR code", BtnKind::Primary, sz, t)
                 .key("pair-scan-btn")
                 .on_press(|state: &mut RuneShellState| {
-                    state.navigate_workspace(Route::Pair(PairStep::Scan));
+                    state.workspace_backed = true;
+                    state.update_workspace(|ws| {
+                        ws.pairing.update(PairingUpdate::Progress(
+                            Progress::Scanning,
+                        ));
+                        let mut events =
+                            ws.navigate(Route::Pair(PairStep::Scan));
+                        events.push(WorkspaceEvent::Pair(PairRequest::Scan));
+                        ((), events)
+                    });
+                    state.overlay.dismiss();
                 });
             let address_btn =
                 pieces::btn("Enter address", BtnKind::Secondary, sz, t)
@@ -193,10 +204,40 @@ pub(crate) fn pairing_screen(
                             .wrap(),
                     ),
             );
-            if let Progress::Failed(msg) = progress {
-                card = card.child(
-                    text(msg).font(text_style(Type::BODY)).color(t.red).wrap(),
-                );
+            match progress {
+                Progress::Scanning => {
+                    card = card.child(
+                        text("Opening camera…")
+                            .font(text_style(Type::BODY))
+                            .color(t.text_soft)
+                            .wrap(),
+                    );
+                }
+                Progress::Connecting { address } => {
+                    card = card.child(
+                        text(format!("Connecting to {address}…"))
+                            .font(text_style(Type::BODY))
+                            .color(t.text_soft)
+                            .wrap(),
+                    );
+                }
+                Progress::Pairing { address, .. } => {
+                    card = card.child(
+                        text(format!("Pairing with {address}…"))
+                            .font(text_style(Type::BODY))
+                            .color(t.text_soft)
+                            .wrap(),
+                    );
+                }
+                Progress::Failed(msg) => {
+                    card = card.child(
+                        text(msg)
+                            .font(text_style(Type::BODY))
+                            .color(t.red)
+                            .wrap(),
+                    );
+                }
+                Progress::Idle | Progress::Compare { .. } => {}
             }
             let address_btn =
                 pieces::btn("Enter address instead", BtnKind::Primary, sz, t)
@@ -405,4 +446,41 @@ pub(crate) fn pairing_screen(
 
     let body = col().w_full().min_w(0.0).gap(sp(3.0)).child(card);
     page_shell(layout, "Phones", body, t)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::RuneScreenRunner;
+
+    #[test]
+    fn scan_qr_button_emits_pair_scan_request_and_back_emits_cancel() {
+        let mut shell = RuneShellState::new_workspace(390.0);
+        shell.navigate_workspace(Route::Pair(PairStep::Welcome));
+        shell.take_workspace_events();
+
+        let mut runner = RuneScreenRunner::new(shell, (390.0, 844.0));
+        runner.click("pair-scan-btn").expect("click Scan QR code");
+
+        let (route, progress) = runner
+            .state()
+            .with_workspace(|ws| (ws.route().clone(), ws.pairing.progress()));
+        assert_eq!(route, Route::Pair(PairStep::Scan));
+        assert_eq!(progress, Progress::Scanning);
+        assert_eq!(
+            runner.state_mut().take_workspace_events(),
+            vec![WorkspaceEvent::Pair(PairRequest::Scan)]
+        );
+
+        runner.click("pair-back-btn").expect("click Back");
+        let (route, progress) = runner
+            .state()
+            .with_workspace(|ws| (ws.route().clone(), ws.pairing.progress()));
+        assert_eq!(route, Route::Pair(PairStep::Welcome));
+        assert_eq!(progress, Progress::Idle);
+        assert_eq!(
+            runner.state_mut().take_workspace_events(),
+            vec![WorkspaceEvent::Pair(PairRequest::Cancel)]
+        );
+    }
 }

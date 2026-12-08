@@ -11,7 +11,7 @@
 #![forbid(unsafe_code)]
 
 use std::{
-    sync::{Mutex, OnceLock},
+    sync::{Arc, Mutex, OnceLock, mpsc as std_mpsc},
     time::{SystemTime, UNIX_EPOCH},
 };
 
@@ -30,8 +30,15 @@ use heiko_ui_rune::{
 };
 use heiko_ui_state::{
     models::ModelChoice,
-    pairing::{PairRequest, PairingUpdate},
-    remote::{Platform, RemoteChannels, RemoteOut, drive},
+    pairing::{PairRequest, PairStep, PairingUpdate},
+    remote::{
+        Platform,
+        RemoteChannels,
+        RemoteEventsTx,
+        RemoteHandle,
+        RemoteOut,
+        drive,
+    },
     route::Route,
     workspace::WorkspaceEvent,
 };
@@ -43,6 +50,13 @@ use crate::qr::{Frame, pairing_code};
 pub const PHONE_VIEWPORT: (f32, f32) = (390.0, 844.0);
 const MIN_PHONE_SIZE: (f32, f32) = (320.0, 560.0);
 
+struct PhoneRemote {
+    events_tx: RemoteEventsTx,
+    updates_rx: std_mpsc::Receiver<RemoteOut>,
+    waker_slot: Arc<Mutex<Option<Waker>>>,
+    handle: RemoteHandle,
+}
+
 /// Cross-platform Rune phone shell state bridging a `HeadlessWorkspace`-backed
 /// [`RuneShellState`], [`RemoteChannels`], and QR pairing frame decoding.
 pub struct PhoneRuneState {
@@ -52,7 +66,7 @@ pub struct PhoneRuneState {
     pub connection_status: String,
     pub last_scanned_code: Option<String>,
     pub last_alert: Option<(String, String)>,
-    remote: Option<RemoteChannels>,
+    remote: Option<PhoneRemote>,
 }
 
 impl PhoneRuneState {
@@ -97,11 +111,61 @@ impl PhoneRuneState {
     /// [`RemoteChannels`], and drains initial cold-start updates.
     pub fn connect(platform: Platform) -> std::io::Result<Self> {
         let name = platform.name.clone();
-        let channels = drive(platform)?;
+        let RemoteChannels {
+            events_tx,
+            mut updates_rx,
+            handle,
+            ..
+        } = drive(platform)?;
+
+        // Drain initial synchronous cold-start updates before handing
+        // `updates_rx` to the background waker relay thread.
+        let mut initial = Vec::new();
+        while let Ok(out) = updates_rx.try_recv() {
+            initial.push(out);
+        }
+
+        let (std_tx, std_rx) = std_mpsc::channel::<RemoteOut>();
+        let waker_slot: Arc<Mutex<Option<Waker>>> = Arc::new(Mutex::new(None));
+        let wake_ref = Arc::clone(&waker_slot);
+        let _ = std::thread::Builder::new()
+            .name("heiko-phone-wake".to_owned())
+            .spawn(move || {
+                while let Some(out) = updates_rx.blocking_recv() {
+                    if std_tx.send(out).is_err() {
+                        break;
+                    }
+                    if let Ok(slot) = wake_ref.lock()
+                        && let Some(waker) = slot.as_ref()
+                    {
+                        waker();
+                    }
+                }
+            });
+
         let mut state = Self::new(name);
-        state.remote = Some(channels);
+        state.remote = Some(PhoneRemote {
+            events_tx,
+            updates_rx: std_rx,
+            waker_slot,
+            handle,
+        });
+        for out in initial {
+            state.apply_remote_out(out);
+        }
         state.poll();
         Ok(state)
+    }
+
+    /// Attaches a Rune [`Waker`] so incoming [`RemoteOut`] updates immediately
+    /// wake the UI loop (critical on Android's on-demand `RuneView`).
+    pub fn attach_waker(&self, waker: Waker) {
+        if let Some(remote) = &self.remote
+            && let Ok(mut slot) = remote.waker_slot.lock()
+        {
+            waker();
+            *slot = Some(waker);
+        }
     }
 
     /// Whether a live [`RemoteChannels`] driver is attached.
@@ -157,7 +221,9 @@ impl PhoneRuneState {
                 changed = true;
             }
         }
-        self.forward_events();
+        if self.forward_events() {
+            changed = true;
+        }
         changed
     }
 
@@ -180,7 +246,18 @@ impl PhoneRuneState {
                 true
             }
             RemoteOut::NavigateBack => {
+                let was_scan = self.shell.with_workspace(|ws| {
+                    matches!(ws.route(), Route::Pair(PairStep::Scan))
+                });
                 self.shell.apply(ShellAction::GoBack);
+                if was_scan
+                    && self.shell.with_workspace(|ws| {
+                        !matches!(ws.route(), Route::Pair(PairStep::Welcome))
+                    })
+                {
+                    self.shell
+                        .navigate_workspace(Route::Pair(PairStep::Welcome));
+                }
                 true
             }
             RemoteOut::Host(update) => {
@@ -215,17 +292,19 @@ impl PhoneRuneState {
         }
     }
 
-    fn forward_events(&mut self) {
+    fn forward_events(&mut self) -> bool {
         let ws_events = self.shell.take_workspace_events();
         let commands = self.shell.drain_commands();
         let Some(remote) = &self.remote else {
-            return;
+            return false;
         };
+        let mut forwarded = false;
         for ev in ws_events {
             remote.events_tx.send(ev);
+            forwarded = true;
         }
         if commands.is_empty() {
-            return;
+            return forwarded;
         }
         let choice = default_model_choice(&self.shell);
         for command in commands {
@@ -249,6 +328,7 @@ impl PhoneRuneState {
                             .collect(),
                         issue: None,
                     });
+                    forwarded = true;
                 }
                 ShellCommand::SendMessage {
                     run_id,
@@ -265,16 +345,19 @@ impl PhoneRuneState {
                             .collect(),
                         class_a: None,
                     });
+                    forwarded = true;
                 }
                 ShellCommand::StopRun { run_id } => {
                     remote.events_tx.send(WorkspaceEvent::Cancel {
                         run: AgentRunId(run_id.into()),
                     });
+                    forwarded = true;
                 }
                 ShellCommand::SelectProject { project_id } => {
                     remote.events_tx.send(WorkspaceEvent::OpenProjects(vec![
                         ProjectId(project_id),
                     ]));
+                    forwarded = true;
                 }
                 ShellCommand::RunSlashCommand { name, args } => {
                     let text = if args.is_empty() {
@@ -305,10 +388,12 @@ impl PhoneRuneState {
                             issue: None,
                         });
                     }
+                    forwarded = true;
                 }
                 ShellCommand::OpenRoute { .. } => {}
             }
         }
+        forwarded
     }
 }
 
@@ -320,7 +405,6 @@ impl Drop for PhoneRuneState {
 
 struct LivePhoneBridge {
     state: PhoneRuneState,
-    waker: Option<Waker>,
 }
 
 static PHONE_BRIDGE: OnceLock<Mutex<Option<LivePhoneBridge>>> = OnceLock::new();
@@ -330,10 +414,10 @@ fn phone_bridge_slot() -> &'static Mutex<Option<LivePhoneBridge>> {
 }
 
 fn setup_phone_bridge(_shell: &mut RuneShellState, waker: Waker) {
-    if let Ok(mut slot) = phone_bridge_slot().lock()
-        && let Some(bridge) = slot.as_mut()
+    if let Ok(slot) = phone_bridge_slot().lock()
+        && let Some(bridge) = slot.as_ref()
     {
-        bridge.waker = Some(waker);
+        bridge.state.attach_waker(waker);
     }
 }
 
@@ -401,10 +485,7 @@ pub fn phone_app(platform: Platform) -> std::io::Result<App<RuneShellState>> {
     let phone_state = PhoneRuneState::connect(platform)?;
     let initial_shell = phone_state.shell.clone();
     if let Ok(mut slot) = phone_bridge_slot().lock() {
-        *slot = Some(LivePhoneBridge {
-            state: phone_state,
-            waker: None,
-        });
+        *slot = Some(LivePhoneBridge { state: phone_state });
     }
     Ok(App::new(phone_app_spec())
         .init(move || initial_shell)
@@ -629,5 +710,180 @@ mod tests {
             phone.last_alert,
             Some(("Sync".to_owned(), "Offline".to_owned()))
         );
+    }
+
+    fn click_phone_button(phone: &mut PhoneRuneState, key: &str) {
+        let mut runner =
+            RuneScreenRunner::new(phone.shell.clone(), PHONE_VIEWPORT);
+        runner.click(key).expect("click phone button");
+        std::mem::swap(&mut phone.shell, runner.state_mut());
+    }
+
+    fn poll_until(
+        phone: &mut PhoneRuneState,
+        mut pred: impl FnMut(&PhoneRuneState) -> bool,
+    ) {
+        for _ in 0..200 {
+            phone.poll();
+            if pred(phone) {
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        panic!(
+            "condition not reached; status={}, route={:?}",
+            phone.connection_status,
+            phone.shell.with_workspace(|ws| ws.route().clone())
+        );
+    }
+
+    #[test]
+    fn tapping_scan_qr_code_invokes_platform_scan_and_wakes_ui_with_payload() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        use heiko_ui_state::pairing::Progress;
+
+        let dir = tempfile::tempdir().expect("tempdir");
+        let scan_calls = Arc::new(AtomicUsize::new(0));
+        let scan_calls_ref = Arc::clone(&scan_calls);
+        let platform = Platform {
+            dir: dir.path().to_path_buf(),
+            scan: Arc::new(move || {
+                scan_calls_ref.fetch_add(1, Ordering::SeqCst);
+                Ok(Some(SAMPLE_PAIRING_CODE.to_owned()))
+            }),
+            name: "Pixel 9".to_owned(),
+        };
+        let mut phone =
+            PhoneRuneState::connect(platform).expect("connect remote driver");
+        let wakes = Arc::new(AtomicUsize::new(0));
+        let wakes_ref = Arc::clone(&wakes);
+        phone.attach_waker(Arc::new(move || {
+            wakes_ref.fetch_add(1, Ordering::SeqCst);
+        }));
+        let wakes_after_attach = wakes.load(Ordering::SeqCst);
+        assert!(wakes_after_attach >= 1);
+
+        click_phone_button(&mut phone, "pair-scan-btn");
+        assert_eq!(
+            phone.shell.with_workspace(|ws| ws.route().clone()),
+            Route::Pair(PairStep::Scan)
+        );
+        // Forwarding the queued `WorkspaceEvent::Pair(PairRequest::Scan)`
+        // invokes `platform.scan` and drives `RemoteMachine` past `Scanning`
+        // into `Pairing` (or `Failed` if the sample address is unreachable).
+        poll_until(&mut phone, |p| {
+            scan_calls.load(Ordering::SeqCst) == 1
+                && p.shell.with_workspace(|ws| {
+                    matches!(
+                        ws.pairing.progress(),
+                        Progress::Connecting { .. }
+                            | Progress::Pairing { .. }
+                            | Progress::Failed(_)
+                    )
+                })
+        });
+        assert!(
+            wakes.load(Ordering::SeqCst) > wakes_after_attach,
+            "incoming RemoteOut updates must wake Rune's event loop"
+        );
+        phone.stop();
+    }
+
+    #[test]
+    fn cancelling_qr_scan_returns_cleanly_to_welcome_and_allows_rescan() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        use heiko_ui_state::pairing::Progress;
+
+        let dir = tempfile::tempdir().expect("tempdir");
+        let scan_calls = Arc::new(AtomicUsize::new(0));
+        let scan_calls_ref = Arc::clone(&scan_calls);
+        let platform = Platform {
+            dir: dir.path().to_path_buf(),
+            scan: Arc::new(move || {
+                scan_calls_ref.fetch_add(1, Ordering::SeqCst);
+                Ok(None)
+            }),
+            name: "Pixel 9".to_owned(),
+        };
+        let mut phone =
+            PhoneRuneState::connect(platform).expect("connect remote driver");
+        assert_eq!(
+            phone.shell.with_workspace(|ws| ws.route().clone()),
+            Route::Pair(PairStep::Welcome)
+        );
+
+        // First scan cancelled -> returns cleanly to Welcome with Idle progress.
+        click_phone_button(&mut phone, "pair-scan-btn");
+        poll_until(&mut phone, |p| {
+            scan_calls.load(Ordering::SeqCst) == 1
+                && p.shell.with_workspace(|ws| {
+                    ws.route() == &Route::Pair(PairStep::Welcome)
+                        && ws.pairing.progress() == Progress::Idle
+                })
+        });
+
+        // Second scan attempt after cancelling also invokes `platform.scan`
+        // and returns cleanly to Welcome without getting stuck.
+        click_phone_button(&mut phone, "pair-scan-btn");
+        poll_until(&mut phone, |p| {
+            scan_calls.load(Ordering::SeqCst) == 2
+                && p.shell.with_workspace(|ws| {
+                    ws.route() == &Route::Pair(PairStep::Welcome)
+                        && ws.pairing.progress() == Progress::Idle
+                })
+        });
+
+        phone.stop();
+    }
+
+    #[test]
+    fn scan_error_and_invalid_qr_surface_failure_on_scan_screen() {
+        use heiko_ui_state::pairing::Progress;
+
+        // 1. Camera permission / viewfinder error.
+        let dir = tempfile::tempdir().expect("tempdir");
+        let platform = Platform {
+            dir: dir.path().to_path_buf(),
+            scan: Arc::new(|| Err("camera permission denied".to_owned())),
+            name: "Pixel 9".to_owned(),
+        };
+        let mut phone =
+            PhoneRuneState::connect(platform).expect("connect remote driver");
+        click_phone_button(&mut phone, "pair-scan-btn");
+        poll_until(&mut phone, |p| {
+            p.shell.with_workspace(|ws| {
+                ws.route() == &Route::Pair(PairStep::Scan)
+                    && matches!(
+                        ws.pairing.progress(),
+                        Progress::Failed(ref msg)
+                            if msg.contains("camera permission denied")
+                    )
+            })
+        });
+        phone.stop();
+
+        // 2. Non-heiko QR payload.
+        let dir2 = tempfile::tempdir().expect("tempdir");
+        let platform2 = Platform {
+            dir: dir2.path().to_path_buf(),
+            scan: Arc::new(|| Ok(Some("https://example.com".to_owned()))),
+            name: "Pixel 9".to_owned(),
+        };
+        let mut phone2 =
+            PhoneRuneState::connect(platform2).expect("connect remote driver");
+        click_phone_button(&mut phone2, "pair-scan-btn");
+        poll_until(&mut phone2, |p| {
+            p.shell.with_workspace(|ws| {
+                ws.route() == &Route::Pair(PairStep::Scan)
+                    && matches!(
+                        ws.pairing.progress(),
+                        Progress::Failed(ref msg)
+                            if msg.contains("not a heiko pairing code")
+                    )
+            })
+        });
+        phone2.stop();
     }
 }
