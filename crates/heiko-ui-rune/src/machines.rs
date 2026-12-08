@@ -205,7 +205,11 @@ impl SyncedEdit {
 
 #[cfg(test)]
 mod tests {
+    use hegel::{TestCase, generators as gs};
+
     use super::*;
+
+    hegel::pretty_print_as_debug!(ComposerPopover);
 
     #[test]
     fn composer_popover_is_mutually_exclusive_and_toggles_cleanly() {
@@ -266,5 +270,174 @@ mod tests {
         // A genuine workspace-side reset updates the local edit.
         field.pull_from_workspace("renamed-app".to_owned());
         assert_eq!(field.text(), "renamed-app");
+    }
+
+    struct UiMachinesModel {
+        popover: ComposerPopover,
+        overlay: ShellOverlay,
+        is_phone: bool,
+        synced: SyncedEdit,
+        ws_field: String,
+        local_dirty: bool,
+    }
+
+    impl UiMachinesModel {
+        fn new() -> Self {
+            Self {
+                popover: ComposerPopover::Closed,
+                overlay: ShellOverlay::None,
+                is_phone: false,
+                synced: SyncedEdit::default(),
+                ws_field: String::new(),
+                local_dirty: false,
+            }
+        }
+    }
+
+    #[hegel::state_machine]
+    impl UiMachinesModel {
+        #[rule]
+        fn toggle_popover(&mut self, tc: TestCase) {
+            let target = tc.draw(gs::sampled_from(vec![
+                ComposerPopover::Model,
+                ComposerPopover::Effort,
+                ComposerPopover::Issue,
+                ComposerPopover::Mention,
+            ]));
+            let was = self.popover;
+            self.popover.toggle(target);
+            if was == target {
+                assert_eq!(self.popover, ComposerPopover::Closed);
+            } else {
+                assert_eq!(self.popover, target);
+            }
+        }
+
+        #[rule]
+        fn toggle_search(&mut self, _tc: TestCase) {
+            let was_search = self.overlay.is_search();
+            let now_search = self.overlay.toggle_search();
+            assert_eq!(now_search, !was_search);
+            assert_eq!(self.overlay.is_search(), now_search);
+            assert!(
+                !(self.overlay.is_search() && self.overlay.is_phone_drawer())
+            );
+        }
+
+        #[rule]
+        fn toggle_phone_drawer(&mut self, _tc: TestCase) {
+            let was_drawer = self.overlay.is_phone_drawer();
+            let changed = self.overlay.toggle_phone_drawer(self.is_phone);
+            if self.is_phone {
+                assert_eq!(changed, Some(!was_drawer));
+                assert_eq!(self.overlay.is_phone_drawer(), !was_drawer);
+            } else {
+                assert!(!self.overlay.is_phone_drawer());
+                assert_eq!(
+                    changed,
+                    if was_drawer { Some(false) } else { None }
+                );
+            }
+        }
+
+        #[rule]
+        fn resize(&mut self, tc: TestCase) {
+            let next_phone = tc.draw(gs::booleans());
+            let was_drawer = self.overlay.is_phone_drawer();
+            self.is_phone = next_phone;
+            let closed = self.overlay.on_resize(next_phone);
+            assert_eq!(closed, !next_phone && was_drawer);
+            if !next_phone {
+                assert!(!self.overlay.is_phone_drawer());
+            }
+        }
+
+        #[rule]
+        fn dismiss_top_overlay(&mut self, _tc: TestCase) {
+            let prev_popover = self.popover;
+            let prev_overlay = self.overlay;
+            if self.popover.close() {
+                // Closing a composer popover must not touch the shell overlay.
+                assert!(prev_popover.is_open());
+                assert_eq!(self.popover, ComposerPopover::Closed);
+                assert_eq!(self.overlay, prev_overlay);
+            } else {
+                let dismissed = self.overlay.dismiss();
+                if prev_overlay == ShellOverlay::None {
+                    assert_eq!(dismissed, None);
+                } else {
+                    assert_eq!(dismissed, Some(prev_overlay));
+                    assert_eq!(self.overlay, ShellOverlay::None);
+                }
+            }
+        }
+
+        #[rule]
+        fn type_local_edit(&mut self, tc: TestCase) {
+            let text = tc.draw(gs::sampled_from(vec![
+                "",
+                "acme",
+                "acme-app",
+                "192.168.1.10:7443",
+                "ABC-123",
+            ]));
+            self.synced.edit = TextEdit::new(text);
+            self.local_dirty = true;
+        }
+
+        #[rule]
+        fn push_and_reproject(&mut self, _tc: TestCase) {
+            let typed = self.synced.text().to_owned();
+            self.synced.push_to_workspace(|v| self.ws_field = v);
+            self.local_dirty = false;
+            assert_eq!(self.ws_field, typed);
+
+            // Re-projecting the unchanged workspace value must never clobber `typed`.
+            self.synced.pull_from_workspace(self.ws_field.clone());
+            assert_eq!(self.synced.text(), typed);
+        }
+
+        #[rule]
+        fn workspace_updates_field(&mut self, tc: TestCase) {
+            let next = tc.draw(gs::sampled_from(vec![
+                "",
+                "server-renamed",
+                "synced-project",
+            ]));
+            // Only simulate an authoritative workspace update when local edits
+            // have already been flushed (matching `update_workspace`'s contract).
+            if !self.local_dirty {
+                self.ws_field = next.to_owned();
+                self.synced.pull_from_workspace(self.ws_field.clone());
+                assert_eq!(self.synced.text(), next);
+            }
+        }
+
+        #[rule]
+        fn clear_synced_field(&mut self, _tc: TestCase) {
+            self.synced.clear();
+            self.ws_field.clear();
+            self.local_dirty = false;
+            assert_eq!(self.synced.text(), "");
+        }
+
+        #[invariant]
+        fn invariants_hold(&self, _tc: TestCase) {
+            // Search and PhoneDrawer are mutually exclusive by construction.
+            assert!(
+                !(self.overlay.is_search() && self.overlay.is_phone_drawer())
+            );
+            // PhoneDrawer can never be active outside phone layout.
+            if !self.is_phone {
+                assert!(!self.overlay.is_phone_drawer());
+            }
+        }
+    }
+
+    #[hegel::test(test_cases = 100)]
+    fn ui_machines_state_machine_invariants(tc: TestCase) {
+        hegel::stateful::machine(UiMachinesModel::new())
+            .steps(40)
+            .run(tc);
     }
 }
