@@ -381,6 +381,60 @@ pub(crate) fn plan_screen(
         header_card = header_card.child(meta);
         body = body.child(header_card);
 
+        let at_run = heiko_ui_plugin::points::AtRun { run: run.info() };
+        let plan_w = if layout.is_phone() {
+            (s.screen_width() - sp(8.0)).max(240.0)
+        } else {
+            (s.screen_width() - size::SIDEBAR - sp(12.0))
+                .clamp(320.0, size::THREAD)
+        };
+        let plugin_plan_fields = crate::plugins::contributions_by(
+            s,
+            heiko_ui_plugin::points::PLAN,
+            &at_run,
+        );
+        if !plugin_plan_fields.is_empty() {
+            let mut extra_plan = col()
+                .key("plan-plugin-fields")
+                .w_full()
+                .min_w(0.0)
+                .padding(sp(3.5))
+                .gap(sp(2.0))
+                .radius(radius::CARD)
+                .fill(t.card)
+                .border(size::LINE, t.border);
+            for (_, field) in plugin_plan_fields {
+                extra_plan = extra_plan.child(
+                    row()
+                        .w_full()
+                        .min_w(0.0)
+                        .center_y()
+                        .justify_between()
+                        .gap(sp(2.0))
+                        .child(
+                            text(&field.name)
+                                .font(text_style(Type::LABEL))
+                                .color(t.muted),
+                        )
+                        .child(
+                            text(&field.value)
+                                .font(text_style(Type::CONTROL))
+                                .color(t.text)
+                                .truncate(),
+                        ),
+                );
+            }
+            body = body.child(extra_plan);
+        }
+        for step_el in crate::plugins::drawn_point(
+            s,
+            heiko_ui_plugin::points::PLAN_STEPS,
+            &at_run,
+            plan_w,
+        ) {
+            body = body.child(step_el);
+        }
+
         if !run.plan.is_empty() {
             let mut plan_card = col()
                 .w_full()

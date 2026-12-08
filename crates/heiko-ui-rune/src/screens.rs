@@ -19,7 +19,7 @@ use heiko_ui_kit_rune::{
     },
 };
 use heiko_ui_plugin::{
-    points::{self, AtApp, AtCard, AtMessage, AtProject, AtRun},
+    points::{self, AtAnchor, AtApp, AtCard, AtMessage, AtProject, AtRun},
     step::{Receipt, Step},
 };
 use heiko_ui_state::{
@@ -438,7 +438,18 @@ fn phone_inbox_screen(s: &RuneShellState, t: &Theme) -> El {
 fn render_inbox_list(s: &RuneShellState, is_phone: bool, t: &Theme) -> El {
     let mut list = col().w_full().min_w(0.0);
 
-    if s.inbox.is_empty() {
+    let plugin_items = if s.workspace_backed
+        && let Some(proj_id) = s.selected_project.clone()
+    {
+        let at = AtProject {
+            project: proj_id.into(),
+        };
+        contributions_by(s, points::INBOX, &at)
+    } else {
+        Vec::new()
+    };
+
+    if s.inbox.is_empty() && plugin_items.is_empty() {
         return list.child(
             row().w_full().padding(sp(5.0)).child(
                 text("All caught up.")
@@ -451,6 +462,78 @@ fn render_inbox_list(s: &RuneShellState, is_phone: bool, t: &Theme) -> El {
     for (idx, item) in s.inbox.iter().enumerate() {
         let selected = !is_phone && idx == 0;
         list = list.child(inbox_row(item, selected, is_phone, t));
+    }
+
+    let proj_for_act = s.selected_project.clone().unwrap_or_default();
+    for (plugin, pitem) in plugin_items {
+        let mut card = col()
+            .key(format!("inbox-plugin-{}", pitem.id))
+            .w_full()
+            .min_w(0.0)
+            .px(sp(3.5))
+            .py(sp(2.5))
+            .gap(sp(1.5))
+            .border_sides([0.0, 0.0, size::LINE, 0.0], t.hairline)
+            .child(
+                text(&pitem.title)
+                    .font(text_style_weighted(Type::ENTRY, Weight::SEMIBOLD))
+                    .color(t.text)
+                    .truncate(),
+            );
+        if !pitem.line.is_empty() {
+            card = card.child(
+                text(&pitem.line)
+                    .font(text_style(Type::CAPTION))
+                    .color(t.muted)
+                    .wrap(),
+            );
+        }
+        if !pitem.actions.is_empty() {
+            let mut btns = row().w_full().min_w(0.0).gap(sp(1.5)).flex_wrap();
+            for (aidx, act) in pitem.actions.iter().enumerate() {
+                let action_name = act.action.clone();
+                let action_args = act.args.clone();
+                let proj_param = proj_for_act.clone();
+                let run_param = pitem.run.clone();
+                btns = btns.child(
+                    pieces::btn(
+                        &act.label,
+                        if act.primary {
+                            BtnKind::Primary
+                        } else {
+                            BtnKind::Secondary
+                        },
+                        BtnSize::Small,
+                        t,
+                    )
+                    .key(format!("inbox-plugin-act-{}-{aidx}", pitem.id))
+                    .focusable(true)
+                    .on_press(
+                        move |state: &mut RuneShellState| {
+                            let mut origin = Origin {
+                                run: run_param.clone(),
+                                params: Default::default(),
+                            };
+                            if !proj_param.is_empty() {
+                                origin.params.insert(
+                                    "project".to_owned(),
+                                    proj_param.clone(),
+                                );
+                            }
+                            crate::plugins::dispatch_plugin_action(
+                                state,
+                                plugin,
+                                &action_name,
+                                &action_args,
+                                &origin,
+                            );
+                        },
+                    ),
+                );
+            }
+            card = card.child(btns);
+        }
+        list = list.child(card);
     }
 
     list
@@ -995,7 +1078,7 @@ fn composer_bar(
     s: &RuneShellState,
     layout: ShellLayout,
     submit_verb: &'static str,
-    placeholder: &'static str,
+    placeholder: &str,
     look: ComposerLook,
     t: &Theme,
 ) -> El {
@@ -1661,6 +1744,18 @@ fn workspace_run_screen(
                     s, &run, card, thread_w, is_phone, t,
                 ));
             }
+            Item::Anchor { key, .. } => {
+                let at_anchor = AtAnchor {
+                    run: run.info(),
+                    key: key.clone(),
+                    index: idx,
+                };
+                for extra in
+                    drawn_point(s, points::TRANSCRIPT, &at_anchor, thread_w)
+                {
+                    feed_items.push(extra);
+                }
+            }
             _ => {}
         }
     }
@@ -1668,6 +1763,42 @@ fn workspace_run_screen(
     let at_run = AtRun { run: run.info() };
     for extra in drawn_point(s, points::RUN_BANNER, &at_run, thread_w) {
         feed_items.push(extra);
+    }
+
+    for (plugin, pane) in contributions_by(s, points::PANE, &at_run) {
+        let origin = Origin {
+            run: Some(run.id.clone()),
+            params: Default::default(),
+        };
+        feed_items.push(
+            col()
+                .key(format!("run-pane-{plugin}"))
+                .w_full()
+                .min_w(0.0)
+                .mt(sp(2.0))
+                .padding(sp(3.0))
+                .gap(sp(2.0))
+                .radius(radius::CARD)
+                .fill(t.card)
+                .border(size::LINE, t.border)
+                .child(
+                    text(&pane.title)
+                        .font(text_style_weighted(
+                            Type::CONTROL,
+                            Weight::SEMIBOLD,
+                        ))
+                        .color(t.bright)
+                        .truncate(),
+                )
+                .child(plugin_tree(
+                    s,
+                    plugin,
+                    &format!("{plugin}-pane"),
+                    &pane.body,
+                    origin,
+                    (thread_w - sp(6.0)).max(200.0),
+                )),
+        );
     }
 
     let feed = col()
@@ -1690,15 +1821,24 @@ fn workspace_run_screen(
                 .children(feed_items),
         );
 
+    let composer_bands =
+        drawn_point(s, points::COMPOSER_BAND, &at_run, thread_w);
+    let answer_placeholder =
+        contributions_by(s, points::COMPOSER_ANSWER, &at_run)
+            .into_iter()
+            .next()
+            .map(|(_, ans)| ans.placeholder);
     let replaced = drawn_point(s, points::COMPOSER, &at_run, thread_w);
     let composer_inner = if !replaced.is_empty() {
         col().w_full().min_w(0.0).gap(sp(2.0)).children(replaced)
     } else {
+        let placeholder =
+            answer_placeholder.as_deref().unwrap_or("Steer the run");
         composer_bar(
             s,
             layout,
             "Send",
-            "Steer the run",
+            placeholder,
             if is_phone {
                 ComposerLook::Phone
             } else {
@@ -1708,19 +1848,20 @@ fn workspace_run_screen(
         )
     };
 
+    let mut composer_stack =
+        col().w_full().max_w(size::THREAD).min_w(0.0).gap(sp(2.0));
+    if !composer_bands.is_empty() {
+        composer_stack = composer_stack.children(composer_bands);
+    }
+    composer_stack = composer_stack.child(composer_inner);
+
     let composer_wrap = col()
         .w_full()
         .min_w(0.0)
         .items_center()
         .px(pad_x)
         .pb(sp(4.0))
-        .child(
-            col()
-                .w_full()
-                .max_w(size::THREAD)
-                .min_w(0.0)
-                .child(composer_inner),
-        );
+        .child(composer_stack);
 
     col()
         .w_full()
@@ -1848,6 +1989,13 @@ fn render_live_tool_card(
             origin,
             thread_w,
         ));
+    }
+
+    for badge in drawn_point(s, points::CARD_BADGE, &at, thread_w) {
+        out = out.child(badge);
+    }
+    for body in drawn_point(s, points::CARD_BODY, &at, thread_w) {
+        out = out.child(body);
     }
 
     out
@@ -2095,6 +2243,23 @@ pub fn inspector_panel(s: &RuneShellState) -> El {
             .iter()
             .filter(|i| matches!(i, TranscriptItem::Assistant { .. }))
             .count();
+        let live_run = s
+            .workspace_backed
+            .then(|| {
+                s.with_workspace(|ws| {
+                    ws.synced
+                        .runs
+                        .iter()
+                        .find(|r| r.id.0.as_ref() == run.id)
+                        .cloned()
+                })
+            })
+            .flatten();
+        let agent_name = live_run
+            .as_ref()
+            .map(|r| r.agent.as_str())
+            .filter(|a| !a.is_empty())
+            .unwrap_or("coder");
 
         upper = upper
             .child(pieces::prop_row(
@@ -2128,18 +2293,20 @@ pub fn inspector_panel(s: &RuneShellState) -> El {
             ))
             .child(pieces::prop_row(
                 "Agent",
-                text("coder")
+                text(agent_name)
                     .font(text_style_weighted(Type::CONTROL, Weight::SEMIBOLD))
                     .color(t.text),
                 &t,
-            ))
-            .child(pieces::prop_row(
-                "Started",
-                text("today 11:58")
-                    .font(text_style(Type::CONTROL))
-                    .color(t.text),
-                &t,
             ));
+
+        if let Some(live) = live_run.as_ref() {
+            let at_run = AtRun { run: live.info() };
+            let insp_w = (size::PROPS - sp(9.0)).max(160.0);
+            for panel in drawn_point(s, points::INSPECTOR, &at_run, insp_w) {
+                upper = upper
+                    .child(col().w_full().min_w(0.0).mt(sp(3.0)).child(panel));
+            }
+        }
 
         // Repositories section
         let mut repos_col =

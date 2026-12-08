@@ -1153,15 +1153,57 @@ impl RuneShellState {
                     model_choice.effort = self.selected_effort;
                     match ws_route {
                         Route::Run(run) => {
-                            self.pending_workspace_events.push(
-                                WorkspaceEvent::Say {
-                                    run,
-                                    text: prompt.clone(),
-                                    model: model_choice,
-                                    images: Vec::new(),
-                                    class_a: None,
-                                },
-                            );
+                            let answer_target = self
+                                .with_workspace(|ws| {
+                                    ws.synced
+                                        .runs
+                                        .iter()
+                                        .find(|r| r.id == run)
+                                        .map(|r| r.info())
+                                })
+                                .and_then(|info| {
+                                    let at = heiko_ui_plugin::points::AtRun {
+                                        run: info,
+                                    };
+                                    crate::plugins::contributions_by(
+                                        self,
+                                        heiko_ui_plugin::points::COMPOSER_ANSWER,
+                                        &at,
+                                    )
+                                    .into_iter()
+                                    .next()
+                                });
+                            if let Some((plugin, answer)) = answer_target {
+                                let mut args = match answer.args {
+                                    serde_json::Value::Object(map) => map,
+                                    _ => serde_json::Map::new(),
+                                };
+                                args.insert(
+                                    "text".to_owned(),
+                                    serde_json::Value::String(prompt.clone()),
+                                );
+                                let origin = heiko_ui_state::plugins::Origin {
+                                    run: Some(run),
+                                    params: Default::default(),
+                                };
+                                crate::plugins::dispatch_plugin_action(
+                                    self,
+                                    plugin,
+                                    &answer.action,
+                                    &serde_json::Value::Object(args),
+                                    &origin,
+                                );
+                            } else {
+                                self.pending_workspace_events.push(
+                                    WorkspaceEvent::Say {
+                                        run,
+                                        text: prompt.clone(),
+                                        model: model_choice,
+                                        images: Vec::new(),
+                                        class_a: None,
+                                    },
+                                );
+                            }
                         }
                         _ => {
                             let project = self

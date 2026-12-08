@@ -1140,6 +1140,37 @@ fn search_palette_overlay(
         }
     }
 
+    if s.workspace_backed {
+        for (plugin, entry) in contributions_by(s, points::SEARCH, &AtApp) {
+            if query.is_empty()
+                || entry.label.to_ascii_lowercase().contains(&query)
+            {
+                let link = entry.to.clone();
+                results = results.child(
+                    pieces::menu_row(
+                        Some(icon(entry.icon, IconSize::BASE, t.muted)),
+                        &entry.label,
+                        Some(pieces::row_meta(plugin, t)),
+                        false,
+                        t,
+                    )
+                    .key(format!("search-plugin-{plugin}-{}", entry.label))
+                    .role("button")
+                    .label(entry.label.clone())
+                    .focusable(true)
+                    .motion(tok::motion::SNAPPY)
+                    .on_press(
+                        move |state: &mut RuneShellState| {
+                            let target =
+                                link_to_route(state, plugin, link.clone());
+                            state.navigate_workspace(target);
+                        },
+                    ),
+                );
+            }
+        }
+    }
+
     let modal = col()
         .key("search-palette-dialog")
         .w(modal_w)
