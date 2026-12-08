@@ -750,3 +750,76 @@ fn arbitrary_terminal_screen_renders_without_panic(tc: TestCase) {
         "terminal panel overflowed 480pt: {p:?}"
     );
 }
+
+#[test]
+fn working_status_icon_animates_smoothly_and_keeps_base_footprint() {
+    let svg = State::Working.svg();
+    assert!(
+        svg.contains("<circle") && svg.contains("<path"),
+        "State::Working SVG should be the orbital comet spinner: {svg}"
+    );
+    assert!(
+        !svg.contains("<rect"),
+        "State::Working SVG should no longer be the static half-filled square: {svg}"
+    );
+
+    fn view(_: &(), _: &mut Cx<()>) -> El {
+        let t = Theme::heiko();
+        row()
+            .center_y()
+            .gap(8.0)
+            .child(status_icon(State::Working, &t).key("working"))
+            .child(status_icon(State::Met, &t).key("met"))
+    }
+
+    let mut rt = Runtime::new((), view, (200.0, 60.0), Env::new(true, 1.0));
+    register_fonts(&mut rt);
+    let wants_next = rt.frame(0.0);
+    assert!(
+        wants_next,
+        "State::Working spinner must continuously request animation frames"
+    );
+
+    let working_rect = rt.presented("working").expect("working presented").0;
+    let met_rect = rt.presented("met").expect("met presented").0;
+    assert_eq!(
+        (working_rect[2], working_rect[3]),
+        (IconSize::BASE.0, IconSize::BASE.0),
+        "working spinner must match IconSize::BASE footprint"
+    );
+    assert_eq!(
+        (working_rect[2], working_rect[3]),
+        (met_rect[2], met_rect[3]),
+        "working spinner must match sibling status icon dimensions"
+    );
+
+    // Stepping frames and calling settle_all must never hang or lose layout.
+    assert!(rt.frame(1.0 / 60.0));
+    rt.settle_all();
+    let _ = rt.frame(0.0);
+    let settled_rect = rt.presented("working").expect("working after settle").0;
+    assert_eq!(
+        (settled_rect[2], settled_rect[3]),
+        (IconSize::BASE.0, IconSize::BASE.0)
+    );
+
+    // Under reduced motion, the spinner holds its calm pose without continuous frames.
+    let mut reduced =
+        Runtime::new((), view, (200.0, 60.0), Env::new(true, 1.0));
+    register_fonts(&mut reduced);
+    reduced.set_system_reduced_motion(true);
+    let _ = reduced.frame(0.0);
+    let reduced_wants_next = reduced.frame(1.0 / 60.0);
+    assert!(
+        !reduced_wants_next,
+        "working spinner must hold still under reduced motion"
+    );
+    let reduced_rect = reduced
+        .presented("working")
+        .expect("working under reduced motion")
+        .0;
+    assert_eq!(
+        (reduced_rect[2], reduced_rect[3]),
+        (IconSize::BASE.0, IconSize::BASE.0)
+    );
+}

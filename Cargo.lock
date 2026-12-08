@@ -4124,6 +4124,7 @@ dependencies = [
  "hegeltest",
  "heiko-terminal",
  "heiko-ui-data",
+ "heiko-ui-kit-rune",
  "heiko-ui-plugin",
  "rune",
  "serde_json",

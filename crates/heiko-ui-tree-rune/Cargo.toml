@@ -11,6 +11,7 @@ publish.workspace = true
 [dependencies]
 heiko-terminal.workspace = true
 heiko-ui-data.workspace = true
+heiko-ui-kit-rune.workspace = true
 heiko-ui-plugin.workspace = true
 rune.workspace = true
 serde_json.workspace = true

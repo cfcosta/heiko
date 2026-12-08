@@ -122,6 +122,12 @@ pub fn state_color(state: State, palette: &Palette) -> Color {
 /// Draws a status mark for `state`.
 pub fn status_mark(state: State, palette: &Palette) -> El {
     let color = state_color(state, palette);
+    if state == State::Working {
+        return heiko_ui_kit_rune::pieces::working_spinner(
+            IconSize::BASE.0,
+            color,
+        );
+    }
     el().size(IconSize::BASE.0, IconSize::BASE.0)
         .center()
         .child(
@@ -169,6 +175,9 @@ pub fn icon_symbol(icon: Icon) -> &'static str {
 
 /// Draws a named icon glyph in `color`.
 pub fn icon_el(icon: Icon, size_px: f32, color: Color) -> El {
+    if icon == Icon::Spinner {
+        return heiko_ui_kit_rune::pieces::working_spinner(size_px, color);
+    }
     el().size(size_px, size_px).center().child(
         text(icon_symbol(icon))
             .font(to_text_style(Type::GLYPH))

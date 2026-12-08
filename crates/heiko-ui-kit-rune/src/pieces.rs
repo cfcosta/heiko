@@ -6,10 +6,23 @@
 use std::ops::Range;
 
 pub use heiko_ui_data::diff::DiffKind;
-use rune::{Color, Cursor, El, Span, col, el, rich, row, spacer, text};
+use rune::{
+    Color,
+    Cursor,
+    Cycle,
+    El,
+    LoopSpec,
+    Span,
+    col,
+    el,
+    rich,
+    row,
+    spacer,
+    text,
+};
 
 use crate::{
-    assets::{Icon, State, icon},
+    assets::{Icon, State, icon, working_comet_icon, working_track_icon},
     theme::{
         IconSize,
         Theme,
@@ -302,9 +315,71 @@ pub fn status_icon(state: State, t: &Theme) -> El {
     status_icon_in(state, status_color(state, t))
 }
 
+/// Full-revolution period (seconds) of [`working_spinner`]'s rotating comet arc.
+const WORKING_SPIN_PERIOD: f64 = 0.95;
+
+/// Cosine-eased breathing opacity cycle for [`working_spinner`]'s center core
+/// (period = 2× the comet revolution so the pulse feels calm and organic).
+const WORKING_CORE_STOPS: &[(f32, f32)] = &[
+    (0.000, 0.34),
+    (0.125, 0.43),
+    (0.250, 0.64),
+    (0.375, 0.85),
+    (0.500, 0.94),
+    (0.625, 0.85),
+    (0.750, 0.64),
+    (0.875, 0.43),
+    (1.000, 0.34),
+];
+
+const WORKING_CORE_CYCLE: Cycle = Cycle {
+    period: 1.9,
+    phase: 0.0,
+    stops: WORKING_CORE_STOPS,
+    still: 0.72,
+    fps: Cycle::DISPLAY_RATE,
+};
+
+/// Smooth GPU-driven orbital spinner for live activity (`State::Working`).
+///
+/// Combines a faint circular track ring, a continuously rotating tapered comet
+/// arc (`LoopSpec::rotation`), and a softly breathing center core (`Cycle`).
+/// Both animated layers satisfy Rune's loop-only GPU fast path (zero view or
+/// layout rebuilds per frame) and settle to a calm pose under reduced motion.
+pub fn working_spinner(size: f32, c: Color) -> El {
+    let core_size = size * (3.2 / 14.0);
+    let core_offset = (size - core_size) * 0.5;
+    el().size(size, size)
+        .pixel_snap(false)
+        .child(
+            rune::icon(working_track_icon(), size)
+                .absolute(0.0, 0.0)
+                .color(c)
+                .a11y_hidden(),
+        )
+        .child(
+            rune::icon(working_comet_icon(), size)
+                .absolute(0.0, 0.0)
+                .color(c)
+                .looping(LoopSpec::rotation(WORKING_SPIN_PERIOD))
+                .a11y_hidden(),
+        )
+        .child(
+            el().absolute(core_offset, core_offset)
+                .size(core_size, core_size)
+                .radius(core_size * 0.5)
+                .fill(c)
+                .cycle(WORKING_CORE_CYCLE)
+                .a11y_hidden(),
+        )
+}
+
 /// A 14 pt status mark in a custom color.
 pub fn status_icon_in(state: State, c: Color) -> El {
-    rune::icon(state.rune_icon(), IconSize::BASE.0).color(c)
+    match state {
+        State::Working => working_spinner(IconSize::BASE.0, c),
+        other => rune::icon(other.rune_icon(), IconSize::BASE.0).color(c),
+    }
 }
 
 /// A status icon paired with a non-zero count.

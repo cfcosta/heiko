@@ -447,10 +447,30 @@ macro_rules! state_static {
 }
 
 state_static!(
+    ST_WORKING_TRACK,
+    "heiko-state-working-track",
+    r#"<circle cx="7" cy="7" r="5.3" fill="none" stroke="currentColor" stroke-width="1.35" stroke-opacity="0.18"/>"#
+);
+state_static!(
+    ST_WORKING_COMET,
+    "heiko-state-working-comet",
+    r#"<path d="M8.372 12.119A5.3 5.3 0 0 1 3.593 11.060" fill="none" stroke="currentColor" stroke-width="1.35" stroke-opacity="0.18" stroke-linecap="round"/><path d="M3.593 11.060A5.3 5.3 0 0 1 1.781 6.080" fill="none" stroke="currentColor" stroke-width="1.45" stroke-opacity="0.40" stroke-linecap="round"/><path d="M1.781 6.080A5.3 5.3 0 0 1 5.187 2.020" fill="none" stroke="currentColor" stroke-width="1.55" stroke-opacity="0.72" stroke-linecap="round"/><path d="M5.187 2.020A5.3 5.3 0 0 1 10.040 2.658" fill="none" stroke="currentColor" stroke-width="1.75" stroke-opacity="1" stroke-linecap="round"/><circle cx="10.040" cy="2.658" r="1.05" fill="currentColor"/>"#
+);
+state_static!(
     ST_WORKING,
     "heiko-state-working",
-    r#"<rect x="1.25" y="1.25" width="11.5" height="11.5" rx="3.2" fill="none" stroke="currentColor" stroke-width="1.5"/><rect x="3.7" y="3.7" width="3.3" height="6.6" rx="0.9" fill="currentColor"/>"#
+    r#"<circle cx="7" cy="7" r="5.3" fill="none" stroke="currentColor" stroke-width="1.35" stroke-opacity="0.18"/><path d="M8.372 12.119A5.3 5.3 0 0 1 3.593 11.060" fill="none" stroke="currentColor" stroke-width="1.35" stroke-opacity="0.18" stroke-linecap="round"/><path d="M3.593 11.060A5.3 5.3 0 0 1 1.781 6.080" fill="none" stroke="currentColor" stroke-width="1.45" stroke-opacity="0.40" stroke-linecap="round"/><path d="M1.781 6.080A5.3 5.3 0 0 1 5.187 2.020" fill="none" stroke="currentColor" stroke-width="1.55" stroke-opacity="0.72" stroke-linecap="round"/><path d="M5.187 2.020A5.3 5.3 0 0 1 10.040 2.658" fill="none" stroke="currentColor" stroke-width="1.75" stroke-opacity="1" stroke-linecap="round"/><circle cx="10.040" cy="2.658" r="1.05" fill="currentColor"/><circle cx="7" cy="7" r="1.6" fill="currentColor" fill-opacity="0.72"/>"#
 );
+
+/// Static [`rune::Icon`] descriptor for the working spinner's faint circular track.
+pub(crate) fn working_track_icon() -> &'static rune::Icon {
+    &ST_WORKING_TRACK
+}
+
+/// Static [`rune::Icon`] descriptor for the working spinner's rotating tapered comet arc.
+pub(crate) fn working_comet_icon() -> &'static rune::Icon {
+    &ST_WORKING_COMET
+}
 state_static!(
     ST_ASKS,
     "heiko-state-asks",
