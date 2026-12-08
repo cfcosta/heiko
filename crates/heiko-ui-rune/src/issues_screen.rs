@@ -24,12 +24,12 @@ use heiko_ui_state::{
     route::{IssuesView, Route},
     workspace::WorkspaceEvent,
 };
-use rune::{Color, Cursor, El, col, row, text};
+use rune::{Color, Cursor, El, ScrollSpec, col, hairline, row, text};
 
 use crate::{
     plugins::{contributions_by, dispatch_plugin_action},
     screens::page_shell,
-    state::{RuneShellState, ShellLayout},
+    state::{RuneShellState, ShellAction, ShellLayout, ShellRoute},
 };
 
 pub(crate) fn issues_screen(
@@ -542,20 +542,17 @@ pub(crate) fn issue_screen(
     layout: ShellLayout,
     t: &Theme,
 ) -> El {
-    let mut found_title = issue_id.to_owned();
-    let mut found_body = String::new();
+    let mut found_issue: Option<IssueHead> = None;
     let mut found_column = String::new();
-    let mut found_priority = String::new();
+    let mut matching_moves: Vec<(&'static str, ProposedMove)> = Vec::new();
+    let proj_id = s.selected_project.clone();
 
-    if let Some(proj_id) = s.selected_project.clone() {
+    if let Some(pid) = proj_id.clone() {
         let at = AtProject {
-            project: proj_id.into(),
+            project: pid.into(),
         };
-        for (_, book) in contributions_by(s, points::ISSUES, &at) {
+        for (plugin, book) in contributions_by(s, points::ISSUES, &at) {
             if let Some(issue) = book.issue(issue_id) {
-                found_title = issue.title.clone();
-                found_body = issue.description.clone();
-                found_priority = issue.priority.clone();
                 found_column = book
                     .columns
                     .iter()
@@ -568,77 +565,38 @@ pub(crate) fn issue_screen(
                         }
                     })
                     .unwrap_or_else(|| issue.column.clone());
+                for m in &book.moves {
+                    if m.issue == issue_id {
+                        matching_moves.push((plugin, m.clone()));
+                    }
+                }
+                found_issue = Some(issue.clone());
                 break;
             }
         }
     }
 
-    let mut meta_row = row()
-        .w_full()
-        .min_w(0.0)
-        .flex_wrap()
-        .center_y()
-        .gap(sp(2.0))
-        .child(pieces::mono_pill(issue_id, t));
-    if !found_column.is_empty() {
-        meta_row = meta_row.child(pieces::pill(&found_column, t));
-    }
-    if !found_priority.is_empty() {
-        meta_row = meta_row.child(pieces::mono_pill(&found_priority, t));
-    }
+    let found_title = found_issue
+        .as_ref()
+        .map(|i| i.title.clone())
+        .filter(|t| !t.is_empty())
+        .unwrap_or_else(|| issue_id.to_owned());
+    let found_body = found_issue
+        .as_ref()
+        .map(|i| i.description.clone())
+        .unwrap_or_default();
+    let found_priority = found_issue
+        .as_ref()
+        .map(|i| i.priority.clone())
+        .unwrap_or_default();
 
-    let start_issue_id = issue_id.to_owned();
-    let start_prompt = found_title.clone();
-    let action_row = row()
-        .w_full()
+    let mut left_meta = row()
         .min_w(0.0)
         .flex_wrap()
         .center_y()
         .gap(sp(2.0))
         .child(
-            pieces::btn("Start run", BtnKind::Primary, BtnSize::Base, t)
-                .key("issue-start-run")
-                .focusable(true)
-                .on_press(move |state: &mut RuneShellState| {
-                    let mut model = state.with_workspace(|ws| {
-                        let agent = if ws.synced.catalog.agent.is_empty() {
-                            "coder"
-                        } else {
-                            ws.synced.catalog.agent.as_str()
-                        };
-                        let mut choice =
-                            ws.synced.catalog.models.default_for(agent);
-                        if choice.model.is_empty()
-                            && let Some(first) =
-                                ws.synced.catalog.models.options.first()
-                        {
-                            choice.model = first.id.clone();
-                        }
-                        choice
-                    });
-                    model.effort = state.selected_effort;
-                    let project = state
-                        .selected_project
-                        .clone()
-                        .map(ProjectId::from)
-                        .or_else(|| {
-                            state.with_workspace(|ws| ws.project.clone())
-                        })
-                        .unwrap_or_default();
-                    state.pending_open_new_run = true;
-                    state.pending_workspace_events.push(
-                        WorkspaceEvent::NewRun {
-                            prompt: start_prompt.clone(),
-                            model,
-                            project,
-                            images: Vec::new(),
-                            issue: Some(start_issue_id.clone()),
-                        },
-                    );
-                }),
-        )
-        .child(
-            pieces::btn("Back to issues", BtnKind::Secondary, BtnSize::Base, t)
+            pieces::btn("← Issues", BtnKind::Secondary, BtnSize::Small, t)
                 .key("issue-back-btn")
                 .focusable(true)
                 .on_press(|state: &mut RuneShellState| {
@@ -648,18 +606,126 @@ pub(crate) fn issue_screen(
                         filters: Default::default(),
                     });
                 }),
+        )
+        .child(
+            text(issue_id)
+                .font(text_style(Type::LABEL.mono()))
+                .color(t.dim),
         );
 
-    let body = col()
+    if !found_column.is_empty() {
+        let dot = rune::el()
+            .w(7.0)
+            .h(7.0)
+            .radius(4.0)
+            .fill(column_dot_color(&found_column, t));
+        left_meta = left_meta.child(
+            row()
+                .center_y()
+                .gap(sp(1.5))
+                .px(sp(2.5))
+                .py(sp(1.0))
+                .radius(radius::CONTROL)
+                .fill(t.card)
+                .border(size::LINE, t.border)
+                .child(dot)
+                .child(
+                    text(&found_column)
+                        .font(text_style_weighted(Type::LABEL, Weight::MEDIUM))
+                        .color(t.text),
+                ),
+        );
+    }
+    if !found_priority.is_empty() {
+        left_meta = left_meta.child(pieces::mono_pill(&found_priority, t));
+    }
+
+    let start_issue_id = issue_id.to_owned();
+    let start_prompt = found_title.clone();
+    let start_btn =
+        pieces::btn("Start run", BtnKind::Primary, BtnSize::Base, t)
+            .key("issue-start-run")
+            .focusable(true)
+            .on_press(move |state: &mut RuneShellState| {
+                let mut model = state.with_workspace(|ws| {
+                    let agent = if ws.synced.catalog.agent.is_empty() {
+                        "coder"
+                    } else {
+                        ws.synced.catalog.agent.as_str()
+                    };
+                    let mut choice =
+                        ws.synced.catalog.models.default_for(agent);
+                    if choice.model.is_empty()
+                        && let Some(first) =
+                            ws.synced.catalog.models.options.first()
+                    {
+                        choice.model = first.id.clone();
+                    }
+                    choice
+                });
+                model.effort = state.selected_effort;
+                let project = state
+                    .selected_project
+                    .clone()
+                    .map(ProjectId::from)
+                    .or_else(|| state.with_workspace(|ws| ws.project.clone()))
+                    .unwrap_or_default();
+                state.pending_open_new_run = true;
+                state.pending_workspace_events.push(WorkspaceEvent::NewRun {
+                    prompt: start_prompt.clone(),
+                    model,
+                    project,
+                    images: Vec::new(),
+                    issue: Some(start_issue_id.clone()),
+                });
+            });
+
+    let top_bar = row()
         .w_full()
         .min_w(0.0)
-        .gap(sp(3.5))
-        .child(meta_row)
-        .child(action_row)
+        .flex_wrap()
+        .center_y()
+        .justify_between()
+        .gap(sp(2.5))
+        .child(left_meta)
+        .child(start_btn);
+
+    let mut content = col()
+        .w_full()
+        .max_w(780.0)
+        .min_w(0.0)
+        .gap(sp(4.0))
+        .child(top_bar)
+        .child(
+            text(&found_title)
+                .font(text_style_weighted(Type::HEADING, Weight::SEMIBOLD))
+                .color(t.bright)
+                .wrap(),
+        )
+        .child(hairline(t.hairline).w_full());
+
+    if let Some(pid) = proj_id.as_deref() {
+        for (plugin, proposed) in &matching_moves {
+            content =
+                content.child(proposed_move_card(plugin, pid, proposed, t));
+        }
+    }
+
+    // Description reading card.
+    let desc_card = col()
+        .key("issue-description-card")
+        .w_full()
+        .min_w(0.0)
+        .px(sp(4.5))
+        .py(sp(4.0))
+        .gap(sp(2.5))
+        .radius(radius::LARGE)
+        .fill(t.card)
+        .border(size::LINE, t.border)
         .child(if found_body.is_empty() {
-            text("No description.")
+            text("No description provided.")
                 .font(text_style(Type::BODY))
-                .color(t.text_soft)
+                .color(t.dim)
                 .wrap()
         } else {
             heiko_ui_tree_rune::prose::draw_markdown_prose(
@@ -667,6 +733,189 @@ pub(crate) fn issue_screen(
                 &heiko_ui_data::theme::Palette::HEIKO,
             )
         });
+    content = content.child(desc_card);
 
-    page_shell(layout, &found_title, body, t)
+    if let Some(issue) = &found_issue {
+        // Linked tags (only when non-empty).
+        if !issue.tags.is_empty() {
+            let mut tag_row =
+                row().w_full().min_w(0.0).flex_wrap().gap(sp(1.5));
+            for tag in &issue.tags {
+                tag_row = tag_row.child(pieces::pill(tag, t));
+            }
+            content = content.child(tag_row);
+        }
+
+        // Linked runs (`issue.runs` + `issue.made_in`).
+        let mut run_ids: Vec<(String, &'static str)> = Vec::new();
+        for rid in &issue.runs {
+            run_ids.push((rid.0.to_string(), "working"));
+        }
+        if let Some(made_in) = &issue.made_in {
+            let id_str = made_in.0.to_string();
+            if !run_ids.iter().any(|(r, _)| r == &id_str) {
+                run_ids.push((id_str, "created in"));
+            }
+        }
+        if !run_ids.is_empty() {
+            let mut runs_sec = col().w_full().min_w(0.0).gap(sp(2.0)).child(
+                text("Runs")
+                    .font(text_style_weighted(Type::CONTROL, Weight::SEMIBOLD))
+                    .color(t.muted),
+            );
+            for (rid, kind) in run_ids {
+                let run_title = s
+                    .runs
+                    .iter()
+                    .find(|r| r.id == rid)
+                    .map(|r| r.title.clone())
+                    .unwrap_or_else(|| rid.clone());
+                let nav_id = rid.clone();
+                runs_sec = runs_sec.child(
+                    row()
+                        .key(format!("issue-run-{rid}"))
+                        .role("button")
+                        .label(run_title.clone())
+                        .focusable(true)
+                        .w_full()
+                        .min_w(0.0)
+                        .px(sp(3.5))
+                        .py(sp(2.5))
+                        .center_y()
+                        .justify_between()
+                        .gap(sp(2.0))
+                        .radius(radius::CARD)
+                        .fill(t.card)
+                        .hover_fill(t.raised)
+                        .border(size::LINE, t.border)
+                        .cursor(Cursor::Pointer)
+                        .on_press(move |state: &mut RuneShellState| {
+                            state.apply(ShellAction::Navigate(
+                                ShellRoute::Run(nav_id.clone()),
+                            ));
+                        })
+                        .child(
+                            text(run_title)
+                                .font(text_style(Type::ENTRY))
+                                .color(t.text)
+                                .truncate()
+                                .grow(1.0)
+                                .min_w(0.0),
+                        )
+                        .child(
+                            text(kind)
+                                .font(text_style(Type::CAPTION))
+                                .color(t.dim),
+                        ),
+                );
+            }
+            content = content.child(runs_sec);
+        }
+
+        // Dependencies (`waits_on` / `blocks`).
+        if !issue.waits_on.is_empty() || !issue.blocks.is_empty() {
+            let mut deps_sec = col().w_full().min_w(0.0).gap(sp(2.0)).child(
+                text("Dependencies")
+                    .font(text_style_weighted(Type::CONTROL, Weight::SEMIBOLD))
+                    .color(t.muted),
+            );
+            for dep in &issue.waits_on {
+                deps_sec = deps_sec.child(issue_dep_row("Blocked by", dep, t));
+            }
+            for dep in &issue.blocks {
+                deps_sec = deps_sec.child(issue_dep_row("Blocks", dep, t));
+            }
+            content = content.child(deps_sec);
+        }
+
+        // Linked pull requests.
+        if !issue.prs.is_empty() {
+            let mut prs_sec = col().w_full().min_w(0.0).gap(sp(2.0)).child(
+                text("Pull requests")
+                    .font(text_style_weighted(Type::CONTROL, Weight::SEMIBOLD))
+                    .color(t.muted),
+            );
+            for pr in &issue.prs {
+                let mut pr_row = row()
+                    .w_full()
+                    .min_w(0.0)
+                    .px(sp(3.5))
+                    .py(sp(2.5))
+                    .center_y()
+                    .justify_between()
+                    .gap(sp(2.0))
+                    .radius(radius::CARD)
+                    .fill(t.card)
+                    .border(size::LINE, t.border)
+                    .child(
+                        text(format!("{} #{}", pr.repo, pr.number))
+                            .font(text_style(Type::ENTRY))
+                            .color(t.text)
+                            .truncate()
+                            .grow(1.0)
+                            .min_w(0.0),
+                    );
+                if !pr.state.is_empty() {
+                    pr_row = pr_row.child(pieces::pill(&pr.state, t));
+                }
+                prs_sec = prs_sec.child(pr_row);
+            }
+            content = content.child(prs_sec);
+        }
+    }
+
+    let pad_x = if layout.is_phone() { sp(4.0) } else { sp(7.0) };
+    let pad_y = if layout.is_phone() { sp(4.0) } else { sp(6.0) };
+    col()
+        .w_full()
+        .h_full()
+        .min_w(0.0)
+        .min_h(0.0)
+        .scroll(ScrollSpec {
+            stick_bottom: false,
+        })
+        .child(col().w_full().min_w(0.0).px(pad_x).py(pad_y).child(content))
+}
+
+fn issue_dep_row(
+    relation: &'static str,
+    dep: &heiko_ui_plugin::points::IssueRef,
+    t: &Theme,
+) -> El {
+    let dep_id = dep.id.clone();
+    let label = if dep.title.is_empty() {
+        dep.id.clone()
+    } else {
+        dep.title.clone()
+    };
+    row()
+        .key(format!("issue-dep-{}", dep.id))
+        .role("button")
+        .label(label.clone())
+        .focusable(true)
+        .w_full()
+        .min_w(0.0)
+        .px(sp(3.5))
+        .py(sp(2.5))
+        .center_y()
+        .justify_between()
+        .gap(sp(2.0))
+        .radius(radius::CARD)
+        .fill(t.card)
+        .hover_fill(t.raised)
+        .border(size::LINE, t.border)
+        .cursor(Cursor::Pointer)
+        .on_press(move |state: &mut RuneShellState| {
+            state.navigate_workspace(Route::issue(dep_id.clone()));
+        })
+        .child(text(relation).font(text_style(Type::CAPTION)).color(t.dim))
+        .child(
+            text(label)
+                .font(text_style(Type::ENTRY))
+                .color(t.text)
+                .truncate()
+                .grow(1.0)
+                .min_w(0.0),
+        )
+        .child(pieces::mono_pill(&dep.id, t))
 }

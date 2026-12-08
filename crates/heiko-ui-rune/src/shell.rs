@@ -234,14 +234,50 @@ fn breadcrumb_bar(s: &RuneShellState, layout: ShellLayout, t: &Theme) -> El {
         .or_else(|| s.selected_project.clone())
         .unwrap_or_else(|| "heiko".to_owned());
 
-    let route_label = match &s.route {
-        ShellRoute::Run(id) => s
-            .runs
-            .iter()
-            .find(|r| &r.id == id)
-            .map(|r| r.title.clone())
-            .unwrap_or_else(|| id.clone()),
-        other => other.title().to_owned(),
+    let route_label = if s.workspace_backed {
+        s.with_workspace(|ws| match ws.route() {
+            Route::Run(id) => s
+                .runs
+                .iter()
+                .find(|r| r.id == id.0.as_ref())
+                .map(|r| r.title.clone())
+                .unwrap_or_else(|| id.0.to_string()),
+            Route::Issues { .. } => "Issues".to_owned(),
+            Route::Issue { issue } => format!("Issues / {issue}"),
+            Route::Plan(_) => "Plan".to_owned(),
+            Route::PullRequest(_) => "Pull request".to_owned(),
+            Route::Compare { .. } => "Compare forks".to_owned(),
+            Route::Plugin { plugin, page, .. } => {
+                let raw = if matches!(
+                    page.as_str(),
+                    "" | "index" | "home" | "main"
+                ) {
+                    plugin.strip_prefix("heiko-").unwrap_or(plugin)
+                } else {
+                    page.as_str()
+                };
+                let mut chars = raw.chars();
+                match chars.next() {
+                    Some(first) => {
+                        let mut out = first.to_uppercase().to_string();
+                        out.push_str(chars.as_str());
+                        out.replace(['-', '_'], " ")
+                    }
+                    None => plugin.clone(),
+                }
+            }
+            _ => s.route.title().to_owned(),
+        })
+    } else {
+        match &s.route {
+            ShellRoute::Run(id) => s
+                .runs
+                .iter()
+                .find(|r| &r.id == id)
+                .map(|r| r.title.clone())
+                .unwrap_or_else(|| id.clone()),
+            other => other.title().to_owned(),
+        }
     };
 
     let mut actions: Vec<El> = Vec::new();

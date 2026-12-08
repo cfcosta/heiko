@@ -311,3 +311,30 @@ t.screen("kanban board wraps columns cleanly at narrow desktop width with readab
 	end
 	t.equal(saw_card, true, "at least one kanban issue card rendered at 720x600")
 end)
+
+t.screen("issue detail renders polished card layout and accurate breadcrumb across desktop and phone", function(app)
+	app:desktop()
+	app:open("issues")
+	local first_issue = nil
+	for _, el in ipairs(app:elements()) do
+		if el.kind == "button" and string.sub(el.id, 1, 6) == "issue-" and el.id ~= "issue-start-run" and el.id ~= "issue-back-btn" then
+			first_issue = el.id
+			break
+		end
+	end
+	t.equal(first_issue ~= nil, true, "found an issue card to open")
+	app:click(first_issue)
+	app:assert_visible("issue-description-card")
+	app:assert_visible("issue-start-run")
+	app:assert_visible("issue-back-btn")
+	app:assert_text("Issues /")
+	app:assert_layout_clean()
+
+	app:resize(720, 600)
+	app:assert_visible("issue-description-card")
+	app:assert_layout_clean()
+
+	app:phone()
+	app:assert_visible("issue-description-card")
+	app:assert_layout_clean()
+end)
