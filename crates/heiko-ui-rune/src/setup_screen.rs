@@ -329,7 +329,11 @@ fn step_row(
         .min_h(size::SETTING_ROW)
         .py(sp(2.0))
         .border_sides([0.0, 0.0, size::LINE, 0.0], t.border)
-        .child(pieces::project_square((n + 1).to_string(), SquareLook::Dim, t))
+        .child(pieces::project_square(
+            (n + 1).to_string(),
+            SquareLook::Dim,
+            t,
+        ))
         .child(words)
 }
 
@@ -369,15 +373,16 @@ fn welcome(compact: bool, t: &Theme) -> El {
         rows = rows.child(step_row(n, name, detail, compact, t));
     }
 
-    let get_started = pieces::btn("Get started", BtnKind::Primary, btn_size(compact), t)
-        .key("get-started")
-        .on_press(|state: &mut RuneShellState| {
-            let meta = plugin_setup_meta(state);
-            state.update_workspace(|ws| {
-                let events = ws.start_setup_steps(&meta);
-                ((), events)
+    let get_started =
+        pieces::btn("Get started", BtnKind::Primary, btn_size(compact), t)
+            .key("get-started")
+            .on_press(|state: &mut RuneShellState| {
+                let meta = plugin_setup_meta(state);
+                state.update_workspace(|ws| {
+                    let events = ws.start_setup_steps(&meta);
+                    ((), events)
+                });
             });
-        });
     let get_started = if compact {
         get_started.w_full().justify_center()
     } else {
@@ -417,11 +422,7 @@ fn link_card(view: &SetupView, t: &Theme) -> Option<El> {
     let service = provider_name(view);
     let initial: String = service.chars().take(1).collect();
 
-    let mut wire_col = col()
-        .grow(1.0)
-        .min_w(48.0)
-        .items_center()
-        .gap(sp(1.0));
+    let mut wire_col = col().grow(1.0).min_w(48.0).items_center().gap(sp(1.0));
     if let Some(above) = &link.above {
         wire_col = wire_col.child(
             text(above)
@@ -511,15 +512,16 @@ fn plugin_step(
     } else {
         "Continue"
     };
-    let skip_btn = pieces::btn(skip_label, BtnKind::Ghost, btn_size(compact), t)
-        .key("setup-skip")
-        .on_press(move |state: &mut RuneShellState| {
-            let meta = plugin_setup_meta(state);
-            state.update_workspace(|ws| {
-                let events = ws.skip_plugin_setup_step(plugin, &meta);
-                ((), events)
+    let skip_btn =
+        pieces::btn(skip_label, BtnKind::Ghost, btn_size(compact), t)
+            .key("setup-skip")
+            .on_press(move |state: &mut RuneShellState| {
+                let meta = plugin_setup_meta(state);
+                state.update_workspace(|ws| {
+                    let events = ws.skip_plugin_setup_step(plugin, &meta);
+                    ((), events)
+                });
             });
-        });
 
     let Some(view) = view else {
         return col().w_full().min_w(0.0).child(skip_btn);
@@ -567,17 +569,15 @@ fn plugin_step(
                     } else {
                         rune::Color::TRANSPARENT
                     })
-                    .child(
-                        text(&label)
-                            .font(text_style(Type::CONTROL))
-                            .color(if disabled {
-                                t.muted
-                            } else if active {
-                                t.text
-                            } else {
-                                t.dim
-                            }),
-                    );
+                    .child(text(&label).font(text_style(Type::CONTROL)).color(
+                        if disabled {
+                            t.muted
+                        } else if active {
+                            t.text
+                        } else {
+                            t.dim
+                        },
+                    ));
                 if let Some(reason) = &other_view.disabled {
                     tab = tab.opacity(0.55).child(
                         text(reason)
@@ -593,7 +593,8 @@ fn plugin_step(
                         .on_press(move |state: &mut RuneShellState| {
                             let meta = plugin_setup_meta(state);
                             state.update_workspace(|ws| {
-                                let events = ws.select_setup_step(target, &meta);
+                                let events =
+                                    ws.select_setup_step(target, &meta);
                                 ((), events)
                             });
                         });
@@ -657,30 +658,37 @@ fn plugin_step(
 }
 
 fn repos(s: &RuneShellState, compact: bool, t: &Theme) -> El {
-    let filter = s.setup_repo_filter.text.clone();
-    let (shown, hidden, total_len, selected_count, repos_state, adding_to, into) =
-        s.with_workspace(|ws| {
-            let (shown_refs, hidden) = ws.setup.shown(&filter, s.repos_expanded);
-            let shown: Vec<_> = shown_refs.into_iter().cloned().collect();
-            let total = ws.setup.repos.len();
-            let selected = ws.setup.selected().count();
-            let rstate = ws.setup.repos_state.clone();
-            let adding = ws.adding_to.clone();
-            // Compute `adding_into` taking `s.setup_project_name` into account.
-            let into = match &ws.adding_to {
-                AddTo::New(saved) => {
-                    let typed = s.setup_project_name.text.trim();
-                    let name = if typed.is_empty() {
-                        saved.trim()
-                    } else {
-                        typed
-                    };
-                    (!name.is_empty()).then(|| AddTo::New(name.to_owned()))
-                }
-                other => Some(other.clone()),
-            };
-            (shown, hidden, total, selected, rstate, adding, into)
-        });
+    let filter = s.setup_repo_filter.text().to_owned();
+    let (
+        shown,
+        hidden,
+        total_len,
+        selected_count,
+        repos_state,
+        adding_to,
+        into,
+    ) = s.with_workspace(|ws| {
+        let (shown_refs, hidden) = ws.setup.shown(&filter, s.repos_expanded);
+        let shown: Vec<_> = shown_refs.into_iter().cloned().collect();
+        let total = ws.setup.repos.len();
+        let selected = ws.setup.selected().count();
+        let rstate = ws.setup.repos_state.clone();
+        let adding = ws.adding_to.clone();
+        // Compute `adding_into` taking `s.setup_project_name` into account.
+        let into = match &ws.adding_to {
+            AddTo::New(saved) => {
+                let typed = s.setup_project_name.text().trim();
+                let name = if typed.is_empty() {
+                    saved.trim()
+                } else {
+                    typed
+                };
+                (!name.is_empty()).then(|| AddTo::New(name.to_owned()))
+            }
+            other => Some(other.clone()),
+        };
+        (shown, hidden, total, selected, rstate, adding, into)
+    });
 
     let header_meta = match &repos_state {
         ReposState::Loading | ReposState::Failed(_) if total_len == 0 => None,
@@ -779,7 +787,7 @@ fn repos(s: &RuneShellState, compact: bool, t: &Theme) -> El {
                         .border(size::LINE, t.border_strong)
                         .child(
                             text_input(
-                                &s.setup_project_name,
+                                &s.setup_project_name.edit,
                                 text_style(Type::BODY),
                             )
                             .key("input-project-name")
@@ -787,9 +795,11 @@ fn repos(s: &RuneShellState, compact: bool, t: &Theme) -> El {
                             .placeholder("Project name", t.dim)
                             .w_full()
                             .min_w(0.0)
-                            .on_edit(edit_access(|st: &mut RuneShellState| {
-                                &mut st.setup_project_name
-                            })),
+                            .on_edit(edit_access(
+                                |st: &mut RuneShellState| {
+                                    &mut st.setup_project_name.edit
+                                },
+                            )),
                         ),
                 ),
         );
@@ -808,21 +818,22 @@ fn repos(s: &RuneShellState, compact: bool, t: &Theme) -> El {
         .border(size::LINE, t.border)
         .child(icon(Icon::Search, IconSize::BASE, t.dim))
         .child(
-            text_input(&s.setup_repo_filter, text_style(Type::BODY))
+            text_input(&s.setup_repo_filter.edit, text_style(Type::BODY))
                 .key("input-repo-filter")
                 .color(t.text)
                 .placeholder("Filter your repositories", t.dim)
                 .w_full()
                 .min_w(0.0)
                 .on_edit(edit_access(|st: &mut RuneShellState| {
-                    &mut st.setup_repo_filter
+                    &mut st.setup_repo_filter.edit
                 })),
         );
 
-    list_col = list_col.child(
-        group("Repositories", header_meta, t)
-            .child(el().w_full().pt(sp(3.0)).pb(sp(1.0)).child(search_row)),
-    );
+    list_col =
+        list_col
+            .child(group("Repositories", header_meta, t).child(
+                el().w_full().pt(sp(3.0)).pb(sp(1.0)).child(search_row),
+            ));
 
     if let Some(sr) = status_row {
         list_col = list_col.child(sr);
@@ -840,16 +851,12 @@ fn repos(s: &RuneShellState, compact: bool, t: &Theme) -> El {
 
     for (n, repo) in shown.into_iter().enumerate() {
         let name = repo.name.clone();
-        let mut text_col = col()
-            .grow(1.0)
-            .min_w(0.0)
-            .gap(sp(0.5))
-            .child(
-                text(&repo.name)
-                    .font(text_style_weighted(Type::BODY, Weight::SEMIBOLD))
-                    .color(t.text)
-                    .truncate(),
-            );
+        let mut text_col = col().grow(1.0).min_w(0.0).gap(sp(0.5)).child(
+            text(&repo.name)
+                .font(text_style_weighted(Type::BODY, Weight::SEMIBOLD))
+                .color(t.text)
+                .truncate(),
+        );
         if !repo.description.is_empty() {
             text_col = text_col.child(
                 text(&repo.description)
@@ -925,7 +932,8 @@ fn repos(s: &RuneShellState, compact: bool, t: &Theme) -> El {
     let needs_project_name =
         matches!(adding_to, AddTo::New(_)) && into.is_none();
     let can_create_empty = matches!(into, Some(AddTo::New(_)));
-    let can_submit = !needs_project_name && (selected_count > 0 || can_create_empty);
+    let can_submit =
+        !needs_project_name && (selected_count > 0 || can_create_empty);
     let action_label = match (&adding_to, selected_count) {
         (AddTo::New(_), 0) => "Create project".to_owned(),
         (AddTo::Project(_), 0) => "Add repositories".to_owned(),
@@ -941,7 +949,7 @@ fn repos(s: &RuneShellState, compact: bool, t: &Theme) -> El {
                 if !can_submit {
                     return;
                 }
-                let typed = state.setup_project_name.text.clone();
+                let typed = state.setup_project_name.text().to_owned();
                 let meta = plugin_setup_meta(state);
                 state.update_workspace(|ws| {
                     if !typed.trim().is_empty() {
@@ -1057,22 +1065,30 @@ fn ready(s: &RuneShellState, compact: bool, t: &Theme) -> El {
                 );
             if failed {
                 top_line = top_line.child(
-                    pieces::btn("Retry clone", BtnKind::Secondary, BtnSize::Small, t)
-                        .key(format!("clone-retry-{n}"))
-                        .on_press(move |state: &mut RuneShellState| {
+                    pieces::btn(
+                        "Retry clone",
+                        BtnKind::Secondary,
+                        BtnSize::Small,
+                        t,
+                    )
+                    .key(format!("clone-retry-{n}"))
+                    .on_press(
+                        move |state: &mut RuneShellState| {
                             state.update_workspace(|ws| {
                                 let ev = ws.retry_clone(&retry_name);
                                 ((), ev.into_iter().collect())
                             });
-                        }),
+                        },
+                    ),
                 );
             }
             let bar_cells: Vec<El> = (0..CLONE_BARS)
                 .map(|i| {
-                    el().grow(1.0)
-                        .h(6.0)
-                        .radius(radius::TAG)
-                        .fill(if i < lit { color } else { t.border })
+                    el().grow(1.0).h(6.0).radius(radius::TAG).fill(if i < lit {
+                        color
+                    } else {
+                        t.border
+                    })
                 })
                 .collect();
             clone_group = clone_group.child(
@@ -1084,50 +1100,48 @@ fn ready(s: &RuneShellState, compact: bool, t: &Theme) -> El {
                     .border_sides([0.0, 0.0, size::LINE, 0.0], t.border)
                     .child(top_line)
                     .child(
-                        row()
-                            .w_full()
-                            .min_w(0.0)
-                            .gap(2.0)
-                            .children(bar_cells),
+                        row().w_full().min_w(0.0).gap(2.0).children(bar_cells),
                     ),
             );
         }
         out = out.child(clone_group);
     }
 
-    let first_input = text_input(&s.setup_first_task, text_style(Type::COMPOSER_LARGE))
-        .key("setup-first-task")
-        .color(t.text)
-        .placeholder(
-            "Describe the task, for example: honor Retry-After on 429s and add tests.",
-            t.dim,
-        )
-        .w_full()
-        .min_w(0.0)
-        .min_h(if compact { 64.0 } else { 72.0 })
-        .on_edit(edit_access(|st: &mut RuneShellState| {
-            &mut st.setup_first_task
-        }));
+    let first_input =
+        text_input(&s.setup_first_task.edit, text_style(Type::COMPOSER_LARGE))
+            .key("setup-first-task")
+            .color(t.text)
+            .placeholder(
+                "Describe the task, for example: honor Retry-After on 429s and add tests.",
+                t.dim,
+            )
+            .w_full()
+            .min_w(0.0)
+            .min_h(if compact { 64.0 } else { 72.0 })
+            .on_edit(edit_access(|st: &mut RuneShellState| {
+                &mut st.setup_first_task.edit
+            }));
 
-    let start_btn = pieces::btn("Start run", BtnKind::Primary, BtnSize::Medium, t)
-        .key("first-run")
-        .motion(tok::motion::SNAPPY)
-        .on_press(|state: &mut RuneShellState| {
-            let prompt = state.setup_first_task.text.trim().to_owned();
-            if prompt.is_empty() {
+    let start_btn =
+        pieces::btn("Start run", BtnKind::Primary, BtnSize::Medium, t)
+            .key("first-run")
+            .motion(tok::motion::SNAPPY)
+            .on_press(|state: &mut RuneShellState| {
+                let prompt = state.setup_first_task.text().trim().to_owned();
+                if prompt.is_empty() {
+                    state.update_workspace(|ws| {
+                        let events = ws.finish_setup();
+                        ((), events)
+                    });
+                    return;
+                }
+                state.setup_first_task.clear();
+                state.set_composer_text(prompt);
                 state.update_workspace(|ws| {
                     let events = ws.finish_setup();
                     ((), events)
                 });
-                return;
-            }
-            state.setup_first_task.clear();
-            state.set_composer_text(prompt);
-            state.update_workspace(|ws| {
-                let events = ws.finish_setup();
-                ((), events)
             });
-        });
 
     let composer = pieces::composer_shell(
         first_input,

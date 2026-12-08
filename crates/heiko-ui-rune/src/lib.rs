@@ -2,6 +2,7 @@
 
 pub mod bridge;
 mod issues_screen;
+pub mod machines;
 mod pairing_screen;
 pub mod plugins;
 mod repos_plugins_screens;
@@ -14,6 +15,7 @@ pub mod state;
 
 pub use heiko_ui_kit_rune as kit;
 pub use heiko_ui_tree_rune as tree;
+pub use machines::{ComposerPopover, ShellOverlay, SyncedEdit};
 pub use screen_runner::{
     ElementSnapshot,
     RuneScreenRunner,

@@ -284,3 +284,34 @@ t.screen("Inspector Details and Events toggles expand and collapse cleanly", fun
 	app:click("inspector-details-toggle")
 	app:assert_layout_clean()
 end)
+
+t.screen("composer popovers are mutually exclusive and dismiss on Escape", function(app)
+	local function assert_absent(id)
+		for _, el in ipairs(app:elements()) do
+			if el.id == id then
+				error("expected element " .. id .. " to be closed")
+			end
+		end
+	end
+
+	app:desktop()
+	app:open("new-run")
+
+	-- Opening Model then Effort closes Model automatically.
+	app:click("composer-model-picker")
+	app:assert_visible("model-picker-popover")
+
+	app:click("composer-effort-picker")
+	app:assert_visible("effort-picker-popover")
+	assert_absent("model-picker-popover")
+
+	-- Switching to Issue closes Effort automatically.
+	app:click("composer-issue-picker")
+	app:assert_visible("issue-picker-popover")
+	assert_absent("effort-picker-popover")
+
+	-- Escape dismisses the active popover cleanly.
+	app:key("Escape")
+	assert_absent("issue-picker-popover")
+	app:assert_layout_clean()
+end)

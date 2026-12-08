@@ -1058,7 +1058,10 @@ fn composer_bar(
         container = container.child(popover);
     }
 
-    if s.model_picker_open && !s.models.is_empty() {
+    if s.composer_popover
+        .is(crate::machines::ComposerPopover::Model)
+        && !s.models.is_empty()
+    {
         let mut picker = col()
             .key("model-picker-popover")
             .w_full()
@@ -1121,7 +1124,9 @@ fn composer_bar(
         container = container.child(picker);
     }
 
-    if s.effort_picker_open {
+    if s.composer_popover
+        .is(crate::machines::ComposerPopover::Effort)
+    {
         let mut picker = col()
             .key("effort-picker-popover")
             .w_full()
@@ -1176,7 +1181,10 @@ fn composer_bar(
         container = container.child(picker);
     }
 
-    if s.issue_picker_open && is_new {
+    if s.composer_popover
+        .is(crate::machines::ComposerPopover::Issue)
+        && is_new
+    {
         let mut picker = col()
             .key("issue-picker-popover")
             .w_full()
@@ -1277,7 +1285,10 @@ fn composer_bar(
         container = container.child(picker);
     }
 
-    if s.mention_picker_open && !s.repositories.is_empty() {
+    if s.composer_popover
+        .is(crate::machines::ComposerPopover::Mention)
+        && !s.repositories.is_empty()
+    {
         let mut picker = col()
             .key("mention-popover")
             .w_full()
@@ -1319,7 +1330,7 @@ fn composer_bar(
                             format!("{cur} @{repo_name} ")
                         };
                         state.set_composer_text(next);
-                        state.mention_picker_open = false;
+                        state.composer_popover.close();
                     })
                     .child(
                         text(format!("@{}", repo.name))
@@ -1364,10 +1375,9 @@ fn composer_bar(
         .cursor(Cursor::Pointer)
         .hover_fill(t.card)
         .on_press(|state: &mut RuneShellState| {
-            state.model_picker_open = !state.model_picker_open;
-            state.effort_picker_open = false;
-            state.issue_picker_open = false;
-            state.mention_picker_open = false;
+            state.apply(ShellAction::ToggleComposerPopover(
+                crate::machines::ComposerPopover::Model,
+            ));
         });
 
     let effort_label = s.selected_effort.label();
@@ -1379,10 +1389,9 @@ fn composer_bar(
         .cursor(Cursor::Pointer)
         .hover_fill(t.card)
         .on_press(|state: &mut RuneShellState| {
-            state.effort_picker_open = !state.effort_picker_open;
-            state.model_picker_open = false;
-            state.issue_picker_open = false;
-            state.mention_picker_open = false;
+            state.apply(ShellAction::ToggleComposerPopover(
+                crate::machines::ComposerPopover::Effort,
+            ));
         });
 
     let issue_label = s
@@ -1397,10 +1406,9 @@ fn composer_bar(
         .cursor(Cursor::Pointer)
         .hover_fill(t.card)
         .on_press(|state: &mut RuneShellState| {
-            state.issue_picker_open = !state.issue_picker_open;
-            state.model_picker_open = false;
-            state.effort_picker_open = false;
-            state.mention_picker_open = false;
+            state.apply(ShellAction::ToggleComposerPopover(
+                crate::machines::ComposerPopover::Issue,
+            ));
         });
 
     let sentence = if is_new {
@@ -1433,10 +1441,9 @@ fn composer_bar(
             .focusable(true)
             .cursor(Cursor::Pointer)
             .on_press(|state: &mut RuneShellState| {
-                state.mention_picker_open = !state.mention_picker_open;
-                state.model_picker_open = false;
-                state.effort_picker_open = false;
-                state.issue_picker_open = false;
+                state.apply(ShellAction::ToggleComposerPopover(
+                    crate::machines::ComposerPopover::Mention,
+                ));
             }),
         pieces::kbd("/", t)
             .key("composer-slash-btn")

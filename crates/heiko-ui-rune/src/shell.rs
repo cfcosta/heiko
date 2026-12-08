@@ -68,11 +68,11 @@ pub fn view(s: &RuneShellState, cx: &mut Cx<RuneShellState>) -> El {
             .border(size::LINE, t.border_strong)
             .fill(t.bg)
             .child(base);
-        if s.phone_drawer_open {
+        if s.overlay.is_phone_drawer() {
             phone_frame =
                 phone_frame.child(phone_drawer_overlay(s, 390.0, 844.0, &t));
         }
-        if s.search_open {
+        if s.overlay.is_search() {
             phone_frame =
                 phone_frame.child(search_palette_overlay(s, 390.0, 844.0, &t));
         }
@@ -99,11 +99,11 @@ pub fn view(s: &RuneShellState, cx: &mut Cx<RuneShellState>) -> El {
         .fill(t.panel)
         .child(base);
 
-    if layout.is_phone() && s.phone_drawer_open {
+    if layout.is_phone() && s.overlay.is_phone_drawer() {
         root = root.child(phone_drawer_overlay(s, width, height, &t));
     }
 
-    if s.search_open {
+    if s.overlay.is_search() {
         root = root.child(search_palette_overlay(s, width, height, &t));
     }
 
@@ -128,16 +128,10 @@ pub fn handle_key(s: &mut RuneShellState, ev: &KeyEvent, _tx: &mut Tx) -> bool {
     }
     match &ev.key {
         Key::Escape => {
-            if s.model_picker_open {
-                s.model_picker_open = false;
-                return true;
-            }
-            if s.search_open {
-                s.apply(ShellAction::CloseSearch);
-                return true;
-            }
-            if s.phone_drawer_open {
-                s.apply(ShellAction::ClosePhoneDrawer);
+            if s.composer_popover.is_open()
+                || s.overlay != crate::machines::ShellOverlay::None
+            {
+                s.apply(ShellAction::DismissTopOverlay);
                 return true;
             }
             false
@@ -475,7 +469,7 @@ fn sidebar(s: &RuneShellState, width: f32, in_drawer: bool, t: &Theme) -> El {
                 Some(icon(Icon::Search, IconSize::BASE, t.dim)),
                 "Search",
                 Some(pieces::kbd("ctrl k", t)),
-                s.search_open,
+                s.overlay.is_search(),
                 t,
             )
             .key(format!("{key_prefix}btn-search"))
@@ -994,7 +988,7 @@ fn phone_tab_bar(s: &RuneShellState, t: &Theme) -> El {
             Icon::Plus,
             "More",
             None,
-            s.phone_drawer_open,
+            s.overlay.is_phone_drawer(),
             ShellAction::TogglePhoneDrawer,
             t,
         ))

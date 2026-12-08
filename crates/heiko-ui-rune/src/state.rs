@@ -18,6 +18,8 @@ use heiko_ui_state::{
 use rune::TextEdit;
 use serde::{Deserialize, Serialize};
 
+use crate::machines::{ComposerPopover, ShellOverlay, SyncedEdit};
+
 /// Maximum depth of the navigation back stack.
 pub const MAX_BACK_STACK: usize = 64;
 
@@ -357,6 +359,8 @@ pub enum ShellAction {
     OpenSearch,
     CloseSearch,
     ToggleSearch,
+    ToggleComposerPopover(ComposerPopover),
+    DismissTopOverlay,
     SelectProject(String),
     SubmitPrompt,
     SaveForLater,
@@ -412,42 +416,33 @@ pub struct RuneShellState {
     pub repo_row_menu: Option<String>,
     /// Whether the repository list in Setup is expanded past the initial 20.
     pub repos_expanded: bool,
-    /// Whether the inline model picker popover above the composer is open.
-    pub model_picker_open: bool,
+    /// Mutually exclusive inline popover above the prompt composer.
+    pub composer_popover: ComposerPopover,
     /// Selected reasoning effort for new/steered/forked runs.
     pub selected_effort: heiko_ui_state::models::Effort,
-    /// Whether the inline effort picker popover above the composer is open.
-    pub effort_picker_open: bool,
     /// Selected issue ID attached to a new run (`None` = no issue).
     pub selected_issue: Option<String>,
-    /// Whether the inline issue picker popover above the composer is open.
-    pub issue_picker_open: bool,
-    /// Whether the inline `@` repository mention popover is open.
-    pub mention_picker_open: bool,
     /// Whether the Inspector's Details section is expanded.
     pub inspector_details_open: bool,
     /// Whether the Inspector's Events section is expanded.
     pub inspector_events_open: bool,
     /// Expanded tool cards `(run_id, call_id)` on run/inbox screens.
     pub expanded_cards: HashSet<(String, String)>,
-    pub setup_project_name: TextEdit,
-    pub setup_repo_filter: TextEdit,
-    pub setup_first_task: TextEdit,
-    last_ws_project_name: String,
-    last_ws_repo_filter: String,
-    last_ws_first_task: String,
+    pub setup_project_name: SyncedEdit,
+    pub setup_repo_filter: SyncedEdit,
+    pub setup_first_task: SyncedEdit,
     pub model_search: TextEdit,
-    pub pair_address: TextEdit,
-    pub pair_code: TextEdit,
+    pub pair_address: SyncedEdit,
+    pub pair_code: SyncedEdit,
     pub phone_name: TextEdit,
     pub plugin_inputs: HashMap<String, TextEdit>,
     pub route: ShellRoute,
     pub layout: ShellLayout,
     pub viewport_width: f32,
     pub back_stack: Vec<ShellRoute>,
-    pub phone_drawer_open: bool,
+    /// Mutually exclusive full-shell overlay (`Search` or `PhoneDrawer`).
+    pub overlay: ShellOverlay,
     pub inspector_open: bool,
-    pub search_open: bool,
     pub selected_project: Option<String>,
     pub projects: Vec<ProjectSummary>,
     pub runs: Vec<RunSummary>,
@@ -482,33 +477,26 @@ impl RuneShellState {
             window_size: (viewport_width, 900.0),
             repo_row_menu: None,
             repos_expanded: false,
-            model_picker_open: false,
+            composer_popover: ComposerPopover::Closed,
             selected_effort: heiko_ui_state::models::Effort::Auto,
-            effort_picker_open: false,
             selected_issue: None,
-            issue_picker_open: false,
-            mention_picker_open: false,
             inspector_details_open: true,
             inspector_events_open: false,
             expanded_cards: HashSet::new(),
-            setup_project_name: TextEdit::default(),
-            setup_repo_filter: TextEdit::default(),
-            setup_first_task: TextEdit::default(),
-            last_ws_project_name: String::new(),
-            last_ws_repo_filter: String::new(),
-            last_ws_first_task: String::new(),
+            setup_project_name: SyncedEdit::default(),
+            setup_repo_filter: SyncedEdit::default(),
+            setup_first_task: SyncedEdit::default(),
             model_search: TextEdit::default(),
-            pair_address: TextEdit::default(),
-            pair_code: TextEdit::default(),
+            pair_address: SyncedEdit::default(),
+            pair_code: SyncedEdit::default(),
             phone_name: TextEdit::default(),
             plugin_inputs: HashMap::new(),
             route: ShellRoute::Inbox,
             layout: ShellLayout::from_width(viewport_width),
             viewport_width,
             back_stack: Vec::new(),
-            phone_drawer_open: false,
+            overlay: ShellOverlay::None,
             inspector_open: true,
-            search_open: false,
             selected_project: None,
             projects: Vec::new(),
             runs: Vec::new(),
@@ -569,25 +557,16 @@ impl RuneShellState {
             // Push any local Rune TextEdit edits into `ws.fields` before
             // running `f` so workspace actions (like `toggle_repo` or
             // `clone_selected`) see what the user typed and never clobber it.
-            if self.setup_project_name.text != self.last_ws_project_name {
-                ws.fields
-                    .project_name
-                    .set_text(self.setup_project_name.text.clone());
-                self.last_ws_project_name =
-                    self.setup_project_name.text.clone();
-            }
-            if self.setup_repo_filter.text != self.last_ws_repo_filter {
-                ws.fields
-                    .repo_filter
-                    .set_text(self.setup_repo_filter.text.clone());
-                self.last_ws_repo_filter = self.setup_repo_filter.text.clone();
-            }
-            if self.setup_first_task.text != self.last_ws_first_task {
-                ws.fields
-                    .first_task
-                    .set_text(self.setup_first_task.text.clone());
-                self.last_ws_first_task = self.setup_first_task.text.clone();
-            }
+            self.setup_project_name
+                .push_to_workspace(|v| ws.fields.project_name.set_text(v));
+            self.setup_repo_filter
+                .push_to_workspace(|v| ws.fields.repo_filter.set_text(v));
+            self.setup_first_task
+                .push_to_workspace(|v| ws.fields.first_task.set_text(v));
+            self.pair_address
+                .push_to_workspace(|v| ws.fields.pair_address.set_text(v));
+            self.pair_code
+                .push_to_workspace(|v| ws.fields.pair_code.set_text(v));
             f(&mut ws)
         };
         self.pending_workspace_events.extend(events);
@@ -602,12 +581,7 @@ impl RuneShellState {
             let events = ws.navigate(route);
             ((), events)
         });
-        if self.phone_drawer_open {
-            self.phone_drawer_open = false;
-        }
-        if self.search_open {
-            self.search_open = false;
-        }
+        self.overlay.dismiss();
     }
 
     /// Applies one [`HostUpdate`] to the underlying [`HeadlessWorkspace`].
@@ -669,33 +643,20 @@ impl RuneShellState {
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         crate::bridge::project_workspace_into_shell(&ws, self);
-        let project_name = ws.fields.project_name.text().to_owned();
-        if project_name != self.last_ws_project_name {
-            self.setup_project_name = TextEdit::new(project_name.clone());
-            self.last_ws_project_name = project_name;
-        }
-        let repo_filter = ws.fields.repo_filter.text().to_owned();
-        if repo_filter != self.last_ws_repo_filter {
-            self.setup_repo_filter = TextEdit::new(repo_filter.clone());
-            self.last_ws_repo_filter = repo_filter;
-        }
-        let first_task = ws.fields.first_task.text().to_owned();
-        if first_task != self.last_ws_first_task {
-            self.setup_first_task = TextEdit::new(first_task.clone());
-            self.last_ws_first_task = first_task;
-        }
+        self.setup_project_name
+            .pull_from_workspace(ws.fields.project_name.text().to_owned());
+        self.setup_repo_filter
+            .pull_from_workspace(ws.fields.repo_filter.text().to_owned());
+        self.setup_first_task
+            .pull_from_workspace(ws.fields.first_task.text().to_owned());
         let model_search = ws.fields.model_search.text().to_owned();
         if self.model_search.text != model_search {
             self.model_search = TextEdit::new(model_search);
         }
-        let pair_address = ws.fields.pair_address.text().to_owned();
-        if self.pair_address.text != pair_address {
-            self.pair_address = TextEdit::new(pair_address);
-        }
-        let pair_code = ws.fields.pair_code.text().to_owned();
-        if self.pair_code.text != pair_code {
-            self.pair_code = TextEdit::new(pair_code);
-        }
+        self.pair_address
+            .pull_from_workspace(ws.fields.pair_address.text().to_owned());
+        self.pair_code
+            .pull_from_workspace(ws.fields.pair_code.text().to_owned());
         let phone_name = ws.fields.phone_name.text().to_owned();
         if self.phone_name.text != phone_name {
             self.phone_name = TextEdit::new(phone_name);
@@ -982,7 +943,7 @@ impl RuneShellState {
     pub fn apply(&mut self, action: ShellAction) {
         match action {
             ShellAction::Navigate(target) => {
-                self.model_picker_open = false;
+                self.composer_popover.close();
                 if self.workspace_backed {
                     let prev = self.route.clone();
                     let ws_target =
@@ -1012,18 +973,21 @@ impl RuneShellState {
                         to: target,
                     });
                 }
-                if self.phone_drawer_open {
-                    self.phone_drawer_open = false;
-                    self.events
-                        .push(ShellEvent::PhoneDrawerChanged { open: false });
-                }
-                if self.search_open {
-                    self.search_open = false;
-                    self.events.push(ShellEvent::SearchChanged { open: false });
+                match self.overlay.dismiss() {
+                    Some(ShellOverlay::PhoneDrawer) => {
+                        self.events.push(ShellEvent::PhoneDrawerChanged {
+                            open: false,
+                        });
+                    }
+                    Some(ShellOverlay::Search) => {
+                        self.events
+                            .push(ShellEvent::SearchChanged { open: false });
+                    }
+                    None | Some(ShellOverlay::None) => {}
                 }
             }
             ShellAction::GoBack => {
-                self.model_picker_open = false;
+                self.composer_popover.close();
                 if self.workspace_backed {
                     let from = self.route.clone();
                     self.update_workspace(|ws| {
@@ -1054,8 +1018,7 @@ impl RuneShellState {
                 let next = ShellLayout::from_width(clamped);
                 if next != self.layout {
                     self.layout = next;
-                    if !next.is_phone() && self.phone_drawer_open {
-                        self.phone_drawer_open = false;
+                    if self.overlay.on_resize(next.is_phone()) {
                         self.events.push(ShellEvent::PhoneDrawerChanged {
                             open: false,
                         });
@@ -1067,20 +1030,14 @@ impl RuneShellState {
                 }
             }
             ShellAction::TogglePhoneDrawer => {
-                if self.layout.is_phone() {
-                    self.phone_drawer_open = !self.phone_drawer_open;
-                    self.events.push(ShellEvent::PhoneDrawerChanged {
-                        open: self.phone_drawer_open,
-                    });
-                } else if self.phone_drawer_open {
-                    self.phone_drawer_open = false;
-                    self.events
-                        .push(ShellEvent::PhoneDrawerChanged { open: false });
+                if let Some(open) =
+                    self.overlay.toggle_phone_drawer(self.layout.is_phone())
+                {
+                    self.events.push(ShellEvent::PhoneDrawerChanged { open });
                 }
             }
             ShellAction::ClosePhoneDrawer => {
-                if self.phone_drawer_open {
-                    self.phone_drawer_open = false;
+                if self.overlay.close_phone_drawer() {
                     self.events
                         .push(ShellEvent::PhoneDrawerChanged { open: false });
                 }
@@ -1094,23 +1051,49 @@ impl RuneShellState {
                 }
             }
             ShellAction::OpenSearch => {
-                if !self.search_open {
-                    self.search_open = true;
+                let was_drawer = self.overlay.is_phone_drawer();
+                if self.overlay.open_search() {
+                    if was_drawer {
+                        self.events.push(ShellEvent::PhoneDrawerChanged {
+                            open: false,
+                        });
+                    }
                     self.search_input.clear();
                     self.events.push(ShellEvent::SearchChanged { open: true });
                 }
             }
             ShellAction::CloseSearch => {
-                if self.search_open {
-                    self.search_open = false;
+                if self.overlay.close_search() {
                     self.events.push(ShellEvent::SearchChanged { open: false });
                 }
             }
             ShellAction::ToggleSearch => {
-                if self.search_open {
+                if self.overlay.is_search() {
                     self.apply(ShellAction::CloseSearch);
                 } else {
                     self.apply(ShellAction::OpenSearch);
+                }
+            }
+            ShellAction::ToggleComposerPopover(target) => {
+                self.composer_popover.toggle(target);
+            }
+            ShellAction::DismissTopOverlay => {
+                if self.composer_popover.close() {
+                    return;
+                }
+                match self.overlay.dismiss() {
+                    Some(ShellOverlay::Search) => {
+                        self.events
+                            .push(ShellEvent::SearchChanged { open: false });
+                    }
+                    Some(ShellOverlay::PhoneDrawer) => {
+                        self.events.push(ShellEvent::PhoneDrawerChanged {
+                            open: false,
+                        });
+                    }
+                    None | Some(ShellOverlay::None) => {
+                        self.apply(ShellAction::GoBack);
+                    }
                 }
             }
             ShellAction::SelectProject(project_id) => {
@@ -1198,10 +1181,7 @@ impl RuneShellState {
                             );
                         }
                     }
-                    self.model_picker_open = false;
-                    self.effort_picker_open = false;
-                    self.issue_picker_open = false;
-                    self.mention_picker_open = false;
+                    self.composer_popover.close();
                     self.events.push(ShellEvent::PromptSubmitted {
                         route: self.route.clone(),
                         prompt,
@@ -1290,7 +1270,7 @@ impl RuneShellState {
                     return;
                 }
                 self.composer.clear();
-                self.mention_picker_open = false;
+                self.composer_popover.close();
                 if self.workspace_backed
                     && let Some(proj_id) = self.selected_project.clone()
                 {
@@ -1379,7 +1359,7 @@ impl RuneShellState {
                 }
             }
             ShellAction::ActivateModel(model_id) => {
-                self.model_picker_open = false;
+                self.composer_popover.close();
                 if self.workspace_backed {
                     let effort = self.selected_effort;
                     self.update_workspace(|ws| {
@@ -1416,7 +1396,7 @@ impl RuneShellState {
             }
             ShellAction::SetEffort(effort) => {
                 self.selected_effort = effort;
-                self.effort_picker_open = false;
+                self.composer_popover.close();
                 if self.workspace_backed {
                     self.update_workspace(|ws| {
                         let agent = if ws.synced.catalog.agent.is_empty() {
@@ -1445,7 +1425,7 @@ impl RuneShellState {
             }
             ShellAction::SelectIssue(issue) => {
                 self.selected_issue = issue;
-                self.issue_picker_open = false;
+                self.composer_popover.close();
             }
             ShellAction::TogglePlugin(plugin_name) => {
                 if let Some(plugin) =
@@ -1470,7 +1450,7 @@ impl RuneShellState {
 
     /// Whether the phone navigation drawer is currently visible.
     pub const fn phone_drawer_visible(&self) -> bool {
-        self.phone_drawer_open && self.layout.is_phone()
+        self.overlay.is_phone_drawer() && self.layout.is_phone()
     }
 
     /// Number of items currently requiring attention in the Inbox / runs list.
@@ -1527,10 +1507,10 @@ impl RuneShellState {
             layout: self.layout,
             viewport_width: self.viewport_width.round() as u32,
             back_stack: self.back_stack.clone(),
-            phone_drawer_open: self.phone_drawer_open,
+            phone_drawer_open: self.overlay.is_phone_drawer(),
             inspector_open: self.inspector_open,
             inspector_visible: self.inspector_visible(),
-            search_open: self.search_open,
+            search_open: self.overlay.is_search(),
             search_query: self.search_input.text.clone(),
             composer_text: self.composer.text.clone(),
             selected_project: self.selected_project.clone(),

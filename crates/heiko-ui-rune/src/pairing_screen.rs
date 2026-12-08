@@ -215,24 +215,25 @@ pub(crate) fn pairing_screen(
 
         PairStep::Address => {
             let address_input =
-                text_input(&s.pair_address, text_style(Type::BODY))
+                text_input(&s.pair_address.edit, text_style(Type::BODY))
                     .key("input-pair-address")
                     .color(t.text)
                     .placeholder("192.168.1.10:7443", t.dim)
                     .w_full()
                     .min_w(0.0)
                     .on_edit(edit_access(|st: &mut RuneShellState| {
-                        &mut st.pair_address
+                        &mut st.pair_address.edit
                     }));
-            let code_input = text_input(&s.pair_code, text_style(Type::BODY))
-                .key("input-pair-code")
-                .color(t.text)
-                .placeholder("Pairing code", t.dim)
-                .w_full()
-                .min_w(0.0)
-                .on_edit(edit_access(|st: &mut RuneShellState| {
-                    &mut st.pair_code
-                }));
+            let code_input =
+                text_input(&s.pair_code.edit, text_style(Type::BODY))
+                    .key("input-pair-code")
+                    .color(t.text)
+                    .placeholder("Pairing code", t.dim)
+                    .w_full()
+                    .min_w(0.0)
+                    .on_edit(edit_access(|st: &mut RuneShellState| {
+                        &mut st.pair_code.edit
+                    }));
 
             card = card
                 .child(field_box("Computer address", address_input, t))
@@ -247,8 +248,8 @@ pub(crate) fn pairing_screen(
             let connect_btn = pieces::btn("Connect", BtnKind::Primary, sz, t)
                 .key("pair-connect-btn")
                 .on_press(|state: &mut RuneShellState| {
-                    let address = state.pair_address.text.trim().to_owned();
-                    let code = state.pair_code.text.trim().to_owned();
+                    let address = state.pair_address.text().trim().to_owned();
+                    let code = state.pair_code.text().trim().to_owned();
                     state.workspace_backed = true;
                     if address.is_empty() || code.is_empty() {
                         state.update_workspace(|ws| {
@@ -300,7 +301,7 @@ pub(crate) fn pairing_screen(
                     summary = summary.child(summary_row("Connection", via, t));
                 }
             } else {
-                let typed = s.pair_address.text.trim();
+                let typed = s.pair_address.text().trim();
                 if !typed.is_empty() {
                     summary = summary.child(summary_row("Address", typed, t));
                 }

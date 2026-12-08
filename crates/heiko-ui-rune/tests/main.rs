@@ -55,7 +55,7 @@ fn desktop_narrow_and_phone_render_every_route_without_horizontal_overflow() {
 fn phone_drawer_and_search_palette_render_without_horizontal_overflow() {
     let mut runner = RuneScreenRunner::sample((390.0, 844.0));
     runner.click("tab-more").expect("click More tab on phone");
-    assert!(runner.state().phone_drawer_open);
+    assert!(runner.state().overlay.is_phone_drawer());
     let drawer_overflows = runner.overflow_boxes();
     assert!(
         drawer_overflows.is_empty(),
@@ -66,10 +66,10 @@ fn phone_drawer_and_search_palette_render_without_horizontal_overflow() {
         .click("drawer-nav-models")
         .expect("click Models in phone drawer");
     assert_eq!(runner.state().route, ShellRoute::Models);
-    assert!(!runner.state().phone_drawer_open);
+    assert!(!runner.state().overlay.is_phone_drawer());
 
     runner.click("btn-search").expect("open search on phone");
-    assert!(runner.state().search_open);
+    assert!(runner.state().overlay.is_search());
     let search_overflows = runner.overflow_boxes();
     assert!(
         search_overflows.is_empty(),
@@ -143,7 +143,7 @@ fn slash_popover_appears_and_applies_command() {
 #[test]
 fn ctrl_k_and_escape_toggle_search_palette() {
     let mut runner = RuneScreenRunner::sample((1440.0, 900.0));
-    assert!(!runner.state().search_open);
+    assert!(!runner.state().overlay.is_search());
 
     runner.send_key(KeyEvent {
         key: Key::Command('k'),
@@ -153,13 +153,13 @@ fn ctrl_k_and_escape_toggle_search_palette() {
             ..Mods::default()
         },
     });
-    assert!(runner.state().search_open);
+    assert!(runner.state().overlay.is_search());
 
     runner.send_key(KeyEvent {
         key: Key::Escape,
         mods: Mods::default(),
     });
-    assert!(!runner.state().search_open);
+    assert!(!runner.state().overlay.is_search());
 }
 
 #[test]
@@ -239,8 +239,8 @@ impl ShellStateMachine {
             self.expected_route = target.clone();
         }
         self.state.apply(ShellAction::Navigate(target));
-        assert!(!self.state.phone_drawer_open);
-        assert!(!self.state.search_open);
+        assert!(!self.state.overlay.is_phone_drawer());
+        assert!(!self.state.overlay.is_search());
     }
 
     #[rule]
@@ -290,7 +290,7 @@ impl ShellStateMachine {
 
         // Phone drawer can never remain open outside Phone layout.
         if !self.state.layout.is_phone() {
-            assert!(!self.state.phone_drawer_open);
+            assert!(!self.state.overlay.is_phone_drawer());
             assert!(!self.state.phone_drawer_visible());
         }
 
