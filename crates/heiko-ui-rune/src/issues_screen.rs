@@ -1,0 +1,532 @@
+//! Issues board/list and Issue detail screens.
+
+use std::collections::HashMap;
+
+use heiko_ui_kit_rune::{
+    pieces::{self, BtnKind, BtnSize},
+    theme::{
+        Theme,
+        Type,
+        Weight,
+        radius,
+        size,
+        sp,
+        text_style,
+        text_style_weighted,
+    },
+};
+use heiko_ui_plugin::{
+    ProjectId,
+    points::{self, AtProject, IssueHead, ProposedMove},
+};
+use heiko_ui_state::{
+    plugins::Origin,
+    route::{IssuesView, Route},
+    workspace::WorkspaceEvent,
+};
+use rune::{Color, Cursor, El, col, row, text};
+
+use crate::{
+    plugins::{contributions_by, dispatch_plugin_action},
+    screens::page_shell,
+    state::{RuneShellState, ShellLayout},
+};
+
+pub(crate) fn issues_screen(
+    s: &RuneShellState,
+    view: IssuesView,
+    layout: ShellLayout,
+    t: &Theme,
+) -> El {
+    let title = match view {
+        IssuesView::Board | IssuesView::List | IssuesView::Page(_) => "Issues",
+    };
+
+    let is_list = matches!(view, IssuesView::List);
+    let is_board = !is_list;
+
+    let view_bar = row()
+        .w_full()
+        .min_w(0.0)
+        .flex_wrap()
+        .center_y()
+        .gap(sp(1.5))
+        .child(view_toggle_btn(
+            "issues-view-board",
+            "Board",
+            is_board,
+            IssuesView::Board,
+            t,
+        ))
+        .child(view_toggle_btn(
+            "issues-view-list",
+            "List",
+            is_list,
+            IssuesView::List,
+            t,
+        ));
+
+    let mut body = col().w_full().min_w(0.0).gap(sp(3.5)).child(view_bar);
+
+    if let Some(proj_id) = s.selected_project.clone() {
+        let at = AtProject {
+            project: proj_id.clone().into(),
+        };
+        let books = contributions_by(s, points::ISSUES, &at);
+        if books.is_empty() {
+            body = body.child(
+                text("No issues in this project.")
+                    .font(text_style(Type::BODY))
+                    .color(t.muted),
+            );
+        } else {
+            for (plugin, book) in books {
+                if !book.moves.is_empty() {
+                    let mut moves_col = col().w_full().min_w(0.0).gap(sp(2.0));
+                    for proposed in &book.moves {
+                        moves_col = moves_col.child(proposed_move_card(
+                            plugin, &proj_id, proposed, t,
+                        ));
+                    }
+                    body = body.child(moves_col);
+                }
+
+                let col_titles: HashMap<&str, &str> = book
+                    .columns
+                    .iter()
+                    .map(|c| {
+                        let label = if c.title.is_empty() {
+                            c.id.as_str()
+                        } else {
+                            c.title.as_str()
+                        };
+                        (c.id.as_str(), label)
+                    })
+                    .collect();
+
+                if book.issues.is_empty() {
+                    body = body.child(
+                        text("No issues in this project.")
+                            .font(text_style(Type::BODY))
+                            .color(t.muted),
+                    );
+                    continue;
+                }
+
+                match view {
+                    IssuesView::List => {
+                        let mut list = col().w_full().min_w(0.0).gap(sp(2.0));
+                        for issue in &book.issues {
+                            let col_label = col_titles
+                                .get(issue.column.as_str())
+                                .copied()
+                                .unwrap_or(issue.column.as_str());
+                            list = list.child(issue_list_row(
+                                issue,
+                                Some(col_label),
+                                t,
+                            ));
+                        }
+                        body = body.child(list);
+                    }
+                    IssuesView::Board | IssuesView::Page(_) => {
+                        if book.columns.is_empty() {
+                            let mut list =
+                                col().w_full().min_w(0.0).gap(sp(2.0));
+                            for issue in &book.issues {
+                                list =
+                                    list.child(issue_list_row(issue, None, t));
+                            }
+                            body = body.child(list);
+                        } else {
+                            let mut board =
+                                col().w_full().min_w(0.0).gap(sp(3.5));
+                            for column in &book.columns {
+                                let col_label = if column.title.is_empty() {
+                                    column.id.as_str()
+                                } else {
+                                    column.title.as_str()
+                                };
+                                let col_issues: Vec<&IssueHead> =
+                                    book.in_column(&column.id).collect();
+                                board = board.child(board_column_section(
+                                    col_label,
+                                    &col_issues,
+                                    t,
+                                ));
+                            }
+                            let ungrouped: Vec<&IssueHead> = book
+                                .issues
+                                .iter()
+                                .filter(|i| {
+                                    !col_titles.contains_key(i.column.as_str())
+                                })
+                                .collect();
+                            if !ungrouped.is_empty() {
+                                board = board.child(board_column_section(
+                                    "Other", &ungrouped, t,
+                                ));
+                            }
+                            body = body.child(board);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    page_shell(layout, title, body, t)
+}
+
+fn view_toggle_btn(
+    key: &'static str,
+    label: &'static str,
+    active: bool,
+    target_view: IssuesView,
+    t: &Theme,
+) -> El {
+    row()
+        .key(key)
+        .role("button")
+        .label(label)
+        .focusable(true)
+        .center_y()
+        .h(size::TAB)
+        .px(sp(2.5))
+        .radius(radius::CONTROL)
+        .border(size::LINE, if active { t.border_strong } else { t.border })
+        .fill(if active { t.card } else { Color::TRANSPARENT })
+        .hover_fill(t.card)
+        .cursor(Cursor::Pointer)
+        .on_press(move |state: &mut RuneShellState| {
+            state.navigate_workspace(Route::Issues {
+                view: target_view,
+                column: None,
+                filters: Default::default(),
+            });
+        })
+        .child(
+            text(label)
+                .font(text_style_weighted(
+                    Type::CONTROL,
+                    if active {
+                        Weight::SEMIBOLD
+                    } else {
+                        Weight::NORMAL
+                    },
+                ))
+                .color(if active { t.text } else { t.dim }),
+        )
+}
+
+fn proposed_move_card(
+    plugin: &'static str,
+    proj_id: &str,
+    proposed: &ProposedMove,
+    t: &Theme,
+) -> El {
+    let confirm_label = if proposed.confirm.label.is_empty() {
+        "Confirm".to_owned()
+    } else {
+        proposed.confirm.label.clone()
+    };
+    let refuse_label = if proposed.refuse.label.is_empty() {
+        "Refuse".to_owned()
+    } else {
+        proposed.refuse.label.clone()
+    };
+
+    let confirm_action = proposed.confirm.action.clone();
+    let confirm_args = proposed.confirm.args.clone();
+    let confirm_proj = proj_id.to_owned();
+
+    let refuse_action = proposed.refuse.action.clone();
+    let refuse_args = proposed.refuse.args.clone();
+    let refuse_proj = proj_id.to_owned();
+
+    let mut card = col()
+        .key(format!("move-card-{}", proposed.id))
+        .w_full()
+        .min_w(0.0)
+        .px(sp(3.5))
+        .py(sp(3.0))
+        .gap(sp(2.0))
+        .radius(radius::CARD)
+        .fill(t.card)
+        .border(size::LINE, t.accent_border);
+
+    if !proposed.title.is_empty() {
+        card = card.child(
+            text(&proposed.title)
+                .font(text_style_weighted(Type::ENTRY, Weight::SEMIBOLD))
+                .color(t.text)
+                .wrap(),
+        );
+    }
+    if !proposed.line.is_empty() {
+        card = card.child(
+            text(&proposed.line)
+                .font(text_style(Type::BODY))
+                .color(t.text_soft)
+                .wrap(),
+        );
+    }
+
+    let actions = row()
+        .w_full()
+        .min_w(0.0)
+        .flex_wrap()
+        .center_y()
+        .gap(sp(2.0))
+        .child(
+            pieces::btn(confirm_label, BtnKind::Primary, BtnSize::Small, t)
+                .key(format!("move-confirm-{}", proposed.id))
+                .focusable(true)
+                .on_press(move |state: &mut RuneShellState| {
+                    if !confirm_action.is_empty() {
+                        let mut origin = Origin::default();
+                        origin
+                            .params
+                            .insert("project".to_owned(), confirm_proj.clone());
+                        dispatch_plugin_action(
+                            state,
+                            plugin,
+                            &confirm_action,
+                            &confirm_args,
+                            &origin,
+                        );
+                    }
+                }),
+        )
+        .child(
+            pieces::btn(refuse_label, BtnKind::Secondary, BtnSize::Small, t)
+                .key(format!("move-refuse-{}", proposed.id))
+                .focusable(true)
+                .on_press(move |state: &mut RuneShellState| {
+                    if !refuse_action.is_empty() {
+                        let mut origin = Origin::default();
+                        origin
+                            .params
+                            .insert("project".to_owned(), refuse_proj.clone());
+                        dispatch_plugin_action(
+                            state,
+                            plugin,
+                            &refuse_action,
+                            &refuse_args,
+                            &origin,
+                        );
+                    }
+                }),
+        );
+
+    card.child(actions)
+}
+
+fn board_column_section(
+    col_label: &str,
+    issues: &[&IssueHead],
+    t: &Theme,
+) -> El {
+    let header = row()
+        .w_full()
+        .min_w(0.0)
+        .center_y()
+        .gap(sp(2.0))
+        .child(
+            text(col_label)
+                .font(text_style_weighted(Type::CONTROL, Weight::SEMIBOLD))
+                .color(t.text),
+        )
+        .child(pieces::badge(issues.len().to_string(), false, t));
+
+    let mut section = col().w_full().min_w(0.0).gap(sp(2.0)).child(header);
+    if issues.is_empty() {
+        section = section.child(
+            text("No issues")
+                .font(text_style(Type::CAPTION))
+                .color(t.dim),
+        );
+    } else {
+        for issue in issues {
+            section = section.child(issue_list_row(issue, None, t));
+        }
+    }
+    section
+}
+
+fn issue_list_row(
+    issue: &IssueHead,
+    column_pill: Option<&str>,
+    t: &Theme,
+) -> El {
+    let issue_id = issue.id.clone();
+    let mut r = row()
+        .key(format!("issue-{}", issue.id))
+        .role("button")
+        .label(issue.title.clone())
+        .focusable(true)
+        .w_full()
+        .min_w(0.0)
+        .min_h(size::SETTING_ROW)
+        .px(sp(3.5))
+        .py(sp(2.5))
+        .center_y()
+        .justify_between()
+        .gap(sp(2.0))
+        .radius(radius::CARD)
+        .fill(t.card)
+        .hover_fill(t.raised)
+        .border(size::LINE, t.border)
+        .cursor(Cursor::Pointer)
+        .on_press(move |state: &mut RuneShellState| {
+            state.navigate_workspace(Route::issue(issue_id.clone()));
+        })
+        .child(
+            text(&issue.title)
+                .font(text_style(Type::ENTRY))
+                .color(t.text)
+                .truncate()
+                .grow(1.0)
+                .min_w(0.0),
+        );
+
+    if let Some(col_label) = column_pill
+        && !col_label.is_empty()
+    {
+        r = r.child(pieces::pill(col_label, t));
+    }
+    r.child(pieces::mono_pill(&issue.id, t))
+}
+
+pub(crate) fn issue_screen(
+    s: &RuneShellState,
+    issue_id: &str,
+    layout: ShellLayout,
+    t: &Theme,
+) -> El {
+    let mut found_title = issue_id.to_owned();
+    let mut found_body = String::new();
+    let mut found_column = String::new();
+    let mut found_priority = String::new();
+
+    if let Some(proj_id) = s.selected_project.clone() {
+        let at = AtProject {
+            project: proj_id.into(),
+        };
+        for (_, book) in contributions_by(s, points::ISSUES, &at) {
+            if let Some(issue) = book.issue(issue_id) {
+                found_title = issue.title.clone();
+                found_body = issue.description.clone();
+                found_priority = issue.priority.clone();
+                found_column = book
+                    .columns
+                    .iter()
+                    .find(|c| c.id == issue.column)
+                    .map(|c| {
+                        if c.title.is_empty() {
+                            c.id.clone()
+                        } else {
+                            c.title.clone()
+                        }
+                    })
+                    .unwrap_or_else(|| issue.column.clone());
+                break;
+            }
+        }
+    }
+
+    let mut meta_row = row()
+        .w_full()
+        .min_w(0.0)
+        .flex_wrap()
+        .center_y()
+        .gap(sp(2.0))
+        .child(pieces::mono_pill(issue_id, t));
+    if !found_column.is_empty() {
+        meta_row = meta_row.child(pieces::pill(&found_column, t));
+    }
+    if !found_priority.is_empty() {
+        meta_row = meta_row.child(pieces::mono_pill(&found_priority, t));
+    }
+
+    let start_issue_id = issue_id.to_owned();
+    let start_prompt = found_title.clone();
+    let action_row = row()
+        .w_full()
+        .min_w(0.0)
+        .flex_wrap()
+        .center_y()
+        .gap(sp(2.0))
+        .child(
+            pieces::btn("Start run", BtnKind::Primary, BtnSize::Base, t)
+                .key("issue-start-run")
+                .focusable(true)
+                .on_press(move |state: &mut RuneShellState| {
+                    let mut model = state.with_workspace(|ws| {
+                        let agent = if ws.synced.catalog.agent.is_empty() {
+                            "coder"
+                        } else {
+                            ws.synced.catalog.agent.as_str()
+                        };
+                        let mut choice =
+                            ws.synced.catalog.models.default_for(agent);
+                        if choice.model.is_empty()
+                            && let Some(first) =
+                                ws.synced.catalog.models.options.first()
+                        {
+                            choice.model = first.id.clone();
+                        }
+                        choice
+                    });
+                    model.effort = state.selected_effort;
+                    let project = state
+                        .selected_project
+                        .clone()
+                        .map(ProjectId::from)
+                        .or_else(|| {
+                            state.with_workspace(|ws| ws.project.clone())
+                        })
+                        .unwrap_or_default();
+                    state.pending_workspace_events.push(
+                        WorkspaceEvent::NewRun {
+                            prompt: start_prompt.clone(),
+                            model,
+                            project,
+                            images: Vec::new(),
+                            issue: Some(start_issue_id.clone()),
+                        },
+                    );
+                }),
+        )
+        .child(
+            pieces::btn("Back to issues", BtnKind::Secondary, BtnSize::Base, t)
+                .key("issue-back-btn")
+                .focusable(true)
+                .on_press(|state: &mut RuneShellState| {
+                    state.navigate_workspace(Route::Issues {
+                        view: IssuesView::Board,
+                        column: None,
+                        filters: Default::default(),
+                    });
+                }),
+        );
+
+    let body = col()
+        .w_full()
+        .min_w(0.0)
+        .gap(sp(3.5))
+        .child(meta_row)
+        .child(action_row)
+        .child(
+            text(if found_body.is_empty() {
+                "No description."
+            } else {
+                &found_body
+            })
+            .font(text_style(Type::BODY))
+            .color(t.text_soft)
+            .wrap(),
+        );
+
+    page_shell(layout, &found_title, body, t)
+}

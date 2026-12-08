@@ -1,0 +1,102 @@
+-- Interactive Pairing screen workflows (Welcome, Scan, Address, Paired,
+-- Unreachable) across desktop and phone viewports (`t.screen`).
+local heiko = require("heiko")
+local t = heiko.test
+
+local function run_pairing_flow(app, mode)
+	app:open("pair")
+	t.equal(app:route(), "Pair(Welcome)", mode .. ": opens on Pair(Welcome)")
+	app:assert_visible("pair-scan-btn")
+	app:assert_visible("pair-address-btn")
+	app:assert_layout_clean()
+
+	-- Welcome -> Scan -> Back -> Welcome
+	app:click("pair-scan-btn")
+	t.equal(app:route(), "Pair(Scan)", mode .. ": Scan QR code navigates to Pair(Scan)")
+	app:assert_visible("pair-address-btn")
+	app:assert_visible("pair-back-btn")
+	app:assert_layout_clean()
+
+	app:click("pair-back-btn")
+	t.equal(app:route(), "Pair(Welcome)", mode .. ": Back from Scan returns to Pair(Welcome)")
+	app:assert_layout_clean()
+
+	-- Welcome -> Scan -> Enter address instead -> Address
+	app:click("pair-scan-btn")
+	app:click("pair-address-btn")
+	t.equal(app:route(), "Pair(Address)", mode .. ": Enter address instead navigates to Pair(Address)")
+	app:assert_visible("input-pair-address")
+	app:assert_visible("input-pair-code")
+	app:assert_visible("pair-connect-btn")
+	app:assert_visible("pair-back-btn")
+	app:assert_layout_clean()
+
+	-- Empty Connect stays on Address and reports validation guidance.
+	app:click("pair-connect-btn")
+	t.equal(app:route(), "Pair(Address)", mode .. ": Connect with empty fields stays on Pair(Address)")
+	app:assert_text("Enter both a computer address and a pairing code.")
+	app:assert_layout_clean()
+
+	-- Type address and code, then Connect -> Paired.
+	app:click("input-pair-address")
+	app:type("192.168.1.10:7443")
+	app:click("input-pair-code")
+	app:type("K7QM-2XPA")
+	app:click("pair-connect-btn")
+	t.equal(app:route(), "Pair(Paired)", mode .. ": valid Connect navigates to Pair(Paired)")
+	app:assert_text("192.168.1.10:7443")
+	app:assert_visible("pair-done-btn")
+	app:assert_visible("pair-unpair-btn")
+	app:assert_layout_clean()
+
+	-- Unpair returns to Welcome.
+	app:click("pair-unpair-btn")
+	t.equal(app:route(), "Pair(Welcome)", mode .. ": Unpair returns to Pair(Welcome)")
+	app:assert_layout_clean()
+end
+
+local function run_paired_and_unreachable_actions(app, mode)
+	-- Paired -> Done -> Inbox
+	app:open("pair-paired")
+	t.equal(app:route(), "Pair(Paired)", mode .. ": opens Pair(Paired)")
+	app:assert_visible("pair-done-btn")
+	app:assert_visible("pair-unpair-btn")
+	app:assert_layout_clean()
+
+	app:click("pair-done-btn")
+	t.equal(
+		app:route(),
+		"Inbox { done: false, item: None }",
+		mode .. ": Done navigates to Inbox"
+	)
+	app:assert_layout_clean()
+
+	-- Unreachable -> Try again -> Address
+	app:open("pair-unreachable")
+	t.equal(app:route(), "Pair(Unreachable)", mode .. ": opens Pair(Unreachable)")
+	app:assert_visible("pair-retry-btn")
+	app:assert_visible("pair-back-btn")
+	app:assert_layout_clean()
+
+	app:click("pair-retry-btn")
+	t.equal(app:route(), "Pair(Address)", mode .. ": Try again navigates to Pair(Address)")
+	app:assert_layout_clean()
+
+	-- Unreachable -> Back -> Welcome
+	app:open("pair-unreachable")
+	app:click("pair-back-btn")
+	t.equal(app:route(), "Pair(Welcome)", mode .. ": Back from Unreachable returns to Pair(Welcome)")
+	app:assert_layout_clean()
+end
+
+t.screen("pairing flow works end-to-end on desktop", function(app)
+	app:desktop()
+	run_pairing_flow(app, "desktop")
+	run_paired_and_unreachable_actions(app, "desktop")
+end)
+
+t.screen("pairing flow works end-to-end on phone", function(app)
+	app:phone()
+	run_pairing_flow(app, "phone")
+	run_paired_and_unreachable_actions(app, "phone")
+end)

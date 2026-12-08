@@ -1,0 +1,835 @@
+//! Pull request, Plan, and Compare screens.
+
+use heiko_agent::tool::RunId;
+use heiko_ui_kit_rune::{
+    pieces::{self, BtnKind, BtnSize},
+    theme::{Theme, Type, radius, size, sp, text_style},
+};
+use heiko_ui_state::{
+    models::ModelChoice,
+    pull_request::{Checks, PrCommit, PrState, Review},
+    route::Route,
+    view::{CodeState, FileStat, Item, RunStatus, RunView},
+    workspace::{WorkspaceEvent, replies},
+};
+use rune::{Color, El, col, hairline, row, text};
+
+use crate::{
+    screens::page_shell,
+    state::{RuneShellState, ShellLayout},
+};
+
+fn active_model_choice(state: &RuneShellState) -> ModelChoice {
+    let mut choice = state.with_workspace(|ws| {
+        let agent = if ws.synced.catalog.agent.is_empty() {
+            "coder"
+        } else {
+            ws.synced.catalog.agent.as_str()
+        };
+        ws.synced.catalog.models.default_for(agent)
+    });
+    choice.effort = state.selected_effort;
+    choice
+}
+
+fn button_size(layout: ShellLayout) -> BtnSize {
+    if layout.is_phone() {
+        BtnSize::Touch
+    } else {
+        BtnSize::Medium
+    }
+}
+
+fn action_bar(layout: ShellLayout, buttons: Vec<El>) -> El {
+    if layout.is_phone() {
+        let mut stack = col().w_full().min_w(0.0).gap(sp(2.0));
+        for btn in buttons {
+            stack = stack.child(btn.w_full());
+        }
+        stack
+    } else {
+        let mut bar = row().w_full().min_w(0.0).gap(sp(2.0)).center_y();
+        for btn in buttons {
+            bar = bar.child(btn);
+        }
+        bar
+    }
+}
+
+fn run_status_label(status: &RunStatus) -> &'static str {
+    match status {
+        RunStatus::Planning => "Planning",
+        RunStatus::Running => "Running",
+        RunStatus::Finished(_) => "Finished",
+        RunStatus::Interrupted => "Interrupted",
+    }
+}
+
+fn checks_display(checks: Checks, t: &Theme) -> (&'static str, Color) {
+    match checks {
+        Checks::Running => ("Checks: running", t.blue),
+        Checks::Passed => ("Checks: passed", t.green),
+        Checks::Failed => ("Checks: failed", t.red),
+        Checks::None => ("Checks: none", t.muted),
+    }
+}
+
+fn review_display(review: Review) -> &'static str {
+    match review {
+        Review::None => "Review: none",
+        Review::Pending => "Review: pending",
+        Review::Approved => "Review: approved",
+        Review::ChangesRequested => "Review: changes requested",
+    }
+}
+
+fn pr_state_badge(state: &PrState, t: &Theme) -> (String, Color) {
+    match state {
+        PrState::Draft => ("Draft".to_owned(), t.muted),
+        PrState::Creating => ("Opening...".to_owned(), t.blue),
+        PrState::Opened { number, .. } => (format!("Open #{number}"), t.green),
+        PrState::Merging { number, .. } => {
+            (format!("Merging #{number}"), t.blue)
+        }
+        PrState::Merged { number, .. } => {
+            (format!("Merged #{number}"), t.accent_text)
+        }
+        PrState::Closed { number, .. } => (format!("Closed #{number}"), t.red),
+        PrState::Failed(msg) => (format!("Failed: {msg}"), t.red),
+    }
+}
+
+fn commit_row(commit: &PrCommit, t: &Theme) -> El {
+    row()
+        .w_full()
+        .min_w(0.0)
+        .center_y()
+        .justify_between()
+        .gap(sp(2.0))
+        .child(
+            text(&commit.title)
+                .font(text_style(Type::BODY))
+                .color(t.text)
+                .truncate()
+                .grow(1.0)
+                .min_w(0.0),
+        )
+        .child(
+            row()
+                .center_y()
+                .gap(sp(1.5))
+                .child(
+                    text(format!("+{}", commit.added))
+                        .font(text_style(Type::COUNT))
+                        .color(t.added_text),
+                )
+                .child(
+                    text(format!("-{}", commit.removed))
+                        .font(text_style(Type::COUNT))
+                        .color(t.removed_text),
+                ),
+        )
+}
+
+fn branch_files_summary(files: &[FileStat]) -> String {
+    if files.is_empty() {
+        return "No file changes recorded.".to_owned();
+    }
+    let added: usize = files.iter().map(|f| f.added).sum();
+    let removed: usize = files.iter().map(|f| f.removed).sum();
+    let noun = if files.len() == 1 { "file" } else { "files" };
+    format!("{} {noun} changed (+{added} -{removed})", files.len())
+}
+
+#[allow(clippy::too_many_arguments)]
+fn compare_branch_card(
+    label: &str,
+    run_id: &RunId,
+    run_view: Option<&RunView>,
+    fallback_title: &str,
+    fallback_model: &str,
+    fallback_status: &str,
+    diff_summary: String,
+    t: &Theme,
+) -> El {
+    let title = run_view
+        .map(|r| r.title.as_str())
+        .filter(|title| !title.is_empty())
+        .unwrap_or(fallback_title);
+    let status = run_view
+        .map(|r| run_status_label(&r.status))
+        .unwrap_or(fallback_status);
+    let model = run_view
+        .map(|r| r.model.as_str())
+        .filter(|m| !m.is_empty())
+        .unwrap_or(fallback_model);
+    let turn_summary = match run_view {
+        Some(r) => {
+            let reply_count = replies(r);
+            let turn_noun = if r.turn == 1 { "turn" } else { "turns" };
+            let reply_noun = if reply_count == 1 { "reply" } else { "replies" };
+            format!("{} {turn_noun} · {reply_count} {reply_noun}", r.turn)
+        }
+        None => format!("Run {}", run_id.0),
+    };
+
+    let mut card = col()
+        .w_full()
+        .min_w(0.0)
+        .padding(sp(3.5))
+        .gap(sp(2.0))
+        .radius(radius::CARD)
+        .fill(t.card)
+        .border(size::LINE, t.border)
+        .child(
+            row()
+                .w_full()
+                .min_w(0.0)
+                .center_y()
+                .justify_between()
+                .gap(sp(2.0))
+                .child(text(label).font(text_style(Type::CAPTION)).color(t.dim))
+                .child(pieces::pill(status, t)),
+        )
+        .child(
+            text(title)
+                .font(text_style(Type::ENTRY))
+                .color(t.bright)
+                .wrap(),
+        );
+
+    let mut meta = row().w_full().min_w(0.0).center_y().gap(sp(2.0));
+    if !model.is_empty() {
+        meta = meta.child(pieces::mono_pill(model, t));
+    }
+    meta = meta.child(
+        text(turn_summary)
+            .font(text_style(Type::CAPTION))
+            .color(t.muted)
+            .truncate()
+            .grow(1.0)
+            .min_w(0.0),
+    );
+    card = card.child(meta).child(
+        text(diff_summary)
+            .font(text_style(Type::BODY))
+            .color(t.text_soft)
+            .wrap(),
+    );
+    card
+}
+
+pub(crate) fn compare_screen(
+    s: &RuneShellState,
+    main_id: &RunId,
+    fork_id: &RunId,
+    layout: ShellLayout,
+    t: &Theme,
+) -> El {
+    let (main_view, fork_view, code_state) = s.with_workspace(|ws| {
+        let main = ws.synced.runs.iter().find(|r| &r.id == main_id).cloned();
+        let fork = ws.synced.runs.iter().find(|r| &r.id == fork_id).cloned();
+        let code = ws
+            .synced
+            .branch_code
+            .get(&(main_id.clone(), fork_id.clone()))
+            .cloned();
+        (main, fork, code)
+    });
+
+    let main_summary = s.runs.iter().find(|r| r.id == main_id.0.as_ref());
+    let fork_summary = s.runs.iter().find(|r| r.id == fork_id.0.as_ref());
+
+    let main_title = main_summary
+        .map(|r| r.title.as_str())
+        .unwrap_or(main_id.0.as_ref());
+    let fork_title = fork_summary
+        .map(|r| r.title.as_str())
+        .unwrap_or(fork_id.0.as_ref());
+    let main_model = main_summary.map(|r| r.model.as_str()).unwrap_or("");
+    let fork_model = fork_summary.map(|r| r.model.as_str()).unwrap_or("");
+    let main_status = main_summary.map(|r| r.status.label()).unwrap_or("Ready");
+    let fork_status = fork_summary.map(|r| r.status.label()).unwrap_or("Ready");
+
+    let (main_diff, fork_diff) = match code_state {
+        Some(CodeState::Ready(code)) => (
+            branch_files_summary(&code.main),
+            branch_files_summary(&code.fork),
+        ),
+        Some(CodeState::Loading) => (
+            "Loading main branch diff...".to_owned(),
+            "Loading fork branch diff...".to_owned(),
+        ),
+        Some(CodeState::Unavailable(reason)) => {
+            let msg = format!("Diff unavailable: {reason}");
+            (msg.clone(), msg)
+        }
+        None => (
+            "Main branch ready for comparison.".to_owned(),
+            "Fork branch ready for comparison.".to_owned(),
+        ),
+    };
+
+    let sz = button_size(layout);
+    let keep_main_id = main_id.clone();
+    let keep_fork_id = fork_id.clone();
+    let drop_fork_id = fork_id.clone();
+
+    let buttons = vec![
+        pieces::btn("Keep main", BtnKind::Primary, sz, t)
+            .key("compare-keep-main")
+            .focusable(true)
+            .on_press(move |state: &mut RuneShellState| {
+                state.pending_workspace_events.push(
+                    WorkspaceEvent::KeepBranch {
+                        run: keep_main_id.clone(),
+                    },
+                );
+            }),
+        pieces::btn("Keep fork", BtnKind::Secondary, sz, t)
+            .key("compare-keep-fork")
+            .focusable(true)
+            .on_press(move |state: &mut RuneShellState| {
+                state.pending_workspace_events.push(
+                    WorkspaceEvent::KeepBranch {
+                        run: keep_fork_id.clone(),
+                    },
+                );
+            }),
+        pieces::btn("Drop fork", BtnKind::Danger, sz, t)
+            .key("compare-drop-fork")
+            .focusable(true)
+            .on_press(move |state: &mut RuneShellState| {
+                state.pending_workspace_events.push(
+                    WorkspaceEvent::DropChild {
+                        run: drop_fork_id.clone(),
+                    },
+                );
+            }),
+    ];
+
+    let body = col()
+        .w_full()
+        .min_w(0.0)
+        .gap(sp(3.0))
+        .child(compare_branch_card(
+            "Main",
+            main_id,
+            main_view.as_ref(),
+            main_title,
+            main_model,
+            main_status,
+            main_diff,
+            t,
+        ))
+        .child(compare_branch_card(
+            "Fork",
+            fork_id,
+            fork_view.as_ref(),
+            fork_title,
+            fork_model,
+            fork_status,
+            fork_diff,
+            t,
+        ))
+        .child(action_bar(layout, buttons));
+
+    page_shell(layout, "Compare", body, t)
+}
+
+pub(crate) fn plan_screen(
+    s: &RuneShellState,
+    run_id: &RunId,
+    layout: ShellLayout,
+    t: &Theme,
+) -> El {
+    let run_opt = s.with_workspace(|ws| {
+        ws.synced.runs.iter().find(|r| &r.id == run_id).cloned()
+    });
+
+    let mut body = col().w_full().min_w(0.0).gap(sp(3.0));
+
+    if let Some(run) = run_opt {
+        let mut header_card = col()
+            .w_full()
+            .min_w(0.0)
+            .padding(sp(3.5))
+            .gap(sp(2.0))
+            .radius(radius::CARD)
+            .fill(t.card)
+            .border(size::LINE, t.border)
+            .child(
+                text(&run.title)
+                    .font(text_style(Type::SECTION))
+                    .color(t.bright)
+                    .wrap(),
+            );
+
+        let mut meta = row().w_full().min_w(0.0).center_y().gap(sp(2.0));
+        meta = meta.child(pieces::pill(run_status_label(&run.status), t));
+        if !run.model.is_empty() {
+            meta = meta.child(pieces::mono_pill(&run.model, t));
+        }
+        meta = meta.child(
+            text(format!("Turn {}", run.turn))
+                .font(text_style(Type::CAPTION))
+                .color(t.muted)
+                .truncate()
+                .grow(1.0)
+                .min_w(0.0),
+        );
+        header_card = header_card.child(meta);
+        body = body.child(header_card);
+
+        if !run.plan.is_empty() {
+            let mut plan_card = col()
+                .w_full()
+                .min_w(0.0)
+                .padding(sp(3.5))
+                .gap(sp(2.0))
+                .radius(radius::CARD)
+                .fill(t.card)
+                .border(size::LINE, t.border)
+                .child(
+                    text("Run plan")
+                        .font(text_style(Type::CAPTION))
+                        .color(t.dim),
+                );
+            for field in &run.plan {
+                let mut field_row = row()
+                    .w_full()
+                    .min_w(0.0)
+                    .center_y()
+                    .justify_between()
+                    .gap(sp(2.0))
+                    .child(
+                        text(&field.name)
+                            .font(text_style(Type::LABEL))
+                            .color(t.muted),
+                    )
+                    .child(
+                        text(&field.value)
+                            .font(text_style(Type::BODY))
+                            .color(t.text)
+                            .truncate()
+                            .grow(1.0)
+                            .min_w(0.0),
+                    );
+                if let Some(by) = &field.set_by {
+                    field_row = field_row.child(pieces::mono_pill(by, t));
+                }
+                plan_card = plan_card.child(field_row);
+            }
+            body = body.child(plan_card);
+        }
+
+        let steps: Vec<(String, String)> = run
+            .items
+            .iter()
+            .filter_map(|item| match item {
+                Item::User(msg) if !msg.trim().is_empty() => {
+                    Some(("Prompt".to_owned(), msg.trim().to_owned()))
+                }
+                Item::Text(msg) if !msg.trim().is_empty() => {
+                    Some(("Plan".to_owned(), msg.trim().to_owned()))
+                }
+                Item::Tool(card) => Some((
+                    card.tool.clone(),
+                    if card.summary.is_empty() {
+                        card.call_id.clone()
+                    } else {
+                        card.summary.clone()
+                    },
+                )),
+                _ => None,
+            })
+            .take(6)
+            .collect();
+
+        if !steps.is_empty() {
+            let mut steps_card = col()
+                .w_full()
+                .min_w(0.0)
+                .padding(sp(3.5))
+                .gap(sp(2.0))
+                .radius(radius::CARD)
+                .fill(t.card)
+                .border(size::LINE, t.border)
+                .child(
+                    text("Steps & messages")
+                        .font(text_style(Type::CAPTION))
+                        .color(t.dim),
+                );
+            for (kind, summary) in steps {
+                steps_card = steps_card.child(
+                    col()
+                        .w_full()
+                        .min_w(0.0)
+                        .gap(sp(0.75))
+                        .child(
+                            text(kind)
+                                .font(text_style(Type::CAPTION))
+                                .color(t.muted),
+                        )
+                        .child(
+                            text(summary)
+                                .font(text_style(Type::BODY))
+                                .color(t.text_soft)
+                                .wrap(),
+                        ),
+                );
+            }
+            body = body.child(steps_card);
+        } else if run.plan.is_empty() {
+            body = body.child(
+                col()
+                    .w_full()
+                    .min_w(0.0)
+                    .padding(sp(3.5))
+                    .radius(radius::CARD)
+                    .fill(t.card)
+                    .border(size::LINE, t.border)
+                    .child(
+                        text("No plan steps recorded yet.")
+                            .font(text_style(Type::BODY))
+                            .color(t.muted)
+                            .wrap(),
+                    ),
+            );
+        }
+    } else {
+        body = body.child(
+            col()
+                .w_full()
+                .min_w(0.0)
+                .padding(sp(3.5))
+                .radius(radius::CARD)
+                .fill(t.card)
+                .border(size::LINE, t.border)
+                .child(
+                    text("No plan available for this run.")
+                        .font(text_style(Type::BODY))
+                        .color(t.muted)
+                        .wrap(),
+                ),
+        );
+    }
+
+    let sz = button_size(layout);
+    let approve_run_id = run_id.clone();
+    let back_run_id = run_id.clone();
+
+    let buttons = vec![
+        pieces::btn("Approve plan", BtnKind::Primary, sz, t)
+            .key("plan-approve-btn")
+            .focusable(true)
+            .on_press(move |state: &mut RuneShellState| {
+                let model = active_model_choice(state);
+                state.pending_workspace_events.push(WorkspaceEvent::Say {
+                    run: approve_run_id.clone(),
+                    text: "Approve the plan and proceed.".to_owned(),
+                    model,
+                    images: Vec::new(),
+                    class_a: None,
+                });
+            }),
+        pieces::btn("Back to run", BtnKind::Secondary, sz, t)
+            .key("plan-back-run-btn")
+            .focusable(true)
+            .on_press(move |state: &mut RuneShellState| {
+                state.navigate_workspace(Route::Run(back_run_id.clone()));
+            }),
+    ];
+
+    body = body.child(action_bar(layout, buttons));
+
+    page_shell(layout, "Plan", body, t)
+}
+
+pub(crate) fn pull_request_screen(
+    s: &RuneShellState,
+    run_id: &RunId,
+    layout: ShellLayout,
+    t: &Theme,
+) -> El {
+    let (run_title, pr_opt) = s.with_workspace(|ws| {
+        let title = ws
+            .synced
+            .runs
+            .iter()
+            .find(|r| &r.id == run_id)
+            .map(|r| r.title.clone())
+            .unwrap_or_else(|| "Pull request".to_owned());
+        let pr = ws.synced.pull_requests.get(run_id).cloned();
+        (title, pr)
+    });
+
+    let mut body = col().w_full().min_w(0.0).gap(sp(3.0));
+    let sz = button_size(layout);
+    let mut buttons: Vec<El> = Vec::new();
+
+    if let Some(pr) = pr_opt {
+        let display_title = if pr.title.is_empty() {
+            run_title.clone()
+        } else {
+            pr.title.clone()
+        };
+        let repo_display = if pr.repo_name.is_empty() {
+            pr.repo.as_str()
+        } else {
+            pr.repo_name.as_str()
+        };
+        let branch_line =
+            format!("{repo_display} ({} -> {})", pr.head, pr.base);
+        let (state_text, state_color) = pr_state_badge(&pr.state, t);
+
+        let mut header_card = col()
+            .w_full()
+            .min_w(0.0)
+            .padding(sp(4.0))
+            .gap(sp(2.0))
+            .radius(radius::CARD)
+            .fill(t.card)
+            .border(size::LINE, t.border)
+            .child(
+                text(&display_title)
+                    .font(text_style(Type::SECTION))
+                    .color(t.bright)
+                    .wrap(),
+            )
+            .child(
+                text(branch_line)
+                    .font(text_style(Type::PATH))
+                    .color(t.accent_text)
+                    .wrap(),
+            );
+
+        let mut status_row = row().w_full().min_w(0.0).center_y().gap(sp(2.0));
+        status_row = status_row.child(
+            text(state_text)
+                .font(text_style(Type::LABEL))
+                .color(state_color),
+        );
+        if let PrState::Opened { checks, review, .. } = &pr.state {
+            let (checks_text, checks_color) = checks_display(*checks, t);
+            status_row = status_row
+                .child(
+                    text(checks_text)
+                        .font(text_style(Type::LABEL))
+                        .color(checks_color),
+                )
+                .child(
+                    text(review_display(*review))
+                        .font(text_style(Type::CAPTION))
+                        .color(t.muted)
+                        .truncate()
+                        .grow(1.0)
+                        .min_w(0.0),
+                );
+        }
+        header_card = header_card.child(status_row);
+
+        if !pr.summary.is_empty() {
+            header_card = header_card.child(
+                text(&pr.summary)
+                    .font(text_style(Type::BODY))
+                    .color(t.text_soft)
+                    .wrap(),
+            );
+        }
+        if let Some(tests) = &pr.tests
+            && !tests.is_empty()
+        {
+            header_card = header_card.child(
+                text(tests)
+                    .font(text_style(Type::CAPTION))
+                    .color(t.green)
+                    .wrap(),
+            );
+        }
+        let short = pr.short_body();
+        if !short.is_empty() {
+            header_card =
+                header_card.child(hairline(t.hairline).w_full()).child(
+                    text(short)
+                        .font(text_style(Type::BODY))
+                        .color(t.text)
+                        .wrap(),
+                );
+        }
+        body = body.child(header_card);
+
+        if !pr.commits.is_empty() {
+            let mut commits_card = col()
+                .w_full()
+                .min_w(0.0)
+                .padding(sp(3.5))
+                .gap(sp(2.0))
+                .radius(radius::CARD)
+                .fill(t.card)
+                .border(size::LINE, t.border)
+                .child(
+                    text(format!("Commits ({})", pr.commits.len()))
+                        .font(text_style(Type::CAPTION))
+                        .color(t.dim),
+                );
+            for commit in &pr.commits {
+                commits_card = commits_card.child(commit_row(commit, t));
+            }
+            body = body.child(commits_card);
+        }
+
+        if !pr.siblings.is_empty() {
+            let mut siblings_card = col()
+                .w_full()
+                .min_w(0.0)
+                .padding(sp(3.5))
+                .gap(sp(2.0))
+                .radius(radius::CARD)
+                .fill(t.card)
+                .border(size::LINE, t.border)
+                .child(
+                    text("Additional repositories")
+                        .font(text_style(Type::CAPTION))
+                        .color(t.dim),
+                );
+            for sib in &pr.siblings {
+                let sib_repo = if sib.repo_name.is_empty() {
+                    sib.repo.as_str()
+                } else {
+                    sib.repo_name.as_str()
+                };
+                let (sib_state, sib_color) = pr_state_badge(&sib.state, t);
+                siblings_card = siblings_card.child(
+                    col()
+                        .w_full()
+                        .min_w(0.0)
+                        .gap(sp(0.75))
+                        .child(
+                            row()
+                                .w_full()
+                                .min_w(0.0)
+                                .center_y()
+                                .justify_between()
+                                .gap(sp(2.0))
+                                .child(
+                                    text(format!(
+                                        "{sib_repo} ({} -> {})",
+                                        sib.head, sib.base
+                                    ))
+                                    .font(text_style(Type::PATH))
+                                    .color(t.accent_text)
+                                    .truncate()
+                                    .grow(1.0)
+                                    .min_w(0.0),
+                                )
+                                .child(
+                                    text(sib_state)
+                                        .font(text_style(Type::CAPTION))
+                                        .color(sib_color),
+                                ),
+                        )
+                        .child(
+                            text(&sib.title)
+                                .font(text_style(Type::BODY))
+                                .color(t.text_soft)
+                                .wrap(),
+                        ),
+                );
+            }
+            body = body.child(siblings_card);
+        }
+
+        if let Some((_, url)) = pr.state.number_and_url() {
+            let gh_url = url.to_owned();
+            buttons.push(
+                pieces::btn("Open on GitHub", BtnKind::Primary, sz, t)
+                    .key("pr-github-btn")
+                    .focusable(true)
+                    .on_press(move |state: &mut RuneShellState| {
+                        state.open_urls.push(gh_url.clone());
+                    }),
+            );
+        } else {
+            let open_run_id = run_id.clone();
+            let pr_title = display_title;
+            let pr_body = pr.body.clone();
+            let pr_draft = pr.draft;
+            let pr_keep_pushing = pr.keep_pushing;
+            buttons.push(
+                pieces::btn("Open pull request", BtnKind::Primary, sz, t)
+                    .key("pr-open-btn")
+                    .focusable(true)
+                    .on_press(move |state: &mut RuneShellState| {
+                        state.pending_workspace_events.push(
+                            WorkspaceEvent::CreatePullRequest {
+                                run: open_run_id.clone(),
+                                title: pr_title.clone(),
+                                body: pr_body.clone(),
+                                draft: pr_draft,
+                                keep_pushing: pr_keep_pushing,
+                                reviewers: Vec::new(),
+                                sibling_edits: Vec::new(),
+                            },
+                        );
+                    }),
+            );
+        }
+    } else {
+        body = body.child(
+            col()
+                .w_full()
+                .min_w(0.0)
+                .padding(sp(4.0))
+                .gap(sp(2.0))
+                .radius(radius::CARD)
+                .fill(t.card)
+                .border(size::LINE, t.border)
+                .child(
+                    text(&run_title)
+                        .font(text_style(Type::SECTION))
+                        .color(t.bright)
+                        .wrap(),
+                )
+                .child(
+                    text("Ready to open a pull request for this run.")
+                        .font(text_style(Type::BODY))
+                        .color(t.text_soft)
+                        .wrap(),
+                ),
+        );
+        let open_run_id = run_id.clone();
+        let pr_title = run_title;
+        buttons.push(
+            pieces::btn("Open pull request", BtnKind::Primary, sz, t)
+                .key("pr-open-btn")
+                .focusable(true)
+                .on_press(move |state: &mut RuneShellState| {
+                    state.pending_workspace_events.push(
+                        WorkspaceEvent::CreatePullRequest {
+                            run: open_run_id.clone(),
+                            title: pr_title.clone(),
+                            body: String::new(),
+                            draft: true,
+                            keep_pushing: true,
+                            reviewers: Vec::new(),
+                            sibling_edits: Vec::new(),
+                        },
+                    );
+                }),
+        );
+    }
+
+    let back_run_id = run_id.clone();
+    buttons.push(
+        pieces::btn("Back to run", BtnKind::Secondary, sz, t)
+            .key("pr-back-run-btn")
+            .focusable(true)
+            .on_press(move |state: &mut RuneShellState| {
+                state.navigate_workspace(Route::Run(back_run_id.clone()));
+            }),
+    );
+
+    body = body.child(action_bar(layout, buttons));
+    page_shell(layout, "Pull request", body, t)
+}

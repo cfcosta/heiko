@@ -2,7 +2,7 @@
 
 use std::borrow::Cow;
 
-use heiko_ui_data::theme::{Palette, control};
+use heiko_ui_data::theme::control;
 use heiko_ui_kit_rune::{
     assets::{Icon, State, icon},
     pieces::{self, BtnKind, BtnSize, ComposerLook, Hang, Phrase},
@@ -11,7 +11,6 @@ use heiko_ui_kit_rune::{
         Theme,
         Type,
         Weight,
-        color as kit_color,
         radius,
         size,
         sp,
@@ -26,7 +25,7 @@ use heiko_ui_plugin::{
 use heiko_ui_state::{
     pairing::PairStep,
     plugins::{Origin, registry},
-    route::{IssuesView, Route},
+    route::Route,
     view::{Item, RunView, ToolCard, ToolState},
 };
 use rune::{
@@ -46,13 +45,7 @@ use rune::{
 };
 
 use crate::{
-    plugins::{
-        contributions_by,
-        drawn_point,
-        plugin_setup_meta,
-        plugin_tree,
-        with_plugin,
-    },
+    plugins::{contributions_by, drawn_point, plugin_tree, with_plugin},
     setup_screen::render_setup_shell,
     state::{
         InboxItem,
@@ -146,21 +139,37 @@ pub fn render_screen(s: &RuneShellState, layout: ShellLayout) -> El {
             Route::More => more_phone_screen(s, layout, &t),
             Route::History => history_screen(s, layout, &t),
             Route::Models => models_screen(s, layout, &t),
-            Route::Plugins => plugins_screen(s, layout, &t),
-            Route::Repositories => repositories_screen(s, layout, &t),
+            Route::Plugins => {
+                crate::repos_plugins_screens::plugins_screen(s, layout, &t)
+            }
+            Route::Repositories => {
+                crate::repos_plugins_screens::repositories_screen(s, layout, &t)
+            }
             Route::Setup(step) => {
                 render_setup_shell(s, step, layout.is_phone(), &t)
             }
-            Route::Pair(step) => pairing_screen(s, step, layout, &t),
+            Route::Pair(step) => {
+                crate::pairing_screen::pairing_screen(s, step, layout, &t)
+            }
             Route::Compare { main, fork } => {
-                compare_screen(s, &main, &fork, layout, &t)
+                crate::review_screens::compare_screen(
+                    s, &main, &fork, layout, &t,
+                )
             }
-            Route::Plan(run_id) => plan_screen(s, &run_id, layout, &t),
+            Route::Plan(run_id) => {
+                crate::review_screens::plan_screen(s, &run_id, layout, &t)
+            }
             Route::PullRequest(run_id) => {
-                pull_request_screen(s, &run_id, layout, &t)
+                crate::review_screens::pull_request_screen(
+                    s, &run_id, layout, &t,
+                )
             }
-            Route::Issues { view, .. } => issues_screen(s, view, layout, &t),
-            Route::Issue { issue } => issue_screen(s, &issue, layout, &t),
+            Route::Issues { view, .. } => {
+                crate::issues_screen::issues_screen(s, view, layout, &t)
+            }
+            Route::Issue { issue } => {
+                crate::issues_screen::issue_screen(s, &issue, layout, &t)
+            }
             Route::Plugin {
                 plugin,
                 page,
@@ -174,19 +183,33 @@ pub fn render_screen(s: &RuneShellState, layout: ShellLayout) -> El {
         ShellRoute::Run(run_id) => run_screen(s, run_id, layout, &t),
         ShellRoute::History => history_screen(s, layout, &t),
         ShellRoute::Models => models_screen(s, layout, &t),
-        ShellRoute::Plugins => plugins_screen(s, layout, &t),
-        ShellRoute::Repositories => repositories_screen(s, layout, &t),
+        ShellRoute::Plugins => {
+            crate::repos_plugins_screens::plugins_screen(s, layout, &t)
+        }
+        ShellRoute::Repositories => {
+            crate::repos_plugins_screens::repositories_screen(s, layout, &t)
+        }
         ShellRoute::Setup => render_setup_shell(
             s,
             heiko_ui_state::setup::SetupStep::Welcome,
             layout.is_phone(),
             &t,
         ),
-        ShellRoute::Pairing => pairing_screen(s, PairStep::Welcome, layout, &t),
+        ShellRoute::Pairing => crate::pairing_screen::pairing_screen(
+            s,
+            PairStep::Welcome,
+            layout,
+            &t,
+        ),
     }
 }
 
-fn page_shell(layout: ShellLayout, title: &str, body: El, t: &Theme) -> El {
+pub(crate) fn page_shell(
+    layout: ShellLayout,
+    title: &str,
+    body: El,
+    t: &Theme,
+) -> El {
     let pad_x = if layout.is_phone() { sp(4.0) } else { sp(6.0) };
     let pad_y = if layout.is_phone() { sp(4.0) } else { sp(5.0) };
 
@@ -1901,206 +1924,6 @@ fn models_screen(s: &RuneShellState, layout: ShellLayout, t: &Theme) -> El {
     page_shell(layout, "Models and accounts", rows, t)
 }
 
-fn plugins_screen(s: &RuneShellState, layout: ShellLayout, t: &Theme) -> El {
-    let p = Palette::HEIKO;
-    let mut rows = col().w_full().min_w(0.0).gap(sp(2.0));
-
-    for plugin in &s.plugins {
-        let name = plugin.name.clone();
-        let accent = p
-            .roles
-            .plugin_with(&plugin.name, plugin.accent)
-            .unwrap_or(p.accent_text);
-        rows = rows.child(
-            row()
-                .key(format!("plugin-{}", plugin.name))
-                .role("button")
-                .label(plugin.name.clone())
-                .focusable(true)
-                .w_full()
-                .min_w(0.0)
-                .min_h(size::SETTING_ROW)
-                .px(sp(3.5))
-                .py(sp(2.5))
-                .center_y()
-                .justify_between()
-                .gap(sp(2.0))
-                .radius(radius::CARD)
-                .fill(t.card)
-                .border(size::LINE, t.border)
-                .cursor(Cursor::Pointer)
-                .on_press(move |state: &mut RuneShellState| {
-                    if state.workspace_backed
-                        && let Some(erased) = registry().get(&name)
-                        && let Some(first_page) = erased.pages().first()
-                    {
-                        state.navigate_workspace(Route::Plugin {
-                            plugin: name.clone(),
-                            page: first_page.name.to_owned(),
-                            params: Default::default(),
-                        });
-                        return;
-                    }
-                    state.apply(ShellAction::TogglePlugin(name.clone()));
-                })
-                .child(
-                    col()
-                        .grow(1.0)
-                        .min_w(0.0)
-                        .gap(sp(0.5))
-                        .child(
-                            text(&plugin.name)
-                                .font(text_style(Type::NAME))
-                                .color(kit_color(accent))
-                                .truncate(),
-                        )
-                        .child(
-                            text(&plugin.summary)
-                                .font(text_style(Type::CAPTION))
-                                .color(t.muted)
-                                .wrap(),
-                        ),
-                )
-                .child(
-                    text(if plugin.enabled { "on" } else { "off" })
-                        .font(text_style(Type::COUNT))
-                        .color(if plugin.enabled { t.green } else { t.dim }),
-                ),
-        );
-    }
-
-    page_shell(layout, "Plugins", rows, t)
-}
-
-fn repositories_screen(
-    s: &RuneShellState,
-    layout: ShellLayout,
-    t: &Theme,
-) -> El {
-    let add_btn = pieces::btn(
-        "Add a repository",
-        BtnKind::Primary,
-        if layout.is_phone() {
-            BtnSize::Touch
-        } else {
-            BtnSize::Medium
-        },
-        t,
-    )
-    .key("add-repository")
-    .on_press(|state: &mut RuneShellState| {
-        if state.workspace_backed {
-            let meta = plugin_setup_meta(state);
-            state.update_workspace(|ws| {
-                let events = ws.pick_repos(&meta);
-                ((), events)
-            });
-        }
-    });
-
-    let mut rows = col()
-        .w_full()
-        .min_w(0.0)
-        .gap(sp(2.5))
-        .child(row().w_full().min_w(0.0).child(add_btn));
-
-    for repo in &s.repositories {
-        let repo_name = repo.name.clone();
-        let is_open = s.repo_row_menu.as_deref() == Some(repo.name.as_str());
-        let mut card = col()
-            .w_full()
-            .min_w(0.0)
-            .radius(radius::CARD)
-            .fill(t.card)
-            .border(size::LINE, t.border)
-            .child(
-                row()
-                    .key(format!("repo-{}", repo.name))
-                    .role("button")
-                    .label(repo.name.clone())
-                    .focusable(true)
-                    .w_full()
-                    .min_w(0.0)
-                    .min_h(size::SETTING_ROW)
-                    .px(sp(3.5))
-                    .py(sp(2.5))
-                    .center_y()
-                    .justify_between()
-                    .gap(sp(2.0))
-                    .cursor(Cursor::Pointer)
-                    .hover_fill(t.raised)
-                    .on_press(move |state: &mut RuneShellState| {
-                        if state.repo_row_menu.as_deref()
-                            == Some(repo_name.as_str())
-                        {
-                            state.repo_row_menu = None;
-                        } else {
-                            state.repo_row_menu = Some(repo_name.clone());
-                        }
-                    })
-                    .child(
-                        row()
-                            .grow(1.0)
-                            .min_w(0.0)
-                            .center_y()
-                            .gap(sp(2.5))
-                            .child(icon(
-                                Icon::Branch,
-                                IconSize::LARGE,
-                                t.text_soft,
-                            ))
-                            .child(
-                                col()
-                                    .grow(1.0)
-                                    .min_w(0.0)
-                                    .gap(sp(0.5))
-                                    .child(
-                                        text(&repo.name)
-                                            .font(text_style(Type::ENTRY))
-                                            .color(t.text)
-                                            .truncate(),
-                                    )
-                                    .child(
-                                        text(&repo.branch)
-                                            .font(text_style(Type::PATH))
-                                            .color(t.roles.branch)
-                                            .truncate(),
-                                    ),
-                            ),
-                    )
-                    .child(
-                        text(if repo.changed_files == 0 {
-                            "clean".to_owned()
-                        } else {
-                            format!("{} open PRs", repo.changed_files)
-                        })
-                        .font(text_style(Type::NUM))
-                        .color(t.muted),
-                    ),
-            );
-        if is_open {
-            card = card.child(
-                row()
-                    .w_full()
-                    .min_w(0.0)
-                    .px(sp(3.5))
-                    .py(sp(2.5))
-                    .gap(sp(2.0))
-                    .flex_wrap()
-                    .border_sides([size::LINE, 0.0, 0.0, 0.0], t.hairline)
-                    .child(
-                        text(format!("Branch: {}", repo.branch))
-                            .font(text_style(Type::CAPTION))
-                            .color(t.dim),
-                    ),
-            );
-        }
-        rows = rows.child(card);
-    }
-
-    page_shell(layout, "Repositories", rows, t)
-}
-
 fn plugin_page_screen(
     s: &RuneShellState,
     plugin_name: &str,
@@ -2252,306 +2075,6 @@ fn more_phone_screen(
     }
     page_shell(layout, "More", rows, t)
 }
-
-fn compare_screen(
-    s: &RuneShellState,
-    main_id: &heiko_agent::tool::RunId,
-    fork_id: &heiko_agent::tool::RunId,
-    layout: ShellLayout,
-    t: &Theme,
-) -> El {
-    let main_title = s
-        .runs
-        .iter()
-        .find(|r| r.id == main_id.0.as_ref())
-        .map(|r| r.title.clone())
-        .unwrap_or_else(|| main_id.0.to_string());
-    let fork_title = s
-        .runs
-        .iter()
-        .find(|r| r.id == fork_id.0.as_ref())
-        .map(|r| r.title.clone())
-        .unwrap_or_else(|| fork_id.0.to_string());
-
-    let body = col()
-        .w_full()
-        .min_w(0.0)
-        .gap(sp(3.0))
-        .child(
-            col()
-                .w_full()
-                .min_w(0.0)
-                .padding(sp(3.5))
-                .gap(sp(1.5))
-                .radius(radius::CARD)
-                .fill(t.card)
-                .border(size::LINE, t.border)
-                .child(
-                    text("Main").font(text_style(Type::CAPTION)).color(t.dim),
-                )
-                .child(
-                    text(main_title)
-                        .font(text_style(Type::ENTRY))
-                        .color(t.text)
-                        .wrap(),
-                ),
-        )
-        .child(
-            col()
-                .w_full()
-                .min_w(0.0)
-                .padding(sp(3.5))
-                .gap(sp(1.5))
-                .radius(radius::CARD)
-                .fill(t.card)
-                .border(size::LINE, t.border)
-                .child(
-                    text("Fork").font(text_style(Type::CAPTION)).color(t.dim),
-                )
-                .child(
-                    text(fork_title)
-                        .font(text_style(Type::ENTRY))
-                        .color(t.text)
-                        .wrap(),
-                ),
-        );
-    page_shell(layout, "Compare", body, t)
-}
-
-fn plan_screen(
-    s: &RuneShellState,
-    run_id: &heiko_agent::tool::RunId,
-    layout: ShellLayout,
-    t: &Theme,
-) -> El {
-    let run_opt = s.with_workspace(|ws| {
-        ws.synced.runs.iter().find(|r| &r.id == run_id).cloned()
-    });
-    let mut body = col().w_full().min_w(0.0).gap(sp(3.0));
-    if let Some(run) = run_opt {
-        body = body.child(
-            text(&run.title)
-                .font(text_style(Type::SECTION))
-                .color(t.text)
-                .wrap(),
-        );
-    } else {
-        body = body.child(
-            text("No plan available for this run.")
-                .font(text_style(Type::BODY))
-                .color(t.muted),
-        );
-    }
-    page_shell(layout, "Plan", body, t)
-}
-
-fn pull_request_screen(
-    s: &RuneShellState,
-    run_id: &heiko_agent::tool::RunId,
-    layout: ShellLayout,
-    t: &Theme,
-) -> El {
-    let (title, pr_url) = s.with_workspace(|ws| {
-        let run = ws.synced.runs.iter().find(|r| &r.id == run_id);
-        let title = run
-            .map(|r| r.title.clone())
-            .unwrap_or_else(|| "Pull request".to_owned());
-        let url = ws
-            .synced
-            .pull_requests
-            .get(run_id)
-            .map(|p| format!("{} ({} -> {})", p.repo_name, p.head, p.base));
-        (title, url)
-    });
-    let mut card = col()
-        .w_full()
-        .min_w(0.0)
-        .padding(sp(4.0))
-        .gap(sp(2.0))
-        .radius(radius::CARD)
-        .fill(t.card)
-        .border(size::LINE, t.border)
-        .child(
-            text(title)
-                .font(text_style(Type::SECTION))
-                .color(t.bright)
-                .wrap(),
-        );
-    if let Some(url) = pr_url {
-        card = card.child(
-            text(url)
-                .font(text_style(Type::PATH))
-                .color(t.accent_text)
-                .wrap(),
-        );
-    } else {
-        card = card.child(
-            text("Ready to open a pull request for this run.")
-                .font(text_style(Type::BODY))
-                .color(t.text_soft)
-                .wrap(),
-        );
-    }
-    page_shell(layout, "Pull request", card, t)
-}
-
-fn issues_screen(
-    s: &RuneShellState,
-    view: IssuesView,
-    layout: ShellLayout,
-    t: &Theme,
-) -> El {
-    let title = match view {
-        IssuesView::Board | IssuesView::List | IssuesView::Page(_) => "Issues",
-    };
-    let mut body = col().w_full().min_w(0.0).gap(sp(3.0));
-    if let Some(proj_id) = s.selected_project.clone() {
-        let at = AtProject {
-            project: proj_id.into(),
-        };
-        let books = contributions_by(s, points::ISSUES, &at);
-        if books.is_empty() {
-            body = body.child(
-                text("No issues in this project.")
-                    .font(text_style(Type::BODY))
-                    .color(t.muted),
-            );
-        } else {
-            for (_, book) in books {
-                for issue in book.issues.iter().take(24) {
-                    let issue_id = issue.id.clone();
-                    body = body.child(
-                        row()
-                            .key(format!("issue-{}", issue.id))
-                            .role("button")
-                            .label(issue.title.clone())
-                            .focusable(true)
-                            .w_full()
-                            .min_w(0.0)
-                            .min_h(size::SETTING_ROW)
-                            .px(sp(3.5))
-                            .py(sp(2.5))
-                            .center_y()
-                            .justify_between()
-                            .gap(sp(2.0))
-                            .radius(radius::CARD)
-                            .fill(t.card)
-                            .border(size::LINE, t.border)
-                            .cursor(Cursor::Pointer)
-                            .on_press(move |state: &mut RuneShellState| {
-                                state.navigate_workspace(Route::issue(
-                                    issue_id.clone(),
-                                ));
-                            })
-                            .child(
-                                text(&issue.title)
-                                    .font(text_style(Type::ENTRY))
-                                    .color(t.text)
-                                    .truncate()
-                                    .grow(1.0)
-                                    .min_w(0.0),
-                            )
-                            .child(pieces::mono_pill(&issue.id, t)),
-                    );
-                }
-            }
-        }
-    }
-    page_shell(layout, title, body, t)
-}
-
-fn issue_screen(
-    s: &RuneShellState,
-    issue_id: &str,
-    layout: ShellLayout,
-    t: &Theme,
-) -> El {
-    let mut found_title = issue_id.to_owned();
-    let mut found_body = String::new();
-    if let Some(proj_id) = s.selected_project.clone() {
-        let at = AtProject {
-            project: proj_id.into(),
-        };
-        for (_, book) in contributions_by(s, points::ISSUES, &at) {
-            if let Some(issue) = book.issues.iter().find(|i| i.id == issue_id) {
-                found_title = issue.title.clone();
-                found_body = issue.description.clone();
-                break;
-            }
-        }
-    }
-    let body = col()
-        .w_full()
-        .min_w(0.0)
-        .gap(sp(3.0))
-        .child(pieces::mono_pill(issue_id, t))
-        .child(
-            text(if found_body.is_empty() {
-                "No description."
-            } else {
-                &found_body
-            })
-            .font(text_style(Type::BODY))
-            .color(t.text_soft)
-            .wrap(),
-        );
-    page_shell(layout, &found_title, body, t)
-}
-
-fn pairing_screen(
-    _s: &RuneShellState,
-    step: PairStep,
-    layout: ShellLayout,
-    t: &Theme,
-) -> El {
-    let (heading, subtitle) = match step {
-        PairStep::Welcome => (
-            "Pair with your computer",
-            "Scan the QR code from heiko on your computer or enter its address to connect.",
-        ),
-        PairStep::Scan => (
-            "Scan pairing code",
-            "Point your camera at the QR code shown on your computer.",
-        ),
-        PairStep::Address => (
-            "Enter computer address",
-            "Type your computer's address and pairing code to connect.",
-        ),
-        PairStep::Paired => (
-            "Paired",
-            "Connected to your computer. Your runs and inbox will stay in sync.",
-        ),
-        PairStep::Unreachable => (
-            "Computer unreachable",
-            "Check that heiko is running on your computer and try again.",
-        ),
-    };
-    let body = col().w_full().min_w(0.0).gap(sp(3.0)).child(
-        col()
-            .w_full()
-            .min_w(0.0)
-            .padding(sp(4.0))
-            .gap(sp(2.0))
-            .radius(radius::CARD)
-            .fill(t.card)
-            .border(size::LINE, t.border)
-            .child(
-                text(heading)
-                    .font(text_style(Type::SECTION))
-                    .color(t.bright)
-                    .wrap(),
-            )
-            .child(
-                text(subtitle)
-                    .font(text_style(Type::BODY))
-                    .color(t.text_soft)
-                    .wrap(),
-            ),
-    );
-    page_shell(layout, "Phones", body, t)
-}
-
-// ── Embedded right-hand inspector inside the rounded content panel ────────────
 
 /// Renders the embedded right-hand inspector panel (Desktop only, inside the rounded content panel).
 pub fn inspector_panel(s: &RuneShellState) -> El {
