@@ -9,6 +9,8 @@ use heiko_ui_kit_rune::{
     pieces::{self, SquareLook},
     theme::{IconSize, Theme, Type, radius, size, sp, text_style},
 };
+use heiko_ui_plugin::points::{self, AtApp, AtProject};
+use heiko_ui_state::route::{IssuesView, Route};
 use rune::{
     Color,
     Cursor,
@@ -30,9 +32,6 @@ use rune::{
     tok,
 };
 
-use heiko_ui_plugin::points::{self, AtApp, AtProject};
-use heiko_ui_state::route::{IssuesView, Route};
-
 use crate::{
     plugins::{contributions_by, link_to_route, plugin_setup_meta},
     screens::{inspector_panel, render_screen, run_state},
@@ -48,7 +47,9 @@ pub fn view(s: &RuneShellState, cx: &mut Cx<RuneShellState>) -> El {
     let layout = ShellLayout::from_width(effective_width);
     cx.foreground(t.text);
 
-    let ws_route = s.workspace_backed.then(|| s.with_workspace(|ws| ws.route().clone()));
+    let ws_route = s
+        .workspace_backed
+        .then(|| s.with_workspace(|ws| ws.route().clone()));
 
     let base = if let Some(Route::Setup(step)) = ws_route {
         render_setup_shell(s, step, layout.is_phone(), &t)
@@ -433,7 +434,8 @@ fn sidebar(s: &RuneShellState, width: f32, in_drawer: bool, t: &Theme) -> El {
                         ((), events)
                     });
                 } else {
-                    state.apply(ShellAction::Navigate(ShellRoute::Repositories));
+                    state
+                        .apply(ShellAction::Navigate(ShellRoute::Repositories));
                 }
             })
             .child(icon(Icon::Plus, IconSize::SMALL, t.text_soft)),
@@ -523,7 +525,10 @@ fn sidebar(s: &RuneShellState, width: f32, in_drawer: bool, t: &Theme) -> El {
                         None,
                         "Issues",
                         None,
-                        matches!(ws_route, Route::Issues { .. } | Route::Issue { .. }),
+                        matches!(
+                            ws_route,
+                            Route::Issues { .. } | Route::Issue { .. }
+                        ),
                         t,
                     )
                     .key(format!("{key_prefix}nav-issues"))
@@ -531,13 +536,15 @@ fn sidebar(s: &RuneShellState, width: f32, in_drawer: bool, t: &Theme) -> El {
                     .label("Issues")
                     .focusable(true)
                     .motion(tok::motion::SNAPPY)
-                    .on_press(|state: &mut RuneShellState| {
-                        state.navigate_workspace(Route::Issues {
-                            view: IssuesView::Board,
-                            column: None,
-                            filters: Default::default(),
-                        });
-                    }),
+                    .on_press(
+                        |state: &mut RuneShellState| {
+                            state.navigate_workspace(Route::Issues {
+                                view: IssuesView::Board,
+                                column: None,
+                                filters: Default::default(),
+                            });
+                        },
+                    ),
                 );
             let at = AtProject {
                 project: proj_id.into(),
@@ -558,7 +565,8 @@ fn sidebar(s: &RuneShellState, width: f32, in_drawer: bool, t: &Theme) -> El {
                         .focusable(true)
                         .motion(tok::motion::SNAPPY)
                         .on_press(move |state: &mut RuneShellState| {
-                            let target = link_to_route(state, plugin, link.clone());
+                            let target =
+                                link_to_route(state, plugin, link.clone());
                             state.navigate_workspace(target);
                         }),
                 );
@@ -790,7 +798,8 @@ fn sidebar_nav_item(
         .motion(tok::motion::SNAPPY)
         .on_press(move |state: &mut RuneShellState| {
             if state.workspace_backed {
-                let ws_target = crate::bridge::shell_route_to_workspace(&target);
+                let ws_target =
+                    crate::bridge::shell_route_to_workspace(&target);
                 state.navigate_workspace(ws_target);
             } else {
                 state.apply(ShellAction::Navigate(target.clone()));
@@ -869,6 +878,50 @@ fn phone_header(s: &RuneShellState, t: &Theme) -> El {
             .child(icon(Icon::Down, IconSize::SMALL, t.dim))
     };
 
+    let mut right = row().center_y().gap(sp(1.0));
+    if matches!(s.route, ShellRoute::Run(_)) {
+        right = right.child(
+            top_bar_action("run-stop-btn", "Cancel", t.text_soft, t).on_press(
+                |state: &mut RuneShellState| {
+                    state.apply(ShellAction::StopActiveRun);
+                },
+            ),
+        );
+    }
+    right = right
+        .child(
+            row()
+                .key("btn-search")
+                .role("button")
+                .label("Search")
+                .focusable(true)
+                .center()
+                .size(size::ICON_BUTTON_TOUCH, size::ICON_BUTTON_TOUCH)
+                .radius(radius::CONTROL)
+                .cursor(Cursor::Pointer)
+                .hover_fill(t.card)
+                .on_press(|state: &mut RuneShellState| {
+                    state.apply(ShellAction::OpenSearch);
+                })
+                .child(icon(Icon::Search, IconSize::LARGE, t.text_soft)),
+        )
+        .child(
+            row()
+                .key("phone-new-run-btn")
+                .role("button")
+                .label("New run")
+                .focusable(true)
+                .center()
+                .size(size::ICON_BUTTON_TOUCH, size::ICON_BUTTON_TOUCH)
+                .radius(radius::CONTROL)
+                .cursor(Cursor::Pointer)
+                .hover_fill(t.card)
+                .on_press(|state: &mut RuneShellState| {
+                    state.apply(ShellAction::Navigate(ShellRoute::NewRun));
+                })
+                .child(icon(Icon::Plus, IconSize::LARGE, t.text_soft)),
+        );
+
     row()
         .key("phone-header")
         .w_full()
@@ -881,49 +934,7 @@ fn phone_header(s: &RuneShellState, t: &Theme) -> El {
         .fill(t.panel)
         .border_sides([0.0, 0.0, size::LINE, 0.0], t.hairline)
         .child(left)
-        .child(
-            row()
-                .center_y()
-                .gap(sp(1.0))
-                .child(
-                    row()
-                        .key("btn-search")
-                        .role("button")
-                        .label("Search")
-                        .focusable(true)
-                        .center()
-                        .size(size::ICON_BUTTON_TOUCH, size::ICON_BUTTON_TOUCH)
-                        .radius(radius::CONTROL)
-                        .cursor(Cursor::Pointer)
-                        .hover_fill(t.card)
-                        .on_press(|state: &mut RuneShellState| {
-                            state.apply(ShellAction::OpenSearch);
-                        })
-                        .child(icon(
-                            Icon::Search,
-                            IconSize::LARGE,
-                            t.text_soft,
-                        )),
-                )
-                .child(
-                    row()
-                        .key("phone-new-run-btn")
-                        .role("button")
-                        .label("New run")
-                        .focusable(true)
-                        .center()
-                        .size(size::ICON_BUTTON_TOUCH, size::ICON_BUTTON_TOUCH)
-                        .radius(radius::CONTROL)
-                        .cursor(Cursor::Pointer)
-                        .hover_fill(t.card)
-                        .on_press(|state: &mut RuneShellState| {
-                            state.apply(ShellAction::Navigate(
-                                ShellRoute::NewRun,
-                            ));
-                        })
-                        .child(icon(Icon::Plus, IconSize::LARGE, t.text_soft)),
-                ),
-        )
+        .child(right)
 }
 
 fn phone_tab_bar(s: &RuneShellState, t: &Theme) -> El {

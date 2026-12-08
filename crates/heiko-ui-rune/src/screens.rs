@@ -19,6 +19,16 @@ use heiko_ui_kit_rune::{
         text_style_weighted,
     },
 };
+use heiko_ui_plugin::{
+    points::{self, AtApp, AtCard, AtMessage, AtProject, AtRun},
+    step::{Receipt, Step},
+};
+use heiko_ui_state::{
+    pairing::PairStep,
+    plugins::{Origin, registry},
+    route::{IssuesView, Route},
+    view::{Item, RunView, ToolCard, ToolState},
+};
 use rune::{
     Cursor,
     El,
@@ -33,24 +43,6 @@ use rune::{
     text,
     text_input,
     tok,
-};
-
-use heiko_ui_plugin::{
-    points::{
-        self,
-        AtApp,
-        AtCard,
-        AtMessage,
-        AtProject,
-        AtRun,
-    },
-    step::{Receipt, Step},
-};
-use heiko_ui_state::{
-    pairing::PairStep,
-    plugins::{Origin, registry},
-    route::{IssuesView, Route},
-    view::{Item, RunView, ToolCard, ToolState},
 };
 
 use crate::{
@@ -234,7 +226,9 @@ fn inbox_screen(s: &RuneShellState, layout: ShellLayout, t: &Theme) -> El {
     let count = s.attention_count();
 
     let is_done_tab = s.workspace_backed
-        && s.with_workspace(|ws| matches!(ws.route(), Route::Inbox { done: true, .. }));
+        && s.with_workspace(|ws| {
+            matches!(ws.route(), Route::Inbox { done: true, .. })
+        });
     let left_header = row()
         .w_full()
         .h(size::TOP_BAR)
@@ -277,7 +271,11 @@ fn inbox_screen(s: &RuneShellState, layout: ShellLayout, t: &Theme) -> El {
                         .child(
                             text("Waiting")
                                 .font(text_style(Type::CONTROL))
-                                .color(if !is_done_tab { t.text } else { t.dim }),
+                                .color(if !is_done_tab {
+                                    t.text
+                                } else {
+                                    t.dim
+                                }),
                         )
                         .child(pieces::badge(count.to_string(), count > 0, t)),
                 )
@@ -307,9 +305,9 @@ fn inbox_screen(s: &RuneShellState, layout: ShellLayout, t: &Theme) -> El {
                             }
                         })
                         .child(
-                            text("Done")
-                                .font(text_style(Type::CONTROL))
-                                .color(if is_done_tab { t.text } else { t.dim }),
+                            text("Done").font(text_style(Type::CONTROL)).color(
+                                if is_done_tab { t.text } else { t.dim },
+                            ),
                         ),
                 ),
         )
@@ -527,13 +525,15 @@ fn render_inbox_preview(
         .w_full()
         .h(size::TOP_BAR)
         .min_w(0.0)
-        .px(sp(5.0))
+        .px(sp(4.0))
         .center_y()
         .justify_between()
         .gap(sp(2.0))
         .border_sides([0.0, 0.0, size::LINE, 0.0], t.border)
         .child(
             row()
+                .grow(1.0)
+                .shrink()
                 .min_w(0.0)
                 .center_y()
                 .gap(sp(2.0))
@@ -545,7 +545,9 @@ fn render_inbox_preview(
                             Weight::SEMIBOLD,
                         ))
                         .color(t.text)
-                        .truncate(),
+                        .truncate()
+                        .grow(1.0)
+                        .min_w(0.0),
                 ),
         )
         .child(
@@ -1292,11 +1294,7 @@ fn workspace_run_screen(
     t: &Theme,
 ) -> El {
     let run_opt = s.with_workspace(|ws| {
-        ws.synced
-            .runs
-            .iter()
-            .find(|r| &r.id == run_id)
-            .cloned()
+        ws.synced.runs.iter().find(|r| &r.id == run_id).cloned()
     });
     let Some(run) = run_opt else {
         return run_screen(s, run_id.0.as_ref(), layout, t);
@@ -1330,14 +1328,11 @@ fn workspace_run_screen(
                     index: idx,
                     text: body.clone(),
                 };
-                let custom = drawn_point(s, points::USER_MESSAGE, &at_msg, thread_w);
+                let custom =
+                    drawn_point(s, points::USER_MESSAGE, &at_msg, thread_w);
                 if !custom.is_empty() {
                     feed_items.push(
-                        col()
-                            .w_full()
-                            .min_w(0.0)
-                            .pb(sp(3.5))
-                            .children(custom),
+                        col().w_full().min_w(0.0).pb(sp(3.5)).children(custom),
                     );
                 } else {
                     feed_items.push(
@@ -1485,8 +1480,8 @@ fn render_live_tool_card(
         }
     };
 
-    let mark_text = state
-        .map_or("none".to_owned(), |st| format!("{st:?}").to_lowercase());
+    let mark_text =
+        state.map_or("none".to_owned(), |st| format!("{st:?}").to_lowercase());
     let lead_glyph = match state {
         Some(st) => pieces::status_icon(st, t),
         None => pieces::feed_icon(pieces::tool_icon(&card.tool, step.kind), t),
@@ -1499,10 +1494,7 @@ fn render_live_tool_card(
         .shrink_by(0.0)
         .child(lead_glyph);
 
-    let subject = step
-        .subject
-        .clone()
-        .unwrap_or_else(|| card.summary.clone());
+    let subject = step.subject.clone().unwrap_or_else(|| card.summary.clone());
     let said = step
         .receipt
         .iter()
@@ -1535,15 +1527,12 @@ fn render_live_tool_card(
             )
     });
 
-    let is_path = !matches!(step.kind, None | Some(heiko_ui_data::theme::ToolKind::People));
-    let row_el = pieces::feed_row(
-        lead,
-        &card.tool,
-        &subject,
-        is_path,
-        receipt_el,
-        t,
+    let is_path = !matches!(
+        step.kind,
+        None | Some(heiko_ui_data::theme::ToolKind::People)
     );
+    let row_el =
+        pieces::feed_row(lead, &card.tool, &subject, is_path, receipt_el, t);
 
     let mut out = col()
         .key(format!("tool-{}", card.call_id))
@@ -1960,7 +1949,11 @@ fn runs_phone_screen(s: &RuneShellState, layout: ShellLayout, t: &Theme) -> El {
     page_shell(layout, "Runs", rows, t)
 }
 
-fn more_phone_screen(_s: &RuneShellState, layout: ShellLayout, t: &Theme) -> El {
+fn more_phone_screen(
+    _s: &RuneShellState,
+    layout: ShellLayout,
+    t: &Theme,
+) -> El {
     let nav_items: [(&str, &str, Route); 4] = [
         ("more-repos", "Repositories", Route::Repositories),
         ("more-plugins", "Plugins", Route::Plugins),
@@ -1989,11 +1982,7 @@ fn more_phone_screen(_s: &RuneShellState, layout: ShellLayout, t: &Theme) -> El 
                 .on_press(move |state: &mut RuneShellState| {
                     state.navigate_workspace(target.clone());
                 })
-                .child(
-                    text(label)
-                        .font(text_style(Type::ENTRY))
-                        .color(t.text),
-                )
+                .child(text(label).font(text_style(Type::ENTRY)).color(t.text))
                 .child(icon(Icon::Chevron, IconSize::SMALL, t.dim)),
         );
     }
@@ -2034,9 +2023,7 @@ fn compare_screen(
                 .fill(t.card)
                 .border(size::LINE, t.border)
                 .child(
-                    text("Main")
-                        .font(text_style(Type::CAPTION))
-                        .color(t.dim),
+                    text("Main").font(text_style(Type::CAPTION)).color(t.dim),
                 )
                 .child(
                     text(main_title)
@@ -2055,9 +2042,7 @@ fn compare_screen(
                 .fill(t.card)
                 .border(size::LINE, t.border)
                 .child(
-                    text("Fork")
-                        .font(text_style(Type::CAPTION))
-                        .color(t.dim),
+                    text("Fork").font(text_style(Type::CAPTION)).color(t.dim),
                 )
                 .child(
                     text(fork_title)
@@ -2076,11 +2061,7 @@ fn plan_screen(
     t: &Theme,
 ) -> El {
     let run_opt = s.with_workspace(|ws| {
-        ws.synced
-            .runs
-            .iter()
-            .find(|r| &r.id == run_id)
-            .cloned()
+        ws.synced.runs.iter().find(|r| &r.id == run_id).cloned()
     });
     let mut body = col().w_full().min_w(0.0).gap(sp(3.0));
     if let Some(run) = run_opt {
@@ -2281,32 +2262,28 @@ fn pairing_screen(
             "Check that heiko is running on your computer and try again.",
         ),
     };
-    let body = col()
-        .w_full()
-        .min_w(0.0)
-        .gap(sp(3.0))
-        .child(
-            col()
-                .w_full()
-                .min_w(0.0)
-                .padding(sp(4.0))
-                .gap(sp(2.0))
-                .radius(radius::CARD)
-                .fill(t.card)
-                .border(size::LINE, t.border)
-                .child(
-                    text(heading)
-                        .font(text_style(Type::SECTION))
-                        .color(t.bright)
-                        .wrap(),
-                )
-                .child(
-                    text(subtitle)
-                        .font(text_style(Type::BODY))
-                        .color(t.text_soft)
-                        .wrap(),
-                ),
-        );
+    let body = col().w_full().min_w(0.0).gap(sp(3.0)).child(
+        col()
+            .w_full()
+            .min_w(0.0)
+            .padding(sp(4.0))
+            .gap(sp(2.0))
+            .radius(radius::CARD)
+            .fill(t.card)
+            .border(size::LINE, t.border)
+            .child(
+                text(heading)
+                    .font(text_style(Type::SECTION))
+                    .color(t.bright)
+                    .wrap(),
+            )
+            .child(
+                text(subtitle)
+                    .font(text_style(Type::BODY))
+                    .color(t.text_soft)
+                    .wrap(),
+            ),
+    );
     page_shell(layout, "Phones", body, t)
 }
 
