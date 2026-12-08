@@ -1,6 +1,6 @@
 {
   "name": "heiko-todo",
-  "description": "Per-chat ephemeral todo checklist shown above the composer.",
+  "description": "Displays a live per-chat checklist of steps above the composer as the agent works.",
   "uses": {
     "tools": [],
     "decide": false,

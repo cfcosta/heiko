@@ -78,8 +78,8 @@ impl HostHalf for DirenvHost {
                     heiko_ui_data::theme::Tone::Quiet,
                 )
             }),
-            description: "Runs agent commands in the repository's direnv \
-                          environment, once you allow it"
+            description: "Loads each repository's direnv environment for \
+                          agent shell commands once allowed."
                 .into(),
             page: None,
             ..Default::default()

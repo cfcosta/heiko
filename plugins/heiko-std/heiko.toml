@@ -1,4 +1,4 @@
 name = "heiko-std"
 version = "0.1.0"
-description = "What every plugin gets with require(\"heiko\"): text, counts, values, the store, the decider and the model"
+description = "Provides the standard Luau helper library (text, counts, storage, decisions, and model helpers) for all plugins."
 entry = "src/plugin.luau"

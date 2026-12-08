@@ -52,7 +52,8 @@ impl HostHalf for VcsHost {
         _settings: &(),
     ) -> PluginInfo {
         PluginInfo {
-            description: "Inspect status, diffs, history, and commit changes."
+            description: "Lets agents inspect status, diffs, and commit \
+                          history, and record version-control changes."
                 .into(),
             page: None,
             ..Default::default()

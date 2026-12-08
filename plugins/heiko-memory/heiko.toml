@@ -1,5 +1,5 @@
 name = "heiko-memory"
 version = "0.1.0"
-description = "Linked notes a project's runs keep in its repositories, and yours across projects; searched at the start of a run"
+description = "Saves durable notes per repository and across projects, recalling relevant context when a new run starts."
 entry = "src/plugin.luau"
 accent = "teal"

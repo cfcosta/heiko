@@ -95,9 +95,12 @@ impl HostHalf for DecideHost {
         let given = cx.services.get::<Upstream>().is_some() || host.keyed();
         PluginInfo {
             description: if given {
-                "Powers automatic effort, context pruning, rules, and goals."
+                "Provides fast typed decisions via TypeSafe for automatic \
+                 effort, context pruning, rules, and goals."
             } else {
-                "Needs a TypeSafe key in Models."
+                "Provides fast typed decisions via TypeSafe for automatic \
+                 effort, context pruning, rules, and goals — add a TypeSafe \
+                 key in Models to enable."
             }
             .into(),
             group: Group::App,

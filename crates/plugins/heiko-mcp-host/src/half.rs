@@ -1507,10 +1507,12 @@ async fn catalog(host: &Host, cx: &HostCx, settings: &Settings) -> PluginInfo {
         }
     }
     let description = if names.is_empty() && pending == 0 {
-        "Connects to MCP servers and adds their tools".to_owned()
+        "Connects to external MCP servers and exposes their tools, prompts, \
+         and resources to agents."
+            .to_owned()
     } else {
         format!(
-            "MCP servers: {}",
+            "Connects to external MCP servers — {}.",
             summary_with_sign_in(
                 names.len(),
                 started.then_some(connected.len()),

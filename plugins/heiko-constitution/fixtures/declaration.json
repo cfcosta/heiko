@@ -1,6 +1,6 @@
 {
   "name": "heiko-constitution",
-  "description": "Checks tool calls and final answers against each project's rules, with the decider",
+  "description": "Checks agent tool calls and final answers against your project's written rules before they run.",
   "uses": {
     "tools": [],
     "decide": true,

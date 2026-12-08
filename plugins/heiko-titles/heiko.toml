@@ -1,4 +1,4 @@
 name = "heiko-titles"
 version = "0.1.0"
-description = "Titles each chat with a short request to the plan's smallest model"
+description = "Automatically generates a short title for each new chat."
 entry = "src/plugin.luau"

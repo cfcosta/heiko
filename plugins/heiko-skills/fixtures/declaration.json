@@ -1,6 +1,6 @@
 {
   "name": "heiko-skills",
-  "description": "Instructions the agent loads when a task calls for them: your skills, and those heiko ships",
+  "description": "Loads reusable task instructions from your own skills and heiko's built-in skill library on demand.",
   "uses": {
     "tools": [],
     "decide": false,

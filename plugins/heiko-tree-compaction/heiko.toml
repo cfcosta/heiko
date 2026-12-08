@@ -1,4 +1,4 @@
 name = "heiko-tree-compaction"
 version = "0.1.0"
-description = "Folds older context into one-line summaries the agent can zoom into"
+description = "Folds older conversation turns into expandable one-line summaries that the agent can inspect on demand."
 entry = "src/plugin.luau"

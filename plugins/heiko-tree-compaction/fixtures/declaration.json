@@ -1,6 +1,6 @@
 {
   "name": "heiko-tree-compaction",
-  "description": "Folds older context into one-line summaries the agent can zoom into",
+  "description": "Folds older conversation turns into expandable one-line summaries that the agent can inspect on demand.",
   "uses": {
     "tools": [],
     "decide": false,

@@ -278,10 +278,10 @@ impl HostHalf for ChatGptHost {
     async fn catalog(&self, host: &Host, _: &HostCx, _: &()) -> PluginInfo {
         PluginInfo {
             description: if host.provider.account_async().await.is_some() {
-                "Runs agents on your ChatGPT plan"
+                "Runs agents using your ChatGPT subscription."
             } else {
-                "Runs agents on your ChatGPT plan: sign in on the Models \
-                 screen"
+                "Runs agents using your ChatGPT subscription — sign in on the \
+                 Models screen."
             }
             .into(),
             group: Group::App,

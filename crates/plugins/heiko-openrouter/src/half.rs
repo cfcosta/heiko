@@ -182,9 +182,10 @@ impl HostHalf for OpenRouterHost {
         let signed_in = host.provider.account().is_some();
         PluginInfo {
             description: if signed_in {
-                "Runs agents through OpenRouter".into()
+                "Runs agents through OpenRouter models.".into()
             } else {
-                "Runs agents through OpenRouter: sign in on the Models screen"
+                "Runs agents through OpenRouter models — sign in on the \
+                 Models screen."
                     .into()
             },
             group: Group::App,

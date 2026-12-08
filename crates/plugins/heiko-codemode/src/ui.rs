@@ -797,10 +797,12 @@ fn marked(name: &str, tone: Tone, text: impl Into<String>) -> Node {
 /// Its entry on the Plugins screen: the decider is optional.
 pub fn description(decide: bool) -> String {
     if decide {
-        "Runs scripts that call tools.".to_owned()
+        "Lets agents run sandboxed scripts that compose tool calls in a \
+         single step."
+            .to_owned()
     } else {
-        "Runs scripts that call tools. Add a TypeSafe key in Models for \
-         in-script decisions."
+        "Lets agents run sandboxed scripts that compose tool calls in a \
+         single step — add a TypeSafe key in Models for in-script decisions."
             .to_owned()
     }
 }

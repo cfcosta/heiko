@@ -11,13 +11,7 @@ use heiko_agent::{
 use heiko_ai::message::{Usage, UsageCost};
 use heiko_ui_state::{
     catalog::{Catalog, Repo, StoreInfo},
-    pairing::{
-        Computer,
-        PairStep,
-        Pairing,
-        PairingUpdate,
-        Progress,
-    },
+    pairing::{Computer, PairStep, Pairing, PairingUpdate, Progress},
     pull_request::{
         Checks,
         PrCommit,
@@ -974,9 +968,10 @@ pub fn chatgpt_data(
         .find(|plugin| plugin.name == heiko_chatgpt::NAME)
     {
         info.description = if connected {
-            "Runs agents on your ChatGPT plan"
+            "Runs agents using your ChatGPT subscription."
         } else {
-            "Runs agents on your ChatGPT plan: sign in on the Models screen"
+            "Runs agents using your ChatGPT subscription — sign in on the \
+             Models screen."
         }
         .into();
         host.pin(info.clone(), value);

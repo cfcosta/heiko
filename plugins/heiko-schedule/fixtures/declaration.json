@@ -1,6 +1,6 @@
 {
   "name": "heiko-schedule",
-  "description": "Chats wake themselves later, with a note",
+  "description": "Lets chats schedule a future wake-up reminder to continue work later.",
   "uses": {
     "tools": [],
     "decide": false,

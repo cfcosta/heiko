@@ -579,13 +579,20 @@ impl HostHalf for LuauPluginsHost {
                 })
                 .count();
             match (overview.plugins.len(), waiting) {
-                (0, _) => "Plugins written in Luau: none yet".to_owned(),
-                (_, 0) => format!("Plugins written in Luau: {active} active"),
-                (all, waiting) => {
-                    format!(
-                        "Plugins written in Luau: {all}, {waiting} need a look"
-                    )
-                }
+                (0, _) => "Runs built-in and custom Luau plugins — none \
+                           installed yet."
+                    .to_owned(),
+                (_, 0) => format!(
+                    "Runs built-in and custom Luau plugins — {active} active."
+                ),
+                (all, 1) => format!(
+                    "Runs built-in and custom Luau plugins — {all} total, 1 \
+                     needs review."
+                ),
+                (all, waiting) => format!(
+                    "Runs built-in and custom Luau plugins — {all} total, \
+                     {waiting} need review."
+                ),
             }
         };
         // Each plugin of the repository is a row of its own.

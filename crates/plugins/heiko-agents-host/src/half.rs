@@ -75,9 +75,16 @@ impl HostHalf for AgentsHost {
     ) -> PluginInfo {
         let overview = host.overview().await;
         let description = match overview.agents.len() {
-            0 => "Agents, each a conversation of its own: none yet".to_owned(),
-            1 => "Agents, each a conversation of its own: 1".to_owned(),
-            n => format!("Agents, each a conversation of its own: {n}"),
+            0 => "Runs autonomous background agents, each with its own \
+                  conversation — none yet."
+                .to_owned(),
+            1 => "Runs autonomous background agents, each with its own \
+                  conversation — 1 configured."
+                .to_owned(),
+            n => format!(
+                "Runs autonomous background agents, each with its own \
+                 conversation — {n} configured."
+            ),
         };
         PluginInfo {
             description,

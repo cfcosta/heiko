@@ -231,7 +231,8 @@ impl HostHalf for ToolsHost {
         _settings: &(),
     ) -> PluginInfo {
         PluginInfo {
-            description: "Read, edit, search files, and run shell commands."
+            description: "Lets agents read, write, edit, and search files and \
+                          run shell commands."
                 .into(),
             page: None,
             ..Default::default()

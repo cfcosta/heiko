@@ -1,5 +1,5 @@
 name = "heiko-reasoning"
 version = "0.1.0"
-description = "Picks each message's reasoning effort on auto"
+description = "Automatically chooses the reasoning effort level for each message when effort is set to Auto."
 entry = "src/plugin.luau"
 accent = "orange"

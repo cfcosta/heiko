@@ -196,10 +196,10 @@ impl HostHalf for GoogleHost {
         let signed_in = host.provider.account().is_some();
         PluginInfo {
             description: if signed_in {
-                "Runs agents on your Google AI Ultra plan".into()
+                "Runs agents using your Google AI Ultra plan.".into()
             } else {
-                "Runs agents on your Google AI Ultra plan: sign in on the \
-                 Models screen"
+                "Runs agents using your Google AI Ultra plan — sign in on the \
+                 Models screen."
                     .into()
             },
             group: Group::App,

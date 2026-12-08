@@ -1,4 +1,4 @@
 name = "heiko-compaction-chain"
 version = "0.1.0"
-description = "Compacts with fast pruning, then the tree, then the summary, each declining when it would save too little"
+description = "Runs context compaction in stages (fast pruning, tree folding, then full summarization), stopping once enough space is freed."
 entry = "src/plugin.luau"

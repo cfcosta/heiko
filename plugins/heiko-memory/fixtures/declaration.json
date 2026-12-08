@@ -1,6 +1,6 @@
 {
   "name": "heiko-memory",
-  "description": "Linked notes a project's runs keep in its repositories, and yours across projects; searched at the start of a run",
+  "description": "Saves durable notes per repository and across projects, recalling relevant context when a new run starts.",
   "uses": {
     "tools": [],
     "decide": false,
@@ -12,8 +12,16 @@
     "transcript": true,
     "archive": false,
     "chats": false,
-    "files": ["repository/heiko-memory", "data/heiko-memory", "~/.claude", "~/.codex"],
-    "writes": ["repository/heiko-memory", "data/heiko-memory"]
+    "files": [
+      "repository/heiko-memory",
+      "data/heiko-memory",
+      "~/.claude",
+      "~/.codex"
+    ],
+    "writes": [
+      "repository/heiko-memory",
+      "data/heiko-memory"
+    ]
   },
   "settings": {
     "default": {
@@ -28,14 +36,24 @@
           "type": "boolean"
         },
         "family": {
-          "enum": ["sol", "luna", "astra", "terra"],
+          "enum": [
+            "sol",
+            "luna",
+            "astra",
+            "terra"
+          ],
           "type": "string"
         },
         "follow_chat": {
           "type": "boolean"
         },
         "reasoning": {
-          "enum": ["auto", "low", "medium", "high"],
+          "enum": [
+            "auto",
+            "low",
+            "medium",
+            "high"
+          ],
           "type": "string"
         }
       },
@@ -70,7 +88,10 @@
             "type": "string"
           }
         },
-        "required": ["id", "outcome"],
+        "required": [
+          "id",
+          "outcome"
+        ],
         "type": "object"
       },
       "step": true,
@@ -98,7 +119,11 @@
             "type": "string"
           }
         },
-        "required": ["from", "to", "type"],
+        "required": [
+          "from",
+          "to",
+          "type"
+        ],
         "type": "object"
       },
       "step": true,
@@ -115,7 +140,9 @@
             "type": "string"
           }
         },
-        "required": ["id"],
+        "required": [
+          "id"
+        ],
         "type": "object"
       },
       "step": true,
@@ -137,7 +164,9 @@
             "type": "string"
           }
         },
-        "required": ["query"],
+        "required": [
+          "query"
+        ],
         "type": "object"
       },
       "step": true,
@@ -176,7 +205,10 @@
                   "type": "string"
                 }
               },
-              "required": ["to", "type"],
+              "required": [
+                "to",
+                "type"
+              ],
               "type": "object"
             },
             "type": "array"
@@ -204,7 +236,12 @@
             "type": "string"
           }
         },
-        "required": ["type", "title", "description", "body"],
+        "required": [
+          "type",
+          "title",
+          "description",
+          "body"
+        ],
         "type": "object"
       },
       "step": true,
@@ -234,7 +271,13 @@
     "setup": true,
     "models": false
   },
-  "actions": ["act", "import", "import_keep", "setup_choose", "setup_start"],
+  "actions": [
+    "act",
+    "import",
+    "import_keep",
+    "setup_choose",
+    "setup_start"
+  ],
   "events": [],
   "fills": [],
   "compaction": null,
@@ -252,7 +295,10 @@
       "label": "Importing notes"
     }
   ],
-  "pages": ["import", "notes"],
+  "pages": [
+    "import",
+    "notes"
+  ],
   "project_nav": {
     "label": "Memory",
     "page": "notes",
@@ -266,7 +312,10 @@
     "page": "notes",
     "icon": "memory"
   },
-  "drafts": ["search", "review-search"],
+  "drafts": [
+    "search",
+    "review-search"
+  ],
   "keys": {
     "ctrl-2": "notes"
   },

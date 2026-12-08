@@ -1,6 +1,6 @@
 {
   "name": "heiko-ask",
-  "description": "Lets the agent ask you questions and waits for your answers",
+  "description": "Lets agents pause and ask you structured multiple-choice questions before continuing.",
   "uses": {
     "tools": [],
     "decide": false,

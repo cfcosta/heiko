@@ -1,4 +1,4 @@
 name = "heiko-goal"
 version = "0.1.0"
-description = "Keeps a conversation going until its /goal holds"
+description = "Keeps an agent working across turns until the goal you set with /goal is verified."
 entry = "src/plugin.luau"

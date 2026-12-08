@@ -1,6 +1,6 @@
 {
   "name": "heiko-issues",
-  "description": "Persistent issues a project keeps across chats, like beads.",
+  "description": "Tracks persistent project issues, dependencies, and status across conversations.",
   "uses": {
     "tools": [],
     "decide": false,

@@ -1,6 +1,6 @@
 {
   "name": "heiko-fast-compaction",
-  "description": "Prunes large command outputs as they arrive, and stale tool history, with the decider",
+  "description": "Trims oversized command outputs and stale tool results as they arrive to keep context lean.",
   "uses": {
     "tools": [],
     "decide": true,

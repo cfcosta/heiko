@@ -1,4 +1,4 @@
 name = "heiko-notify"
 version = "0.1.0"
-description = "Notices on the desktop while heiko is in the background"
+description = "Sends desktop notifications when a run finishes or needs your input while heiko is in the background."
 entry = "src/plugin.luau"

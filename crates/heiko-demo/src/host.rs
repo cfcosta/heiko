@@ -225,8 +225,8 @@ impl DemoHost {
     pub fn catalog(&self, mut catalog: Catalog) -> Catalog {
         let mut plugins = vec![PluginInfo {
             name: "workspace".into(),
-            description: "A jj workspace per run, and a commit per turn to \
-                          fork from"
+            description: "Gives each run an isolated workspace and a commit \
+                          per turn so you can fork from any step."
                 .into(),
             reach: heiko_ui_plugin::Reach {
                 seams: vec![heiko_ui_plugin::Seam::Start],
@@ -261,7 +261,7 @@ impl DemoHost {
                     .filter(|s| s.state.as_deref() == Some("needs_auth"))
                     .count();
                 plugin.description = format!(
-                    "MCP servers: {}",
+                    "Connects to external MCP servers — {}.",
                     heiko_mcp::ui::summary_with_sign_in(
                         servers.servers.len(),
                         servers.started.then_some(connected),
@@ -582,7 +582,9 @@ fn luau_built_ins(
     let active = overview.plugins.len();
     let info = PluginInfo {
         name: heiko_luau_plugins::NAME.into(),
-        description: format!("Plugins written in Luau: {active} active"),
+        description: format!(
+            "Runs built-in and custom Luau plugins — {active} active."
+        ),
         group: heiko_ui_plugin::Group::Yours,
         page: Some(heiko_ui_plugin::Link::page(heiko_luau_plugins::ui::PAGE)),
         reach: Default::default(),

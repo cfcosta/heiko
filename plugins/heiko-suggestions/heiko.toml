@@ -1,4 +1,4 @@
 name = "heiko-suggestions"
 version = "0.1.0"
-description = "Suggests the next run in a project after one ends; the empty composer says the newest"
+description = "Suggests follow-up prompts after a run finishes and surfaces the latest suggestion in the empty composer."
 entry = "src/plugin.luau"

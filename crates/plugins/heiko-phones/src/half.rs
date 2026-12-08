@@ -66,9 +66,10 @@ impl HostHalf for PhonesHost {
         let allowed = host.phones.as_ref().is_some_and(|p| p.data().allowed);
         PluginInfo {
             description: if allowed {
-                "Phones reach heiko on this computer"
+                "Pairs mobile devices with heiko on this computer — listening \
+                 for phones."
             } else {
-                "Lets phones reach heiko on this computer: off"
+                "Pairs mobile devices with heiko on this computer — off."
             }
             .into(),
             group: Group::App,

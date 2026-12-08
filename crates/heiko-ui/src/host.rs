@@ -999,8 +999,8 @@ impl Host {
     pub async fn catalog(&self) -> Catalog {
         let mut plugins = vec![PluginInfo {
             name: "workspace".into(),
-            description: "A jj workspace per run, and a commit per \
-                              turn to fork from"
+            description: "Gives each run an isolated workspace and a commit \
+                          per turn so you can fork from any step."
                 .into(),
             reach: heiko_ui_plugin::Reach {
                 seams: vec![Seam::Start],
@@ -2250,7 +2250,7 @@ impl Host {
         repo: &RepoSlot,
     ) -> RunView {
         let choice = self.session_of(&id).choice.unwrap_or_else(|| {
-            ModelChoice::new(self.default_model(), Effort::Auto)
+            ModelChoice::new(self.default_model(), Effort::Medium)
         });
         let mut view = RunView::new(
             id,
@@ -2417,7 +2417,7 @@ impl Host {
 
     pub fn choice_of(&self, run: &RunId) -> ModelChoice {
         self.session_of(run).choice.unwrap_or_else(|| {
-            ModelChoice::new(self.default_model(), Effort::Auto)
+            ModelChoice::new(self.default_model(), Effort::Medium)
         })
     }
 

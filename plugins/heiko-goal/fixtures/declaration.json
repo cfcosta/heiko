@@ -1,6 +1,6 @@
 {
   "name": "heiko-goal",
-  "description": "Keeps a conversation going until its /goal holds",
+  "description": "Keeps an agent working across turns until the goal you set with /goal is verified.",
   "uses": {
     "tools": [],
     "decide": true,

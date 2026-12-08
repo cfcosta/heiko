@@ -1,4 +1,4 @@
 name = "heiko-watcher"
 version = "0.1.0"
-description = "Every 6th step a side request reads the run and, rarely, offers one note you likely missed"
+description = "Periodically reviews long runs in the background and flags overlooked issues when needed."
 entry = "src/plugin.luau"
