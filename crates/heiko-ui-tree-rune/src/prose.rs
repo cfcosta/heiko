@@ -82,13 +82,29 @@ fn parse_rich_spans(input: &str, palette: &Palette) -> (String, Vec<Span>) {
 /// Renders Markdown blocks parsed by `heiko_ui_data::markdown::blocks`.
 pub fn draw_markdown(input: &str, palette: &Palette) -> El {
     let blocks = markdown::blocks(input);
-    draw_blocks(&blocks, to_rune_color(palette.text_soft), palette)
+    draw_blocks(
+        &blocks,
+        Type::SMALL,
+        to_rune_color(palette.text_soft),
+        palette,
+    )
 }
 
-fn draw_blocks(blocks: &[Block], color: Color, palette: &Palette) -> El {
+/// Renders Markdown blocks at `Type::PROSE` scale for run transcripts and issue bodies.
+pub fn draw_markdown_prose(input: &str, palette: &Palette) -> El {
+    let blocks = markdown::blocks(input);
+    draw_blocks(&blocks, Type::PROSE, to_rune_color(palette.text), palette)
+}
+
+fn draw_blocks(
+    blocks: &[Block],
+    body_ty: Type,
+    color: Color,
+    palette: &Palette,
+) -> El {
     let children = blocks.iter().take(MAX_CHILDREN).map(|block| match block {
         Block::Paragraph(inline) => {
-            draw_inline(inline, Type::SMALL, color, palette)
+            draw_inline(inline, body_ty, color, palette)
         }
         Block::Heading(level, inline) => {
             let ty = match level {
@@ -117,15 +133,12 @@ fn draw_blocks(blocks: &[Block], color: Color, palette: &Palette) -> El {
                             .gap(sp(2.0))
                             .child(
                                 text(marker)
-                                    .font(to_text_style(Type::SMALL))
+                                    .font(to_text_style(body_ty))
                                     .color(to_rune_color(palette.dim)),
                             )
-                            .child(
-                                col()
-                                    .grow(1.0)
-                                    .min_w(0.0)
-                                    .child(draw_blocks(item, color, palette)),
-                            )
+                            .child(col().grow(1.0).min_w(0.0).child(
+                                draw_blocks(item, body_ty, color, palette),
+                            ))
                     },
                 ),
             )
@@ -138,7 +151,12 @@ fn draw_blocks(blocks: &[Block], color: Color, palette: &Palette) -> El {
                 [0.0, 0.0, 0.0, 2.0],
                 to_rune_color(palette.border_strong),
             )
-            .child(draw_blocks(quoted, to_rune_color(palette.muted), palette)),
+            .child(draw_blocks(
+                quoted,
+                body_ty,
+                to_rune_color(palette.muted),
+                palette,
+            )),
         Block::Table { head, rows, .. } => {
             let cols = head
                 .len()

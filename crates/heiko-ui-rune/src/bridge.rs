@@ -812,9 +812,9 @@ fn project_transcript(run: &RunView, person: &str) -> Vec<TranscriptItem> {
                 author: person.to_owned(),
                 body: body.clone(),
             }),
-            Item::Heiko(body) => out.push(TranscriptItem::User {
+            Item::Heiko(body) => out.push(TranscriptItem::Assistant {
                 id: format!("h-{idx}"),
-                author: "heiko".to_owned(),
+                agent: "heiko".to_owned(),
                 body: body.clone(),
             }),
             Item::Text(body) => out.push(TranscriptItem::Assistant {

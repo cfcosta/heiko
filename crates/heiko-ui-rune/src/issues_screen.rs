@@ -173,8 +173,9 @@ pub(crate) fn issues_screen(
                                 .key("issues-kanban-board")
                                 .w_full()
                                 .min_w(0.0)
-                                .gap(sp(2.5))
-                                .items_start();
+                                .flex_wrap()
+                                .gap(sp(3.0))
+                                .items_stretch();
                             for column in &book.columns {
                                 let col_label = if column.title.is_empty() {
                                     column.id.as_str()
@@ -190,10 +191,10 @@ pub(crate) fn issues_screen(
                                         t,
                                     )
                                     .grow(1.0)
-                                    .min_w(0.0)
-                                    .padding(sp(2.5))
-                                    .radius(radius::CARD)
-                                    .fill(t.panel)
+                                    .min_w(210.0)
+                                    .padding(sp(3.0))
+                                    .radius(radius::LARGE)
+                                    .fill(t.well)
                                     .border(size::LINE, t.hairline),
                                 );
                             }
@@ -210,10 +211,10 @@ pub(crate) fn issues_screen(
                                         "Other", &ungrouped, t,
                                     )
                                     .grow(1.0)
-                                    .min_w(0.0)
-                                    .padding(sp(2.5))
-                                    .radius(radius::CARD)
-                                    .fill(t.panel)
+                                    .min_w(210.0)
+                                    .padding(sp(3.0))
+                                    .radius(radius::LARGE)
+                                    .fill(t.well)
                                     .border(size::LINE, t.hairline),
                                 );
                             }
@@ -372,36 +373,123 @@ fn proposed_move_card(
     card.child(actions)
 }
 
+fn column_dot_color(col_label: &str, t: &Theme) -> Color {
+    let lower = col_label.to_ascii_lowercase();
+    if lower.contains("done") || lower.contains("closed") {
+        t.green
+    } else if lower.contains("block") {
+        t.red
+    } else if lower.contains("review") {
+        t.accent
+    } else if lower.contains("progress") || lower.contains("doing") {
+        t.blue
+    } else {
+        t.dim
+    }
+}
+
 fn board_column_section(
     col_label: &str,
     issues: &[&IssueHead],
     t: &Theme,
 ) -> El {
+    let dot = rune::el()
+        .w(7.0)
+        .h(7.0)
+        .radius(4.0)
+        .fill(column_dot_color(col_label, t));
+
     let header = row()
         .w_full()
         .min_w(0.0)
         .center_y()
         .gap(sp(2.0))
+        .pb(sp(2.0))
+        .border_sides([0.0, 0.0, size::LINE, 0.0], t.hairline)
+        .child(dot)
         .child(
             text(col_label)
                 .font(text_style_weighted(Type::CONTROL, Weight::SEMIBOLD))
-                .color(t.text),
+                .color(t.text)
+                .truncate()
+                .grow(1.0)
+                .min_w(0.0),
         )
         .child(pieces::badge(issues.len().to_string(), false, t));
 
-    let mut section = col().w_full().min_w(0.0).gap(sp(2.0)).child(header);
+    let mut section = col().w_full().min_w(0.0).gap(sp(2.5)).child(header);
     if issues.is_empty() {
         section = section.child(
-            text("No issues")
-                .font(text_style(Type::CAPTION))
-                .color(t.dim),
+            col().w_full().min_h(72.0).center().child(
+                text("No issues")
+                    .font(text_style(Type::CAPTION))
+                    .color(t.dim),
+            ),
         );
     } else {
         for issue in issues {
-            section = section.child(issue_list_row(issue, None, t));
+            section = section.child(kanban_issue_card(issue, t));
         }
     }
     section
+}
+
+fn kanban_issue_card(issue: &IssueHead, t: &Theme) -> El {
+    let issue_id = issue.id.clone();
+    let mut meta_left = row().center_y().gap(sp(2.0)).min_w(0.0).child(
+        text(&issue.id)
+            .font(text_style(Type::LABEL.mono()))
+            .color(t.dim),
+    );
+    if !issue.runs.is_empty() {
+        let run_label = if issue.runs.len() == 1 {
+            "1 run".to_owned()
+        } else {
+            format!("{} runs", issue.runs.len())
+        };
+        meta_left = meta_left.child(
+            text(run_label)
+                .font(text_style(Type::CAPTION))
+                .color(t.muted),
+        );
+    }
+
+    let mut footer = row()
+        .w_full()
+        .min_w(0.0)
+        .center_y()
+        .justify_between()
+        .gap(sp(1.5))
+        .child(meta_left);
+    if !issue.priority.is_empty() {
+        footer = footer.child(pieces::mono_pill(&issue.priority, t));
+    }
+
+    col()
+        .key(format!("issue-{}", issue.id))
+        .role("button")
+        .label(issue.title.clone())
+        .focusable(true)
+        .w_full()
+        .min_w(0.0)
+        .px(sp(3.0))
+        .py(sp(2.5))
+        .gap(sp(2.0))
+        .radius(radius::CARD)
+        .fill(t.card)
+        .hover_fill(t.raised)
+        .border(size::LINE, t.border)
+        .cursor(Cursor::Pointer)
+        .on_press(move |state: &mut RuneShellState| {
+            state.navigate_workspace(Route::issue(issue_id.clone()));
+        })
+        .child(
+            text(&issue.title)
+                .font(text_style_weighted(Type::ENTRY, Weight::MEDIUM))
+                .color(t.text)
+                .wrap(),
+        )
+        .child(footer)
 }
 
 fn issue_list_row(
@@ -537,6 +625,7 @@ pub(crate) fn issue_screen(
                             state.with_workspace(|ws| ws.project.clone())
                         })
                         .unwrap_or_default();
+                    state.pending_open_new_run = true;
                     state.pending_workspace_events.push(
                         WorkspaceEvent::NewRun {
                             prompt: start_prompt.clone(),
@@ -567,16 +656,17 @@ pub(crate) fn issue_screen(
         .gap(sp(3.5))
         .child(meta_row)
         .child(action_row)
-        .child(
-            text(if found_body.is_empty() {
-                "No description."
-            } else {
-                &found_body
-            })
-            .font(text_style(Type::BODY))
-            .color(t.text_soft)
-            .wrap(),
-        );
+        .child(if found_body.is_empty() {
+            text("No description.")
+                .font(text_style(Type::BODY))
+                .color(t.text_soft)
+                .wrap()
+        } else {
+            heiko_ui_tree_rune::prose::draw_markdown_prose(
+                &found_body,
+                &heiko_ui_data::theme::Palette::HEIKO,
+            )
+        });
 
     page_shell(layout, &found_title, body, t)
 }

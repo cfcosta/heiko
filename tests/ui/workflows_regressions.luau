@@ -237,3 +237,77 @@ t.screen("sidebar runs tree only nests real child/fork runs, never unrelated run
 	t.equal(orig ~= nil and issue ~= nil, true, "both independent runs render in sidebar")
 	t.equal(orig.x, issue.x, "unrelated runs in same project share the same x (not nested as parent/child)")
 end)
+
+t.screen("run transcript renders markdown headings, bold, code, lists, and tables instead of raw syntax", function(app)
+	app:fresh()
+	app:seed_catalog({
+		signed_in = true,
+		chatgpt_connected = true,
+		pull_requests = true,
+		default_model = "gpt-6.2-sol",
+		models = {
+			{ id = "gpt-6.2-sol", name = "GPT-6.2 Sol", provider = "ChatGPT", context = 272000 },
+		},
+		projects = {
+			{
+				id = "p-1",
+				name = "Demo Project",
+				repositories = {
+					{ id = "repo-1", name = "demo-repo", trunk = "main" },
+				},
+			},
+		},
+	})
+	app:seed_run({
+		id = "run-md",
+		project = "p-1",
+		title = "Audit valuations",
+		model = "gpt-6.2-sol",
+		phase = "Done",
+	})
+	app:run_event({
+		TextDelta = {
+			run = "run-md",
+			delta = "## ISSUES: valuations\n\nI audited `core.listing_model` with **zero mismatches**.\n\n1. **First item** in list\n\n| View | Evidence |\n|---|---|\n| `listing_model` | 757 rows |",
+		},
+	})
+	app:desktop()
+	app:open("inbox")
+	app:click("nav-run-run-md")
+	app:assert_layout_clean()
+
+	app:assert_text("ISSUES: valuations")
+	app:assert_text("core.listing_model")
+	app:assert_text("zero mismatches")
+	app:assert_text("Evidence")
+	for _, el in ipairs(app:elements()) do
+		if el.text ~= nil then
+			if string.find(el.text, "## ISSUES", 1, true) ~= nil then
+				error("raw markdown heading rendered: " .. el.text)
+			end
+			if string.find(el.text, "**zero mismatches**", 1, true) ~= nil then
+				error("raw markdown bold rendered: " .. el.text)
+			end
+			if string.find(el.text, "`core.listing_model`", 1, true) ~= nil then
+				error("raw markdown inline code rendered: " .. el.text)
+			end
+		end
+	end
+end)
+
+t.screen("kanban board wraps columns cleanly at narrow desktop width with readable wrapped titles", function(app)
+	app:resize(720, 600)
+	app:open("issues")
+	app:assert_visible("issues-kanban-board")
+	app:assert_layout_clean()
+
+	-- Verify issue cards have comfortable width (> 150px) and titles are never crushed to 0px.
+	local saw_card = false
+	for _, el in ipairs(app:elements()) do
+		if el.kind == "button" and string.sub(el.id, 1, 6) == "issue-" and el.id ~= "issue-start-run" and el.id ~= "issue-back-btn" then
+			saw_card = true
+			t.equal(el.w >= 150, true, "kanban card keeps readable width at 720x600: " .. el.id .. " w=" .. tostring(el.w))
+		end
+	end
+	t.equal(saw_card, true, "at least one kanban issue card rendered at 720x600")
+end)

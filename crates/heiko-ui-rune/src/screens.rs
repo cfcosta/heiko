@@ -976,10 +976,10 @@ fn render_transcript_item(
             .pb(sp(3.0))
             .child(pieces::feed_line(true, t))
             .child(pieces::feed_said(
-                text(body)
-                    .font(text_style(Type::PROSE))
-                    .color(t.text)
-                    .wrap(),
+                heiko_ui_tree_rune::prose::draw_markdown_prose(
+                    body,
+                    &heiko_ui_data::theme::Palette::HEIKO,
+                ),
                 is_phone,
                 t,
             )),
@@ -1730,10 +1730,10 @@ fn workspace_run_screen(
                         .pb(sp(3.0))
                         .child(pieces::feed_line(true, t))
                         .child(pieces::feed_said(
-                            text(body)
-                                .font(text_style(Type::PROSE))
-                                .color(t.text)
-                                .wrap(),
+                            heiko_ui_tree_rune::prose::draw_markdown_prose(
+                                body,
+                                &heiko_ui_data::theme::Palette::HEIKO,
+                            ),
                             is_phone,
                             t,
                         )),
