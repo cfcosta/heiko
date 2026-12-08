@@ -221,6 +221,8 @@ pub struct ProjectSummary {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RunSummary {
     pub id: RunId,
+    #[serde(default)]
+    pub parent_id: Option<RunId>,
     pub project_id: String,
     pub title: String,
     pub status: RunStatus,
@@ -812,6 +814,7 @@ impl RuneShellState {
         state.runs = vec![
             RunSummary {
                 id: "run-1".to_owned(),
+                parent_id: None,
                 project_id: "heiko".to_owned(),
                 title: "Responsive Rune shell layout".to_owned(),
                 status: RunStatus::Running,
@@ -869,6 +872,7 @@ impl RuneShellState {
             },
             RunSummary {
                 id: "run-2".to_owned(),
+                parent_id: None,
                 project_id: "heiko".to_owned(),
                 title: "Audit token budget counters".to_owned(),
                 status: RunStatus::Waiting,
@@ -899,6 +903,7 @@ impl RuneShellState {
             },
             RunSummary {
                 id: "run-3".to_owned(),
+                parent_id: None,
                 project_id: "docs".to_owned(),
                 title: "Refresh keyboard shortcut guide".to_owned(),
                 status: RunStatus::Done,
@@ -1331,6 +1336,7 @@ impl RuneShellState {
                             0,
                             RunSummary {
                                 id: new_id.clone(),
+                                parent_id: None,
                                 project_id: project_id.clone(),
                                 title,
                                 status: RunStatus::Running,

@@ -97,18 +97,10 @@ t.screen("search palette opens, closes on Escape, and navigates on click", funct
 	-- Re-open search and click a result to navigate.
 	app:click("btn-search")
 	app:assert_visible("search-palette")
-	local target = nil
-	for _, el in ipairs(app:elements()) do
-		if el.kind == "button" and string.sub(el.id, 1, 14) == "search-result-" then
-			target = el
-			break
-		end
-	end
-	if target ~= nil then
-		app:click(target.id)
-		t.equal(find_by_id(app, "search-palette"), nil, "clicking search result closes palette")
-		app:assert_layout_clean()
-	end
+	app:assert_visible("search-route-history")
+	app:click("search-route-history")
+	t.equal(find_by_id(app, "search-palette"), nil, "clicking search result closes palette")
+	app:assert_layout_clean()
 end)
 
 t.screen("inspector toggles open and closed on desktop run screen", function(app)

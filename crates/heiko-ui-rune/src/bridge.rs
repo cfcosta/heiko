@@ -498,11 +498,8 @@ pub(crate) fn project_workspace_into_shell(
     let catalog = &workspace.synced.catalog;
 
     shell.route = project_route(workspace.route());
-    let mut back_stack: Vec<ShellRoute> = workspace
-        .back_stack()
-        .iter()
-        .map(project_route)
-        .collect();
+    let mut back_stack: Vec<ShellRoute> =
+        workspace.back_stack().iter().map(project_route).collect();
     if back_stack.len() > MAX_BACK_STACK {
         let excess = back_stack.len() - MAX_BACK_STACK;
         back_stack.drain(0..excess);
@@ -603,9 +600,7 @@ pub(crate) fn project_workspace_into_shell(
                 .map(|repo| {
                     (
                         repo.name.clone(),
-                        repo.trunk
-                            .clone()
-                            .unwrap_or_else(|| "main".to_owned()),
+                        repo.trunk.clone().unwrap_or_else(|| "main".to_owned()),
                     )
                 })
                 .unwrap_or_else(|| {
@@ -637,6 +632,7 @@ pub(crate) fn project_workspace_into_shell(
 
             RunSummary {
                 id: run.id.0.to_string(),
+                parent_id: run.origin.parent().map(|p| p.0.to_string()),
                 project_id,
                 title: run.title.clone(),
                 status,

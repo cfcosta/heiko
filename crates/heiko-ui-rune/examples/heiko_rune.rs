@@ -63,6 +63,7 @@ fn init_sample() -> RuneShellState {
     state.runs = vec![
         RunSummary {
             id: "run-1".to_owned(),
+            parent_id: None,
             project_id: "heiko-agent".to_owned(),
             title: "retry-after".to_owned(),
             status: RunStatus::Running,
@@ -120,6 +121,7 @@ fn init_sample() -> RuneShellState {
         },
         RunSummary {
             id: "run-backoff".to_owned(),
+            parent_id: Some("run-1".to_owned()),
             project_id: "heiko-agent".to_owned(),
             title: "backoff, fork".to_owned(),
             status: RunStatus::Done,
@@ -133,6 +135,7 @@ fn init_sample() -> RuneShellState {
         },
         RunSummary {
             id: "run-jitter".to_owned(),
+            parent_id: None,
             project_id: "heiko-agent".to_owned(),
             title: "rotation-jitter".to_owned(),
             status: RunStatus::Done,
@@ -146,6 +149,7 @@ fn init_sample() -> RuneShellState {
         },
         RunSummary {
             id: "run-plugin-docs".to_owned(),
+            parent_id: None,
             project_id: "heiko-agent".to_owned(),
             title: "plugin-docs".to_owned(),
             status: RunStatus::Waiting,
@@ -209,6 +213,7 @@ fn init_sample() -> RuneShellState {
         },
         RunSummary {
             id: "run-mutants".to_owned(),
+            parent_id: None,
             project_id: "heiko-agent".to_owned(),
             title: "mutants-triage".to_owned(),
             status: RunStatus::Done,
@@ -222,6 +227,7 @@ fn init_sample() -> RuneShellState {
         },
         RunSummary {
             id: "run-lane-audit".to_owned(),
+            parent_id: None,
             project_id: "heiko-agent".to_owned(),
             title: "lane-audit".to_owned(),
             status: RunStatus::Failed,

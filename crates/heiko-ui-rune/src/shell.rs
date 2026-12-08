@@ -26,7 +26,6 @@ use rune::{
     el,
     hairline,
     row,
-    spacer,
     text,
     text_input,
     tok,
@@ -73,8 +72,8 @@ pub fn view(s: &RuneShellState, cx: &mut Cx<RuneShellState>) -> El {
                 phone_frame.child(phone_drawer_overlay(s, 390.0, 844.0, &t));
         }
         if s.overlay.is_search() {
-            phone_frame =
-                phone_frame.child(search_palette_overlay(s, 390.0, 844.0, &t));
+            phone_frame = phone_frame
+                .child(search_palette_overlay(s, 390.0, 844.0, layout, &t));
         }
         return col()
             .key("shell-root")
@@ -104,7 +103,7 @@ pub fn view(s: &RuneShellState, cx: &mut Cx<RuneShellState>) -> El {
     }
 
     if s.overlay.is_search() {
-        root = root.child(search_palette_overlay(s, width, height, &t));
+        root = root.child(search_palette_overlay(s, width, height, layout, &t));
     }
 
     root
@@ -756,29 +755,36 @@ fn render_runs_tree(s: &RuneShellState, key_prefix: &str, t: &Theme) -> El {
         return section;
     }
 
-    let first = &s.runs[0];
-    let rest = &s.runs[1..];
-    let tree_children: Vec<&RunSummary> = rest
-        .iter()
-        .filter(|r| r.project_id == first.project_id)
-        .collect();
-    let standalone: Vec<&RunSummary> = rest
-        .iter()
-        .filter(|r| r.project_id != first.project_id)
-        .collect();
-
-    section = section.child(run_side_row(first, s, key_prefix, true, t));
-
-    if !tree_children.is_empty() {
-        let child_rows: Vec<El> = tree_children
-            .iter()
-            .map(|r| run_side_row(r, s, key_prefix, false, t))
-            .collect();
-        section = section.child(pieces::side_tree(child_rows, t));
+    let present_ids: std::collections::HashSet<&str> =
+        s.runs.iter().map(|r| r.id.as_str()).collect();
+    let mut children_by_parent: std::collections::HashMap<
+        &str,
+        Vec<&RunSummary>,
+    > = std::collections::HashMap::new();
+    let mut roots: Vec<&RunSummary> = Vec::new();
+    for run in &s.runs {
+        if let Some(pid) = run.parent_id.as_deref()
+            && pid != run.id.as_str()
+            && present_ids.contains(pid)
+        {
+            children_by_parent.entry(pid).or_default().push(run);
+        } else {
+            roots.push(run);
+        }
     }
 
-    for run in standalone {
-        section = section.child(run_side_row(run, s, key_prefix, false, t));
+    for root in roots {
+        let children = children_by_parent.remove(root.id.as_str());
+        let has_children = children.as_ref().is_some_and(|c| !c.is_empty());
+        section =
+            section.child(run_side_row(root, s, key_prefix, has_children, t));
+        if let Some(children) = children {
+            let child_rows: Vec<El> = children
+                .into_iter()
+                .map(|r| run_side_row(r, s, key_prefix, false, t))
+                .collect();
+            section = section.child(pieces::side_tree(child_rows, t));
+        }
     }
 
     if !s.workspace_backed {
@@ -1112,109 +1118,306 @@ fn phone_drawer_overlay(
         )
 }
 
+#[derive(Clone)]
+enum SearchTarget {
+    Shell(ShellRoute),
+    Workspace(Route),
+    PluginLink(&'static str, heiko_ui_plugin::Link),
+    Project(String),
+}
+
+impl SearchTarget {
+    fn activate(self, state: &mut RuneShellState) {
+        match self {
+            Self::Shell(route) => state.apply(ShellAction::Navigate(route)),
+            Self::Workspace(route) => state.navigate_workspace(route),
+            Self::PluginLink(plugin, link) => {
+                let target = link_to_route(state, plugin, link);
+                state.navigate_workspace(target);
+            }
+            Self::Project(id) => {
+                state.apply(ShellAction::SelectProject(id));
+                state.apply(ShellAction::CloseSearch);
+            }
+        }
+    }
+}
+
+fn desktop_phones_route(s: &RuneShellState, is_phone: bool) -> Option<Route> {
+    if is_phone || !s.workspace_backed {
+        return None;
+    }
+    let erased = heiko_ui_state::plugins::registry().get("heiko-phones")?;
+    let pages = erased.pages();
+    let first_page = pages.first()?;
+    Some(Route::Plugin {
+        plugin: "heiko-phones".to_owned(),
+        page: first_page.name.to_owned(),
+        params: Default::default(),
+    })
+}
+
 fn search_palette_overlay(
     s: &RuneShellState,
     width: f32,
     height: f32,
+    layout: ShellLayout,
     t: &Theme,
 ) -> El {
-    let query = s.search_input.text.trim().to_ascii_lowercase();
+    let raw_query = s.search_input.text.trim();
+    let query = raw_query.to_ascii_lowercase();
+    let matches = |haystack: &str| {
+        query.is_empty() || haystack.to_ascii_lowercase().contains(&query)
+    };
     let modal_w = (width - sp(8.0)).clamp(240.0, 520.0).min(width);
+    let dialog_max_h = (height - size::DIALOG_TOP - sp(8.0)).max(200.0);
+    let results_max_h = (dialog_max_h - 84.0).max(120.0);
 
-    let routes: &[(&str, ShellRoute)] = &[
-        ("Inbox", ShellRoute::Inbox),
-        ("New run", ShellRoute::NewRun),
-        ("History", ShellRoute::History),
-        ("Models and accounts", ShellRoute::Models),
-        ("Plugins", ShellRoute::Plugins),
-        ("Repositories", ShellRoute::Repositories),
-        ("Setup", ShellRoute::Setup),
-        ("Phones", ShellRoute::Pairing),
+    let mut result_rows: Vec<El> = Vec::new();
+    let mut first_target: Option<SearchTarget> = None;
+
+    let mut push_result = |key: String,
+                           leading: Option<El>,
+                           label: String,
+                           meta: &str,
+                           target: SearchTarget| {
+        let is_first = first_target.is_none();
+        if is_first {
+            first_target = Some(target.clone());
+        }
+        let active = is_first && !query.is_empty();
+        result_rows.push(
+            pieces::menu_row(
+                leading,
+                &label,
+                Some(pieces::row_meta(meta, t)),
+                active,
+                t,
+            )
+            .key(key)
+            .role("button")
+            .label(label)
+            .focusable(true)
+            .motion(tok::motion::SNAPPY)
+            .on_press(move |state: &mut RuneShellState| {
+                target.clone().activate(state);
+            }),
+        );
+    };
+
+    // 1. Core screens (with desktop Phones routed to the `heiko-phones` plugin).
+    let phones_target = desktop_phones_route(s, layout.is_phone())
+        .map(SearchTarget::Workspace)
+        .unwrap_or(SearchTarget::Shell(ShellRoute::Pairing));
+    let mut routes: Vec<(&str, &str, SearchTarget)> = vec![
+        ("Inbox", "inbox", SearchTarget::Shell(ShellRoute::Inbox)),
+        (
+            "New run",
+            "new-run",
+            SearchTarget::Shell(ShellRoute::NewRun),
+        ),
+        (
+            "History",
+            "history",
+            SearchTarget::Shell(ShellRoute::History),
+        ),
+        (
+            "Models and accounts",
+            "models",
+            SearchTarget::Shell(ShellRoute::Models),
+        ),
+        (
+            "Plugins",
+            "plugins",
+            SearchTarget::Shell(ShellRoute::Plugins),
+        ),
+        (
+            "Repositories",
+            "repositories",
+            SearchTarget::Shell(ShellRoute::Repositories),
+        ),
+        ("Setup", "setup", SearchTarget::Shell(ShellRoute::Setup)),
+        ("Phones", "pairing", phones_target),
     ];
+    if s.workspace_backed && s.selected_project.is_some() {
+        routes.insert(
+            2,
+            (
+                "Issues",
+                "issues",
+                SearchTarget::Workspace(Route::Issues {
+                    view: IssuesView::Board,
+                    column: None,
+                    filters: Default::default(),
+                }),
+            ),
+        );
+    }
 
-    let mut results = col().w_full().min_w(0.0).gap(sp(0.5));
-    for (title, route) in routes {
-        if query.is_empty() || title.to_ascii_lowercase().contains(&query) {
-            let target = route.clone();
-            results = results.child(
-                pieces::menu_row(
+    for (title, slug, target) in routes {
+        if matches(title) {
+            push_result(
+                format!("search-route-{slug}"),
+                None,
+                title.to_owned(),
+                "screen",
+                target,
+            );
+        }
+    }
+
+    // 2. Project plugin pages (Memory, Constitution, Suggestions, MCP servers, etc.).
+    if s.workspace_backed
+        && let Some(proj_id) = s.selected_project.clone()
+    {
+        let at = AtProject {
+            project: proj_id.into(),
+        };
+        for (idx, (plugin, entry)) in
+            contributions_by(s, points::SIDEBAR_PROJECT, &at)
+                .into_iter()
+                .enumerate()
+        {
+            if entry.label.eq_ignore_ascii_case("Issues") {
+                continue;
+            }
+            if matches(&entry.label) || matches(plugin) {
+                push_result(
+                    format!("search-page-{plugin}-{idx}"),
                     None,
-                    *title,
-                    Some(pieces::row_meta("screen", t)),
-                    false,
-                    t,
-                )
-                .key(format!("search-route-{}", route.slug()))
-                .role("button")
-                .label(*title)
-                .focusable(true)
-                .motion(tok::motion::SNAPPY)
-                .on_press(move |state: &mut RuneShellState| {
-                    state.apply(ShellAction::Navigate(target.clone()));
-                }),
-            );
-        }
-    }
-
-    for run in &s.runs {
-        if query.is_empty() || run.title.to_ascii_lowercase().contains(&query) {
-            let target = ShellRoute::Run(run.id.clone());
-            let st: State = run_state(run);
-            results = results.child(
-                pieces::menu_row(
-                    Some(pieces::status_icon(st, t)),
-                    &run.title,
-                    Some(pieces::row_meta(run.status.label(), t)),
-                    false,
-                    t,
-                )
-                .key(format!("search-run-{}", run.id))
-                .role("button")
-                .label(run.title.clone())
-                .focusable(true)
-                .motion(tok::motion::SNAPPY)
-                .on_press(move |state: &mut RuneShellState| {
-                    state.apply(ShellAction::Navigate(target.clone()));
-                }),
-            );
-        }
-    }
-
-    if s.workspace_backed {
-        for (plugin, entry) in contributions_by(s, points::SEARCH, &AtApp) {
-            if query.is_empty()
-                || entry.label.to_ascii_lowercase().contains(&query)
-            {
-                let link = entry.to.clone();
-                results = results.child(
-                    pieces::menu_row(
-                        Some(icon(entry.icon, IconSize::BASE, t.muted)),
-                        &entry.label,
-                        Some(pieces::row_meta(plugin, t)),
-                        false,
-                        t,
-                    )
-                    .key(format!("search-plugin-{plugin}-{}", entry.label))
-                    .role("button")
-                    .label(entry.label.clone())
-                    .focusable(true)
-                    .motion(tok::motion::SNAPPY)
-                    .on_press(
-                        move |state: &mut RuneShellState| {
-                            let target =
-                                link_to_route(state, plugin, link.clone());
-                            state.navigate_workspace(target);
-                        },
-                    ),
+                    entry.label.clone(),
+                    "project",
+                    SearchTarget::PluginLink(plugin, entry.to),
                 );
             }
         }
     }
 
+    // 3. Runs (match by title or id).
+    for run in &s.runs {
+        if matches(&run.title) || matches(&run.id) {
+            let st: State = run_state(run);
+            push_result(
+                format!("search-run-{}", run.id),
+                Some(pieces::status_icon(st, t)),
+                run.title.clone(),
+                run.status.label(),
+                SearchTarget::Shell(ShellRoute::Run(run.id.clone())),
+            );
+        }
+    }
+
+    // 4. Project issues (match by title or id).
+    if s.workspace_backed
+        && let Some(proj_id) = s.selected_project.clone()
+    {
+        let at = AtProject {
+            project: proj_id.into(),
+        };
+        for (_plugin, book) in contributions_by(s, points::ISSUES, &at) {
+            for issue in &book.issues {
+                if matches(&issue.title) || matches(&issue.id) {
+                    push_result(
+                        format!("search-issue-{}", issue.id),
+                        None,
+                        issue.title.clone(),
+                        &issue.id,
+                        SearchTarget::Workspace(Route::issue(issue.id.clone())),
+                    );
+                }
+            }
+        }
+    }
+
+    // 5. App-level plugin search contributions.
+    if s.workspace_backed {
+        for (idx, (plugin, entry)) in
+            contributions_by(s, points::SEARCH, &AtApp)
+                .into_iter()
+                .enumerate()
+        {
+            if matches(&entry.label) || matches(plugin) {
+                push_result(
+                    format!("search-plugin-{plugin}-{idx}"),
+                    Some(icon(entry.icon, IconSize::BASE, t.muted)),
+                    entry.label.clone(),
+                    plugin,
+                    SearchTarget::PluginLink(plugin, entry.to),
+                );
+            }
+        }
+    }
+
+    // 6. Projects & repositories (shown when filtering so default list stays focused).
+    if !query.is_empty() {
+        for proj in &s.projects {
+            if matches(&proj.name) || matches(&proj.id) {
+                push_result(
+                    format!("search-project-{}", proj.id),
+                    None,
+                    proj.name.clone(),
+                    "project",
+                    SearchTarget::Project(proj.id.clone()),
+                );
+            }
+        }
+        for repo in &s.repositories {
+            if matches(&repo.name) || matches(&repo.branch) {
+                push_result(
+                    format!("search-repo-{}", repo.name),
+                    None,
+                    repo.name.clone(),
+                    "repo",
+                    SearchTarget::Shell(ShellRoute::Repositories),
+                );
+            }
+        }
+    }
+
+    if result_rows.is_empty() {
+        result_rows.push(
+            el().key("search-empty")
+                .w_full()
+                .px(sp(2.5))
+                .py(sp(3.0))
+                .child(
+                    text(format!("No matches for \"{raw_query}\""))
+                        .font(text_style(Type::BODY))
+                        .color(t.dim),
+                ),
+        );
+    }
+
+    let results = col().w_full().min_w(0.0).gap(sp(0.5)).children(result_rows);
+
+    let submit_target = first_target.clone();
+    let mut input = text_input(&s.search_input, text_style(Type::BODY))
+        .key("search-input")
+        .label("Search")
+        .single_line()
+        .autofocus()
+        .grow(1.0)
+        .min_w(0.0)
+        .color(t.text)
+        .placeholder("Jump to a screen, run, or issue", t.dim)
+        .on_edit(edit_access(|state: &mut RuneShellState| {
+            &mut state.search_input
+        }));
+    if let Some(target) = submit_target {
+        input = input.on_submit(move |state: &mut RuneShellState, _tx| {
+            target.clone().activate(state);
+        });
+    }
+
     let modal = col()
         .key("search-palette-dialog")
+        .role("dialog")
+        .label("Search")
+        .modal(true, |state: &mut RuneShellState| {
+            state.apply(ShellAction::CloseSearch);
+        })
         .w(modal_w)
-        .max_h((height - size::DIALOG_TOP - sp(8.0)).max(200.0))
+        .max_h(dialog_max_h)
         .padding(sp(3.5))
         .gap(sp(2.5))
         .radius(radius::LARGE)
@@ -1229,19 +1432,7 @@ fn search_palette_overlay(
                 .center_y()
                 .gap(sp(2.0))
                 .child(icon(Icon::Search, IconSize::BASE, t.dim))
-                .child(
-                    text_input(&s.search_input, text_style(Type::BODY))
-                        .key("search-input")
-                        .label("Search")
-                        .single_line()
-                        .grow(1.0)
-                        .min_w(0.0)
-                        .color(t.text)
-                        .placeholder("Jump to a screen or run", t.dim)
-                        .on_edit(edit_access(|state: &mut RuneShellState| {
-                            &mut state.search_input
-                        })),
-                )
+                .child(input)
                 .child(
                     pieces::kbd("esc", t)
                         .key("search-close")
@@ -1257,16 +1448,15 @@ fn search_palette_overlay(
         .child(hairline(t.hairline).w_full())
         .child(
             col()
+                .key("search-results")
                 .w_full()
-                .grow(1.0)
                 .min_w(0.0)
-                .min_h(0.0)
+                .max_h(results_max_h)
                 .scroll(ScrollSpec {
                     stick_bottom: false,
                 })
                 .child(results),
-        )
-        .child(spacer().h(0.0));
+        );
 
     col()
         .key("search-palette")
@@ -1278,8 +1468,5 @@ fn search_palette_overlay(
         .raise()
         .fill(t.scrim)
         .transition(Transition::opacity())
-        .on_background_press(|state: &mut RuneShellState| {
-            state.apply(ShellAction::CloseSearch);
-        })
         .child(modal)
 }
