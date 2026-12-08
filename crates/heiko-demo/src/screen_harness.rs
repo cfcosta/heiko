@@ -7,13 +7,13 @@
 use std::{
     fmt::Write as _,
     rc::Rc,
-    sync::{Arc, Once, mpsc},
+    sync::{mpsc, Arc, Once},
 };
 
 use heiko_crdt::dot::ReplicaId;
 use heiko_luau_plugins_host::runtime::{ScreenRunner, ScreenSession};
 use heiko_ui_data::{
-    probe::{ProbeRect, ProbedBox, SCROLLER, runs_out_rect},
+    probe::{runs_out_rect, ProbeRect, ProbedBox, SCROLLER},
     theme::Palette,
 };
 use heiko_ui_kit_rune::assets::register_fonts;
@@ -21,11 +21,23 @@ use heiko_ui_plugin::tree::{Act as TreeAct, Node};
 use heiko_ui_rune::{RuneScreenRunner, RuneShellState};
 use heiko_ui_state::{
     update::HostUpdate,
-    workspace::{WorkspaceEvent, headless::HeadlessWorkspace},
+    workspace::{headless::HeadlessWorkspace, WorkspaceEvent},
 };
 use heiko_ui_tree_rune::Draw;
-use rune::{Cx, El, ElementInfo, Env, Key, KeyEvent, Mods, Runtime, ScrollSpec, col, el};
-use serde_json::{Value, json};
+use rune::{
+    col,
+    el,
+    Cx,
+    El,
+    ElementInfo,
+    Env,
+    Key,
+    KeyEvent,
+    Mods,
+    Runtime,
+    ScrollSpec,
+};
+use serde_json::{json, Value};
 
 const DEFAULT_WIDTH: f32 = 1440.0;
 const DEFAULT_HEIGHT: f32 = 900.0;
@@ -91,10 +103,12 @@ impl ScreenRunner for DemoScreenRunner {
                     }
                 }
             })
-            .map_err(|e| format!("cannot spawn Rune screen test thread: {e}"))?;
-        ready_rx
-            .recv()
-            .map_err(|_| "Rune screen test thread exited before ready".to_owned())??;
+            .map_err(|e| {
+                format!("cannot spawn Rune screen test thread: {e}")
+            })?;
+        ready_rx.recv().map_err(|_| {
+            "Rune screen test thread exited before ready".to_owned()
+        })??;
         Ok(Box::new(ChannelSession { tx }))
     }
 }
@@ -130,7 +144,10 @@ struct TreeSandboxState {
     acted: Vec<TreeAct>,
 }
 
-fn tree_sandbox_view(s: &TreeSandboxState, _cx: &mut Cx<TreeSandboxState>) -> El {
+fn tree_sandbox_view(
+    s: &TreeSandboxState,
+    _cx: &mut Cx<TreeSandboxState>,
+) -> El {
     let palette = &Palette::HEIKO;
     let on_act = Rc::new(|state: &mut TreeSandboxState, act: TreeAct| {
         state.acted.push(act);
@@ -180,7 +197,8 @@ impl RuneSession {
         state.take_events();
         state.drain_commands();
 
-        let runner = RuneScreenRunner::new(state, (DEFAULT_WIDTH, DEFAULT_HEIGHT));
+        let runner =
+            RuneScreenRunner::new(state, (DEFAULT_WIDTH, DEFAULT_HEIGHT));
 
         Ok(Self {
             runner,
@@ -405,14 +423,12 @@ impl RuneSession {
                 Ok(Value::Array(list))
             }
             "resize" => {
-                let width = args["width"]
-                    .as_f64()
-                    .ok_or_else(|| "resize requires numeric `width`".to_owned())?
-                    as f32;
-                let height = args["height"]
-                    .as_f64()
-                    .ok_or_else(|| "resize requires numeric `height`".to_owned())?
-                    as f32;
+                let width = args["width"].as_f64().ok_or_else(|| {
+                    "resize requires numeric `width`".to_owned()
+                })? as f32;
+                let height = args["height"].as_f64().ok_or_else(|| {
+                    "resize requires numeric `height`".to_owned()
+                })? as f32;
                 self.width = width;
                 self.height = height;
                 self.screen = (0.0, width);
@@ -486,6 +502,33 @@ impl RuneSession {
                 self.settle();
                 Ok(Value::Null)
             }
+            "fresh" => {
+                self.in_tree = false;
+                self.width = DEFAULT_WIDTH;
+                self.height = DEFAULT_HEIGHT;
+                self.screen = (0.0, DEFAULT_WIDTH);
+                if let Some(tree) = self.tree.as_mut() {
+                    tree.state.acted.clear();
+                }
+                let mut ws =
+                    HeadlessWorkspace::new(ReplicaId::from_bytes([1; 16]));
+                let _ =
+                    ws.start_setup(heiko_ui_state::setup::SetupStep::Welcome);
+                let mut state =
+                    RuneShellState::from_workspace(ws, DEFAULT_WIDTH);
+                state.window_size = (DEFAULT_WIDTH, DEFAULT_HEIGHT);
+                state.take_workspace_events();
+                state.take_events();
+                state.drain_commands();
+                state.take_clipboard();
+                state.take_open_urls();
+                self.runner = RuneScreenRunner::new(
+                    state,
+                    (DEFAULT_WIDTH, DEFAULT_HEIGHT),
+                );
+                self.settle();
+                Ok(Value::Null)
+            }
             "type" => {
                 let text = args["text"]
                     .as_str()
@@ -534,6 +577,151 @@ impl RuneSession {
                 self.settle();
                 Ok(Value::Null)
             }
+            "run_event" => {
+                let raw = args["event"].clone();
+                let event: heiko_agent::event::RunEvent =
+                    serde_json::from_value(raw).map_err(|error| {
+                        format!("invalid RunEvent: {error}")
+                    })?;
+                self.runner.state_mut().apply_run_event(&event, 0);
+                self.settle();
+                Ok(Value::Null)
+            }
+            "seed_catalog" => {
+                let spec = &args["spec"];
+                let mut catalog = heiko_ui_state::catalog::Catalog {
+                    agent: spec["agent"]
+                        .as_str()
+                        .unwrap_or("coder")
+                        .to_owned(),
+                    pull_requests: spec["pull_requests"]
+                        .as_bool()
+                        .unwrap_or(false),
+                    ..Default::default()
+                };
+                catalog.models.access.signed_in =
+                    spec["signed_in"].as_bool().unwrap_or(false);
+                if spec["chatgpt_connected"].as_bool().unwrap_or(false) {
+                    catalog.plugin_data.insert(
+                        heiko_chatgpt::NAME.into(),
+                        heiko_ui_plugin::PluginValue::typed(crate::chatgpt(
+                            crate::connected(),
+                        )),
+                    );
+                }
+                if let Some(models) = spec["models"].as_array() {
+                    for m in models {
+                        let id =
+                            m["id"].as_str().unwrap_or_default().to_owned();
+                        if id.is_empty() {
+                            continue;
+                        }
+                        let provider = m["provider"]
+                            .as_str()
+                            .unwrap_or("openai")
+                            .to_owned();
+                        let name = m["name"].as_str().map(str::to_owned);
+                        let context = m["context"].as_u64().unwrap_or(200_000);
+                        catalog.models.options.push(
+                            heiko_ui_state::models::ModelOption {
+                                id,
+                                name,
+                                context,
+                                reasoning: false,
+                                efforts: Vec::new(),
+                                provider: provider.clone(),
+                                provider_label: provider,
+                                tier: None,
+                            },
+                        );
+                    }
+                    if let Some(first) = catalog.models.options.first() {
+                        let default_id = spec["default_model"]
+                            .as_str()
+                            .unwrap_or(&first.id)
+                            .to_owned();
+                        let agent = catalog.agent.clone();
+                        catalog.models.settings.set_default(
+                            &agent,
+                            heiko_ui_state::models::ModelChoice::new(
+                                default_id,
+                                heiko_ui_state::models::Effort::Auto,
+                            ),
+                        );
+                    }
+                }
+                if let Some(projects) = spec["projects"].as_array() {
+                    for p in projects {
+                        let id = p["id"].as_str().unwrap_or_default();
+                        let name = p["name"].as_str().unwrap_or(id);
+                        if id.is_empty() {
+                            continue;
+                        }
+                        let mut repo_ids = Vec::new();
+                        if let Some(repos) = p["repos"].as_array() {
+                            for r in repos {
+                                let rname = r["name"]
+                                    .as_str()
+                                    .or_else(|| r.as_str())
+                                    .unwrap_or_default();
+                                if rname.is_empty() {
+                                    continue;
+                                }
+                                let mut repo =
+                                    heiko_ui_state::catalog::Repo::new(
+                                        rname, "",
+                                    );
+                                repo.project = id.into();
+                                if let Some(trunk) = r["branch"].as_str() {
+                                    repo.trunk = Some(trunk.to_owned());
+                                }
+                                repo_ids.push(repo.id.clone());
+                                catalog.repos.push(repo);
+                            }
+                        }
+                        catalog.projects.push(
+                            heiko_ui_state::catalog::Project::new(
+                                id, name, repo_ids,
+                            ),
+                        );
+                    }
+                }
+                self.runner.state_mut().apply_host_update(
+                    &HostUpdate::Catalog(Box::new(catalog)),
+                    0,
+                );
+                self.settle();
+                Ok(Value::Null)
+            }
+            "seed_run" => {
+                let spec = &args["spec"];
+                let id = spec["id"].as_str().unwrap_or("run-1");
+                let title = spec["title"].as_str().unwrap_or("Scripted run");
+                let agent = spec["agent"].as_str().unwrap_or("coder");
+                let model = spec["model"].as_str().unwrap_or("gpt-6.2-sol");
+                let mut view = heiko_ui_state::view::RunView::new(
+                    heiko_agent::tool::RunId(id.into()),
+                    title,
+                    agent,
+                    model,
+                );
+                if let Some(project) = spec["project"].as_str() {
+                    view.project = project.into();
+                }
+                if let Some(repo) = spec["repo"].as_str() {
+                    view = view.in_repo(repo);
+                }
+                if let Some(prompt) = spec["prompt"].as_str() {
+                    view.items.push(heiko_ui_state::view::Item::User(
+                        prompt.to_owned(),
+                    ));
+                }
+                self.runner
+                    .state_mut()
+                    .apply_host_update(&HostUpdate::Run(Box::new(view)), 0);
+                self.settle();
+                Ok(Value::Null)
+            }
             "elements" => {
                 let list: Vec<Value> = self
                     .probed_boxes()
@@ -572,6 +760,14 @@ impl RuneSession {
                     .collect();
                 Ok(Value::Array(events))
             }
+            "take_clipboard" => {
+                let items = self.runner.state_mut().take_clipboard();
+                Ok(json!(items))
+            }
+            "take_open_urls" => {
+                let urls = self.runner.state_mut().take_open_urls();
+                Ok(json!(urls))
+            }
             "assert_visible" => {
                 let selector = args["selector"].as_str().ok_or_else(|| {
                     "assert_visible requires `selector`".to_owned()
@@ -606,7 +802,12 @@ impl RuneSession {
                     boxes.iter().map(|b| (b.kind, b.rect)).collect();
                 let mut problems = Vec::new();
                 for b in &boxes {
-                    if runs_out_rect(b.kind, b.rect, refs.iter().copied(), width) {
+                    if runs_out_rect(
+                        b.kind,
+                        b.rect,
+                        refs.iter().copied(),
+                        width,
+                    ) {
                         problems.push(format!(
                             "{}({:?}): x={:.0}..{:.0} exceeds width {width:.0}",
                             b.kind,

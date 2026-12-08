@@ -1651,6 +1651,10 @@ local function make_app()
 		return call("reset")
 	end
 
+	function app:fresh()
+		return call("fresh")
+	end
+
 	function app:type(text)
 		return call("type", { text = tostring(text) })
 	end
@@ -1661,6 +1665,18 @@ local function make_app()
 
 	function app:host_update(update)
 		return call("host_update", { update = update })
+	end
+
+	function app:run_event(event)
+		return call("run_event", { event = event })
+	end
+
+	function app:seed_catalog(spec)
+		return call("seed_catalog", { spec = spec })
+	end
+
+	function app:seed_run(spec)
+		return call("seed_run", { spec = spec })
 	end
 
 	function app:elements()
@@ -1677,6 +1693,14 @@ local function make_app()
 
 	function app:take_events()
 		return call("take_events")
+	end
+
+	function app:take_clipboard()
+		return call("take_clipboard")
+	end
+
+	function app:take_open_urls()
+		return call("take_open_urls")
 	end
 
 	function app:assert_visible(selector)
