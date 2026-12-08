@@ -127,6 +127,10 @@ pub fn handle_key(s: &mut RuneShellState, ev: &KeyEvent, _tx: &mut Tx) -> bool {
     }
     match &ev.key {
         Key::Escape => {
+            if s.model_picker_open {
+                s.model_picker_open = false;
+                return true;
+            }
             if s.search_open {
                 s.apply(ShellAction::CloseSearch);
                 return true;

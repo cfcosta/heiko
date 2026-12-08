@@ -527,9 +527,7 @@ fn chatgpt_at(
 }
 
 fn github_step(ws: &mut HeadlessWorkspace, host: &DemoHost, state: github::State) {
-    let _ = host.set_github(state);
-    let catalog = host.catalog(ws.synced.catalog.clone());
-    let _ = ws.apply(&HostUpdate::Catalog(Box::new(catalog)), 0);
+    github_sign_in(ws, host, state);
     setup_at(ws, GITHUB_STEP);
 }
 

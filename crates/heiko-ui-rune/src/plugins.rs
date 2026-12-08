@@ -349,6 +349,33 @@ pub fn dispatch_plugin_action(
     }
 }
 
+/// Delivers an asynchronous [`HostUpdate::PluginReply`] to the plugin's
+/// `reply` handler and carries out every [`Request`] it emits (such as
+/// copying a GitHub device code, opening an OAuth URL, or advancing setup).
+pub fn dispatch_plugin_reply(
+    state: &mut RuneShellState,
+    plugin: &str,
+    reply: Value,
+) {
+    let Some(erased) = registry().get(plugin) else {
+        return;
+    };
+    let requests: Rc<RefCell<Vec<(&'static str, Request)>>> = Rc::default();
+    let sink_buf = Rc::clone(&requests);
+    let handle = Handle::new(
+        erased.name(),
+        Rc::new(move |who, req| {
+            sink_buf.borrow_mut().push((who, req));
+        }),
+    );
+    erased.reply(reply, &handle);
+    let drained: Vec<(&'static str, Request)> =
+        requests.borrow_mut().drain(..).collect();
+    for (by, req) in drained {
+        apply_plugin_request(state, by, req);
+    }
+}
+
 /// Carries out one plugin [`Request`] on `state` and queues any resulting
 /// [`WorkspaceEvent`]s for the host.
 pub fn apply_plugin_request(
@@ -500,11 +527,15 @@ pub fn apply_plugin_request(
                     action,
                 });
         }
+        Request::Copy(text) => {
+            if !text.is_empty() {
+                state.pending_clipboard.push(text);
+            }
+        }
         Request::Alert { .. }
         | Request::OpenPane
         | Request::Submit
         | Request::Refresh
-        | Request::Copy(_)
         | Request::Note(_) => {
             let _ = now;
         }
@@ -564,5 +595,31 @@ pub fn link_to_route(
         plugin,
         page: link.page,
         params: link.params,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn copy_and_open_url_requests_queue_for_host_and_clipboard() {
+        let mut state = RuneShellState::new_workspace(1280.0);
+        apply_plugin_request(
+            &mut state,
+            "heiko-luau-plugins",
+            Request::Copy("ABCD-1234".to_owned()),
+        );
+        apply_plugin_request(
+            &mut state,
+            "heiko-luau-plugins",
+            Request::OpenUrl("https://github.com/login/device".to_owned()),
+        );
+        assert_eq!(state.take_clipboard(), vec!["ABCD-1234".to_owned()]);
+        assert_eq!(
+            state.take_open_urls(),
+            vec!["https://github.com/login/device".to_owned()]
+        );
+        assert!(state.take_clipboard().is_empty());
     }
 }

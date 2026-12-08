@@ -127,9 +127,17 @@ fn status_display_label(status: RunStatus) -> &'static str {
 }
 
 fn active_model_name(s: &RuneShellState) -> &str {
-    s.active_run()
-        .map(|r| r.model.as_str())
-        .or_else(|| s.models.iter().find(|m| m.active).map(|m| m.id.as_str()))
+    if let ShellRoute::Run(id) = &s.route
+        && let Some(run) = s.runs.iter().find(|r| &r.id == id)
+        && !run.model.is_empty()
+    {
+        return run.model.as_str();
+    }
+    s.models
+        .iter()
+        .find(|m| m.active)
+        .or_else(|| s.models.first())
+        .map(|m| m.id.as_str())
         .unwrap_or("gpt-6.2-sol")
 }
 
@@ -988,6 +996,69 @@ fn composer_bar(
         container = container.child(popover);
     }
 
+    if s.model_picker_open && !s.models.is_empty() {
+        let mut picker = col()
+            .key("model-picker-popover")
+            .w_full()
+            .min_w(0.0)
+            .max_h(260.0)
+            .padding(sp(1.5))
+            .gap(sp(0.5))
+            .radius(radius::BOX)
+            .fill(t.raised)
+            .border(size::LINE, t.border_strong)
+            .scroll(ScrollSpec {
+                stick_bottom: false,
+            })
+            .motion(tok::motion::SNAPPY);
+
+        for m in &s.models {
+            let id = m.id.clone();
+            let active = m.active;
+            picker = picker.child(
+                row()
+                    .key(format!("pick-model-{}", m.id))
+                    .role("button")
+                    .label(m.id.clone())
+                    .focusable(true)
+                    .w_full()
+                    .min_w(0.0)
+                    .min_h(size::ROW)
+                    .px(sp(2.5))
+                    .py(sp(1.5))
+                    .center_y()
+                    .justify_between()
+                    .gap(sp(2.0))
+                    .radius(radius::CONTROL)
+                    .fill(if active {
+                        t.card
+                    } else {
+                        rune::Color::TRANSPARENT
+                    })
+                    .hover_fill(t.card)
+                    .cursor(Cursor::Pointer)
+                    .on_press(move |state: &mut RuneShellState| {
+                        state.apply(ShellAction::ActivateModel(id.clone()));
+                    })
+                    .child(
+                        text(&m.id)
+                            .font(text_style(Type::CONTROL))
+                            .color(if active { t.accent_text } else { t.text })
+                            .truncate()
+                            .grow(1.0)
+                            .min_w(0.0),
+                    )
+                    .child(
+                        text(&m.provider)
+                            .font(text_style(Type::CAPTION))
+                            .color(t.muted)
+                            .shrink_by(0.0),
+                    ),
+            );
+        }
+        container = container.child(picker);
+    }
+
     let field_style = text_style(if is_new {
         Type::COMPOSER_LARGE
     } else {
@@ -1012,13 +1083,24 @@ fn composer_bar(
             state.apply(ShellAction::SubmitPrompt);
         });
 
+    let model_btn = pieces::word(&model, t)
+        .key("composer-model-picker")
+        .role("button")
+        .label(model.clone())
+        .focusable(true)
+        .cursor(Cursor::Pointer)
+        .hover_fill(t.card)
+        .on_press(|state: &mut RuneShellState| {
+            state.model_picker_open = !state.model_picker_open;
+        });
+
     let sentence = if is_new {
         pieces::with_sentence(
             [
                 Phrase::Said("for".to_owned()),
                 Phrase::Word(pieces::word("no issue", t)),
                 Phrase::Said("with".to_owned()),
-                Phrase::Word(pieces::word(model, t)),
+                Phrase::Word(model_btn),
                 Phrase::Word(pieces::word("auto", t)),
             ],
             t,
@@ -1027,7 +1109,7 @@ fn composer_bar(
         pieces::with_sentence(
             [
                 Phrase::Said("with".to_owned()),
-                Phrase::Word(pieces::word(model, t)),
+                Phrase::Word(model_btn),
                 Phrase::Word(pieces::word("auto", t)),
             ],
             t,

@@ -395,6 +395,8 @@ pub struct RuneShellState {
     pub pending_workspace_events: Vec<WorkspaceEvent>,
     /// URLs or local paths requested to open externally (e.g. OAuth sign-in).
     pub open_urls: Vec<String>,
+    /// Strings requested to copy to the system clipboard (`Request::Copy`).
+    pub pending_clipboard: Vec<String>,
     /// Whether the shell renders a centered 390×844 phone preview inside a
     /// desktop window (`--phone` / `app:preview()`).
     pub phone_preview: bool,
@@ -404,11 +406,16 @@ pub struct RuneShellState {
     pub repo_row_menu: Option<String>,
     /// Whether the repository list in Setup is expanded past the initial 20.
     pub repos_expanded: bool,
+    /// Whether the inline model picker popover above the composer is open.
+    pub model_picker_open: bool,
     /// Expanded tool cards `(run_id, call_id)` on run/inbox screens.
     pub expanded_cards: HashSet<(String, String)>,
     pub setup_project_name: TextEdit,
     pub setup_repo_filter: TextEdit,
     pub setup_first_task: TextEdit,
+    last_ws_project_name: String,
+    last_ws_repo_filter: String,
+    last_ws_first_task: String,
     pub model_search: TextEdit,
     pub pair_address: TextEdit,
     pub pair_code: TextEdit,
@@ -450,14 +457,19 @@ impl RuneShellState {
             workspace_backed: false,
             pending_workspace_events: Vec::new(),
             open_urls: Vec::new(),
+            pending_clipboard: Vec::new(),
             phone_preview: false,
             window_size: (viewport_width, 900.0),
             repo_row_menu: None,
             repos_expanded: false,
+            model_picker_open: false,
             expanded_cards: HashSet::new(),
             setup_project_name: TextEdit::default(),
             setup_repo_filter: TextEdit::default(),
             setup_first_task: TextEdit::default(),
+            last_ws_project_name: String::new(),
+            last_ws_repo_filter: String::new(),
+            last_ws_first_task: String::new(),
             model_search: TextEdit::default(),
             pair_address: TextEdit::default(),
             pair_code: TextEdit::default(),
@@ -524,6 +536,28 @@ impl RuneShellState {
                 .workspace
                 .lock()
                 .unwrap_or_else(|poisoned| poisoned.into_inner());
+            // Push any local Rune TextEdit edits into `ws.fields` before
+            // running `f` so workspace actions (like `toggle_repo` or
+            // `clone_selected`) see what the user typed and never clobber it.
+            if self.setup_project_name.text != self.last_ws_project_name {
+                ws.fields
+                    .project_name
+                    .set_text(self.setup_project_name.text.clone());
+                self.last_ws_project_name =
+                    self.setup_project_name.text.clone();
+            }
+            if self.setup_repo_filter.text != self.last_ws_repo_filter {
+                ws.fields
+                    .repo_filter
+                    .set_text(self.setup_repo_filter.text.clone());
+                self.last_ws_repo_filter = self.setup_repo_filter.text.clone();
+            }
+            if self.setup_first_task.text != self.last_ws_first_task {
+                ws.fields
+                    .first_task
+                    .set_text(self.setup_first_task.text.clone());
+                self.last_ws_first_task = self.setup_first_task.text.clone();
+            }
             f(&mut ws)
         };
         self.pending_workspace_events.extend(events);
@@ -574,6 +608,9 @@ impl RuneShellState {
             };
             events.extend(forge_events);
         }
+        if let HostUpdate::PluginReply { plugin, reply, .. } = update {
+            crate::plugins::dispatch_plugin_reply(self, plugin, reply.clone());
+        }
         self.pending_workspace_events.extend(events);
         self.sync_from_workspace();
     }
@@ -603,16 +640,19 @@ impl RuneShellState {
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         crate::bridge::project_workspace_into_shell(&ws, self);
         let project_name = ws.fields.project_name.text().to_owned();
-        if self.setup_project_name.text != project_name {
-            self.setup_project_name = TextEdit::new(project_name);
+        if project_name != self.last_ws_project_name {
+            self.setup_project_name = TextEdit::new(project_name.clone());
+            self.last_ws_project_name = project_name;
         }
         let repo_filter = ws.fields.repo_filter.text().to_owned();
-        if self.setup_repo_filter.text != repo_filter {
-            self.setup_repo_filter = TextEdit::new(repo_filter);
+        if repo_filter != self.last_ws_repo_filter {
+            self.setup_repo_filter = TextEdit::new(repo_filter.clone());
+            self.last_ws_repo_filter = repo_filter;
         }
         let first_task = ws.fields.first_task.text().to_owned();
-        if self.setup_first_task.text != first_task {
-            self.setup_first_task = TextEdit::new(first_task);
+        if first_task != self.last_ws_first_task {
+            self.setup_first_task = TextEdit::new(first_task.clone());
+            self.last_ws_first_task = first_task;
         }
         let model_search = ws.fields.model_search.text().to_owned();
         if self.model_search.text != model_search {
@@ -650,6 +690,11 @@ impl RuneShellState {
     /// Drains URLs / paths requested to open externally.
     pub fn take_open_urls(&mut self) -> Vec<String> {
         std::mem::take(&mut self.open_urls)
+    }
+
+    /// Drains text strings queued to copy to the system clipboard.
+    pub fn take_clipboard(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.pending_clipboard)
     }
 
     /// Current effective screen width (390px in phone preview, else viewport width).
@@ -904,6 +949,20 @@ impl RuneShellState {
     pub fn apply(&mut self, action: ShellAction) {
         match action {
             ShellAction::Navigate(target) => {
+                self.model_picker_open = false;
+                if self.workspace_backed {
+                    let prev = self.route.clone();
+                    let ws_target =
+                        crate::bridge::shell_route_to_workspace(&target);
+                    self.navigate_workspace(ws_target);
+                    if prev != target {
+                        self.events.push(ShellEvent::Navigated {
+                            from: prev,
+                            to: target,
+                        });
+                    }
+                    return;
+                }
                 if self.route != target {
                     let prev =
                         std::mem::replace(&mut self.route, target.clone());
@@ -931,6 +990,19 @@ impl RuneShellState {
                 }
             }
             ShellAction::GoBack => {
+                self.model_picker_open = false;
+                if self.workspace_backed {
+                    let from = self.route.clone();
+                    self.update_workspace(|ws| {
+                        let events = ws.go_back();
+                        ((), events)
+                    });
+                    let to = self.route.clone();
+                    if from != to {
+                        self.events.push(ShellEvent::Navigated { from, to });
+                    }
+                    return;
+                }
                 if let Some(prev) = self.back_stack.pop() {
                     let from = std::mem::replace(&mut self.route, prev.clone());
                     self.commands.push(ShellCommand::OpenRoute {
@@ -1009,6 +1081,15 @@ impl RuneShellState {
                 }
             }
             ShellAction::SelectProject(project_id) => {
+                if self.workspace_backed {
+                    self.update_workspace(|ws| {
+                        let events =
+                            ws.select_project(&ProjectId::from(project_id.clone()));
+                        ((), events)
+                    });
+                    self.events.push(ShellEvent::ProjectSelected { project_id });
+                    return;
+                }
                 self.selected_project = Some(project_id.clone());
                 self.commands.push(ShellCommand::SelectProject {
                     project_id: project_id.clone(),
@@ -1140,6 +1221,36 @@ impl RuneShellState {
                 }
             }
             ShellAction::ActivateModel(model_id) => {
+                self.model_picker_open = false;
+                if self.workspace_backed {
+                    self.update_workspace(|ws| {
+                        let agent = if ws.synced.catalog.agent.is_empty() {
+                            "coder".to_owned()
+                        } else {
+                            ws.synced.catalog.agent.clone()
+                        };
+                        let choice = ws.synced.catalog.models.fit(
+                            heiko_ui_state::models::ModelChoice::new(
+                                model_id.clone(),
+                                heiko_ui_state::models::Effort::Auto,
+                            ),
+                        );
+                        ws.synced
+                            .catalog
+                            .models
+                            .settings
+                            .set_default(&agent, choice.clone());
+                        (
+                            (),
+                            vec![WorkspaceEvent::SetDefaultModel {
+                                agent,
+                                choice,
+                                class_a: None,
+                            }],
+                        )
+                    });
+                    return;
+                }
                 for model in &mut self.models {
                     model.active = model.id == model_id;
                 }

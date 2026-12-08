@@ -1014,12 +1014,7 @@ pub fn github_sign_in(
     let Some(mut overview) = catalog
         .plugin_data
         .get(heiko_luau_plugins::NAME)
-        .and_then(|value| {
-            serde_json::from_value::<heiko_luau_plugins::Overview>(
-                value.json().clone(),
-            )
-            .ok()
-        })
+        .map(|value| value.get::<heiko_luau_plugins::Overview>().clone())
     else {
         return;
     };

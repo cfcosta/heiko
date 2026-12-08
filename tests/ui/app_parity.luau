@@ -106,3 +106,92 @@ t.screen("pairing and phones screens render cleanly on desktop and phone", funct
 		app:assert_layout_clean()
 	end
 end)
+
+t.screen("selecting a repository during onboarding preserves the typed project name", function(app)
+	app:desktop()
+	app:open("new-project")
+	app:assert_visible("input-project-name")
+
+	app:click("input-project-name")
+	app:type("my-app")
+	app:assert_text("my-app")
+
+	-- Toggling a repository must not reset the project name field.
+	app:click("setup-repo-0")
+	app:assert_text("my-app")
+
+	-- With a project name and selected repositories, clicking Clone emits CloneRepos into that project.
+	app:take_events()
+	app:click("clone")
+	local events = app:take_events()
+	local cloned = false
+	for _, ev in ipairs(events) do
+		if type(ev) == "table" and ev.CloneRepos ~= nil then
+			t.equal(ev.CloneRepos.into, { New = "my-app" }, "clones into the typed project name")
+			cloned = true
+		end
+	end
+	t.equal(cloned, true, "clicking clone emits CloneRepos")
+end)
+
+t.screen("model selection on New run opens picker and changes default model", function(app)
+	app:desktop()
+	app:open("new-run")
+	app:assert_visible("composer-model-picker")
+
+	app:click("composer-model-picker")
+	app:assert_visible("model-picker-popover")
+
+	-- Pick a model option from the popover.
+	local picked = nil
+	for _, el in ipairs(app:elements()) do
+		if el.kind == "button" and string.sub(el.id, 1, 11) == "pick-model-" then
+			picked = el
+		end
+	end
+	t.equal(picked ~= nil, true, "model picker lists selectable models")
+
+	app:take_events()
+	app:click(picked.id)
+	local events = app:take_events()
+	local updated = false
+	for _, ev in ipairs(events) do
+		if type(ev) == "table" and ev.SetDefaultModel ~= nil then
+			t.equal(ev.SetDefaultModel.choice.model, picked.text, "SetDefaultModel uses the picked model")
+			updated = true
+		end
+	end
+	t.equal(updated, true, "picking a model emits SetDefaultModel")
+	app:assert_text(picked.text)
+end)
+
+t.screen("selecting runs on the sidebar navigates between runs", function(app)
+	app:desktop()
+	app:open("inbox")
+
+	local nav_runs = {}
+	for _, el in ipairs(app:elements()) do
+		if el.kind == "button" and string.sub(el.id, 1, 8) == "nav-run-" then
+			table.insert(nav_runs, el)
+		end
+	end
+	t.equal(#nav_runs >= 2, true, "sidebar lists at least two runs")
+
+	local first_id = string.sub(nav_runs[1].id, 9)
+	app:click(nav_runs[1].id)
+	t.equal(app:route(), 'Run(RunId("' .. first_id .. '"))', "clicking first sidebar run navigates to it")
+	app:assert_layout_clean()
+
+	local second_id = string.sub(nav_runs[2].id, 9)
+	app:click(nav_runs[2].id)
+	t.equal(app:route(), 'Run(RunId("' .. second_id .. '"))', "clicking second sidebar run switches to it")
+	app:assert_layout_clean()
+end)
+
+t.screen("github onboarding copy code button works cleanly", function(app)
+	app:desktop()
+	app:open("github")
+	app:assert_visible("Copy code and open GitHub again")
+	app:click("Copy code and open GitHub again")
+	app:assert_layout_clean()
+end)

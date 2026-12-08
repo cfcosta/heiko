@@ -353,14 +353,23 @@ fn setup_live_bridge(_state: &mut RuneShellState, waker: Waker) {
 fn poll_live_bridge(
     state: &mut RuneShellState,
     _now: f64,
-    _tx: &mut Tx,
+    tx: &mut Tx,
 ) -> bool {
+    let mut changed = false;
     if let Ok(mut slot) = live_bridge_slot().lock()
         && let Some(bridge) = slot.as_mut()
+        && bridge.poll(state)
     {
-        return bridge.poll(state);
+        changed = true;
     }
-    false
+    for text in state.take_clipboard() {
+        tx.copy(text);
+        changed = true;
+    }
+    for url in state.take_open_urls() {
+        open_external(&url);
+    }
+    changed
 }
 
 fn shutdown_live_bridge(_state: &mut RuneShellState, _tx: &mut Tx) {

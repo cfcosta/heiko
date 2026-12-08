@@ -54,7 +54,12 @@ pub(super) fn setup_steps(
             let app = &app.value;
             let text =
                 |key: &str| setup[key].as_str().unwrap_or_default().to_owned();
-            let body = if picked.is_empty() {
+            let at = match setup["at"].as_str() {
+                Some("model") => SetupAt::Model,
+                Some("before_repositories") => SetupAt::BeforeRepositories,
+                _ => SetupAt::AfterRepositories,
+            };
+            let body = if picked.is_empty() || at != SetupAt::AfterRepositories {
                 embed_as(&setup["body"], plugin, LUAU_APP)
             } else {
                 let picked: Vec<Value> = picked
@@ -82,11 +87,7 @@ pub(super) fn setup_steps(
             };
             Some(SetupView {
                 step: crate::interned(&format!("{plugin}/{}", text("step"))),
-                at: match setup["at"].as_str() {
-                    Some("model") => SetupAt::Model,
-                    Some("before_repositories") => SetupAt::BeforeRepositories,
-                    _ => SetupAt::AfterRepositories,
-                },
+                at,
                 title: text("title"),
                 tab: setup["tab"].as_str().map(str::to_owned),
                 heading: text("heading"),
