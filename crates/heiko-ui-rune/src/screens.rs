@@ -233,6 +233,8 @@ fn inbox_screen(s: &RuneShellState, layout: ShellLayout, t: &Theme) -> El {
     };
     let count = s.attention_count();
 
+    let is_done_tab = s.workspace_backed
+        && s.with_workspace(|ws| matches!(ws.route(), Route::Inbox { done: true, .. }));
     let left_header = row()
         .w_full()
         .h(size::TOP_BAR)
@@ -248,31 +250,66 @@ fn inbox_screen(s: &RuneShellState, layout: ShellLayout, t: &Theme) -> El {
                 .gap(sp(1.5))
                 .child(
                     row()
+                        .key("inbox-tab-waiting")
+                        .role("button")
+                        .label("Waiting")
+                        .focusable(true)
                         .center_y()
                         .gap(sp(1.5))
                         .h(size::TAB)
                         .px(sp(2.0))
                         .radius(radius::CONTROL)
-                        .fill(t.card)
+                        .cursor(Cursor::Pointer)
+                        .fill(if !is_done_tab {
+                            t.card
+                        } else {
+                            rune::Color::TRANSPARENT
+                        })
+                        .hover_fill(t.card)
+                        .on_press(|state: &mut RuneShellState| {
+                            if state.workspace_backed {
+                                state.navigate_workspace(Route::Inbox {
+                                    done: false,
+                                    item: None,
+                                });
+                            }
+                        })
                         .child(
                             text("Waiting")
                                 .font(text_style(Type::CONTROL))
-                                .color(t.text),
+                                .color(if !is_done_tab { t.text } else { t.dim }),
                         )
                         .child(pieces::badge(count.to_string(), count > 0, t)),
                 )
                 .child(
                     row()
+                        .key("inbox-tab-done")
+                        .role("button")
+                        .label("Done")
+                        .focusable(true)
                         .center_y()
                         .h(size::TAB)
                         .px(sp(2.0))
                         .radius(radius::CONTROL)
                         .cursor(Cursor::Pointer)
+                        .fill(if is_done_tab {
+                            t.card
+                        } else {
+                            rune::Color::TRANSPARENT
+                        })
                         .hover_fill(t.card)
+                        .on_press(|state: &mut RuneShellState| {
+                            if state.workspace_backed {
+                                state.navigate_workspace(Route::Inbox {
+                                    done: true,
+                                    item: None,
+                                });
+                            }
+                        })
                         .child(
                             text("Done")
                                 .font(text_style(Type::CONTROL))
-                                .color(t.dim),
+                                .color(if is_done_tab { t.text } else { t.dim }),
                         ),
                 ),
         )

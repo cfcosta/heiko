@@ -1122,6 +1122,51 @@ impl RuneShellState {
                     });
                     return;
                 }
+                if self.workspace_backed {
+                    let ws_route = self.with_workspace(|ws| ws.route().clone());
+                    let model_choice = self.with_workspace(|ws| {
+                        let agent = if ws.synced.catalog.agent.is_empty() {
+                            "coder"
+                        } else {
+                            ws.synced.catalog.agent.as_str()
+                        };
+                        ws.synced.catalog.models.default_for(agent)
+                    });
+                    match ws_route {
+                        Route::Run(run) => {
+                            self.pending_workspace_events.push(
+                                WorkspaceEvent::Say {
+                                    run,
+                                    text: prompt.clone(),
+                                    model: model_choice,
+                                    images: Vec::new(),
+                                    class_a: None,
+                                },
+                            );
+                        }
+                        _ => {
+                            let project = self
+                                .selected_project
+                                .clone()
+                                .map(ProjectId::from)
+                                .unwrap_or_default();
+                            self.pending_workspace_events.push(
+                                WorkspaceEvent::NewRun {
+                                    prompt: prompt.clone(),
+                                    model: model_choice,
+                                    project,
+                                    images: Vec::new(),
+                                    issue: None,
+                                },
+                            );
+                        }
+                    }
+                    self.events.push(ShellEvent::PromptSubmitted {
+                        route: self.route.clone(),
+                        prompt,
+                    });
+                    return;
+                }
                 match self.route.clone() {
                     ShellRoute::Run(run_id) => {
                         if let Some(run) =
@@ -1209,6 +1254,15 @@ impl RuneShellState {
                 }
             }
             ShellAction::StopActiveRun => {
+                if self.workspace_backed {
+                    if let Route::Run(run) =
+                        self.with_workspace(|ws| ws.route().clone())
+                    {
+                        self.pending_workspace_events
+                            .push(WorkspaceEvent::Cancel { run });
+                    }
+                    return;
+                }
                 if let ShellRoute::Run(run_id) = &self.route {
                     if let Some(run) =
                         self.runs.iter_mut().find(|r| &r.id == run_id)
