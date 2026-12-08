@@ -256,10 +256,8 @@ fn page(view: &mut ViewCx<'_, PhonesUi>) -> Node {
     tree(view.data, view.compact)
 }
 
-/// The page's tree: its head for the top bar, then its sections;
-/// `compact` for a narrow window, one column.
+/// The page's tree: its sections; `compact` for a narrow window, one column.
 fn tree(phones: &PhonesData, compact: bool) -> Node {
-    let head = header("Phones", vec![], vec![]);
     let mut main = vec![
         allow(phones.allowed),
         Node::Toned {
@@ -283,24 +281,19 @@ fn tree(phones: &PhonesData, compact: bool) -> Node {
     main.push(gap());
     main.extend(paired(phones));
     if !phones.allowed {
-        main.insert(0, head);
         return Node::stack(main);
     }
     let pair = pair(phones);
     if compact {
-        main.insert(0, head);
         main.push(gap());
         main.extend(pair);
         return Node::stack(main);
     }
-    Node::stack([
-        head,
-        Node::Table {
-            head: vec![],
-            rows: vec![vec![Node::stack(main), Node::stack(pair)]],
-            widths: vec![1.2, 1.],
-        },
-    ])
+    Node::Table {
+        head: vec![],
+        rows: vec![vec![Node::stack(main), Node::stack(pair)]],
+        widths: vec![1.2, 1.],
+    }
 }
 
 /// Where heiko listens, and a ruled row for each address it could: the
@@ -422,19 +415,26 @@ const QR: f32 = 180.;
 /// How many groups of the certificate's fingerprint stand on a line.
 const CERTIFICATE_GROUPS: usize = 3;
 
-/// What pairs a phone: the way to show a code, or the code shown: the
-/// QR code over the code in big print, then where it reaches the
-/// computer and the certificate, as properties.
+/// What pairs a phone: the active pairing code (QR code over the code in
+/// big print, then where it reaches the computer and its certificate), with
+/// a subtle action to rotate it.
 fn pair(phones: &PhonesData) -> Vec<Node> {
     let Some(code) = &phones.code else {
-        let mut children = vec![header("Pair a phone", vec![], vec![])];
-        if phones.listening.is_some() {
-            children.push(Node::row([button(
-                "Show pairing code",
+        let actions = if phones.listening.is_some() {
+            vec![button(
+                "New code",
                 &Act::ShowCode,
-                Kind::Primary,
-                ButtonSize::Large,
-            )]));
+                Kind::Ghost,
+                ButtonSize::Medium,
+            )]
+        } else {
+            vec![]
+        };
+        let mut children = vec![header("Pair a phone", vec![], actions)];
+        if phones.listening.is_none() && phones.error.is_none() {
+            children.push(Node::Empty {
+                text: "Starting listener…".into(),
+            });
         }
         return children;
     };
@@ -449,8 +449,8 @@ fn pair(phones: &PhonesData) -> Vec<Node> {
                 },
             ],
             vec![button(
-                "Hide code",
-                &Act::HideCode,
+                "New code",
+                &Act::ShowCode,
                 Kind::Ghost,
                 ButtonSize::Medium,
             )],
@@ -490,4 +490,113 @@ fn pair(phones: &PhonesData) -> Vec<Node> {
                 .map(|groups| num(groups.join(" "))),
         ),
     ]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn visit(node: &Node, f: &mut impl FnMut(&Node)) {
+        f(node);
+        match node {
+            Node::Stack { children, .. }
+            | Node::Row { children, .. }
+            | Node::Setting { children, .. }
+            | Node::Card { children } => {
+                for child in children {
+                    visit(child, f);
+                }
+            }
+            Node::Header { meta, actions, .. } => {
+                for child in meta.iter().chain(actions.iter()) {
+                    visit(child, f);
+                }
+            }
+            Node::Table { rows, .. } => {
+                for row in rows {
+                    for cell in row {
+                        visit(cell, f);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn sample_code() -> ShownCode {
+        ShownCode {
+            text: "heiko://pair?host=100.84.12.7:7443&secret=ABCD-1234".into(),
+            address: "100.84.12.7:7443".into(),
+            secret: "ABCD-1234".into(),
+            certificate: "aa11:bb22".into(),
+            lines: vec![
+                "aa11".into(),
+                "bb22".into(),
+                "cc33".into(),
+                "dd44".into(),
+            ],
+            expires: 1_900_000_000_000,
+        }
+    }
+
+    #[test]
+    fn tree_renders_qr_without_show_button_or_duplicate_phones_heading() {
+        let data = PhonesData {
+            allowed: true,
+            addresses: vec![LocalAddress {
+                ip: "100.84.12.7".into(),
+                label: "Tailscale".into(),
+            }],
+            listening: Some("100.84.12.7:7443".into()),
+            code: Some(sample_code()),
+            paired: vec![],
+            error: None,
+        };
+
+        for compact in [false, true] {
+            let root = tree(&data, compact);
+            let mut qrs = Vec::new();
+            let mut buttons = Vec::new();
+            let mut headers = Vec::new();
+            visit(&root, &mut |node| match node {
+                Node::Qr { text, .. } => qrs.push(text.clone()),
+                Node::Button { label, .. } => buttons.push(label.clone()),
+                Node::Header { title, .. } => headers.push(title.clone()),
+                _ => {}
+            });
+            assert_eq!(qrs, vec![sample_code().text]);
+            assert!(!buttons.iter().any(|b| b == "Show pairing code"));
+            assert!(!buttons.iter().any(|b| b == "Hide code"));
+            assert!(buttons.iter().any(|b| b == "New code"));
+            assert!(!headers.iter().any(|h| h == "Phones"));
+            assert!(headers.iter().any(|h| h == "Pair a phone"));
+        }
+    }
+
+    #[test]
+    fn tree_hides_qr_when_phones_disabled() {
+        let data = PhonesData {
+            allowed: false,
+            addresses: vec![LocalAddress {
+                ip: "100.84.12.7".into(),
+                label: "Tailscale".into(),
+            }],
+            listening: None,
+            code: None,
+            paired: vec![],
+            error: None,
+        };
+
+        let root = tree(&data, false);
+        let mut qrs = 0usize;
+        let mut headers = Vec::new();
+        visit(&root, &mut |node| match node {
+            Node::Qr { .. } => qrs += 1,
+            Node::Header { title, .. } => headers.push(title.clone()),
+            _ => {}
+        });
+        assert_eq!(qrs, 0);
+        assert!(!headers.iter().any(|h| h == "Pair a phone"));
+        assert!(!headers.iter().any(|h| h == "Phones"));
+    }
 }

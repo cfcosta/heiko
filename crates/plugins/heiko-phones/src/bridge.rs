@@ -415,6 +415,7 @@ impl Phones {
                 Phones { inner }.on_event(&server, event);
             }
         }));
+        self.mint_code_locked(&mut state);
         drop(state);
         // What the window applies goes to every phone; an answer to a
         // request goes to the phones there now, unnumbered and not kept.
@@ -482,14 +483,13 @@ impl Phones {
             ServerEvent::Left { device } => window.left(&device),
             ServerEvent::DevicesChanged(paired) => {
                 let mut state = self.state();
-                // A phone that just paired used the code.
-                if paired.len() > state.paired.len() {
-                    state.code = None;
-                    if let Some(expiry) = state.expiry.take() {
-                        expiry.abort();
-                    }
-                }
+                // A phone that just paired used the code: mint a fresh one so
+                // the QR code stays ready while phones are allowed.
+                let newly_paired = paired.len() > state.paired.len();
                 state.paired = paired;
+                if newly_paired && state.settings.allow {
+                    self.mint_code_locked(&mut state);
+                }
                 drop(state);
                 self.changed();
             }
@@ -498,23 +498,30 @@ impl Phones {
 
     fn show_code(&self) {
         let mut state = self.state();
+        self.mint_code_locked(&mut state);
+    }
+
+    fn mint_code_locked(&self, state: &mut State) {
         let (Some(server), Some(address)) =
             (state.server.clone(), state.listening.clone())
         else {
             return;
         };
+        let generation = state.generation;
         state.code = Some((
             server.pairing_code(address),
             SystemTime::now() + SECRET_LIFETIME,
         ));
-        // At its end the code goes.
+        // Rotate automatically when this code expires so a valid code stays
+        // available for as long as phones are allowed and listening.
         let weak = Arc::downgrade(&self.inner);
         let expiry = self.inner.runtime.spawn(async move {
             tokio::time::sleep(SECRET_LIFETIME).await;
             if let Some(inner) = weak.upgrade() {
                 let phones = Phones { inner };
-                phones.hide_code();
-                phones.changed();
+                if phones.rotate_if_current(generation) {
+                    phones.changed();
+                }
             }
         });
         if let Some(earlier) = state.expiry.replace(expiry) {
@@ -522,10 +529,25 @@ impl Phones {
         }
     }
 
+    fn rotate_if_current(&self, generation: u64) -> bool {
+        let mut state = self.state();
+        if state.generation != generation || !state.settings.allow {
+            return false;
+        }
+        // This task is already finishing; drop its handle without aborting
+        // ourselves before `changed()` runs.
+        let _ = state.expiry.take();
+        self.mint_code_locked(&mut state);
+        state.code.is_some()
+    }
+
     fn hide_code(&self) {
         let mut state = self.state();
         if let Some(server) = &state.server {
             server.close_pairing();
+        }
+        if let Some(expiry) = state.expiry.take() {
+            expiry.abort();
         }
         state.code = None;
     }
@@ -830,5 +852,193 @@ mod tests {
                 & 0o777,
             0o600
         );
+    }
+
+    struct FakeApp;
+
+    impl App for FakeApp {
+        fn mirror(&self, _sink: Option<heiko_ui_plugin::app::Sink>) {}
+
+        fn snapshot(&self, reply: heiko_ui_plugin::app::Reply) {
+            reply(Vec::new());
+        }
+
+        fn up(&self, _device: &str, _body: Vec<u8>) -> Up {
+            Up::Taken
+        }
+
+        fn left(&self, _device: &str) {}
+    }
+
+    async fn wait_for_listening(
+        phones: &Phones,
+        notify: &tokio::sync::Notify,
+    ) -> Address {
+        let deadline =
+            tokio::time::Instant::now() + std::time::Duration::from_secs(5);
+        loop {
+            if let Some((addr, _)) = phones.listening() {
+                return addr;
+            }
+            if let Some(error) = phones.error() {
+                panic!("phones listener failed to start: {error}");
+            }
+            let remaining =
+                deadline.saturating_duration_since(tokio::time::Instant::now());
+            assert!(
+                !remaining.is_zero(),
+                "timed out waiting for phones listener"
+            );
+            let _ = tokio::time::timeout(remaining, notify.notified()).await;
+        }
+    }
+
+    #[test]
+    fn enabling_phones_automatically_mints_code_and_disabling_clears_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let notify = Arc::new(tokio::sync::Notify::new());
+        let notify_cb = notify.clone();
+        heiko_testing::block_on_io(async move {
+            let phones = Phones::open(
+                dir.path().to_path_buf(),
+                Arc::new(FakeApp),
+                Arc::new(move || notify_cb.notify_waiters()),
+            )
+            .await;
+
+            assert!(phones.code().is_none());
+
+            // Bind ephemeral port on loopback and turn Allow phones On.
+            phones
+                .act(Act::Listen {
+                    ip: "127.0.0.1".into(),
+                    port: 0,
+                })
+                .await;
+            phones.act(Act::Allow { allow: true }).await;
+
+            let addr = wait_for_listening(&phones, &notify).await;
+
+            // A pairing code is automatically minted without Act::ShowCode.
+            let first = phones
+                .code()
+                .expect("code should be minted as soon as listener starts");
+            assert_eq!(first.address, addr);
+            let data = phones.data();
+            assert!(data.allowed);
+            assert_eq!(
+                data.listening.as_deref(),
+                Some(addr.to_string().as_str())
+            );
+            let shown = data.code.as_ref().expect("ShownCode in PhonesData");
+            assert_eq!(shown.text, first.to_string());
+
+            // Switching listen address automatically mints a fresh code.
+            phones
+                .act(Act::Listen {
+                    ip: "127.0.0.1".into(),
+                    port: 0,
+                })
+                .await;
+            let second_addr = wait_for_listening(&phones, &notify).await;
+            let second = phones
+                .code()
+                .expect("code should be minted after switching listen address");
+            assert_eq!(second.address, second_addr);
+            assert_ne!(second.secret, first.secret);
+
+            // Turning Allow phones Off stops listening and clears the code.
+            phones.act(Act::Allow { allow: false }).await;
+            assert!(phones.listening().is_none());
+            assert!(phones.code().is_none());
+            let off_data = phones.data();
+            assert!(!off_data.allowed);
+            assert!(off_data.code.is_none());
+        });
+    }
+
+    #[test]
+    fn resuming_with_phones_allowed_automatically_mints_code() {
+        let dir = tempfile::tempdir().unwrap();
+        let notify = Arc::new(tokio::sync::Notify::new());
+        let notify_cb = notify.clone();
+        heiko_testing::block_on_io(async move {
+            let saved = Settings {
+                allow: true,
+                listen: Some("127.0.0.1".into()),
+                port: 0,
+            };
+            saved.save(dir.path()).await.unwrap();
+
+            let phones = Phones::open(
+                dir.path().to_path_buf(),
+                Arc::new(FakeApp),
+                Arc::new(move || notify_cb.notify_waiters()),
+            )
+            .await;
+            phones.resume();
+
+            let addr = wait_for_listening(&phones, &notify).await;
+            let code = phones
+                .code()
+                .expect("resumed listener should mint a pairing code");
+            assert_eq!(code.address, addr);
+            phones.stop();
+        });
+    }
+
+    #[test]
+    fn pairing_and_expiry_automatically_rotate_code() {
+        let dir = tempfile::tempdir().unwrap();
+        let notify = Arc::new(tokio::sync::Notify::new());
+        let notify_cb = notify.clone();
+        heiko_testing::block_on_io(async move {
+            let phones = Phones::open(
+                dir.path().to_path_buf(),
+                Arc::new(FakeApp),
+                Arc::new(move || notify_cb.notify_waiters()),
+            )
+            .await;
+            phones
+                .act(Act::Listen {
+                    ip: "127.0.0.1".into(),
+                    port: 0,
+                })
+                .await;
+            phones.act(Act::Allow { allow: true }).await;
+            let _ = wait_for_listening(&phones, &notify).await;
+
+            let initial = phones.code().expect("initial code");
+            let (server, generation) = {
+                let state = phones.state();
+                (state.server.clone().unwrap(), state.generation)
+            };
+
+            // Simulate a phone pairing (DevicesChanged with a new device).
+            phones.on_event(
+                &server,
+                ServerEvent::DevicesChanged(vec![Device {
+                    id: "phone-1".into(),
+                    name: "My Phone".into(),
+                    paired_at: "2026-12-08T12:00:00Z".into(),
+                    last_seen: None,
+                }]),
+            );
+            let after_pair = phones
+                .code()
+                .expect("fresh code should be minted after a phone pairs");
+            assert_ne!(after_pair.secret, initial.secret);
+
+            // Stale generation expiry is ignored; current generation rotates.
+            assert!(!phones.rotate_if_current(generation + 99));
+            assert_eq!(phones.code().unwrap().secret, after_pair.secret);
+            assert!(phones.rotate_if_current(generation));
+            let after_expiry = phones
+                .code()
+                .expect("fresh code should be minted when old one expires");
+            assert_ne!(after_expiry.secret, after_pair.secret);
+
+            phones.stop();
+        });
     }
 }
