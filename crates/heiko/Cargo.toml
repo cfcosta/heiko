@@ -11,7 +11,7 @@ publish.workspace = true
 anyhow.workspace = true
 # Every plugin's host half is composed here (ADR 0030, ADR 0069).
 heiko-ai.workspace = true
-heiko-agent.workspace = true
+heiko-agent = { workspace = true, features = ["serde"] }
 heiko-agents-host.workspace = true
 heiko-chatgpt.workspace = true
 heiko-openrouter.workspace = true
@@ -34,7 +34,9 @@ heiko-ui-rune.workspace = true
 heiko-ui-state.workspace = true
 # The plugins heiko comes with.
 heiko-plugins.workspace = true
+mlua.workspace = true
 rune = { workspace = true, features = ["tooling"] }
+serde_json.workspace = true
 tokio.workspace = true
 tokio-util.workspace = true
 

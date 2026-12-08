@@ -13,10 +13,12 @@
 #![forbid(unsafe_code)]
 
 use std::{
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::{Arc, Mutex, OnceLock, mpsc as std_mpsc},
     time::{SystemTime, UNIX_EPOCH},
 };
+
+mod scripted_demo;
 
 use heiko_agent::tool::RunId as AgentRunId;
 use heiko_ui::{
@@ -57,7 +59,8 @@ subcommands:
 options:
   -h, --help            show this help message and exit
   -V, --version         print version and exit
-  --demo                open the sample workspace without starting a host
+  --demo                open the Luau-scripted demo workspace without starting a host
+  --demo-script <path>  run a custom Luau demo script (implies --demo)
   --finished            open the demo session already finished
   --open <screen>       open a named screen (inbox, run, new_run, search, slash)
   --phone               open at phone dimensions (390x844)
@@ -100,6 +103,7 @@ enum CliOutcome {
 #[derive(Debug, Default, PartialEq)]
 struct Args {
     demo: bool,
+    demo_script: Option<PathBuf>,
     finished: bool,
     open: Option<String>,
     phone: bool,
@@ -205,6 +209,11 @@ fn parse_args(raw: &[String]) -> Result<CliOutcome, String> {
             "-h" | "--help" => return Ok(CliOutcome::Help),
             "-V" | "--version" => return Ok(CliOutcome::Version),
             "--demo" => parsed.demo = true,
+            "--demo-script" => {
+                let val = next("--demo-script", &mut i)?;
+                parsed.demo = true;
+                parsed.demo_script = Some(PathBuf::from(val));
+            }
             "--finished" => parsed.finished = true,
             "--open" => {
                 parsed.open = Some(next("--open", &mut i)?);
@@ -331,14 +340,27 @@ impl LiveBridge {
 }
 
 static LIVE_BRIDGE: OnceLock<Mutex<Option<LiveBridge>>> = OnceLock::new();
+static SCRIPTED_DEMO: OnceLock<Mutex<Option<scripted_demo::ScriptedDemoHost>>> =
+    OnceLock::new();
 
 fn live_bridge_slot() -> &'static Mutex<Option<LiveBridge>> {
     LIVE_BRIDGE.get_or_init(|| Mutex::new(None))
 }
 
+fn scripted_demo_slot()
+-> &'static Mutex<Option<scripted_demo::ScriptedDemoHost>> {
+    SCRIPTED_DEMO.get_or_init(|| Mutex::new(None))
+}
+
 fn install_live_bridge(bridge: LiveBridge) {
     if let Ok(mut slot) = live_bridge_slot().lock() {
         *slot = Some(bridge);
+    }
+}
+
+fn install_scripted_demo(host: scripted_demo::ScriptedDemoHost) {
+    if let Ok(mut slot) = scripted_demo_slot().lock() {
+        *slot = Some(host);
     }
 }
 
@@ -362,6 +384,12 @@ fn poll_live_bridge(
     {
         changed = true;
     }
+    if let Ok(mut slot) = scripted_demo_slot().lock()
+        && let Some(demo) = slot.as_mut()
+        && demo.poll(state, now_nanos())
+    {
+        changed = true;
+    }
     for text in state.take_clipboard() {
         tx.copy(text);
         changed = true;
@@ -377,6 +405,9 @@ fn shutdown_live_bridge(_state: &mut RuneShellState, _tx: &mut Tx) {
         && let Some(bridge) = slot.take()
     {
         bridge.shutdown();
+    }
+    if let Ok(mut slot) = scripted_demo_slot().lock() {
+        let _ = slot.take();
     }
 }
 
@@ -558,19 +589,33 @@ fn acquire_instance_lock(
 
 fn build_demo_state(
     viewport: (f32, f32),
+    demo_script: Option<&Path>,
     prompt: Option<String>,
-) -> RuneShellState {
-    let mut state = RuneShellState::sample();
-    state.apply(ShellAction::Resize(viewport.0));
-    if viewport.0 >= 720.0 {
-        state.apply(ShellAction::Navigate(ShellRoute::Run("run-1".to_owned())));
+) -> anyhow::Result<(RuneShellState, scripted_demo::ScriptedDemoHost)> {
+    let mut state = RuneShellState::new_workspace(viewport.0);
+    state.window_size = viewport;
+
+    let mut host = match demo_script {
+        Some(path) => scripted_demo::ScriptedDemoHost::from_file(path)?,
+        None => scripted_demo::ScriptedDemoHost::default_demo()?,
+    };
+    host.init(&mut state, now_nanos())?;
+    if viewport.0 < 720.0 {
+        state.navigate_workspace(heiko_ui_state::route::Route::Inbox {
+            done: false,
+            item: None,
+        });
     }
     if let Some(prompt) = prompt {
+        state.navigate_workspace(heiko_ui_state::route::Route::NewRun);
         state.set_composer_text(prompt);
+        state.apply(ShellAction::SubmitPrompt);
+        host.poll(&mut state, now_nanos());
     }
     state.take_events();
     state.drain_commands();
-    state
+    state.take_workspace_events();
+    Ok((state, host))
 }
 
 fn build_live_state(
@@ -751,7 +796,20 @@ fn main() {
     let rune_args = args.rune_tooling_args();
 
     let initial_state = if args.demo {
-        build_demo_state(viewport, args.prompt.clone())
+        match build_demo_state(
+            viewport,
+            args.demo_script.as_deref(),
+            args.prompt.clone(),
+        ) {
+            Ok((state, host)) => {
+                install_scripted_demo(host);
+                state
+            }
+            Err(error) => {
+                eprintln!("heiko --demo: {error:#}");
+                std::process::exit(1);
+            }
+        }
     } else {
         let data_dir = match HostConfig::try_data_dir() {
             Ok(dir) => dir,
@@ -871,6 +929,14 @@ mod tests {
                 ..Args::default()
             }))
         );
+        assert_eq!(
+            parse_args(&strings(&["--demo-script", "/tmp/demo.luau"])),
+            Ok(CliOutcome::Run(Args {
+                demo: true,
+                demo_script: Some(PathBuf::from("/tmp/demo.luau")),
+                ..Args::default()
+            }))
+        );
         assert!(parse_args(&strings(&["--frame", "0x900"])).is_err());
         assert!(parse_args(&strings(&["--frame", "bad"])).is_err());
         assert!(parse_args(&strings(&["--unknown-flag"])).is_err());
@@ -903,7 +969,8 @@ mod tests {
 
     #[test]
     fn renders_desktop_startup_state_headlessly_with_zero_overflow() {
-        let state = build_demo_state(DESKTOP_SIZE, None);
+        let (state, _host) =
+            build_demo_state(DESKTOP_SIZE, None, None).expect("demo state");
         assert_eq!(state.layout, ShellLayout::Desktop);
 
         // Verify direct `rune::Runtime` rendering with embedded Heiko fonts.
@@ -938,7 +1005,8 @@ mod tests {
 
     #[test]
     fn renders_phone_startup_state_headlessly_with_zero_overflow() {
-        let state = build_demo_state(PHONE_SIZE, None);
+        let (state, _host) =
+            build_demo_state(PHONE_SIZE, None, None).expect("demo state");
         assert_eq!(state.layout, ShellLayout::Phone);
 
         let mut rt =
