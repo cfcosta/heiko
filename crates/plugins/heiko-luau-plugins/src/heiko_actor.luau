@@ -113,6 +113,9 @@ cmd.files = {
 	remote = function(path)
 		return command("files_remote", { path = tostring(path) })
 	end,
+	decode_path = function(encoded)
+		return command("files_decode_path", { encoded = tostring(encoded) })
+	end,
 	repositories = function()
 		return command("files_repositories")
 	end,

@@ -557,10 +557,17 @@ pub fn apply_plugin_request(
                 state.pending_clipboard.push(text);
             }
         }
+        Request::Refresh => {
+            if let Ok(mut cache) = state.fetched_trees.lock() {
+                cache.retain(|(p, _), _| p != plugin);
+            }
+            if let Ok(mut pending) = state.pending_fetches.lock() {
+                pending.retain(|(p, _, _)| p != plugin);
+            }
+        }
         Request::Alert { .. }
         | Request::OpenPane
         | Request::Submit
-        | Request::Refresh
         | Request::Note(_) => {
             let _ = now;
         }
@@ -644,5 +651,53 @@ mod tests {
             vec!["https://github.com/login/device".to_owned()]
         );
         assert!(state.take_clipboard().is_empty());
+    }
+
+    #[test]
+    fn refresh_request_clears_fetched_trees_only_for_target_plugin() {
+        let mut state = RuneShellState::new_workspace(1280.0);
+        {
+            let mut cache = state.fetched_trees.lock().unwrap();
+            cache.insert(
+                ("heiko-luau-plugins".to_owned(), "setup-key".to_owned()),
+                None,
+            );
+            cache.insert(
+                ("other-plugin".to_owned(), "other-key".to_owned()),
+                None,
+            );
+        }
+        {
+            let mut pending = state.pending_fetches.lock().unwrap();
+            pending.push((
+                "heiko-luau-plugins".to_owned(),
+                "setup-key".to_owned(),
+                serde_json::json!({}),
+            ));
+            pending.push((
+                "other-plugin".to_owned(),
+                "other-key".to_owned(),
+                serde_json::json!({}),
+            ));
+        }
+
+        apply_plugin_request(
+            &mut state,
+            "heiko-luau-plugins",
+            Request::Refresh,
+        );
+
+        let cache = state.fetched_trees.lock().unwrap();
+        assert!(!cache.contains_key(&(
+            "heiko-luau-plugins".to_owned(),
+            "setup-key".to_owned(),
+        )));
+        assert!(cache.contains_key(&(
+            "other-plugin".to_owned(),
+            "other-key".to_owned(),
+        )));
+        let pending = state.pending_fetches.lock().unwrap();
+        assert_eq!(pending.len(), 1);
+        assert_eq!(pending[0].0, "other-plugin");
     }
 }

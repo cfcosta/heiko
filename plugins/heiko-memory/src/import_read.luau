@@ -583,6 +583,9 @@ local function decode_many(files, names)
 	if #names == 0 then
 		return {}
 	end
+	if files.decode_many ~= nil then
+		return files.decode_many(names)
+	end
 	local dir_cache = {}
 	local tasks = {}
 	for i, name in ipairs(names) do

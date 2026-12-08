@@ -684,6 +684,26 @@ t.case("the setup step shows each tool found and where its folders go", function
 	t.equal(checkpoint.running ~= nil and checkpoint.running ~= json.null, true, "the import started")
 end)
 
+t.case("setup_start honors setup.json even when clicked with a stale button request", function()
+	local files = {}
+	claude_note(files, SHOP, "rule", "project", "Rule body.")
+	claude_note(files, HOME .. "/work/other", "other", "project", "Other body.")
+	files[HOME .. "/work/other/.keep"] = ""
+	local run = run_with({ files = files })
+	run:job("import")
+	local step = run:setup(run:app(), { { name = "acme/shop", folder = SHOP } })
+	-- Grab the button BEFORE toggling `others = true` (simulating a click
+	-- before the setup tree re-renders).
+	local stale_go = find(step.body, "button", "Read and show me the notes")
+	t.equal(stale_go.args.request.others, false)
+	local others = ticks(step.body, "Also bring folders heiko does not have yet, to use when you add them")
+	run:action(others.action, others.args)
+	run:action(stale_go.action, stale_go.args)
+	local checkpoint = json.decode(run.files[USER_NOTES .. "/import/checkpoint.json"])
+	t.equal(checkpoint.running.others, true, "persisted setup.json others=true wins over stale button args")
+	t.equal(checkpoint.running.only, { { folder = SHOP } }, "picked repo filter is preserved")
+end)
+
 t.case("Antigravity appears in banners, setup cards, and note metadata", function()
 	local ag = HOME .. "/.gemini/antigravity-cli"
 	local files = {

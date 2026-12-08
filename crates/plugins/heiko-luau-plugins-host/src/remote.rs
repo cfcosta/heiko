@@ -11,24 +11,37 @@ use std::path::{Path, PathBuf};
 const MAX_CONFIG_BYTES: u64 = 1024 * 1024;
 
 /// The remote URL of the repository holding `folder`, as its config
+/// writes it; `None` when it is in none or has no remote. Reads only
+/// `.git` / `.jj` metadata (bounded by [`MAX_CONFIG_BYTES`]) and returns
+/// only the remote URL string.
+pub async fn of_folder(folder: &Path) -> Option<String> {
+    of_folder_inner(folder, None).await
+}
+
+/// The remote URL of the repository holding `folder`, as its config
 /// writes it; `None` when it is in none, has no remote, or would walk
 /// or follow indirections outside canonical `roots`.
 pub async fn of_folder_confined(
     folder: &Path,
     roots: &[PathBuf],
 ) -> Option<String> {
+    of_folder_inner(folder, Some(roots)).await
+}
+
+async fn of_folder_inner(
+    folder: &Path,
+    roots: Option<&[PathBuf]>,
+) -> Option<String> {
     let canon_folder = tokio::fs::canonicalize(folder).await.ok()?;
     for dir in canon_folder.ancestors() {
-        if !roots.iter().any(|root| dir.starts_with(root)) {
+        if let Some(roots) = roots
+            && !roots.iter().any(|root| dir.starts_with(root))
+        {
             break;
         }
         if let Some(git) = git_dir(dir, roots).await {
             let config_path = git.join("config");
-            let canon_config =
-                tokio::fs::canonicalize(&config_path).await.ok()?;
-            if !roots.iter().any(|root| canon_config.starts_with(root)) {
-                return None;
-            }
+            let canon_config = check_root(config_path, roots).await?;
             let config = read_text_bounded(&canon_config).await?;
             return from_config(&config);
         }
@@ -50,15 +63,21 @@ async fn read_text_bounded(path: &Path) -> Option<String> {
     String::from_utf8(bytes).ok()
 }
 
-async fn check_root(path: PathBuf, roots: &[PathBuf]) -> Option<PathBuf> {
+async fn check_root(
+    path: PathBuf,
+    roots: Option<&[PathBuf]>,
+) -> Option<PathBuf> {
     let canon = tokio::fs::canonicalize(&path).await.ok()?;
-    roots
-        .iter()
-        .any(|root| canon.starts_with(root))
-        .then_some(canon)
+    match roots {
+        Some(roots) => roots
+            .iter()
+            .any(|root| canon.starts_with(root))
+            .then_some(canon),
+        None => Some(canon),
+    }
 }
 
-async fn git_dir(dir: &Path, roots: &[PathBuf]) -> Option<PathBuf> {
+async fn git_dir(dir: &Path, roots: Option<&[PathBuf]>) -> Option<PathBuf> {
     let dot_git = dir.join(".git");
     if let Ok(meta) = tokio::fs::metadata(&dot_git).await {
         if meta.is_dir() {
@@ -90,7 +109,7 @@ async fn git_dir(dir: &Path, roots: &[PathBuf]) -> Option<PathBuf> {
     check_root(store.join(target.trim()), roots).await
 }
 
-async fn common(git: PathBuf, roots: &[PathBuf]) -> Option<PathBuf> {
+async fn common(git: PathBuf, roots: Option<&[PathBuf]>) -> Option<PathBuf> {
     let commondir = git.join("commondir");
     if let Some(checked) = check_root(commondir, roots).await
         && let Some(text) = read_text_bounded(&checked).await

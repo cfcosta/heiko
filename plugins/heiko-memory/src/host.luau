@@ -88,6 +88,28 @@ function files.remote_many(paths)
 	return out
 end
 
+-- Decodes each Claude Code encoded project name in `names` in batched
+-- `heiko.all` rounds, returning the matched directory path or nil in order.
+function files.decode_many(names)
+	if #names == 0 then
+		return {}
+	end
+	local commands = {}
+	for i, name in ipairs(names) do
+		commands[i] = heiko.cmd.files.decode_path(name)
+	end
+	local answers = batch_run(commands)
+	local out = {}
+	for i, answer in ipairs(answers) do
+		if answer.ok and type(answer.values) == "table" and type(answer.values[1]) == "string" then
+			out[i] = answer.values[1]
+		else
+			out[i] = nil
+		end
+	end
+	return out
+end
+
 -- Writes each `{ path, text }` spec in batched `heiko.all` rounds, raising
 -- the first error if any write fails.
 function files.write_many(writes)

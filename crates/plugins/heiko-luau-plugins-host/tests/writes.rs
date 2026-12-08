@@ -542,7 +542,8 @@ fn a_folder_has_its_repositorys_remote() {
                 .is_some_and(|url| url.contains("example")),
         "{plain}"
     );
-    // A folder it does not read has no remote it may see.
+    // A folder it does not read has no remote it may see when it does not
+    // declare `repository`.
     let error = call(
         &Files::new(&["~/elsewhere".to_owned()], None, None),
         "files_remote",
@@ -550,6 +551,79 @@ fn a_folder_has_its_repositorys_remote() {
     )
     .unwrap_err();
     assert!(error.contains("does not read"), "{error}");
+    // A plugin that declares `repository` (such as `heiko-memory`) resolves
+    // the remote URL of external checkouts outside `uses.files` so it can
+    // match them against heiko's managed clones, while returning an error on
+    // missing paths so callers can walk up to the nearest existing ancestor.
+    let with_repo = Files::new(&["repository".to_owned()], None, None);
+    assert_eq!(
+        call(
+            &with_repo,
+            "files_remote",
+            json!({ "path": root.join("checkout/src/deep").display().to_string() }),
+        )
+        .unwrap(),
+        origin
+    );
+    assert_eq!(
+        call(
+            &with_repo,
+            "files_remote",
+            json!({ "path": root.join("jj").display().to_string() }),
+        )
+        .unwrap(),
+        json!({
+            "url": "ssh://git@host.example:22/a/b/",
+            "normalized": "host.example/a/b",
+        })
+    );
+    let missing_err = call(
+        &with_repo,
+        "files_remote",
+        json!({ "path": root.join("checkout/does-not-exist").display().to_string() }),
+    )
+    .unwrap_err();
+    assert!(missing_err.contains("Cannot read"), "{missing_err}");
+    // `files_decode_path` decodes Claude Code encoded folder names under
+    // `$HOME` (handling `_`, `.`, and `-`) when `repository` is declared,
+    // and rejects when `repository` is not declared.
+    let special = root.join("Code/_tmp/home.nix-app");
+    std::fs::create_dir_all(&special).unwrap();
+    let canon_home = std::fs::canonicalize(root).unwrap();
+    let canon_special = std::fs::canonicalize(&special).unwrap();
+    let encoded: String = canon_special
+        .display()
+        .to_string()
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
+        .collect();
+    let with_repo_home = Files::new(&["repository".to_owned()], None, None)
+        .with_home(Some(canon_home));
+    assert_eq!(
+        call(
+            &with_repo_home,
+            "files_decode_path",
+            json!({ "encoded": encoded }),
+        )
+        .unwrap(),
+        json!(canon_special.display().to_string())
+    );
+    assert_eq!(
+        call(
+            &with_repo_home,
+            "files_decode_path",
+            json!({ "encoded": "-nonexistent-folder-path" }),
+        )
+        .unwrap(),
+        Value::Null
+    );
+    let decode_err = call(
+        &Files::new(&["~/elsewhere".to_owned()], None, None),
+        "files_decode_path",
+        json!({ "encoded": "-tmp" }),
+    )
+    .unwrap_err();
+    assert!(decode_err.contains("needs `repository`"), "{decode_err}");
     assert_eq!(
         remote::normalize("https://GitHub.com/o/n.git/"),
         Some("github.com/o/n".into())

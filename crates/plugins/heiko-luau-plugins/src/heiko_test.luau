@@ -760,6 +760,57 @@ function test.run(spec)
 			end
 			return { url = url, normalized = test.normalize_remote(url) }
 		end
+		-- Decodes a Claude Code encoded project name against the virtual
+		-- filesystem in `spec.files` (longest-first DFS).
+		fakes.files_decode_path = function(args)
+			local encoded = args.encoded
+			if type(encoded) ~= "string" or encoded == "" then
+				return json.null
+			end
+			local function encode_part(text)
+				local out = {}
+				for _, c in utf8.codes(text) do
+					local ascii = c < 128 and string.match(string.char(c), "%w") ~= nil
+					table.insert(out, ascii and string.char(c) or "-")
+				end
+				return table.concat(out)
+			end
+			local stack = { { dir = "/", rest = encoded } }
+			while #stack > 0 do
+				local frame = table.remove(stack)
+				if frame.rest == "" then
+					return frame.dir
+				end
+				if string.sub(frame.rest, 1, 1) == "-" then
+					local rest = string.sub(frame.rest, 2)
+					local entries = fakes.files_list({ path = frame.dir })
+					local fits = {}
+					for _, entry in ipairs(entries) do
+						if entry.dir then
+							local enc = encode_part(entry.name)
+							if string.sub(rest, 1, #enc) == enc then
+								local after = string.sub(rest, #enc + 1)
+								if after == "" or string.sub(after, 1, 1) == "-" then
+									table.insert(fits, { name = entry.name, len = #enc })
+								end
+							end
+						end
+					end
+					table.sort(fits, function(a, b)
+						if a.len ~= b.len then
+							return a.len > b.len
+						end
+						return a.name < b.name
+					end)
+					for j = #fits, 1, -1 do
+						local fit = fits[j]
+						local next_dir = frame.dir == "/" and ("/" .. fit.name) or (frame.dir .. "/" .. fit.name)
+						table.insert(stack, { dir = next_dir, rest = string.sub(rest, fit.len + 1) })
+					end
+				end
+			end
+			return json.null
+		end
 		-- `spec.repositories`: heiko's folder for each repository, by name.
 		fakes.files_repository = function(args)
 			return (spec.repositories or {})[args.name] or json.null

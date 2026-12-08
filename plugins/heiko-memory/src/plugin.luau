@@ -488,11 +488,23 @@ local function env_of(env, roots)
 	}
 end
 
--- What the setup step chose so far, kept in the import's folder.
-local function setup_choice()
+-- The raw setup choice persisted in `setup.json`, or nil when not saved yet.
+local function saved_setup_choice()
 	local path = host.files.roots()[memory.DATA] .. "/setup.json"
 	local ok, text = pcall(host.files.read, path)
-	return ui_import.choice(ok and json.decode(text) or nil)
+	if not ok then
+		return nil
+	end
+	local decoded, value = pcall(json.decode, text)
+	if not decoded or type(value) ~= "table" then
+		return nil
+	end
+	return ui_import.choice(value)
+end
+
+-- What the setup step chose so far, kept in the import's folder.
+local function setup_choice()
+	return saved_setup_choice() or ui_import.choice(nil)
 end
 
 -- What keeping proposals last did, for the review page to say.
@@ -945,9 +957,30 @@ local plugin = heiko.plugin({
 			return nil
 		end,
 		-- Starts what the setup step chose, when anything, and ends it.
+		-- Reads `setup.json` directly when present so a toggle followed by
+		-- an immediate click never starts with a stale `args.request`.
 		setup_start = function(args, _model, env)
-			if args.request ~= nil and args.request ~= json.null then
-				local request = table.clone(args.request)
+			local saved = saved_setup_choice()
+			local request = nil
+			if saved ~= nil then
+				local any_part = false
+				for _, on in pairs(saved.parts) do
+					if on then
+						any_part = true
+						break
+					end
+				end
+				if any_part then
+					request = {
+						parts = saved.parts,
+						others = saved.others,
+						only = (type(args.request) == "table" and args.request.only) or nil,
+					}
+				end
+			elseif args.request ~= nil and args.request ~= json.null then
+				request = table.clone(args.request)
+			end
+			if request ~= nil then
 				request.act = "import"
 				import.act(env_of(env), request)
 			end
