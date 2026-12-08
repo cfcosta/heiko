@@ -111,7 +111,7 @@ pub(super) async fn stored_view(
     if let Some(start) = start {
         view.set_base_plan(
             &record.model,
-            start.effort.as_deref().unwrap_or("auto"),
+            start.effort.as_deref().unwrap_or("medium"),
             start.access.as_deref().unwrap_or_default(),
             start.workspace.as_deref(),
         );

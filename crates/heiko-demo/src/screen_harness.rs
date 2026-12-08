@@ -7,13 +7,13 @@
 use std::{
     fmt::Write as _,
     rc::Rc,
-    sync::{mpsc, Arc, Once},
+    sync::{Arc, Once, mpsc},
 };
 
 use heiko_crdt::dot::ReplicaId;
 use heiko_luau_plugins_host::runtime::{ScreenRunner, ScreenSession};
 use heiko_ui_data::{
-    probe::{runs_out_rect, ProbeRect, ProbedBox, SCROLLER},
+    probe::{ProbeRect, ProbedBox, SCROLLER, runs_out_rect},
     theme::Palette,
 };
 use heiko_ui_kit_rune::assets::register_fonts;
@@ -21,12 +21,10 @@ use heiko_ui_plugin::tree::{Act as TreeAct, Node};
 use heiko_ui_rune::{RuneScreenRunner, RuneShellState};
 use heiko_ui_state::{
     update::HostUpdate,
-    workspace::{headless::HeadlessWorkspace, WorkspaceEvent},
+    workspace::{WorkspaceEvent, headless::HeadlessWorkspace},
 };
 use heiko_ui_tree_rune::Draw;
 use rune::{
-    col,
-    el,
     Cx,
     El,
     ElementInfo,
@@ -36,8 +34,10 @@ use rune::{
     Mods,
     Runtime,
     ScrollSpec,
+    col,
+    el,
 };
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 const DEFAULT_WIDTH: f32 = 1440.0;
 const DEFAULT_HEIGHT: f32 = 900.0;
@@ -590,10 +590,7 @@ impl RuneSession {
             "seed_catalog" => {
                 let spec = &args["spec"];
                 let mut catalog = heiko_ui_state::catalog::Catalog {
-                    agent: spec["agent"]
-                        .as_str()
-                        .unwrap_or("coder")
-                        .to_owned(),
+                    agent: spec["agent"].as_str().unwrap_or("coder").to_owned(),
                     pull_requests: spec["pull_requests"]
                         .as_bool()
                         .unwrap_or(false),
@@ -645,7 +642,7 @@ impl RuneSession {
                             &agent,
                             heiko_ui_state::models::ModelChoice::new(
                                 default_id,
-                                heiko_ui_state::models::Effort::Auto,
+                                heiko_ui_state::models::Effort::Medium,
                             ),
                         );
                     }

@@ -307,3 +307,383 @@ fn shell_state_machine_invariants(tc: TestCase) {
         .steps(80)
         .run(tc);
 }
+
+#[test]
+fn plugins_screen_shows_individual_luau_plugins_and_toggles_them() {
+    use heiko_ui_plugin::{PluginInfo, PluginValue};
+    use heiko_ui_state::{
+        catalog::Catalog,
+        route::Route,
+        update::HostUpdate,
+        workspace::WorkspaceEvent,
+    };
+    use serde_json::json;
+
+    let mut catalog = Catalog::default();
+    catalog.plugins.push(PluginInfo {
+        name: "heiko-tools".to_owned(),
+        description: "Core shell and file tools".to_owned(),
+        ..Default::default()
+    });
+    catalog.plugins.push(PluginInfo {
+        name: "heiko-luau-plugins".to_owned(),
+        description: "Plugins written in Luau: 2 active".to_owned(),
+        ..Default::default()
+    });
+    catalog.plugin_data.insert(
+        "heiko-luau-plugins".to_owned(),
+        PluginValue::from_json(json!({
+            "plugins": [
+                {
+                    "name": "heiko-memory",
+                    "description": "Keeps notes across runs",
+                    "standing": { "state": "active" },
+                    "declaration": { "accent": "purple" },
+                    "built_in": true
+                },
+                {
+                    "name": "heiko-goal",
+                    "description": "Runs until checks pass",
+                    "standing": { "state": "disabled" },
+                    "built_in": true
+                },
+                {
+                    "name": "custom-checker",
+                    "description": "Checks API contracts",
+                    "standing": { "state": "waiting", "grown": ["the `bash` tool"] },
+                    "built_in": false
+                }
+            ]
+        })),
+    );
+
+    for (label, viewport) in
+        [("desktop", (1440.0, 900.0)), ("phone", (390.0, 844.0))]
+    {
+        let mut state = RuneShellState::new_workspace(viewport.0);
+        state.apply_host_update(
+            &HostUpdate::Catalog(Box::new(catalog.clone())),
+            0,
+        );
+        state.navigate_workspace(Route::Plugins);
+        state.take_workspace_events();
+
+        let mut runner = RuneScreenRunner::new(state, viewport);
+        let boxes = runner.probed_boxes();
+
+        // Individual Luau plugins appear and the wrapper summary row is hidden.
+        assert!(
+            boxes.iter().any(|b| b.id == "plugin-heiko-tools"),
+            "{label}: Rust plugin should appear"
+        );
+        assert!(
+            boxes.iter().any(|b| b.id == "plugin-heiko-memory"),
+            "{label}: Luau plugin heiko-memory should appear"
+        );
+        assert!(
+            boxes.iter().any(|b| b.id == "plugin-heiko-goal"),
+            "{label}: disabled Luau plugin heiko-goal should appear"
+        );
+        assert!(
+            boxes.iter().any(|b| b.id == "plugin-custom-checker"),
+            "{label}: waiting Luau plugin custom-checker should appear"
+        );
+        assert!(
+            !boxes.iter().any(|b| b.id == "plugin-heiko-luau-plugins"),
+            "{label}: wrapper heiko-luau-plugins row should be hidden when individual Luau plugins are listed"
+        );
+        assert!(
+            boxes.iter().any(|b| b.text.contains("waiting for you")),
+            "{label}: waiting status note should be shown"
+        );
+
+        let overflows = runner.overflow_boxes();
+        assert!(
+            overflows.is_empty(),
+            "{label}: Plugins screen had horizontal overflow: {overflows:#?}"
+        );
+
+        // Toggling an active Luau plugin disables it and dispatches SetEnabled(false).
+        runner
+            .click("plugin-toggle-heiko-memory")
+            .expect("toggle heiko-memory off");
+        let events = runner.state_mut().take_workspace_events();
+        assert!(
+            events.iter().any(|ev| matches!(
+                ev,
+                WorkspaceEvent::PluginAct { plugin, action, .. }
+                    if plugin == "heiko-luau-plugins"
+                        && action["act"] == "set_enabled"
+                        && action["plugin"] == "heiko-memory"
+                        && action["enabled"] == false
+            )),
+            "{label}: expected PluginAct set_enabled=false for heiko-memory, got {events:?}"
+        );
+        assert!(
+            !runner
+                .state()
+                .plugins
+                .iter()
+                .find(|p| p.name == "heiko-memory")
+                .expect("heiko-memory entry")
+                .enabled,
+            "{label}: heiko-memory should optimistically flip to off"
+        );
+
+        // Toggling a disabled Luau plugin enables it and dispatches SetEnabled(true).
+        runner
+            .click("plugin-toggle-heiko-goal")
+            .expect("toggle heiko-goal on");
+        let events = runner.state_mut().take_workspace_events();
+        assert!(
+            events.iter().any(|ev| matches!(
+                ev,
+                WorkspaceEvent::PluginAct { plugin, action, .. }
+                    if plugin == "heiko-luau-plugins"
+                        && action["act"] == "set_enabled"
+                        && action["plugin"] == "heiko-goal"
+                        && action["enabled"] == true
+            )),
+            "{label}: expected PluginAct set_enabled=true for heiko-goal, got {events:?}"
+        );
+
+        // Clicking a Luau plugin row opens its detail page under heiko-luau-plugins.
+        runner
+            .click("plugin-heiko-memory")
+            .expect("open heiko-memory detail page");
+        let route_debug = runner.state().route_debug();
+        assert!(
+            route_debug.contains("heiko-luau-plugins")
+                && route_debug.contains("heiko-memory"),
+            "{label}: expected route to open heiko-memory page, got {route_debug}"
+        );
+    }
+}
+
+fn sample_clipboard_png() -> rune::clipboard::ClipboardImage {
+    rune::clipboard::ClipboardImage::from_rgba(
+        2,
+        2,
+        &[
+            255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255, 255, 255, 0, 255,
+        ],
+    )
+    .expect("valid 2x2 PNG")
+}
+
+#[test]
+fn new_run_composer_image_paste_preview_remove_and_submit() {
+    let mut runner = RuneScreenRunner::sample((1440.0, 900.0));
+    let clipboard = rune::clipboard::memory();
+    runner.use_clipboard(&clipboard);
+    runner.open(ShellRoute::NewRun);
+    runner.state_mut().drain_commands();
+
+    // Focus the composer input and paste a PNG image via Cmd/Ctrl+V.
+    runner
+        .click("composer-input")
+        .expect("focus composer-input");
+    let png = sample_clipboard_png();
+    clipboard
+        .set_content(rune::ClipboardContent::new("").with_image(png.clone()));
+    runner.send_key(KeyEvent {
+        key: Key::Command('v'),
+        mods: Mods {
+            ctrl: true,
+            ..Mods::default()
+        },
+    });
+    assert_eq!(runner.state().composer_images.len(), 1);
+    assert_eq!(runner.state().composer_images[0].label, "Image 1");
+    assert_eq!(runner.state().composer_images[0].mime_type, "image/png");
+    assert_eq!(runner.state().composer_images[0].dimensions, Some((2, 2)));
+    assert!(
+        runner
+            .elements()
+            .iter()
+            .any(|el| el.key.as_deref() == Some("composer-attachment-0")),
+        "expected attachment chip to render above composer"
+    );
+    assert!(
+        runner.overflow_boxes().is_empty(),
+        "attachment chip must not overflow desktop viewport"
+    );
+
+    // Paste a second image and remove the first via its × button.
+    runner.paste_content(rune::ClipboardContent::new("").with_image(png));
+    assert_eq!(runner.state().composer_images.len(), 2);
+    runner
+        .click("composer-attachment-remove-0")
+        .expect("click remove on first attachment");
+    assert_eq!(runner.state().composer_images.len(), 1);
+    assert_eq!(runner.state().composer_images[0].label, "Image 2");
+
+    // Submit and verify ShellCommand::NewRun carries the image and clears draft.
+    runner.set_composer("Inspect this screenshot");
+    runner.click("composer-submit").expect("click Start run");
+
+    assert!(
+        runner.state().composer_images.is_empty(),
+        "attached images must clear after submit"
+    );
+    let commands = runner.state_mut().drain_commands();
+    assert!(
+        commands.iter().any(|cmd| matches!(
+            cmd,
+            ShellCommand::NewRun { prompt, images, .. }
+                if prompt == "Inspect this screenshot"
+                    && images.len() == 1
+                    && images[0].mime_type == "image/png"
+                    && !images[0].data.is_empty()
+        )),
+        "expected ShellCommand::NewRun with attached image, got {commands:?}"
+    );
+}
+
+#[test]
+fn workspace_new_run_and_run_chat_submit_pasted_images() {
+    use heiko_ui_state::{
+        route::Route,
+        update::HostUpdate,
+        view::RunView,
+        workspace::{WorkspaceEvent, headless::HeadlessWorkspace},
+    };
+
+    let mut ws =
+        HeadlessWorkspace::new(heiko_crdt::dot::ReplicaId::from_bytes([7; 16]));
+    let run_id = heiko_agent::tool::RunId("run-img-1".into());
+    let mut run = RunView::new(
+        run_id.clone(),
+        "Image chat test",
+        "coder",
+        "claude-sonnet-4",
+    );
+    run.project = heiko_ui_plugin::ProjectId::from("heiko");
+    ws.apply(&HostUpdate::Run(Box::new(run)), 1);
+    ws.navigate(Route::NewRun);
+
+    let state = RuneShellState::from_workspace(ws, 1440.0);
+    let mut runner = RuneScreenRunner::new(state, (1440.0, 900.0));
+    let clipboard = rune::clipboard::memory();
+    runner.use_clipboard(&clipboard);
+    runner.state_mut().take_workspace_events();
+
+    // 1. Unfocused image paste on NewRun (via root on_paste_content) + image-only submit.
+    let png = sample_clipboard_png();
+    runner
+        .paste_content(rune::ClipboardContent::new("").with_image(png.clone()));
+    assert_eq!(runner.state().composer_images.len(), 1);
+    runner
+        .click("composer-submit")
+        .expect("submit image-only NewRun");
+    assert!(runner.state().composer_images.is_empty());
+
+    let events = runner.state_mut().take_workspace_events();
+    assert!(
+        events.iter().any(|ev| matches!(
+            ev,
+            WorkspaceEvent::NewRun { prompt, images, .. }
+                if prompt.is_empty()
+                    && images.len() == 1
+                    && images[0].mime_type == "image/png"
+                    && !images[0].data.is_empty()
+        )),
+        "expected WorkspaceEvent::NewRun with image, got {events:?}"
+    );
+
+    // 2. Navigate to Run chat, focus composer, paste image via Cmd/Ctrl+V, submit.
+    runner
+        .state_mut()
+        .navigate_workspace(Route::Run(run_id.clone()));
+    runner.settle();
+    runner.state_mut().take_workspace_events();
+
+    runner
+        .click("composer-input")
+        .expect("focus Run chat composer-input");
+    clipboard.set_content(rune::ClipboardContent::new("").with_image(png));
+    runner.send_key(KeyEvent {
+        key: Key::Command('v'),
+        mods: Mods {
+            ctrl: true,
+            ..Mods::default()
+        },
+    });
+    assert_eq!(runner.state().composer_images.len(), 1);
+    assert!(
+        runner
+            .elements()
+            .iter()
+            .any(|el| el.key.as_deref() == Some("composer-attachment-0")),
+        "expected attachment chip in Run chat composer"
+    );
+    runner.set_composer("Check this error");
+    runner
+        .click("composer-submit")
+        .expect("submit Run chat message");
+    assert!(runner.state().composer_images.is_empty());
+
+    let events = runner.state_mut().take_workspace_events();
+    assert!(
+        events.iter().any(|ev| matches!(
+            ev,
+            WorkspaceEvent::Say { run, text, images, .. }
+                if *run == run_id
+                    && text == "Check this error"
+                    && images.len() == 1
+                    && images[0].mime_type == "image/png"
+                    && !images[0].data.is_empty()
+        )),
+        "expected WorkspaceEvent::Say with image, got {events:?}"
+    );
+}
+
+#[test]
+fn composer_plain_text_paste_image_file_paste_and_clear_command() {
+    let mut runner = RuneScreenRunner::sample((390.0, 844.0));
+    let clipboard = rune::clipboard::memory();
+    runner.use_clipboard(&clipboard);
+    runner.open(ShellRoute::NewRun);
+
+    // Plain text paste still inserts into the text input without attaching images.
+    runner
+        .click("composer-input")
+        .expect("focus composer-input");
+    clipboard.set_text("hello from clipboard");
+    runner.send_key(KeyEvent {
+        key: Key::Command('v'),
+        mods: Mods {
+            ctrl: true,
+            ..Mods::default()
+        },
+    });
+    assert_eq!(runner.state().composer_text(), "hello from clipboard");
+    assert!(runner.state().composer_images.is_empty());
+
+    // Pasting a copied image file path attaches it with its filename and MIME type.
+    let tmp_dir = std::env::temp_dir();
+    let img_path =
+        tmp_dir.join(format!("heiko-paste-test-{}.png", std::process::id()));
+    let png = sample_clipboard_png();
+    std::fs::write(&img_path, png.png()).expect("write temp png");
+
+    runner.paste_content(
+        rune::ClipboardContent::new("").with_files([img_path.clone()]),
+    );
+    let _ = std::fs::remove_file(&img_path);
+
+    assert_eq!(runner.state().composer_images.len(), 1);
+    assert!(runner.state().composer_images[0].label.ends_with(".png"));
+    assert_eq!(runner.state().composer_images[0].mime_type, "image/png");
+    assert_eq!(runner.state().composer_images[0].dimensions, Some((2, 2)));
+    assert!(
+        runner.overflow_boxes().is_empty(),
+        "attachment chip must not overflow phone viewport"
+    );
+
+    // `/clear` clears both composer text and attached images.
+    runner.set_composer("/clear");
+    runner.click("composer-submit").expect("submit /clear");
+    assert!(runner.state().composer_text().is_empty());
+    assert!(runner.state().composer_images.is_empty());
+}

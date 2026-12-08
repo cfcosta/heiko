@@ -771,7 +771,7 @@ fn start_turn(
 ) {
     let failed = done.clone();
     let (failed_run, by) = (chat.clone(), turn.by);
-    let effort = Effort::parse(&turn.effort).unwrap_or(Effort::Auto);
+    let effort = Effort::parse(&turn.effort).unwrap_or(Effort::Medium);
     let choice = ModelChoice::new(turn.model.clone(), effort);
     spawn_host_job(
         host,

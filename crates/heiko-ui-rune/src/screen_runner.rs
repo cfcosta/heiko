@@ -169,6 +169,20 @@ impl RuneScreenRunner {
         self.settle();
     }
 
+    /// Attaches a headless [`rune::clipboard::MemoryClipboard`] to the runtime.
+    pub fn use_clipboard(
+        &mut self,
+        clipboard: &rune::clipboard::MemoryClipboard,
+    ) {
+        self.runtime.use_clipboard(clipboard);
+    }
+
+    /// Dispatches a rich clipboard paste through Rune's paste routing and renders.
+    pub fn paste_content(&mut self, content: rune::ClipboardContent) {
+        self.runtime.paste_content(content);
+        self.settle();
+    }
+
     /// Sets the composer text and re-renders so submit buttons / slash popovers update.
     pub fn set_composer(&mut self, text: impl Into<String>) {
         self.runtime.state.set_composer_text(text);

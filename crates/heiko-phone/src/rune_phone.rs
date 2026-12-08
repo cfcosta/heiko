@@ -29,7 +29,7 @@ use heiko_ui_rune::{
     view,
 };
 use heiko_ui_state::{
-    models::{Effort, ModelChoice},
+    models::ModelChoice,
     pairing::{PairRequest, PairingUpdate},
     remote::{Platform, RemoteChannels, RemoteOut, drive},
     route::Route,
@@ -230,7 +230,11 @@ impl PhoneRuneState {
         let choice = default_model_choice(&self.shell);
         for command in commands {
             match command {
-                ShellCommand::NewRun { project_id, prompt } => {
+                ShellCommand::NewRun {
+                    project_id,
+                    prompt,
+                    images,
+                } => {
                     let project = project_id
                         .or_else(|| self.shell.selected_project.clone())
                         .map(ProjectId)
@@ -239,16 +243,26 @@ impl PhoneRuneState {
                         prompt,
                         model: choice.clone(),
                         project,
-                        images: Vec::new(),
+                        images: images
+                            .into_iter()
+                            .map(heiko_ui_rune::ComposerImage::into_image_content)
+                            .collect(),
                         issue: None,
                     });
                 }
-                ShellCommand::SendMessage { run_id, prompt } => {
+                ShellCommand::SendMessage {
+                    run_id,
+                    prompt,
+                    images,
+                } => {
                     remote.events_tx.send(WorkspaceEvent::Say {
                         run: AgentRunId(run_id.into()),
                         text: prompt,
                         model: choice.clone(),
-                        images: Vec::new(),
+                        images: images
+                            .into_iter()
+                            .map(heiko_ui_rune::ComposerImage::into_image_content)
+                            .collect(),
                         class_a: None,
                     });
                 }
@@ -459,7 +473,7 @@ fn default_model_choice(state: &RuneShellState) -> ModelChoice {
         .or_else(|| state.models.first())
         .map(|m| m.id.clone())
         .unwrap_or_default();
-    ModelChoice::new(model, Effort::Auto)
+    ModelChoice::new(model, state.selected_effort)
 }
 
 #[cfg(test)]

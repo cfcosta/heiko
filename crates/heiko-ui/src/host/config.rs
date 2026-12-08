@@ -748,7 +748,7 @@ pub(super) async fn load_settings(
         .unwrap_or_else(|| {
             let mut settings = ModelSettings::default();
             settings
-                .set_default("coder", ModelChoice::new(model, Effort::Auto));
+                .set_default("coder", ModelChoice::new(model, Effort::Medium));
             settings
         })
 }

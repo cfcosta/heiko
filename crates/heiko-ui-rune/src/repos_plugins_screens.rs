@@ -1,5 +1,7 @@
 //! Repositories and Plugins screens.
 
+use std::collections::BTreeMap;
+
 use heiko_ui_data::theme::Palette;
 use heiko_ui_kit_rune::{
     pieces::{self, BtnKind, BtnSize},
@@ -15,38 +17,49 @@ use rune::{Cursor, El, col, row, text};
 
 use crate::{
     screens::page_shell,
-    state::{RuneShellState, ShellAction, ShellLayout},
+    state::{PluginEntry, RuneShellState, ShellAction, ShellLayout},
 };
 
-pub(crate) fn plugins_screen(
-    s: &RuneShellState,
-    layout: ShellLayout,
-    t: &Theme,
-) -> El {
-    let p = Palette::HEIKO;
-    let mut rows = col().w_full().min_w(0.0).gap(sp(2.0));
+fn plugin_card(plugin: &PluginEntry, p: &Palette, t: &Theme) -> El {
+    let open_name = plugin.name.clone();
+    let toggle_name = plugin.name.clone();
+    let is_luau = plugin.is_luau;
+    let accent = p
+        .roles
+        .plugin_with(&plugin.name, plugin.accent)
+        .unwrap_or(p.accent_text);
+    let status_label = if plugin.enabled { "on" } else { "off" };
+    let summary_text = match (plugin.summary.is_empty(), &plugin.status_note) {
+        (false, Some(note)) => format!("{} · {note}", plugin.summary),
+        (true, Some(note)) => note.clone(),
+        (_, None) => plugin.summary.clone(),
+    };
 
-    for plugin in &s.plugins {
-        let open_name = plugin.name.clone();
-        let toggle_name = plugin.name.clone();
-        let accent = p
-            .roles
-            .plugin_with(&plugin.name, plugin.accent)
-            .unwrap_or(p.accent_text);
-        let status_label = if plugin.enabled { "on" } else { "off" };
-
-        let open_area = col()
-            .key(format!("plugin-{}", plugin.name))
-            .role("button")
-            .label(plugin.name.clone())
-            .focusable(true)
-            .grow(1.0)
-            .min_w(0.0)
-            .gap(sp(0.5))
-            .cursor(Cursor::Pointer)
-            .on_press(move |state: &mut RuneShellState| {
-                if state.workspace_backed
-                    && let Some(erased) = registry().get(&open_name)
+    let open_area = col()
+        .key(format!("plugin-{}", plugin.name))
+        .role("button")
+        .label(plugin.name.clone())
+        .focusable(true)
+        .grow(1.0)
+        .min_w(0.0)
+        .gap(sp(0.5))
+        .cursor(Cursor::Pointer)
+        .on_press(move |state: &mut RuneShellState| {
+            if state.workspace_backed {
+                if is_luau {
+                    let mut params = BTreeMap::new();
+                    params.insert(
+                        heiko_ui_plugin::ENTRY.to_owned(),
+                        open_name.clone(),
+                    );
+                    state.navigate_workspace(Route::Plugin {
+                        plugin: "heiko-luau-plugins".to_owned(),
+                        page: "luau-plugins".to_owned(),
+                        params,
+                    });
+                    return;
+                }
+                if let Some(erased) = registry().get(&open_name)
                     && let Some(first_page) = erased.pages().first()
                 {
                     state.navigate_workspace(Route::Plugin {
@@ -56,67 +69,97 @@ pub(crate) fn plugins_screen(
                     });
                     return;
                 }
-                state.apply(ShellAction::TogglePlugin(open_name.clone()));
-            })
-            .child(
-                text(&plugin.name)
-                    .font(text_style(Type::NAME))
-                    .color(kit_color(accent))
-                    .truncate(),
-            )
-            .child(
-                text(&plugin.summary)
-                    .font(text_style(Type::CAPTION))
-                    .color(t.muted)
-                    .wrap(),
-            );
+            }
+            state.apply(ShellAction::TogglePlugin(open_name.clone()));
+        })
+        .child(
+            text(&plugin.name)
+                .font(text_style(Type::NAME))
+                .color(kit_color(accent))
+                .truncate(),
+        )
+        .child(
+            text(summary_text)
+                .font(text_style(Type::CAPTION))
+                .color(t.muted)
+                .wrap(),
+        );
 
-        let toggle_pill = row()
-            .key(format!("plugin-toggle-{}", plugin.name))
-            .role("button")
-            .label(status_label)
-            .focusable(true)
-            .center()
-            .h(size::PILL)
-            .min_w(sp(9.0))
-            .px(sp(2.0))
-            .radius(radius::TAG)
-            .fill(if plugin.enabled { t.card } else { t.bg })
-            .border(
-                size::LINE,
-                if plugin.enabled {
-                    t.green
-                } else {
-                    t.border_strong
-                },
-            )
-            .hover_fill(t.raised)
-            .cursor(Cursor::Pointer)
-            .on_press(move |state: &mut RuneShellState| {
-                state.apply(ShellAction::TogglePlugin(toggle_name.clone()));
-            })
-            .child(
-                text(status_label)
-                    .font(text_style(Type::COUNT))
-                    .color(if plugin.enabled { t.green } else { t.dim }),
-            );
+    let toggle_pill = row()
+        .key(format!("plugin-toggle-{}", plugin.name))
+        .role("button")
+        .label(status_label)
+        .focusable(true)
+        .center()
+        .h(size::PILL)
+        .min_w(sp(9.0))
+        .px(sp(2.0))
+        .radius(radius::TAG)
+        .fill(if plugin.enabled { t.card } else { t.bg })
+        .border(
+            size::LINE,
+            if plugin.enabled {
+                t.green
+            } else {
+                t.border_strong
+            },
+        )
+        .hover_fill(t.raised)
+        .cursor(Cursor::Pointer)
+        .on_press(move |state: &mut RuneShellState| {
+            state.apply(ShellAction::TogglePlugin(toggle_name.clone()));
+        })
+        .child(
+            text(status_label)
+                .font(text_style(Type::COUNT))
+                .color(if plugin.enabled { t.green } else { t.dim }),
+        );
 
+    row()
+        .w_full()
+        .min_w(0.0)
+        .min_h(size::SETTING_ROW)
+        .px(sp(3.5))
+        .py(sp(2.5))
+        .center_y()
+        .justify_between()
+        .gap(sp(2.0))
+        .radius(radius::CARD)
+        .fill(t.card)
+        .border(size::LINE, t.border)
+        .child(open_area)
+        .child(toggle_pill)
+}
+
+pub(crate) fn plugins_screen(
+    s: &RuneShellState,
+    layout: ShellLayout,
+    t: &Theme,
+) -> El {
+    let p = Palette::HEIKO;
+    let mut rows = col().w_full().min_w(0.0).gap(sp(2.0));
+
+    let has_rust = s.plugins.iter().any(|plugin| !plugin.is_luau);
+    let has_luau = s.plugins.iter().any(|plugin| plugin.is_luau);
+
+    if has_rust && has_luau {
+        rows = rows.child(pieces::sub_heading("Built-in", t));
+        for plugin in s.plugins.iter().filter(|plugin| !plugin.is_luau) {
+            rows = rows.child(plugin_card(plugin, &p, t));
+        }
         rows = rows.child(
             row()
                 .w_full()
-                .min_w(0.0)
-                .min_h(size::SETTING_ROW)
-                .px(sp(3.5))
-                .py(sp(2.5))
-                .center_y()
-                .justify_between()
-                .gap(sp(2.0))
-                .radius(radius::CARD)
-                .fill(t.card)
-                .border(size::LINE, t.border)
-                .child(open_area)
-                .child(toggle_pill),
+                .mt(sp(2.0))
+                .child(pieces::sub_heading("Luau plugins", t)),
         );
+        for plugin in s.plugins.iter().filter(|plugin| plugin.is_luau) {
+            rows = rows.child(plugin_card(plugin, &p, t));
+        }
+    } else {
+        for plugin in &s.plugins {
+            rows = rows.child(plugin_card(plugin, &p, t));
+        }
     }
 
     page_shell(layout, "Plugins", rows, t)

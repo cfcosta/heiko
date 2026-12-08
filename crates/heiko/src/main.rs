@@ -37,7 +37,7 @@ use heiko_ui_rune::{
 };
 use heiko_ui_state::{
     catalog::Catalog,
-    models::{Effort, ModelChoice},
+    models::ModelChoice,
     setup::SetupStep,
     update::HostUpdate,
     workspace::WorkspaceEvent,
@@ -419,7 +419,7 @@ fn default_model_choice(state: &RuneShellState) -> ModelChoice {
         .or_else(|| state.models.first())
         .map(|m| m.id.clone())
         .unwrap_or_default();
-    ModelChoice::new(model, Effort::Auto)
+    ModelChoice::new(model, state.selected_effort)
 }
 
 fn forward_shell_commands(
@@ -433,7 +433,11 @@ fn forward_shell_commands(
     let choice = default_model_choice(state);
     for command in commands {
         match command {
-            ShellCommand::NewRun { project_id, prompt } => {
+            ShellCommand::NewRun {
+                project_id,
+                prompt,
+                images,
+            } => {
                 let project = project_id
                     .or_else(|| state.selected_project.clone())
                     .map(ProjectId)
@@ -442,16 +446,26 @@ fn forward_shell_commands(
                     prompt,
                     model: choice.clone(),
                     project,
-                    images: Vec::new(),
+                    images: images
+                        .into_iter()
+                        .map(heiko_ui_rune::ComposerImage::into_image_content)
+                        .collect(),
                     issue: None,
                 });
             }
-            ShellCommand::SendMessage { run_id, prompt } => {
+            ShellCommand::SendMessage {
+                run_id,
+                prompt,
+                images,
+            } => {
                 events_tx.send(WorkspaceEvent::Say {
                     run: AgentRunId(run_id.into()),
                     text: prompt,
                     model: choice.clone(),
-                    images: Vec::new(),
+                    images: images
+                        .into_iter()
+                        .map(heiko_ui_rune::ComposerImage::into_image_content)
+                        .collect(),
                     class_a: None,
                 });
             }

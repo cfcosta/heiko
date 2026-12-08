@@ -7,7 +7,7 @@ use heiko_agent::{
     tool::RunId as AgentRunId,
 };
 use heiko_crdt::dot::ReplicaId;
-use heiko_ui_data::theme::{Palette, ToolKind};
+use heiko_ui_data::theme::{Accent, Palette, ToolKind};
 use heiko_ui_plugin::{ProjectId, tree::Node};
 use heiko_ui_state::{
     attention::{Attention, Facts, Status as AttentionStatus},
@@ -164,15 +164,35 @@ impl RuneAppBridge {
             ShellAction::ActivateModel(id) => Some(id.clone()),
             _ => None,
         };
+        let set_effort = match &action {
+            ShellAction::SetEffort(effort) => Some(*effort),
+            _ => None,
+        };
         self.shell.apply(action);
         if let Some(model_id) = activated_model {
             let agent = self.default_agent_name();
-            let choice = self
-                .workspace
+            let choice =
+                self.workspace.synced.catalog.models.fit(ModelChoice::new(
+                    model_id,
+                    self.shell.selected_effort,
+                ));
+            self.workspace
                 .synced
                 .catalog
                 .models
-                .fit(ModelChoice::new(model_id, Effort::Auto));
+                .settings
+                .set_default(&agent, choice.clone());
+            events.push(WorkspaceEvent::SetDefaultModel {
+                agent,
+                choice,
+                class_a: None,
+            });
+        }
+        if let Some(effort) = set_effort {
+            let agent = self.default_agent_name();
+            let mut choice =
+                self.workspace.synced.catalog.models.default_for(&agent);
+            choice.effort = effort;
             self.workspace
                 .synced
                 .catalog
@@ -201,7 +221,11 @@ impl RuneAppBridge {
         let mut events = Vec::with_capacity(commands.len());
         for command in commands {
             match command {
-                ShellCommand::NewRun { project_id, prompt } => {
+                ShellCommand::NewRun {
+                    project_id,
+                    prompt,
+                    images,
+                } => {
                     if let Some(clear_ev) =
                         self.workspace.clear_composer_draft(now_nanos)
                     {
@@ -213,11 +237,20 @@ impl RuneAppBridge {
                         prompt,
                         model,
                         project,
-                        images: Vec::new(),
+                        images: images
+                            .into_iter()
+                            .map(
+                                crate::state::ComposerImage::into_image_content,
+                            )
+                            .collect(),
                         issue: None,
                     });
                 }
-                ShellCommand::SendMessage { run_id, prompt } => {
+                ShellCommand::SendMessage {
+                    run_id,
+                    prompt,
+                    images,
+                } => {
                     if let Some(clear_ev) =
                         self.workspace.clear_composer_draft(now_nanos)
                     {
@@ -228,7 +261,12 @@ impl RuneAppBridge {
                         run: AgentRunId(run_id.into()),
                         text: prompt,
                         model,
-                        images: Vec::new(),
+                        images: images
+                            .into_iter()
+                            .map(
+                                crate::state::ComposerImage::into_image_content,
+                            )
+                            .collect(),
                         class_a: None,
                     });
                 }
@@ -468,8 +506,10 @@ impl RuneAppBridge {
     fn active_model_choice(&self) -> ModelChoice {
         let models = &self.workspace.synced.catalog.models;
         if let Some(active) = self.shell.models.iter().find(|m| m.active) {
-            return models
-                .fit(ModelChoice::new(active.id.clone(), Effort::Auto));
+            return models.fit(ModelChoice::new(
+                active.id.clone(),
+                self.shell.selected_effort,
+            ));
         }
         models.default_for(&self.default_agent_name())
     }
@@ -543,7 +583,12 @@ pub(crate) fn project_workspace_into_shell(
     } else {
         catalog.agent.as_str()
     };
-    let active_model = catalog.models.default_for(default_agent).model;
+    let default_choice = catalog.models.default_for(default_agent);
+    let active_model = default_choice.model;
+    shell.selected_effort = match default_choice.effort {
+        Effort::Auto => Effort::Medium,
+        effort => effort,
+    };
     shell.models = catalog
         .models
         .options
@@ -565,16 +610,23 @@ pub(crate) fn project_workspace_into_shell(
         })
         .collect();
 
-    shell.plugins = catalog
+    let luau_entries = luau_plugin_entries(catalog);
+    let has_luau = !luau_entries.is_empty();
+    let mut plugins: Vec<PluginEntry> = catalog
         .plugins
         .iter()
+        .filter(|plugin| !(has_luau && plugin.name == "heiko-luau-plugins"))
         .map(|plugin| PluginEntry {
             name: plugin.name.clone(),
             summary: plugin.description.clone(),
             enabled: true,
             accent: plugin.accent,
+            is_luau: false,
+            status_note: plugin.note.as_ref().map(|n| n.text.clone()),
         })
         .collect();
+    plugins.extend(luau_entries);
+    shell.plugins = plugins;
 
     let person = if catalog.person.trim().is_empty() {
         "you"
@@ -689,6 +741,85 @@ pub fn shell_route_to_workspace(route: &ShellRoute) -> Route {
         ShellRoute::Setup => Route::Setup(SetupStep::Welcome),
         ShellRoute::Pairing => Route::Pair(PairStep::Welcome),
     }
+}
+
+fn luau_plugin_entries(catalog: &Catalog) -> Vec<PluginEntry> {
+    if let Some(overview) = catalog.plugin_data.get("heiko-luau-plugins")
+        && let Some(entries) =
+            overview.json().get("plugins").and_then(|v| v.as_array())
+        && !entries.is_empty()
+    {
+        let mut out = Vec::with_capacity(entries.len());
+        for entry in entries {
+            let Some(name) = entry
+                .get("name")
+                .and_then(|v| v.as_str())
+                .filter(|s| !s.is_empty())
+            else {
+                continue;
+            };
+            let description = entry
+                .get("description")
+                .and_then(|v| v.as_str())
+                .unwrap_or_default()
+                .to_owned();
+            let standing = entry
+                .get("standing")
+                .and_then(|s| s.get("state"))
+                .and_then(|s| s.as_str())
+                .unwrap_or("active");
+            let enabled = standing != "disabled";
+            let status_note = match standing {
+                "waiting" => Some("waiting for you".to_owned()),
+                "failing" => Some("tests failing".to_owned()),
+                "broken" => Some("does not load".to_owned()),
+                _ => None,
+            };
+            let accent: Option<Accent> = entry
+                .get("declaration")
+                .and_then(|d| d.get("accent"))
+                .and_then(|a| serde_json::from_value(a.clone()).ok());
+            out.push(PluginEntry {
+                name: name.to_owned(),
+                summary: description,
+                enabled,
+                accent,
+                is_luau: true,
+                status_note,
+            });
+        }
+        return out;
+    }
+
+    catalog
+        .plugins
+        .iter()
+        .find(|p| p.name == "heiko-luau-plugins")
+        .map(|host| {
+            host.entries
+                .iter()
+                .map(|entry| {
+                    let is_disabled = entry
+                        .note
+                        .as_ref()
+                        .is_some_and(|n| n.text == "disabled");
+                    let status_note = entry
+                        .note
+                        .as_ref()
+                        .filter(|n| n.text != "disabled")
+                        .map(|n| n.text.clone());
+                    PluginEntry {
+                        name: entry.name.clone(),
+                        summary: entry.description.clone(),
+                        enabled: !is_disabled,
+                        accent: entry.accent,
+                        is_luau: true,
+                        status_note,
+                    }
+                })
+                .collect()
+        })
+        .unwrap_or_default()
 }
 
 fn resolve_run_project(catalog: &Catalog, run: &RunView) -> ProjectId {

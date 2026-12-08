@@ -11,7 +11,9 @@ use heiko_ai::responses::request::ReasoningEffort;
 use serde::{Deserialize, Serialize};
 
 /// The reasoning effort a run asks for.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(
+    Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize,
+)]
 #[serde(rename_all = "lowercase")]
 pub enum Effort {
     /// The model's default, or what a reasoning plugin picks.
@@ -19,6 +21,7 @@ pub enum Effort {
     None,
     Minimal,
     Low,
+    #[default]
     Medium,
     High,
     Xhigh,
@@ -76,10 +79,25 @@ impl Effort {
     }
 }
 
+/// Backwards-compatible deserializer for [`ModelChoice::effort`]: treats
+/// missing, `null`, or legacy `"auto"` values as [`Effort::Medium`].
+fn deserialize_effort_compat<'de, D>(
+    deserializer: D,
+) -> Result<Effort, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    match Option::<Effort>::deserialize(deserializer)? {
+        None | Some(Effort::Auto) => Ok(Effort::Medium),
+        Some(effort) => Ok(effort),
+    }
+}
+
 /// A model and the effort to run it at.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct ModelChoice {
     pub model: String,
+    #[serde(default, deserialize_with = "deserialize_effort_compat")]
     pub effort: Effort,
 }
 
@@ -108,11 +126,11 @@ impl ModelChoice {
     }
 }
 
-/// No model named, at auto: the provider's first model, once
+/// No model named, at medium effort: the provider's first model, once
 /// [`Models::fit`] reads it.
 impl Default for ModelChoice {
     fn default() -> Self {
-        Self::new(String::new(), Effort::Auto)
+        Self::new(String::new(), Effort::Medium)
     }
 }
 
@@ -349,9 +367,16 @@ mod tests {
             tc.draw(gs::subsequences(vec!["coder", "reviewer", "triage"]))
         {
             let model = tc.draw(gs::sampled_from(ids.clone()));
-            let effort = tc.draw(
-                gs::sampled_from(models.efforts(&model)).print_as_debug(),
-            );
+            let concrete: Vec<Effort> = models
+                .efforts(&model)
+                .into_iter()
+                .filter(|effort| *effort != Effort::Auto)
+                .collect();
+            let effort = if concrete.is_empty() {
+                Effort::Medium
+            } else {
+                tc.draw(gs::sampled_from(concrete).print_as_debug())
+            };
             let choice = ModelChoice::new(model, effort);
             settings.set_default(agent, choice.clone());
             chosen.push((agent, choice));
@@ -574,9 +599,47 @@ mod tests {
             .settings
             .set_default("coder", ModelChoice::new("gpt-5.5", Effort::Auto));
         assert_eq!(models.default_for("coder").model, first);
-        models
-            .settings
-            .set_default("coder", ModelChoice::new("gpt-6-luna", Effort::Auto));
+        models.settings.set_default(
+            "coder",
+            ModelChoice::new("gpt-6-luna", Effort::Medium),
+        );
         assert_eq!(models.default_for("coder").model, "gpt-6-luna");
+    }
+
+    #[test]
+    fn effort_defaults_to_medium_and_migrates_legacy_auto_or_null() {
+        assert_eq!(Effort::default(), Effort::Medium);
+        assert_eq!(ModelChoice::default().effort, Effort::Medium);
+
+        let from_auto: ModelChoice =
+            serde_json::from_str(r#"{"model":"gpt-5.5","effort":"auto"}"#)
+                .unwrap();
+        assert_eq!(from_auto, ModelChoice::new("gpt-5.5", Effort::Medium));
+
+        let from_null: ModelChoice =
+            serde_json::from_str(r#"{"model":"gpt-5.5","effort":null}"#)
+                .unwrap();
+        assert_eq!(from_null, ModelChoice::new("gpt-5.5", Effort::Medium));
+
+        let from_missing: ModelChoice =
+            serde_json::from_str(r#"{"model":"gpt-5.5"}"#).unwrap();
+        assert_eq!(from_missing, ModelChoice::new("gpt-5.5", Effort::Medium));
+
+        let from_high: ModelChoice =
+            serde_json::from_str(r#"{"model":"gpt-5.5","effort":"high"}"#)
+                .unwrap();
+        assert_eq!(from_high, ModelChoice::new("gpt-5.5", Effort::High));
+
+        let legacy_settings: ModelSettings = serde_json::from_str(
+            r#"{"defaults":[["coder",{"model":"gpt-5.5","effort":"auto"}]]}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            legacy_settings.defaults,
+            vec![(
+                "coder".to_owned(),
+                ModelChoice::new("gpt-5.5", Effort::Medium)
+            )]
+        );
     }
 }

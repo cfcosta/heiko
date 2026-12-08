@@ -506,7 +506,7 @@ mod tests {
                     ]));
                     state.set_model_default(
                         "coder",
-                        ModelChoice::new(model, Effort::Auto),
+                        ModelChoice::new(model, Effort::Medium),
                         rep,
                         stamp,
                     );

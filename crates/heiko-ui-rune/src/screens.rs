@@ -21,6 +21,7 @@ use heiko_ui_kit_rune::{
 use heiko_ui_plugin::{
     points::{self, AtAnchor, AtApp, AtCard, AtMessage, AtProject, AtRun},
     step::{Receipt, Step},
+    tree::{Node, StepState, Tone as TreeTone, open_key},
 };
 use heiko_ui_state::{
     pairing::PairStep,
@@ -38,14 +39,19 @@ use rune::{
     el,
     hairline,
     row,
-    spacer,
     text,
     text_input,
     tok,
 };
 
 use crate::{
-    plugins::{contributions_by, drawn_point, plugin_tree, with_plugin},
+    plugins::{
+        contributions_by,
+        drawn_point,
+        handle_plugin_act,
+        plugin_tree,
+        with_plugin,
+    },
     setup_screen::render_setup_shell,
     state::{
         InboxItem,
@@ -1221,7 +1227,6 @@ fn composer_bar(
             .border(size::LINE, t.border_strong)
             .motion(tok::motion::SNAPPY);
         let efforts = [
-            heiko_ui_state::models::Effort::Auto,
             heiko_ui_state::models::Effort::Low,
             heiko_ui_state::models::Effort::Medium,
             heiko_ui_state::models::Effort::High,
@@ -1446,9 +1451,66 @@ fn composer_bar(
         .on_edit(edit_access(|state: &mut RuneShellState| {
             &mut state.composer
         }))
+        .on_input_paste(|state: &mut RuneShellState, content, _tx| {
+            state.attach_clipboard_content(content)
+        })
         .on_submit(|state: &mut RuneShellState, _tx| {
             state.apply(ShellAction::SubmitPrompt);
         });
+
+    let input_area = if s.composer_images.is_empty() {
+        field
+    } else {
+        let mut chips = row()
+            .key("composer-attachments")
+            .w_full()
+            .min_w(0.0)
+            .flex_wrap()
+            .gap(sp(1.5))
+            .mb(sp(2.0));
+        for (idx, img) in s.composer_images.iter().enumerate() {
+            let meta = img.size_label();
+            let chip = row()
+                .key(format!("composer-attachment-{idx}"))
+                .min_w(0.0)
+                .center_y()
+                .gap(sp(1.5))
+                .py(sp(1.0))
+                .pl(sp(2.0))
+                .pr(sp(1.5))
+                .fill(t.panel)
+                .border(size::LINE, t.border)
+                .radius(radius::CONTROL)
+                .child(
+                    text(&img.label)
+                        .font(text_style(Type::CONTROL))
+                        .color(t.text)
+                        .max_w(180.0)
+                        .truncate(),
+                )
+                .child(text(meta).font(text_style(Type::SMALL)).color(t.dim))
+                .child(
+                    el().key(format!("composer-attachment-remove-{idx}"))
+                        .role("button")
+                        .label(format!("Remove {}", img.label))
+                        .focusable(true)
+                        .cursor(Cursor::Pointer)
+                        .px(sp(1.0))
+                        .radius(radius::CONTROL)
+                        .hover_fill(t.card)
+                        .on_press(move |state: &mut RuneShellState| {
+                            state.apply(ShellAction::RemoveComposerImage(idx));
+                        })
+                        .child(
+                            text("×")
+                                .font(text_style(Type::CONTROL))
+                                .color(t.muted),
+                        ),
+                );
+            chips = chips.child(chip);
+        }
+        col().w_full().min_w(0.0).child(chips).child(field)
+    };
 
     let model_btn = pieces::word(&model, t)
         .key("composer-model-picker")
@@ -1574,7 +1636,7 @@ fn composer_bar(
     actions.push(submit_btn);
 
     let shell =
-        pieces::composer_shell(field, sentence, hints, actions, look, t)
+        pieces::composer_shell(input_area, sentence, hints, actions, look, t)
             .mt(0.0)
             .mb(0.0);
 
@@ -1744,17 +1806,20 @@ fn workspace_run_screen(
                     s, &run, card, thread_w, is_phone, t,
                 ));
             }
-            Item::Anchor { key, .. } => {
+            Item::Anchor { key, by, .. } => {
                 let at_anchor = AtAnchor {
                     run: run.info(),
                     key: key.clone(),
                     index: idx,
                 };
-                for extra in
-                    drawn_point(s, points::TRANSCRIPT, &at_anchor, thread_w)
-                {
-                    feed_items.push(extra);
-                }
+                feed_items.extend(render_transcript_anchor(
+                    s,
+                    &at_anchor,
+                    by.as_deref(),
+                    thread_w,
+                    is_phone,
+                    t,
+                ));
             }
             _ => {}
         }
@@ -2001,6 +2066,308 @@ fn render_live_tool_card(
     out
 }
 
+fn anchor_source_label(source: &str) -> &str {
+    source.strip_prefix("heiko-").unwrap_or(source)
+}
+
+fn anchor_icon(source: &str) -> Icon {
+    if source.contains("memory") {
+        Icon::Note
+    } else if source.contains("goal") {
+        Icon::Goal
+    } else if source.contains("constitution") {
+        Icon::Shield
+    } else if source.contains("reasoning") {
+        Icon::Spark
+    } else {
+        pieces::tool_icon(source, None)
+    }
+}
+
+fn extract_note_lead(node: &Node) -> Option<(&str, Option<TreeTone>)> {
+    match node {
+        Node::Rich { text } | Node::Text { text } => {
+            Some((text.as_str(), None))
+        }
+        Node::Toned { text, tone, .. } => Some((text.as_str(), Some(*tone))),
+        _ => None,
+    }
+}
+
+fn note_subject_color(tone: Option<TreeTone>, t: &Theme) -> rune::Color {
+    match tone {
+        Some(TreeTone::Bad) => t.red,
+        Some(TreeTone::Warn) => t.change,
+        Some(TreeTone::Good) => t.green,
+        Some(TreeTone::Info) => t.blue,
+        Some(TreeTone::Neutral) | None => t.text_soft,
+    }
+}
+
+fn render_transcript_anchor(
+    s: &RuneShellState,
+    at_anchor: &AtAnchor,
+    by: Option<&str>,
+    thread_w: f32,
+    is_phone: bool,
+    t: &Theme,
+) -> Vec<El> {
+    let origin = Origin::at(at_anchor);
+    let hang = if is_phone { Hang::Phone } else { Hang::Feed };
+    let body_w = (thread_w - hang.left()).max(160.0);
+
+    contributions_by(s, points::TRANSCRIPT, at_anchor)
+        .into_iter()
+        .enumerate()
+        .map(|(n, (plugin, node))| {
+            let source = by.unwrap_or(plugin);
+            let tree_id = format!(
+                "{plugin}-{}-{}-{n}",
+                points::TRANSCRIPT.name,
+                at_anchor.key
+            );
+            let row_key = format!("anchor-{}-{n}", at_anchor.key);
+
+            match &node {
+                Node::Step {
+                    tool,
+                    kind,
+                    subject,
+                    receipt,
+                    state,
+                    icon: icon_name,
+                } => {
+                    let glyph = match state {
+                        StepState::Running => {
+                            pieces::status_icon(State::Working, t)
+                        }
+                        StepState::Failed => {
+                            pieces::status_icon(State::Failing, t)
+                        }
+                        StepState::Waits => pieces::status_icon(State::Asks, t),
+                        StepState::Stopped => pieces::feed_icon(Icon::Stop, t),
+                        StepState::Done => {
+                            let ic = icon_name
+                                .as_deref()
+                                .and_then(Icon::named)
+                                .unwrap_or_else(|| {
+                                    kind.map_or_else(
+                                        || anchor_icon(tool),
+                                        |k| pieces::tool_icon(tool, Some(k)),
+                                    )
+                                });
+                            pieces::feed_icon(ic, t)
+                        }
+                    };
+                    let receipt_el = (!receipt.is_empty()).then(|| {
+                        text(receipt)
+                            .font(text_style(Type::CAPTION))
+                            .color(t.dim)
+                            .truncate()
+                    });
+                    let row_el = pieces::feed_row(
+                        glyph,
+                        anchor_source_label(tool),
+                        subject,
+                        false,
+                        receipt_el,
+                        t,
+                    );
+                    col()
+                        .key(row_key)
+                        .w_full()
+                        .min_w(0.0)
+                        .child(pieces::feed_line(true, t))
+                        .child(row_el)
+                }
+                Node::Section {
+                    id,
+                    title,
+                    open,
+                    small: true,
+                    lead,
+                    children,
+                } if title.is_empty()
+                    && lead.len() == 1
+                    && extract_note_lead(&lead[0]).is_some() =>
+                {
+                    let (subject, tone) =
+                        extract_note_lead(&lead[0]).unwrap_or(("", None));
+                    let state_key = open_key(id);
+                    let is_open = s
+                        .with_workspace(|ws| {
+                            ws.synced
+                                .ui_state
+                                .of(plugin)
+                                .get(&state_key)
+                                .and_then(serde_json::Value::as_bool)
+                        })
+                        .unwrap_or(*open);
+                    let glyph = if matches!(tone, Some(TreeTone::Bad)) {
+                        pieces::status_icon(State::Failing, t)
+                    } else {
+                        pieces::feed_icon(anchor_icon(source), t)
+                    };
+                    let subject_el = text(subject)
+                        .font(text_style(Type::BASE))
+                        .color(note_subject_color(tone, t))
+                        .truncate()
+                        .shrink();
+                    let chevron = icon(
+                        if is_open { Icon::Up } else { Icon::Down },
+                        IconSize::BASE,
+                        t.dim,
+                    );
+                    let origin_click = origin.clone();
+                    let key_click = state_key;
+                    let head_row = pieces::feed_row_saying(
+                        glyph,
+                        anchor_source_label(source),
+                        subject_el,
+                        Some(chevron),
+                        t,
+                    )
+                    .key(format!("{tree_id}:section"))
+                    .label(subject)
+                    .cursor(Cursor::Pointer)
+                    .on_press(
+                        move |state: &mut RuneShellState| {
+                            handle_plugin_act(
+                                state,
+                                plugin,
+                                &origin_click,
+                                heiko_ui_tree_rune::Act::Ui {
+                                    key: key_click.clone(),
+                                    value: Some(serde_json::Value::Bool(
+                                        !is_open,
+                                    )),
+                                },
+                            );
+                        },
+                    );
+
+                    let mut out = col()
+                        .key(row_key)
+                        .w_full()
+                        .min_w(0.0)
+                        .child(pieces::feed_line(true, t))
+                        .child(head_row);
+                    if is_open && !children.is_empty() {
+                        let body_node = Node::Stack {
+                            children: children.clone(),
+                        };
+                        out = out.child(
+                            pieces::feed_under(hang)
+                                .pt(sp(1.0))
+                                .pb(sp(1.5))
+                                .child(plugin_tree(
+                                    s,
+                                    plugin,
+                                    &format!("{tree_id}:body"),
+                                    &body_node,
+                                    origin.clone(),
+                                    body_w,
+                                )),
+                        );
+                    }
+                    out
+                }
+                Node::Row { children }
+                    if children
+                        .first()
+                        .and_then(extract_note_lead)
+                        .is_some() =>
+                {
+                    let (subject, tone) = children
+                        .first()
+                        .and_then(extract_note_lead)
+                        .unwrap_or(("", None));
+                    let (actions_end, receipt_text) = match children.as_slice()
+                    {
+                        [.., Node::Spacer, Node::Num { text }]
+                            if children.len() >= 3 =>
+                        {
+                            (children.len() - 2, Some(text.as_str()))
+                        }
+                        _ => (children.len(), None),
+                    };
+                    let glyph = if matches!(tone, Some(TreeTone::Bad)) {
+                        pieces::status_icon(State::Failing, t)
+                    } else {
+                        pieces::feed_icon(anchor_icon(source), t)
+                    };
+                    let subject_el = text(subject)
+                        .font(text_style(Type::BASE))
+                        .color(note_subject_color(tone, t))
+                        .truncate()
+                        .shrink();
+                    let actions = &children[1..actions_end];
+                    let right_el = match (actions.is_empty(), receipt_text) {
+                        (true, None) => None,
+                        (true, Some(receipt)) => Some(
+                            text(receipt)
+                                .font(text_style(Type::CAPTION))
+                                .color(t.dim)
+                                .truncate(),
+                        ),
+                        (false, receipt) => {
+                            let actions_node = Node::Row {
+                                children: actions.to_vec(),
+                            };
+                            let mut r = row().center_y().gap(sp(2.0)).child(
+                                plugin_tree(
+                                    s,
+                                    plugin,
+                                    &format!("{tree_id}:actions"),
+                                    &actions_node,
+                                    origin.clone(),
+                                    (body_w * 0.5).max(120.0),
+                                ),
+                            );
+                            if let Some(receipt) = receipt {
+                                r = r.child(
+                                    text(receipt)
+                                        .font(text_style(Type::CAPTION))
+                                        .color(t.dim)
+                                        .truncate(),
+                                );
+                            }
+                            Some(r)
+                        }
+                    };
+                    let row_el = pieces::feed_row_saying(
+                        glyph,
+                        anchor_source_label(source),
+                        subject_el,
+                        right_el,
+                        t,
+                    );
+                    col()
+                        .key(row_key)
+                        .w_full()
+                        .min_w(0.0)
+                        .child(pieces::feed_line(true, t))
+                        .child(row_el)
+                }
+                _ => col()
+                    .key(row_key)
+                    .w_full()
+                    .min_w(0.0)
+                    .py(sp(1.0))
+                    .child(pieces::feed_line(true, t))
+                    .child(pieces::feed_under(hang).child(plugin_tree(
+                        s,
+                        plugin,
+                        &tree_id,
+                        &node,
+                        origin.clone(),
+                        body_w,
+                    ))),
+            }
+        })
+        .collect()
+}
+
 fn models_screen(s: &RuneShellState, layout: ShellLayout, t: &Theme) -> El {
     let mut rows = col().w_full().min_w(0.0).gap(sp(3.0));
 
@@ -2234,7 +2601,17 @@ fn more_phone_screen(
 /// Renders the embedded right-hand inspector panel (Desktop only, inside the rounded content panel).
 pub fn inspector_panel(s: &RuneShellState) -> El {
     let t = Theme::heiko();
-    let mut upper = col().w_full().min_w(0.0).padding(sp(4.5)).gap(sp(1.0));
+    let mut upper = col()
+        .key("inspector-details-scroll")
+        .w_full()
+        .min_w(0.0)
+        .grow(1.0)
+        .min_h(0.0)
+        .padding(sp(4.5))
+        .gap(sp(1.0))
+        .scroll(ScrollSpec {
+            stick_bottom: false,
+        });
 
     if let Some(run) = s.active_run() {
         let st = run_state(run);
@@ -2382,31 +2759,7 @@ pub fn inspector_panel(s: &RuneShellState) -> El {
     let event_count =
         s.active_run().map(|run| run.transcript.len()).unwrap_or(0);
 
-    let mut footer = col().w_full().min_w(0.0).child(
-        row()
-            .key("inspector-details-toggle")
-            .role("button")
-            .label("Details")
-            .focusable(true)
-            .w_full()
-            .min_w(0.0)
-            .h(size::TOP_BAR)
-            .px(sp(4.5))
-            .center_y()
-            .justify_between()
-            .cursor(Cursor::Pointer)
-            .hover_fill(t.card)
-            .border_sides([size::LINE, 0.0, 0.0, 0.0], t.hairline)
-            .on_press(|state: &mut RuneShellState| {
-                state.apply(ShellAction::ToggleInspectorDetails);
-            })
-            .child(
-                text("Details")
-                    .font(text_style(Type::CONTROL))
-                    .color(t.text_soft),
-            )
-            .child(icon(Icon::Chevron, IconSize::SMALL, t.dim)),
-    );
+    let mut footer = col().w_full().min_w(0.0);
 
     if s.inspector_events_open {
         let mut events_list = col()
@@ -2489,16 +2842,14 @@ pub fn inspector_panel(s: &RuneShellState) -> El {
             ),
     );
 
-    let mut panel = col()
+    col()
         .key("shell-inspector")
         .w(size::PROPS)
         .h_full()
         .shrink_by(0.0)
         .min_h(0.0)
         .fill(t.bg)
-        .border_sides([0.0, 0.0, 0.0, size::LINE], t.hairline);
-    if s.inspector_details_open {
-        panel = panel.child(upper);
-    }
-    panel.child(spacer()).child(footer)
+        .border_sides([0.0, 0.0, 0.0, size::LINE], t.hairline)
+        .child(upper)
+        .child(footer)
 }

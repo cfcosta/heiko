@@ -566,7 +566,7 @@ impl Host {
             .map(|pick| {
                 self.models().fit(ModelChoice::new(
                     pick.model,
-                    Effort::parse(&pick.effort).unwrap_or(Effort::Auto),
+                    Effort::parse(&pick.effort).unwrap_or(Effort::Medium),
                 ))
             })
     }

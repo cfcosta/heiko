@@ -262,6 +262,14 @@ pub struct PluginEntry {
     pub summary: String,
     pub enabled: bool,
     pub accent: Option<Accent>,
+    /// Whether this entry represents an individual Luau plugin managed by
+    /// `heiko-luau-plugins` rather than a top-level Rust plugin.
+    #[serde(default)]
+    pub is_luau: bool,
+    /// Optional status note (e.g. `"waiting for you"`, `"tests failing"`,
+    /// `"does not load"`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub status_note: Option<String>,
 }
 
 /// Repository entry shown on the Repositories screen.
@@ -309,6 +317,79 @@ pub const SLASH_COMMANDS: &[SlashCommand] = &[
     },
 ];
 
+/// One image attached to the prompt composer (e.g. via clipboard paste).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ComposerImage {
+    /// Human-readable label shown in the chip (filename or `"Image 1"`).
+    pub label: String,
+    /// Image MIME type (e.g. `"image/png"`, `"image/jpeg"`).
+    pub mime_type: String,
+    /// Base64-encoded image bytes for [`heiko_ai::message::ImageContent`].
+    pub data: String,
+    /// Decoded byte length, used for compact size display.
+    pub byte_len: usize,
+    /// Optional pixel dimensions `(width, height)` when known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dimensions: Option<(u32, u32)>,
+}
+
+impl ComposerImage {
+    /// Builds a [`ComposerImage`] from raw image bytes.
+    pub fn from_bytes(
+        label: impl Into<String>,
+        mime_type: impl Into<String>,
+        bytes: &[u8],
+        dimensions: Option<(u32, u32)>,
+    ) -> Self {
+        use base64::{Engine as _, engine::general_purpose::STANDARD};
+        Self {
+            label: label.into(),
+            mime_type: mime_type.into(),
+            data: STANDARD.encode(bytes),
+            byte_len: bytes.len(),
+            dimensions,
+        }
+    }
+
+    /// Converts this attachment into the wire [`heiko_ai::message::ImageContent`].
+    pub fn into_image_content(self) -> heiko_ai::message::ImageContent {
+        heiko_ai::message::ImageContent {
+            data: self.data,
+            mime_type: self.mime_type,
+        }
+    }
+
+    /// Compact human-readable metadata (dimensions and/or byte size).
+    pub fn size_label(&self) -> String {
+        let size = format_byte_size(self.byte_len);
+        match self.dimensions {
+            Some((w, h)) => format!("{w}×{h} · {size}"),
+            None => size,
+        }
+    }
+}
+
+fn format_byte_size(bytes: usize) -> String {
+    if bytes < 1024 {
+        format!("{bytes} B")
+    } else if bytes < 1024 * 1024 {
+        format!("{} KB", bytes.div_ceil(1024))
+    } else {
+        format!("{:.1} MB", bytes as f64 / (1024.0 * 1024.0))
+    }
+}
+
+fn image_mime_for_path(path: &std::path::Path) -> Option<&'static str> {
+    let ext = path.extension()?.to_str()?.to_ascii_lowercase();
+    match ext.as_str() {
+        "png" => Some("image/png"),
+        "jpg" | "jpeg" => Some("image/jpeg"),
+        "webp" => Some("image/webp"),
+        "gif" => Some("image/gif"),
+        _ => None,
+    }
+}
+
 /// Outgoing commands queued by the shell for `Host::drive` / `remote::drive`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case", tag = "command")]
@@ -316,10 +397,14 @@ pub enum ShellCommand {
     NewRun {
         project_id: Option<String>,
         prompt: String,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        images: Vec<ComposerImage>,
     },
     SendMessage {
         run_id: RunId,
         prompt: String,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        images: Vec<ComposerImage>,
     },
     StopRun {
         run_id: RunId,
@@ -366,6 +451,9 @@ pub enum ShellAction {
     SelectProject(String),
     SubmitPrompt,
     SaveForLater,
+    AttachComposerImage(ComposerImage),
+    RemoveComposerImage(usize),
+    ClearComposerImages,
     ApplySlashCommand(String),
     StopActiveRun,
     ForkActiveRun,
@@ -373,7 +461,6 @@ pub enum ShellAction {
     SetEffort(heiko_ui_state::models::Effort),
     SelectIssue(Option<String>),
     TogglePlugin(String),
-    ToggleInspectorDetails,
     ToggleInspectorEvents,
 }
 
@@ -443,8 +530,6 @@ pub struct RuneShellState {
     pub selected_effort: heiko_ui_state::models::Effort,
     /// Selected issue ID attached to a new run (`None` = no issue).
     pub selected_issue: Option<String>,
-    /// Whether the Inspector's Details section is expanded.
-    pub inspector_details_open: bool,
     /// Whether the Inspector's Events section is expanded.
     pub inspector_events_open: bool,
     /// Expanded tool cards `(run_id, call_id)` on run/inbox screens.
@@ -472,6 +557,8 @@ pub struct RuneShellState {
     pub plugins: Vec<PluginEntry>,
     pub repositories: Vec<RepoEntry>,
     pub composer: TextEdit,
+    /// Images attached to the active composer draft (via clipboard paste).
+    pub composer_images: Vec<ComposerImage>,
     pub search_input: TextEdit,
     pub commands: Vec<ShellCommand>,
     pub events: Vec<ShellEvent>,
@@ -502,9 +589,8 @@ impl RuneShellState {
             repo_row_menu: None,
             repos_expanded: false,
             composer_popover: ComposerPopover::Closed,
-            selected_effort: heiko_ui_state::models::Effort::Auto,
+            selected_effort: heiko_ui_state::models::Effort::Medium,
             selected_issue: None,
-            inspector_details_open: true,
             inspector_events_open: false,
             expanded_cards: HashSet::new(),
             setup_project_name: SyncedEdit::default(),
@@ -529,6 +615,7 @@ impl RuneShellState {
             plugins: Vec::new(),
             repositories: Vec::new(),
             composer: TextEdit::default(),
+            composer_images: Vec::new(),
             search_input: TextEdit::default(),
             commands: Vec::new(),
             events: Vec::new(),
@@ -969,18 +1056,24 @@ impl RuneShellState {
                     .to_owned(),
                 enabled: true,
                 accent: Some(Accent::Teal),
+                is_luau: false,
+                status_note: None,
             },
             PluginEntry {
                 name: "memory".to_owned(),
                 summary: "Recalls project notes across runs".to_owned(),
                 enabled: true,
                 accent: Some(Accent::Purple),
+                is_luau: false,
+                status_note: None,
             },
             PluginEntry {
                 name: "search".to_owned(),
                 summary: "Indexes repository symbols and files".to_owned(),
                 enabled: false,
                 accent: Some(Accent::Cyan),
+                is_luau: false,
+                status_note: None,
             },
         ];
         state.repositories = vec![
@@ -1175,7 +1268,7 @@ impl RuneShellState {
             }
             ShellAction::SubmitPrompt => {
                 let prompt = self.composer.text.trim().to_owned();
-                if prompt.is_empty() {
+                if prompt.is_empty() && self.composer_images.is_empty() {
                     return;
                 }
                 self.composer.clear();
@@ -1185,6 +1278,7 @@ impl RuneShellState {
                     let args =
                         parts.next().unwrap_or_default().trim().to_owned();
                     if name == "/clear" {
+                        self.composer_images.clear();
                         return;
                     }
                     if name == "/models" {
@@ -1199,6 +1293,7 @@ impl RuneShellState {
                     });
                     return;
                 }
+                let attached_images = std::mem::take(&mut self.composer_images);
                 if self.workspace_backed {
                     let ws_route = self.with_workspace(|ws| ws.route().clone());
                     let mut model_choice = self.with_workspace(|ws| {
@@ -1210,6 +1305,10 @@ impl RuneShellState {
                         ws.synced.catalog.models.default_for(agent)
                     });
                     model_choice.effort = self.selected_effort;
+                    let wire_images = attached_images
+                        .into_iter()
+                        .map(ComposerImage::into_image_content)
+                        .collect();
                     match ws_route {
                         Route::Run(run) => {
                             let answer_target = self
@@ -1258,7 +1357,7 @@ impl RuneShellState {
                                         run,
                                         text: prompt.clone(),
                                         model: model_choice,
-                                        images: Vec::new(),
+                                        images: wire_images,
                                         class_a: None,
                                     },
                                 );
@@ -1277,7 +1376,7 @@ impl RuneShellState {
                                     prompt: prompt.clone(),
                                     model: model_choice,
                                     project,
-                                    images: Vec::new(),
+                                    images: wire_images,
                                     issue,
                                 },
                             );
@@ -1297,16 +1396,30 @@ impl RuneShellState {
                         {
                             let msg_id =
                                 format!("m-user-{}", run.transcript.len() + 1);
+                            let body = if prompt.is_empty() {
+                                format!(
+                                    "[{} image{}]",
+                                    attached_images.len(),
+                                    if attached_images.len() == 1 {
+                                        ""
+                                    } else {
+                                        "s"
+                                    }
+                                )
+                            } else {
+                                prompt.clone()
+                            };
                             run.transcript.push(TranscriptItem::User {
                                 id: msg_id,
                                 author: "you".to_owned(),
-                                body: prompt.clone(),
+                                body,
                             });
                             run.status = RunStatus::Running;
                         }
                         self.commands.push(ShellCommand::SendMessage {
                             run_id,
                             prompt: prompt.clone(),
+                            images: attached_images,
                         });
                         self.events.push(ShellEvent::PromptSubmitted {
                             route: self.route.clone(),
@@ -1322,6 +1435,7 @@ impl RuneShellState {
                         let title = prompt
                             .lines()
                             .next()
+                            .filter(|line| !line.is_empty())
                             .unwrap_or("New run")
                             .chars()
                             .take(48)
@@ -1332,6 +1446,19 @@ impl RuneShellState {
                             .find(|m| m.active)
                             .map(|m| m.id.clone())
                             .unwrap_or_else(|| "claude-sonnet-4".to_owned());
+                        let body = if prompt.is_empty() {
+                            format!(
+                                "[{} image{}]",
+                                attached_images.len(),
+                                if attached_images.len() == 1 {
+                                    ""
+                                } else {
+                                    "s"
+                                }
+                            )
+                        } else {
+                            prompt.clone()
+                        };
                         self.runs.insert(
                             0,
                             RunSummary {
@@ -1349,13 +1476,14 @@ impl RuneShellState {
                                 transcript: vec![TranscriptItem::User {
                                     id: "m-1".to_owned(),
                                     author: "you".to_owned(),
-                                    body: prompt.clone(),
+                                    body,
                                 }],
                             },
                         );
                         self.commands.push(ShellCommand::NewRun {
                             project_id: self.selected_project.clone(),
                             prompt: prompt.clone(),
+                            images: attached_images,
                         });
                         self.events.push(ShellEvent::PromptSubmitted {
                             route: self.route.clone(),
@@ -1403,9 +1531,21 @@ impl RuneShellState {
                     }
                 }
             }
+            ShellAction::AttachComposerImage(image) => {
+                self.composer_images.push(image);
+            }
+            ShellAction::RemoveComposerImage(idx) => {
+                if idx < self.composer_images.len() {
+                    self.composer_images.remove(idx);
+                }
+            }
+            ShellAction::ClearComposerImages => {
+                self.composer_images.clear();
+            }
             ShellAction::ApplySlashCommand(cmd) => {
                 if cmd == "/clear" {
                     self.composer.clear();
+                    self.composer_images.clear();
                 } else if cmd == "/models" {
                     self.composer.clear();
                     self.apply(ShellAction::Navigate(ShellRoute::Models));
@@ -1452,12 +1592,16 @@ impl RuneShellState {
                         ws.synced.catalog.models.default_for(agent)
                     });
                     model.effort = self.selected_effort;
+                    let wire_images = std::mem::take(&mut self.composer_images)
+                        .into_iter()
+                        .map(ComposerImage::into_image_content)
+                        .collect();
                     self.pending_workspace_events.push(WorkspaceEvent::Fork {
                         run,
                         turn: None,
                         prompt,
                         model,
-                        images: Vec::new(),
+                        images: wire_images,
                     });
                 }
             }
@@ -1531,14 +1675,47 @@ impl RuneShellState {
                 self.composer_popover.close();
             }
             ShellAction::TogglePlugin(plugin_name) => {
+                let mut luau_toggle: Option<(String, bool)> = None;
                 if let Some(plugin) =
                     self.plugins.iter_mut().find(|p| p.name == plugin_name)
                 {
                     plugin.enabled = !plugin.enabled;
+                    if plugin.is_luau {
+                        luau_toggle =
+                            Some((plugin.name.clone(), plugin.enabled));
+                    }
                 }
-            }
-            ShellAction::ToggleInspectorDetails => {
-                self.inspector_details_open = !self.inspector_details_open;
+                if let Some((name, enabled)) = luau_toggle
+                    && self.workspace_backed
+                {
+                    if heiko_ui_state::plugins::registry()
+                        .get("heiko-luau-plugins")
+                        .is_some()
+                    {
+                        crate::plugins::dispatch_plugin_action(
+                            self,
+                            "heiko-luau-plugins",
+                            "set-enabled",
+                            &serde_json::json!({
+                                "plugin": name,
+                                "enabled": enabled,
+                            }),
+                            &heiko_ui_state::plugins::Origin::default(),
+                        );
+                    } else {
+                        self.pending_workspace_events.push(
+                            WorkspaceEvent::PluginAct {
+                                plugin: "heiko-luau-plugins".to_owned(),
+                                action: serde_json::json!({
+                                    "act": "set_enabled",
+                                    "plugin": name,
+                                    "enabled": enabled,
+                                }),
+                                asker: None,
+                            },
+                        );
+                    }
+                }
             }
             ShellAction::ToggleInspectorEvents => {
                 self.inspector_events_open = !self.inspector_events_open;
@@ -1580,6 +1757,83 @@ impl RuneShellState {
         &self.composer.text
     }
 
+    /// Whether the active route renders the prompt composer (and no modal
+    /// overlay is intercepting input).
+    pub fn has_active_composer(&self) -> bool {
+        if self.overlay != ShellOverlay::None {
+            return false;
+        }
+        if self.workspace_backed {
+            self.with_workspace(|ws| {
+                matches!(
+                    ws.route(),
+                    Route::NewRun
+                        | Route::Run(_)
+                        | Route::Inbox { item: Some(_), .. }
+                )
+            })
+        } else {
+            matches!(
+                self.route,
+                ShellRoute::NewRun | ShellRoute::Run(_) | ShellRoute::Inbox
+            )
+        }
+    }
+
+    /// Attaches any image(s) carried by `content` (image files or raw PNG
+    /// bitmap) to the composer draft. Returns `true` when at least one image
+    /// was attached so a text-input paste hook can consume the paste.
+    pub fn attach_clipboard_content(
+        &mut self,
+        content: &rune::ClipboardContent,
+    ) -> bool {
+        let mut attached = 0usize;
+        for path in content.files() {
+            let Some(mime) = image_mime_for_path(path) else {
+                continue;
+            };
+            let Ok(bytes) = std::fs::read(path) else {
+                continue;
+            };
+            if bytes.is_empty()
+                || bytes.len() > rune::clipboard::MAX_IMAGE_BYTES
+            {
+                continue;
+            }
+            let dimensions = if mime == "image/png" {
+                rune::clipboard::ClipboardImage::from_png(bytes.as_slice())
+                    .map(|img| img.size())
+            } else {
+                None
+            };
+            let label = path
+                .file_name()
+                .and_then(|n| n.to_str())
+                .filter(|n| !n.is_empty())
+                .map(str::to_owned)
+                .unwrap_or_else(|| {
+                    format!("Image {}", self.composer_images.len() + 1)
+                });
+            self.composer_images.push(ComposerImage::from_bytes(
+                label, mime, &bytes, dimensions,
+            ));
+            attached += 1;
+        }
+        if attached == 0
+            && let Some(img) = content.image()
+        {
+            let label = format!("Image {}", self.composer_images.len() + 1);
+            self.composer_images.push(ComposerImage::from_bytes(
+                label,
+                "image/png",
+                img.png(),
+                Some(img.size()),
+            ));
+            attached += 1;
+        }
+        attached > 0
+    }
+
     /// Matching slash commands when the composer starts with `/`.
     pub fn slash_suggestions(&self) -> Vec<&'static SlashCommand> {
         let trimmed = self.composer.text.trim_start();
@@ -1619,5 +1873,19 @@ impl RuneShellState {
             selected_project: self.selected_project.clone(),
             pending_commands: self.commands.len(),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn selected_effort_defaults_to_medium() {
+        let state = RuneShellState::default();
+        assert_eq!(
+            state.selected_effort,
+            heiko_ui_state::models::Effort::Medium
+        );
     }
 }

@@ -952,7 +952,7 @@ impl Host {
         prompt: &str,
     ) -> anyhow::Result<()> {
         let choice = self.session_of(run).choice.unwrap_or_else(|| {
-            ModelChoice::new(self.default_model(), Effort::Auto)
+            ModelChoice::new(self.default_model(), Effort::Medium)
         });
         self.resume_as(run, Prompt::new(prompt), &choice, Resumer::Resolving)
             .await

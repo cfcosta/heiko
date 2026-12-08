@@ -81,6 +81,11 @@ pub fn view(s: &RuneShellState, cx: &mut Cx<RuneShellState>) -> El {
             .h_full()
             .center()
             .fill(t.panel)
+            .on_paste_content(|state: &mut RuneShellState, content, _tx| {
+                if state.has_active_composer() {
+                    state.attach_clipboard_content(content);
+                }
+            })
             .child(phone_frame);
     }
 
@@ -96,6 +101,11 @@ pub fn view(s: &RuneShellState, cx: &mut Cx<RuneShellState>) -> El {
         .pb(safe_bottom)
         .pl(safe_left)
         .fill(t.panel)
+        .on_paste_content(|state: &mut RuneShellState, content, _tx| {
+            if state.has_active_composer() {
+                state.attach_clipboard_content(content);
+            }
+        })
         .child(base);
 
     if layout.is_phone() && s.overlay.is_phone_drawer() {

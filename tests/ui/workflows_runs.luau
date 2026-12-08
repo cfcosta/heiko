@@ -137,14 +137,28 @@ t.screen("live HostUpdate Titled updates the open run header immediately", funct
 	app:assert_layout_clean()
 end)
 
-t.screen("composer effort picker updates effort and carries it into NewRun", function(app)
+t.screen("composer effort picker defaults to medium, omits auto, and carries selection into NewRun", function(app)
+	local function assert_absent(id)
+		for _, el in ipairs(app:elements()) do
+			if el.id == id then
+				error("expected element " .. id .. " to be absent")
+			end
+		end
+	end
+
 	app:desktop()
 	app:open("new-run")
 	app:take_events()
 
 	app:assert_visible("composer-effort-picker")
+	app:assert_text("medium")
 	app:click("composer-effort-picker")
 	app:assert_visible("effort-picker-popover")
+	assert_absent("pick-effort-auto")
+	app:assert_visible("pick-effort-low")
+	app:assert_visible("pick-effort-medium")
+	app:assert_visible("pick-effort-high")
+	app:assert_visible("pick-effort-max")
 	app:assert_layout_clean()
 
 	app:click("pick-effort-high")
@@ -168,6 +182,25 @@ t.screen("composer effort picker updates effort and carries it into NewRun", fun
 		if type(ev) == "table" and ev.NewRun ~= nil then
 			saw_new_run = true
 			t.equal(ev.NewRun.model.effort, "high", "NewRun carries selected high effort")
+		end
+	end
+	t.equal(saw_new_run, true, "submitting emits NewRun")
+end)
+
+t.screen("new run defaults to medium reasoning effort without opening picker", function(app)
+	app:desktop()
+	app:open("new-run")
+	app:take_events()
+
+	app:click("composer-input")
+	app:type("Default effort check")
+	app:click("composer-submit")
+	local run_events = app:take_events()
+	local saw_new_run = false
+	for _, ev in ipairs(run_events) do
+		if type(ev) == "table" and ev.NewRun ~= nil then
+			saw_new_run = true
+			t.equal(ev.NewRun.model.effort, "medium", "NewRun defaults to medium effort")
 		end
 	end
 	t.equal(saw_new_run, true, "submitting emits NewRun")
@@ -267,10 +300,9 @@ t.screen("Fork button on active run emits WorkspaceEvent::Fork", function(app)
 	app:assert_layout_clean()
 end)
 
-t.screen("Inspector Details and Events toggles expand and collapse cleanly", function(app)
+t.screen("Inspector Events toggle expands and collapses cleanly", function(app)
 	app:desktop()
 	app:open("run")
-	app:assert_visible("inspector-details-toggle")
 	app:assert_visible("inspector-events-toggle")
 
 	-- Open Events drawer and verify events list renders cleanly.
@@ -278,10 +310,8 @@ t.screen("Inspector Details and Events toggles expand and collapse cleanly", fun
 	app:assert_visible("inspector-events-list")
 	app:assert_layout_clean()
 
-	-- Toggle Details section closed and back open.
-	app:click("inspector-details-toggle")
-	app:assert_layout_clean()
-	app:click("inspector-details-toggle")
+	-- Collapse Events drawer back closed.
+	app:click("inspector-events-toggle")
 	app:assert_layout_clean()
 end)
 

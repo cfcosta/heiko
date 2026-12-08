@@ -141,7 +141,7 @@ impl Host {
             );
         }
         let choice = self.session_of(run).choice.unwrap_or_else(|| {
-            ModelChoice::new(record.model.clone(), Effort::Auto)
+            ModelChoice::new(record.model.clone(), Effort::Medium)
         });
         self.resume_by_heiko(run, CUT_OFF, &choice).await
     }
