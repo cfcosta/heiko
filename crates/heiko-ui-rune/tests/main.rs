@@ -1099,10 +1099,18 @@ fn workspace_screen_renders_all_states_with_zero_overflow_zero_jargon_and_dispat
     let assert_no_vcs_jargon = |runner: &RuneScreenRunner, label: &str| {
         for b in runner.probed_boxes() {
             let lower = b.text.to_ascii_lowercase();
-            for banned in ["megamerge", "squash", "rebase"] {
+            for banned in [
+                "megamerge",
+                "squash",
+                "rebase",
+                "commit",
+                "queued",
+                "up to date",
+                "in sync",
+            ] {
                 assert!(
                     !lower.contains(banned),
-                    "{label}: UI leaked VCS jargon {banned:?} in {:?}",
+                    "{label}: UI leaked VCS jargon or unmotivated default telemetry {banned:?} in {:?}",
                     b.text
                 );
             }

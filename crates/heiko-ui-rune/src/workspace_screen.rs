@@ -6,10 +6,10 @@
 //!   contextual primary action (`Resolve with agent`, `Move to <run>`, or
 //!   `Open terminal`).
 //! - Left converging run rail (`Your changes`, include/exclude toggles, run
-//!   standing, `queued` slips, and bottom `main` anchor).
+//!   standing, after-turn move slips, and bottom `main` anchor).
 //! - Right priority-ordered contextual surface:
 //!   1. `Conflicts` (2 pt red left rule, zero amber/orange fills)
-//!   2. `Your changes` (inline diff, 1-line commit summary, target run picker,
+//!   2. `Your changes` (inline diff, 1-line summary, target run picker,
 //!      `Move to <run>`, `Start new run`, `Discard`, and sibling-dependency
 //!      fork prompt)
 //!   3. `Combined changes from main` (repo/run filters, per-file run
@@ -390,17 +390,14 @@ fn render_header(
     }
 
     if !vm.repo_names.is_empty() {
-        let (sync_label, sync_color) = if vm.origin_sync.up_to_date
+        let sync_exception = if vm.origin_sync.up_to_date
             && vm.origin_sync.behind_commits == 0
         {
-            ("up to date with main".to_owned(), t.dim)
+            None
         } else if vm.origin_sync.behind_commits > 0 {
-            (
-                format!("{} behind main", vm.origin_sync.behind_commits),
-                t.accent_text,
-            )
+            Some(format!("{} behind main", vm.origin_sync.behind_commits))
         } else {
-            ("updates on main".to_owned(), t.accent_text)
+            Some("updates on main".to_owned())
         };
 
         let mut stamp_row = row()
@@ -423,17 +420,19 @@ fn render_header(
                     .color(t.text_soft),
             );
         }
-        stamp_row = stamp_row
-            .child(
-                text("\u{00b7}")
-                    .font(text_style(Type::CAPTION))
-                    .color(t.dim),
-            )
-            .child(
-                text(sync_label)
-                    .font(text_style(Type::CAPTION))
-                    .color(sync_color),
-            );
+        if let Some(sync_label) = sync_exception {
+            stamp_row = stamp_row
+                .child(
+                    text("\u{00b7}")
+                        .font(text_style(Type::CAPTION))
+                        .color(t.dim),
+                )
+                .child(
+                    text(sync_label)
+                        .font(text_style(Type::CAPTION))
+                        .color(t.accent_text),
+                );
+        }
 
         title_col = title_col.child(stamp_row);
     }
@@ -454,7 +453,9 @@ fn render_header(
                 }),
         );
 
-        if !is_phone {
+        // On `Conflicts`, each conflicted file already carries its own
+        // file-specific `Open in editor` action directly below.
+        if !is_phone && vm.surface != ProjectWorkspaceSurface::Conflicts {
             let selected_file = vm.selected_file.clone();
             actions = actions.child(
                 pieces::word("Open in editor", t)
@@ -652,6 +653,25 @@ fn render_run_rail(
         text("clean").font(text_style(Type::CAPTION)).color(t.dim)
     };
 
+    let mut your_changes_left =
+        row().grow(1.0).min_w(0.0).center_y().gap(sp(2.0));
+    if is_dirty {
+        your_changes_left =
+            your_changes_left.child(pieces::status_dot(t.accent_text, t));
+    }
+    your_changes_left = your_changes_left.child(
+        text("Your changes")
+            .font(if is_dirty {
+                text_style_weighted(Type::CONTROL, Weight::SEMIBOLD)
+            } else {
+                text_style(Type::CONTROL)
+            })
+            .color(if is_dirty { t.text } else { t.text_soft })
+            .truncate()
+            .grow(1.0)
+            .min_w(0.0),
+    );
+
     let your_changes_row = row()
         .key("ws-rail-your-changes")
         .w_full()
@@ -659,32 +679,10 @@ fn render_run_rail(
         .center_y()
         .justify_between()
         .gap(sp(2.0))
-        .child(
-            row()
-                .grow(1.0)
-                .min_w(0.0)
-                .center_y()
-                .gap(sp(2.0))
-                .child(pieces::status_dot(
-                    if is_dirty { t.accent_text } else { t.dim },
-                    t,
-                ))
-                .child(
-                    text("Your changes")
-                        .font(if is_dirty {
-                            text_style_weighted(Type::CONTROL, Weight::SEMIBOLD)
-                        } else {
-                            text_style(Type::CONTROL)
-                        })
-                        .color(if is_dirty { t.text } else { t.text_soft })
-                        .truncate()
-                        .grow(1.0)
-                        .min_w(0.0),
-                ),
-        )
+        .child(your_changes_left)
         .child(dirty_receipt);
 
-    let section_head = row()
+    let mut section_head = row()
         .w_full()
         .min_w(0.0)
         .center_y()
@@ -694,12 +692,14 @@ fn render_run_rail(
             text("Runs in workspace")
                 .font(text_style(Type::LABEL))
                 .color(t.dim),
-        )
-        .child(
-            text(format!("{}/{}", vm.included_run_count, vm.runs.len()))
-                .font(text_style(Type::NUM))
+        );
+    if vm.included_run_count < vm.runs.len() {
+        section_head = section_head.child(
+            text(format!("{} of {}", vm.included_run_count, vm.runs.len()))
+                .font(text_style(Type::CAPTION))
                 .color(t.dim),
         );
+    }
 
     let mut runs_list = col().w_full().min_w(0.0).gap(sp(2.5));
     if vm.runs.is_empty() {
@@ -778,32 +778,20 @@ fn render_run_rail_row(
                 .min_w(0.0),
         );
 
-    let title_line = row()
-        .w_full()
-        .min_w(0.0)
-        .center_y()
-        .justify_between()
-        .gap(sp(1.5))
-        .child(title_btn)
-        .child(
-            text(format!("{}c", row_vm.commit_count))
-                .font(text_style(Type::NUM))
-                .color(t.dim)
-                .shrink(),
-        );
+    let title_line = row().w_full().min_w(0.0).center_y().child(title_btn);
 
-    let (standing_label, standing_color, show_live_dot) = if !included {
-        ("excluded", t.dim, false)
+    let (standing_label, standing_color) = if !included {
+        ("excluded", t.dim)
     } else if row_vm.conflicted {
-        ("conflicted", t.red, false)
+        ("conflicted", t.red)
     } else if row_vm.running {
-        ("working", t.green, true)
+        ("working", t.green)
     } else {
         let color = match row_vm.status {
             WorkspaceRunStatus::InProgress => t.text_soft,
             WorkspaceRunStatus::InReview => t.accent_text,
         };
-        (row_vm.status.label(), color, false)
+        (row_vm.status.label(), color)
     };
 
     let mut meta_line = row()
@@ -811,15 +799,12 @@ fn render_run_rail_row(
         .min_w(0.0)
         .flex_wrap()
         .center_y()
-        .gap(sp(1.5));
-    if show_live_dot {
-        meta_line = meta_line.child(pieces::status_dot(t.green, t));
-    }
-    meta_line = meta_line.child(
-        text(standing_label)
-            .font(text_style(Type::CAPTION))
-            .color(standing_color),
-    );
+        .gap(sp(1.5))
+        .child(
+            text(standing_label)
+                .font(text_style(Type::CAPTION))
+                .color(standing_color),
+        );
 
     if multi_repo && !row_vm.touched_repos.is_empty() {
         meta_line = meta_line
@@ -900,24 +885,12 @@ fn render_run_rail_row(
                 .justify_between()
                 .gap(sp(1.5))
                 .child(
-                    row()
-                        .center_y()
-                        .gap(sp(1.25))
-                        .child(
-                            text("queued")
-                                .font(text_style(Type::CAPTION))
-                                .color(t.accent_text),
-                        )
-                        .child(
-                            text("\u{00b7}")
-                                .font(text_style(Type::CAPTION))
-                                .color(t.dim),
-                        )
-                        .child(
-                            text(format!("{} {noun}", queued.file_count))
-                                .font(text_style(Type::CAPTION))
-                                .color(t.accent_text),
-                        ),
+                    text(format!(
+                        "moving {} {noun} after turn",
+                        queued.file_count
+                    ))
+                    .font(text_style(Type::CAPTION))
+                    .color(t.accent_text),
                 )
                 .child(
                     pieces::word("Cancel", t)
@@ -954,16 +927,15 @@ fn render_run_rail_row(
 }
 
 fn render_main_anchor(sync: &WorkspaceOriginSync, t: &Theme) -> El {
-    let (status_text, status_color) =
-        if sync.up_to_date && sync.behind_commits == 0 {
-            ("in sync".to_owned(), t.dim)
-        } else if sync.behind_commits > 0 {
-            (format!("{} behind", sync.behind_commits), t.accent_text)
-        } else {
-            ("updates ready".to_owned(), t.accent_text)
-        };
+    let sync_exception = if sync.up_to_date && sync.behind_commits == 0 {
+        None
+    } else if sync.behind_commits > 0 {
+        Some(format!("{} behind", sync.behind_commits))
+    } else {
+        Some("updates ready".to_owned())
+    };
 
-    row()
+    let mut anchor = row()
         .key("ws-main-anchor")
         .w_full()
         .min_w(0.0)
@@ -976,12 +948,15 @@ fn render_main_anchor(sync: &WorkspaceOriginSync, t: &Theme) -> El {
                 .gap(sp(1.75))
                 .child(icon(Icon::Branch, IconSize::BASE, t.dim))
                 .child(components::mono("main", Type::CONTROL, t.text_soft)),
-        )
-        .child(
+        );
+    if let Some(status_text) = sync_exception {
+        anchor = anchor.child(
             text(status_text)
                 .font(text_style(Type::CAPTION))
-                .color(status_color),
-        )
+                .color(t.accent_text),
+        );
+    }
+    anchor
 }
 
 // ── Right column Surface 1: Conflicts (highest priority) ──────────────────────
@@ -1121,20 +1096,13 @@ fn render_conflict_block(
                     .justify_between()
                     .gap(sp(2.0))
                     .child(
-                        row()
-                            .min_w(0.0)
-                            .center_y()
-                            .gap(sp(1.75))
-                            .child(pieces::status_dot(t.red, t))
-                            .child(
-                                text(pair_label)
-                                    .font(text_style_weighted(
-                                        Type::CONTROL,
-                                        Weight::SEMIBOLD,
-                                    ))
-                                    .color(t.red)
-                                    .wrap(),
-                            ),
+                        text(pair_label)
+                            .font(text_style_weighted(
+                                Type::CONTROL,
+                                Weight::SEMIBOLD,
+                            ))
+                            .color(t.red)
+                            .wrap(),
                     )
                     .child(right_actions),
             )
@@ -1159,7 +1127,6 @@ fn render_conflict_block(
                     .flex_wrap()
                     .center_y()
                     .gap(sp(2.0))
-                    .child(pieces::status_dot(t.red, t))
                     .child(
                         text(pair_label)
                             .font(text_style_weighted(
@@ -1380,12 +1347,12 @@ fn render_routing_controls(
                 text_style(Type::CONTROL),
             )
             .key("ws-commit-title-input")
-            .label("Commit summary")
+            .label("Summary")
             .single_line()
             .grow(1.0)
             .min_w(0.0)
             .color(t.text)
-            .placeholder("Commit summary (optional)", t.dim)
+            .placeholder("Summary (optional)", t.dim)
             .on_edit(edit_access(|state: &mut RuneShellState| {
                 &mut state.workspace_commit_title.edit
             })),
@@ -1486,7 +1453,7 @@ fn render_routing_controls(
             .key("ws-btn-discard")
     };
 
-    controls.child(
+    controls = controls.child(
         row()
             .w_full()
             .min_w(0.0)
@@ -1496,7 +1463,42 @@ fn render_routing_controls(
             .child(move_btn)
             .child(start_btn)
             .child(discard_btn),
-    )
+    );
+
+    if is_phone && let Some(queued) = &vm.queued_route {
+        let target_title = run_title_for(&vm.runs, &queued.target_run);
+        controls = controls.child(components::left_rule_strip(
+            t.accent_text,
+            row()
+                .w_full()
+                .min_w(0.0)
+                .flex_wrap()
+                .center_y()
+                .justify_between()
+                .gap(sp(2.0))
+                .child(
+                    text(format!("Moves to {target_title} after this turn"))
+                        .font(text_style(Type::CAPTION))
+                        .color(t.accent_text)
+                        .wrap(),
+                )
+                .child(
+                    pieces::word("Cancel", t)
+                        .key("ws-routing-cancel-queued")
+                        .role("button")
+                        .label("Cancel")
+                        .focusable(true)
+                        .on_press(|state: &mut RuneShellState| {
+                            state.dispatch_project_workspace(
+                                ProjectWorkspaceIntent::CancelQueuedRoute,
+                            );
+                        }),
+                ),
+            t,
+        ));
+    }
+
+    controls
 }
 
 fn render_dirty_file_block(

@@ -1437,7 +1437,7 @@ impl Host {
             if qr.as_ref().is_some_and(|q| &q.target_run == dropping_run) {
                 *qr = None;
                 *state.last_notice.lock().expect("not poisoned") = Some(
-                    "Target run closed before queued changes applied; your changes remain in Workspace."
+                    "Target run closed before your changes could move."
                         .to_owned(),
                 );
             }
@@ -1562,7 +1562,7 @@ impl Host {
             if qr.as_ref().is_some_and(|q| &q.target_run == run) {
                 *qr = None;
                 *state.last_notice.lock().expect("not poisoned") = Some(
-                    "Target run was excluded from Workspace; your changes remain in Workspace."
+                    "Target run was excluded before your changes could move."
                         .to_owned(),
                 );
             }
@@ -1771,7 +1771,7 @@ impl Host {
 
         if clean_repos.is_empty() {
             *state.last_notice.lock().expect("not poisoned") =
-                Some("No local changes in Workspace to move.".to_owned());
+                Some("No local changes to move.".to_owned());
             return self
                 .refresh_or_snapshot_locked(project, &state, &repos, true)
                 .await;
@@ -1954,13 +1954,13 @@ impl Host {
         }
         if blockers.is_empty() {
             format!(
-                "Cannot move changes ({}); overlapping edits conflict with the target run. Your changes remain in Workspace.",
+                "Overlapping edits in {} conflict with the target run.",
                 all_paths.join(", ")
             )
         } else {
             let names: Vec<String> = blockers.into_iter().collect();
             format!(
-                "Changes in {} depend on {}; your changes remain in Workspace.",
+                "Changes in {} depend on {}.",
                 all_paths.join(", "),
                 names.join(", ")
             )
@@ -2037,7 +2037,7 @@ impl Host {
             else {
                 *state.queued_route.lock().expect("not poisoned") = None;
                 *state.last_notice.lock().expect("not poisoned") = Some(
-                    "Target run closed before queued changes applied; your changes remain in Workspace."
+                    "Target run closed before your changes could move."
                         .to_owned(),
                 );
                 published.push(
@@ -2080,12 +2080,11 @@ impl Host {
 
             if any_workspace_conflict {
                 *state.queued_route.lock().expect("not poisoned") = None;
-                *state.last_notice.lock().expect("not poisoned") = Some(
-                    format!(
-                        "{} modified overlapping lines during its turn; your changes remain in Workspace.",
+                *state.last_notice.lock().expect("not poisoned") =
+                    Some(format!(
+                        "{} edited the same lines during its turn.",
                         target_meta.title
-                    ),
-                );
+                    ));
                 published.push(
                     self.refresh_or_snapshot_locked(
                         &project, &state, &repos, true,
@@ -2126,12 +2125,11 @@ impl Host {
 
             if !conflicts.is_empty() {
                 *state.queued_route.lock().expect("not poisoned") = None;
-                *state.last_notice.lock().expect("not poisoned") = Some(
-                    format!(
-                        "{} modified overlapping lines during its turn; your changes remain in Workspace.",
+                *state.last_notice.lock().expect("not poisoned") =
+                    Some(format!(
+                        "{} edited the same lines during its turn.",
                         target_meta.title
-                    ),
-                );
+                    ));
                 published.push(
                     self.refresh_or_snapshot_locked(
                         &project, &state, &repos, true,
@@ -2270,7 +2268,7 @@ impl Host {
 
         if !any_clean {
             *state.last_notice.lock().expect("not poisoned") =
-                Some("No local changes in Workspace to extract.".to_owned());
+                Some("No local changes to start a run from.".to_owned());
             let snap = self
                 .refresh_or_snapshot_locked(project, &state, &repos, true)
                 .await?;

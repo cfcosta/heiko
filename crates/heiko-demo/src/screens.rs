@@ -1854,18 +1854,13 @@ fn open_workspace_clean(ws: &mut HeadlessWorkspace) {
     );
 }
 
-fn open_workspace_dirty(ws: &mut HeadlessWorkspace) {
+fn demo_workspace_dirty_files() -> (
+    Vec<heiko_ui_state::project_workspace::ProjectWorkspaceDirtyFile>,
+    usize,
+    usize,
+) {
     use heiko_ui_data::diff::ChangeKind;
-    use heiko_ui_plugin::ProjectId;
-    use heiko_ui_state::project_workspace::{
-        ProjectWorkspaceDirtyFile,
-        ProjectWorkspaceIntent,
-        ProjectWorkspaceSnapshot,
-    };
-
-    ensure_retry_after(ws);
-    let project = ProjectId::from("heiko-agent");
-    ws.project = Some(project.clone());
+    use heiko_ui_state::project_workspace::ProjectWorkspaceDirtyFile;
 
     let retry_edit = parse_single_demo_diff(
         "--- a/crates/heiko-ai/src/retry.rs\n\
@@ -1891,30 +1886,46 @@ fn open_workspace_dirty(ws: &mut HeadlessWorkspace) {
 
     let dirty_added = retry_edit.added + plugin_edit.added;
     let dirty_removed = retry_edit.removed + plugin_edit.removed;
+    let files = vec![
+        ProjectWorkspaceDirtyFile {
+            repo: "heiko-agent".into(),
+            path: "crates/heiko-ai/src/retry.rs".into(),
+            kind: ChangeKind::Modified,
+            added: retry_edit.added,
+            removed: retry_edit.removed,
+            diff: Some(retry_edit),
+        },
+        ProjectWorkspaceDirtyFile {
+            repo: "heiko-plugins".into(),
+            path: "plugins/heiko-checks/init.luau".into(),
+            kind: ChangeKind::Modified,
+            added: plugin_edit.added,
+            removed: plugin_edit.removed,
+            diff: Some(plugin_edit),
+        },
+    ];
+    (files, dirty_added, dirty_removed)
+}
+
+fn open_workspace_dirty(ws: &mut HeadlessWorkspace) {
+    use heiko_ui_plugin::ProjectId;
+    use heiko_ui_state::project_workspace::{
+        ProjectWorkspaceIntent,
+        ProjectWorkspaceSnapshot,
+    };
+
+    ensure_retry_after(ws);
+    let project = ProjectId::from("heiko-agent");
+    ws.project = Some(project.clone());
+    let (dirty_files, dirty_added, dirty_removed) =
+        demo_workspace_dirty_files();
 
     let snap = ProjectWorkspaceSnapshot {
         project: project.clone(),
         revision: 7,
         repo_names: vec!["heiko-agent".into(), "heiko-plugins".into()],
         runs: demo_workspace_runs(false),
-        dirty_files: vec![
-            ProjectWorkspaceDirtyFile {
-                repo: "heiko-agent".into(),
-                path: "crates/heiko-ai/src/retry.rs".into(),
-                kind: ChangeKind::Modified,
-                added: retry_edit.added,
-                removed: retry_edit.removed,
-                diff: Some(retry_edit),
-            },
-            ProjectWorkspaceDirtyFile {
-                repo: "heiko-plugins".into(),
-                path: "plugins/heiko-checks/init.luau".into(),
-                kind: ChangeKind::Modified,
-                added: plugin_edit.added,
-                removed: plugin_edit.removed,
-                diff: Some(plugin_edit),
-            },
-        ],
+        dirty_files,
         dirty_added,
         dirty_removed,
         combined_files: demo_workspace_combined_files(),
@@ -1945,41 +1956,36 @@ fn open_workspace_queued(ws: &mut HeadlessWorkspace) {
     ensure_retry_after(ws);
     let project = ProjectId::from("heiko-agent");
     ws.project = Some(project.clone());
+    let (dirty_files, dirty_added, dirty_removed) =
+        demo_workspace_dirty_files();
 
     let snap = ProjectWorkspaceSnapshot {
         project: project.clone(),
         revision: 9,
         repo_names: vec!["heiko-agent".into(), "heiko-plugins".into()],
         runs: demo_workspace_runs(false),
+        dirty_files,
+        dirty_added,
+        dirty_removed,
         combined_files: demo_workspace_combined_files(),
         queued_route: Some(QueuedWorkspaceRoute {
             target_run: RunId(Arc::from("retry-after")),
             commit_title: "Clamp server retry-after to policy bounds".into(),
             file_count: 2,
         }),
-        last_notice: Some(
-            "Queued 2 files for retry-after \u{2014} applying when its current turn finishes."
-                .into(),
-        ),
         ..Default::default()
     };
     let _ = ws.apply(&HostUpdate::ProjectWorkspace(Box::new(snap)), 0);
     let _ = ws.navigate(Route::Workspace);
     let _ = ws.project_workspace_intent(
         project.clone(),
-        ProjectWorkspaceIntent::SelectFile(Some((
-            "heiko-agent".into(),
-            "crates/heiko-ai/src/retry.rs".into(),
-        ))),
+        ProjectWorkspaceIntent::PickTargetRun(RunId(Arc::from("retry-after"))),
     );
-    let _ = ws.apply(
-        &HostUpdate::ProjectWorkspaceFileDiff {
-            project,
-            repo: "heiko-agent".into(),
-            path: "crates/heiko-ai/src/retry.rs".into(),
-            diff: Some(demo_retry_combined_diff()),
-        },
-        0,
+    let _ = ws.project_workspace_intent(
+        project,
+        ProjectWorkspaceIntent::EditCommitTitle(
+            "Clamp server retry-after to policy bounds".into(),
+        ),
     );
 }
 
