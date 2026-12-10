@@ -1008,17 +1008,20 @@ fn run_screen(
         .child(composer_wrap)
 }
 
+fn transcript_user_row() -> El {
+    // Keep the same clearance from the activity rows on either side.
+    col().w_full().min_w(0.0).py(sp(3.5))
+}
+
 fn render_transcript_item(
     item: &TranscriptItem,
     is_phone: bool,
     t: &Theme,
 ) -> El {
     match item {
-        TranscriptItem::User { body, .. } => col()
-            .w_full()
-            .min_w(0.0)
-            .pb(sp(3.5))
-            .child(pieces::you_message("C", body, t)),
+        TranscriptItem::User { body, .. } => {
+            transcript_user_row().child(pieces::you_message("C", body, t))
+        }
         TranscriptItem::Assistant { body, .. } => col()
             .w_full()
             .min_w(0.0)
@@ -1813,19 +1816,12 @@ fn workspace_run_screen(
                 };
                 let custom =
                     drawn_point(s, points::USER_MESSAGE, &at_msg, thread_w);
-                if !custom.is_empty() {
-                    feed_items.push(
-                        col().w_full().min_w(0.0).pb(sp(3.5)).children(custom),
-                    );
+                let row = transcript_user_row();
+                feed_items.push(if custom.is_empty() {
+                    row.child(pieces::you_message("C", body, t))
                 } else {
-                    feed_items.push(
-                        col()
-                            .w_full()
-                            .min_w(0.0)
-                            .pb(sp(3.5))
-                            .child(pieces::you_message("C", body, t)),
-                    );
-                }
+                    row.children(custom)
+                });
             }
             Item::Text(body) | Item::Heiko(body) => {
                 feed_items.push(

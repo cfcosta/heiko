@@ -749,6 +749,14 @@ t.screen("recalled and saved notes lay out cleanly in the run transcript", funct
 
 	app:open("run")
 	app:run_event({
+		ToolStart = {
+			run = "retry-after",
+			call_id = "mem-spine-check",
+			tool = "read",
+			args = { path = "src/lib.rs" },
+		},
+	})
+	app:run_event({
 		PluginReport = {
 			run = "retry-after",
 			plugin = "heiko-luau-plugins",
@@ -760,11 +768,9 @@ t.screen("recalled and saved notes lay out cleanly in the run transcript", funct
 		},
 	})
 	app:run_event({
-		ToolStart = {
+		Steered = {
 			run = "retry-after",
-			call_id = "mem-spine-check",
-			tool = "read",
-			args = { path = "src/lib.rs" },
+			text = "Check the retry settings",
 		},
 	})
 	app:run_event({
@@ -788,6 +794,7 @@ t.screen("recalled and saved notes lay out cleanly in the run transcript", funct
 		-- Both memory rows share the same spine-aligned x-offset as tool steps.
 		local elements = app:elements()
 		local tool_x, memory_x, recalled_x, saved_x
+		local recalled_y, message_y, saved_y
 		for _, el in ipairs(elements) do
 			if el.text == "read" then
 				tool_x = el.x
@@ -795,8 +802,12 @@ t.screen("recalled and saved notes lay out cleanly in the run transcript", funct
 				memory_x = el.x
 			elseif el.text == "Recalled 1 note" then
 				recalled_x = el.x
+				recalled_y = el.y + el.h / 2
 			elseif el.text == "Saved 1 note" then
 				saved_x = el.x
+				saved_y = el.y + el.h / 2
+			elseif el.text == "Check the retry settings" then
+				message_y = el.y + el.h / 2
 			end
 		end
 		t.equal(tool_x ~= nil, true, "tool verb found on " .. size)
@@ -805,6 +816,10 @@ t.screen("recalled and saved notes lay out cleanly in the run transcript", funct
 		t.equal(saved_x ~= nil, true, "saved subject found on " .. size)
 		t.equal(recalled_x > tool_x, true, "recalled subject sits right of spine verb on " .. size)
 		t.equal(saved_x > tool_x, true, "saved subject sits right of spine verb on " .. size)
+		t.equal(message_y ~= nil, true, "user message found on " .. size)
+		t.equal(recalled_y < message_y and message_y < saved_y, true, "user message sits between notes on " .. size)
+		local gap_above, gap_below = message_y - recalled_y, saved_y - message_y
+		t.equal(math.abs(gap_above - gap_below) <= 1, true, "notes are equally spaced around the user message on " .. size)
 
 		-- Expanding a memory note reveals its indented link cleanly, then collapses again.
 		app:click("Recalled 1 note")
