@@ -151,6 +151,9 @@ pub struct RunRecord {
     /// Terminal ending JSON once the run has ended for good (dropped,
     /// landed, or merged).
     pub ending: Option<String>,
+    /// Whether the person excluded this run from its project's megamerge
+    /// workspace (ADR 0078).
+    pub megamerge_excluded: bool,
     /// When the run started, as SQLite's `strftime` writes it
     /// (`2026-09-28T14:03:11.402Z`).
     pub created_at: String,
@@ -289,6 +292,14 @@ pub trait Backend: Debug + Send + Sync {
 
     /// Records the run's terminal ending JSON (dropped, landed, or merged).
     async fn set_ending(&self, run: &str, ending: &str) -> Result<()>;
+
+    /// Marks whether the run is excluded from its project's megamerge
+    /// workspace (ADR 0078).
+    async fn set_megamerge_excluded(
+        &self,
+        run: &str,
+        excluded: bool,
+    ) -> Result<()>;
 
     /// Opens a finished run again, to go on from where it stopped on
     /// `model`: it is `running` again, without its result or error, and

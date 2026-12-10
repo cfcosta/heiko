@@ -724,6 +724,14 @@ impl Backend for Flaky {
     ) -> heiko_store::Result<()> {
         self.track(self.inner.set_ending(run, ending)).await
     }
+    async fn set_megamerge_excluded(
+        &self,
+        run: &str,
+        excluded: bool,
+    ) -> heiko_store::Result<()> {
+        self.track(self.inner.set_megamerge_excluded(run, excluded))
+            .await
+    }
     async fn reopen_run(
         &self,
         run: &str,

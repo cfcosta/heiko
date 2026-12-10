@@ -412,23 +412,55 @@ pub struct TurnCommit {
     pub paths: Vec<String>,
 }
 
-/// What hears each turn's commit in a run's workspace. The host puts one
-/// in a run's services ([`RunCtx::services`]) when the run has a
-/// workspace, and calls it after each turn.
+/// What hears each turn's snapshot and each recorded commit in a run's
+/// workspace. The host puts one in a run's services ([`RunCtx::services`])
+/// when the run has a workspace, calling [`Self::turned`] after each turn
+/// and [`Self::committed`] whenever the run actually records a commit.
 #[derive(Clone, Default)]
-pub struct TurnHooks(Arc<std::sync::Mutex<Vec<TurnHook>>>);
+pub struct TurnHooks(Arc<std::sync::Mutex<TurnHooksInner>>);
 
 type TurnHook = Arc<dyn Fn(&TurnCommit) + Send + Sync>;
+
+#[derive(Default)]
+struct TurnHooksInner {
+    turns: Vec<TurnHook>,
+    commits: Vec<TurnHook>,
+}
 
 impl TurnHooks {
     /// Calls `hook` with each turn's commit from now on.
     pub fn on_turn(&self, hook: impl Fn(&TurnCommit) + Send + Sync + 'static) {
-        self.0.lock().expect("not poisoned").push(Arc::new(hook));
+        self.0
+            .lock()
+            .expect("not poisoned")
+            .turns
+            .push(Arc::new(hook));
     }
 
     /// Tells every hook that a turn ended with `commit`.
     pub fn turned(&self, commit: &TurnCommit) {
-        let hooks = self.0.lock().expect("not poisoned").clone();
+        let hooks = self.0.lock().expect("not poisoned").turns.clone();
+        for hook in hooks {
+            hook(commit);
+        }
+    }
+
+    /// Calls `hook` whenever the run records a real commit (`vcs_commit`
+    /// or end-of-run `commit_pending`).
+    pub fn on_commit(
+        &self,
+        hook: impl Fn(&TurnCommit) + Send + Sync + 'static,
+    ) {
+        self.0
+            .lock()
+            .expect("not poisoned")
+            .commits
+            .push(Arc::new(hook));
+    }
+
+    /// Tells every commit hook that the run recorded `commit`.
+    pub fn committed(&self, commit: &TurnCommit) {
+        let hooks = self.0.lock().expect("not poisoned").commits.clone();
         for hook in hooks {
             hook(commit);
         }
@@ -437,8 +469,13 @@ impl TurnHooks {
 
 impl std::fmt::Debug for TurnHooks {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let hooks = self.0.lock().expect("not poisoned").len();
-        write!(f, "TurnHooks({hooks})")
+        let inner = self.0.lock().expect("not poisoned");
+        write!(
+            f,
+            "TurnHooks({}, {})",
+            inner.turns.len(),
+            inner.commits.len()
+        )
     }
 }
 
@@ -1491,6 +1528,69 @@ mod tests {
             }
         }
         assert_eq!(*heard.lock().unwrap(), expected);
+    }
+
+    /// Commit hooks hear only [`TurnHooks::committed`] calls added before
+    /// them, while turn hooks hear only [`TurnHooks::turned`] calls.
+    #[hegel::test(test_cases = 100)]
+    fn a_commit_hook_hears_commits_and_not_turns(tc: hegel::TestCase) {
+        use hegel::generators as gs;
+        // 0 = add turn hook, 1 = add commit hook, 2 = turned, 3 = committed.
+        let steps: Vec<u8> =
+            tc.draw(gs::vecs(gs::integers::<u8>().max_value(3)).max_size(16));
+        let hooks = TurnHooks::default();
+        let heard_turns: Arc<Mutex<Vec<(usize, String)>>> = Arc::default();
+        let heard_commits: Arc<Mutex<Vec<(usize, String)>>> = Arc::default();
+        let mut expected_turns = Vec::new();
+        let mut expected_commits = Vec::new();
+        let mut turn_hooks = 0;
+        let mut commit_hooks = 0;
+        for (n, step) in steps.iter().copied().enumerate() {
+            match step {
+                0 => {
+                    let (heard, idx) = (heard_turns.clone(), turn_hooks);
+                    hooks.on_turn(move |commit| {
+                        heard
+                            .lock()
+                            .unwrap()
+                            .push((idx, commit.change_id.clone()));
+                    });
+                    turn_hooks += 1;
+                }
+                1 => {
+                    let (heard, idx) = (heard_commits.clone(), commit_hooks);
+                    hooks.on_commit(move |commit| {
+                        heard
+                            .lock()
+                            .unwrap()
+                            .push((idx, commit.change_id.clone()));
+                    });
+                    commit_hooks += 1;
+                }
+                2 => {
+                    let change_id = format!("t{n}");
+                    expected_turns.extend(
+                        (0..turn_hooks).map(|idx| (idx, change_id.clone())),
+                    );
+                    hooks.turned(&TurnCommit {
+                        change_id,
+                        paths: Vec::new(),
+                    });
+                }
+                _ => {
+                    let change_id = format!("c{n}");
+                    expected_commits.extend(
+                        (0..commit_hooks).map(|idx| (idx, change_id.clone())),
+                    );
+                    hooks.committed(&TurnCommit {
+                        change_id,
+                        paths: vec!["a.rs".into()],
+                    });
+                }
+            }
+        }
+        assert_eq!(*heard_turns.lock().unwrap(), expected_turns);
+        assert_eq!(*heard_commits.lock().unwrap(), expected_commits);
     }
 
     /// A host half's settings come back as it saved them, by plugin; one

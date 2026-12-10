@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT id AS \"id!: String\", workflow_id, agent, kind,\n                      parent_run_id, fork_seq, model, status,\n                      input_tokens, output_tokens, cost_usd, turns, result,\n                      error, title, ending, created_at\n               FROM runs WHERE kind = 'subagent' AND parent_run_id = ?1\n               ORDER BY created_at, id",
+  "query": "SELECT id AS \"id!: String\", workflow_id, agent, kind,\n                      parent_run_id, fork_seq, model, status,\n                      input_tokens, output_tokens, cost_usd, turns, result,\n                      error, title, ending, megamerge_excluded, created_at\n               FROM runs WHERE kind = 'subagent' AND parent_run_id = ?1\n               ORDER BY created_at, id",
   "describe": {
     "columns": [
       {
@@ -180,8 +180,19 @@
         }
       },
       {
-        "name": "created_at",
+        "name": "megamerge_excluded",
         "ordinal": 16,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "runs",
+            "name": "megamerge_excluded"
+          }
+        }
+      },
+      {
+        "name": "created_at",
+        "ordinal": 17,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -211,8 +222,9 @@
       true,
       true,
       true,
+      false,
       false
     ]
   },
-  "hash": "cce905ca3f3acf9b3f95c576916e5ffb91bfd0dd153b19aee83419fc784764c8"
+  "hash": "aa5126b35b6eea838291f4676df4436d5f991b48f8026fa3b6619682fc911aa3"
 }

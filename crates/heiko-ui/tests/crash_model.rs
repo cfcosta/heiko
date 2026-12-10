@@ -90,12 +90,16 @@ use heiko_ui_plugin::{
     vcs::{
         After,
         Discard,
+        ExtractToRunOutcome,
         FileDiff,
         Held,
         Land,
         Landing,
         LandingRecord,
         Link,
+        MegamergeStatus,
+        MoveToRunOutcome,
+        MoveToRunPreflight,
         Newest,
         Owner,
         Remote,
@@ -104,6 +108,7 @@ use heiko_ui_plugin::{
         RunSpec,
         RunWorkspace,
         StackChange,
+        UpdateFromMainOutcome,
         Updated,
     },
 };
@@ -337,6 +342,15 @@ impl Backend for FusedStore {
     ) -> heiko_store::Result<()> {
         self.write("set_ending")?;
         self.inner.set_ending(run, ending).await
+    }
+
+    async fn set_megamerge_excluded(
+        &self,
+        run: &str,
+        excluded: bool,
+    ) -> heiko_store::Result<()> {
+        self.write("set_megamerge_excluded")?;
+        self.inner.set_megamerge_excluded(run, excluded).await
     }
 
     async fn reopen_run(
@@ -627,6 +641,170 @@ impl Repository for FusedRepository {
                 self.inner
                     .commit_folder_on_trunk(folder, files, description)
             }
+            Err(error) => closed(error),
+        }
+    }
+
+    fn refresh_megamerge(
+        &self,
+        project: ProjectId,
+        dir: PathBuf,
+        included_runs: Vec<RunId>,
+    ) -> HostFuture<'_, anyhow::Result<MegamergeStatus>> {
+        match self.fuse.write("refresh_megamerge") {
+            Ok(()) => self.inner.refresh_megamerge(project, dir, included_runs),
+            Err(error) => closed(error),
+        }
+    }
+
+    fn snapshot_megamerge(
+        &self,
+        project: ProjectId,
+        dir: PathBuf,
+        included_runs: Vec<RunId>,
+    ) -> HostFuture<'_, anyhow::Result<MegamergeStatus>> {
+        self.inner.snapshot_megamerge(project, dir, included_runs)
+    }
+
+    fn resolve_megamerge_from_working_copy(
+        &self,
+        project: ProjectId,
+        dir: PathBuf,
+        included_runs: Vec<RunId>,
+    ) -> HostFuture<'_, anyhow::Result<MegamergeStatus>> {
+        match self.fuse.write("resolve_megamerge_from_working_copy") {
+            Ok(()) => self.inner.resolve_megamerge_from_working_copy(
+                project,
+                dir,
+                included_runs,
+            ),
+            Err(error) => closed(error),
+        }
+    }
+
+    fn discard_megamerge_edits(
+        &self,
+        project: ProjectId,
+        dir: PathBuf,
+        included_runs: Vec<RunId>,
+    ) -> HostFuture<'_, anyhow::Result<MegamergeStatus>> {
+        match self.fuse.write("discard_megamerge_edits") {
+            Ok(()) => {
+                self.inner
+                    .discard_megamerge_edits(project, dir, included_runs)
+            }
+            Err(error) => closed(error),
+        }
+    }
+
+    fn preflight_move_to_run(
+        &self,
+        project: ProjectId,
+        dir: PathBuf,
+        target_run: RunId,
+        included_runs: Vec<RunId>,
+    ) -> HostFuture<'_, anyhow::Result<MoveToRunPreflight>> {
+        self.inner.preflight_move_to_run(
+            project,
+            dir,
+            target_run,
+            included_runs,
+        )
+    }
+
+    fn move_megamerge_to_run(
+        &self,
+        project: ProjectId,
+        dir: PathBuf,
+        target_run: RunId,
+        target_run_dir: Option<PathBuf>,
+        message: String,
+        included_runs: Vec<RunId>,
+    ) -> HostFuture<'_, anyhow::Result<MoveToRunOutcome>> {
+        match self.fuse.write("move_megamerge_to_run") {
+            Ok(()) => self.inner.move_megamerge_to_run(
+                project,
+                dir,
+                target_run,
+                target_run_dir,
+                message,
+                included_runs,
+            ),
+            Err(error) => closed(error),
+        }
+    }
+
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "mirrors CheckoutRepo::extract_megamerge_to_new_run"
+    )]
+    fn extract_megamerge_to_new_run(
+        &self,
+        project: ProjectId,
+        dir: PathBuf,
+        new_run: RunId,
+        new_workspace_name: String,
+        new_workspace_dir: PathBuf,
+        message: String,
+        included_runs: Vec<RunId>,
+    ) -> HostFuture<'_, anyhow::Result<ExtractToRunOutcome>> {
+        match self.fuse.write("extract_megamerge_to_new_run") {
+            Ok(()) => self.inner.extract_megamerge_to_new_run(
+                project,
+                dir,
+                new_run,
+                new_workspace_name,
+                new_workspace_dir,
+                message,
+                included_runs,
+            ),
+            Err(error) => closed(error),
+        }
+    }
+
+    fn update_megamerge_from_main(
+        &self,
+        project: ProjectId,
+        dir: PathBuf,
+        idle_runs: Vec<RunId>,
+        included_runs: Vec<RunId>,
+    ) -> HostFuture<'_, anyhow::Result<UpdateFromMainOutcome>> {
+        match self.fuse.write("update_megamerge_from_main") {
+            Ok(()) => self.inner.update_megamerge_from_main(
+                project,
+                dir,
+                idle_runs,
+                included_runs,
+            ),
+            Err(error) => closed(error),
+        }
+    }
+
+    fn detach_run_from_megamerge(
+        &self,
+        project: ProjectId,
+        dir: PathBuf,
+        dropping_run: RunId,
+        remaining_included_runs: Vec<RunId>,
+    ) -> HostFuture<'_, anyhow::Result<Option<MegamergeStatus>>> {
+        match self.fuse.write("detach_run_from_megamerge") {
+            Ok(()) => self.inner.detach_run_from_megamerge(
+                project,
+                dir,
+                dropping_run,
+                remaining_included_runs,
+            ),
+            Err(error) => closed(error),
+        }
+    }
+
+    fn forget_megamerge(
+        &self,
+        project: ProjectId,
+        dir: PathBuf,
+    ) -> HostFuture<'_, anyhow::Result<()>> {
+        match self.fuse.write("forget_megamerge") {
+            Ok(()) => self.inner.forget_megamerge(project, dir),
             Err(error) => closed(error),
         }
     }

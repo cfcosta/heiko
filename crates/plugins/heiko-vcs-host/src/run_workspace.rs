@@ -56,6 +56,7 @@ use heiko_ui_plugin::{
 };
 
 use crate::{
+    Committed,
     TurnSnapshot,
     checkout::Checkout,
     error::VcsError,
@@ -66,6 +67,9 @@ use crate::{
 
 /// Hears of each turn's snapshot.
 pub type TurnObserver = Arc<dyn Fn(&TurnSnapshot) + Send + Sync>;
+
+/// Hears of each end-of-run commit made by [`RunWorkspace`].
+pub type CommitObserver = Arc<dyn Fn(&Committed) + Send + Sync>;
 
 /// What the model is told when it would stop with uncommitted work.
 pub const COMMIT_FIRST: &str = "You have uncommitted changes. Commit your work with `vcs_commit`, \
@@ -175,6 +179,7 @@ pub struct RunWorkspace {
     name: String,
     vcs: Vcs,
     observers: Vec<TurnObserver>,
+    commit_observers: Vec<CommitObserver>,
     /// Where a new run's workspace starts instead of trunk.
     base: Option<String>,
     /// The run the workspace serves, once it has started.
@@ -192,6 +197,7 @@ impl fmt::Debug for RunWorkspace {
             .field("name", &self.name)
             .field("vcs", &self.vcs)
             .field("observers", &self.observers.len())
+            .field("commit_observers", &self.commit_observers.len())
             .finish()
     }
 }
@@ -209,6 +215,7 @@ impl RunWorkspace {
             name,
             vcs,
             observers: Vec::new(),
+            commit_observers: Vec::new(),
             base: None,
             run: Arc::default(),
             finalization_error: Arc::default(),
@@ -251,6 +258,17 @@ impl RunWorkspace {
         observer: impl Fn(&TurnSnapshot) + Send + Sync + 'static,
     ) -> Self {
         self.observers.push(Arc::new(observer));
+        self
+    }
+
+    /// Calls `observer` whenever end-of-run finalization commits pending
+    /// changes (`committed.changed == true`) in the home or any entered
+    /// repository.
+    pub fn on_commit(
+        mut self,
+        observer: impl Fn(&Committed) + Send + Sync + 'static,
+    ) -> Self {
+        self.commit_observers.push(Arc::new(observer));
         self
     }
 
@@ -395,6 +413,7 @@ impl Plugin for RunWorkspace {
             vcs: self.vcs.clone(),
             name: self.name.clone(),
             observers: self.observers.clone(),
+            commit_observers: self.commit_observers.clone(),
             model: plan.model().to_owned(),
             task: plan.input.clone(),
             since,
@@ -410,6 +429,7 @@ struct Turns {
     vcs: Vcs,
     name: String,
     observers: Vec<TurnObserver>,
+    commit_observers: Vec<CommitObserver>,
     /// The run's model, which describes work left uncommitted.
     model: String,
     /// What the run was asked: its own input, not the first message of a
@@ -471,7 +491,12 @@ impl Turns {
         if message.trim().is_empty() {
             return Err(VcsError::EmptyDescription.into());
         }
-        vcs.commit_all(message.trim(), head).await?;
+        let committed = vcs.commit_all(message.trim(), head).await?;
+        if committed.changed {
+            for observer in &self.commit_observers {
+                observer(&committed);
+            }
+        }
         Ok(())
     }
 }
@@ -671,15 +696,21 @@ impl JjRunWorkspace {
     ) -> Result<Self, VcsError> {
         let turns = TurnHooks::default();
         let workspace = {
-            let turns = turns.clone();
-            RunWorkspace::new(checkout, name, identity.clone())?.on_turn(
-                move |turn| {
-                    turns.turned(&TurnCommit {
+            let turns_on_turn = turns.clone();
+            let turns_on_commit = turns.clone();
+            RunWorkspace::new(checkout, name, identity.clone())?
+                .on_turn(move |turn| {
+                    turns_on_turn.turned(&TurnCommit {
                         change_id: turn.change_id.clone(),
                         paths: turn.paths.clone(),
                     })
-                },
-            )
+                })
+                .on_commit(move |committed| {
+                    turns_on_commit.committed(&TurnCommit {
+                        change_id: committed.change_id.clone(),
+                        paths: committed.paths.clone(),
+                    })
+                })
         };
         Ok(Self {
             workspace,
@@ -718,8 +749,11 @@ impl kernel::RunWorkspace for JjRunWorkspace {
     /// it all the same, refusing, so every run's tools match and read
     /// each other's prompt cache (ADR 0022).
     fn agent_plugins(&self) -> Vec<Box<dyn Plugin>> {
+        let turns = self.turns.clone();
         let tools = VcsPlugin::new(self.workspace.vcs().clone())
-            .reaching(self.workspace.entered().clone());
+            .reaching(self.workspace.entered().clone())
+            .claiming_run()
+            .on_commit(move |commit| turns.committed(commit));
         let tools = match self.kind {
             RunKind::Chat => tools.landing(),
             RunKind::SubAgent => tools.refusing_landing(SUB_AGENTS_DO_NOT_LAND),

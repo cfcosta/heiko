@@ -13,10 +13,11 @@ CREATE TABLE runs (
   turns         INTEGER NOT NULL DEFAULT 0,  -- model turns so far; a resumed run keeps counting
   result        TEXT,                       -- final output; JSON when typed
   error         TEXT,
-  title         TEXT,                       -- a model's short name for the run, once written
-  ending        TEXT,                       -- terminal ending JSON (dropped/landed/merged), once ended for good
-  created_at    TEXT NOT NULL,
-  updated_at    TEXT NOT NULL
+  title               TEXT,                       -- a model's short name for the run, once written
+  ending              TEXT,                       -- terminal ending JSON (dropped/landed/merged), once ended for good
+  megamerge_excluded  INTEGER NOT NULL DEFAULT 0, -- 1 when muted from the project's megamerge workspace (ADR 0078)
+  created_at          TEXT NOT NULL,
+  updated_at          TEXT NOT NULL
 ) STRICT;
 CREATE INDEX runs_by_workflow ON runs (workflow_id, created_at);
 CREATE INDEX runs_by_parent   ON runs (parent_run_id);

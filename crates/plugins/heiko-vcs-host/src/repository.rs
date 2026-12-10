@@ -11,17 +11,22 @@ use heiko_agent::{event::LimitKind, tool::RunId};
 use heiko_ui_plugin::{
     HostCx,
     PluginHost,
+    ProjectId,
     registry::HostFuture,
     vcs::{
         self,
         After,
         Discard,
+        ExtractToRunOutcome,
         FileDiff,
         Held,
         Land,
         Landing,
         Link,
         LocalFolder,
+        MegamergeStatus,
+        MoveToRunOutcome,
+        MoveToRunPreflight,
         Newest,
         Onto,
         Open,
@@ -32,6 +37,7 @@ use heiko_ui_plugin::{
         RunSpec,
         SetupStep,
         SpawnNotes,
+        UpdateFromMainOutcome,
         Updated,
     },
 };
@@ -634,6 +640,185 @@ impl vcs::Repository for JjRepository {
                     )
                 })
                 .await?)
+        })
+    }
+
+    fn refresh_megamerge(
+        &self,
+        project: ProjectId,
+        dir: PathBuf,
+        included_runs: Vec<RunId>,
+    ) -> HostFuture<'_, anyhow::Result<MegamergeStatus>> {
+        Box::pin(async move {
+            Ok(self
+                .checkout
+                .refresh_megamerge(project, dir, included_runs)
+                .await?)
+        })
+    }
+
+    fn snapshot_megamerge(
+        &self,
+        project: ProjectId,
+        dir: PathBuf,
+        included_runs: Vec<RunId>,
+    ) -> HostFuture<'_, anyhow::Result<MegamergeStatus>> {
+        Box::pin(async move {
+            Ok(self
+                .checkout
+                .snapshot_megamerge(project, dir, included_runs)
+                .await?)
+        })
+    }
+
+    fn resolve_megamerge_from_working_copy(
+        &self,
+        project: ProjectId,
+        dir: PathBuf,
+        included_runs: Vec<RunId>,
+    ) -> HostFuture<'_, anyhow::Result<MegamergeStatus>> {
+        Box::pin(async move {
+            Ok(self
+                .checkout
+                .resolve_megamerge_from_working_copy(
+                    project,
+                    dir,
+                    included_runs,
+                )
+                .await?)
+        })
+    }
+
+    fn discard_megamerge_edits(
+        &self,
+        project: ProjectId,
+        dir: PathBuf,
+        included_runs: Vec<RunId>,
+    ) -> HostFuture<'_, anyhow::Result<MegamergeStatus>> {
+        Box::pin(async move {
+            Ok(self
+                .checkout
+                .discard_megamerge_edits(project, dir, included_runs)
+                .await?)
+        })
+    }
+
+    fn preflight_move_to_run(
+        &self,
+        project: ProjectId,
+        dir: PathBuf,
+        target_run: RunId,
+        included_runs: Vec<RunId>,
+    ) -> HostFuture<'_, anyhow::Result<MoveToRunPreflight>> {
+        Box::pin(async move {
+            Ok(self
+                .checkout
+                .preflight_move_to_run(project, dir, target_run, included_runs)
+                .await?)
+        })
+    }
+
+    fn move_megamerge_to_run(
+        &self,
+        project: ProjectId,
+        dir: PathBuf,
+        target_run: RunId,
+        target_run_dir: Option<PathBuf>,
+        message: String,
+        included_runs: Vec<RunId>,
+    ) -> HostFuture<'_, anyhow::Result<MoveToRunOutcome>> {
+        Box::pin(async move {
+            Ok(self
+                .checkout
+                .move_megamerge_to_run(
+                    project,
+                    dir,
+                    target_run,
+                    target_run_dir,
+                    message,
+                    included_runs,
+                )
+                .await?)
+        })
+    }
+
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "mirrors CheckoutRepo::extract_megamerge_to_new_run"
+    )]
+    fn extract_megamerge_to_new_run(
+        &self,
+        project: ProjectId,
+        dir: PathBuf,
+        new_run: RunId,
+        new_workspace_name: String,
+        new_workspace_dir: PathBuf,
+        message: String,
+        included_runs: Vec<RunId>,
+    ) -> HostFuture<'_, anyhow::Result<ExtractToRunOutcome>> {
+        Box::pin(async move {
+            Ok(self
+                .checkout
+                .extract_megamerge_to_new_run(
+                    project,
+                    dir,
+                    new_run,
+                    new_workspace_name,
+                    new_workspace_dir,
+                    message,
+                    included_runs,
+                )
+                .await?)
+        })
+    }
+
+    fn update_megamerge_from_main(
+        &self,
+        project: ProjectId,
+        dir: PathBuf,
+        idle_runs: Vec<RunId>,
+        included_runs: Vec<RunId>,
+    ) -> HostFuture<'_, anyhow::Result<UpdateFromMainOutcome>> {
+        Box::pin(async move {
+            Ok(self
+                .checkout
+                .update_megamerge_from_main(
+                    project,
+                    dir,
+                    idle_runs,
+                    included_runs,
+                )
+                .await?)
+        })
+    }
+
+    fn detach_run_from_megamerge(
+        &self,
+        project: ProjectId,
+        dir: PathBuf,
+        dropping_run: RunId,
+        remaining_included_runs: Vec<RunId>,
+    ) -> HostFuture<'_, anyhow::Result<Option<MegamergeStatus>>> {
+        Box::pin(async move {
+            Ok(self
+                .checkout
+                .detach_run_from_megamerge(
+                    project,
+                    dir,
+                    dropping_run,
+                    remaining_included_runs,
+                )
+                .await?)
+        })
+    }
+
+    fn forget_megamerge(
+        &self,
+        project: ProjectId,
+        dir: PathBuf,
+    ) -> HostFuture<'_, anyhow::Result<()>> {
+        Box::pin(async move {
+            Ok(self.checkout.forget_megamerge(project, dir).await?)
         })
     }
 }

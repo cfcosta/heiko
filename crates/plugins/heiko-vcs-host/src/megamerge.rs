@@ -20,6 +20,16 @@ use std::{
 use futures_util::StreamExt as _;
 use heiko_agent::tool::RunId;
 use heiko_ui_plugin::ProjectId;
+pub use heiko_ui_plugin::vcs::{
+    AttributedFileChange,
+    ExtractToRunOutcome,
+    MegamergeConflict,
+    MegamergeStatus,
+    MoveToRunOutcome,
+    MoveToRunPreflight,
+    UpdateFromMainOutcome,
+    megamerge_workspace_name,
+};
 use jj_lib::{
     backend::CommitId,
     commit::Commit,
@@ -34,7 +44,6 @@ use jj_lib::{
     rewrite::merge_commit_trees,
 };
 use pollster::block_on;
-use serde::{Deserialize, Serialize};
 
 use crate::{
     Checkout,
@@ -49,101 +58,6 @@ use crate::{
 };
 
 const DEFAULT_ROUTE_MESSAGE: &str = "heiko: route workspace changes";
-
-/// Canonical jj workspace name for `project`'s always-on megamerge
-/// workspace (`heiko-megamerge-<project-id>`, ADR 0078 §1).
-pub fn megamerge_workspace_name(project: &ProjectId) -> String {
-    format!("heiko-megamerge-{}", project.0)
-}
-
-/// One conflicted path in `M` with the active runs whose changes collide on it.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct MegamergeConflict {
-    pub path: String,
-    pub colliding_runs: Vec<RunId>,
-}
-
-/// One changed path in `trunk..M` with the active runs that modified it.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct AttributedFileChange {
-    pub change: heiko_vcs::FileChange,
-    pub touched_by: Vec<RunId>,
-}
-
-/// Snapshot of a repository's megamerge commit `M` and user working range `M..=@`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct MegamergeStatus {
-    pub megamerge_commit_id: String,
-    pub megamerge_change_id: String,
-    pub wc_commit_id: String,
-    pub trunk_commit_id: String,
-    pub included_parents: Vec<(RunId, String)>,
-    pub conflicts: Vec<MegamergeConflict>,
-    pub dirty_changes: Vec<heiko_vcs::FileChange>,
-    pub user_commits_above_m: usize,
-    pub combined_changes: Vec<AttributedFileChange>,
-}
-
-/// Non-mutating preflight check for routing `M..=@` onto `target_run`
-/// (used to verify multi-repository atomicity before mutating any repo).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub enum MoveToRunPreflight {
-    Clean {
-        paths: Vec<String>,
-        status: MegamergeStatus,
-    },
-    Empty {
-        status: MegamergeStatus,
-    },
-    Conflicted {
-        paths: Vec<String>,
-        blocking_runs: Vec<RunId>,
-    },
-}
-
-/// Outcome of routing `M..=@` onto `target_run` by minting a new commit.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub enum MoveToRunOutcome {
-    Moved {
-        commit_id: String,
-        change_id: String,
-        paths: Vec<String>,
-        status: MegamergeStatus,
-    },
-    Empty {
-        status: MegamergeStatus,
-    },
-    Conflicted {
-        paths: Vec<String>,
-        blocking_runs: Vec<RunId>,
-    },
-}
-
-/// Outcome of extracting `M..=@` into a brand-new `Root` run off `trunk`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub enum ExtractToRunOutcome {
-    Extracted {
-        commit_id: String,
-        change_id: String,
-        paths: Vec<String>,
-        status: MegamergeStatus,
-    },
-    Empty {
-        status: MegamergeStatus,
-    },
-    DependsOnRuns {
-        paths: Vec<String>,
-        runs: Vec<RunId>,
-    },
-}
-
-/// Outcome of rebasing idle runs onto `trunk` and refreshing `M`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct UpdateFromMainOutcome {
-    pub rebased_runs: Vec<RunId>,
-    pub conflicted_runs: Vec<(RunId, Vec<String>)>,
-    pub status: MegamergeStatus,
-}
 
 struct DesiredParents {
     /// Active included runs ahead of `trunk`, in deterministic order.

@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE runs SET megamerge_excluded = ?2 WHERE id = ?1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "254ca823ba41d6ad138b206776c92e476cc369eb697c63ffa46ed1af6267d1c5"
+}

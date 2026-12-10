@@ -274,6 +274,7 @@ mod tests {
             error: None,
             title: Some("Audit cache".into()),
             ending: None,
+            megamerge_excluded: false,
             created_at: "2026-12-06T00:00:00.000Z".into(),
         }
     }

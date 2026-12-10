@@ -13,7 +13,14 @@ use std::{
 use heiko_agent::{event::LimitKind, plugin::Plugin, tool::RunId};
 use serde::{Deserialize, Serialize};
 
-use crate::{CallData, RunKind, TurnHooks, registry::HostFuture, slots::Slot};
+use crate::{
+    CallData,
+    ProjectId,
+    RunKind,
+    TurnHooks,
+    registry::HostFuture,
+    slots::Slot,
+};
 
 /// The tool a run proposes its landing with (ADR 0014).
 pub const LAND: &str = "vcs_land";
@@ -115,6 +122,101 @@ pub struct StackChange {
     pub change_id: String,
     pub description: String,
     pub conflict: bool,
+}
+
+/// Canonical jj workspace name for `project`'s always-on megamerge
+/// workspace (`heiko-megamerge-<project-id>`, ADR 0078 §1).
+pub fn megamerge_workspace_name(project: &ProjectId) -> String {
+    format!("heiko-megamerge-{}", project.0)
+}
+
+/// One conflicted path in `M` with the active runs whose changes collide on it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MegamergeConflict {
+    pub path: String,
+    pub colliding_runs: Vec<RunId>,
+}
+
+/// One changed path in `trunk..M` with the active runs that modified it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AttributedFileChange {
+    pub change: FileChange,
+    pub touched_by: Vec<RunId>,
+}
+
+/// Snapshot of a repository's megamerge commit `M` and user working range `M..=@`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MegamergeStatus {
+    pub megamerge_commit_id: String,
+    pub megamerge_change_id: String,
+    pub wc_commit_id: String,
+    pub trunk_commit_id: String,
+    pub included_parents: Vec<(RunId, String)>,
+    pub conflicts: Vec<MegamergeConflict>,
+    pub dirty_changes: Vec<FileChange>,
+    pub user_commits_above_m: usize,
+    pub combined_changes: Vec<AttributedFileChange>,
+}
+
+/// Non-mutating preflight check for routing `M..=@` onto `target_run`
+/// (used to verify multi-repository atomicity before mutating any repo).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum MoveToRunPreflight {
+    Clean {
+        paths: Vec<String>,
+        status: MegamergeStatus,
+    },
+    Empty {
+        status: MegamergeStatus,
+    },
+    Conflicted {
+        paths: Vec<String>,
+        blocking_runs: Vec<RunId>,
+    },
+}
+
+/// Outcome of routing `M..=@` onto `target_run` by minting a new commit.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum MoveToRunOutcome {
+    Moved {
+        commit_id: String,
+        change_id: String,
+        paths: Vec<String>,
+        status: MegamergeStatus,
+    },
+    Empty {
+        status: MegamergeStatus,
+    },
+    Conflicted {
+        paths: Vec<String>,
+        blocking_runs: Vec<RunId>,
+    },
+}
+
+/// Outcome of extracting `M..=@` into a brand-new `Root` run off `trunk`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ExtractToRunOutcome {
+    Extracted {
+        commit_id: String,
+        change_id: String,
+        paths: Vec<String>,
+        status: MegamergeStatus,
+    },
+    Empty {
+        status: MegamergeStatus,
+    },
+    DependsOnRuns {
+        paths: Vec<String>,
+        runs: Vec<RunId>,
+    },
+}
+
+/// Outcome of rebasing idle runs onto `trunk` and refreshing `M`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UpdateFromMainOutcome {
+    pub rebased_runs: Vec<RunId>,
+    pub conflicted_runs: Vec<(RunId, Vec<String>)>,
+    pub status: MegamergeStatus,
 }
 
 /// Where to push: the remote's URL, and the token that signs in to it
@@ -699,6 +801,173 @@ pub trait Repository: Send + Sync {
             anyhow::bail!(
                 "this repository does not support `keep_local_bookmark`"
             )
+        })
+    }
+
+    /// Provisions (if missing) or incrementally updates `project`'s
+    /// always-on megamerge workspace at `dir` over the committed heads of
+    /// `included_runs` (ADR 0078).
+    fn refresh_megamerge(
+        &self,
+        project: ProjectId,
+        dir: PathBuf,
+        included_runs: Vec<RunId>,
+    ) -> HostFuture<'_, anyhow::Result<MegamergeStatus>> {
+        let _ = (project, dir, included_runs);
+        Box::pin(async {
+            anyhow::bail!("this repository does not support megamerge")
+        })
+    }
+
+    /// Snapshots external disk edits in `project`'s megamerge workspace at
+    /// `dir` and returns its current [`MegamergeStatus`] without rewriting `M`.
+    fn snapshot_megamerge(
+        &self,
+        project: ProjectId,
+        dir: PathBuf,
+        included_runs: Vec<RunId>,
+    ) -> HostFuture<'_, anyhow::Result<MegamergeStatus>> {
+        let _ = (project, dir, included_runs);
+        Box::pin(async {
+            anyhow::bail!("this repository does not support megamerge")
+        })
+    }
+
+    /// Folds conflict resolutions from the working copy at `dir` into `M`
+    /// while preserving clean user edits in `M..=@`.
+    fn resolve_megamerge_from_working_copy(
+        &self,
+        project: ProjectId,
+        dir: PathBuf,
+        included_runs: Vec<RunId>,
+    ) -> HostFuture<'_, anyhow::Result<MegamergeStatus>> {
+        let _ = (project, dir, included_runs);
+        Box::pin(async {
+            anyhow::bail!("this repository does not support megamerge")
+        })
+    }
+
+    /// Discards uncommitted and user-stacked edits above `M` (`M..=@`) in
+    /// `project`'s megamerge workspace at `dir`.
+    fn discard_megamerge_edits(
+        &self,
+        project: ProjectId,
+        dir: PathBuf,
+        included_runs: Vec<RunId>,
+    ) -> HostFuture<'_, anyhow::Result<MegamergeStatus>> {
+        let _ = (project, dir, included_runs);
+        Box::pin(async {
+            anyhow::bail!("this repository does not support megamerge")
+        })
+    }
+
+    /// Non-mutating preflight check for routing `M..=@` onto `target_run`.
+    fn preflight_move_to_run(
+        &self,
+        project: ProjectId,
+        dir: PathBuf,
+        target_run: RunId,
+        included_runs: Vec<RunId>,
+    ) -> HostFuture<'_, anyhow::Result<MoveToRunPreflight>> {
+        let _ = (project, dir, target_run, included_runs);
+        Box::pin(async {
+            anyhow::bail!("this repository does not support megamerge")
+        })
+    }
+
+    /// Routes `M..=@` onto `target_run` by minting a new commit on
+    /// `target_run`'s committed head, resetting `@` to empty, and refreshing `M`.
+    fn move_megamerge_to_run(
+        &self,
+        project: ProjectId,
+        dir: PathBuf,
+        target_run: RunId,
+        target_run_dir: Option<PathBuf>,
+        message: String,
+        included_runs: Vec<RunId>,
+    ) -> HostFuture<'_, anyhow::Result<MoveToRunOutcome>> {
+        let _ = (
+            project,
+            dir,
+            target_run,
+            target_run_dir,
+            message,
+            included_runs,
+        );
+        Box::pin(async {
+            anyhow::bail!("this repository does not support megamerge")
+        })
+    }
+
+    /// Extracts `M..=@` into a brand-new `Root` run workspace off `trunk`,
+    /// resetting `@` to empty and refreshing `M`.
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "mirrors CheckoutRepo::extract_megamerge_to_new_run"
+    )]
+    fn extract_megamerge_to_new_run(
+        &self,
+        project: ProjectId,
+        dir: PathBuf,
+        new_run: RunId,
+        new_workspace_name: String,
+        new_workspace_dir: PathBuf,
+        message: String,
+        included_runs: Vec<RunId>,
+    ) -> HostFuture<'_, anyhow::Result<ExtractToRunOutcome>> {
+        let _ = (
+            project,
+            dir,
+            new_run,
+            new_workspace_name,
+            new_workspace_dir,
+            message,
+            included_runs,
+        );
+        Box::pin(async {
+            anyhow::bail!("this repository does not support megamerge")
+        })
+    }
+
+    /// Rebases clean `idle_runs` onto `trunk` and refreshes `M`.
+    fn update_megamerge_from_main(
+        &self,
+        project: ProjectId,
+        dir: PathBuf,
+        idle_runs: Vec<RunId>,
+        included_runs: Vec<RunId>,
+    ) -> HostFuture<'_, anyhow::Result<UpdateFromMainOutcome>> {
+        let _ = (project, dir, idle_runs, included_runs);
+        Box::pin(async {
+            anyhow::bail!("this repository does not support megamerge")
+        })
+    }
+
+    /// Detaches `dropping_run` from `M`'s parents before its commits are
+    /// abandoned, returning `Ok(None)` when `project` has no megamerge yet.
+    fn detach_run_from_megamerge(
+        &self,
+        project: ProjectId,
+        dir: PathBuf,
+        dropping_run: RunId,
+        remaining_included_runs: Vec<RunId>,
+    ) -> HostFuture<'_, anyhow::Result<Option<MegamergeStatus>>> {
+        let _ = (project, dir, dropping_run, remaining_included_runs);
+        Box::pin(async {
+            anyhow::bail!("this repository does not support megamerge")
+        })
+    }
+
+    /// Forgets `project`'s megamerge workspace at `dir` and removes its
+    /// megamerge head ref.
+    fn forget_megamerge(
+        &self,
+        project: ProjectId,
+        dir: PathBuf,
+    ) -> HostFuture<'_, anyhow::Result<()>> {
+        let _ = (project, dir);
+        Box::pin(async {
+            anyhow::bail!("this repository does not support megamerge")
         })
     }
 }

@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "UPDATE runs SET status = 'running', result = NULL, error = NULL,\n                               model = ?2,\n                               updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', ?3)\n               WHERE id = ?1 AND status != 'running'\n               RETURNING id AS \"id!: String\", workflow_id, agent, kind,\n                         parent_run_id, fork_seq, model, status,\n                         input_tokens, output_tokens, cost_usd, turns, result,\n                         error, title, ending, created_at",
+  "query": "SELECT id AS \"id!: String\", workflow_id, agent, kind,\n                      parent_run_id, fork_seq, model, status,\n                      input_tokens, output_tokens, cost_usd, turns, result,\n                      error, title, ending, megamerge_excluded, created_at\n               FROM runs ORDER BY id",
   "describe": {
     "columns": [
       {
@@ -180,8 +180,19 @@
         }
       },
       {
-        "name": "created_at",
+        "name": "megamerge_excluded",
         "ordinal": 16,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "runs",
+            "name": "megamerge_excluded"
+          }
+        }
+      },
+      {
+        "name": "created_at",
+        "ordinal": 17,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -192,7 +203,7 @@
       }
     ],
     "parameters": {
-      "Right": 3
+      "Right": 0
     },
     "nullable": [
       false,
@@ -211,8 +222,9 @@
       true,
       true,
       true,
+      false,
       false
     ]
   },
-  "hash": "0f1e5202929c0c2ac3f49c3fb768060081f9b019c15d334d5f3bf13c9d795d35"
+  "hash": "8dcd19194d5cd8bf71a0c36a46fc00833c671d7e464b15beef767ea92e04eb9b"
 }

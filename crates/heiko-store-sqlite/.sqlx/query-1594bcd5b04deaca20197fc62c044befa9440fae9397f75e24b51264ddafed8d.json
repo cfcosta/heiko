@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT id AS \"id!: String\", workflow_id, agent, kind,\n                      parent_run_id, fork_seq, model, status,\n                      input_tokens, output_tokens, cost_usd, turns, result,\n                      error, title, ending, created_at\n               FROM runs ORDER BY id",
+  "query": "SELECT id AS \"id!: String\", workflow_id, agent, kind,\n                      parent_run_id, fork_seq, model, status,\n                      input_tokens, output_tokens, cost_usd, turns, result,\n                      error, title, ending, megamerge_excluded, created_at\n               FROM runs WHERE id = ?1",
   "describe": {
     "columns": [
       {
@@ -180,8 +180,19 @@
         }
       },
       {
-        "name": "created_at",
+        "name": "megamerge_excluded",
         "ordinal": 16,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "runs",
+            "name": "megamerge_excluded"
+          }
+        }
+      },
+      {
+        "name": "created_at",
+        "ordinal": 17,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -192,7 +203,7 @@
       }
     ],
     "parameters": {
-      "Right": 0
+      "Right": 1
     },
     "nullable": [
       false,
@@ -211,8 +222,9 @@
       true,
       true,
       true,
+      false,
       false
     ]
   },
-  "hash": "8c1ab7a20adc41a6036fb130679ba4c84657e6ba0c8210b1aa8dc70f6e28a860"
+  "hash": "1594bcd5b04deaca20197fc62c044befa9440fae9397f75e24b51264ddafed8d"
 }

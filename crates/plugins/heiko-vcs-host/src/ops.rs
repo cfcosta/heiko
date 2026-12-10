@@ -10,7 +10,7 @@
 use std::collections::HashSet;
 
 use futures_util::StreamExt as _;
-use heiko_ui_plugin::vcs::FileChange;
+use heiko_ui_plugin::{TurnCommit, vcs::FileChange};
 use jj_lib::{
     backend::{CommitId, CopyId, TreeValue},
     commit::Commit,
@@ -429,7 +429,8 @@ pub(crate) fn commit(
     worker: &mut Worker,
     message: String,
     paths: Option<Vec<String>>,
-) -> Result<Report, VcsError> {
+    head: Option<Head>,
+) -> Result<(Report, Option<TurnCommit>), VcsError> {
     if message.trim().is_empty() {
         return Err(VcsError::EmptyDescription);
     }
@@ -448,7 +449,10 @@ pub(crate) fn commit(
                         .set_description(description(&message))
                 })?;
                 block_on(tx.repo_mut().rebase_descendants())?;
-                block_on(tx.repo_mut().check_out(name, &committed))?;
+                block_on(tx.repo_mut().check_out(name.clone(), &committed))?;
+                if let Some(head) = &head {
+                    heads::point(tx, head, &name, committed.id())?;
+                }
                 return Ok((committed, Vec::new()));
             };
             let parent = block_on(wc.parent_tree(tx.repo().index()))?;
@@ -488,7 +492,10 @@ pub(crate) fn commit(
                     .new_commit(vec![committed.id().clone()], wc.tree())
                     .write(),
             )?;
-            block_on(tx.repo_mut().edit(name, &rest))?;
+            block_on(tx.repo_mut().edit(name.clone(), &rest))?;
+            if let Some(head) = &head {
+                heads::point(tx, head, &name, committed.id())?;
+            }
             let left: Vec<String> = all
                 .into_iter()
                 .filter(|file| !picked.iter().any(|p| p.path == file.path))
@@ -535,21 +542,28 @@ pub(crate) fn commit(
             left.join(", ")
         ));
     }
-    Ok(Report {
-        text: format!("{text}\n{line}"),
-        details: json!({
-            "committed": committed,
-            "working_copy": info,
-            "left": left,
-            "parent": parent,
-            "files": files,
-            "diff": diff_text,
-            "truncated": truncated,
-            "left_files": left_files,
-            "left_diff": left_text,
-            "left_truncated": left_truncated,
-        }),
-    })
+    let turn_commit = (!files.is_empty()).then(|| TurnCommit {
+        change_id: committed.change_id.clone(),
+        paths: files.iter().map(|file| file.path.clone()).collect(),
+    });
+    Ok((
+        Report {
+            text: format!("{text}\n{line}"),
+            details: json!({
+                "committed": committed,
+                "working_copy": info,
+                "left": left,
+                "parent": parent,
+                "files": files,
+                "diff": diff_text,
+                "truncated": truncated,
+                "left_files": left_files,
+                "left_diff": left_text,
+                "left_truncated": left_truncated,
+            }),
+        },
+        turn_commit,
+    ))
 }
 
 pub(crate) fn new(

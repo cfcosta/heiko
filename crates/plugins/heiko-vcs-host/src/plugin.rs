@@ -7,7 +7,7 @@
 //! and in those of the repositories it was allowed into since
 //! ([`VcsPlugin::reaching`]), when a call names one.
 
-use std::{path::Path, sync::Arc};
+use std::{fmt, path::Path, sync::Arc};
 
 use async_trait::async_trait;
 use heiko_agent::{
@@ -21,13 +21,17 @@ use heiko_agent::{
     },
     tool::{AgentTool, ToolOutput},
 };
-use heiko_ui_plugin::vcs::{ChangeKind, FileChange};
+use heiko_ui_plugin::{
+    TurnCommit,
+    vcs::{ChangeKind, FileChange},
+};
 use serde_json::Value;
 
 use crate::{
     run_workspace::EnteredRepos,
     tools::{
         Commit,
+        CommitCallback,
         Describe,
         Diff,
         Land,
@@ -51,7 +55,7 @@ const LS: &str = "ls";
 /// The version-control tools on one workspace, as a plugin. All ten by
 /// default; [`read_only`](Self::read_only) keeps the four that change
 /// nothing but snapshots.
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct VcsPlugin {
     vcs: Vcs,
     /// The other repositories the run works in, which the tools reach
@@ -59,6 +63,21 @@ pub struct VcsPlugin {
     entered: EnteredRepos,
     write: bool,
     landing: LandTool,
+    claims_run: bool,
+    on_commit: Option<CommitCallback>,
+}
+
+impl fmt::Debug for VcsPlugin {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("VcsPlugin")
+            .field("vcs", &self.vcs)
+            .field("entered", &self.entered)
+            .field("write", &self.write)
+            .field("landing", &self.landing)
+            .field("claims_run", &self.claims_run)
+            .field("has_commit_hook", &self.on_commit.is_some())
+            .finish()
+    }
 }
 
 /// Whether the plugin declares `vcs_land`, and what a call does.
@@ -77,6 +96,8 @@ impl VcsPlugin {
             entered: EnteredRepos::default(),
             write: true,
             landing: LandTool::Undeclared,
+            claims_run: false,
+            on_commit: None,
         }
     }
 
@@ -85,6 +106,24 @@ impl VcsPlugin {
     /// beside the one it started in (ADR 0075).
     pub fn reaching(mut self, entered: EnteredRepos) -> Self {
         self.entered = entered;
+        self
+    }
+
+    /// Points [`crate::Head::Run`] for the executing run whenever
+    /// `vcs_commit` commits changes, so listeners observing mid-turn
+    /// commits on a run's first turn immediately see the run's new head.
+    pub fn claiming_run(mut self) -> Self {
+        self.claims_run = true;
+        self
+    }
+
+    /// Calls `hook` whenever `vcs_commit` commits changes in the home
+    /// workspace or any entered repository.
+    pub fn on_commit(
+        mut self,
+        hook: impl Fn(&TurnCommit) + Send + Sync + 'static,
+    ) -> Self {
+        self.on_commit = Some(Arc::new(hook));
         self
     }
 
@@ -122,7 +161,8 @@ impl Plugin for VcsPlugin {
 
     fn tools(&self) -> Vec<Arc<dyn AgentTool>> {
         let vcs = &self.vcs;
-        let all = Workspaces::new(vcs.clone(), self.entered.clone());
+        let all = Workspaces::new(vcs.clone(), self.entered.clone())
+            .with_commit_hook(self.claims_run, self.on_commit.clone());
         let mut tools = vec![
             tool(Status(all.clone())),
             tool(Diff(all.clone())),

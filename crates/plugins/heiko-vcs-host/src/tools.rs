@@ -2,7 +2,7 @@
 //! is a [`TypedTool`] on a run's [`Workspaces`], run one call at a time:
 //! all but `vcs_land` take the `repository` they act in.
 
-use std::sync::Arc;
+use std::{fmt, sync::Arc};
 
 use async_trait::async_trait;
 use heiko_agent::{
@@ -17,6 +17,7 @@ use heiko_agent::{
         typed,
     },
 };
+use heiko_ui_plugin::TurnCommit;
 use schemars::JsonSchema;
 use serde::Deserialize;
 use serde_json::Value;
@@ -24,18 +25,34 @@ use serde_json::Value;
 use crate::{
     ABORTED,
     error::VcsError,
+    heads::Head,
     ops::{self, DEFAULT_LOG_LIMIT, Report},
     run_workspace::EnteredRepos,
     vcs::{Vcs, Worker},
 };
 
+pub(crate) type CommitCallback = Arc<dyn Fn(&TurnCommit) + Send + Sync>;
+
 /// The workspaces a run's tools act on: the one in the repository it
 /// started in, and those in the repositories it entered since (ADR
 /// 0075), by the names they are listed under.
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct Workspaces {
     home: Vcs,
     entered: EnteredRepos,
+    claims_run: bool,
+    on_commit: Option<CommitCallback>,
+}
+
+impl fmt::Debug for Workspaces {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Workspaces")
+            .field("home", &self.home)
+            .field("entered", &self.entered)
+            .field("claims_run", &self.claims_run)
+            .field("has_commit_hook", &self.on_commit.is_some())
+            .finish()
+    }
 }
 
 impl From<Vcs> for Workspaces {
@@ -43,6 +60,8 @@ impl From<Vcs> for Workspaces {
         Self {
             home,
             entered: EnteredRepos::default(),
+            claims_run: false,
+            on_commit: None,
         }
     }
 }
@@ -50,7 +69,24 @@ impl From<Vcs> for Workspaces {
 impl Workspaces {
     /// `home`, and the workspaces of the repositories in `entered`.
     pub fn new(home: Vcs, entered: EnteredRepos) -> Self {
-        Self { home, entered }
+        Self {
+            home,
+            entered,
+            claims_run: false,
+            on_commit: None,
+        }
+    }
+
+    /// Configures commit-time run-head claiming and notification for
+    /// [`Commit`] tool calls across `home` and `entered` repositories.
+    pub(crate) fn with_commit_hook(
+        mut self,
+        claims_run: bool,
+        on_commit: Option<CommitCallback>,
+    ) -> Self {
+        self.claims_run = claims_run;
+        self.on_commit = on_commit;
+        self
     }
 
     /// The workspace in the repository the run started in.
@@ -286,10 +322,22 @@ impl TypedTool for Commit {
         args: CommitArgs,
         ctx: ToolCtx,
     ) -> Result<ToolOutput, ToolError> {
-        run(&self.0, args.repository, &ctx, move |worker| {
-            ops::commit(worker, args.message, args.paths)
-        })
-        .await
+        if ctx.cancel.is_cancelled() {
+            return Err(ABORTED.into());
+        }
+        let vcs = self.0.of(args.repository.as_deref())?;
+        let head = self.0.claims_run.then(|| Head::Run(ctx.run.clone()));
+        let (report, committed) = vcs
+            .call(move |worker| {
+                ops::commit(worker, args.message, args.paths, head)
+            })
+            .await?;
+        if let (Some(hook), Some(commit)) = (&self.0.on_commit, &committed) {
+            hook(commit);
+        }
+        let mut output = ToolOutput::text(report.text);
+        output.details = Some(report.details);
+        Ok(output)
     }
 }
 
