@@ -919,6 +919,12 @@ pub trait Repository: Send + Sync {
         commit: &'a str,
     ) -> HostFuture<'a, anyhow::Result<String>>;
 
+    /// The reverse-hex jj change id of `commit` (a full commit id in hex).
+    fn change_id_of<'a>(
+        &'a self,
+        commit: &'a str,
+    ) -> HostFuture<'a, anyhow::Result<String>>;
+
     /// Replaces `folder` on trunk with `files` (or removes it when
     /// `files` is empty) in a single commit with `description`, returning
     /// the new trunk commit id.

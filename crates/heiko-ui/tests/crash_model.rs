@@ -657,6 +657,13 @@ impl Repository for FusedRepository {
         self.inner.description_of(commit)
     }
 
+    fn change_id_of<'a>(
+        &'a self,
+        commit: &'a str,
+    ) -> HostFuture<'a, anyhow::Result<String>> {
+        self.inner.change_id_of(commit)
+    }
+
     fn commit_folder_on_trunk<'a>(
         &'a self,
         folder: &'a str,

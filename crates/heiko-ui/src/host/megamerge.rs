@@ -2228,11 +2228,11 @@ impl Host {
 
                     let (commit_id, change_id, paths) = if already_committed {
                         let cid = current_head.expect("checked Some");
-                        (
-                            cid.clone(),
-                            step.change_id.clone().unwrap_or(cid),
-                            step.paths.clone(),
-                        )
+                        let change_id = match step.change_id.clone() {
+                            Some(id) => id,
+                            None => repository.change_id_of(&cid).await?,
+                        };
+                        (cid, change_id, step.paths.clone())
                     } else {
                         let target_run_dir = target_ws_name
                             .as_deref()
@@ -2336,14 +2336,18 @@ impl Host {
                             &repo_ws_dir,
                         )?;
                         if !op.repos[idx].link_written {
+                            let change_id = match op.repos[idx]
+                                .change_id
+                                .clone()
+                            {
+                                Some(id) => id,
+                                None => repository.change_id_of(&cid).await?,
+                            };
                             let link = Link {
                                 turn: 1,
                                 workspace: ws_name.clone(),
                                 commit_id: cid.clone(),
-                                change_id: op.repos[idx]
-                                    .change_id
-                                    .clone()
-                                    .unwrap_or(cid.clone()),
+                                change_id,
                                 changed: true,
                                 from: None,
                                 snapshot: false,
@@ -2472,11 +2476,11 @@ impl Host {
                     let existing_head =
                         repository.run_head(&op.target_run).await?;
                     let moved = if let Some(cid) = existing_head {
-                        Some((
-                            cid.clone(),
-                            op.repos[idx].change_id.clone().unwrap_or(cid),
-                            op.repos[idx].paths.clone(),
-                        ))
+                        let change_id = match op.repos[idx].change_id.clone() {
+                            Some(id) => id,
+                            None => repository.change_id_of(&cid).await?,
+                        };
+                        Some((cid, change_id, op.repos[idx].paths.clone()))
                     } else if step.pinned.is_some() {
                         match repository
                             .move_megamerge_to_run(

@@ -1123,6 +1123,14 @@ impl CheckoutRepo {
         Ok(String::from_utf8_lossy(commit.message_raw_sloppy()).into_owned())
     }
 
+    /// The reverse-hex jj change id of `commit` (a full commit id in hex).
+    pub fn change_id_of(&self, commit: &str) -> Result<String, VcsError> {
+        let repo = self.load()?;
+        Ok(graph::commit(repo.as_ref(), commit)?
+            .change_id()
+            .reverse_hex())
+    }
+
     /// The source's default branch, as `origin/HEAD` names it.
     pub fn default_branch(&self) -> Option<String> {
         let repo = self.git().ok()?;

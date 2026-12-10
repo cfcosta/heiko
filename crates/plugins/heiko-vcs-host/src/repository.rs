@@ -661,6 +661,19 @@ impl vcs::Repository for JjRepository {
         })
     }
 
+    fn change_id_of<'a>(
+        &'a self,
+        commit: &'a str,
+    ) -> HostFuture<'a, anyhow::Result<String>> {
+        let commit = commit.to_owned();
+        Box::pin(async move {
+            Ok(self
+                .checkout
+                .read(move |checkout| checkout.change_id_of(&commit))
+                .await?)
+        })
+    }
+
     fn has_upstream(&self) -> HostFuture<'_, anyhow::Result<bool>> {
         Box::pin(async move {
             self.checkout
