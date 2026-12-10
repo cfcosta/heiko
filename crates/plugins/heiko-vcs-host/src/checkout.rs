@@ -139,9 +139,10 @@ impl Layout {
         self.repo_root.join(".jj").join("repo")
     }
 
-    /// The Git store, colocated with the repository.
+    /// The Git store, colocated with the repository (following `gitdir:`
+    /// when `.git` is a pointer file, such as `git init --separate-git-dir`).
     pub fn git_dir(&self) -> PathBuf {
-        self.repo_root.join(".git")
+        crate::git_store::resolve_git_dir(&self.repo_root)
     }
 
     /// Where workspace `name` is: the main workspace's directory for its
@@ -363,7 +364,7 @@ struct Inner {
     root: PathBuf,
     layout: Layout,
     identity: Identity,
-    settings: UserSettings,
+    settings: std::sync::RwLock<UserSettings>,
     /// A local repository's trunk branch, as its setup chose it
     /// (`local::State::trunk`).
     trunk: Option<String>,
@@ -446,8 +447,9 @@ impl CheckoutRepo {
             source,
         })?;
         let name = WorkspaceNameBuf::from(checkout.main_workspace());
+        let settings = checkout.settings();
         let (begun, repo) = crate::workspace_init::begin_repo(
-            &checkout.inner.settings,
+            &settings,
             &main,
             crate::workspace_init::GitStore::Colocated,
         )
@@ -649,9 +651,15 @@ impl CheckoutRepo {
         let source = Path::new(source);
         let from = crate::git_store::source_git_dir(source)
             .ok_or_else(|| VcsError::NotGitRepo(source.to_owned()))?;
+        let source_repo =
+            gix::open(&from).map_err(|error| VcsError::CopyGitStore {
+                path: source.to_owned(),
+                source: std::io::Error::other(error.to_string()),
+            })?;
+        let hash_kind = source_repo.object_hash();
         let origin =
             std::fs::canonicalize(source).unwrap_or_else(|_| source.to_owned());
-        Self::make_with(root.into(), identity, |git_dir| {
+        Self::make_with(root.into(), identity, hash_kind, |git_dir| {
             crate::git_store::copy_git_store(&from, git_dir).map_err(
                 |error| VcsError::CopyGitStore {
                     path: source.to_owned(),
@@ -668,7 +676,8 @@ impl CheckoutRepo {
     /// bookmarks that track them, and the repository's `trunk()` names
     /// the default branch. A `token` answers the server's request
     /// for credentials, and is not written into the repository. Blocks
-    /// until the fetch is over. On failure `root` is removed.
+    /// until the fetch is over. On failure the staging directory is
+    /// removed without touching any existing contents at `root`.
     pub fn clone(
         url: &str,
         token: Option<&str>,
@@ -676,7 +685,13 @@ impl CheckoutRepo {
         identity: Identity,
     ) -> Result<Self, VcsError> {
         let root = root.into();
-        let made = Self::make_with(root.clone(), identity, |git_dir| {
+        let hash_kind = url
+            .strip_prefix("file://")
+            .and_then(|path| crate::git_store::source_git_dir(Path::new(path)))
+            .and_then(|git_dir| gix::open(&git_dir).ok())
+            .map(|repo| repo.object_hash())
+            .unwrap_or(gix::hash::Kind::Sha1);
+        Self::make_with(root, identity, hash_kind, |git_dir| {
             let repo = crate::clone::open(git_dir).map_err(|source| {
                 CloneError::Open {
                     path: git_dir.to_owned(),
@@ -684,53 +699,87 @@ impl CheckoutRepo {
                 }
             })?;
             crate::clone::fetch(&repo, url, token).map_err(|source| {
-                CloneError::Clone {
-                    url: url.to_owned(),
-                    source: Box::new(source),
+                let msg = source.to_string();
+                if msg.contains("object-format")
+                    || msg.contains("object format")
+                    || msg.contains("sha256")
+                    || msg.contains("SHA-256")
+                {
+                    VcsError::UnsupportedObjectFormat {
+                        format: "sha256".to_owned(),
+                        reason: msg,
+                    }
+                } else {
+                    VcsError::Clone(CloneError::Clone {
+                        url: url.to_owned(),
+                        source: Box::new(source),
+                    })
                 }
             })?;
             Ok(url.to_owned())
-        });
-        if made.is_err() {
-            let _ = std::fs::remove_dir_all(&root);
-        }
-        made
+        })
     }
 
-    /// Makes a checkout at `root`, which holds none: a Git repository in
-    /// `main/`, which `fill` fills with upstream's objects and refs and
-    /// whose `origin` it names, then the jj repository on it, with
-    /// upstream's branches imported and its `trunk()` in the
-    /// repository's config. On failure `main/` is removed.
+    /// Makes a checkout at `root`, which must be absent or an empty directory:
+    /// builds inside a unique sibling staging directory, validates tree
+    /// compatibility (no submodules or Git LFS), deletes only staging on
+    /// failure, and publishes atomically via `std::fs::rename`.
     fn make_with(
         root: PathBuf,
         identity: Identity,
+        hash_kind: gix::hash::Kind,
         fill: impl FnOnce(&Path) -> Result<String, VcsError>,
     ) -> Result<Self, VcsError> {
-        let checkout = Self::new(root, identity)?;
-        let main = checkout.inner.layout.main_dir.clone();
-        let made = (|| {
-            // A `main/` with no jj repository is what a make that died
-            // part way left.
-            if main.exists() {
-                std::fs::remove_dir_all(&main).map_err(|source| {
-                    VcsError::Delete {
-                        path: main.clone(),
+        if root.exists() {
+            let occupied = !root.is_dir()
+                || std::fs::read_dir(&root)
+                    .map_or(true, |mut entries| entries.next().is_some());
+            if occupied {
+                return Err(VcsError::InTheWay(root));
+            }
+        }
+        let name = root
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_else(|| "checkout".to_owned());
+        let staging_name =
+            format!(".{name}.heiko-staging-{}", uuid::Uuid::now_v7());
+        let staging = match root.parent() {
+            Some(parent) if !parent.as_os_str().is_empty() => {
+                std::fs::create_dir_all(parent).map_err(|source| {
+                    VcsError::Create {
+                        path: parent.to_owned(),
                         source,
                     }
                 })?;
+                parent.join(staging_name)
             }
+            _ => PathBuf::from(staging_name),
+        };
+
+        let staged = Self::new(staging.clone(), identity.clone())?;
+        let main = staged.inner.layout.main_dir.clone();
+        let made = (|| {
             std::fs::create_dir_all(&main).map_err(|source| {
                 VcsError::Create {
                     path: main.clone(),
                     source,
                 }
             })?;
-            gix::init(&main).map_err(|error| VcsError::Create {
+            gix::ThreadSafeRepository::init_opts(
+                &main,
+                gix::create::Kind::WithWorktree,
+                gix::create::Options {
+                    object_hash: Some(hash_kind),
+                    ..Default::default()
+                },
+                gix::open::Options::isolated(),
+            )
+            .map_err(|error| VcsError::Create {
                 path: main.clone(),
                 source: std::io::Error::other(error.to_string()),
             })?;
-            let git_dir = checkout.git_dir();
+            let git_dir = staged.git_dir();
             let origin = fill(&git_dir)?;
             crate::clone::set_remote(&git_dir, &origin).map_err(|error| {
                 VcsError::Create {
@@ -738,39 +787,96 @@ impl CheckoutRepo {
                     source: std::io::Error::other(error.to_string()),
                 }
             })?;
+            let settings = staged.settings();
             let (begun, repo) = crate::workspace_init::begin_repo(
-                &checkout.inner.settings,
+                &settings,
                 &main,
                 crate::workspace_init::GitStore::External(&git_dir),
             )
             .map_err(VcsError::MakeRepo)?;
             crate::colocate::ignore_jj_dir(&main)?;
-            let name = WorkspaceNameBuf::from(checkout.main_workspace());
-            begun.list(&repo, &name).map_err(VcsError::MakeRepo)?;
-            let lock = checkout.lock()?;
+            let ws_name = WorkspaceNameBuf::from(staged.main_workspace());
+            begun.list(&repo, &ws_name).map_err(VcsError::MakeRepo)?;
+            let lock = staged.lock()?;
             let git = lock.git()?;
             let mut tx = repo.start_transaction();
             // The main workspace, on an empty commit on the root, as
             // jj-lib's own operation would add it.
             block_on(
                 tx.repo_mut()
-                    .check_out(name.clone(), &repo.store().root_commit()),
+                    .check_out(ws_name.clone(), &repo.store().root_commit()),
             )?;
             block_on(import_refs(tx.repo_mut(), &import_options(true)))
                 .map_err(VcsError::ImportBranches)?;
-            let repo =
-                crate::colocate::commit_in(tx, "import", &git, &name, &main)?;
-            begun.finish(&repo, name).map_err(VcsError::MakeRepo)?;
-            checkout.write_trunk_alias(&repo)?;
+            let repo = crate::colocate::commit_in(
+                tx, "import", &git, &ws_name, &main,
+            )?;
+            staged.check_compat(&repo)?;
+            begun.finish(&repo, ws_name).map_err(VcsError::MakeRepo)?;
             made(&main)
         })();
         if let Err(error) = made {
-            let _ = std::fs::remove_dir_all(&main);
+            let _ = std::fs::remove_dir_all(&staging);
             return Err(error);
         }
+        if let Err(source) = std::fs::rename(&staging, &root) {
+            let _ = std::fs::remove_dir_all(&staging);
+            if matches!(
+                source.kind(),
+                std::io::ErrorKind::AlreadyExists
+                    | std::io::ErrorKind::DirectoryNotEmpty
+            ) {
+                return Err(VcsError::InTheWay(root));
+            }
+            return Err(VcsError::Create { path: root, source });
+        }
+        let published = Self::new(root, identity)?;
+        let repo = published.load()?;
+        let final_main = std::fs::canonicalize(published.main_dir())
+            .unwrap_or_else(|_| published.main_dir().to_owned());
+        repo.loader()
+            .workspace_store()
+            .add(WorkspaceName::new(published.main_workspace()), &final_main)?;
+        published.write_trunk_alias(&repo)?;
         // The settings it was made with were read before the repository
         // had a config of its own.
-        Self::new(checkout.inner.root.clone(), checkout.inner.identity.clone())
+        Self::new(
+            published.inner.root.clone(),
+            published.inner.identity.clone(),
+        )
+    }
+
+    /// Checks the checkout's trunk (or remote branch tips when trunk is not
+    /// set) for unsupported Git submodules or Git LFS.
+    fn check_compat(&self, repo: &ReadonlyRepo) -> Result<(), VcsError> {
+        let git = self.git()?;
+        let root_id = repo.store().root_commit_id();
+        let mut commits = Vec::new();
+        let trunk = self.trunk_commit_id(repo);
+        if &trunk != root_id {
+            commits.push(trunk);
+        } else {
+            let mut seen = HashSet::new();
+            for (symbol, remote_ref) in repo.view().all_remote_bookmarks() {
+                if symbol.remote == RemoteName::new(REMOTE)
+                    && let Some(id) = remote_ref.target.as_normal()
+                    && id != root_id
+                    && seen.insert(id.clone())
+                {
+                    commits.push(id.clone());
+                }
+            }
+        }
+        for id in commits {
+            let oid = gix::ObjectId::from_hex(id.hex().as_bytes()).map_err(
+                |source| VcsError::BadCommitHex {
+                    commit: id.hex(),
+                    source,
+                },
+            )?;
+            crate::local::check_commit_compat(&git, oid)?;
+        }
+        Ok(())
     }
 
     /// Sets the repository's `trunk()` to the default branch on
@@ -833,10 +939,14 @@ impl CheckoutRepo {
                 root,
                 layout,
                 identity,
-                settings,
+                settings: std::sync::RwLock::new(settings),
                 trunk,
             }),
         })
+    }
+
+    pub(crate) fn settings(&self) -> UserSettings {
+        self.inner.settings.read().expect("not poisoned").clone()
     }
 
     /// Brings in what changed at the source since the checkout was made
@@ -847,6 +957,7 @@ impl CheckoutRepo {
     pub fn update(&self, from: UpdateFrom<'_>) -> Result<Updated, VcsError> {
         let lock = self.lock()?;
         let before = self.trunk()?;
+        let before_branch = self.default_branch();
         let git_dir = self.git_dir();
         match from {
             UpdateFrom::Clone(source) => {
@@ -863,11 +974,96 @@ impl CheckoutRepo {
         block_on(import_refs(tx.repo_mut(), &import_options(false)))
             .map_err(VcsError::ImportBranches)?;
         take_upstream(&mut tx, upstream);
-        crate::colocate::commit(tx, "update", &git)?;
+        // Validate tree compatibility before committing the update transaction.
+        let check_targets = self.compat_targets_in_view(
+            tx.repo().view(),
+            repo.store().root_commit_id(),
+        );
+        if !check_targets.is_empty() {
+            let gix_repo = self.git()?;
+            for id in check_targets {
+                let oid = gix::ObjectId::from_hex(id.hex().as_bytes())
+                    .map_err(|source| VcsError::BadCommitHex {
+                        commit: id.hex(),
+                        source,
+                    })?;
+                crate::local::check_commit_compat(&gix_repo, oid)?;
+            }
+        }
+        let repo = crate::colocate::commit(tx, "update", &git)?;
+        let after_branch = self.default_branch();
+        if before_branch != after_branch
+            && let Some(new_branch) = &after_branch
+        {
+            let new_symbol = RefName::new(new_branch)
+                .to_remote_symbol(RemoteName::new(REMOTE));
+            if !repo.view().get_remote_bookmark(new_symbol).is_absent() {
+                let old_symbol = before_branch.as_deref().map(|old| {
+                    RefName::new(old)
+                        .to_remote_symbol(RemoteName::new(REMOTE))
+                        .to_string()
+                });
+                let updated_config = crate::config::sync_repo_trunk(
+                    &self.inner.identity.env,
+                    &self.inner.layout.repo_path(),
+                    old_symbol.as_deref(),
+                    &new_symbol.to_string(),
+                )?;
+                if updated_config {
+                    let refreshed = crate::config::settings(
+                        &self.inner.identity,
+                        &self.inner.layout.main_dir,
+                        &self.inner.layout.repo_path(),
+                    )?;
+                    *self.inner.settings.write().expect("not poisoned") =
+                        refreshed;
+                }
+            }
+        }
         Ok(Updated {
             before,
             after: self.trunk()?,
+            before_branch,
+            after_branch,
         })
+    }
+
+    /// Returns the commit IDs to check for submodule/LFS compatibility given
+    /// an uncommitted transaction's view.
+    fn compat_targets_in_view(
+        &self,
+        view: &jj_lib::view::View,
+        root_id: &CommitId,
+    ) -> Vec<CommitId> {
+        let trunk = self
+            .inner
+            .trunk
+            .clone()
+            .into_iter()
+            .chain(self.default_branch())
+            .chain(["main", "master", "trunk"].map(str::to_owned))
+            .find_map(|name| {
+                view.get_local_bookmark(RefName::new(&name))
+                    .as_normal()
+                    .cloned()
+            });
+        if let Some(id) = trunk
+            && &id != root_id
+        {
+            return vec![id];
+        }
+        let mut seen = HashSet::new();
+        let mut commits = Vec::new();
+        for (symbol, remote_ref) in view.all_remote_bookmarks() {
+            if symbol.remote == RemoteName::new(REMOTE)
+                && let Some(id) = remote_ref.target.as_normal()
+                && id != root_id
+                && seen.insert(id.clone())
+            {
+                commits.push(id.clone());
+            }
+        }
+        commits
     }
 
     /// A file's content at `commit` (a full id in hex), and whether it
@@ -983,9 +1179,57 @@ impl CheckoutRepo {
     }
 
     pub(crate) fn trunk_commit_id(&self, repo: &ReadonlyRepo) -> CommitId {
-        self.trunk_bookmark(repo)
-            .map(|(_, id)| id)
-            .unwrap_or_else(|| repo.store().root_commit_id().clone())
+        if let Some((_, id)) = self.trunk_bookmark(repo) {
+            return id;
+        }
+        let root_id = repo.store().root_commit_id();
+        if self.inner.layout.local {
+            let view = repo.view();
+            if let Some(head) =
+                view.git_head(WorkspaceName::DEFAULT).as_normal()
+                && head != root_id
+            {
+                return head.clone();
+            }
+            let mut local_bookmarks: Vec<(&RefName, CommitId)> = view
+                .local_bookmarks()
+                .filter_map(|(name, target)| {
+                    if name.as_str().starts_with("heiko/") {
+                        return None;
+                    }
+                    let id = target.as_normal()?;
+                    (id != root_id).then_some((name, id.clone()))
+                })
+                .collect();
+            local_bookmarks.sort_by_key(|(a, _)| *a);
+            if let Some((_, id)) = local_bookmarks.into_iter().next() {
+                return id;
+            }
+            let wc_commits: HashSet<&CommitId> =
+                view.wc_commit_ids().values().collect();
+            let mut non_root_heads: Vec<CommitId> = view
+                .heads()
+                .iter()
+                .filter(|id| *id != root_id && !wc_commits.contains(id))
+                .cloned()
+                .collect();
+            non_root_heads.sort();
+            if let Some(id) = non_root_heads.into_iter().next() {
+                return id;
+            }
+            // Fall back to a non-root parent of a working-copy commit if any.
+            let mut wc_parents: Vec<CommitId> = wc_commits
+                .into_iter()
+                .filter_map(|wc_id| repo.store().get_commit(wc_id).ok())
+                .flat_map(|c| c.parent_ids().to_vec())
+                .filter(|id| id != root_id)
+                .collect();
+            wc_parents.sort();
+            if let Some(id) = wc_parents.into_iter().next() {
+                return id;
+            }
+        }
+        root_id.clone()
     }
 
     pub(crate) fn identity(&self) -> &Identity {
@@ -1658,9 +1902,10 @@ impl CheckoutRepo {
         let repo = self.load()?;
         let from = graph::commit(repo.as_ref(), from)?.tree();
         let to = graph::commit(repo.as_ref(), to)?.tree();
+        let settings = self.settings();
         crate::diff::unified_files(
             repo.as_ref(),
-            &self.inner.settings,
+            &settings,
             &from,
             &to,
             &EverythingMatcher,
@@ -1806,11 +2051,14 @@ impl CheckoutRepo {
         }
         let lock = self.lock()?;
         let git = lock.git()?;
-        let workspace = crate::vcs::load_workspace(&self.inner.settings, dir)
-            .map_err(|source| VcsError::NoWorkspace {
-            root: dir.to_path_buf(),
-            source,
-        })?;
+        let settings = self.settings();
+        let workspace =
+            crate::vcs::load_workspace(&settings, dir).map_err(|source| {
+                VcsError::NoWorkspace {
+                    root: dir.to_path_buf(),
+                    source,
+                }
+            })?;
         if workspace.workspace_name().as_str() != name {
             return Ok(());
         }
@@ -1836,11 +2084,13 @@ impl CheckoutRepo {
     }
 
     fn main(&self) -> Result<Workspace, VcsError> {
-        crate::vcs::load_workspace(&self.inner.settings, self.main_dir())
-            .map_err(|source| VcsError::CheckoutLoad {
+        let settings = self.settings();
+        crate::vcs::load_workspace(&settings, self.main_dir()).map_err(
+            |source| VcsError::CheckoutLoad {
                 root: self.inner.root.clone(),
                 source,
-            })
+            },
+        )
     }
 
     /// The repository's lock, which every write takes
@@ -1868,10 +2118,10 @@ impl CheckoutRepo {
         if !self.inner.layout.local {
             return Ok(repo);
         }
-        let settings = &self.inner.settings;
-        let options = crate::colocate::import_options(settings)?;
+        let settings = self.settings();
+        let options = crate::colocate::import_options(&settings)?;
         let revsets = crate::revsets::ConfigRevsets::new(
-            settings,
+            &settings,
             self.main_dir(),
             WorkspaceName::new(self.main_workspace()),
         )?;
@@ -2069,8 +2319,7 @@ mod tests {
         let checkout =
             CheckoutRepo::clone(&url, None, root.join("p"), identity).unwrap();
         let trunk = checkout
-            .inner
-            .settings
+            .settings()
             .get_string(["revset-aliases", "trunk()"])
             .unwrap();
         assert_eq!(trunk, "develop@origin");

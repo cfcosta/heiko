@@ -882,11 +882,6 @@ impl Host {
         let vcs = self.vcs().ok_or_else(no_vcs)?;
         let dir = self.config.forge_dir(forge.id()).join(owner).join(name);
         if !vcs.is_checkout(&dir) {
-            // What is there without a checkout is a clone that never
-            // finished, and heiko's own.
-            if tokio::fs::try_exists(&dir).await? {
-                tokio::fs::remove_dir_all(&dir).await?;
-            }
             vcs.clone_repository(remote, &dir).await?;
         }
         self.list_clone(&dir, full_name, into).await
@@ -964,22 +959,62 @@ impl Host {
             }
             None => {}
         }
-        let id = new_id();
-        let dir = self.config.local_dir(&id);
-        let runs = dir.join("runs");
-        let runs_dir = runs.join(vcs.runs_dir_name(&runs, &found.root));
-        let main_dir = dir.join("main");
         let push = self.push_to(&found).await;
         let folder = found.root;
-        let repository = vcs
-            .setup_local(
-                &folder,
-                main_dir.clone(),
-                runs_dir.clone(),
-                Box::new(progress),
-            )
+        // If a prior add completed in-place setup under this host's local
+        // data directory but failed or crashed before saving the project
+        // catalog, adopt that exact setup and ID instead of allocating a
+        // duplicate ID and second main workspace.
+        let adopted = vcs
+            .existing_local_setup(&folder)
             .await
-            .map_err(NotAdded::Failed)?;
+            .ok()
+            .flatten()
+            .and_then(|existing| {
+                let is_main = existing.main_dir.file_name()
+                    == Some(std::ffi::OsStr::new("main"));
+                let parent = existing.main_dir.parent()?;
+                let existing_id =
+                    RepoId(parent.file_name()?.to_str()?.to_owned());
+                if !is_main
+                    || existing_id.0.is_empty()
+                    || self.config.local_dir(&existing_id) != parent
+                {
+                    return None;
+                }
+                Some((existing_id, existing.main_dir, existing.runs_dir))
+            });
+        let (id, main_dir, runs_dir, repository) =
+            if let Some((existing_id, main_dir, runs_dir)) = adopted {
+                let repository = vcs
+                    .open(
+                        &folder,
+                        Open::Local {
+                            folder: folder.clone(),
+                            main_dir: main_dir.clone(),
+                            runs_dir: runs_dir.clone(),
+                        },
+                    )
+                    .await
+                    .map_err(NotAdded::Failed)?;
+                (existing_id, main_dir, runs_dir, repository)
+            } else {
+                let id = new_id();
+                let dir = self.config.local_dir(&id);
+                let runs = dir.join("runs");
+                let runs_dir = runs.join(vcs.runs_dir_name(&runs, &folder));
+                let main_dir = dir.join("main");
+                let repository = vcs
+                    .setup_local(
+                        &folder,
+                        main_dir.clone(),
+                        runs_dir.clone(),
+                        Box::new(progress),
+                    )
+                    .await
+                    .map_err(NotAdded::Failed)?;
+                (id, main_dir, runs_dir, repository)
+            };
         let local = Local {
             folder: folder.clone(),
             main_dir,
@@ -1009,7 +1044,10 @@ impl Host {
         // Kept, or not listed at all: the next start lists what this
         // one did.
         if let Err(error) = self.save_list().await {
-            self.unlist(&name).await;
+            let mut cat = self.catalog_state();
+            cat.list.repos.retain(|listed| listed.name != name);
+            cat.list.settle();
+            cat.repos.retain(|slot| slot.name != name);
             return Err(NotAdded::Failed(error));
         }
         // Added into a project hidden before, it shows the project
@@ -1085,21 +1123,6 @@ impl Host {
             .iter()
             .find(|listed| listed.name == name)
             .cloned()
-    }
-
-    /// Takes the repository `name` off the list and the host, for an add
-    /// that failed after listing it.
-    async fn unlist(&self, name: &str) {
-        {
-            let mut cat = self.catalog_state();
-            let list = &mut cat.list;
-            list.repos.retain(|listed| listed.name != name);
-            list.settle();
-        }
-        self.catalog_state().repos.retain(|slot| slot.name != name);
-        if let Err(error) = self.save_list().await {
-            eprintln!("heiko-ui: cannot unlist {name}: {error:#}");
-        }
     }
 
     /// Where a local repository's pushes go, chosen as it is added (ADR

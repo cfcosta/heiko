@@ -367,6 +367,43 @@ pub(crate) fn write_repo_trunk(
     Ok(())
 }
 
+/// Updates `revset-aliases."trunk()"` in the repository's config to
+/// `after_symbol` when it is currently absent or still matches
+/// `before_symbol`, preserving any user override. Returns whether the
+/// config file was updated. Blocks.
+pub(crate) fn sync_repo_trunk(
+    env: &JjEnv,
+    repo_path: &Path,
+    before_symbol: Option<&str>,
+    after_symbol: &str,
+) -> Result<bool, VcsError> {
+    let Some(root) = env.root_config_dir() else {
+        return Ok(false);
+    };
+    let secure = SecureConfig::new_repo(canonical(repo_path));
+    let loaded =
+        secure.load_config(&mut env.rng(), &root.join(REPO_CONFIG_DIR))?;
+    let Some(path) = loaded.config_file else {
+        return Ok(false);
+    };
+    let mut file = ConfigFile::load_or_empty(ConfigSource::Repo, path)?;
+    let name = ConfigNamePathBuf::from_iter(TRUNK_ALIAS);
+    let should_update = match file.layer().look_up_item(&name) {
+        Ok(None) => true,
+        Ok(Some(item)) => match (item.as_str(), before_symbol) {
+            (Some(current), Some(before)) => current == before,
+            _ => false,
+        },
+        Err(_) => false,
+    };
+    if !should_update {
+        return Ok(false);
+    }
+    file.set_value(TRUNK_ALIAS, after_symbol)?;
+    file.save()?;
+    Ok(true)
+}
+
 /// Loads each of `paths` that exists, a file or a directory of `.toml`
 /// files read in name order, as `source`.
 fn load_paths(

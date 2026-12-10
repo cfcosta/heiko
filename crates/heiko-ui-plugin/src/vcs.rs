@@ -260,16 +260,19 @@ pub struct ReplayedCommit {
     pub removed: u32,
 }
 
-/// The trunk before and after an update, as full commit ids in hex.
+/// The trunk before and after an update, as full commit ids in hex, along
+/// with the default branch name before and after when known.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Updated {
     pub before: String,
     pub after: String,
+    pub before_branch: Option<String>,
+    pub after_branch: Option<String>,
 }
 
 impl Updated {
     pub fn changed(&self) -> bool {
-        self.before != self.after
+        self.before != self.after || self.before_branch != self.after_branch
     }
 }
 
@@ -344,6 +347,14 @@ pub struct LocalFolder {
     pub origin: Option<String>,
 }
 
+/// An existing in-place local setup recorded in a folder, e.g. left by a
+/// prior setup whose catalog write failed or crashed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ExistingLocalSetup {
+    pub main_dir: PathBuf,
+    pub runs_dir: PathBuf,
+}
+
 /// A step of setting a repository up in place ([`Vcs::setup_local`]),
 /// heard before it starts.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -402,6 +413,14 @@ pub trait Vcs: Send + Sync {
         runs_dir: PathBuf,
         progress: Box<dyn FnMut(SetupStep) -> ControlFlow<()> + Send>,
     ) -> HostFuture<'a, anyhow::Result<Arc<dyn Repository>>>;
+
+    /// Reads an existing local setup recorded in `folder`, if any.
+    fn existing_local_setup<'a>(
+        &'a self,
+        _folder: &'a Path,
+    ) -> HostFuture<'a, anyhow::Result<Option<ExistingLocalSetup>>> {
+        Box::pin(async { Ok(None) })
+    }
 
     /// What a caller reads about its sub-agent's landing, after the
     /// sub-agent's answer: whether `limit` cut it short, how many changes

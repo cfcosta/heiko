@@ -115,6 +115,8 @@ pub enum TrunkFrom {
     JjTrunk,
     /// The checked-out branch.
     CheckedOut,
+    /// An unambiguous local branch when `HEAD` is detached.
+    SingleBranch,
 }
 
 /// Why heiko does not add a folder, each saying what to do instead. The
@@ -169,6 +171,12 @@ pub enum Refusal {
         /// none.
         paths: Vec<String>,
     },
+    #[error(
+        "HEAD is detached with no default branch in {}. Check out a branch \
+         first, then add it again",
+        root.display()
+    )]
+    DetachedHead { root: PathBuf },
 }
 
 fn worktree_text(main: Option<&Path>) -> String {
@@ -291,43 +299,6 @@ pub fn inspect_blocking(
     {
         return Err(Refusal::Submodules { paths });
     }
-    let branch = repo
-        .head_name()
-        .map_err(|error| unreadable(&error))?
-        .and_then(|name| {
-            let name = name.as_bstr().strip_prefix(b"refs/heads/")?;
-            Some(name.to_str_lossy().into_owned())
-        });
-    let trunk = match origin_head(&repo).map_err(|error| unreadable(&error))? {
-        Some(branch) => Some(Trunk {
-            branch,
-            from: TrunkFrom::OriginHead,
-        }),
-        None => {
-            let jj = match &workspace {
-                Some(workspace) => {
-                    jj_trunk(workspace).map_err(|error| unreadable(&error))?
-                }
-                None => None,
-            };
-            jj.map(|branch| Trunk {
-                branch,
-                from: TrunkFrom::JjTrunk,
-            })
-            .or_else(|| {
-                branch.clone().map(|branch| Trunk {
-                    branch,
-                    from: TrunkFrom::CheckedOut,
-                })
-            })
-        }
-    };
-    let origin =
-        repo.config_snapshot()
-            .string("remote.origin.url")
-            .map(|url| Origin {
-                url: url.to_str_lossy().into_owned(),
-            });
     let commits = match head.commit {
         Some(commit) => commit
             .attach(&repo)
@@ -338,6 +309,59 @@ pub fn inspect_blocking(
             .map_err(|error| unreadable(&error))?,
         None => 0,
     };
+    let branch = repo
+        .head_name()
+        .map_err(|error| unreadable(&error))?
+        .and_then(|name| {
+            let name = name.as_bstr().strip_prefix(b"refs/heads/")?;
+            Some(name.to_str_lossy().into_owned())
+        });
+    let mut trunk =
+        match origin_head(&repo).map_err(|error| unreadable(&error))? {
+            Some(branch) => Some(Trunk {
+                branch,
+                from: TrunkFrom::OriginHead,
+            }),
+            None => {
+                let jj = match &workspace {
+                    Some(workspace) => jj_trunk(workspace)
+                        .map_err(|error| unreadable(&error))?,
+                    None => None,
+                };
+                jj.map(|branch| Trunk {
+                    branch,
+                    from: TrunkFrom::JjTrunk,
+                })
+                .or_else(|| {
+                    branch.clone().map(|branch| Trunk {
+                        branch,
+                        from: TrunkFrom::CheckedOut,
+                    })
+                })
+            }
+        };
+    if trunk.is_none()
+        && commits > 0
+        && let Some(head_commit) = head.commit
+    {
+        match unambiguous_local_branch(&repo, head_commit)
+            .map_err(|error| unreadable(&error))?
+        {
+            Some(branch) => {
+                trunk = Some(Trunk {
+                    branch,
+                    from: TrunkFrom::SingleBranch,
+                });
+            }
+            None => return Err(Refusal::DetachedHead { root }),
+        }
+    }
+    let origin =
+        repo.config_snapshot()
+            .string("remote.origin.url")
+            .map(|url| Origin {
+                url: url.to_str_lossy().into_owned(),
+            });
     let uncommitted = uncommitted(&repo, &identity.env, &root)
         .map_err(|error| unreadable(&error))?;
     Ok(Found {
@@ -522,6 +546,39 @@ fn origin_head(repo: &gix::Repository) -> Result<Option<String>, gix::Error> {
     Ok(Some(branch.to_str_lossy().into_owned()))
 }
 
+/// Resolves an unambiguous local branch when `HEAD` is detached on a
+/// nonempty repository: if exactly one local branch points at `head`,
+/// returns it; otherwise if the repository has exactly one local branch
+/// overall, returns it; otherwise `None`.
+fn unambiguous_local_branch(
+    repo: &gix::Repository,
+    head: gix::ObjectId,
+) -> Result<Option<String>, Failed> {
+    let mut at_head = Vec::new();
+    let mut all = Vec::new();
+    let references = repo.references()?;
+    for reference in references.prefixed("refs/heads/")? {
+        let reference = reference?;
+        let Some(short) =
+            reference.name().as_bstr().strip_prefix(b"refs/heads/")
+        else {
+            continue;
+        };
+        let name = short.to_str_lossy().into_owned();
+        if reference.target().try_id().is_some_and(|id| id == head) {
+            at_head.push(name.clone());
+        }
+        all.push(name);
+    }
+    if at_head.len() == 1 {
+        return Ok(Some(at_head.remove(0)));
+    }
+    if all.len() == 1 {
+        return Ok(Some(all.remove(0)));
+    }
+    Ok(None)
+}
+
 /// What `HEAD` holds: its commit, none before the first, and its tree's
 /// files the checks read.
 struct Head {
@@ -562,6 +619,73 @@ fn is_attributes(path: &BStr) -> bool {
     path == ".gitattributes" || path.ends_with(b"/.gitattributes")
 }
 
+/// Checks the tree of `commit_id` in `repo` for unsupported Git LFS or
+/// submodules (gitlinks, `.gitmodules`, `.lfsconfig`, or `filter=lfs` in
+/// any `.gitattributes`), failing with [`crate::error::VcsError`] when
+/// present.
+pub(crate) fn check_commit_compat(
+    repo: &gix::Repository,
+    commit_id: gix::ObjectId,
+) -> Result<(), crate::error::VcsError> {
+    let commit = repo.find_object(commit_id)?.try_into_commit()?;
+    let mut recorder = gix::traverse::tree::Recorder::default();
+    commit.tree()?.traverse().breadthfirst(&mut recorder)?;
+    let entries = &recorder.records;
+    if let Some(found_in) = tree_lfs(repo, entries)? {
+        return Err(crate::error::VcsError::Lfs { found_in });
+    }
+    if let Some(paths) = tree_submodules(repo, entries)? {
+        return Err(crate::error::VcsError::Submodules { paths });
+    }
+    Ok(())
+}
+
+/// Whether `entries` of a Git tree ask for Git LFS (`filter=lfs` in any
+/// `.gitattributes` blob, or a `.lfsconfig` blob).
+fn tree_lfs(
+    repo: &gix::Repository,
+    entries: &[gix::traverse::tree::recorder::Entry],
+) -> Result<Option<String>, gix::Error> {
+    for entry in entries {
+        if entry.mode.is_blob()
+            && is_attributes(entry.filepath.as_ref())
+            && asks_for_lfs(&repo.find_blob(entry.oid)?.data)
+        {
+            return Ok(Some(format!("{} at HEAD", entry.filepath)));
+        }
+    }
+    if entries
+        .iter()
+        .any(|entry| entry.mode.is_blob() && entry.filepath == ".lfsconfig")
+    {
+        return Ok(Some(".lfsconfig".to_owned()));
+    }
+    Ok(None)
+}
+
+/// The submodule paths present in `entries` of a Git tree (gitlinks or
+/// `.gitmodules` blob).
+fn tree_submodules(
+    repo: &gix::Repository,
+    entries: &[gix::traverse::tree::recorder::Entry],
+) -> Result<Option<Vec<String>>, gix::Error> {
+    let mut paths = BTreeSet::new();
+    let mut has_gitmodules = false;
+    for entry in entries {
+        if entry.mode.is_commit() {
+            paths.insert(entry.filepath.to_str_lossy().into_owned());
+        } else if entry.mode.is_blob() && entry.filepath == ".gitmodules" {
+            has_gitmodules = true;
+            let data = &repo.find_blob(entry.oid)?.data;
+            paths.extend(gitmodules_paths(data));
+        }
+    }
+    if paths.is_empty() && !has_gitmodules {
+        return Ok(None);
+    }
+    Ok(Some(paths.into_iter().collect()))
+}
+
 /// Where the repository asks for Git LFS, when it does: `filter=lfs` in
 /// a `.gitattributes` of `HEAD` or the index, in the working tree's root
 /// `.gitattributes` or in `info/attributes`, or a `.lfsconfig` in the
@@ -571,17 +695,12 @@ fn lfs(
     root: &Path,
     head: &Head,
 ) -> Result<Option<String>, gix::Error> {
+    if let Some(found) = tree_lfs(repo, &head.entries)? {
+        return Ok(Some(found));
+    }
     let blob_says = |id: gix::ObjectId| -> Result<bool, gix::Error> {
         Ok(asks_for_lfs(&repo.find_blob(id)?.data))
     };
-    for entry in &head.entries {
-        if entry.mode.is_blob()
-            && is_attributes(entry.filepath.as_ref())
-            && blob_says(entry.oid)?
-        {
-            return Ok(Some(format!("{} at HEAD", entry.filepath)));
-        }
-    }
     let index = repo.index_or_empty()?;
     for entry in index.entries() {
         let path = entry.path(&index);
@@ -601,7 +720,7 @@ fn lfs(
             return Ok(Some(name.to_owned()));
         }
     }
-    if root.join(".lfsconfig").exists() || head.blob(".lfsconfig").is_some() {
+    if root.join(".lfsconfig").exists() {
         return Ok(Some(".lfsconfig".to_owned()));
     }
     Ok(None)

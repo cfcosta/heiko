@@ -130,6 +130,18 @@ pub enum VcsError {
         .0.display()
     )]
     NotGitRepo(PathBuf),
+    #[error(
+        "The repository uses Git LFS ({found_in}): runs would see pointer \
+         files instead"
+    )]
+    Lfs { found_in: String },
+    #[error(
+        "The repository uses submodules ({}): runs would see empty folders",
+        submodules_text(paths)
+    )]
+    Submodules { paths: Vec<String> },
+    #[error("Unsupported Git object format ({format}): {reason}")]
+    UnsupportedObjectFormat { format: String, reason: String },
     #[error("{} is not a Git repository any more", .0.display())]
     NoLongerGitRepo(PathBuf),
     #[error("jj-lib panicked: {0}")]
@@ -278,6 +290,15 @@ pub enum VcsError {
     Join(#[from] tokio::task::JoinError),
     #[error(transparent)]
     Git(#[from] gix::Error),
+}
+
+/// Formats submodule paths for [`VcsError::Submodules`].
+fn submodules_text(paths: &[String]) -> String {
+    if paths.is_empty() {
+        ".gitmodules".to_owned()
+    } else {
+        paths.join(", ")
+    }
 }
 
 /// gix's typed errors, which its object and tree calls return, as its

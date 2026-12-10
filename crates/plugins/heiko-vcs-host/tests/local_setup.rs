@@ -257,20 +257,49 @@ fn pairs(tc: &TestCase, names: usize, max: usize) -> Vec<(usize, usize)> {
 /// A world; with `jj`, now and then a jj repository of the person's.
 fn world(tc: &TestCase, jj: bool, auto_track: bool) -> World {
     let fewest = usize::from(case(tc, 6) != 0);
-    World {
+    let branches = pairs(tc, BRANCHES.len(), 2);
+    let head = match case(tc, 4) {
+        0 | 1 => HeadAt::Main,
+        2 => HeadAt::Branch(index(tc, BRANCHES.len())),
+        _ => {
+            if branches.is_empty() {
+                HeadAt::Detached(tc.draw(gs::integers::<usize>().max_value(3)))
+            } else {
+                HeadAt::Main
+            }
+        }
+    };
+    let commits = tc.draw(
+        gs::vecs(
+            gs::vecs(gs::tuples!(
+                gs::integers::<usize>().max_value(FILES.len() - 1),
+                gs::integers::<u8>().max_value(3)
+            ))
+            .min_size(1)
+            .max_size(3),
+        )
+        .min_size(fewest)
+        .max_size(4),
+    );
+    let mut jj_plan = (jj && case(tc, 3) == 0).then(|| JjPlan {
         commits: tc.draw(
-            gs::vecs(
-                gs::vecs(gs::tuples!(
-                    gs::integers::<usize>().max_value(FILES.len() - 1),
-                    gs::integers::<u8>().max_value(3)
-                ))
-                .min_size(1)
-                .max_size(3),
-            )
-            .min_size(fewest)
-            .max_size(4),
+            gs::vecs(gs::integers::<usize>().max_value(FILES.len() - 1))
+                .max_size(2),
         ),
-        branches: pairs(tc, BRANCHES.len(), 2),
+        bookmark: tc.draw(gs::optional(
+            gs::integers::<usize>().max_value(BRANCHES.len() - 1),
+        )),
+    });
+    if let Some(plan) = &mut jj_plan
+        && commits.is_empty()
+        && !plan.commits.is_empty()
+        && plan.bookmark.is_none()
+    {
+        plan.bookmark = Some(0);
+    }
+    World {
+        commits,
+        branches,
         tags: tc.draw(
             gs::vecs(gs::tuples!(
                 gs::integers::<usize>().max_value(TAGS.len() - 1),
@@ -279,13 +308,7 @@ fn world(tc: &TestCase, jj: bool, auto_track: bool) -> World {
             ))
             .max_size(2),
         ),
-        head: match case(tc, 4) {
-            0 | 1 => HeadAt::Main,
-            2 => HeadAt::Branch(index(tc, BRANCHES.len())),
-            _ => {
-                HeadAt::Detached(tc.draw(gs::integers::<usize>().max_value(3)))
-            }
-        },
+        head,
         remotes: REMOTES
             .iter()
             .map(|_| {
@@ -300,15 +323,7 @@ fn world(tc: &TestCase, jj: bool, auto_track: bool) -> World {
         edits: tc.draw(gs::vecs(edit()).max_size(5)),
         abandon: tc.draw(gs::booleans()),
         auto_track: auto_track && tc.draw(gs::booleans()),
-        jj: (jj && case(tc, 3) == 0).then(|| JjPlan {
-            commits: tc.draw(
-                gs::vecs(gs::integers::<usize>().max_value(FILES.len() - 1))
-                    .max_size(2),
-            ),
-            bookmark: tc.draw(gs::optional(
-                gs::integers::<usize>().max_value(BRANCHES.len() - 1),
-            )),
-        }),
+        jj: jj_plan,
     }
 }
 
@@ -454,6 +469,14 @@ fn found(person: &Person, folder: &Path) -> Found {
     local::inspect_blocking(folder, &person.identity()).unwrap()
 }
 
+fn try_found(person: &Person, folder: &Path) -> Option<Found> {
+    match local::inspect_blocking(folder, &person.identity()) {
+        Ok(found) => Some(found),
+        Err(local::Refusal::DetachedHead { .. }) => None,
+        Err(other) => panic!("unexpected refusal: {other:?}"),
+    }
+}
+
 fn go_on(_: Step) -> ControlFlow<()> {
     ControlFlow::Continue(())
 }
@@ -568,7 +591,9 @@ fn setup_leaves_the_persons_git_as_it_was(tc: TestCase) {
     let base = tempfile::tempdir().unwrap();
     let person = Person::new(&base.path().join("person"));
     let folder = build(&person, base.path(), &world, jj.as_deref());
-    let found = found(&person, &folder);
+    let Some(found) = try_found(&person, &folder) else {
+        return;
+    };
     let before = git_view(&person, &folder);
     let jj_before = jj
         .as_deref()
@@ -743,6 +768,7 @@ fn expected_trunk(
         .find(|branch| names.contains(*branch));
     preferred
         .or(names.first())
+        .or(found.trunk.as_ref().map(|trunk| &trunk.branch))
         .or(found.branch.as_ref())
         .cloned()
 }
@@ -820,7 +846,9 @@ fn failed_setup_leaves_the_folder(
     let base = tempfile::tempdir().unwrap();
     let person = Person::new(&base.path().join("person"));
     let folder = build(&person, base.path(), world, jj);
-    let found = found(&person, &folder);
+    let Some(found) = try_found(&person, &folder) else {
+        return;
+    };
     let mut layout = layout(base.path(), &folder);
     if matches!(cut, Cut::Blocked) {
         write(&base.path().join("data/blocked"), "");
@@ -987,7 +1015,9 @@ fn crash_then_recover(
     let base = tempfile::tempdir().unwrap();
     let person = Person::new(&base.path().join("person"));
     let folder = build(&person, base.path(), world, jj);
-    let first = found(&person, &folder);
+    let Some(first) = try_found(&person, &folder) else {
+        return;
+    };
     let layout = layout(base.path(), &folder);
     let before = everything(base.path());
     let crashed =
@@ -1517,4 +1547,250 @@ fn the_persons_head_and_index_move_only_with_them(tc: TestCase) {
     hegel::stateful::machine(Machine::new(abandon))
         .steps(12)
         .run(tc);
+}
+
+/// Issue #39: Two concurrent `CheckoutRepo::setup_local` calls targeting the
+/// same Git repository with different data paths must serialize on the
+/// setup lock before journal recovery; at most one claims the folder and the
+/// winner's checkout remains operable.
+#[test]
+fn concurrent_local_setups_serialize_and_preserve_winner() {
+    use std::sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    };
+    let base = tempfile::tempdir().unwrap();
+    let person = Person::new(&base.path().join("person"));
+    let folder = base.path().join("repo");
+    std::fs::create_dir_all(&folder).unwrap();
+    person.git(&folder, &["init", "--quiet", "-b", "main"]);
+    std::fs::write(folder.join("hello.txt"), "hello\n").unwrap();
+    person.git(&folder, &["add", "hello.txt"]);
+    person.git(&folder, &["commit", "--quiet", "-m", "first"]);
+    let head = person.git(&folder, &["rev-parse", "HEAD"]);
+
+    let found_a = found(&person, &folder);
+    let found_b = found_a.clone();
+    let layout_a = Layout::local(
+        &folder,
+        base.path().join("data-a/main"),
+        base.path().join("data-a/runs/repo"),
+    );
+    let layout_b = Layout::local(
+        &folder,
+        base.path().join("data-b/main"),
+        base.path().join("data-b/runs/repo"),
+    );
+    let id_a = person.identity();
+    let id_b = person.identity();
+    let entered = Arc::new(AtomicBool::new(false));
+    let entered_a = Arc::clone(&entered);
+
+    let t_a = std::thread::spawn(move || {
+        CheckoutRepo::setup_local(&found_a, layout_a, id_a, &mut |step| {
+            if step == Step::ImportRefs {
+                entered_a.store(true, Ordering::Release);
+                // Hold the lock while thread B enters `setup_local`.
+                std::thread::sleep(std::time::Duration::from_millis(120));
+            }
+            ControlFlow::Continue(())
+        })
+    });
+
+    while !entered.load(Ordering::Acquire) {
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+
+    let res_b = CheckoutRepo::setup_local(&found_b, layout_b, id_b, &mut go_on);
+    let res_a = t_a.join().unwrap();
+
+    let winners: Vec<CheckoutRepo> =
+        [res_a, res_b].into_iter().filter_map(Result::ok).collect();
+    assert_eq!(
+        winners.len(),
+        1,
+        "at most one concurrent setup should claim the folder"
+    );
+    let winner = &winners[0];
+    assert_eq!(winner.trunk().unwrap(), head);
+    assert!(State::read(&folder).unwrap().is_some());
+}
+
+/// Issue #44: A nonempty detached local Git repo resolves an unambiguous
+/// single local branch, refuses ambiguous/branchless detached repos, and
+/// never opens on an all-zero synthetic root while an unborn repo is still
+/// accepted.
+#[test]
+fn detached_nonempty_local_repo_resolves_single_branch_or_refuses() {
+    use heiko_vcs_host::local::{Refusal, TrunkFrom};
+    let base = tempfile::tempdir().unwrap();
+    let person = Person::new(&base.path().join("person"));
+
+    // 1. Single custom branch `develop`, detached at tip -> resolves `develop`.
+    let single = base.path().join("single");
+    std::fs::create_dir_all(&single).unwrap();
+    person.git(&single, &["init", "--quiet", "-b", "develop"]);
+    std::fs::write(single.join("app.txt"), "content\n").unwrap();
+    person.git(&single, &["add", "app.txt"]);
+    person.git(&single, &["commit", "--quiet", "-m", "init"]);
+    let tip = person.git(&single, &["rev-parse", "HEAD"]);
+    person.git(&single, &["checkout", "--quiet", "--detach"]);
+
+    let inspected =
+        local::inspect_blocking(&single, &person.identity()).unwrap();
+    assert_eq!(inspected.commits, 1);
+    let trunk = inspected.trunk.as_ref().expect("resolved single branch");
+    assert_eq!(trunk.branch, "develop");
+    assert_eq!(trunk.from, TrunkFrom::SingleBranch);
+    let lay = layout(&base.path().join("d1"), &single);
+    let checkout = CheckoutRepo::setup_local(
+        &inspected,
+        lay,
+        person.identity(),
+        &mut go_on,
+    )
+    .unwrap();
+    assert_eq!(checkout.trunk().unwrap(), tip);
+    assert_eq!(checkout.trunk_name().unwrap(), "develop");
+    let run = checkout.add_workspace("run-1", &tip).unwrap();
+    assert_eq!(
+        std::fs::read_to_string(run.root().join("app.txt")).unwrap(),
+        "content\n"
+    );
+
+    // 2. Ambiguous: two branches `develop` and `release` both at detached HEAD.
+    person.git(&single, &["branch", "release", &tip]);
+    let err = local::inspect_blocking(&single, &person.identity()).unwrap_err();
+    assert!(
+        matches!(err, Refusal::DetachedHead { .. }),
+        "expected DetachedHead refusal, got {err:?}"
+    );
+
+    // 3. Branchless detached (tag only).
+    let tag_only = base.path().join("tag-only");
+    std::fs::create_dir_all(&tag_only).unwrap();
+    person.git(&tag_only, &["init", "--quiet", "-b", "develop"]);
+    std::fs::write(tag_only.join("t.txt"), "t\n").unwrap();
+    person.git(&tag_only, &["add", "t.txt"]);
+    person.git(&tag_only, &["commit", "--quiet", "-m", "init"]);
+    person.git(&tag_only, &["tag", "v1"]);
+    person.git(&tag_only, &["checkout", "--quiet", "--detach"]);
+    person.git(&tag_only, &["branch", "-D", "develop"]);
+    let err =
+        local::inspect_blocking(&tag_only, &person.identity()).unwrap_err();
+    assert!(
+        matches!(err, Refusal::DetachedHead { .. }),
+        "expected DetachedHead refusal, got {err:?}"
+    );
+
+    // 4. Control: genuinely unborn repo (0 commits) is accepted.
+    let unborn = base.path().join("unborn");
+    std::fs::create_dir_all(&unborn).unwrap();
+    person.git(&unborn, &["init", "--quiet", "-b", "main"]);
+    let inspected =
+        local::inspect_blocking(&unborn, &person.identity()).unwrap();
+    assert_eq!(inspected.commits, 0);
+}
+
+/// Issue #45: Standard separate Git directories (`git init --separate-git-dir`
+/// with both absolute and relative `gitdir:` pointers) work for local inspect,
+/// setup, open, and run worktrees, while linked worktrees are still refused.
+#[test]
+fn separate_git_dir_absolute_and_relative_setup_works() {
+    use heiko_vcs_host::local::Refusal;
+    let base = tempfile::tempdir().unwrap();
+    let person = Person::new(&base.path().join("person"));
+
+    // Absolute separate-git-dir.
+    let abs_work = base.path().join("abs-work");
+    let abs_git = base.path().join("abs-git.git");
+    std::fs::create_dir_all(&abs_work).unwrap();
+    person.git(
+        &abs_work,
+        &[
+            "init",
+            "--quiet",
+            "-b",
+            "main",
+            "--separate-git-dir",
+            abs_git.to_str().unwrap(),
+        ],
+    );
+    std::fs::write(abs_work.join("a.txt"), "abs\n").unwrap();
+    person.git(&abs_work, &["add", "a.txt"]);
+    person.git(&abs_work, &["commit", "--quiet", "-m", "first"]);
+    let abs_head = person.git(&abs_work, &["rev-parse", "HEAD"]);
+
+    let inspected = found(&person, &abs_work);
+    let abs_layout = layout(&base.path().join("d-abs"), &abs_work);
+    let checkout = CheckoutRepo::setup_local(
+        &inspected,
+        abs_layout.clone(),
+        person.identity(),
+        &mut go_on,
+    )
+    .unwrap();
+    assert_eq!(checkout.trunk().unwrap(), abs_head);
+    let opened =
+        CheckoutRepo::open_local(abs_layout, person.identity()).unwrap();
+    assert_eq!(opened.trunk().unwrap(), abs_head);
+    let run = opened.add_workspace("run-abs", &abs_head).unwrap();
+    assert_eq!(
+        std::fs::read_to_string(run.root().join("a.txt")).unwrap(),
+        "abs\n"
+    );
+
+    // Relative `gitdir:` pointer.
+    let rel_work = base.path().join("rel-work");
+    let rel_git = base.path().join("rel-git.git");
+    std::fs::create_dir_all(&rel_work).unwrap();
+    person.git(
+        &rel_work,
+        &[
+            "init",
+            "--quiet",
+            "-b",
+            "main",
+            "--separate-git-dir",
+            rel_git.to_str().unwrap(),
+        ],
+    );
+    std::fs::write(rel_work.join(".git"), "gitdir: ../rel-git.git\n").unwrap();
+    std::fs::write(rel_work.join("r.txt"), "rel\n").unwrap();
+    person.git(&rel_work, &["add", "r.txt"]);
+    person.git(&rel_work, &["commit", "--quiet", "-m", "first"]);
+    let rel_head = person.git(&rel_work, &["rev-parse", "HEAD"]);
+
+    let inspected = found(&person, &rel_work);
+    let rel_layout = layout(&base.path().join("d-rel"), &rel_work);
+    let checkout = CheckoutRepo::setup_local(
+        &inspected,
+        rel_layout.clone(),
+        person.identity(),
+        &mut go_on,
+    )
+    .unwrap();
+    assert_eq!(checkout.trunk().unwrap(), rel_head);
+    let opened =
+        CheckoutRepo::open_local(rel_layout, person.identity()).unwrap();
+    assert_eq!(opened.trunk().unwrap(), rel_head);
+
+    // Linked worktree is still refused as `Refusal::Worktree`.
+    let wt = base.path().join("linked-wt");
+    person.git(
+        &abs_work,
+        &[
+            "worktree",
+            "add",
+            "--quiet",
+            wt.to_str().unwrap(),
+            "-b",
+            "wt-br",
+        ],
+    );
+    let err = local::inspect_blocking(&wt, &person.identity()).unwrap_err();
+    assert!(
+        matches!(err, Refusal::Worktree { .. }),
+        "expected Worktree refusal, got {err:?}"
+    );
 }

@@ -17,6 +17,7 @@ use heiko_ui_plugin::{
         self,
         After,
         Discard,
+        ExistingLocalSetup,
         ExtractToRunOutcome,
         FileDiff,
         Held,
@@ -169,6 +170,33 @@ impl vcs::Vcs for JjVcs {
                 .await?;
             let repository = JjRepository::new(checkout, self.identity.clone());
             Ok(Arc::new(repository) as Arc<dyn vcs::Repository>)
+        })
+    }
+
+    fn existing_local_setup<'a>(
+        &'a self,
+        folder: &'a Path,
+    ) -> HostFuture<'a, anyhow::Result<Option<ExistingLocalSetup>>> {
+        let folder = folder.to_owned();
+        Box::pin(async move {
+            tokio::task::spawn_blocking(move || {
+                let Some(state) = local::State::read(&folder)? else {
+                    return Ok(None);
+                };
+                let (Some(main_dir), Some(runs_dir)) =
+                    (state.main_dir, state.runs_dir_path)
+                else {
+                    return Ok(None);
+                };
+                if !crate::workspace_init::is_made(&main_dir) {
+                    return Ok(None);
+                }
+                Ok(Some(ExistingLocalSetup { main_dir, runs_dir }))
+            })
+            .await
+            .unwrap_or_else(|error| {
+                std::panic::resume_unwind(error.into_panic())
+            })
         })
     }
 

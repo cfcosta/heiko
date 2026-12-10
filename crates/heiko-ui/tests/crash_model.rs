@@ -3126,3 +3126,95 @@ fn closing_lets_go_of_what_heiko_opened() {
         thread_names()
     );
 }
+
+/// Issue #38: When `add_local` completes in-place setup but saving the
+/// project catalog fails, retrying after restart adopts the existing setup
+/// and ID without allocating duplicates or a second main workspace.
+#[test]
+fn add_local_recovers_setup_after_catalog_write_failure() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let repo_dir = root.join("local-repo");
+    std::fs::create_dir_all(&repo_dir).unwrap();
+    git(&repo_dir, &["init", "--quiet", "-b", "main"]);
+    std::fs::write(repo_dir.join("hello.txt"), "hi\n").unwrap();
+    git(&repo_dir, &["add", "hello.txt"]);
+    git(&repo_dir, &["commit", "--quiet", "-m", "first"]);
+
+    let list_path = root.join("projects.json");
+    let repos_dir = root.join("repos");
+    // Block saving `projects.json` by placing a directory at its path.
+    std::fs::create_dir_all(&list_path).unwrap();
+
+    heiko::install();
+    let open_host = |db_path: PathBuf| {
+        let rt = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .enable_all()
+            .build()
+            .unwrap();
+        let store: Store = rt.block_on(async {
+            Arc::new(
+                heiko_store_sqlite::SqliteStore::open(&db_path)
+                    .await
+                    .unwrap(),
+            )
+        });
+        let config = HostConfig {
+            credentials: Credentials::new(root.join("config")),
+            model: Some("gpt-6-luna".into()),
+            store: db_path,
+            repos: repos_dir.clone(),
+            settings: root.join("models.json"),
+            project_list: list_path.clone(),
+            home: Some(root.join("home")),
+            services: Default::default(),
+        };
+        let agent = Agent::new(Coder::default()).name("coder");
+        let handle = rt.handle().clone();
+        let (host, _events) =
+            Host::with_agent_no_jobs(rt, agent, store, config);
+        (handle, host)
+    };
+
+    let db_path = root.join("runs.db");
+    let (handle, host) = open_host(db_path.clone());
+    let err = handle
+        .block_on(
+            host.add_local(&repo_dir, |_| std::ops::ControlFlow::Continue(())),
+        )
+        .unwrap_err();
+    assert!(
+        matches!(err, heiko_ui::host::NotAdded::Failed(_)),
+        "expected catalog write failure, got {err:?}"
+    );
+    let local_root = repos_dir.join("local");
+    let dirs_before: Vec<PathBuf> = std::fs::read_dir(&local_root)
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .collect();
+    assert_eq!(dirs_before.len(), 1);
+    drop(handle);
+    drop(host);
+
+    // Unblock `projects.json`, restart a fresh Host, and retry `add_local`.
+    std::fs::remove_dir_all(&list_path).unwrap();
+    let (handle2, restarted) = open_host(db_path);
+    let added = handle2
+        .block_on(
+            restarted
+                .add_local(&repo_dir, |_| std::ops::ControlFlow::Continue(())),
+        )
+        .unwrap();
+    let dirs_after: Vec<PathBuf> = std::fs::read_dir(&local_root)
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .collect();
+    assert_eq!(
+        dirs_after, dirs_before,
+        "retry must adopt the existing local setup ID instead of allocating a duplicate"
+    );
+    assert_eq!(added.name, "local-repo");
+    drop(handle2);
+    drop(restarted);
+}

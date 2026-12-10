@@ -1098,3 +1098,260 @@ fn a_bookmark_upstream_moved_under_the_main_chats_commit_takes_upstreams_side()
     checkout.update(UpdateFrom::Clone(&work)).unwrap();
     assert_eq!(checkout.bookmark(&name).unwrap(), Some(side));
 }
+
+/// Issue #27: Updating a clean checkout when upstream introduces a submodule
+/// or Git LFS fails with a clear error and does not advance trunk.
+#[test]
+fn update_refuses_newly_introduced_submodule_and_lfs() {
+    use heiko_vcs_host::VcsError;
+
+    let home = tempfile::tempdir().unwrap();
+    let src = home.path().join("src");
+    std::fs::create_dir_all(&src).unwrap();
+    git(&src, &["init", "--quiet", "-b", "main"]);
+    std::fs::write(src.join("a.txt"), "clean\n").unwrap();
+    git(&src, &["add", "a.txt"]);
+    git(&src, &["commit", "--quiet", "-m", "clean"]);
+    let clean_head = git(&src, &["rev-parse", "HEAD"]);
+
+    let checkout = CheckoutRepo::import(
+        src.to_str().unwrap(),
+        home.path().join("p"),
+        Identity::default(),
+    )
+    .unwrap();
+    assert_eq!(checkout.trunk().unwrap(), clean_head);
+
+    // Upstream adds `.lfsconfig`.
+    std::fs::write(src.join(".lfsconfig"), "[lfs]\n\turl = https://example\n")
+        .unwrap();
+    git(&src, &["add", ".lfsconfig"]);
+    git(&src, &["commit", "--quiet", "-m", "add lfs"]);
+
+    let err = checkout.update(UpdateFrom::Clone(&src)).unwrap_err();
+    assert!(
+        matches!(err, VcsError::Lfs { .. }),
+        "expected Lfs error on update, got {err:?}"
+    );
+    assert_eq!(checkout.trunk().unwrap(), clean_head);
+}
+
+/// Issue #43: Renaming the remote default branch at the exact same commit SHA
+/// updates repo-config `revset-aliases.'trunk()'`, refreshes settings, reports
+/// `Updated::changed() == true`, and preserves explicit user overrides.
+#[test]
+fn default_branch_rename_at_same_sha_syncs_jj_trunk_and_reports_changed() {
+    use heiko_vcs_host::JjEnv;
+
+    let home = tempfile::tempdir().unwrap();
+    let bare = home.path().join("remote.git");
+    git(
+        home.path(),
+        &[
+            "init",
+            "--quiet",
+            "--bare",
+            "-b",
+            "main",
+            bare.to_str().unwrap(),
+        ],
+    );
+    let work = home.path().join("work");
+    git(
+        home.path(),
+        &[
+            "clone",
+            "--quiet",
+            bare.to_str().unwrap(),
+            work.to_str().unwrap(),
+        ],
+    );
+    std::fs::write(work.join("f.txt"), "hello\n").unwrap();
+    git(&work, &["add", "f.txt"]);
+    git(&work, &["commit", "--quiet", "-m", "init"]);
+    git(&work, &["push", "--quiet", "origin", "main"]);
+    let sha = git(&work, &["rev-parse", "HEAD"]);
+
+    let config_dir = home.path().join("config");
+    let identity = Identity {
+        env: JjEnv {
+            config_dir: Some(config_dir.clone()),
+            ..JjEnv::default()
+        },
+        ..Identity::default()
+    };
+    let url = format!("file://{}", bare.display());
+    let checkout = CheckoutRepo::clone(
+        &url,
+        None,
+        home.path().join("p"),
+        identity.clone(),
+    )
+    .unwrap();
+    assert_eq!(checkout.default_branch().as_deref(), Some("main"));
+    let settings = heiko_vcs_host::jj_settings(
+        &identity,
+        checkout.main_dir(),
+        &checkout.layout().repo_path(),
+    )
+    .unwrap();
+    assert_eq!(
+        settings.get_string(["revset-aliases", "trunk()"]).unwrap(),
+        "main@origin"
+    );
+
+    // Rename remote default branch main -> develop at the SAME SHA.
+    git(&bare, &["branch", "-m", "main", "develop"]);
+    git(&bare, &["symbolic-ref", "HEAD", "refs/heads/develop"]);
+
+    let updated = checkout
+        .update(UpdateFrom::Remote {
+            url: &url,
+            token: None,
+        })
+        .unwrap();
+    assert_eq!(updated.before, sha);
+    assert_eq!(updated.after, sha);
+    assert_eq!(updated.before_branch.as_deref(), Some("main"));
+    assert_eq!(updated.after_branch.as_deref(), Some("develop"));
+    assert!(
+        updated.changed(),
+        "same-SHA default-branch rename must report changed()"
+    );
+    assert_eq!(checkout.default_branch().as_deref(), Some("develop"));
+    assert_eq!(checkout.trunk_name().unwrap(), "develop");
+
+    let refreshed = heiko_vcs_host::jj_settings(
+        &identity,
+        checkout.main_dir(),
+        &checkout.layout().repo_path(),
+    )
+    .unwrap();
+    assert_eq!(
+        refreshed.get_string(["revset-aliases", "trunk()"]).unwrap(),
+        "develop@origin"
+    );
+
+    // User override is preserved on subsequent rename.
+    let config_id = std::fs::read_to_string(
+        checkout.layout().repo_path().join("config-id"),
+    )
+    .unwrap();
+    let repo_cfg = config_dir
+        .join("jj/repos")
+        .join(config_id.trim())
+        .join("config.toml");
+    std::fs::write(
+        &repo_cfg,
+        "[revset-aliases]\n'trunk()' = 'custom@origin'\n",
+    )
+    .unwrap();
+
+    git(&bare, &["branch", "-m", "develop", "trunk"]);
+    git(&bare, &["symbolic-ref", "HEAD", "refs/heads/trunk"]);
+    let updated2 = checkout
+        .update(UpdateFrom::Remote {
+            url: &url,
+            token: None,
+        })
+        .unwrap();
+    assert!(updated2.changed());
+    let after_override = heiko_vcs_host::jj_settings(
+        &identity,
+        checkout.main_dir(),
+        &checkout.layout().repo_path(),
+    )
+    .unwrap();
+    assert_eq!(
+        after_override
+            .get_string(["revset-aliases", "trunk()"])
+            .unwrap(),
+        "custom@origin"
+    );
+}
+
+/// Issue #49: Checkout updates preserve locally created Git tags and local
+/// same-name collisions while still pruning upstream-owned tags that upstream
+/// deleted (tested for both local-source and remote updates).
+#[test]
+fn local_tags_survive_updates_while_deleted_upstream_tags_are_pruned() {
+    for use_remote in [false, true] {
+        let home = tempfile::tempdir().unwrap();
+        let src = home.path().join("src");
+        std::fs::create_dir_all(&src).unwrap();
+        git(&src, &["init", "--quiet", "-b", "main"]);
+        std::fs::write(src.join("a.txt"), "1\n").unwrap();
+        git(&src, &["add", "a.txt"]);
+        git(&src, &["commit", "--quiet", "-m", "first"]);
+        let first = git(&src, &["rev-parse", "HEAD"]);
+        git(&src, &["tag", "up-keep"]);
+        git(&src, &["tag", "up-delete"]);
+
+        let url = format!("file://{}", src.display());
+        let checkout = if use_remote {
+            CheckoutRepo::clone(
+                &url,
+                None,
+                home.path().join("p"),
+                Identity::default(),
+            )
+            .unwrap()
+        } else {
+            CheckoutRepo::import(
+                src.to_str().unwrap(),
+                home.path().join("p"),
+                Identity::default(),
+            )
+            .unwrap()
+        };
+
+        // Create a local commit in a run worktree and tag it locally.
+        let run = checkout.add_workspace("run-1", &first).unwrap();
+        std::fs::write(run.root().join("local.txt"), "local\n").unwrap();
+        let committed =
+            block_on(run.commit_all("local commit", "heiko/run-1")).unwrap();
+        git(run.root(), &["tag", "my-local-tag", &committed.commit_id]);
+        git(run.root(), &["tag", "collide", &committed.commit_id]);
+
+        // Upstream deletes `up-delete`, makes a new commit, and creates
+        // `collide` pointing to its own commit.
+        git(&src, &["tag", "-d", "up-delete"]);
+        std::fs::write(src.join("a.txt"), "2\n").unwrap();
+        git(&src, &["commit", "--quiet", "-am", "second"]);
+        git(&src, &["tag", "collide"]);
+
+        if use_remote {
+            checkout
+                .update(UpdateFrom::Remote {
+                    url: &url,
+                    token: None,
+                })
+                .unwrap();
+        } else {
+            checkout.update(UpdateFrom::Clone(&src)).unwrap();
+        }
+
+        let main = checkout.main_dir();
+        assert_eq!(git(main, &["rev-parse", "refs/tags/up-keep"]), first);
+        assert!(
+            !std::process::Command::new("git")
+                .current_dir(main)
+                .args(["rev-parse", "--verify", "refs/tags/up-delete"])
+                .output()
+                .unwrap()
+                .status
+                .success(),
+            "upstream-deleted tag must be pruned (use_remote={use_remote})"
+        );
+        assert_eq!(
+            git(main, &["rev-parse", "refs/tags/my-local-tag"]),
+            committed.commit_id,
+            "local-only tag must survive update (use_remote={use_remote})"
+        );
+        assert_eq!(
+            git(main, &["rev-parse", "refs/tags/collide"]),
+            committed.commit_id,
+            "local tag must not be clobbered by same-name upstream tag (use_remote={use_remote})"
+        );
+    }
+}

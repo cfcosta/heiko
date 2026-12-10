@@ -123,6 +123,13 @@ pub struct State {
     /// checked-out branch; none when neither is there.
     #[serde(default)]
     pub trunk: Option<String>,
+    /// The main workspace's directory recorded at setup time, for recovering
+    /// a completed local setup if writing the host project catalog fails.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub main_dir: Option<PathBuf>,
+    /// The runs' directory recorded at setup time, paired with `main_dir`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub runs_dir_path: Option<PathBuf>,
 }
 
 impl State {
@@ -217,6 +224,10 @@ pub fn runs_dir_name(parent: &Path, folder: &Path) -> String {
         .expect("some number is free")
 }
 
+/// Exclusive lock file in the resolved Git directory serializing concurrent
+/// local setups before journal recovery or creation.
+const SETUP_LOCK_FILE: &str = "heiko-setup.lock";
+
 /// Sets jj up in the folder `found` describes, laid out as `layout` says
 /// (`layout.repo_root` is the folder). Returns the main chat's
 /// workspace's name. See the module's documentation.
@@ -233,6 +244,16 @@ pub(crate) fn setup(
             reason: "the layout is not for this folder".to_owned(),
         });
     }
+    if found.commits > 0 && found.trunk.is_none() {
+        return Err(VcsError::SetupTrunk(
+            "HEAD is detached with no default branch; check out a branch first"
+                .to_owned(),
+        ));
+    }
+    let git_dir = layout.git_dir();
+    let _setup_lock =
+        jj_lib::lock::FileLock::lock(git_dir.join(SETUP_LOCK_FILE))
+            .map_err(VcsError::Lock)?;
     // What a setup a crash cut off left: finished, or taken away.
     let mut cleared = false;
     if let Some(left) = Journal::resume(layout, identity)? {
@@ -551,6 +572,8 @@ impl<'a> Journal<'a> {
             main_workspace: name.clone(),
             runs_dir,
             trunk,
+            main_dir: Some(self.layout.main_dir.clone()),
+            runs_dir_path: Some(self.layout.runs_dir.clone()),
         }
         .write(&folder)?;
         self.finished = true;
@@ -583,10 +606,19 @@ impl<'a> Journal<'a> {
             .into_iter()
             .chain(&found.branch)
             .find(|branch| names.contains(branch));
-        Ok(preferred
+        let chosen = preferred
             .or(names.first())
+            .or(found.trunk.as_ref().map(|trunk| &trunk.branch))
             .or(found.branch.as_ref())
-            .cloned())
+            .cloned();
+        if chosen.is_none() && found.commits > 0 {
+            return Err(VcsError::SetupTrunk(
+                "cannot select a trunk branch for a nonempty detached \
+                 repository"
+                    .to_owned(),
+            ));
+        }
+        Ok(chosen)
     }
 
     /// The first steps in a folder with no jj repository: jj's

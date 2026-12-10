@@ -94,8 +94,13 @@ pub(crate) fn link(
     name: &str,
     head: Option<&str>,
 ) -> Result<bool, VcsError> {
-    // A Git directory of its own is not heiko's to replace.
-    if is_linked(common, workspace) || workspace.join(".git").is_dir() {
+    // A Git directory of its own (or a separate-git-dir pointer to `common`)
+    // is not heiko's to replace.
+    if is_linked(common, workspace)
+        || workspace.join(".git").is_dir()
+        || (workspace.join(".git").is_file()
+            && same(&crate::git_store::resolve_git_dir(workspace), common))
+    {
         return Ok(false);
     }
     let dot_git = canonical(workspace).join(".git");
@@ -244,15 +249,14 @@ fn owned(common: &Path, workspace: &Path) -> Result<Vec<PathBuf>, VcsError> {
     Ok(found)
 }
 
-/// The folder `workspace`'s `.git` file names, absolute; none when it
-/// has no such file.
+/// The folder `workspace`'s `.git` file names; none when it has no such file.
 fn gitlink(workspace: &Path) -> Option<PathBuf> {
-    let text = std::fs::read_to_string(workspace.join(".git")).ok()?;
-    let target = text.strip_prefix("gitdir:")?.trim();
-    if target.is_empty() {
+    let dot_git = workspace.join(".git");
+    if !dot_git.is_file() {
         return None;
     }
-    Some(workspace.join(target))
+    let resolved = crate::git_store::resolve_git_dir(workspace);
+    (resolved != dot_git).then_some(resolved)
 }
 
 /// Whether the worktree folder `admin`'s `gitdir` names `workspace`'s

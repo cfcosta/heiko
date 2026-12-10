@@ -164,8 +164,9 @@ impl CheckoutRepo {
     /// The config's revsets, as `jj git push` in the main workspace
     /// reads them.
     fn revsets(&self) -> Result<ConfigRevsets, VcsError> {
+        let settings = self.settings();
         ConfigRevsets::new(
-            &self.inner.settings,
+            &settings,
             self.main_dir(),
             WorkspaceName::new(self.main_workspace()),
         )
@@ -182,8 +183,9 @@ impl CheckoutRepo {
         sending: &Arc<UserRevsetExpression>,
     ) -> Result<(), VcsError> {
         let name = "git.private-commits";
+        let settings = self.settings();
         let (text, private) =
-            revsets.setting(repo.as_ref(), &self.inner.settings, name)?;
+            revsets.setting(repo.as_ref(), &settings, name)?;
         // Evaluated whole, as `jj git push` evaluates it: an
         // `at_operation()` in it sees that operation's commits.
         let private = revsets.evaluate(repo.as_ref(), name, &private)?;
@@ -211,7 +213,7 @@ impl CheckoutRepo {
         expected: Option<&CommitId>,
         head: &CommitId,
     ) -> Result<CommitId, VcsError> {
-        let settings = &self.inner.settings;
+        let settings = self.settings();
         if !settings.get_bool("git.sign-on-push")? {
             return Ok(head.clone());
         }
@@ -230,7 +232,7 @@ impl CheckoutRepo {
         let mut parent = at.id().clone();
         let mut moved = false;
         for copy in copies.iter().rev() {
-            let sign = needs_signing(settings, copy);
+            let sign = needs_signing(&settings, copy);
             if !sign && !moved {
                 parent = copy.id().clone();
                 continue;
@@ -272,9 +274,10 @@ impl CheckoutRepo {
             qualified_name: qualified.clone().into(),
             targets: Diff::new(before.map(oid), Some(oid(after))),
         };
+        let settings = self.settings();
         let stats = push_updates(
             repo,
-            git_options(&self.inner.settings, remote.token.as_deref())?,
+            git_options(&settings, remote.token.as_deref())?,
             RemoteName::new(REMOTE),
             &[update],
             &mut Quiet,

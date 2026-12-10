@@ -966,6 +966,14 @@ fn git_status(person: &Person, root: &Path) -> Vec<String> {
 
 /// What inspecting `target` should give, from git's own view of it.
 fn expected(person: &Person, target: &Path) -> Result<Found, Refusal> {
+    expected_with_detached(person, target, false)
+}
+
+fn expected_with_detached(
+    person: &Person,
+    target: &Path,
+    defer_detached: bool,
+) -> Result<Found, Refusal> {
     if !target.exists() {
         return Err(Refusal::Missing(target.to_owned()));
     }
@@ -1032,7 +1040,10 @@ fn expected(person: &Person, target: &Path) -> Result<Found, Refusal> {
         .and_then(|name| {
             Some(name.strip_prefix("refs/remotes/origin/")?.to_owned())
         });
-    let trunk = match origin_head {
+    let commits = person
+        .try_git(&root, &["rev-list", "--count", "HEAD"])
+        .map_or(0, |count| count.parse().unwrap());
+    let mut trunk = match origin_head {
         Some(branch) => Some(Trunk {
             branch,
             from: TrunkFrom::OriginHead,
@@ -1042,12 +1053,20 @@ fn expected(person: &Person, target: &Path) -> Result<Found, Refusal> {
             from: TrunkFrom::CheckedOut,
         }),
     };
+    if !defer_detached && trunk.is_none() && commits > 0 {
+        match resolve_detached_branch(person, &root) {
+            Some(branch) => {
+                trunk = Some(Trunk {
+                    branch,
+                    from: TrunkFrom::SingleBranch,
+                });
+            }
+            None => return Err(Refusal::DetachedHead { root }),
+        }
+    }
     let origin = person
         .try_git(&root, &["config", "--get", "remote.origin.url"])
         .map(|url| Origin { url });
-    let commits = person
-        .try_git(&root, &["rev-list", "--count", "HEAD"])
-        .map_or(0, |count| count.parse().unwrap());
     Ok(Found {
         kind: Kind::Git,
         root: root.clone(),
@@ -1057,6 +1076,37 @@ fn expected(person: &Person, target: &Path) -> Result<Found, Refusal> {
         uncommitted: git_status(person, &root),
         trunk,
     })
+}
+
+fn resolve_detached_branch(person: &Person, root: &Path) -> Option<String> {
+    let head_oid = person.try_git(root, &["rev-parse", "HEAD"]);
+    let refs_out = person
+        .try_git(
+            root,
+            &[
+                "for-each-ref",
+                "--format=%(refname:short) %(objectname)",
+                "refs/heads/",
+            ],
+        )
+        .unwrap_or_default();
+    let mut at_head = Vec::new();
+    let mut all = Vec::new();
+    for line in refs_out.lines() {
+        if let Some((name, oid)) = line.split_once(' ') {
+            if head_oid.as_deref() == Some(oid) {
+                at_head.push(name.to_owned());
+            }
+            all.push(name.to_owned());
+        }
+    }
+    if at_head.len() == 1 {
+        Some(at_head.remove(0))
+    } else if all.len() == 1 {
+        Some(all.remove(0))
+    } else {
+        None
+    }
 }
 
 /// Where LFS was found is the inspection's to word.
@@ -1485,7 +1535,7 @@ fn expected_jj(
         });
     }
     assert!(status.contains("is currently colocated"), "{status}");
-    let mut found = expected(person, target)?;
+    let mut found = expected_with_detached(person, target, true)?;
     found.kind = Kind::Jj;
     if found
         .trunk
@@ -1507,6 +1557,17 @@ fn expected_jj(
                 branch: branch.to_owned(),
                 from: TrunkFrom::JjTrunk,
             });
+        }
+    }
+    if found.trunk.is_none() && found.commits > 0 {
+        match resolve_detached_branch(person, &found.root) {
+            Some(branch) => {
+                found.trunk = Some(Trunk {
+                    branch,
+                    from: TrunkFrom::SingleBranch,
+                });
+            }
+            None => return Err(Refusal::DetachedHead { root: found.root }),
         }
     }
     Ok(found)

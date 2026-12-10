@@ -4,7 +4,12 @@
 //! `refs/remotes/origin/`, and its tags as tags; jj imports them as
 //! `<branch>@origin`.
 
-use std::{collections::HashSet, io, path::Path, sync::atomic::AtomicBool};
+use std::{
+    collections::{BTreeMap, HashMap, HashSet},
+    io,
+    path::Path,
+    sync::atomic::AtomicBool,
+};
 
 use gix::{
     bstr::{BStr, BString, ByteSlice as _},
@@ -62,11 +67,20 @@ pub(crate) const TRACKING: &str = "refs/remotes/origin/";
 /// Upstream's default branch, as `git clone` records it.
 pub(crate) const ORIGIN_HEAD: &str = "refs/remotes/origin/HEAD";
 
+/// Staging ref prefix used while fetching upstream tags so a fetch never
+/// clobbers locally created tags before [`mirror`] reconciles ownership.
+const FETCH_TAGS_PREFIX: &str = "refs/heiko/fetch-tags/";
+
+/// File in `git_dir` recording upstream-owned tags (`name -> last-fetched OID`)
+/// so [`mirror`] prunes only upstream-deleted tags and preserves local tags.
+const UPSTREAM_TAGS_FILE: &str = "heiko-upstream-tags.json";
+
 /// The refs a fetch writes: every branch of the remote as a
-/// remote-tracking branch, and every tag under its own name.
+/// remote-tracking branch, and every tag into a temporary staging namespace
+/// before [`mirror`] reconciles it with local tags.
 const REFSPECS: [&str; 2] = [
     "+refs/heads/*:refs/remotes/origin/*",
-    "+refs/tags/*:refs/tags/*",
+    "+refs/tags/*:refs/heiko/fetch-tags/*",
 ];
 
 /// Fetches every branch and tag of `url` into the Git store at
@@ -114,10 +128,13 @@ pub(crate) fn fetch(
         .install_default();
     // `HEAD` names no local ref: it only asks the remote to list its
     // `HEAD`, which `mirror` follows.
-    let remote = repo.remote_at(url)?.with_refspecs(
-        REFSPECS.into_iter().chain(["HEAD"]),
-        gix::remote::Direction::Fetch,
-    )?;
+    let remote = repo
+        .remote_at(url)?
+        .with_fetch_tags(gix::remote::fetch::Tags::None)
+        .with_refspecs(
+            REFSPECS.into_iter().chain(["HEAD"]),
+            gix::remote::Direction::Fetch,
+        )?;
     let mut connection = remote.connect(gix::remote::Direction::Fetch)?;
     // Always install a credentials callback so gix never falls back to git's
     // askpass / terminal prompt (which hangs a GUI app on `Username for ...:`).
@@ -125,8 +142,27 @@ pub(crate) fn fetch(
     let outcome = connection
         .prepare_fetch(gix::progress::Discard, Default::default())?
         .receive(gix::progress::Discard, &AtomicBool::new(false))?;
-    let (branches, tags, head) = listed(&outcome.ref_map.remote_refs);
-    mirror(repo, &branches, &tags, head).map_err(TransferError::Mirror)
+    let (branches, head) = listed(&outcome.ref_map.remote_refs);
+    let mut fetched_tags = HashMap::new();
+    {
+        let references = repo
+            .references()
+            .map_err(|e| TransferError::Mirror(Box::new(e)))?;
+        for reference in references
+            .prefixed(FETCH_TAGS_PREFIX)
+            .map_err(|e| TransferError::Mirror(Box::new(e)))?
+        {
+            let reference =
+                reference.map_err(|e| TransferError::Mirror(Box::new(e)))?;
+            if let Some(id) = reference.target().try_id().map(ToOwned::to_owned)
+            {
+                let short =
+                    &reference.name().as_bstr()[FETCH_TAGS_PREFIX.len()..];
+                fetched_tags.insert(BString::from(short), id);
+            }
+        }
+    }
+    mirror(repo, &branches, &fetched_tags, head).map_err(TransferError::Mirror)
 }
 
 /// What upstream's `HEAD` is, for [`mirror`].
@@ -140,19 +176,16 @@ pub(crate) enum Head {
     Branch(BString),
 }
 
-/// The branches and tags the remote listed, by name, and its `HEAD`.
+/// The branches the remote listed, by name, and its `HEAD`.
 fn listed(
     remote: &[gix::protocol::handshake::Ref],
-) -> (HashSet<BString>, HashSet<BString>, Head) {
+) -> (HashSet<BString>, Head) {
     use gix::protocol::handshake::Ref;
-    let (mut branches, mut tags, mut head) =
-        (HashSet::new(), HashSet::new(), Head::Keep);
+    let (mut branches, mut head) = (HashSet::new(), Head::Keep);
     for reference in remote {
         let (name, ..) = reference.unpack();
         if let Some(branch) = name.strip_prefix(b"refs/heads/") {
             branches.insert(branch.into());
-        } else if let Some(tag) = name.strip_prefix(b"refs/tags/") {
-            tags.insert(tag.into());
         }
         if name != "HEAD" {
             continue;
@@ -164,7 +197,7 @@ fn listed(
             Ref::Direct { .. } | Ref::Peeled { .. } => Head::Detached,
         };
     }
-    (branches, tags, head)
+    (branches, head)
 }
 
 impl Head {
@@ -178,36 +211,153 @@ impl Head {
     }
 }
 
+/// Reads the upstream-owned tag provenance map (`tag name -> last-fetched OID`)
+/// from `git_dir/heiko-upstream-tags.json`.
+fn read_upstream_tags(git_dir: &Path) -> io::Result<BTreeMap<String, String>> {
+    let path = git_dir.join(UPSTREAM_TAGS_FILE);
+    match std::fs::read(&path) {
+        Ok(bytes) => serde_json::from_slice(&bytes)
+            .map_err(|error| io::Error::other(error.to_string())),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            Ok(BTreeMap::new())
+        }
+        Err(error) => Err(error),
+    }
+}
+
+/// Atomically writes the upstream-owned tag provenance map to
+/// `git_dir/heiko-upstream-tags.json`.
+fn write_upstream_tags(
+    git_dir: &Path,
+    tags: &BTreeMap<String, String>,
+) -> io::Result<()> {
+    let path = git_dir.join(UPSTREAM_TAGS_FILE);
+    let tmp = git_dir
+        .join(format!("{UPSTREAM_TAGS_FILE}.tmp-{}", uuid::Uuid::now_v7()));
+    let bytes = serde_json::to_vec_pretty(tags)
+        .map_err(|error| io::Error::other(error.to_string()))?;
+    std::fs::write(&tmp, bytes)?;
+    std::fs::rename(&tmp, &path)
+}
+
 /// Makes the Git store's upstream refs the ones listed: deletes the
-/// remote-tracking branches and tags not in `branches` and `tags` (a
-/// fetch or a copy only adds and moves refs), and makes `origin/HEAD`
+/// remote-tracking branches not in `branches`, reconciles `fetched_tags`
+/// against upstream tag provenance (preserving local-only tags and local
+/// same-name collisions, pruning only upstream-owned tags that upstream
+/// deleted), cleans up any staging fetch-tag refs, and makes `origin/HEAD`
 /// follow `head`: `head`'s remote-tracking branch, or none when
 /// upstream's `HEAD` is detached.
 pub(crate) fn mirror(
     repo: &gix::Repository,
     branches: &HashSet<BString>,
-    tags: &HashSet<BString>,
+    fetched_tags: &HashMap<BString, gix::ObjectId>,
     head: Head,
 ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    let prev_owned = read_upstream_tags(repo.git_dir())?;
     let mut edits = Vec::new();
     let references = repo.references()?;
-    for (prefix, keep) in [(TRACKING, branches), ("refs/tags/", tags)] {
-        for reference in references.prefixed(prefix)? {
-            let reference = reference?;
-            let full = reference.name().as_bstr();
-            let short = &full[prefix.len()..];
-            if full != ORIGIN_HEAD && !keep.contains(short) {
+
+    for reference in references.prefixed(TRACKING)? {
+        let reference = reference?;
+        let full = reference.name().as_bstr();
+        let short = &full[TRACKING.len()..];
+        if full != ORIGIN_HEAD && !branches.contains(short) {
+            edits.push(RefEdit {
+                change: Change::Delete {
+                    expected: PreviousValue::Any,
+                    log: RefLog::AndReference,
+                },
+                name: reference.name().to_owned(),
+                deref: false,
+            });
+        }
+    }
+
+    let mut current_tags: HashMap<String, (FullName, String)> = HashMap::new();
+    for reference in references.prefixed("refs/tags/")? {
+        let reference = reference?;
+        let full = reference.name().as_bstr();
+        let short = full["refs/tags/".len()..].to_str_lossy().into_owned();
+        let hex = reference
+            .target()
+            .try_id()
+            .map(|id| id.to_string())
+            .unwrap_or_default();
+        current_tags.insert(short, (reference.name().to_owned(), hex));
+    }
+
+    for reference in references.prefixed(FETCH_TAGS_PREFIX)? {
+        let reference = reference?;
+        edits.push(RefEdit {
+            change: Change::Delete {
+                expected: PreviousValue::Any,
+                log: RefLog::AndReference,
+            },
+            name: reference.name().to_owned(),
+            deref: false,
+        });
+    }
+
+    let mut next_owned = BTreeMap::new();
+    let mut fetched_names = HashSet::new();
+    for (short, oid) in fetched_tags {
+        let name = short.to_str_lossy().into_owned();
+        let fetched_hex = oid.to_string();
+        fetched_names.insert(name.clone());
+        match current_tags.get(&name) {
+            None => {
+                let mut full = BString::from("refs/tags/");
+                full.extend_from_slice(short.as_slice());
+                edits.push(RefEdit {
+                    change: Change::Update {
+                        log: LogChange::default(),
+                        expected: PreviousValue::Any,
+                        new: Target::Object(*oid),
+                    },
+                    name: FullName::try_from(full)?,
+                    deref: false,
+                });
+                next_owned.insert(name, fetched_hex);
+            }
+            Some((full_name, current_hex)) => {
+                let upstream_owned = prev_owned
+                    .get(&name)
+                    .is_some_and(|prev| prev == current_hex);
+                if upstream_owned {
+                    if current_hex != &fetched_hex {
+                        edits.push(RefEdit {
+                            change: Change::Update {
+                                log: LogChange::default(),
+                                expected: PreviousValue::Any,
+                                new: Target::Object(*oid),
+                            },
+                            name: full_name.clone(),
+                            deref: false,
+                        });
+                    }
+                    next_owned.insert(name, fetched_hex);
+                }
+            }
+        }
+    }
+
+    for (name, (full_name, current_hex)) in &current_tags {
+        if !fetched_names.contains(name) {
+            let upstream_owned =
+                prev_owned.get(name).is_some_and(|prev| prev == current_hex);
+            if upstream_owned {
                 edits.push(RefEdit {
                     change: Change::Delete {
                         expected: PreviousValue::Any,
                         log: RefLog::AndReference,
                     },
-                    name: reference.name().to_owned(),
+                    name: full_name.clone(),
                     deref: false,
                 });
             }
         }
     }
+
     let change = match head {
         Head::Keep => None,
         Head::Detached => repo
@@ -235,6 +385,7 @@ pub(crate) fn mirror(
         });
     }
     repo.edit_references(edits)?;
+    write_upstream_tags(repo.git_dir(), &next_owned)?;
     Ok(())
 }
 
