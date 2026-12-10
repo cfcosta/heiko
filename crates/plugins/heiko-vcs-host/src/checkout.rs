@@ -33,14 +33,10 @@ use std::{
     sync::Arc,
 };
 
-use heiko_ui_plugin::vcs::{FileChange, FileDiff, Link, StackChange, Updated};
+use heiko_ui_plugin::vcs::{FileDiff, Link, StackChange, Updated};
 use jj_lib::{
     backend::{ChangeId, CommitId},
     commit::Commit,
-    default_backend_factories::{
-        default_backend_factories,
-        default_working_copy_factories,
-    },
     git::{GitImportOptions, import_refs},
     matchers::EverythingMatcher,
     object_id::ObjectId as _,
@@ -52,8 +48,9 @@ use jj_lib::{
 use pollster::block_on;
 
 use crate::{
-    clone::{CloneError, Head, ORIGIN_HEAD, TRACKING},
+    clone::{CloneError, ORIGIN_HEAD, TRACKING},
     error::VcsError,
+    graph::{self, ChangeResolution},
     vcs::{Identity, Vcs},
 };
 
@@ -650,17 +647,17 @@ impl CheckoutRepo {
         identity: Identity,
     ) -> Result<Self, VcsError> {
         let source = Path::new(source);
-        let from = source_git_dir(source)
+        let from = crate::git_store::source_git_dir(source)
             .ok_or_else(|| VcsError::NotGitRepo(source.to_owned()))?;
         let origin =
             std::fs::canonicalize(source).unwrap_or_else(|_| source.to_owned());
         Self::make_with(root.into(), identity, |git_dir| {
-            copy_git_store(&from, git_dir).map_err(|error| {
-                VcsError::CopyGitStore {
+            crate::git_store::copy_git_store(&from, git_dir).map_err(
+                |error| VcsError::CopyGitStore {
                     path: source.to_owned(),
                     source: error,
-                }
-            })?;
+                },
+            )?;
             Ok(origin.to_string_lossy().into_owned())
         })
     }
@@ -820,7 +817,8 @@ impl CheckoutRepo {
             &layout.repo_path(),
         )?;
         if layout.main_dir.join(".jj").is_dir()
-            && let Ok(main) = load_workspace(&settings, &layout.main_dir)
+            && let Ok(main) =
+                crate::vcs::load_workspace(&settings, &layout.main_dir)
         {
             layout.main_workspace = main.workspace_name().as_str().to_owned();
         }
@@ -851,7 +849,9 @@ impl CheckoutRepo {
         let before = self.trunk()?;
         let git_dir = self.git_dir();
         match from {
-            UpdateFrom::Clone(source) => update_git_store(source, &git_dir)?,
+            UpdateFrom::Clone(source) => {
+                crate::git_store::update_git_store(source, &git_dir)?
+            }
             UpdateFrom::Remote { url, token } => {
                 crate::clone::fetch_into(&git_dir, url, token)?
             }
@@ -1031,7 +1031,7 @@ impl CheckoutRepo {
     /// oldest first: a run's stack, as a pull request replays it.
     pub fn stack(&self, head: &str) -> Result<Vec<StackChange>, VcsError> {
         let repo = self.load()?;
-        let head = commit(&repo, head)?;
+        let head = graph::commit(repo.as_ref(), head)?;
         let trunk =
             CommitId::try_from_hex(self.trunk()?).ok_or(VcsError::NotHex)?;
         range(&repo, head.id(), Some(&trunk))
@@ -1046,24 +1046,12 @@ impl CheckoutRepo {
         head: &str,
     ) -> Result<Vec<StackChange>, VcsError> {
         let repo = self.load()?;
-        let head = commit(&repo, head)?;
+        let head = graph::commit(repo.as_ref(), head)?;
         let base = CommitId::try_from_hex(base).ok_or(VcsError::NotHex)?;
         range(&repo, head.id(), Some(&base))
     }
 
-    /// Makes a fork's workspace from `snapshot`, a turn's snapshot of
-    /// another run's `@` (ADR 0014): a new change with the snapshot's
-    /// files, uncommitted, on the snapshot's parent as it is now. A
-    /// landing may have restacked that parent since; its new files and
-    /// the turn's work are then merged. When the parent's change is a
-    /// workspace's working copy now (a run undid the commit), the fork
-    /// starts on that parent's parent instead, with the turn's files.
-    /// Opens the workspace as it is if it exists already, its Git
-    /// worktree made whole first (`Self::link_worktree`).
-    /// Shared workspace creation lifecycle: opens an existing workspace (healing
-    /// its Git worktree), or creates a new workspace directory, runs `make_wc`
-    /// inside a jj transaction to produce the working-copy commit, commits and
-    /// checks out via reflinks, and opens the new [`Vcs`].
+    /// Shared workspace creation lifecycle under [`Self::workspace_dir`].
     fn create_workspace(
         &self,
         name: &str,
@@ -1072,14 +1060,33 @@ impl CheckoutRepo {
             &mut jj_lib::transaction::Transaction,
         ) -> Result<Commit, VcsError>,
     ) -> Result<Vcs, VcsError> {
-        let dir = self.workspace_dir(name);
-        if crate::workspace_init::is_made(&dir) {
-            self.link_worktree(name)?;
-            return Vcs::open_in_job(dir, self.inner.identity.clone());
+        self.create_workspace_at(name, &self.workspace_dir(name), make_wc)
+    }
+
+    /// Shared workspace creation lifecycle at an explicit `dir`: opens an
+    /// existing workspace (healing its Git worktree), or creates a new
+    /// workspace directory, runs `make_wc` inside a jj transaction to
+    /// produce the working-copy commit, commits and checks out via
+    /// reflinks, and opens the new [`Vcs`].
+    pub(crate) fn create_workspace_at(
+        &self,
+        name: &str,
+        dir: &Path,
+        make_wc: impl FnOnce(
+            &Arc<ReadonlyRepo>,
+            &mut jj_lib::transaction::Transaction,
+        ) -> Result<Commit, VcsError>,
+    ) -> Result<Vcs, VcsError> {
+        if crate::workspace_init::is_made(dir) {
+            self.link_worktree_at(name, dir)?;
+            return Vcs::open_in_job(
+                dir.to_path_buf(),
+                self.inner.identity.clone(),
+            );
         }
-        clear_unmade(&dir)?;
-        std::fs::create_dir_all(&dir).map_err(|source| VcsError::Create {
-            path: dir.clone(),
+        clear_unmade(dir)?;
+        std::fs::create_dir_all(dir).map_err(|source| VcsError::Create {
+            path: dir.to_path_buf(),
             source,
         })?;
         let lock = self.lock()?;
@@ -1088,9 +1095,9 @@ impl CheckoutRepo {
         let repo = self.load_to_write(&git)?;
         // Before the workspace, as `jj workspace add` makes it, so the
         // operation that adds it points the worktree's `HEAD` at `wc`.
-        crate::worktree::link(&self.git_dir(), &dir, name, None)?;
+        crate::worktree::link(&self.git_dir(), dir, name, None)?;
         let begun =
-            crate::workspace_init::begin_workspace(&dir, main.repo_path())
+            crate::workspace_init::begin_workspace(dir, main.repo_path())
                 .map_err(VcsError::AddWorkspace)?;
         let mut tx = repo.start_transaction();
         let wc = make_wc(&repo, &mut tx)?;
@@ -1101,7 +1108,7 @@ impl CheckoutRepo {
             format!("add workspace {name}"),
             &git,
             WorkspaceName::new(name),
-            &dir,
+            dir,
         )?;
         let mut workspace = begun
             .finish(&repo, WorkspaceNameBuf::from(name))
@@ -1113,23 +1120,32 @@ impl CheckoutRepo {
             &wc,
             &sources,
         )?;
-        crate::colocate::ignore_jj_dir(&dir)?;
-        made(&dir)?;
+        crate::colocate::ignore_jj_dir(dir)?;
+        made(dir)?;
         drop(git);
         drop(lock);
         // Made with the main workspace's config, as `jj workspace add`
         // does; opened again with its own.
         drop(workspace);
-        Vcs::open_in_job(dir, self.inner.identity.clone())
+        Vcs::open_in_job(dir.to_path_buf(), self.inner.identity.clone())
     }
 
+    /// Makes a fork's workspace from `snapshot`, a turn's snapshot of
+    /// another run's `@` (ADR 0014): a new change with the snapshot's
+    /// files, uncommitted, on the snapshot's parent as it is now. A
+    /// landing may have restacked that parent since; its new files and
+    /// the turn's work are then merged. When the parent's change is a
+    /// workspace's working copy now (a run undid the commit), the fork
+    /// starts on that parent's parent instead, with the turn's files.
+    /// Opens the workspace as it is if it exists already, its Git
+    /// worktree made whole first (`Self::link_worktree`).
     pub fn add_workspace_from_snapshot(
         &self,
         name: &str,
         snapshot: &str,
     ) -> Result<Vcs, VcsError> {
         self.create_workspace(name, |repo, tx| {
-            let turn = commit(repo, snapshot)?;
+            let turn = graph::commit(repo.as_ref(), snapshot)?;
             let then = turn.parent_ids().first().ok_or(VcsError::NoParent)?;
             let mut then = repo.store().get_commit(then)?;
             // An undo can take the parent's change back into a run's `@`, or
@@ -1143,7 +1159,7 @@ impl CheckoutRepo {
             let working_copies: Vec<&CommitId> =
                 repo.view().wc_commit_ids().values().collect();
             let is_wc = |commit: &Commit| -> Result<bool, VcsError> {
-                Ok(visible(repo.as_ref(), commit)?
+                Ok(graph::unique_visible_commit(repo.as_ref(), commit)?
                     .is_some_and(|now| working_copies.contains(&now.id())))
             };
             let now = loop {
@@ -1152,7 +1168,7 @@ impl CheckoutRepo {
                         then.parent_ids().first().ok_or(VcsError::NoParent)?;
                     Ok(repo.store().get_commit(up)?)
                 };
-                match visible(repo.as_ref(), &then)? {
+                match graph::unique_visible_commit(repo.as_ref(), &then)? {
                     Some(now) if !working_copies.contains(&now.id()) => {
                         break now;
                     }
@@ -1217,18 +1233,10 @@ impl CheckoutRepo {
                     .ok_or_else(|| {
                         VcsError::NotChangeId(link.change_id.clone())
                     })?;
-                let visible: Vec<CommitId> =
-                    match block_on(repo.resolve_change_id(&change))? {
-                        Some(targets) => targets
-                            .visible_with_offsets()
-                            .map(|(_, id)| id.clone())
-                            .collect(),
-                        None => Vec::new(),
-                    };
-                match visible.as_slice() {
-                    [] => {}
-                    [id] => link.commit_id = id.hex(),
-                    _ => {
+                match graph::resolve_change(repo.as_ref(), &change)? {
+                    ChangeResolution::Missing | ChangeResolution::Hidden => {}
+                    ChangeResolution::Single(id) => link.commit_id = id.hex(),
+                    ChangeResolution::Divergent(_) => {
                         return Err(VcsError::DivergentTurn {
                             change: link.change_id.clone(),
                             turn: link.turn,
@@ -1256,9 +1264,10 @@ impl CheckoutRepo {
     /// path order.
     pub fn conflicts(&self, commit: &str) -> Result<Vec<String>, VcsError> {
         let repo = self.load()?;
-        Ok(crate::ops::conflict_paths(
-            &self::commit(&repo, commit)?.tree(),
-        ))
+        Ok(graph::conflict_paths(&graph::commit(
+            repo.as_ref(),
+            commit,
+        )?))
     }
 
     /// Whether `ancestor` is `descendant` or one of its ancestors. Both
@@ -1269,13 +1278,10 @@ impl CheckoutRepo {
         descendant: &str,
     ) -> Result<bool, VcsError> {
         let repo = self.load()?;
-        let id = |hex: &str| {
-            CommitId::try_from_hex(hex)
-                .ok_or_else(|| VcsError::NotCommitId(hex.to_owned()))
-        };
-        Ok(block_on(
-            repo.index().is_ancestor(&id(ancestor)?, &id(descendant)?),
-        )?)
+        Ok(block_on(repo.index().is_ancestor(
+            &graph::commit_id(ancestor)?,
+            &graph::commit_id(descendant)?,
+        ))?)
     }
 
     /// Abandons what `head` has that `keep` lacks (both full commit ids
@@ -1296,29 +1302,18 @@ impl CheckoutRepo {
         keeps: &[&str],
         head: &str,
     ) -> Result<usize, VcsError> {
-        use futures_util::StreamExt as _;
-        use jj_lib::revset::ResolvedRevsetExpression;
-
         let repo_lock = self.lock()?;
         let git = repo_lock.git()?;
         let repo = self.load_to_write(&git)?;
-        let id = |hex: &str| {
-            CommitId::try_from_hex(hex)
-                .ok_or_else(|| VcsError::NotCommitId(hex.to_owned()))
-        };
         let keeps = keeps
             .iter()
-            .map(|keep| id(keep))
+            .map(|keep| graph::commit_id(keep))
             .collect::<Result<Vec<_>, _>>()?;
-        let ids: Vec<CommitId> = {
-            let revset = ResolvedRevsetExpression::commit(id(head)?)
-                .ancestors()
-                .minus(&ResolvedRevsetExpression::commits(keeps).ancestors())
-                .evaluate(repo.as_ref())?;
-            block_on(revset.stream().collect::<Vec<_>>())
-                .into_iter()
-                .collect::<Result<_, _>>()?
-        };
+        let ids = graph::commits_between(
+            repo.as_ref(),
+            &keeps,
+            &graph::commit_id(head)?,
+        )?;
         if ids.is_empty() {
             return Ok(0);
         }
@@ -1410,7 +1405,7 @@ impl CheckoutRepo {
         );
         let repo_lock = self.lock()?;
         let repo = self.load()?;
-        let target = commit(&repo, commit_hex)?;
+        let target = graph::commit(repo.as_ref(), commit_hex)?;
         let mut tx = repo.start_transaction();
         tx.repo_mut().set_local_bookmark_target(
             RefName::new(name),
@@ -1537,28 +1532,30 @@ impl CheckoutRepo {
             // Where `base`'s change is now: a catch-up may have rewritten it
             // since the caller read it, and checking out the old commit would
             // bring it back beside the new one, a divergent change.
-            let base = commit(repo, base)?;
-            let base = visible(repo.as_ref(), &base)?.unwrap_or(base);
+            let base = graph::commit(repo.as_ref(), base)?;
+            let base = graph::unique_visible_commit(repo.as_ref(), &base)?
+                .unwrap_or(base);
             Ok(block_on(
                 tx.repo_mut().check_out(WorkspaceNameBuf::from(name), &base),
             )?)
         })
     }
 
-    /// Commits what run workspace `name` holds that no turn recorded (a
+    /// Commits what the workspace at `dir` holds that no turn recorded (a
     /// file a process of its run wrote after its last turn) onto the
     /// run's head, so forgetting the folder loses nothing: everything a
     /// workspace held is tracked. One no run claims, or with nothing to
     /// commit, is left as it is.
-    fn commit_unrecorded(&self, name: &str) -> Result<(), VcsError> {
-        let dir = self.workspace_dir(name);
+    fn commit_unrecorded(&self, dir: &Path) -> Result<(), VcsError> {
         let Ok(run) =
             std::fs::read_to_string(dir.join(".jj").join(crate::heads::CLAIM))
         else {
             return Ok(());
         };
-        let mut worker =
-            crate::vcs::Worker::new(dir, self.inner.identity.clone());
+        let mut worker = crate::vcs::Worker::new(
+            dir.to_path_buf(),
+            self.inner.identity.clone(),
+        );
         if crate::ops::working_copy(&mut worker)?.is_committed() {
             return Ok(());
         }
@@ -1582,19 +1579,31 @@ impl CheckoutRepo {
     /// is finished by the next. What it held that no turn recorded is
     /// committed first ([`Self::commit_unrecorded`]).
     pub fn forget_workspace(&self, name: &str) -> Result<(), VcsError> {
-        if name == self.main_workspace() {
+        self.forget_workspace_at(name, &self.workspace_dir(name))
+    }
+
+    /// Removes workspace `name` at an explicit `dir`, preserving the same
+    /// ownership and Git-worktree safety rules as [`Self::forget_workspace`].
+    pub fn forget_workspace_at(
+        &self,
+        name: &str,
+        dir: &Path,
+    ) -> Result<(), VcsError> {
+        if name == self.main_workspace()
+            || crate::colocate::same_dir(dir, self.main_dir())
+            || crate::colocate::same_dir(dir, &self.inner.layout.repo_root)
+        {
             return Ok(());
         }
-        self.commit_unrecorded(name)?;
+        self.commit_unrecorded(dir)?;
         let lock = self.lock()?;
         let git = lock.git()?;
         let repo = self.load_to_write(&git)?;
         let store = repo.loader().workspace_store().clone();
-        let dir = self.workspace_dir(name);
         let name_buf = WorkspaceNameBuf::from(name);
         let mut someone_elses = false;
         for other in repo.view().wc_commit_ids().keys() {
-            let here = is_at(store.get_workspace_path(other)?, &dir);
+            let here = is_at(store.get_workspace_path(other)?, dir);
             if *other == name_buf && !here {
                 // The person's, wherever it is.
                 return Ok(());
@@ -1613,18 +1622,18 @@ impl CheckoutRepo {
                 &git,
             )?;
         }
-        if is_at(store.get_workspace_path(&name_buf)?, &dir) {
+        if is_at(store.get_workspace_path(&name_buf)?, dir) {
             store.forget(&[&name_buf])?;
         }
         if !someone_elses {
-            crate::worktree::unlink(&self.git_dir(), &dir)?;
+            crate::worktree::unlink(&self.git_dir(), dir)?;
         }
         drop(git);
         drop(lock);
         if dir.exists() && !someone_elses {
-            std::fs::remove_dir_all(&dir).map_err(|source| {
+            std::fs::remove_dir_all(dir).map_err(|source| {
                 VcsError::Delete {
-                    path: dir.clone(),
+                    path: dir.to_path_buf(),
                     source,
                 }
             })?;
@@ -1641,8 +1650,8 @@ impl CheckoutRepo {
         to: &str,
     ) -> Result<Vec<FileDiff>, VcsError> {
         let repo = self.load()?;
-        let from = commit(&repo, from)?.tree();
-        let to = commit(&repo, to)?.tree();
+        let from = graph::commit(repo.as_ref(), from)?.tree();
+        let to = graph::commit(repo.as_ref(), to)?.tree();
         let (text, changes) = crate::diff::unified(
             repo.as_ref(),
             &self.inner.settings,
@@ -1650,7 +1659,7 @@ impl CheckoutRepo {
             &to,
             &EverythingMatcher,
         )?;
-        Ok(split_files(&text, changes))
+        Ok(crate::diff::split_files(&text, changes))
     }
 
     /// The names of the workspaces runs have, sorted: those heiko made,
@@ -1775,24 +1784,32 @@ impl CheckoutRepo {
     /// the main chat's in a clone, the person's `default` in a local
     /// repository, whose main workspace is a worktree too.
     fn link_worktree(&self, name: &str) -> Result<(), VcsError> {
-        let dir = self.workspace_dir(name);
+        self.link_worktree_at(name, &self.workspace_dir(name))
+    }
+
+    pub(crate) fn link_worktree_at(
+        &self,
+        name: &str,
+        dir: &Path,
+    ) -> Result<(), VcsError> {
         let common = self.git_dir();
-        if crate::colocate::same_dir(&dir, &self.inner.layout.repo_root)
+        if crate::colocate::same_dir(dir, &self.inner.layout.repo_root)
             || !dir.join(".jj").is_dir()
-            || crate::worktree::is_linked(&common, &dir)
+            || crate::worktree::is_linked(&common, dir)
         {
             return Ok(());
         }
         let lock = self.lock()?;
         let git = lock.git()?;
-        let workspace =
-            load_workspace(&self.inner.settings, &dir).map_err(|source| {
-                VcsError::NoWorkspace {
-                    root: dir.clone(),
-                    source,
-                }
-            })?;
-        let name = workspace.workspace_name().to_owned();
+        let workspace = crate::vcs::load_workspace(&self.inner.settings, dir)
+            .map_err(|source| VcsError::NoWorkspace {
+            root: dir.to_path_buf(),
+            source,
+        })?;
+        if workspace.workspace_name().as_str() != name {
+            return Ok(());
+        }
+        let ws_name = workspace.workspace_name().to_owned();
         let loader = workspace.repo_loader();
         let repo = block_on(loader.load_at_head(None))?;
         let checked_out = block_on(
@@ -1801,25 +1818,24 @@ impl CheckoutRepo {
         let checked_out = block_on(loader.load_at(&checked_out))?;
         let wc = checked_out
             .view()
-            .get_wc_commit_id(&name)
-            .or_else(|| repo.view().get_wc_commit_id(&name))
+            .get_wc_commit_id(&ws_name)
+            .or_else(|| repo.view().get_wc_commit_id(&ws_name))
             .ok_or(VcsError::NoWorkingCopy)?;
         let wc = repo.store().get_commit(wc)?;
         let parent = wc.parent_ids().first().ok_or(VcsError::NoParent)?;
         let head =
             (parent != repo.store().root_commit_id()).then(|| parent.hex());
-        crate::worktree::link(&common, &dir, name.as_str(), head.as_deref())?;
-        crate::colocate::reset(&repo, &name, &dir, &wc, &git)?;
-        crate::colocate::ignore_jj_dir(&dir)
+        crate::worktree::link(&common, dir, ws_name.as_str(), head.as_deref())?;
+        crate::colocate::reset(&repo, &ws_name, dir, &wc, &git)?;
+        crate::colocate::ignore_jj_dir(dir)
     }
 
     fn main(&self) -> Result<Workspace, VcsError> {
-        load_workspace(&self.inner.settings, self.main_dir()).map_err(
-            |source| VcsError::CheckoutLoad {
+        crate::vcs::load_workspace(&self.inner.settings, self.main_dir())
+            .map_err(|source| VcsError::CheckoutLoad {
                 root: self.inner.root.clone(),
                 source,
-            },
-        )
+            })
     }
 
     /// The repository's lock, which every write takes
@@ -1865,22 +1881,6 @@ impl CheckoutRepo {
     }
 }
 
-/// The workspace at `dir`, loaded with `settings`.
-fn load_workspace(
-    settings: &UserSettings,
-    dir: &Path,
-) -> Result<Workspace, jj_lib::workspace::WorkspaceLoadError> {
-    jj_lib::workspace::WorkspaceLoaderFactory::create(
-        &jj_lib::workspace::DefaultWorkspaceLoaderFactory,
-        dir,
-    )?
-    .load(
-        settings,
-        &default_backend_factories(),
-        &default_working_copy_factories(),
-    )
-}
-
 /// Whether `recorded`, a workspace's path as the workspace store has it,
 /// is `dir`.
 fn is_at(recorded: Option<PathBuf>, dir: &Path) -> bool {
@@ -1897,54 +1897,6 @@ pub enum UpdateFrom<'a> {
         url: &'a str,
         token: Option<&'a str>,
     },
-}
-
-/// Splits a multi-file diff into its files, in the order `changes` lists
-/// them, and counts each file's lines.
-fn split_files(text: &str, changes: Vec<FileChange>) -> Vec<FileDiff> {
-    let mut sections: Vec<&str> = Vec::new();
-    let mut start = None;
-    for (at, _) in text.match_indices("diff --git a/") {
-        if at == 0 || text.as_bytes()[at - 1] == b'\n' {
-            if let Some(begin) = start {
-                sections.push(&text[begin..at]);
-            }
-            start = Some(at);
-        }
-    }
-    if let Some(begin) = start {
-        sections.push(&text[begin..]);
-    }
-    changes
-        .into_iter()
-        .zip(
-            sections
-                .into_iter()
-                .map(Some)
-                .chain(std::iter::repeat(None)),
-        )
-        .map(|(change, section)| {
-            let text = section.unwrap_or_default().to_owned();
-            // The `---`/`+++` header lines come before the first hunk;
-            // in a hunk, `---` is a removed line that starts with `--`.
-            let hunks = text.find("\n@@").map_or("", |at| &text[at + 1..]);
-            let (mut added, mut removed) = (0, 0);
-            for line in hunks.lines() {
-                if line.starts_with('+') {
-                    added += 1;
-                } else if line.starts_with('-') {
-                    removed += 1;
-                }
-            }
-            FileDiff {
-                path: change.path,
-                kind: change.kind,
-                added,
-                removed,
-                text,
-            }
-        })
-        .collect()
 }
 
 /// How a checkout imports upstream's refs: each remote-tracking branch
@@ -2013,14 +1965,7 @@ fn unsafe_to_stand(
 ) -> Result<bool, VcsError> {
     let mut at = commit.clone();
     loop {
-        let visible: Vec<CommitId> =
-            match block_on(repo.resolve_change_id(at.change_id()))? {
-                Some(targets) => targets
-                    .visible_with_offsets()
-                    .map(|(_, id)| id.clone())
-                    .collect(),
-                None => Vec::new(),
-            };
+        let visible = graph::visible_change_commits(repo, at.change_id())?;
         if visible.contains(at.id()) {
             // The first visible ancestor: what the hidden ones stand on.
             return Ok(working_copies.contains(&at.id()));
@@ -2035,26 +1980,6 @@ fn unsafe_to_stand(
     }
 }
 
-/// The visible commit `commit`'s change names now: itself, or what it
-/// was rewritten into. None when the change is gone.
-fn visible(
-    repo: &ReadonlyRepo,
-    commit: &Commit,
-) -> Result<Option<Commit>, VcsError> {
-    let Some(targets) = block_on(repo.resolve_change_id(commit.change_id()))?
-    else {
-        return Ok(None);
-    };
-    let ids: Vec<CommitId> = targets
-        .visible_with_offsets()
-        .map(|(_, id)| id.clone())
-        .collect();
-    match ids.as_slice() {
-        [id] => Ok(Some(repo.store().get_commit(id)?)),
-        _ => Ok(None),
-    }
-}
-
 /// The changes `head` has that `base` lacks (all of its ancestors when
 /// `None`), oldest first.
 fn range(
@@ -2062,22 +1987,8 @@ fn range(
     head: &CommitId,
     base: Option<&CommitId>,
 ) -> Result<Vec<StackChange>, VcsError> {
-    use futures_util::StreamExt as _;
-    use jj_lib::revset::ResolvedRevsetExpression;
-
-    let ids: Vec<CommitId> = {
-        let base = match base {
-            Some(base) => ResolvedRevsetExpression::commit(base.clone()),
-            None => ResolvedRevsetExpression::root(),
-        };
-        let revset = ResolvedRevsetExpression::commit(head.clone())
-            .ancestors()
-            .minus(&base.ancestors())
-            .evaluate(repo.as_ref())?;
-        block_on(revset.stream().collect::<Vec<_>>())
-            .into_iter()
-            .collect::<Result<_, _>>()?
-    };
+    let bases: Vec<CommitId> = base.into_iter().cloned().collect();
+    let ids = graph::commits_between(repo.as_ref(), &bases, head)?;
     ids.iter()
         .rev()
         .map(|id| {
@@ -2090,242 +2001,6 @@ fn range(
             })
         })
         .collect()
-}
-
-/// The commit a full hex id names.
-fn commit(repo: &Arc<ReadonlyRepo>, hex: &str) -> Result<Commit, VcsError> {
-    let id = CommitId::try_from_hex(hex.trim())
-        .ok_or_else(|| VcsError::NotCommitId(hex.to_owned()))?;
-    repo.store()
-        .get_commit(&id)
-        .map_err(|source| VcsError::MissingCommit {
-            hex: hex.to_owned(),
-            source,
-        })
-}
-
-/// Fills the new Git store at `into` from the Git directory `from`:
-/// the object files hard-linked (copied across file systems), and the
-/// branches, tags, `HEAD` and `shallow` as [`copy_upstream_refs`] takes
-/// them. Objects never change once written, so sharing them is safe.
-fn copy_git_store(from: &Path, into: &Path) -> std::io::Result<()> {
-    copy_tree(&from.join("objects"), &into.join("objects"), true)?;
-    copy_upstream_refs(from, into, true)
-}
-
-/// Brings a store filled by [`copy_git_store`] up to date with its
-/// source: the objects it lacks (object files never change, so the ones
-/// it has are kept), and the source's branches and tags. A checkout's
-/// `HEAD` names the branch checked out in it, not its default one, so
-/// the store keeps the `origin/HEAD` it had from the import; a bare
-/// repository's is its default branch, and comes along.
-fn update_git_store(source: &Path, into: &Path) -> Result<(), VcsError> {
-    let git_dir = source_git_dir(source)
-        .ok_or_else(|| VcsError::NoLongerGitRepo(source.to_owned()))?;
-    (|| -> std::io::Result<()> {
-        add_missing(&git_dir.join("objects"), &into.join("objects"))?;
-        copy_upstream_refs(&git_dir, into, git_dir == source)
-    })()
-    .map_err(|error| VcsError::UpdateGitStore {
-        path: source.to_owned(),
-        source: error,
-    })
-}
-
-/// Makes the remote-tracking branches and tags of the store at `into`
-/// the branches and tags of the Git directory `from`, as a fetch from
-/// it would: those `from` lacks go. With `head`, `origin/HEAD` names the
-/// branch `from`'s `HEAD` does. `shallow`, the commits of a shallow
-/// clone whose parents it lacks, comes too; a stale one would cut
-/// history short, so it goes when `from` has none.
-fn copy_upstream_refs(
-    from: &Path,
-    into: &Path,
-    head: bool,
-) -> std::io::Result<()> {
-    use gix::{
-        bstr::BString,
-        refs::{
-            Target,
-            transaction::{Change, LogChange, PreviousValue, RefEdit},
-        },
-    };
-    let other = |error: &dyn std::fmt::Display| {
-        std::io::Error::other(error.to_string())
-    };
-    let source = gix::open(from).map_err(|error| other(&error))?;
-    let target = crate::clone::open(into).map_err(|error| other(&error))?;
-    let mut edits = Vec::new();
-    let mut upstream = |prefix: &str,
-                        into_prefix: &str|
-     -> std::io::Result<HashSet<BString>> {
-        let mut names = HashSet::new();
-        let references = source.references().map_err(|error| other(&error))?;
-        for reference in
-            references.prefixed(prefix).map_err(|error| other(&error))?
-        {
-            let reference = reference.map_err(|error| other(&error))?;
-            let Some(id) = reference.target().try_id().map(ToOwned::to_owned)
-            else {
-                continue;
-            };
-            let short = &reference.name().as_bstr()[prefix.len()..];
-            let mut name = BString::from(into_prefix);
-            name.extend_from_slice(short);
-            edits.push(RefEdit {
-                change: Change::Update {
-                    log: LogChange::default(),
-                    expected: PreviousValue::Any,
-                    new: Target::Object(id),
-                },
-                name: name.try_into().map_err(|error| other(&error))?,
-                deref: false,
-            });
-            names.insert(short.into());
-        }
-        Ok(names)
-    };
-    let branches = upstream("refs/heads/", TRACKING)?;
-    let tags = upstream("refs/tags/", "refs/tags/")?;
-    target
-        .edit_references(edits)
-        .map_err(|error| other(&error))?;
-    let head = if head {
-        match source.head_name().map_err(|error| other(&error))? {
-            Some(name) => Head::of(name.as_bstr()),
-            None => Head::Detached,
-        }
-    } else {
-        Head::Keep
-    };
-    crate::clone::mirror(&target, &branches, &tags, head)
-        .map_err(|error| other(&error))?;
-    let shallow = from.join("shallow");
-    if shallow.is_file() {
-        std::fs::copy(&shallow, into.join("shallow"))?;
-    } else if into.join("shallow").is_file() {
-        std::fs::remove_file(into.join("shallow"))?;
-    }
-    Ok(())
-}
-
-/// Links (or copies) the files under `from` that `into` lacks.
-fn add_missing(from: &Path, into: &Path) -> std::io::Result<()> {
-    if !from.is_dir() {
-        return Ok(());
-    }
-    std::fs::create_dir_all(into)?;
-    for entry in std::fs::read_dir(from)? {
-        let entry = entry?;
-        let target = into.join(entry.file_name());
-        if is_dir(&entry)? {
-            add_missing(&entry.path(), &target)?;
-        } else if !target.exists() {
-            link_or_copy(&entry, &target)?;
-        }
-    }
-    Ok(())
-}
-
-/// The directory holding a repository's objects and refs: `.git` of a
-/// checkout, the common directory of a linked worktree, or the
-/// repository itself when it is bare.
-fn source_git_dir(source: &Path) -> Option<PathBuf> {
-    let dot_git = source.join(".git");
-    let dir = if dot_git.is_dir() {
-        dot_git
-    } else if dot_git.is_file() {
-        // A linked worktree: `gitdir: <path>`, whose `commondir` names
-        // the repository the worktree belongs to.
-        let text = std::fs::read_to_string(&dot_git).ok()?;
-        let pointed =
-            PathBuf::from(text.trim().strip_prefix("gitdir:")?.trim());
-        let pointed = if pointed.is_absolute() {
-            pointed
-        } else {
-            source.join(pointed)
-        };
-        match std::fs::read_to_string(pointed.join("commondir")) {
-            Ok(common) => pointed.join(common.trim()),
-            Err(_) => pointed,
-        }
-    } else {
-        source.to_owned()
-    };
-    (dir.join("objects").is_dir() && dir.join("HEAD").is_file()).then_some(dir)
-}
-
-/// Copies the files under `from` to `into`, hard-linking them when
-/// `link` is set and the file system allows it.
-fn copy_tree(from: &Path, into: &Path, link: bool) -> std::io::Result<()> {
-    if !from.is_dir() {
-        return Ok(());
-    }
-    std::fs::create_dir_all(into)?;
-    for entry in std::fs::read_dir(from)? {
-        let entry = entry?;
-        let target = into.join(entry.file_name());
-        if is_dir(&entry)? {
-            copy_tree(&entry.path(), &target, link)?;
-        } else if link {
-            link_or_copy(&entry, &target)?;
-        } else {
-            copy(&entry, &target)?;
-        }
-    }
-    Ok(())
-}
-
-/// Whether `entry` is a directory; one that went away is not.
-fn is_dir(entry: &std::fs::DirEntry) -> std::io::Result<bool> {
-    match entry.file_type() {
-        Ok(kind) => Ok(kind.is_dir()),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
-        Err(error) => Err(error),
-    }
-}
-
-/// Hard-links `entry`, an object file, to `target`, or copies it when
-/// linking fails. A `target` that exists already is kept: jj may have
-/// written the same object meanwhile, and an object's name is its
-/// content's hash.
-fn link_or_copy(
-    entry: &std::fs::DirEntry,
-    target: &Path,
-) -> std::io::Result<()> {
-    if skipped(entry) {
-        return Ok(());
-    }
-    match std::fs::hard_link(entry.path(), target) {
-        Ok(()) => Ok(()),
-        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
-            Ok(())
-        }
-        Err(_) => match copy(entry, target) {
-            Err(_) if target.exists() => Ok(()),
-            copied => copied,
-        },
-    }
-}
-
-/// Copies `entry` to `target`. Git may be working in the store as it is
-/// copied, as background maintenance does after a commit: its lock
-/// files are skipped, and a file that goes away before it is copied was
-/// one of git's own temporary files.
-fn copy(entry: &std::fs::DirEntry, target: &Path) -> std::io::Result<()> {
-    if skipped(entry) {
-        return Ok(());
-    }
-    match std::fs::copy(entry.path(), target) {
-        Ok(_) => Ok(()),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
-        Err(error) => Err(error),
-    }
-}
-
-/// Git's lock files, which belong to whatever git process holds them.
-fn skipped(entry: &std::fs::DirEntry) -> bool {
-    entry.file_name().to_string_lossy().ends_with(".lock")
 }
 
 /// Marks the workspace at `root` whole ([`crate::workspace_init::made`]).
@@ -2396,45 +2071,55 @@ mod tests {
         assert_eq!(trunk, "develop@origin");
     }
 
-    /// Git's lock files are left out of a copy of its store: they belong
-    /// to a git process that may be working in the source.
+    /// A workspace created at an explicit directory outside `runs/` links
+    /// as a colocated Git worktree, heals when its `.git` link is pruned,
+    /// stays out of [`CheckoutRepo::workspaces`], and forgets cleanly via
+    /// [`CheckoutRepo::forget_workspace_at`] without touching `main/`.
     #[test]
-    fn a_copy_leaves_out_git_lock_files() {
+    fn workspace_lifecycle_at_explicit_path_creates_heals_and_forgets() {
         let dir = tempfile::tempdir().unwrap();
-        let from = dir.path().join("from");
-        std::fs::create_dir_all(from.join("ab")).unwrap();
-        std::fs::write(from.join("ab").join("cdef"), "object").unwrap();
-        std::fs::write(from.join("maintenance.lock"), "").unwrap();
-        let into = dir.path().join("into");
-        copy_tree(&from, &into, true).unwrap();
-        assert!(into.join("ab").join("cdef").exists());
-        assert!(!into.join("maintenance.lock").exists());
-        let again = dir.path().join("again");
-        add_missing(&from, &again).unwrap();
-        assert!(!again.join("maintenance.lock").exists());
-    }
+        let root = std::fs::canonicalize(dir.path()).unwrap();
+        let checkout = CheckoutRepo::init(
+            root.join("repo"),
+            Identity::default(),
+            &[("a.txt".to_owned(), "hello\n".to_owned())],
+        )
+        .unwrap();
+        let trunk = checkout.trunk().unwrap();
+        let custom_dir = root.join("projects/p1/workspace/repo");
+        let name = "heiko-megamerge-p1";
 
-    /// An update links in the objects its copy lacks while jj may write
-    /// objects into the same store: a chat's commit can write a file
-    /// upstream has too. An object that appears between the check and
-    /// the link is the same object, since its name is its content's
-    /// hash, and is kept.
-    #[test]
-    fn an_object_written_meanwhile_is_kept() {
-        let dir = tempfile::tempdir().unwrap();
-        let from = dir.path().join("from");
-        std::fs::create_dir_all(&from).unwrap();
-        std::fs::write(from.join("cdef"), "object").unwrap();
-        let into = dir.path().join("into");
-        std::fs::create_dir_all(&into).unwrap();
-        let target = into.join("cdef");
-        std::fs::write(&target, "object").unwrap();
-        // Object files are read-only, as git and jj write them.
-        let mut mode = std::fs::metadata(&target).unwrap().permissions();
-        mode.set_readonly(true);
-        std::fs::set_permissions(&target, mode).unwrap();
-        let entry = std::fs::read_dir(&from).unwrap().next().unwrap().unwrap();
-        link_or_copy(&entry, &target).unwrap();
-        assert_eq!(std::fs::read_to_string(&target).unwrap(), "object");
+        let vcs = checkout
+            .create_workspace_at(name, &custom_dir, |repo, tx| {
+                let base = graph::commit(repo.as_ref(), &trunk)?;
+                Ok(block_on(
+                    tx.repo_mut()
+                        .check_out(WorkspaceNameBuf::from(name), &base),
+                )?)
+            })
+            .unwrap();
+        assert_eq!(vcs.root(), custom_dir);
+        assert_eq!(
+            std::fs::read_to_string(custom_dir.join("a.txt")).unwrap(),
+            "hello\n"
+        );
+        assert!(crate::worktree::is_linked(&checkout.git_dir(), &custom_dir));
+        assert!(checkout.workspace_head(name).unwrap().is_some());
+        assert!(checkout.workspaces().unwrap().is_empty());
+
+        // Prune `.git` link and heal via `link_worktree_at`.
+        std::fs::remove_file(custom_dir.join(".git")).unwrap();
+        assert!(!crate::worktree::is_linked(
+            &checkout.git_dir(),
+            &custom_dir
+        ));
+        checkout.link_worktree_at(name, &custom_dir).unwrap();
+        assert!(crate::worktree::is_linked(&checkout.git_dir(), &custom_dir));
+
+        drop(vcs);
+        checkout.forget_workspace_at(name, &custom_dir).unwrap();
+        assert!(!custom_dir.exists());
+        assert!(checkout.workspace_head(name).unwrap().is_none());
+        assert!(checkout.main_dir().exists());
     }
 }

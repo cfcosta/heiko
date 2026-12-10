@@ -68,7 +68,6 @@ use jj_lib::{
     repo::{ReadonlyRepo, Repo},
     transaction::Transaction,
 };
-use pollster::block_on;
 
 use crate::{CheckoutRepo, error::VcsError};
 
@@ -293,35 +292,6 @@ fn newest(
         .cloned())
 }
 
-/// Where `commit`'s change is now in `repo`: `commit` while it is
-/// visible, else the one visible commit its change names. `None` when
-/// nothing of it is visible (abandoned, or hidden with no successor),
-/// when its change is divergent, or when `repo` never had it.
-fn follow(
-    repo: &dyn Repo,
-    commit: &CommitId,
-) -> Result<Option<CommitId>, VcsError> {
-    if !block_on(repo.index().has_id(commit))? {
-        return Ok(None);
-    }
-    let Ok(commit) = repo.store().get_commit(commit) else {
-        return Ok(None);
-    };
-    let Some(targets) = block_on(repo.resolve_change_id(commit.change_id()))?
-    else {
-        return Ok(None);
-    };
-    let visible: Vec<&CommitId> =
-        targets.visible_with_offsets().map(|(_, id)| id).collect();
-    if visible.contains(&commit.id()) {
-        return Ok(Some(commit.id().clone()));
-    }
-    Ok(match visible.as_slice() {
-        [id] => Some((*id).clone()),
-        _ => None,
-    })
-}
-
 /// The Git store of `repo`, if it has one.
 fn git_store(repo: &ReadonlyRepo) -> Result<Option<gix::Repository>, VcsError> {
     let Ok(backend) = get_git_backend(repo.store()) else {
@@ -426,7 +396,7 @@ pub(crate) fn settle(repo: &ReadonlyRepo) -> Result<(), VcsError> {
         if claimed.contains_key(run) {
             continue;
         }
-        if let Some(now) = follow(repo, commit)?
+        if let Some(now) = crate::graph::follow_commit(repo, commit)?
             && &now != commit
         {
             edits.push(ref_edit(run, Some(&now))?);
@@ -450,7 +420,7 @@ fn run_head(
         return Ok(None);
     };
     match run_refs(&git)?.get(run) {
-        Some(commit) => follow(repo, commit),
+        Some(commit) => crate::graph::follow_commit(repo, commit),
         None => Ok(None),
     }
 }

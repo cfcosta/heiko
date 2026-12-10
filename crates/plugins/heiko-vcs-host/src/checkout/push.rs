@@ -45,9 +45,10 @@ use jj_lib::{
 };
 use pollster::block_on;
 
-use super::{CheckoutRepo, commit};
+use super::CheckoutRepo;
 use crate::{
     error::VcsError,
+    graph,
     revsets::{ConfigRevsets, remote_heads},
     session::{SHORT_ID, short_commit},
 };
@@ -98,17 +99,17 @@ impl CheckoutRepo {
         // refused here, before anything is made or sent.
         let originals = commits
             .iter()
-            .map(|hex| Ok(commit(&repo, hex)?.id().clone()))
+            .map(|hex| Ok(graph::commit(repo.as_ref(), hex)?.id().clone()))
             .collect::<Result<Vec<_>, VcsError>>()?;
         let revsets = self.revsets()?;
         let sending = RevsetExpression::commits(originals)
             .minus(&known(&repo, &revsets)?.ancestors());
         self.refuse_private(&repo, &revsets, &sending)?;
         let mut tx = repo.start_transaction();
-        let mut parent = commit(&repo, onto)?;
+        let mut parent = graph::commit(repo.as_ref(), onto)?;
         let mut copies = Vec::new();
         for hex in commits {
-            let original = commit(&repo, hex)?;
+            let original = graph::commit(repo.as_ref(), hex)?;
             let base = block_on(original.parent_tree(repo.as_ref().index()))?;
             let tree = block_on(MergedTree::merge(Merge::from_vec(vec![
                 (parent.tree(), "the remote's trunk".to_owned()),
@@ -117,7 +118,7 @@ impl CheckoutRepo {
             ])))?;
             if tree.has_conflict() {
                 return Err(VcsError::WouldConflict(
-                    crate::ops::conflict_paths(&tree),
+                    graph::tree_conflict_paths(&tree),
                 ));
             }
             parent = block_on(
@@ -150,12 +151,12 @@ impl CheckoutRepo {
     ) -> Result<String, VcsError> {
         let _repo = self.lock()?;
         let repo = self.load()?;
-        let id = |hex: &str| {
-            CommitId::try_from_hex(hex)
-                .ok_or_else(|| VcsError::NotCommitId(hex.to_owned()))
-        };
-        let expected = expected.map(id).transpose()?;
-        let head = self.sign_copies(&repo, expected.as_ref(), &id(head)?)?;
+        let expected = expected.map(graph::commit_id).transpose()?;
+        let head = self.sign_copies(
+            &repo,
+            expected.as_ref(),
+            &graph::commit_id(head)?,
+        )?;
         self.push_ref(&repo, &remote, branch, expected.as_ref(), &head)?;
         Ok(head.hex())
     }

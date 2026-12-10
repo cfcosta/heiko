@@ -1253,21 +1253,11 @@ fn load(
     settings: &jj_lib::settings::UserSettings,
     dir: &Path,
 ) -> Result<Workspace, VcsError> {
-    jj_lib::workspace::WorkspaceLoaderFactory::create(
-        &jj_lib::workspace::DefaultWorkspaceLoaderFactory,
-        dir,
-    )
-    .and_then(|loader| {
-        loader.load(
-            settings,
-            &jj_lib::default_backend_factories::default_backend_factories(),
-            &jj_lib::default_backend_factories::default_working_copy_factories(
-            ),
-        )
-    })
-    .map_err(|source| VcsError::NoWorkspace {
-        root: dir.to_owned(),
-        source,
+    crate::vcs::load_workspace(settings, dir).map_err(|source| {
+        VcsError::NoWorkspace {
+            root: dir.to_owned(),
+            source,
+        }
     })
 }
 

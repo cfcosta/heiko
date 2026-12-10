@@ -77,10 +77,7 @@ pub(crate) fn change_info(
         conflict: commit.has_conflict(),
         immutable: immutable.contains(repo, commit.id())?,
         working_copy: commit.id() == wc,
-        divergent: block_on(repo.resolve_change_id(commit.change_id()))?
-            .is_some_and(|targets| {
-                targets.visible_with_offsets().nth(1).is_some()
-            }),
+        divergent: crate::graph::is_divergent(repo, commit.change_id())?,
         bookmarks: {
             let mut names: Vec<String> = repo
                 .view()
@@ -194,7 +191,7 @@ pub(crate) fn status(worker: &mut Worker) -> Result<Report, VcsError> {
         }
     }
 
-    let conflicts = conflict_paths(&wc.tree());
+    let conflicts = crate::graph::conflict_paths(wc);
     if !conflicts.is_empty() {
         text.push_str(
             "\nUnresolved conflicts (some files have no markers; edit markers, \
@@ -577,9 +574,9 @@ pub(crate) fn new(
     })
 }
 
-/// The `heiko.vcs.tool` value of what the host writes, not the model's
-/// tools: a turn's snapshot, and a run's last commit. `vcs_undo` treats
-/// it as someone else's.
+/// What the host's checkpoint operations are described as, after
+/// `heiko: `: a turn's snapshot, and a run's last commit. They carry
+/// no [`TOOL_ATTRIBUTE`], so `vcs_undo` treats them as someone else's.
 pub(crate) const CHECKPOINT: &str = "checkpoint";
 
 /// A change the host committed for the run: the one holding the files.
@@ -606,7 +603,7 @@ pub(crate) fn commit_all(
     let name = workspace_name(worker)?;
     let record = crate::land::MovedOnto::load(worker)?;
     let revsets = worker.revsets()?;
-    let (_, committed) = session::mutate(worker, CHECKPOINT, |tx, wc| {
+    let (_, committed) = session::mutate_host(worker, CHECKPOINT, |tx, wc| {
         let (wc, onto) = crate::land::follow_head(
             tx,
             wc,
@@ -706,7 +703,7 @@ pub(crate) fn end_turn(
     let name = workspace_name(worker)?;
     let record = crate::land::MovedOnto::load(worker)?;
     let revsets = worker.revsets()?;
-    let (_, turn) = session::mutate(worker, CHECKPOINT, |tx, snapped| {
+    let (_, turn) = session::mutate_host(worker, CHECKPOINT, |tx, snapped| {
         let (wc, onto) = crate::land::follow_head(
             tx,
             snapped,
@@ -846,22 +843,11 @@ impl WorkingCopy {
     }
 }
 
-/// The paths `tree` holds in conflict, in path order.
-pub(crate) fn conflict_paths(
-    tree: &jj_lib::merged_tree::MergedTree,
-) -> Vec<String> {
-    block_on(
-        tree.conflicts()
-            .map(|(path, _)| path.as_internal_file_string().to_owned())
-            .collect(),
-    )
-}
-
 /// The paths `@` holds in conflict, after a snapshot, in path order:
 /// what `vcs_status` lists as unresolved.
 pub(crate) fn conflicts(worker: &mut Worker) -> Result<Vec<String>, VcsError> {
     let snapshot = session::snapshot(worker)?;
-    Ok(conflict_paths(&snapshot.wc.tree()))
+    Ok(crate::graph::conflict_paths(&snapshot.wc))
 }
 
 pub(crate) fn working_copy(

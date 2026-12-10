@@ -135,6 +135,28 @@ pub(crate) fn mutate<T>(
     tool: &str,
     edit: impl FnOnce(&mut Transaction, &Commit) -> Result<T, VcsError>,
 ) -> Result<(Snapshot, T), VcsError> {
+    let description = format!("vcs_{tool}");
+    mutate_with(worker, Some(tool), &description, edit)
+}
+
+/// Snapshots the working copy, then runs a host-driven `edit` in one
+/// transaction described `what` (without [`TOOL_ATTRIBUTE`], so
+/// `vcs_undo` ignores it), and checks out the working-copy commit that
+/// results. `edit` gets the working-copy commit after the snapshot.
+pub(crate) fn mutate_host<T>(
+    worker: &mut Worker,
+    what: &str,
+    edit: impl FnOnce(&mut Transaction, &Commit) -> Result<T, VcsError>,
+) -> Result<(Snapshot, T), VcsError> {
+    mutate_with(worker, None, what, edit)
+}
+
+fn mutate_with<T>(
+    worker: &mut Worker,
+    tool: Option<&str>,
+    what: &str,
+    edit: impl FnOnce(&mut Transaction, &Commit) -> Result<T, VcsError>,
+) -> Result<(Snapshot, T), VcsError> {
     let env = worker.env().clone();
     let revsets = worker.revsets()?;
     let workspace = worker.workspace()?;
@@ -170,13 +192,15 @@ pub(crate) fn mutate<T>(
         }
         let mut tx = before.repo.start_transaction();
         tx.set_workspace_name(&name);
-        tx.set_attribute(TOOL_ATTRIBUTE.to_owned(), tool.to_owned());
+        if let Some(tool) = tool {
+            tx.set_attribute(TOOL_ATTRIBUTE.to_owned(), tool.to_owned());
+        }
         let value = edit(&mut tx, &before.wc)?;
         if tx.repo().has_rewrites() {
             block_on(tx.repo_mut().rebase_descendants())?;
         }
         let repo = if tx.repo().has_changes() {
-            crate::colocate::commit_in(tx, what(tool), &git, &name, &root)?
+            crate::colocate::commit_in(tx, what, &git, &name, &root)?
         } else {
             // A run's first turn that changed nothing claims its head
             // with no operation (`crate::heads::point`): its ref is
@@ -211,17 +235,6 @@ pub(crate) fn mutate<T>(
     ))
 }
 
-/// What an operation [`mutate`] writes for `tool` is described as,
-/// after `heiko: `: a model's tool by its name (`vcs_commit`), the host's
-/// step by what it does (`checkpoint`, `move onto`).
-fn what(tool: &str) -> String {
-    match tool {
-        crate::ops::CHECKPOINT => tool.to_owned(),
-        "move_onto" => "move onto".to_owned(),
-        tool => format!("vcs_{tool}"),
-    }
-}
-
 /// Snapshots the working copy of workspace `name`, at `root`, with the
 /// options the jj CLI would use there (`config`): the files it starts
 /// tracking, the largest new file it takes, and the person's Git
@@ -243,7 +256,7 @@ fn snapshot_locked(
     // repository loaded: one side is a stray copy, and either may hold
     // the work. heiko-vcs's own writes never do this (`crate::lock`);
     // another program's can.
-    if divergent(&repo, &wc)? {
+    if crate::graph::is_divergent(repo.as_ref(), wc.change_id())? {
         return Err(VcsError::Stale);
     }
     match block_on(WorkingCopyFreshness::check_stale(
@@ -397,15 +410,6 @@ fn import_git_refs(
         wc,
         too_large: before.too_large,
     })
-}
-
-/// Whether other visible commits share `commit`'s change id.
-fn divergent(repo: &ReadonlyRepo, commit: &Commit) -> Result<bool, VcsError> {
-    let Some(targets) = block_on(repo.resolve_change_id(commit.change_id()))?
-    else {
-        return Ok(false);
-    };
-    Ok(targets.visible_with_offsets().nth(1).is_some())
 }
 
 /// Writes the commit `build` makes, with the committer's time moved on a
@@ -590,4 +594,62 @@ pub(crate) fn short_commit(id: &CommitId) -> String {
     let mut hex = id.hex();
     hex.truncate(SHORT_ID);
     hex
+}
+
+#[cfg(test)]
+mod tests {
+    use heiko_testing::block_on_io;
+
+    use super::*;
+    use crate::{HEIKO_OP_ATTRIBUTE, Identity, Vcs, is_heikos};
+
+    #[test]
+    fn mutate_host_writes_a_heiko_op_without_tool_attribute_and_undo_refuses() {
+        let dir = tempfile::tempdir().unwrap();
+        block_on_io(async {
+            let vcs = Vcs::init(dir.path(), Identity::default()).await.unwrap();
+            std::fs::write(dir.path().join("a.txt"), "host edit\n").unwrap();
+            let op_id = vcs
+                .call(|worker| {
+                    let (snapshot, ()) =
+                        mutate_host(worker, "refresh megamerge", |tx, wc| {
+                            write_commit(tx, |repo| {
+                                repo.rewrite_commit(wc)
+                                    .set_description("host rewrite\n")
+                            })?;
+                            Ok(())
+                        })?;
+                    let op = snapshot.repo.operation();
+                    assert!(is_heikos(op).unwrap());
+                    assert!(
+                        op.metadata()
+                            .attributes
+                            .contains_key(HEIKO_OP_ATTRIBUTE)
+                    );
+                    assert!(
+                        !op.metadata().attributes.contains_key(TOOL_ATTRIBUTE)
+                    );
+                    assert_eq!(
+                        op.metadata().description,
+                        "heiko: refresh megamerge"
+                    );
+                    Ok(op.id().clone())
+                })
+                .await
+                .unwrap();
+            let err = vcs
+                .call(crate::ops::undo)
+                .await
+                .err()
+                .expect("undo refuses host operations");
+            assert!(
+                matches!(
+                    err,
+                    VcsError::NotOurs(ref desc)
+                        if desc == "heiko: refresh megamerge"
+                ),
+                "expected NotOurs, got {err:?} after {op_id:?}"
+            );
+        });
+    }
 }

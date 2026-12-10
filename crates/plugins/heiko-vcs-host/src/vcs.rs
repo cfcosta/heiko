@@ -366,29 +366,55 @@ impl Worker {
     }
 }
 
-/// Loads the jj workspace at `root` as the jj CLI does: finds its
-/// repository first, then loads it with the config jj would load there,
-/// the repository's and the workspace's included. Blocks.
-fn load(identity: &Identity, root: &Path) -> Result<Workspace, VcsError> {
-    let no_workspace = |source| VcsError::NoWorkspace {
-        root: root.to_path_buf(),
-        source,
-    };
+fn load_workspace_with<'s, E>(
+    dir: &Path,
+    map_load_err: impl Fn(jj_lib::workspace::WorkspaceLoadError) -> E,
+    settings_for: impl FnOnce(
+        &Path,
+        &Path,
+    ) -> Result<
+        std::borrow::Cow<'s, jj_lib::settings::UserSettings>,
+        E,
+    >,
+) -> Result<Workspace, E> {
     let loader = DefaultWorkspaceLoaderFactory
-        .create(root)
-        .map_err(no_workspace)?;
-    let settings = crate::config::settings(
-        identity,
-        loader.workspace_root(),
-        loader.repo_path(),
-    )?;
+        .create(dir)
+        .map_err(&map_load_err)?;
+    let settings = settings_for(loader.workspace_root(), loader.repo_path())?;
     loader
         .load(
             &settings,
             &default_backend_factories(),
             &default_working_copy_factories(),
         )
-        .map_err(no_workspace)
+        .map_err(map_load_err)
+}
+
+/// The workspace at `dir`, loaded with `settings`.
+pub(crate) fn load_workspace(
+    settings: &jj_lib::settings::UserSettings,
+    dir: &Path,
+) -> Result<Workspace, jj_lib::workspace::WorkspaceLoadError> {
+    load_workspace_with(dir, std::convert::identity, |_, _| {
+        Ok(std::borrow::Cow::Borrowed(settings))
+    })
+}
+
+/// Loads the jj workspace at `root` as the jj CLI does: finds its
+/// repository first, then loads it with the config jj would load there,
+/// the repository's and the workspace's included. Blocks.
+fn load(identity: &Identity, root: &Path) -> Result<Workspace, VcsError> {
+    load_workspace_with(
+        root,
+        |source| VcsError::NoWorkspace {
+            root: root.to_path_buf(),
+            source,
+        },
+        |workspace_root, repo_path| {
+            crate::config::settings(identity, workspace_root, repo_path)
+                .map(std::borrow::Cow::Owned)
+        },
+    )
 }
 
 fn panic_text(payload: &(dyn Any + Send)) -> String {

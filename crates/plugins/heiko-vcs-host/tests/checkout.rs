@@ -525,6 +525,7 @@ fn the_main_chats_workspace_is_heiko_main() {
     checkout
         .forget_workspace(heiko_vcs_host::MAIN_WORKSPACE)
         .unwrap();
+    checkout.forget_workspace_at("not-main", &dir).unwrap();
     assert!(dir.join(".jj").is_dir(), "it stays");
     // The checkout still opens.
     assert_eq!(checkout.trunk().unwrap(), head);

@@ -14,15 +14,11 @@
     reason = "runs only inside a job in spawn_blocking (ADR 0028)"
 )]
 
-use std::collections::HashSet;
-
-use futures_util::StreamExt as _;
 use jj_lib::{
     backend::CommitId,
     commit::Commit,
     object_id::ObjectId as _,
     repo::Repo,
-    revset::ResolvedRevsetExpression,
     rewrite::rebase_commit,
     transaction::Transaction,
 };
@@ -31,6 +27,7 @@ use pollster::block_on;
 use crate::{
     Landing,
     error::VcsError,
+    graph::{self, ChangeResolution},
     heads::{self, Head},
     revsets::ConfigRevsets,
     session::{self, Immutable},
@@ -47,13 +44,12 @@ pub(crate) fn land(
     head: &Head,
     confirm: bool,
 ) -> Result<Landing, VcsError> {
-    let child_head = CommitId::try_from_hex(child_head)
-        .ok_or_else(|| VcsError::NotCommitId(child_head.to_owned()))?;
+    let child_head = graph::commit_id(child_head)?;
     let name = worker.workspace()?.workspace_name().to_owned();
     let record = MovedOnto::load(worker)?;
     let revsets = worker.revsets()?;
     if confirm {
-        let (_, landing) = session::mutate(worker, "land", |tx, wc| {
+        let (_, landing) = session::mutate_host(worker, "land", |tx, wc| {
             let (landing, onto) = follow_and_restack(
                 tx,
                 wc,
@@ -124,7 +120,7 @@ fn follow_and_restack(
     // chat's catch-up restacks the chats on its commits: landing it
     // would bring the old copies back beside the new ones.
     let child = tx.repo().store().get_commit(child_head)?;
-    if !visible(tx.repo(), &child)? {
+    if !graph::is_visible(tx.repo(), &child)? {
         return Err(VcsError::HiddenHead(child_head.hex()));
     }
     let (wc, onto) =
@@ -173,6 +169,23 @@ pub(crate) fn follow_head(
     Ok((tx.repo().store().get_commit(&id)?, Some(target)))
 }
 
+/// Rebases `roots` onto `onto` inside `tx` and rebases their descendants,
+/// skipping any root that already stands directly on `onto` alone.
+pub(crate) fn rebase_roots_onto(
+    tx: &mut Transaction,
+    roots: Vec<Commit>,
+    onto: &CommitId,
+) -> Result<(), VcsError> {
+    for root in roots {
+        if root.parent_ids() == std::slice::from_ref(onto) {
+            continue;
+        }
+        block_on(rebase_commit(tx.repo_mut(), root, vec![onto.clone()]))?;
+    }
+    block_on(tx.repo_mut().rebase_descendants())?;
+    Ok(())
+}
+
 fn restack(
     tx: &mut Transaction,
     wc: &Commit,
@@ -193,62 +206,34 @@ fn restack(
     };
 
     // The child's changes: what its head has that the parent's lacks.
-    let moving: Vec<CommitId> = {
-        let revset = ResolvedRevsetExpression::commit(child_head.clone())
-            .ancestors()
-            .minus(&ResolvedRevsetExpression::commit(head.clone()).ancestors())
-            .evaluate(tx.repo())?;
-        block_on(revset.stream().collect::<Vec<_>>())
-            .into_iter()
-            .collect::<Result<_, _>>()?
-    };
+    let moving = graph::commits_between(
+        tx.repo(),
+        std::slice::from_ref(&head),
+        child_head,
+    )?;
     if moving.is_empty() {
         let head_commit = tx.repo().store().get_commit(&head)?;
         return Ok(Landing {
             changes: Vec::new(),
-            conflicts: conflicts(&head_commit),
+            conflicts: graph::conflict_paths(&head_commit),
             head: head.hex(),
         });
     }
-    let set: HashSet<&CommitId> = moving.iter().collect();
 
     // Rebase the child's roots (the changes whose parents are not the
     // child's) onto the parent's head; their descendants follow.
-    let mut roots = Vec::new();
-    for id in moving.iter().rev() {
-        let commit = tx.repo().store().get_commit(id)?;
-        if commit
-            .parent_ids()
-            .iter()
-            .all(|parent| !set.contains(parent))
-        {
-            roots.push(commit);
-        }
-    }
+    let roots = graph::roots_of_range(tx.repo(), &moving)?;
     if roots.len() > 1 {
         return Err(VcsError::NotOneStack);
     }
-    for root in roots {
-        // A child whose parent has not moved since it started already
-        // sits on the parent's head: nothing to rewrite.
-        if root.parent_ids() == std::slice::from_ref(&head) {
-            continue;
-        }
-        block_on(rebase_commit(tx.repo_mut(), root, vec![head.clone()]))?;
-    }
-    block_on(tx.repo_mut().rebase_descendants())?;
+    rebase_roots_onto(tx, roots, &head)?;
 
     // The child's head, where it is now: its change id names it.
     let old_head = tx.repo().store().get_commit(child_head)?;
     let new_head = current(tx.repo(), &old_head)?;
     if dirty {
         let wc = current(tx.repo(), wc)?;
-        block_on(rebase_commit(
-            tx.repo_mut(),
-            wc,
-            vec![new_head.id().clone()],
-        ))?;
-        block_on(tx.repo_mut().rebase_descendants())?;
+        rebase_roots_onto(tx, vec![wc], new_head.id())?;
     } else {
         block_on(tx.repo_mut().check_out(workspace.to_owned(), &new_head))?;
     }
@@ -273,38 +258,20 @@ fn restack(
     }
     Ok(Landing {
         changes,
-        conflicts: conflicts(&new_head),
+        conflicts: graph::conflict_paths(&new_head),
         head: new_head.id().hex(),
     })
 }
 
-/// Whether `commit` is visible: its change names it.
-fn visible(repo: &dyn Repo, commit: &Commit) -> Result<bool, VcsError> {
-    let Some(targets) = block_on(repo.resolve_change_id(commit.change_id()))?
-    else {
-        return Ok(false);
-    };
-    Ok(targets
-        .visible_with_offsets()
-        .any(|(_, id)| id == commit.id()))
-}
-
 /// The visible commit `commit`'s change names now.
 fn current(repo: &dyn Repo, commit: &Commit) -> Result<Commit, VcsError> {
-    let targets = block_on(repo.resolve_change_id(commit.change_id()))?
-        .ok_or(VcsError::LandedMissing)?;
-    let visible: Vec<&CommitId> =
-        targets.visible_with_offsets().map(|(_, id)| id).collect();
-    match visible.as_slice() {
-        [id] => Ok(repo.store().get_commit(id)?),
-        _ => Err(VcsError::DivergentAfterLanding(
-            commit.change_id().reverse_hex(),
-        )),
+    match graph::resolve_change(repo, commit.change_id())? {
+        ChangeResolution::Single(id) => Ok(repo.store().get_commit(&id)?),
+        ChangeResolution::Missing => Err(VcsError::LandedMissing),
+        ChangeResolution::Hidden | ChangeResolution::Divergent(_) => Err(
+            VcsError::DivergentAfterLanding(commit.change_id().reverse_hex()),
+        ),
     }
-}
-
-fn conflicts(commit: &Commit) -> Vec<String> {
-    crate::ops::conflict_paths(&commit.tree())
 }
 
 /// Moves this workspace's run, its changes up to `@`, onto `onto` (a
@@ -324,8 +291,7 @@ pub(crate) fn move_onto(
     head: &Head,
     confirm: bool,
 ) -> Result<Landing, VcsError> {
-    let onto = CommitId::try_from_hex(onto)
-        .ok_or_else(|| VcsError::NotCommitId(onto.to_owned()))?;
+    let onto = graph::commit_id(onto)?;
     let name = worker.workspace()?.workspace_name().to_owned();
     let record = MovedOnto::load(worker)?;
     let last = record.last().cloned();
@@ -334,18 +300,27 @@ pub(crate) fn move_onto(
         // Where the run went: past `onto` when an update moved the
         // head on meanwhile; recorded unless it is the run's own, before
         // the operation stands (see [`MovedOnto::save`]).
-        let (_, moved) = session::mutate(worker, "move_onto", |tx, wc| {
-            let onto = past(tx, wc, &onto, head)?;
-            if !is_own(tx.repo(), wc, last.as_ref(), &onto)? {
-                record.save(Some(&onto))?;
-            }
-            tx.set_attribute(
-                session::CAUGHT_UP_ATTRIBUTE.to_owned(),
-                onto.hex(),
-            );
-            let immutable = Immutable::of(tx.repo(), &revsets)?;
-            rebase_run(tx, wc, &name, &onto, last.as_ref(), head, &immutable)
-        })?;
+        let (_, moved) =
+            session::mutate_host(worker, "move onto", |tx, wc| {
+                let onto = past(tx, wc, &onto, head)?;
+                if !is_own(tx.repo(), wc, last.as_ref(), &onto)? {
+                    record.save(Some(&onto))?;
+                }
+                tx.set_attribute(
+                    session::CAUGHT_UP_ATTRIBUTE.to_owned(),
+                    onto.hex(),
+                );
+                let immutable = Immutable::of(tx.repo(), &revsets)?;
+                rebase_run(
+                    tx,
+                    wc,
+                    &name,
+                    &onto,
+                    last.as_ref(),
+                    head,
+                    &immutable,
+                )
+            })?;
         return Ok(moved);
     }
     let snapshot = session::snapshot(worker)?;
@@ -465,42 +440,16 @@ fn rebase_run(
     run_head: &Head,
     immutable: &Immutable,
 ) -> Result<Landing, VcsError> {
-    let moving: Vec<CommitId> = {
-        let mut upstream = ResolvedRevsetExpression::commit(onto.clone());
-        if let Some(last) = last.filter(|last| known(tx.repo(), last)) {
-            upstream =
-                upstream.union(&ResolvedRevsetExpression::commit(last.clone()));
-        }
-        let revset = ResolvedRevsetExpression::commit(wc.id().clone())
-            .ancestors()
-            .minus(&upstream.ancestors())
-            .evaluate(tx.repo())?;
-        block_on(revset.stream().collect::<Vec<_>>())
-            .into_iter()
-            .collect::<Result<_, _>>()?
-    };
-    let set: HashSet<&CommitId> = moving.iter().collect();
-    let mut roots = Vec::new();
-    for id in moving.iter().rev() {
-        let commit = tx.repo().store().get_commit(id)?;
-        if commit
-            .parent_ids()
-            .iter()
-            .all(|parent| !set.contains(parent))
-        {
-            roots.push(commit);
-        }
+    let mut bases = vec![onto.clone()];
+    if let Some(last) = last.filter(|last| known(tx.repo(), last)) {
+        bases.push(last.clone());
     }
+    let moving = graph::commits_between(tx.repo(), &bases, wc.id())?;
+    let roots = graph::roots_of_range(tx.repo(), &moving)?;
     if roots.len() > 1 {
         return Err(VcsError::NotOneStack);
     }
-    for root in roots {
-        if root.parent_ids() == std::slice::from_ref(onto) {
-            continue;
-        }
-        block_on(rebase_commit(tx.repo_mut(), root, vec![onto.clone()]))?;
-    }
-    block_on(tx.repo_mut().rebase_descendants())?;
+    rebase_roots_onto(tx, roots, onto)?;
 
     let wc_id = tx
         .repo()
@@ -536,8 +485,8 @@ fn rebase_run(
         )?);
     }
     // The run's own work in `@` can conflict too.
-    let mut found = conflicts(&head);
-    for path in conflicts(&new_wc) {
+    let mut found = graph::conflict_paths(&head);
+    for path in graph::conflict_paths(&new_wc) {
         if !found.contains(&path) {
             found.push(path);
         }

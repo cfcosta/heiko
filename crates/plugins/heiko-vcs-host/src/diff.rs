@@ -7,7 +7,7 @@
 )]
 
 use futures_util::StreamExt as _;
-use heiko_ui_plugin::vcs::{ChangeKind, FileChange};
+use heiko_ui_plugin::vcs::{ChangeKind, FileChange, FileDiff};
 use jj_lib::{
     backend::MergedTreeValue,
     conflicts::{ConflictMaterializeOptions, materialize_tree_value},
@@ -214,6 +214,57 @@ fn unified_hunks(out: &mut String, old: &[&str], new: &[&str], context: usize) {
             }
         }
     }
+}
+
+/// Splits a multi-file diff into its files, in the order `changes` lists
+/// them, and counts each file's lines.
+pub(crate) fn split_files(
+    text: &str,
+    changes: Vec<FileChange>,
+) -> Vec<FileDiff> {
+    let mut sections: Vec<&str> = Vec::new();
+    let mut start = None;
+    for (at, _) in text.match_indices("diff --git a/") {
+        if at == 0 || text.as_bytes()[at - 1] == b'\n' {
+            if let Some(begin) = start {
+                sections.push(&text[begin..at]);
+            }
+            start = Some(at);
+        }
+    }
+    if let Some(begin) = start {
+        sections.push(&text[begin..]);
+    }
+    changes
+        .into_iter()
+        .zip(
+            sections
+                .into_iter()
+                .map(Some)
+                .chain(std::iter::repeat(None)),
+        )
+        .map(|(change, section)| {
+            let text = section.unwrap_or_default().to_owned();
+            // The `---`/`+++` header lines come before the first hunk;
+            // in a hunk, `---` is a removed line that starts with `--`.
+            let hunks = text.find("\n@@").map_or("", |at| &text[at + 1..]);
+            let (mut added, mut removed) = (0, 0);
+            for line in hunks.lines() {
+                if line.starts_with('+') {
+                    added += 1;
+                } else if line.starts_with('-') {
+                    removed += 1;
+                }
+            }
+            FileDiff {
+                path: change.path,
+                kind: change.kind,
+                added,
+                removed,
+                text,
+            }
+        })
+        .collect()
 }
 
 /// What follows a diff cut to [`MAX_DIFF_BYTES`] in the model's text.

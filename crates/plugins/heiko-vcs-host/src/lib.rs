@@ -39,6 +39,8 @@ mod colocate;
 mod config;
 mod diff;
 pub mod error;
+mod git_store;
+mod graph;
 mod half;
 pub mod heads;
 mod land;
