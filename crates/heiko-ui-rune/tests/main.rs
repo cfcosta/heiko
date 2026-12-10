@@ -1124,11 +1124,22 @@ fn workspace_screen_renders_all_states_with_zero_overflow_zero_jargon_and_dispat
         }
     };
 
+    let assert_phone_events_allowed =
+        |events: &[WorkspaceEvent], label: &str| {
+            for ev in events {
+                assert!(
+                    ev.from_phone(),
+                    "{label}: phone emitted host-rejected event {ev:?}"
+                );
+            }
+        };
+
     for (vp_label, viewport) in [
         ("desktop", (1440.0, 900.0)),
         ("narrow", (900.0, 800.0)),
         ("phone", (390.0, 844.0)),
     ] {
+        let is_phone = vp_label == "phone";
         let mut state = RuneShellState::new_workspace(viewport.0);
         state.apply_host_update(
             &HostUpdate::Catalog(Box::new(catalog.clone())),
@@ -1158,10 +1169,28 @@ fn workspace_screen_renders_all_states_with_zero_overflow_zero_jargon_and_dispat
         );
         assert_no_vcs_jargon(&runner, &format!("{vp_label}/clean"));
 
+        if is_phone {
+            let boxes = runner.probed_boxes();
+            for forbidden in [
+                "ws-primary-terminal",
+                "ws-header-terminal",
+                "ws-btn-open-editor",
+                "ws-terminal-picker",
+            ] {
+                assert!(
+                    !boxes.iter().any(|b| b.id == forbidden),
+                    "phone clean screen must omit desktop-only control {forbidden}"
+                );
+            }
+        }
+
         runner
             .click("ws-combined-file-0")
             .expect("expand first combined file");
         let events = runner.state_mut().take_workspace_events();
+        if is_phone {
+            assert_phone_events_allowed(&events, "phone/clean/select-file");
+        }
         assert!(
             events.iter().any(|ev| matches!(
                 ev,
@@ -1184,17 +1213,63 @@ fn workspace_screen_renders_all_states_with_zero_overflow_zero_jargon_and_dispat
         runner.settle();
         assert!(runner.overflow_boxes().is_empty());
 
-        runner
-            .click("ws-primary-terminal")
-            .expect("click Open terminal");
-        let events = runner.state_mut().take_workspace_events();
-        assert!(events.iter().any(|ev| matches!(
-            ev,
-            WorkspaceEvent::OpenProjectTerminal { project: p, repo: None }
-                if p == &project
-        )));
+        if !is_phone {
+            // Multi-repo desktop/narrow opens the inline repo picker first.
+            runner
+                .click("ws-primary-terminal")
+                .expect("open multi-repo terminal picker");
+            let events = runner.state_mut().take_workspace_events();
+            assert!(
+                events.is_empty(),
+                "{vp_label}: opening multi-repo terminal picker must not emit event yet"
+            );
+            assert!(
+                runner
+                    .probed_boxes()
+                    .iter()
+                    .any(|b| b.id == "ws-terminal-picker"),
+                "{vp_label}: expected ws-terminal-picker to open"
+            );
+            assert!(runner.overflow_boxes().is_empty());
+            assert_no_vcs_jargon(
+                &runner,
+                &format!("{vp_label}/terminal-picker"),
+            );
 
-        // 2. Dirty + dependency-prompt state: Dirty sidebar indicator, routing & fork intents.
+            runner
+                .click("ws-terminal-repo-heiko-plugins")
+                .expect("pick heiko-plugins repo terminal");
+            let events = runner.state_mut().take_workspace_events();
+            assert!(events.iter().any(|ev| matches!(
+                ev,
+                WorkspaceEvent::OpenProjectTerminal { project: p, repo: Some(r) }
+                    if p == &project && r == "heiko-plugins"
+            )));
+            assert!(
+                !runner
+                    .probed_boxes()
+                    .iter()
+                    .any(|b| b.id == "ws-terminal-picker"),
+                "{vp_label}: terminal picker must close after selection"
+            );
+
+            // Re-open picker and choose Workspace root (repo: None).
+            runner
+                .click("ws-primary-terminal")
+                .expect("reopen multi-repo terminal picker");
+            let _ = runner.state_mut().take_workspace_events();
+            runner
+                .click("ws-terminal-root")
+                .expect("pick workspace root terminal");
+            let events = runner.state_mut().take_workspace_events();
+            assert!(events.iter().any(|ev| matches!(
+                ev,
+                WorkspaceEvent::OpenProjectTerminal { project: p, repo: None }
+                    if p == &project
+            )));
+        }
+
+        // 2. Dirty + dependency-prompt state: Dirty sidebar indicator, routing, discard confirm & fork intents.
         runner.state_mut().apply_host_update(
             &HostUpdate::ProjectWorkspace(Box::new(dirty_snap.clone())),
             4,
@@ -1211,6 +1286,66 @@ fn workspace_screen_renders_all_states_with_zero_overflow_zero_jargon_and_dispat
             runner.overflow_boxes()
         );
         assert_no_vcs_jargon(&runner, &format!("{vp_label}/dirty"));
+        if is_phone {
+            let boxes = runner.probed_boxes();
+            for forbidden in ["ws-header-terminal", "ws-btn-open-editor"] {
+                assert!(
+                    !boxes.iter().any(|b| b.id == forbidden),
+                    "phone dirty screen must omit desktop-only control {forbidden}"
+                );
+            }
+        }
+
+        // Discard requires inline confirmation before emitting DiscardWorkspaceEdits.
+        runner
+            .click("ws-btn-discard")
+            .expect("click Discard to open confirmation");
+        let events = runner.state_mut().take_workspace_events();
+        assert!(
+            events.is_empty(),
+            "{vp_label}: first Discard click must not immediately discard"
+        );
+        assert!(
+            runner
+                .probed_boxes()
+                .iter()
+                .any(|b| b.id == "ws-discard-confirm"),
+            "{vp_label}: expected inline discard confirmation strip"
+        );
+        assert!(
+            runner.overflow_boxes().is_empty(),
+            "{vp_label} discard-confirm overflow: {:?}",
+            runner.overflow_boxes()
+        );
+        assert_no_vcs_jargon(&runner, &format!("{vp_label}/discard-confirm"));
+
+        runner
+            .click("ws-btn-cancel-discard")
+            .expect("cancel discard confirmation");
+        assert!(runner.state_mut().take_workspace_events().is_empty());
+        assert!(
+            !runner
+                .probed_boxes()
+                .iter()
+                .any(|b| b.id == "ws-discard-confirm"),
+            "{vp_label}: Cancel must close discard confirmation"
+        );
+
+        runner
+            .click("ws-btn-discard")
+            .expect("reopen discard confirmation");
+        let _ = runner.state_mut().take_workspace_events();
+        runner
+            .click("ws-btn-confirm-discard")
+            .expect("confirm discard");
+        let events = runner.state_mut().take_workspace_events();
+        if is_phone {
+            assert_phone_events_allowed(&events, "phone/dirty/confirm-discard");
+        }
+        assert!(events.iter().any(|ev| matches!(
+            ev,
+            WorkspaceEvent::DiscardWorkspaceEdits { project: p } if p == &project
+        )));
 
         runner.state_mut().workspace_commit_title.edit =
             rune::TextEdit::new("Clamp retry delay");
@@ -1218,6 +1353,9 @@ fn workspace_screen_renders_all_states_with_zero_overflow_zero_jargon_and_dispat
             .click("ws-btn-move-to-run")
             .expect("click Move to run");
         let events = runner.state_mut().take_workspace_events();
+        if is_phone {
+            assert_phone_events_allowed(&events, "phone/dirty/move-to-run");
+        }
         assert!(
             events.iter().any(|ev| matches!(
                 ev,
@@ -1234,6 +1372,9 @@ fn workspace_screen_renders_all_states_with_zero_overflow_zero_jargon_and_dispat
             .click("ws-dep-fork")
             .expect("click Fork from rotation-jitter");
         let events = runner.state_mut().take_workspace_events();
+        if is_phone {
+            assert_phone_events_allowed(&events, "phone/dirty/dep-fork");
+        }
         assert!(events.iter().any(|ev| matches!(
             ev,
             WorkspaceEvent::ForkRunFromWorkspaceDependency {
@@ -1260,6 +1401,9 @@ fn workspace_screen_renders_all_states_with_zero_overflow_zero_jargon_and_dispat
             .click("ws-cancel-queued")
             .expect("cancel queued route");
         let events = runner.state_mut().take_workspace_events();
+        if is_phone {
+            assert_phone_events_allowed(&events, "phone/queued/cancel");
+        }
         assert!(events.iter().any(|ev| matches!(
             ev,
             WorkspaceEvent::CancelQueuedWorkspaceRoute { project: p } if p == &project
@@ -1269,6 +1413,9 @@ fn workspace_screen_renders_all_states_with_zero_overflow_zero_jargon_and_dispat
             .click("ws-rebase-run-rotation-jitter")
             .expect("click Update & resolve");
         let events = runner.state_mut().take_workspace_events();
+        if is_phone {
+            assert_phone_events_allowed(&events, "phone/queued/rebase");
+        }
         assert!(events.iter().any(|ev| matches!(
             ev,
             WorkspaceEvent::RebaseConflictedWorkspaceRun { run, .. } if *run == run_b
@@ -1291,11 +1438,31 @@ fn workspace_screen_renders_all_states_with_zero_overflow_zero_jargon_and_dispat
             runner.overflow_boxes()
         );
         assert_no_vcs_jargon(&runner, &format!("{vp_label}/conflict"));
+        if is_phone {
+            assert!(
+                !runner
+                    .probed_boxes()
+                    .iter()
+                    .any(|b| b.id == "ws-conflict-open-0"),
+                "phone conflict screen must omit Open in editor"
+            );
+        } else {
+            assert!(
+                runner
+                    .probed_boxes()
+                    .iter()
+                    .any(|b| b.id == "ws-conflict-open-0"),
+                "{vp_label}: desktop conflict screen should expose Open in editor"
+            );
+        }
 
         runner
             .click("ws-primary-resolve")
             .expect("click Resolve with agent");
         let events = runner.state_mut().take_workspace_events();
+        if is_phone {
+            assert_phone_events_allowed(&events, "phone/conflict/resolve");
+        }
         assert!(events.iter().any(|ev| matches!(
             ev,
             WorkspaceEvent::ResolveWorkspaceConflictsWithAgent { project: p, .. }
@@ -1306,6 +1473,9 @@ fn workspace_screen_renders_all_states_with_zero_overflow_zero_jargon_and_dispat
             .click("ws-conflict-exclude-rotation-jitter")
             .expect("exclude rotation-jitter from conflict surface");
         let events = runner.state_mut().take_workspace_events();
+        if is_phone {
+            assert_phone_events_allowed(&events, "phone/conflict/exclude");
+        }
         assert!(events.iter().any(|ev| matches!(
             ev,
             WorkspaceEvent::SetRunWorkspaceExcluded {
@@ -1315,4 +1485,246 @@ fn workspace_screen_renders_all_states_with_zero_overflow_zero_jargon_and_dispat
             } if *run == run_b
         )));
     }
+}
+
+#[test]
+fn workspace_phone_narrow_paths_preserve_basenames_and_repo_identity() {
+    use heiko_agent::tool::RunId as AgentRunId;
+    use heiko_ui_data::diff::{ChangeKind, parse_files};
+    use heiko_ui_plugin::ProjectId;
+    use heiko_ui_state::{
+        catalog::{Catalog, Project, Repo},
+        project_workspace::{
+            ProjectWorkspaceCombinedFile,
+            ProjectWorkspaceDirtyFile,
+            ProjectWorkspaceRun,
+            ProjectWorkspaceSnapshot,
+            WorkspaceRunStatus,
+        },
+        route::Route,
+        update::HostUpdate,
+        workspace::WorkspaceEvent,
+    };
+
+    let project = ProjectId::from("heiko-agent");
+    let run_a = AgentRunId("retry-after".into());
+
+    let mut catalog = Catalog::default();
+    let mut repo_a = Repo::new("heiko-agent", "");
+    repo_a.project = project.clone();
+    let mut repo_b = Repo::new("heiko-plugins", "");
+    repo_b.project = project.clone();
+    catalog.projects.push(Project::new(
+        "heiko-agent",
+        "heiko-agent",
+        vec![repo_a.id.clone(), repo_b.id.clone()],
+    ));
+    catalog.repos.push(repo_a);
+    catalog.repos.push(repo_b);
+
+    let make_diff = |path: &str| {
+        parse_files(&format!(
+            "--- a/{path}\n\
+             +++ b/{path}\n\
+             @@ -1,2 +1,3 @@\n\
+             \x20pub fn check() {{\n\
+             -    old();\n\
+             +    new_policy();\n\
+             \x20}}\n"
+        ))
+        .into_iter()
+        .next()
+        .expect("parsed FileDiff")
+    };
+
+    let diff_policy = make_diff("crates/heiko-ai/src/retry_policy.rs");
+    let diff_budget = make_diff("crates/heiko-ai/src/retry_budget.rs");
+
+    let runs = vec![ProjectWorkspaceRun {
+        run: run_a.clone(),
+        title: "retry-after".into(),
+        status: WorkspaceRunStatus::InProgress,
+        running: false,
+        excluded: false,
+        touched_repos: vec!["heiko-agent".into(), "heiko-plugins".into()],
+        conflicted: false,
+    }];
+
+    // 1. Phone 390x844 CombinedDiff with two distinct basenames under the same
+    //    long directory prefix AND same basename across two repositories.
+    let combined_snap = ProjectWorkspaceSnapshot {
+        project: project.clone(),
+        revision: 1,
+        repo_names: vec!["heiko-agent".into(), "heiko-plugins".into()],
+        runs: runs.clone(),
+        combined_files: vec![
+            ProjectWorkspaceCombinedFile {
+                repo: "heiko-agent".into(),
+                path: "crates/heiko-ai/src/retry_policy.rs".into(),
+                kind: ChangeKind::Modified,
+                added: 1,
+                removed: 1,
+                touched_by: vec![run_a.clone()],
+            },
+            ProjectWorkspaceCombinedFile {
+                repo: "heiko-agent".into(),
+                path: "crates/heiko-ai/src/retry_budget.rs".into(),
+                kind: ChangeKind::Modified,
+                added: 1,
+                removed: 1,
+                touched_by: vec![run_a.clone()],
+            },
+            ProjectWorkspaceCombinedFile {
+                repo: "heiko-agent".into(),
+                path: "src/lib.rs".into(),
+                kind: ChangeKind::Modified,
+                added: 2,
+                removed: 0,
+                touched_by: vec![run_a.clone()],
+            },
+            ProjectWorkspaceCombinedFile {
+                repo: "heiko-plugins".into(),
+                path: "src/lib.rs".into(),
+                kind: ChangeKind::Modified,
+                added: 3,
+                removed: 1,
+                touched_by: vec![run_a.clone()],
+            },
+        ],
+        ..Default::default()
+    };
+
+    let mut state = RuneShellState::new_workspace(390.0);
+    state.apply_host_update(&HostUpdate::Catalog(Box::new(catalog.clone())), 1);
+    state.navigate_workspace(Route::Workspace);
+    state.take_workspace_events();
+
+    let mut runner = RuneScreenRunner::new(state, (390.0, 844.0));
+    runner.state_mut().apply_host_update(
+        &HostUpdate::ProjectWorkspace(Box::new(combined_snap)),
+        2,
+    );
+    runner.invalidate();
+    runner.settle();
+
+    assert!(
+        runner.overflow_boxes().is_empty(),
+        "390px combined diff overflow: {:?}",
+        runner.overflow_boxes()
+    );
+    let texts: Vec<String> =
+        runner.probed_boxes().into_iter().map(|b| b.text).collect();
+    assert!(
+        texts.iter().any(|t| t == "retry_policy.rs"),
+        "expected distinct basename retry_policy.rs on 390px, got {texts:?}"
+    );
+    assert!(
+        texts.iter().any(|t| t == "retry_budget.rs"),
+        "expected distinct basename retry_budget.rs on 390px, got {texts:?}"
+    );
+    assert!(
+        texts.iter().any(|t| t.contains("heiko-agent")),
+        "expected heiko-agent repo identity on 390px"
+    );
+    assert!(
+        texts.iter().any(|t| t.contains("heiko-plugins")),
+        "expected heiko-plugins repo identity on 390px"
+    );
+
+    // Expanding a combined row exposes the complete path with wrap_anywhere.
+    runner
+        .click("ws-combined-file-0")
+        .expect("expand retry_policy.rs on 390px");
+    let _ = runner.state_mut().take_workspace_events();
+    assert!(
+        runner.probed_boxes().iter().any(|b| {
+            b.id == "ws-combined-full-path-0"
+                && b.text == "heiko-agent/crates/heiko-ai/src/retry_policy.rs"
+        }),
+        "expanding combined row must reveal full path"
+    );
+    assert!(
+        runner.overflow_boxes().is_empty(),
+        "390px expanded combined diff overflow: {:?}",
+        runner.overflow_boxes()
+    );
+
+    // 2. Phone 390x844 YourChanges dirty diff cards also keep basenames visible.
+    let dirty_snap = ProjectWorkspaceSnapshot {
+        project: project.clone(),
+        revision: 2,
+        repo_names: vec!["heiko-agent".into(), "heiko-plugins".into()],
+        runs: runs.clone(),
+        dirty_files: vec![
+            ProjectWorkspaceDirtyFile {
+                repo: "heiko-agent".into(),
+                path: "crates/heiko-ai/src/retry_policy.rs".into(),
+                kind: ChangeKind::Modified,
+                added: 1,
+                removed: 1,
+                diff: Some(diff_policy),
+            },
+            ProjectWorkspaceDirtyFile {
+                repo: "heiko-agent".into(),
+                path: "crates/heiko-ai/src/retry_budget.rs".into(),
+                kind: ChangeKind::Modified,
+                added: 1,
+                removed: 1,
+                diff: Some(diff_budget),
+            },
+        ],
+        dirty_added: 2,
+        dirty_removed: 2,
+        ..Default::default()
+    };
+    runner.state_mut().apply_host_update(
+        &HostUpdate::ProjectWorkspace(Box::new(dirty_snap)),
+        3,
+    );
+    runner.invalidate();
+    runner.settle();
+    assert!(
+        runner.overflow_boxes().is_empty(),
+        "390px dirty diff cards overflow: {:?}",
+        runner.overflow_boxes()
+    );
+    let dirty_texts: Vec<String> =
+        runner.probed_boxes().into_iter().map(|b| b.text).collect();
+    assert!(dirty_texts.iter().any(|t| t == "retry_policy.rs"));
+    assert!(dirty_texts.iter().any(|t| t == "retry_budget.rs"));
+
+    // 3. Single-repo desktop Open terminal dispatches directly without picker.
+    let single_snap = ProjectWorkspaceSnapshot {
+        project: project.clone(),
+        revision: 3,
+        repo_names: vec!["heiko-agent".into()],
+        runs,
+        ..Default::default()
+    };
+    let mut desk_state = RuneShellState::new_workspace(1440.0);
+    desk_state.apply_host_update(&HostUpdate::Catalog(Box::new(catalog)), 1);
+    desk_state.navigate_workspace(Route::Workspace);
+    desk_state.take_workspace_events();
+    let mut desk_runner = RuneScreenRunner::new(desk_state, (1440.0, 900.0));
+    desk_runner.state_mut().apply_host_update(
+        &HostUpdate::ProjectWorkspace(Box::new(single_snap)),
+        2,
+    );
+    desk_runner.invalidate();
+    desk_runner.settle();
+    desk_runner
+        .click("ws-primary-terminal")
+        .expect("single-repo Open terminal");
+    let events = desk_runner.state_mut().take_workspace_events();
+    assert!(events.iter().any(|ev| matches!(
+        ev,
+        WorkspaceEvent::OpenProjectTerminal { project: p, repo: None }
+            if p == &project
+    )));
+    assert!(
+        !desk_runner
+            .probed_boxes()
+            .iter()
+            .any(|b| b.id == "ws-terminal-picker")
+    );
 }

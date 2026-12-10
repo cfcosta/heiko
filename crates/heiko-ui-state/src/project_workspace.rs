@@ -6,7 +6,7 @@
 //! identically across desktop, `heiko serve`, and `heiko-phone` over canonical
 //! CBOR and JSON.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use heiko_agent::tool::RunId;
 use heiko_ui_data::diff::{ChangeKind, FileDiff};
@@ -332,6 +332,8 @@ pub enum ProjectWorkspaceIntent {
         run: RunId,
     },
     ClickDiscard,
+    ConfirmDiscard,
+    CancelDiscard,
     ClickResolveWithAgent {
         model: ModelChoice,
     },
@@ -341,6 +343,8 @@ pub enum ProjectWorkspaceIntent {
         choice: ManualConflictChoice,
     },
     RetryRefresh,
+    ToggleTerminalPicker,
+    CloseTerminalPicker,
     ClickOpenTerminal {
         repo: Option<String>,
     },
@@ -384,6 +388,8 @@ pub struct ProjectWorkspaceViewModel {
     pub selected_diff: Option<FileDiff>,
     pub conflicts: Vec<ProjectWorkspaceConflict>,
     pub dirty_files: Vec<ProjectWorkspaceDirtyFile>,
+    pub dirty_repo_count: usize,
+    pub dirty_file_count: usize,
     pub dirty_added: usize,
     pub dirty_removed: usize,
     pub user_commits_above_megamerge: usize,
@@ -398,6 +404,8 @@ pub struct ProjectWorkspaceViewModel {
     pub origin_sync: WorkspaceOriginSync,
     pub resolving_with_agent: bool,
     pub last_notice: Option<String>,
+    pub confirming_discard: bool,
+    pub terminal_picker_open: bool,
     pub can_move_to_run: bool,
     pub can_start_new_run: bool,
     pub can_discard: bool,
@@ -474,6 +482,12 @@ pub struct ProjectWorkspaceViewState {
     /// `(repo, path)` and validated against `snapshot.repo_revisions`.
     #[serde(default, with = "tuple_key_map")]
     pub loaded_combined_diffs: BTreeMap<(String, String), CachedCombinedDiff>,
+    /// Tracks whether the inline discard confirmation strip is open.
+    #[serde(default)]
+    pub confirming_discard: bool,
+    /// Tracks whether the multi-repo terminal picker strip is open.
+    #[serde(default)]
+    pub terminal_picker_open: bool,
     /// Tracks whether the view has observed dirty edits or an active queued
     /// route so `commit_title` resets cleanly once edits finish or are
     /// discarded, while surviving mid-turn collision returns.
@@ -707,10 +721,22 @@ impl ProjectWorkspaceViewState {
                                 && f.removed == cached.diff.removed
                         })
                 });
+                if snap.repo_names.is_empty()
+                    || !snap.is_dirty()
+                    || snap.has_conflicts()
+                    || self.effective_queued_route(snap).is_some()
+                {
+                    self.confirming_discard = false;
+                }
+                if snap.repo_names.len() <= 1 {
+                    self.terminal_picker_open = false;
+                }
             }
             None => {
                 self.optimistic_excluded.clear();
                 self.loaded_combined_diffs.clear();
+                self.confirming_discard = false;
+                self.terminal_picker_open = false;
             }
         }
     }
@@ -1029,12 +1055,29 @@ impl ProjectWorkspaceViewState {
                 if let Some(snap) = snapshot
                     && !snap.repo_names.is_empty()
                     && snap.is_dirty()
+                    && !snap.has_conflicts()
+                    && self.effective_queued_route(snap).is_none()
+                {
+                    self.confirming_discard = true;
+                }
+            }
+            ProjectWorkspaceIntent::ConfirmDiscard => {
+                let was_confirming = self.confirming_discard;
+                self.confirming_discard = false;
+                if was_confirming
+                    && let Some(snap) = snapshot
+                    && !snap.repo_names.is_empty()
+                    && snap.is_dirty()
+                    && !snap.has_conflicts()
                     && self.effective_queued_route(snap).is_none()
                 {
                     events.push(WorkspaceEvent::DiscardWorkspaceEdits {
                         project: snap.project.clone(),
                     });
                 }
+            }
+            ProjectWorkspaceIntent::CancelDiscard => {
+                self.confirming_discard = false;
             }
             ProjectWorkspaceIntent::ClickResolveWithAgent { model } => {
                 if let Some(snap) = snapshot
@@ -1089,7 +1132,18 @@ impl ProjectWorkspaceViewState {
                     });
                 }
             }
+            ProjectWorkspaceIntent::ToggleTerminalPicker => {
+                if snapshot.is_some_and(|s| s.repo_names.len() > 1) {
+                    self.terminal_picker_open = !self.terminal_picker_open;
+                } else {
+                    self.terminal_picker_open = false;
+                }
+            }
+            ProjectWorkspaceIntent::CloseTerminalPicker => {
+                self.terminal_picker_open = false;
+            }
             ProjectWorkspaceIntent::ClickOpenTerminal { repo } => {
+                self.terminal_picker_open = false;
                 if let Some(snap) = snapshot
                     && !snap.repo_names.is_empty()
                     && repo
@@ -1154,6 +1208,8 @@ impl ProjectWorkspaceViewState {
                 selected_diff: None,
                 conflicts: Vec::new(),
                 dirty_files: Vec::new(),
+                dirty_repo_count: 0,
+                dirty_file_count: 0,
                 dirty_added: 0,
                 dirty_removed: 0,
                 user_commits_above_megamerge: 0,
@@ -1168,6 +1224,8 @@ impl ProjectWorkspaceViewState {
                 origin_sync: WorkspaceOriginSync::default(),
                 resolving_with_agent: false,
                 last_notice: None,
+                confirming_discard: false,
+                terminal_picker_open: false,
                 can_move_to_run: false,
                 can_start_new_run: false,
                 can_discard: false,
@@ -1269,8 +1327,21 @@ impl ProjectWorkspaceViewState {
         let can_start_new_run = has_repos
             && surface == ProjectWorkspaceSurface::YourChanges
             && queued_route.is_none();
-        let can_discard =
-            has_repos && snap.is_dirty() && queued_route.is_none();
+        let can_discard = has_repos
+            && snap.is_dirty()
+            && !snap.has_conflicts()
+            && queued_route.is_none();
+        let confirming_discard = self.confirming_discard && can_discard;
+        let terminal_picker_open =
+            self.terminal_picker_open && snap.repo_names.len() > 1;
+        let dirty_file_count = snap.dirty_files.len();
+        let dirty_repo_count = snap
+            .dirty_files
+            .iter()
+            .map(|f| f.repo.as_str())
+            .filter(|r| !r.is_empty())
+            .collect::<BTreeSet<_>>()
+            .len();
 
         ProjectWorkspaceViewModel {
             project: Some(snap.project.clone()),
@@ -1285,6 +1356,8 @@ impl ProjectWorkspaceViewState {
             selected_diff,
             conflicts: snap.conflicts.clone(),
             dirty_files: snap.dirty_files.clone(),
+            dirty_repo_count,
+            dirty_file_count,
             dirty_added: snap.dirty_added,
             dirty_removed: snap.dirty_removed,
             user_commits_above_megamerge: snap.user_commits_above_megamerge,
@@ -1299,6 +1372,8 @@ impl ProjectWorkspaceViewState {
             origin_sync: snap.origin_sync.clone(),
             resolving_with_agent: snap.resolving_with_agent,
             last_notice: snap.last_notice.clone(),
+            confirming_discard,
+            terminal_picker_open,
             can_move_to_run,
             can_start_new_run,
             can_discard,
@@ -2008,9 +2083,24 @@ mod tests {
                         let snap =
                             pre_snap.expect("DiscardWorkspaceEdits needs snap");
                         let pv = pre_view.expect("pre_view");
+                        assert!(
+                            pv.confirming_discard,
+                            "DiscardWorkspaceEdits emitted without prior confirming_discard"
+                        );
+                        assert!(
+                            !self.view.confirming_discard,
+                            "confirming_discard must clear on dispatch"
+                        );
                         assert!(!snap.repo_names.is_empty());
                         assert!(snap.is_dirty());
+                        assert!(!snap.has_conflicts());
                         assert!(pv.effective_queued_route(snap).is_none());
+                    }
+                    WorkspaceEvent::OpenProjectTerminal { .. } => {
+                        assert!(
+                            !self.view.terminal_picker_open,
+                            "terminal_picker_open must clear on OpenProjectTerminal dispatch"
+                        );
                     }
                     WorkspaceEvent::ForkRunFromWorkspaceDependency {
                         parent_run,
@@ -2098,6 +2188,8 @@ mod tests {
             assert_eq!(self.view.selected_file, vm.selected_file);
             assert_eq!(self.view.repo_filter, vm.repo_filter);
             assert_eq!(self.view.run_filter, vm.run_filter);
+            assert_eq!(self.view.confirming_discard, vm.confirming_discard);
+            assert_eq!(self.view.terminal_picker_open, vm.terminal_picker_open);
 
             match &self.current_snapshot {
                 None => {
@@ -2106,8 +2198,26 @@ mod tests {
                     assert_eq!(vm.queued_route, None);
                     assert_eq!(vm.dependency_block, None);
                     assert_eq!(vm.sidebar_indicator, None);
+                    assert!(!vm.confirming_discard);
+                    assert!(!vm.terminal_picker_open);
                 }
                 Some(snap) => {
+                    if snap.repo_names.is_empty()
+                        || !snap.is_dirty()
+                        || snap.has_conflicts()
+                        || vm.queued_route.is_some()
+                    {
+                        assert!(
+                            !vm.confirming_discard,
+                            "confirming_discard must auto-clear on clean/conflict/queued/empty"
+                        );
+                    }
+                    if snap.repo_names.len() <= 1 {
+                        assert!(
+                            !vm.terminal_picker_open,
+                            "terminal_picker_open must auto-clear when <=1 repo"
+                        );
+                    }
                     // Sidebar indicator priority: Conflict > Dirty > None.
                     let expected_ind = if snap.has_conflicts() {
                         Some(WorkspaceSidebarIndicator::Conflict)
@@ -2361,14 +2471,16 @@ mod tests {
 
         #[rule(weight = 3)]
         fn intent_dirty_routing_actions(&mut self, tc: TestCase) {
-            match tc.draw(gs::integers::<u8>().max_value(2)) {
+            match tc.draw(gs::integers::<u8>().max_value(4)) {
                 0 => self.apply_intent(ProjectWorkspaceIntent::ClickMoveToRun),
                 1 => self.apply_intent(
                     ProjectWorkspaceIntent::ClickStartNewRun {
                         model: sample_model(),
                     },
                 ),
-                _ => self.apply_intent(ProjectWorkspaceIntent::ClickDiscard),
+                2 => self.apply_intent(ProjectWorkspaceIntent::ClickDiscard),
+                3 => self.apply_intent(ProjectWorkspaceIntent::ConfirmDiscard),
+                _ => self.apply_intent(ProjectWorkspaceIntent::CancelDiscard),
             }
         }
 
@@ -2399,7 +2511,7 @@ mod tests {
 
         #[rule(weight = 2)]
         fn intent_sync_conflict_and_desktop_actions(&mut self, tc: TestCase) {
-            match tc.draw(gs::integers::<u8>().max_value(6)) {
+            match tc.draw(gs::integers::<u8>().max_value(8)) {
                 0 => self
                     .apply_intent(ProjectWorkspaceIntent::ClickUpdateFromMain),
                 1 => {
@@ -2436,10 +2548,15 @@ mod tests {
                     );
                 }
                 4 => self.apply_intent(ProjectWorkspaceIntent::RetryRefresh),
-                5 => {
+                5 => self
+                    .apply_intent(ProjectWorkspaceIntent::ToggleTerminalPicker),
+                6 => self
+                    .apply_intent(ProjectWorkspaceIntent::CloseTerminalPicker),
+                7 => {
                     let repo = tc.draw(gs::sampled_from(vec![
                         None,
                         Some("api".to_owned()),
+                        Some("web".to_owned()),
                         Some("ghost".to_owned()),
                     ]));
                     self.apply_intent(
@@ -2957,6 +3074,165 @@ mod tests {
                 project: ProjectId("proj-alpha".into()),
             }]
         );
+    }
+
+    #[test]
+    fn discard_requires_confirmation_and_auto_clears_on_state_change() {
+        let mut view = ProjectWorkspaceViewState::default();
+        let mut dirty = base_snapshot(1);
+        dirty.dirty_files = vec![
+            ProjectWorkspaceDirtyFile {
+                repo: "api".into(),
+                path: "src/a.rs".into(),
+                kind: ChangeKind::Modified,
+                added: 3,
+                removed: 1,
+                diff: None,
+            },
+            ProjectWorkspaceDirtyFile {
+                repo: "web".into(),
+                path: "src/b.ts".into(),
+                kind: ChangeKind::Added,
+                added: 4,
+                removed: 0,
+                diff: None,
+            },
+        ];
+        dirty.dirty_added = 7;
+        dirty.dirty_removed = 1;
+        dirty.user_commits_above_megamerge = 2;
+        view.on_snapshot(&dirty);
+
+        // ConfirmDiscard without prior ClickDiscard must never emit an event.
+        assert!(
+            view.reduce(Some(&dirty), ProjectWorkspaceIntent::ConfirmDiscard)
+                .is_empty()
+        );
+        assert!(!view.confirming_discard);
+
+        // ClickDiscard opens confirmation without emitting DiscardWorkspaceEdits.
+        assert!(
+            view.reduce(Some(&dirty), ProjectWorkspaceIntent::ClickDiscard)
+                .is_empty()
+        );
+        let vm = view.view_model(Some(&dirty));
+        assert!(vm.confirming_discard);
+        assert_eq!(vm.dirty_repo_count, 2);
+        assert_eq!(vm.dirty_file_count, 2);
+        assert_eq!(vm.user_commits_above_megamerge, 2);
+
+        // CancelDiscard clears confirmation without emitting an event.
+        assert!(
+            view.reduce(Some(&dirty), ProjectWorkspaceIntent::CancelDiscard)
+                .is_empty()
+        );
+        assert!(!view.view_model(Some(&dirty)).confirming_discard);
+
+        // ClickDiscard + ConfirmDiscard dispatches DiscardWorkspaceEdits once and clears.
+        assert!(
+            view.reduce(Some(&dirty), ProjectWorkspaceIntent::ClickDiscard)
+                .is_empty()
+        );
+        assert_eq!(
+            view.reduce(Some(&dirty), ProjectWorkspaceIntent::ConfirmDiscard),
+            vec![WorkspaceEvent::DiscardWorkspaceEdits {
+                project: ProjectId("proj-alpha".into()),
+            }]
+        );
+        assert!(!view.confirming_discard);
+
+        // Auto-clears on conflict, queued route, or clean snapshot.
+        let _ = view.reduce(Some(&dirty), ProjectWorkspaceIntent::ClickDiscard);
+        assert!(view.confirming_discard);
+        let mut conflicted = dirty.clone();
+        conflicted.revision = 2;
+        conflicted.conflicts.push(ProjectWorkspaceConflict {
+            repo: "api".into(),
+            path: "src/a.rs".into(),
+            colliding_runs: vec![run_id("run-a")],
+            resolution_state: ConflictResolutionState::Unresolved,
+            diff: None,
+        });
+        view.on_snapshot(&conflicted);
+        assert!(!view.confirming_discard);
+
+        view.on_snapshot(&dirty);
+        let _ = view.reduce(Some(&dirty), ProjectWorkspaceIntent::ClickDiscard);
+        assert!(view.confirming_discard);
+        let mut queued = dirty.clone();
+        queued.revision = 3;
+        queued.queued_route = Some(QueuedWorkspaceRoute {
+            target_run: run_id("run-a"),
+            commit_title: "fix".into(),
+            file_count: 2,
+        });
+        view.on_snapshot(&queued);
+        assert!(!view.confirming_discard);
+
+        view.on_snapshot(&dirty);
+        let _ = view.reduce(Some(&dirty), ProjectWorkspaceIntent::ClickDiscard);
+        assert!(view.confirming_discard);
+        let clean = base_snapshot(4);
+        view.on_snapshot(&clean);
+        assert!(!view.confirming_discard);
+    }
+
+    #[test]
+    fn terminal_picker_toggles_only_for_multi_repo_and_clears_on_dispatch() {
+        let mut view = ProjectWorkspaceViewState::default();
+        let multi = base_snapshot(1);
+        view.on_snapshot(&multi);
+
+        // Toggle open & close on multi-repo.
+        assert!(
+            view.reduce(
+                Some(&multi),
+                ProjectWorkspaceIntent::ToggleTerminalPicker,
+            )
+            .is_empty()
+        );
+        assert!(view.view_model(Some(&multi)).terminal_picker_open);
+
+        assert!(
+            view.reduce(
+                Some(&multi),
+                ProjectWorkspaceIntent::CloseTerminalPicker,
+            )
+            .is_empty()
+        );
+        assert!(!view.view_model(Some(&multi)).terminal_picker_open);
+
+        // Opening a repo terminal closes the picker and dispatches the repo target.
+        let _ = view
+            .reduce(Some(&multi), ProjectWorkspaceIntent::ToggleTerminalPicker);
+        assert_eq!(
+            view.reduce(
+                Some(&multi),
+                ProjectWorkspaceIntent::ClickOpenTerminal {
+                    repo: Some("web".into()),
+                },
+            ),
+            vec![WorkspaceEvent::OpenProjectTerminal {
+                project: ProjectId("proj-alpha".into()),
+                repo: Some("web".into()),
+            }]
+        );
+        assert!(!view.terminal_picker_open);
+
+        // Shrinking to single repo auto-clears picker and refuses ToggleTerminalPicker.
+        let _ = view
+            .reduce(Some(&multi), ProjectWorkspaceIntent::ToggleTerminalPicker);
+        assert!(view.terminal_picker_open);
+        let mut single = multi.clone();
+        single.revision = 2;
+        single.repo_names = vec!["api".into()];
+        view.on_snapshot(&single);
+        assert!(!view.terminal_picker_open);
+        let _ = view.reduce(
+            Some(&single),
+            ProjectWorkspaceIntent::ToggleTerminalPicker,
+        );
+        assert!(!view.terminal_picker_open);
     }
 
     #[hegel::test(test_cases = 250)]

@@ -22,7 +22,13 @@ use heiko_ui_data::diff::ChangeKind;
 use heiko_ui_kit_rune::{
     assets::{Icon, icon},
     components,
-    diff::{DiffFileView, file_diff_card, unified_diff},
+    diff::{
+        DiffFileView,
+        file_diff_card,
+        path_label,
+        split_display_path,
+        unified_diff,
+    },
     pieces::{self, BtnKind, BtnSize},
     theme::{
         IconSize,
@@ -478,9 +484,10 @@ fn render_header(
             } else {
                 BtnSize::Medium
             };
+            let multi_repo = vm.repo_names.len() > 1;
             let header_cta = match primary {
                 WorkspacePrimaryAction::ResolveConflicts => {
-                    if vm.resolving_with_agent {
+                    Some(if vm.resolving_with_agent {
                         pieces::btn_disabled(
                             "Resolve with agent",
                             BtnKind::Primary,
@@ -501,43 +508,62 @@ fn render_header(
                             |state: &mut RuneShellState| {
                                 let model = state.active_model_choice();
                                 state.dispatch_project_workspace(
-                                ProjectWorkspaceIntent::ClickResolveWithAgent {
-                                    model,
-                                },
-                            );
+                                    ProjectWorkspaceIntent::ClickResolveWithAgent {
+                                        model,
+                                    },
+                                );
                             },
                         )
-                    }
+                    })
                 }
                 // On `YourChanges`, the filled primary button sits directly in
-                // the routing bar (`Move to <run>`), while the header keeps
-                // `Open terminal` one click away as a secondary button.
-                WorkspacePrimaryAction::MoveToRun => {
+                // the routing bar (`Move to <run>`), while the desktop header
+                // keeps `Open terminal` one click away as a secondary button.
+                // Omitted on phone because the host rejects terminal launches.
+                WorkspacePrimaryAction::MoveToRun => (!is_phone).then(|| {
                     pieces::btn("Open terminal", BtnKind::Secondary, btn_sz, t)
                         .key("ws-header-terminal")
                         .focusable(true)
-                        .on_press(|state: &mut RuneShellState| {
-                            state.dispatch_project_workspace(
+                        .on_press(move |state: &mut RuneShellState| {
+                            let intent = if multi_repo {
+                                ProjectWorkspaceIntent::ToggleTerminalPicker
+                            } else {
                                 ProjectWorkspaceIntent::ClickOpenTerminal {
                                     repo: None,
-                                },
-                            );
+                                }
+                            };
+                            state.dispatch_project_workspace(intent);
                         })
-                }
+                }),
+                // Omitted on phone because the host rejects terminal launches.
                 WorkspacePrimaryAction::OpenTerminal => {
-                    pieces::btn("Open terminal", BtnKind::Primary, btn_sz, t)
+                    (!is_phone).then(|| {
+                        pieces::btn(
+                            "Open terminal",
+                            BtnKind::Primary,
+                            btn_sz,
+                            t,
+                        )
                         .key("ws-primary-terminal")
                         .focusable(true)
-                        .on_press(|state: &mut RuneShellState| {
-                            state.dispatch_project_workspace(
-                                ProjectWorkspaceIntent::ClickOpenTerminal {
-                                    repo: None,
-                                },
-                            );
-                        })
+                        .on_press(
+                            move |state: &mut RuneShellState| {
+                                let intent = if multi_repo {
+                                    ProjectWorkspaceIntent::ToggleTerminalPicker
+                                } else {
+                                    ProjectWorkspaceIntent::ClickOpenTerminal {
+                                        repo: None,
+                                    }
+                                };
+                                state.dispatch_project_workspace(intent);
+                            },
+                        )
+                    })
                 }
             };
-            actions = actions.child(header_cta);
+            if let Some(cta) = header_cta {
+                actions = actions.child(cta);
+            }
         }
     }
 
@@ -553,20 +579,98 @@ fn render_header(
             .child(title_col)
             .child(actions)
     } else {
-        row()
-            .key("ws-header")
+        let top_row = row()
             .w_full()
             .min_w(0.0)
             .flex_wrap()
             .center_y()
             .justify_between()
             .gap(sp(3.0))
+            .child(title_col)
+            .child(actions);
+
+        let mut header_col = col()
+            .key("ws-header")
+            .w_full()
+            .min_w(0.0)
+            .gap(sp(2.5))
             .px(pad_x)
             .py(pad_y)
             .border_sides([0.0, 0.0, size::LINE, 0.0], t.hairline)
-            .child(title_col)
-            .child(actions)
+            .child(top_row);
+
+        if vm.terminal_picker_open && vm.repo_names.len() > 1 {
+            header_col =
+                header_col.child(render_terminal_picker(&vm.repo_names, t));
+        }
+
+        header_col
     }
+}
+
+fn render_terminal_picker(repo_names: &[String], t: &Theme) -> El {
+    let mut strip = row()
+        .key("ws-terminal-picker")
+        .w_full()
+        .min_w(0.0)
+        .flex_wrap()
+        .center_y()
+        .gap(sp(1.5))
+        .pt(sp(2.0))
+        .border_sides([size::LINE, 0.0, 0.0, 0.0], t.hairline)
+        .child(
+            text("Open terminal in")
+                .font(text_style(Type::LABEL))
+                .color(t.dim)
+                .mr(sp(1.0)),
+        );
+
+    for repo in repo_names {
+        let target = repo.clone();
+        strip = strip.child(
+            filter_pill(
+                format!("ws-terminal-repo-{repo}"),
+                repo.clone(),
+                false,
+                t,
+            )
+            .on_press(move |state: &mut RuneShellState| {
+                state.dispatch_project_workspace(
+                    ProjectWorkspaceIntent::ClickOpenTerminal {
+                        repo: Some(target.clone()),
+                    },
+                );
+            }),
+        );
+    }
+
+    strip
+        .child(
+            filter_pill(
+                "ws-terminal-root".to_owned(),
+                "Workspace root".to_owned(),
+                false,
+                t,
+            )
+            .on_press(|state: &mut RuneShellState| {
+                state.dispatch_project_workspace(
+                    ProjectWorkspaceIntent::ClickOpenTerminal { repo: None },
+                );
+            }),
+        )
+        .child(
+            pieces::word("Cancel", t)
+                .key("ws-terminal-cancel")
+                .role("button")
+                .label("Cancel")
+                .focusable(true)
+                .ml(sp(1.0))
+                .on_press(|state: &mut RuneShellState| {
+                    state.dispatch_project_workspace(
+                        ProjectWorkspaceIntent::CloseTerminalPicker,
+                    );
+                }),
+        )
 }
 
 fn render_notice_strip(notice: &str, t: &Theme) -> El {
@@ -1055,20 +1159,6 @@ fn render_conflict_block(
         conflict.path.clone()
     };
 
-    let open_target = (conflict.repo.clone(), conflict.path.clone());
-    let open_link = pieces::word("Open in editor", t)
-        .key(format!("ws-conflict-open-{idx}"))
-        .role("button")
-        .label("Open in editor")
-        .focusable(true)
-        .on_press(move |state: &mut RuneShellState| {
-            state.dispatch_project_workspace(
-                ProjectWorkspaceIntent::ClickOpenInEditor {
-                    file: Some(open_target.clone()),
-                },
-            );
-        });
-
     let mut right_actions = row().center_y().gap(sp(2.5));
     if let Some(diff) = &conflict.diff
         && (diff.added > 0 || diff.removed > 0)
@@ -1141,7 +1231,22 @@ fn render_conflict_block(
         }
         heiko_ui_state::project_workspace::ConflictResolutionState::Unresolved => {}
     }
-    right_actions = right_actions.child(open_link);
+    if !is_phone {
+        let open_target = (conflict.repo.clone(), conflict.path.clone());
+        let open_link = pieces::word("Open in editor", t)
+            .key(format!("ws-conflict-open-{idx}"))
+            .role("button")
+            .label("Open in editor")
+            .focusable(true)
+            .on_press(move |state: &mut RuneShellState| {
+                state.dispatch_project_workspace(
+                    ProjectWorkspaceIntent::ClickOpenInEditor {
+                        file: Some(open_target.clone()),
+                    },
+                );
+            });
+        right_actions = right_actions.child(open_link);
+    }
 
     let head = if is_phone {
         col()
@@ -1194,14 +1299,10 @@ fn render_conflict_block(
                                 Type::CONTROL,
                                 Weight::SEMIBOLD,
                             ))
-                            .color(t.red),
+                            .color(t.red)
+                            .shrink_by(0.0),
                     )
-                    .child(
-                        text(display_path)
-                            .font(text_style(Type::CODE))
-                            .color(t.text)
-                            .truncate(),
-                    ),
+                    .child(path_label(&display_path, t.text, t)),
             )
             .child(right_actions)
     };
@@ -1526,6 +1627,10 @@ fn render_routing_controls(
             .child(discard_btn),
     );
 
+    if vm.confirming_discard {
+        controls = controls.child(render_discard_confirm_strip(vm, btn_sz, t));
+    }
+
     if is_phone && let Some(queued) = &vm.queued_route {
         let target_title = run_title_for(&vm.runs, &queued.target_run);
         controls = controls.child(components::left_rule_strip(
@@ -1560,6 +1665,84 @@ fn render_routing_controls(
     }
 
     controls
+}
+
+fn discard_confirm_prompt(vm: &ProjectWorkspaceViewModel) -> String {
+    let files = vm.dirty_file_count;
+    let repos = vm.dirty_repo_count;
+    let saved = vm.user_commits_above_megamerge;
+    let file_noun = if files == 1 { "file" } else { "files" };
+    let saved_noun = if saved == 1 { "change" } else { "changes" };
+
+    match (files > 0, saved > 0) {
+        (true, true) if repos > 1 => format!(
+            "Discard {files} {file_noun} across {repos} repositories and {saved} saved {saved_noun}?"
+        ),
+        (true, true) => {
+            format!(
+                "Discard {files} {file_noun} and {saved} saved {saved_noun}?"
+            )
+        }
+        (true, false) if repos > 1 => {
+            format!("Discard {files} {file_noun} across {repos} repositories?")
+        }
+        (true, false) => format!("Discard {files} {file_noun}?"),
+        (false, true) => format!("Discard {saved} saved {saved_noun}?"),
+        (false, false) => "Discard workspace changes?".to_owned(),
+    }
+}
+
+fn render_discard_confirm_strip(
+    vm: &ProjectWorkspaceViewModel,
+    btn_sz: BtnSize,
+    t: &Theme,
+) -> El {
+    let prompt = discard_confirm_prompt(vm);
+    components::left_rule_strip(
+        t.red,
+        col()
+            .w_full()
+            .min_w(0.0)
+            .gap(sp(2.0))
+            .child(
+                text(prompt)
+                    .font(text_style_weighted(Type::CONTROL, Weight::SEMIBOLD))
+                    .color(t.text)
+                    .wrap(),
+            )
+            .child(
+                row()
+                    .w_full()
+                    .min_w(0.0)
+                    .flex_wrap()
+                    .center_y()
+                    .gap(sp(2.5))
+                    .child(
+                        pieces::btn("Discard", BtnKind::Danger, btn_sz, t)
+                            .key("ws-btn-confirm-discard")
+                            .focusable(true)
+                            .on_press(|state: &mut RuneShellState| {
+                                state.dispatch_project_workspace(
+                                    ProjectWorkspaceIntent::ConfirmDiscard,
+                                );
+                            }),
+                    )
+                    .child(
+                        pieces::word("Cancel", t)
+                            .key("ws-btn-cancel-discard")
+                            .role("button")
+                            .label("Cancel")
+                            .focusable(true)
+                            .on_press(|state: &mut RuneShellState| {
+                                state.dispatch_project_workspace(
+                                    ProjectWorkspaceIntent::CancelDiscard,
+                                );
+                            }),
+                    ),
+            ),
+        t,
+    )
+    .key("ws-discard-confirm")
 }
 
 fn render_dirty_file_block(
@@ -1613,16 +1796,9 @@ fn render_dirty_file_block(
                     text(dirty.kind.letter().to_string())
                         .font(text_style(Type::CODE))
                         .color(change_kind_color(dirty.kind, t))
-                        .shrink(),
+                        .shrink_by(0.0),
                 )
-                .child(
-                    text(display_path)
-                        .font(text_style(Type::CODE))
-                        .color(t.text)
-                        .truncate()
-                        .grow(1.0)
-                        .min_w(0.0),
-                ),
+                .child(path_label(&display_path, t.text, t)),
         )
         .child(pieces::change_counts(dirty.added, dirty.removed, t))
 }
@@ -1821,16 +1997,13 @@ fn render_combined_file_entry(
                     text(file.kind.letter().to_string())
                         .font(text_style(Type::CODE))
                         .color(change_kind_color(file.kind, t))
-                        .shrink(),
+                        .shrink_by(0.0),
                 )
-                .child(
-                    text(display_path.clone())
-                        .font(text_style(Type::CODE))
-                        .color(if is_selected { t.text } else { t.text_soft })
-                        .truncate()
-                        .grow(1.0)
-                        .min_w(0.0),
-                ),
+                .child(path_label(
+                    &display_path,
+                    if is_selected { t.text } else { t.text_soft },
+                    t,
+                )),
         )
         .child({
             let mut right = row().shrink().center_y().gap(sp(2.5));
@@ -1867,7 +2040,7 @@ fn render_combined_file_entry(
     let clickable_row = col()
         .key(format!("ws-combined-file-{idx}"))
         .role("button")
-        .label(display_path)
+        .label(display_path.clone())
         .focusable(true)
         .w_full()
         .min_w(0.0)
@@ -1910,14 +2083,23 @@ fn render_combined_file_entry(
                         .color(t.dim),
                 ),
         };
-        wrapper = wrapper.child(
-            col()
-                .w_full()
-                .min_w(0.0)
-                .pt(sp(1.5))
-                .pb(sp(3.0))
-                .child(diff_el),
-        );
+        let mut expanded = col()
+            .w_full()
+            .min_w(0.0)
+            .gap(sp(1.5))
+            .pt(sp(1.5))
+            .pb(sp(3.0));
+        if split_display_path(&display_path).0.is_some() {
+            expanded = expanded.child(
+                text(display_path)
+                    .key(format!("ws-combined-full-path-{idx}"))
+                    .font(text_style(Type::CODE))
+                    .color(t.text_soft)
+                    .selectable(true)
+                    .wrap_anywhere(),
+            );
+        }
+        wrapper = wrapper.child(expanded.child(diff_el));
     }
 
     wrapper

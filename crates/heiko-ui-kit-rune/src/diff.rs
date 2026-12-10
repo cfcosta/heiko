@@ -5,12 +5,68 @@ use std::ops::Range;
 
 pub use heiko_ui_data::diff::*;
 use heiko_ui_data::syntax::{self, Lang};
-use rune::{El, Span, col, el, rich, row, text};
+use rune::{Color, El, Span, col, el, rich, row, text};
 
 use crate::{
     pieces::change_counts,
-    theme::{Theme, Type, radius, size, sp, text_style},
+    theme::{
+        Theme,
+        Type,
+        Weight,
+        radius,
+        size,
+        sp,
+        text_style,
+        text_style_weighted,
+    },
 };
+
+/// Splits a display path on its last `'/'` into `(dir_prefix, basename)`.
+///
+/// Used across narrow diff cards and Workspace file rows so the final filename
+/// stays distinguishable instead of disappearing behind a truncated directory
+/// prefix.
+pub fn split_display_path(path: &str) -> (Option<&str>, &str) {
+    if path.is_empty() {
+        return (None, "(unnamed file)");
+    }
+    match path.rsplit_once('/') {
+        Some((dir, file)) if !file.is_empty() => (Some(dir), file),
+        _ => (None, path),
+    }
+}
+
+/// Renders a file path with its `basename` prioritized first and only the
+/// directory prefix truncated on narrow viewports (preserving any leading
+/// repository name in `dir_prefix`).
+pub fn path_label(path: &str, primary_color: Color, t: &Theme) -> El {
+    let (dir, basename) = split_display_path(path);
+    let mut line = row().grow(1.0).min_w(0.0).center_y().gap(sp(1.5)).child(
+        text(basename.to_owned())
+            .font(text_style_weighted(
+                Type::CODE.leading(1.0),
+                Weight::SEMIBOLD,
+            ))
+            .color(primary_color)
+            .selectable(true)
+            .truncate()
+            .shrink_by(0.01)
+            .min_w(0.0),
+    );
+    if let Some(dir) = dir {
+        line = line.child(
+            text(dir.to_owned())
+                .font(text_style(Type::CODE.leading(1.0)))
+                .color(t.dim)
+                .selectable(true)
+                .truncate()
+                .grow(1.0)
+                .shrink_by(100.0)
+                .min_w(0.0),
+        );
+    }
+    line
+}
 
 /// Maximum number of diff lines rendered in a single diff view so huge
 /// patches stay responsive on desktop and phone.
@@ -196,17 +252,9 @@ fn render_file_card(
             text(file.kind.letter().to_string())
                 .font(text_style(Type::CODE))
                 .color(kind_color)
-                .shrink(),
+                .shrink_by(0.0),
         )
-        .child(
-            text(display_path.to_owned())
-                .font(text_style(Type::CODE.leading(1.0)))
-                .color(t.text_soft)
-                .selectable(true)
-                .truncate()
-                .grow(1.0)
-                .min_w(0.0),
-        )
+        .child(path_label(display_path, t.text_soft, t))
         .child(right);
 
     let meta = file.metadata_summary();
@@ -420,4 +468,25 @@ fn spans_for_slice(
         }
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::split_display_path;
+
+    #[test]
+    fn split_display_path_preserves_basename_and_directory_prefix() {
+        assert_eq!(
+            split_display_path(
+                "heiko-agent/crates/heiko-ai/src/retry_policy.rs"
+            ),
+            (Some("heiko-agent/crates/heiko-ai/src"), "retry_policy.rs")
+        );
+        assert_eq!(
+            split_display_path("heiko-plugins/src/lib.rs"),
+            (Some("heiko-plugins/src"), "lib.rs")
+        );
+        assert_eq!(split_display_path("Cargo.toml"), (None, "Cargo.toml"));
+        assert_eq!(split_display_path(""), (None, "(unnamed file)"));
+    }
 }
