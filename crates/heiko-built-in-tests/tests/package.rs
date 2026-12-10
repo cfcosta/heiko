@@ -101,6 +101,64 @@ fn the_flake_ships_the_plugins_and_checks_them() {
     assert_eq!(copying, None, "flake.nix must not copy a path by toString");
 }
 
+/// `packages.<system>.heiko` and `apps.<system>.default` are exposed on
+/// `aarch64-darwin` as well as Linux, with Linux-only tools, desktop items,
+/// and preload/library paths gated on `isLinux`.
+#[test]
+fn the_flake_packages_heiko_on_darwin_without_linux_only_inputs() {
+    let flake = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../flake.nix");
+    let flake = std::fs::read_to_string(flake).unwrap();
+    assert!(
+        flake.contains(
+            "platforms = pkgs.lib.platforms.linux ++ [ \"aarch64-darwin\" ];"
+        ),
+        "heiko meta.platforms must include aarch64-darwin"
+    );
+
+    let (_, after_packages) = flake
+        .split_once("packages = forEachSupportedSystem")
+        .expect("flake.nix defines packages");
+    let (packages_and_apps, dev_shells) = after_packages
+        .split_once("devShells = forEachSupportedSystem")
+        .expect("flake.nix defines devShells");
+    assert!(
+        !packages_and_apps.contains("isLinux"),
+        "packages and apps must not gate heiko or default on isLinux"
+    );
+    assert!(
+        dev_shells.contains("optionalAttrs pkgs.stdenv.hostPlatform.isLinux"),
+        "devShells.default must gate LD_LIBRARY_PATH and HEIKO_TEST_PRELOAD on isLinux"
+    );
+
+    let lines: Vec<&str> = flake
+        .lines()
+        .map(|line| line.split('#').next().unwrap_or(""))
+        .collect();
+    for linux_only in [
+        "bubblewrap",
+        "copyDesktopItems",
+        "libeatmydata",
+        "LD_LIBRARY_PATH",
+        "makeDesktopItem",
+        "yeslogic-fontconfig-sys",
+    ] {
+        for (idx, line) in lines.iter().enumerate() {
+            if !line.contains(linux_only) {
+                continue;
+            }
+            let start = idx.saturating_sub(4);
+            let guarded = lines[start..=idx]
+                .iter()
+                .any(|near| near.contains("isLinux"));
+            assert!(
+                guarded,
+                "flake.nix line {} uses Linux-only `{linux_only}` without a nearby `isLinux` guard",
+                idx + 1
+            );
+        }
+    }
+}
+
 /// No Luau package lives among the Rust: `plugins/` holds them all.
 #[test]
 fn no_package_is_inside_a_crate() {

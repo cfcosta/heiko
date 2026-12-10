@@ -187,27 +187,34 @@
                 env.SQLX_OFFLINE = "true";
 
                 # Planned crates get only the native inputs they declare.
-                crateOverrides.yeslogic-fontconfig-sys = _: { buildInputs = [ pkgs.fontconfig ]; };
-                # Its build script finds the flake's libghostty-vt through
-                # pkg-config; without both it falls back to cloning Ghostty,
-                # which the sandbox cannot.
-                crateOverrides.libghostty-vt-sys = _: {
-                  nativeBuildInputs = [ pkgs.pkg-config ];
-                  buildInputs = [ libghostty-vt ];
-                };
+                crateOverrides =
+                  pkgs.lib.optionalAttrs pkgs.stdenv.hostPlatform.isLinux {
+                    yeslogic-fontconfig-sys = _: { buildInputs = [ pkgs.fontconfig ]; };
+                  }
+                  // {
+                    # Its build script finds the flake's libghostty-vt through
+                    # pkg-config; without both it falls back to cloning Ghostty,
+                    # which the sandbox cannot.
+                    libghostty-vt-sys = _: {
+                      nativeBuildInputs = [ pkgs.pkg-config ];
+                      buildInputs = [ libghostty-vt ];
+                    };
+                  };
 
                 nativeBuildInputs = [
                   pkgs.pkg-config
                   pkgs.makeWrapper
+                ]
+                ++ pkgs.lib.optionals pkgs.stdenv.hostPlatform.isLinux [
                   pkgs.copyDesktopItems
                   pkgs.librsvg
                 ];
                 buildInputs = guiLibs ++ [ libghostty-vt ];
 
-                # The menu entry. It and the icon are named for the
+                # The Linux menu entry. It and the icon are named for the
                 # window's app id, `heiko-ui`, so the desktop matches the
                 # window to them.
-                desktopItems = [
+                desktopItems = pkgs.lib.optionals pkgs.stdenv.hostPlatform.isLinux [
                   (pkgs.makeDesktopItem {
                     name = "heiko-ui";
                     desktopName = "Heiko";
@@ -219,8 +226,8 @@
                   })
                 ];
 
-                # heiko's Luau plugins, which it reads at startup (ADR 0051), and
-                # the icon, drawn as scalable and at the sizes menus look
+                # heiko's Luau plugins, which it reads at startup (ADR 0051), and,
+                # on Linux, the icon drawn as scalable and at the sizes menus look
                 # for first.
                 postInstall = ''
                   mkdir -p $out/share/heiko $out/share/licenses/heiko
@@ -229,6 +236,8 @@
                   install -Dm644 THIRD_PARTY_NOTICES.md $out/share/licenses/heiko/THIRD_PARTY_NOTICES.md
                   install -Dm644 plugins/heiko-fast-compaction/THIRD_PARTY_NOTICES.md $out/share/licenses/heiko/THIRD_PARTY_NOTICES-fast-compaction.md
                   install -Dm644 crates/heiko-ui-kit-rune/assets/fonts/OFL*.txt -t $out/share/licenses/heiko/
+                ''
+                + pkgs.lib.optionalString pkgs.stdenv.hostPlatform.isLinux ''
                   icon=crates/heiko/assets/heiko-ui.svg
                   install -Dm644 $icon $out/share/icons/hicolor/scalable/apps/heiko-ui.svg
                   for size in 16 24 32 48 64 128 256 512; do
@@ -238,20 +247,28 @@
                   done
                 '';
 
-                # Rune opens Vulkan, Wayland and X11 with dlopen, so the
-                # binary needs them on its library path. jj-lib's push
-                # runs `git`, the one thing heiko runs it for (ADR 0023).
-                # An agent's commands run in `bwrap` (ADR 0037).
-                postFixup = ''
-                  wrapProgram $out/bin/heiko \
-                    --prefix LD_LIBRARY_PATH : ${pkgs.lib.makeLibraryPath guiLibs} \
-                    --prefix PATH : ${
-                      pkgs.lib.makeBinPath [
-                        pkgs.git
-                        pkgs.bubblewrap
+                # On Linux, Rune opens Vulkan, Wayland and X11 with dlopen, so the
+                # binary needs them on its library path, and an agent's commands
+                # run in `bwrap` (ADR 0037). jj-lib's push runs `git`, the one
+                # thing heiko runs it for (ADR 0023).
+                postFixup =
+                  let
+                    wrapperArgs =
+                      pkgs.lib.optionals pkgs.stdenv.hostPlatform.isLinux [
+                        "--prefix LD_LIBRARY_PATH : ${pkgs.lib.makeLibraryPath guiLibs}"
                       ]
-                    }
-                '';
+                      ++ [
+                        "--prefix PATH : ${
+                          pkgs.lib.makeBinPath (
+                            [ pkgs.git ] ++ pkgs.lib.optionals pkgs.stdenv.hostPlatform.isLinux [ pkgs.bubblewrap ]
+                          )
+                        }"
+                      ];
+                  in
+                  ''
+                    wrapProgram $out/bin/heiko \
+                      ${pkgs.lib.concatStringsSep " \\\n  " wrapperArgs}
+                  '';
 
                 # What proves the package has its plugins: CI does not build
                 # it, so this runs on a hand-run `nix build` (ADR 0051). No
@@ -273,7 +290,7 @@
                   homepage = "https://github.com/cfcosta/heiko";
                   license = pkgs.lib.licenses.mit;
                   mainProgram = "heiko";
-                  platforms = pkgs.lib.platforms.linux;
+                  platforms = pkgs.lib.platforms.linux ++ [ "aarch64-darwin" ];
                 };
               };
 
@@ -354,7 +371,7 @@
           heiko,
           ...
         }:
-        pkgs.lib.optionalAttrs pkgs.stdenv.hostPlatform.isLinux {
+        {
           inherit heiko;
           default = heiko;
         }
@@ -374,7 +391,7 @@
           heiko,
           ...
         }:
-        pkgs.lib.optionalAttrs pkgs.stdenv.hostPlatform.isLinux {
+        {
           default = {
             type = "app";
             program = pkgs.lib.getExe heiko;
@@ -452,44 +469,48 @@
               '';
             };
 
-          default = pkgs.mkShell {
-            name = "heiko";
+          default = pkgs.mkShell (
+            {
+              name = "heiko";
 
-            buildInputs =
-              with pkgs;
-              [
-                formatter
-                rust
+              buildInputs =
+                with pkgs;
+                [
+                  formatter
+                  rust
 
-                bacon
-                cargo-deny
-                cargo-mutants
-                cargo-nextest
-                cargo-watch
+                  bacon
+                  cargo-deny
+                  cargo-mutants
+                  cargo-nextest
+                  cargo-watch
 
-                curl
-                # heiko-direnv's test of the real direnv runs it.
-                direnv
-                jq
-                sqlx-cli
-              ]
-              # An agent's commands run in `bwrap` (ADR 0037); its tests
-              # run real ones.
-              ++ pkgs.lib.optional pkgs.stdenv.hostPlatform.isLinux pkgs.bubblewrap
-              ++ guiLibs
-              ++ [ libghostty-vt ];
+                  curl
+                  # heiko-direnv's test of the real direnv runs it.
+                  direnv
+                  jq
+                  sqlx-cli
+                ]
+                # An agent's commands run in `bwrap` (ADR 0037); its tests
+                # run real ones.
+                ++ pkgs.lib.optional pkgs.stdenv.hostPlatform.isLinux pkgs.bubblewrap
+                ++ guiLibs
+                ++ [ libghostty-vt ];
 
-            nativeBuildInputs = [ pkgs.pkg-config ];
+              nativeBuildInputs = [ pkgs.pkg-config ];
 
-            LD_LIBRARY_PATH = pkgs.lib.makeLibraryPath guiLibs;
-            # What nextest preloads into tests so they skip disk syncs
-            # (scripts/no-disk-syncs.sh).
-            HEIKO_TEST_PRELOAD = pkgs.lib.optionalString pkgs.stdenv.hostPlatform.isLinux "${pkgs.libeatmydata}/lib/libeatmydata.so";
-            # The jj CLI at jj-lib's version, which heiko-vcs-host's tests
-            # compare heiko with. Not on `PATH`: the shell's `jj` stays the
-            # person's own.
-            HEIKO_TEST_JJ = "${nixpkgs-jj.legacyPackages.${system}.jujutsu}/bin/jj";
-          };
+              # The jj CLI at jj-lib's version, which heiko-vcs-host's tests
+              # compare heiko with. Not on `PATH`: the shell's `jj` stays the
+              # person's own.
+              HEIKO_TEST_JJ = "${nixpkgs-jj.legacyPackages.${system}.jujutsu}/bin/jj";
+            }
+            // pkgs.lib.optionalAttrs pkgs.stdenv.hostPlatform.isLinux {
+              LD_LIBRARY_PATH = pkgs.lib.makeLibraryPath guiLibs;
+              # What nextest preloads into tests so they skip disk syncs
+              # (scripts/no-disk-syncs.sh).
+              HEIKO_TEST_PRELOAD = "${pkgs.libeatmydata}/lib/libeatmydata.so";
+            }
+          );
         }
       );
     };
