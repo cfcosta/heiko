@@ -521,8 +521,11 @@ impl Host {
         }
         let child_workspace = self.workspace_of(child).await?;
         let parent = self.land_target(child).await?;
-        let state = self.repo_state_of(&parent).await?;
-        let _permit = state.lock_lifecycle().await;
+        let mut lock_ids = repo_ids.clone();
+        if let Ok(parent_repos) = self.repos_of(&parent).await {
+            lock_ids.extend(parent_repos);
+        }
+        let _permits = self.lock_repos_sorted(&lock_ids).await;
         match self.ending_of(child).await? {
             None => {}
             Some(Ending::Landed { .. } | Ending::Merged { .. }) => {

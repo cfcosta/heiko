@@ -118,6 +118,47 @@ impl HostConfig {
         self.repos.parent().unwrap_or(&self.repos).to_owned()
     }
 
+    /// Where per-run project workspaces live (`<data>/runs`, ADR 0076).
+    pub fn runs_dir(&self) -> PathBuf {
+        self.shared_dir().join("runs")
+    }
+
+    /// Where heiko-managed per-project state and megamerge workspaces live
+    /// (`<data>/projects`, ADR 0078).
+    pub fn projects_dir(&self) -> PathBuf {
+        self.shared_dir().join("projects")
+    }
+
+    /// heiko's directory for `project` (`<data>/projects/<project-id>`).
+    pub fn project_dir(&self, project: &ProjectId) -> PathBuf {
+        self.projects_dir().join(project.as_str())
+    }
+
+    /// The root directory of `project`'s always-on megamerge workspace
+    /// (`<data>/projects/<project-id>/workspace`, ADR 0078 §1).
+    pub fn project_workspace_dir(&self, project: &ProjectId) -> PathBuf {
+        self.project_dir(project).join("workspace")
+    }
+
+    /// The interactive directory `Open terminal` and `Open in editor`
+    /// target for `project` given its active `repo_names` (ADR 0078 §1):
+    /// - `None` when `repo_names` is empty (0-repository project);
+    /// - `Some(<workspace>/<repo>)` for a 1-repository project so tools,
+    ///   `.envrc`, VCS, and LSPs run directly at the repository root;
+    /// - `Some(<workspace>)` when `repo_names` mounts 2 or more
+    ///   repositories.
+    pub fn project_interactive_dir(
+        &self,
+        project: &ProjectId,
+        repo_names: &[String],
+    ) -> Option<PathBuf> {
+        match repo_names {
+            [] => None,
+            [only] => Some(self.project_workspace_dir(project).join(only)),
+            _ => Some(self.project_workspace_dir(project)),
+        }
+    }
+
     /// The checkout directory for the clone at `path`: its name and a
     /// hash of its full path, so two clones with one name get two
     /// checkouts. A repository of heiko's own, and a clone heiko made among
@@ -753,6 +794,12 @@ pub(super) async fn load_settings(
         })
 }
 
+/// Canonical jj workspace name for `project`'s always-on megamerge
+/// workspace (`heiko-megamerge-<project-id>`, ADR 0078 §1).
+pub fn megamerge_workspace_name(project: &ProjectId) -> String {
+    format!("heiko-megamerge-{}", project.as_str())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -831,6 +878,53 @@ mod tests {
                 .map(|r| r.name.as_str())
                 .collect::<Vec<_>>(),
             ["rust-dev-tools.nix", "heiko", "brand-new"]
+        );
+    }
+
+    #[test]
+    fn host_config_resolves_run_and_project_workspace_directories() {
+        let data = Path::new("/tmp/heiko-data");
+        let config = HostConfig {
+            credentials: Credentials::new(data.join("config")),
+            model: None,
+            store: data.join("runs.db"),
+            repos: data.join("repos"),
+            settings: data.join("models.json"),
+            project_list: data.join("projects.json"),
+            home: None,
+            services: Services::default(),
+        };
+        let project = ProjectId("proj-01".into());
+
+        assert_eq!(config.shared_dir(), data);
+        assert_eq!(config.runs_dir(), data.join("runs"));
+        assert_eq!(config.projects_dir(), data.join("projects"));
+        assert_eq!(config.project_dir(&project), data.join("projects/proj-01"));
+        assert_eq!(
+            config.project_workspace_dir(&project),
+            data.join("projects/proj-01/workspace")
+        );
+        assert_eq!(
+            megamerge_workspace_name(&project),
+            "heiko-megamerge-proj-01"
+        );
+
+        // 0-repository project has no interactive VCS workspace directory.
+        assert_eq!(config.project_interactive_dir(&project, &[]), None);
+
+        // 1-repository project targets `<workspace>/<repo>` directly.
+        assert_eq!(
+            config.project_interactive_dir(&project, &["backend".to_owned()]),
+            Some(data.join("projects/proj-01/workspace/backend"))
+        );
+
+        // 2+ repository project targets `<workspace>` across all mounts.
+        assert_eq!(
+            config.project_interactive_dir(
+                &project,
+                &["backend".to_owned(), "frontend".to_owned()],
+            ),
+            Some(data.join("projects/proj-01/workspace"))
         );
     }
 }

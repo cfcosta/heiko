@@ -62,9 +62,10 @@ struct Inner {
     cx: HostCx,
     /// What the person decided, by repository.
     allowed: Mutex<BTreeMap<String, bool>>,
-    /// Each repository's directory, which holds its workspaces: what
-    /// heiko's whitelist allows.
-    roots: Mutex<BTreeMap<String, PathBuf>>,
+    /// Each repository's directories that hold its workspaces (per-run and
+    /// project megamerge workspace roots): what heiko's whitelist allows
+    /// when the repository is allowed.
+    roots: Mutex<BTreeMap<String, Vec<PathBuf>>>,
     workspaces: Mutex<HashMap<PathBuf, Workspace>>,
     /// Records to store with runs, in order, on a thread of their own.
     records: tokio::sync::mpsc::UnboundedSender<(RunId, Record)>,
@@ -91,6 +92,39 @@ struct Workspace {
 fn next_generation() -> u64 {
     static GENERATIONS: AtomicU64 = AtomicU64::new(0);
     GENERATIONS.fetch_add(1, Ordering::Relaxed) + 1
+}
+
+/// Trailing-slash directory prefix for `direnv.toml`'s `[whitelist] prefix`
+/// so allowing `<workspace>/app/` never matches a sibling
+/// `<workspace>/app-admin/.envrc` in `direnv`'s string-prefix check.
+fn dir_prefix(path: &Path) -> PathBuf {
+    let text = path.display().to_string();
+    if text.ends_with('/') {
+        PathBuf::from(text)
+    } else {
+        PathBuf::from(format!("{text}/"))
+    }
+}
+
+/// The workspace roots whitelisted when `repo` is allowed: its per-run
+/// workspace root (`RepoCtx::workspaces`) and its project megamerge
+/// workspace root (`<shared>/projects/<project-id>/workspace/<repo-name>/`,
+/// ADR 0078 §1).
+fn repo_whitelist_roots(shared_dir: &Path, repo: &RepoCtx) -> Vec<PathBuf> {
+    let mut out = vec![dir_prefix(&repo.workspaces)];
+    if !repo.project.as_str().is_empty() {
+        let project_ws = dir_prefix(
+            &shared_dir
+                .join("projects")
+                .join(repo.project.as_str())
+                .join("workspace")
+                .join(&repo.name),
+        );
+        if !out.contains(&project_ws) {
+            out.push(project_ws);
+        }
+    }
+    out
 }
 
 impl PluginHost for Host {
@@ -137,7 +171,9 @@ impl Host {
             roots: Mutex::new(
                 cx.repos
                     .iter()
-                    .map(|repo| (repo.name.clone(), repo.workspaces.clone()))
+                    .map(|repo| {
+                        (repo.name.clone(), repo_whitelist_roots(&cx.dir, repo))
+                    })
                     .collect(),
             ),
             workspaces: Mutex::default(),
@@ -151,6 +187,19 @@ impl Host {
     /// Whether direnv is installed.
     pub fn installed(&self) -> bool {
         self.0.direnv.is_some()
+    }
+
+    /// Registers or refreshes `repo`'s workspace roots (per-run and project
+    /// megamerge workspace directories), rewriting `direnv.toml` if they
+    /// changed.
+    pub async fn know(&self, repo: &RepoCtx) {
+        self.0.know(repo).await;
+    }
+
+    /// Registers or refreshes all `repos`' workspace roots, rewriting
+    /// `direnv.toml` once if any changed.
+    pub async fn know_all(&self, repos: &[RepoCtx]) {
+        self.0.know_all(repos).await;
     }
 
     /// What commands in `repo` start through; none without direnv.
@@ -175,6 +224,7 @@ impl Host {
     /// What the project's menu shows: each of its repositories with an
     /// `.envrc`.
     pub async fn project_data(&self, project: &ProjectCtx) -> ProjectData {
+        self.0.know_all(&project.repos).await;
         let mut envrc = Vec::new();
         for repo in &project.repos {
             if tokio::fs::metadata(repo.checkout.join(ENVRC))
@@ -292,15 +342,29 @@ impl Host {
 }
 
 impl Inner {
-    /// Knows `repo`'s directory, writing heiko's configuration again when
-    /// it is new and allowed.
+    /// Knows `repo`'s workspace directories, writing heiko's configuration
+    /// again when they changed.
     async fn know(&self, repo: &RepoCtx) {
-        let changed = self
-            .roots
-            .lock()
-            .expect("not poisoned")
-            .insert(repo.name.clone(), repo.workspaces.clone())
-            .is_none_or(|before| before != repo.workspaces);
+        self.know_all(std::slice::from_ref(repo)).await;
+    }
+
+    /// Knows every repository in `repos`, rewriting heiko's configuration
+    /// once when any repository's workspace roots are new or changed.
+    async fn know_all(&self, repos: &[RepoCtx]) {
+        let changed = {
+            let mut roots = self.roots.lock().expect("not poisoned");
+            let mut any = false;
+            for repo in repos {
+                let next = repo_whitelist_roots(&self.cx.dir, repo);
+                if roots
+                    .insert(repo.name.clone(), next.clone())
+                    .is_none_or(|before| before != next)
+                {
+                    any = true;
+                }
+            }
+            any
+        };
         if changed {
             self.write_config().await;
         }
@@ -308,13 +372,17 @@ impl Inner {
 
     fn allowed_roots(&self) -> Vec<PathBuf> {
         let allowed = self.allowed.lock().expect("not poisoned").clone();
-        self.roots
-            .lock()
-            .expect("not poisoned")
-            .iter()
-            .filter(|(name, _)| allowed.get(*name) == Some(&true))
-            .map(|(_, root)| root.clone())
-            .collect()
+        let mut out = Vec::new();
+        for (name, paths) in self.roots.lock().expect("not poisoned").iter() {
+            if allowed.get(name) == Some(&true) {
+                for path in paths {
+                    if !out.contains(path) {
+                        out.push(path.clone());
+                    }
+                }
+            }
+        }
+        out
     }
 
     /// Writes heiko's direnv configuration, allowing the repositories the

@@ -65,10 +65,11 @@ impl HostHalf for DirenvHost {
 
     async fn catalog(
         &self,
-        _host: &Host,
-        _cx: &HostCx,
+        host: &Host,
+        cx: &HostCx,
         settings: &Settings,
     ) -> PluginInfo {
+        host.know_all(&cx.repos).await;
         let on = settings.repos.values().filter(|on| **on).count();
         PluginInfo {
             group: heiko_ui_plugin::Group::Environment,
@@ -99,11 +100,16 @@ impl HostHalf for DirenvHost {
         &self,
         host: &Host,
         action: Value,
-        _cx: &HostCx,
+        cx: &HostCx,
     ) -> anyhow::Result<Option<Value>> {
         let act: Act = serde_json::from_value(action)?;
         match act {
-            Act::Decide { repo, load } => host.decide(&repo, load).await?,
+            Act::Decide { repo, load } => {
+                if let Some(repo_ctx) = cx.repo(&repo) {
+                    host.know(repo_ctx).await;
+                }
+                host.decide(&repo, load).await?;
+            }
             Act::Reload { run } => host.reload(&run)?,
         }
         Ok(None)

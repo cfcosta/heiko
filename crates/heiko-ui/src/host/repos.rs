@@ -143,6 +143,24 @@ pub(super) async fn stored_repo(store: &Store, run: &str) -> Option<RepoId> {
         .and_then(|record| record.repos.into_iter().next())
 }
 
+/// Every stored run's start tag ([`HostRecord`]), keyed by run id, with
+/// every repository each run recorded across its turns.
+pub(super) async fn stored_tags(
+    store: &Store,
+) -> anyhow::Result<HashMap<String, HostRecord>> {
+    let mut bodies: HashMap<String, Vec<String>> = HashMap::new();
+    for (run, body) in store.plugin_entries_everywhere(HOST_RECORD).await? {
+        bodies.entry(run).or_default().push(body);
+    }
+    Ok(bodies
+        .into_iter()
+        .filter_map(|(run, bodies)| {
+            let tag = HostRecord::of(bodies.iter().map(String::as_str))?;
+            Some((run, tag))
+        })
+        .collect())
+}
+
 /// A stable 32-bit FNV-1a hash, for directory names.
 pub(super) fn fnv(text: &str) -> u32 {
     text.bytes().fold(0x811c_9dc5, |hash, byte| {
@@ -232,7 +250,7 @@ pub(super) struct RepoState {
     /// dropped, or a sweep reads who owns what: a main chat's turn must
     /// not start on a stack a landing is rewriting, and a run cannot be
     /// landed and dropped concurrently.
-    starting: tokio::sync::Mutex<()>,
+    starting: Arc<tokio::sync::Mutex<()>>,
     /// Held while a main chat's landing queue changes or drains.
     pub(super) draining: tokio::sync::Mutex<()>,
     /// Latest landing forecast generation for this repository (lock-free).
@@ -248,6 +266,23 @@ impl RepoState {
             _guard: self.starting.lock().await,
         }
     }
+
+    /// Acquires an owned lifecycle guard on this repository (`OwnedMutexGuard`)
+    /// for multi-repository operations that hold sorted locks together.
+    pub(super) async fn lock_lifecycle_owned(
+        &self,
+    ) -> tokio::sync::OwnedMutexGuard<()> {
+        self.starting.clone().lock_owned().await
+    }
+}
+
+/// Deduplicates and sorts `repo_ids` in deterministic [`RepoId`] order so
+/// multi-repository lock acquisitions never AB/BA deadlock.
+pub(super) fn sorted_unique_repo_ids(repo_ids: &[RepoId]) -> Vec<RepoId> {
+    let mut ordered = repo_ids.to_vec();
+    ordered.sort();
+    ordered.dedup();
+    ordered
 }
 
 /// A listed repository: its clone, and the checkout runs in it work in.
@@ -579,6 +614,22 @@ impl Host {
         run: &RunId,
     ) -> anyhow::Result<Arc<RepoState>> {
         Ok(self.repo_state(&self.slot_of_run(run).await?.id))
+    }
+
+    /// Acquires lifecycle locks across `repo_ids` in deterministic sorted
+    /// [`RepoId`] order (deduplicated) so concurrent multi-repository
+    /// operations (`sweep`, `land_all_atomic`, megamerge refreshes) never
+    /// AB/BA deadlock.
+    pub(super) async fn lock_repos_sorted(
+        &self,
+        repo_ids: &[RepoId],
+    ) -> Vec<tokio::sync::OwnedMutexGuard<()>> {
+        let ordered = sorted_unique_repo_ids(repo_ids);
+        let mut guards = Vec::with_capacity(ordered.len());
+        for id in &ordered {
+            guards.push(self.repo_state(id).lock_lifecycle_owned().await);
+        }
+        guards
     }
 
     pub(super) fn slot(&self, name: &str) -> Option<RepoSlot> {
@@ -1363,5 +1414,53 @@ impl Host {
     ) -> anyhow::Result<()> {
         self.catalog_state().list.open = open;
         self.save_list().await
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sorted_unique_repo_ids_sorts_and_deduplicates() {
+        let ids = vec![
+            RepoId("repo-c".into()),
+            RepoId("repo-a".into()),
+            RepoId("repo-b".into()),
+            RepoId("repo-a".into()),
+            RepoId("repo-c".into()),
+        ];
+        assert_eq!(
+            sorted_unique_repo_ids(&ids),
+            vec![
+                RepoId("repo-a".into()),
+                RepoId("repo-b".into()),
+                RepoId("repo-c".into()),
+            ]
+        );
+    }
+
+    #[tokio::test]
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "a test is a synchronous entry point (ADR 0028)"
+    )]
+    async fn lock_lifecycle_owned_serializes_with_lock_lifecycle() {
+        let state = Arc::new(RepoState::default());
+        let owned = state.lock_lifecycle_owned().await;
+
+        let waiter_state = Arc::clone(&state);
+        let (entered_tx, mut entered_rx) = tokio::sync::oneshot::channel();
+        let waiter = tokio::spawn(async move {
+            let _permit = waiter_state.lock_lifecycle().await;
+            let _ = entered_tx.send(());
+        });
+
+        tokio::task::yield_now().await;
+        assert!(entered_rx.try_recv().is_err());
+
+        drop(owned);
+        entered_rx.await.expect("waiter acquired lifecycle lock");
+        waiter.await.unwrap();
     }
 }

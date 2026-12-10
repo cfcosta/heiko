@@ -16,7 +16,7 @@
 
 state() { # dir -> 0 allowed, 1 not allowed
   for root in $(grep -o '"[^"]*"' "$DIRENV_CONFIG/direnv.toml" 2>/dev/null | tr -d '"'); do
-    case "$1" in "$root"*) echo 0; return ;; esac
+    case "$1/" in "${root%/}/"*) echo 0; return ;; esac
   done
   echo 1
 }

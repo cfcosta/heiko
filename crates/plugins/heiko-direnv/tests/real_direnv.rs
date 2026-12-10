@@ -101,4 +101,33 @@ fn the_real_direnv_loads_through_heikos_whitelist() {
     let launch = runtime.block_on(launcher.launch(&denied));
     assert_eq!(host.status(&denied), Status::Denied);
     assert_eq!(launch, Launch::default());
+
+    // Project megamerge workspace `<heiko>/projects/<project>/workspace/repo`
+    // loads through heiko's whitelist with the real direnv, while a sibling
+    // unallowed repository `<workspace>/repo-admin` is blocked (`allowed: 1`).
+    let project_ws = dir.path().join("heiko/projects/project/workspace/repo");
+    let sibling_ws = dir
+        .path()
+        .join("heiko/projects/project/workspace/repo-admin");
+    std::fs::create_dir_all(&project_ws).unwrap();
+    std::fs::create_dir_all(&sibling_ws).unwrap();
+    std::fs::write(project_ws.join(".envrc"), "export HEIKO_PROJECT_WS=ok\n")
+        .unwrap();
+    std::fs::write(sibling_ws.join(".envrc"), "export HEIKO_SIBLING=leak\n")
+        .unwrap();
+
+    let launch = runtime.block_on(launcher.launch(&project_ws));
+    assert_eq!(host.status(&project_ws), Status::Ready);
+    assert_eq!(run(&launch, &project_ws, "echo $HEIKO_PROJECT_WS"), "ok");
+
+    let sibling_status = std::process::Command::new(&direnv.program)
+        .args(["status", "--json"])
+        .current_dir(&sibling_ws)
+        .envs(direnv.env(&sibling_ws))
+        .output()
+        .unwrap();
+    assert!(sibling_status.status.success());
+    let parsed: serde_json::Value =
+        serde_json::from_slice(&sibling_status.stdout).unwrap();
+    assert_eq!(parsed["state"]["foundRC"]["allowed"].as_u64(), Some(1));
 }

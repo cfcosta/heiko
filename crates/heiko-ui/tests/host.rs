@@ -3820,3 +3820,178 @@ fn offline_say_burst_on_idle_chat_processes_all_messages_in_order(
         (0..count).map(|i| format!("offline-msg-{i}")).collect();
     assert_sequential_say_burst(&messages);
 }
+
+#[test]
+fn project_interactive_dir_and_sweep_protect_active_project_megamerge() {
+    use std::sync::Arc;
+
+    use heiko_ui_plugin::vcs::Repository as _;
+
+    let own = fresh_repo_list();
+    let config = HostConfig {
+        credentials: Credentials::new(
+            fresh_repo_list().with_extension("config"),
+        ),
+        model: Some("gpt-6-luna".into()),
+        store: own.join("runs.db"),
+        repos: own.join("repos"),
+        settings: fresh_repo_list().with_extension("models"),
+        project_list: fresh_repo_list(),
+        home: Some(own.join("home")),
+        services: Default::default(),
+    };
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let store = runtime.block_on(heiko_store_sqlite::memory()).unwrap();
+    heiko::install();
+    let (host, _events) = Host::with_agent_no_jobs(
+        runtime,
+        Agent::new(ScriptedModel::new()).name("coder"),
+        store,
+        config.clone(),
+    );
+    let backend_repo = Arc::new(heiko_vcs_host::JjRepository::new(
+        checkout_of(&tempfile::tempdir().unwrap().keep()),
+        Identity::default(),
+    ));
+    let frontend_repo = Arc::new(heiko_vcs_host::JjRepository::new(
+        checkout_of(&tempfile::tempdir().unwrap().keep()),
+        Identity::default(),
+    ));
+    let host = host
+        .with_repository("backend", backend_repo.clone())
+        .with_repository("frontend", frontend_repo);
+
+    // 0-repository project resolves to `None`.
+    let notes = host.block_on(host.create_project("notes")).unwrap();
+    assert_eq!(host.project_interactive_dir(&notes), None);
+
+    // 1-repository project resolves directly to `<workspace>/<repo>`.
+    let project = host.project_of("backend").unwrap();
+    assert_eq!(
+        host.project_interactive_dir(&project),
+        Some(config.project_workspace_dir(&project).join("backend"))
+    );
+
+    // 2-repository project resolves to `<workspace>`.
+    host.block_on(host.move_repo("frontend", &project)).unwrap();
+    assert_eq!(
+        host.project_interactive_dir(&project),
+        Some(config.project_workspace_dir(&project))
+    );
+
+    // Startup sweep protects an active project's megamerge workspace while
+    // cleaning up orphaned megamerge and stale run workspaces.
+    let active_mm = heiko_ui::host::megamerge_workspace_name(&project);
+    host.block_on(backend_repo.ready_workspace(&active_mm))
+        .unwrap();
+    host.block_on(backend_repo.ready_workspace("heiko-megamerge-orphan"))
+        .unwrap();
+    host.block_on(backend_repo.ready_workspace("stale-run-ws"))
+        .unwrap();
+
+    host.block_on(host.sweep()).unwrap();
+    assert_eq!(
+        host.block_on(backend_repo.workspaces()).unwrap(),
+        vec![active_mm]
+    );
+
+    // Once a project is hidden, it is no longer active and sweep cleans up its
+    // megamerge workspace too.
+    host.block_on(host.hide_project(&project)).unwrap();
+    assert_eq!(host.project_interactive_dir(&project), None);
+    host.block_on(host.sweep()).unwrap();
+    assert!(host.block_on(backend_repo.workspaces()).unwrap().is_empty());
+
+    host.cancel_all();
+    host.detach();
+}
+
+#[test]
+fn active_project_root_runs_filters_by_project_kind_ending_and_closed() {
+    use std::sync::Arc;
+
+    let llm = ScriptedModel::new()
+        .turn(|t| t.text("a1"))
+        .turn(|t| t.text("a2"))
+        .turn(|t| t.text("b1"))
+        .turn(|t| t.text("fork-a1"));
+    let (host, mut events) = host(llm);
+    let other_repo = Arc::new(heiko_vcs_host::JjRepository::new(
+        checkout_of(&tempfile::tempdir().unwrap().keep()),
+        Identity::default(),
+    ));
+    let host = host.with_repository("other", other_repo);
+
+    let proj_a = host.project_of(REPO).unwrap();
+    let proj_b = host.project_of("other").unwrap();
+    assert_ne!(proj_a, proj_b);
+
+    let run_a1 = host
+        .block_on(host.start("first in a", &ModelChoice::default(), REPO))
+        .unwrap();
+    until_end(&mut events);
+    wait_until_done(&host, &run_a1.id);
+
+    let run_a2 = host
+        .block_on(host.start("second in a", &ModelChoice::default(), REPO))
+        .unwrap();
+    until_end(&mut events);
+    wait_until_done(&host, &run_a2.id);
+
+    let run_b = host
+        .block_on(host.start("first in b", &ModelChoice::default(), "other"))
+        .unwrap();
+    until_end(&mut events);
+    wait_until_done(&host, &run_b.id);
+
+    let fork_a1 = host
+        .block_on(host.fork(
+            &run_a1.id,
+            None,
+            "fork of a1",
+            &ModelChoice::default(),
+        ))
+        .unwrap();
+    until_end(&mut events);
+    wait_until_done(&host, &fork_a1.id);
+
+    // Includes only Root runs of `proj_a` (excluding `run_b` and `fork_a1`).
+    assert_eq!(
+        host.block_on(host.active_project_root_runs(&proj_a))
+            .unwrap(),
+        vec![run_a1.id.clone(), run_a2.id.clone()]
+    );
+    assert_eq!(
+        host.block_on(host.active_project_root_runs(&proj_b))
+            .unwrap(),
+        vec![run_b.id.clone()]
+    );
+
+    // Closing `run_a1` excludes it; reopening restores it.
+    host.block_on(host.set_closed(&run_a1.id, true)).unwrap();
+    assert_eq!(
+        host.block_on(host.active_project_root_runs(&proj_a))
+            .unwrap(),
+        vec![run_a2.id.clone()]
+    );
+    host.block_on(host.set_closed(&run_a1.id, false)).unwrap();
+    assert_eq!(
+        host.block_on(host.active_project_root_runs(&proj_a))
+            .unwrap(),
+        vec![run_a1.id.clone(), run_a2.id.clone()]
+    );
+
+    // Dropping `run_a2` permanently excludes it (`Ending::Dropped`).
+    host.block_on(host.drop_child(&run_a2.id)).unwrap();
+    assert_eq!(
+        host.block_on(host.active_project_root_runs(&proj_a))
+            .unwrap(),
+        vec![run_a1.id.clone()]
+    );
+
+    host.cancel_all();
+    host.detach();
+}

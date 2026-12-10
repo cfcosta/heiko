@@ -48,17 +48,7 @@ struct Runs {
 
 async fn runs(store: &Store, listed: &HashSet<String>) -> anyhow::Result<Runs> {
     // How each started, with every repository it works in by now.
-    let mut bodies: HashMap<String, Vec<String>> = HashMap::new();
-    for (run, body) in store.plugin_entries_everywhere(HOST_RECORD).await? {
-        bodies.entry(run).or_default().push(body);
-    }
-    let tags: HashMap<String, HostRecord> = bodies
-        .into_iter()
-        .filter_map(|(run, bodies)| {
-            let tag = HostRecord::of(bodies.iter().map(String::as_str))?;
-            Some((run, tag))
-        })
-        .collect();
+    let tags = stored_tags(store).await?;
     let mut linked: HashMap<String, BTreeSet<String>> = HashMap::new();
     for (run, body) in store.plugin_entries_everywhere(WORKSPACE_PLUGIN).await?
     {
@@ -235,14 +225,12 @@ impl Host {
     /// workspaces of open chats stay.
     pub async fn sweep(&self) -> anyhow::Result<()> {
         // No run starts while the sweep reads what the checkouts hold and
-        // who owns it: every repository's, taken in the list's order.
+        // who owns it: every repository's, locked in deterministic sorted
+        // RepoId order so multi-repo landings and sweeps never deadlock.
         let slots = self.catalog_state().repos.clone();
-        let states: Vec<Arc<RepoState>> =
-            slots.iter().map(|slot| self.repo_state(&slot.id)).collect();
-        let mut _permits = Vec::with_capacity(states.len());
-        for state in &states {
-            _permits.push(state.lock_lifecycle().await);
-        }
+        let slot_ids: Vec<RepoId> =
+            slots.iter().map(|slot| slot.id.clone()).collect();
+        let _permits = self.lock_repos_sorted(&slot_ids).await;
         // What the checkouts hold, before what the store says: a run that
         // starts after is in neither.
         let mut held = Vec::new();
@@ -256,6 +244,14 @@ impl Host {
             }
         }
         let runs = runs(&self.store, &self.listed_repo_ids()).await?;
+        let protected_megamerges: BTreeSet<String> = self
+            .catalog_state()
+            .list
+            .projects
+            .iter()
+            .filter(|project| !project.hidden)
+            .map(|project| megamerge_workspace_name(&project.id))
+            .collect();
         // The runs of this session, and the workspaces they work in,
         // which the store may not name yet.
         let (live, live_workspaces): (HashSet<String>, Vec<String>) = {
@@ -280,24 +276,24 @@ impl Host {
         for (repo, repository, holds) in held {
             let main = repository.main_workspace();
             let mut owners = self.owners(&repo, main, &runs, &live);
+            let mut kept_workspaces = live_workspaces.clone();
+            kept_workspaces.extend(protected_megamerges.iter().cloned());
             owners.push(Owner {
                 run: String::new(),
                 standing: Standing::Kept,
-                workspaces: live_workspaces.clone(),
+                workspaces: kept_workspaces,
                 keep: Keep::Workspace(main.to_owned()),
             });
             // A run of this session may be making a sub-agent's
             // workspace, named after its own, before the store has the
-            // sub-agent: those are not swept.
-            let workspaces: Vec<String> = holds
-                .workspaces
-                .into_iter()
-                .filter(|name| {
-                    !live_workspaces
-                        .iter()
-                        .any(|live| name.starts_with(&format!("{live}-sub-")))
-                })
-                .collect();
+            // sub-agent, and active projects own their always-on
+            // `heiko-megamerge-<project-id>` workspaces (ADR 0078): those
+            // are not swept.
+            let workspaces = sweepable_workspaces(
+                holds.workspaces,
+                &live_workspaces,
+                &protected_megamerges,
+            );
             let holds = Held {
                 workspaces,
                 heads: holds.heads,
@@ -380,5 +376,59 @@ impl Host {
             });
         }
         owners
+    }
+}
+
+/// Filters `held_workspaces` before handing [`Held`] to `Repository::sweep`,
+/// protecting workspaces being spawned as sub-agents of `live_workspaces`
+/// (`<live>-sub-*`) and active projects' always-on megamerge workspaces
+/// (`heiko-megamerge-<project-id>`, ADR 0078).
+fn sweepable_workspaces(
+    held_workspaces: Vec<String>,
+    live_workspaces: &[String],
+    protected_megamerges: &BTreeSet<String>,
+) -> Vec<String> {
+    held_workspaces
+        .into_iter()
+        .filter(|name| {
+            !protected_megamerges.contains(name)
+                && !live_workspaces
+                    .iter()
+                    .any(|live| name.starts_with(&format!("{live}-sub-")))
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sweepable_workspaces_protects_active_project_megamerges_and_live_subagents()
+     {
+        let active_a = ProjectId("proj-alpha".into());
+        let active_b = ProjectId("proj-beta".into());
+        let removed = ProjectId("proj-removed".into());
+        let protected: BTreeSet<String> = [&active_a, &active_b]
+            .into_iter()
+            .map(megamerge_workspace_name)
+            .collect();
+        let live = vec!["fix-auth-1a2b".to_owned()];
+        let held = vec![
+            megamerge_workspace_name(&active_a),
+            megamerge_workspace_name(&active_b),
+            megamerge_workspace_name(&removed),
+            "fix-auth-1a2b-sub-0".to_owned(),
+            "old-finished-ws-9f8e".to_owned(),
+        ];
+
+        let remaining = sweepable_workspaces(held, &live, &protected);
+        assert_eq!(
+            remaining,
+            vec![
+                "heiko-megamerge-proj-removed".to_owned(),
+                "old-finished-ws-9f8e".to_owned(),
+            ]
+        );
     }
 }
