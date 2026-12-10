@@ -250,11 +250,15 @@ fn view_toggle_btn(
         .hover_fill(t.card)
         .cursor(Cursor::Pointer)
         .on_press(move |state: &mut RuneShellState| {
-            state.navigate_workspace(Route::Issues {
-                view: target_view,
-                column: None,
-                filters: Default::default(),
-            });
+            if state.workspace_backed {
+                state.navigate_workspace(Route::Issues {
+                    view: target_view,
+                    column: None,
+                    filters: Default::default(),
+                });
+            } else {
+                state.apply(ShellAction::Navigate(ShellRoute::Issues));
+            }
         })
         .child(
             text(label)
@@ -600,11 +604,15 @@ pub(crate) fn issue_screen(
                 .key("issue-back-btn")
                 .focusable(true)
                 .on_press(|state: &mut RuneShellState| {
-                    state.navigate_workspace(Route::Issues {
-                        view: IssuesView::Board,
-                        column: None,
-                        filters: Default::default(),
-                    });
+                    if state.workspace_backed {
+                        state.navigate_workspace(Route::Issues {
+                            view: IssuesView::Board,
+                            column: None,
+                            filters: Default::default(),
+                        });
+                    } else {
+                        state.apply(ShellAction::Navigate(ShellRoute::Issues));
+                    }
                 }),
         )
         .child(

@@ -185,8 +185,46 @@ pub fn render_screen(s: &RuneShellState, layout: ShellLayout) -> El {
     }
     match &s.route {
         ShellRoute::Inbox => inbox_screen(s, layout, &t),
+        ShellRoute::Issues => crate::issues_screen::issues_screen(
+            s,
+            heiko_ui_state::route::IssuesView::Board,
+            layout,
+            &t,
+        ),
+        ShellRoute::Issue(issue) => {
+            crate::issues_screen::issue_screen(s, issue, layout, &t)
+        }
+        ShellRoute::Runs => runs_phone_screen(s, layout, &t),
+        ShellRoute::More => more_phone_screen(s, layout, &t),
         ShellRoute::NewRun => new_run_screen(s, layout, &t),
         ShellRoute::Run(run_id) => run_screen(s, run_id, layout, &t),
+        ShellRoute::Plan(run_id) => crate::review_screens::plan_screen(
+            s,
+            &heiko_agent::tool::RunId(run_id.as_str().into()),
+            layout,
+            &t,
+        ),
+        ShellRoute::PullRequest(run_id) => {
+            crate::review_screens::pull_request_screen(
+                s,
+                &heiko_agent::tool::RunId(run_id.as_str().into()),
+                layout,
+                &t,
+            )
+        }
+        ShellRoute::Compare { main, fork } => {
+            crate::review_screens::compare_screen(
+                s,
+                &heiko_agent::tool::RunId(main.as_str().into()),
+                &heiko_agent::tool::RunId(fork.as_str().into()),
+                layout,
+                &t,
+            )
+        }
+        ShellRoute::Plugin { plugin, page } => {
+            let empty_params = std::collections::BTreeMap::new();
+            plugin_page_screen(s, plugin, page, &empty_params, layout, &t)
+        }
         ShellRoute::History => history_screen(s, layout, &t),
         ShellRoute::Models => models_screen(s, layout, &t),
         ShellRoute::Plugins => {
@@ -2018,11 +2056,14 @@ fn render_live_tool_card(
             .role("receipt")
             .label(receipt_text.clone())
             .center_y()
-            .shrink_by(0.0)
+            .shrink()
+            .min_w(0.0)
             .child(
                 text(&receipt_text)
                     .font(text_style(Type::CAPTION))
                     .color(t.dim)
+                    .shrink()
+                    .min_w(0.0)
                     .truncate(),
             )
     });
@@ -2540,9 +2581,15 @@ fn runs_phone_screen(s: &RuneShellState, layout: ShellLayout, t: &Theme) -> El {
                 .border(size::LINE, t.border)
                 .cursor(Cursor::Pointer)
                 .on_press(move |state: &mut RuneShellState| {
-                    state.navigate_workspace(Route::Run(
-                        heiko_agent::tool::RunId(run_id.as_str().into()),
-                    ));
+                    if state.workspace_backed {
+                        state.navigate_workspace(Route::Run(
+                            heiko_agent::tool::RunId(run_id.as_str().into()),
+                        ));
+                    } else {
+                        state.apply(ShellAction::Navigate(ShellRoute::Run(
+                            run_id.clone(),
+                        )));
+                    }
                 })
                 .child(pieces::status_icon(st, t))
                 .child(
@@ -2563,14 +2610,34 @@ fn more_phone_screen(
     layout: ShellLayout,
     t: &Theme,
 ) -> El {
-    let nav_items: [(&str, &str, Route); 4] = [
-        ("more-repos", "Repositories", Route::Repositories),
-        ("more-plugins", "Plugins", Route::Plugins),
-        ("more-history", "History", Route::History),
-        ("more-models", "Models and accounts", Route::Models),
+    let nav_items: [(&str, &str, Route, ShellRoute); 4] = [
+        (
+            "more-repos",
+            "Repositories",
+            Route::Repositories,
+            ShellRoute::Repositories,
+        ),
+        (
+            "more-plugins",
+            "Plugins",
+            Route::Plugins,
+            ShellRoute::Plugins,
+        ),
+        (
+            "more-history",
+            "History",
+            Route::History,
+            ShellRoute::History,
+        ),
+        (
+            "more-models",
+            "Models and accounts",
+            Route::Models,
+            ShellRoute::Models,
+        ),
     ];
     let mut rows = col().w_full().min_w(0.0).gap(sp(2.0));
-    for (key, label, target) in nav_items {
+    for (key, label, target, shell_target) in nav_items {
         rows = rows.child(
             row()
                 .key(key)
@@ -2589,7 +2656,12 @@ fn more_phone_screen(
                 .border(size::LINE, t.border)
                 .cursor(Cursor::Pointer)
                 .on_press(move |state: &mut RuneShellState| {
-                    state.navigate_workspace(target.clone());
+                    if state.workspace_backed {
+                        state.navigate_workspace(target.clone());
+                    } else {
+                        state
+                            .apply(ShellAction::Navigate(shell_target.clone()));
+                    }
                 })
                 .child(text(label).font(text_style(Type::ENTRY)).color(t.text))
                 .child(icon(Icon::Chevron, IconSize::SMALL, t.dim)),

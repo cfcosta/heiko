@@ -4,11 +4,11 @@
 use std::ops::Range;
 
 use heiko_ui_data::{
-    diff::{self, DiffKind},
     markdown::{self, Block, Span as MdSpan},
     syntax::{self, Lang},
     theme::{Palette, Type, radius, size},
 };
+use heiko_ui_kit_rune::{diff as kit_diff, theme::Theme};
 use heiko_ui_plugin::tree::MAX_CHILDREN;
 use rune::{Color, El, Span, col, el, rich, row, rule, text};
 
@@ -372,93 +372,8 @@ pub fn draw_code_block(
 
 /// Renders a unified diff with line numbers, +/- gutters, washes, and optional syntax color.
 pub fn draw_diff(diff_text: &str, path: Option<&str>, palette: &Palette) -> El {
-    let lines = diff::parse(diff_text);
-    let numbers = diff::line_numbers(diff_text);
-    let lang = path.and_then(Lang::of_path);
-
-    let drawn = lines
-        .iter()
-        .zip(numbers.iter().copied())
-        .take(MAX_CHILDREN)
-        .map(|(line, number)| {
-            let (wash, sign, sign_color, text_color) = match line.kind {
-                DiffKind::Added => (
-                    Some(to_rune_color(palette.added_wash)),
-                    "+",
-                    to_rune_color(palette.added_text),
-                    to_rune_color(palette.text),
-                ),
-                DiffKind::Removed => (
-                    Some(to_rune_color(palette.removed_wash)),
-                    "-",
-                    to_rune_color(palette.removed_text),
-                    to_rune_color(palette.text_soft),
-                ),
-                DiffKind::Context => (
-                    None,
-                    " ",
-                    to_rune_color(palette.dim),
-                    to_rune_color(palette.muted),
-                ),
-            };
-            let code_el = match lang {
-                Some(l) if !line.text.is_empty() => {
-                    let hl = syntax::highlight(l, &line.text);
-                    let spans =
-                        spans_for_slice(&hl, 0..line.text.len(), palette);
-                    if spans.is_empty() {
-                        text(line.text.clone())
-                            .font(to_text_style(Type::CODE))
-                            .color(text_color)
-                            .wrap_anywhere()
-                            .shrink()
-                    } else {
-                        rich(line.text.clone(), spans)
-                            .font(to_text_style(Type::CODE))
-                            .color(text_color)
-                            .wrap_anywhere()
-                            .shrink()
-                    }
-                }
-                _ => text(line.text.clone())
-                    .font(to_text_style(Type::CODE))
-                    .color(text_color)
-                    .wrap_anywhere()
-                    .shrink(),
-            };
-            let mut line_row = row()
-                .w_full()
-                .min_w(0.0)
-                .px(sp(2.0))
-                .py(sp(0.25))
-                .gap(sp(1.5))
-                .items_start()
-                .child(
-                    text(format!("{number:>4}"))
-                        .font(to_text_style(Type::NUM))
-                        .color(to_rune_color(palette.dim)),
-                )
-                .child(
-                    text(sign)
-                        .font(to_text_style(Type::CODE))
-                        .color(sign_color),
-                )
-                .child(el().grow(1.0).min_w(0.0).child(code_el));
-            if let Some(bg) = wash {
-                line_row = line_row.fill(bg);
-            }
-            line_row
-        });
-
-    col()
-        .w_full()
-        .min_w(0.0)
-        .py(sp(1.5))
-        .fill(to_rune_color(palette.well))
-        .border(size::LINE, to_rune_color(palette.border))
-        .radius(radius::BOX)
-        .clip_soft(0.0)
-        .children(drawn)
+    let theme = Theme::from_palette(palette);
+    kit_diff::unified_diff(diff_text, path, &theme)
 }
 
 /// Renders one line of code with 1-based inclusive byte spans highlighted.

@@ -138,10 +138,17 @@ pub static SCREENS: &[(&str, Screen)] = &[
     }),
     ("compare", |ws, _| {
         ensure_retry_after(ws);
-        let _ = ws.navigate(Route::Compare {
-            main: run_id(),
-            fork: fork_id(),
-        });
+        let main = run_id();
+        let fork = fork_id();
+        let _ = ws.apply(
+            &HostUpdate::BranchCode {
+                main: main.clone(),
+                fork: fork.clone(),
+                code: heiko_ui_state::view::CodeState::Ready(branch_code()),
+            },
+            0,
+        );
+        let _ = ws.navigate(Route::Compare { main, fork });
     }),
     ("new", |ws, _| {
         let _ = ws.navigate(Route::NewRun);
@@ -258,17 +265,17 @@ pub static SCREENS: &[(&str, Screen)] = &[
     ("background-commands", |ws, _| {
         ensure_retry_after(ws);
         let run = run_id();
-        let shown = ws
-            .synced
-            .runs
-            .iter()
-            .find(|v| v.id == run)
-            .is_some_and(|view| {
-                view.items.iter().any(|item| {
-                    matches!(item, heiko_ui_state::view::Item::Tool(card)
+        let shown =
+            ws.synced
+                .runs
+                .iter()
+                .find(|v| v.id == run)
+                .is_some_and(|view| {
+                    view.items.iter().any(|item| {
+                        matches!(item, heiko_ui_state::view::Item::Tool(card)
                         if card.call_id == "bg1")
-                })
-            });
+                    })
+                });
         if !shown {
             for (_, update) in background_script() {
                 if let Some(view) =
@@ -375,11 +382,17 @@ pub static SCREENS: &[(&str, Screen)] = &[
     }),
     ("plan-declined", |ws, host| {
         let account = chatgpt_accounts()[0].label.clone();
-        chatgpt_at(ws, host, heiko_chatgpt::ui::SignIn::PlanDisabled { account });
+        chatgpt_at(
+            ws,
+            host,
+            heiko_chatgpt::ui::SignIn::PlanDisabled { account },
+        );
     }),
     ("not-eligible", |ws, host| {
         let account = chatgpt_accounts()[0].label.clone();
-        let detail = "403 subscription_sharing_user_not_eligible · request req_7f3a9c01".into();
+        let detail =
+            "403 subscription_sharing_user_not_eligible · request req_7f3a9c01"
+                .into();
         chatgpt_at(
             ws,
             host,
@@ -397,7 +410,9 @@ pub static SCREENS: &[(&str, Screen)] = &[
     ("pair-scan", |ws, _| pair_at(ws, PairStep::Scan)),
     ("pair-address", |ws, _| pair_at(ws, PairStep::Address)),
     ("pair-paired", |ws, _| pair_at(ws, PairStep::Paired)),
-    ("pair-unreachable", |ws, _| pair_at(ws, PairStep::Unreachable)),
+    ("pair-unreachable", |ws, _| {
+        pair_at(ws, PairStep::Unreachable)
+    }),
     ("phones", |ws, host| {
         let data = PluginValue::typed(phones());
         ws.synced
@@ -420,6 +435,71 @@ pub static SCREENS: &[(&str, Screen)] = &[
             params: Default::default(),
         });
     }),
+    // Additional README / board demo screens
+    ("run-investigating", |ws, _| {
+        let run = RunId(Arc::from(crate::host::INVESTIGATING_RUN));
+        if !ws.synced.runs.iter().any(|r| r.id == run) {
+            let mut view =
+                RunView::new(run.clone(), "Audit the last day", "coder", MODEL)
+                    .in_repo("heiko-agent")
+                    .started("today 11:58");
+            view.push_user(crate::host::INVESTIGATING_ASKED);
+            view.status = RunStatus::Running;
+            let _ = ws.apply(&HostUpdate::Run(Box::new(view)), 0);
+        }
+        let _ = ws.navigate(Route::Run(run));
+    }),
+    ("issue-pr", |ws, _| {
+        let _ = ws.navigate(Route::issue("is-7a20"));
+    }),
+    ("issue-empty", |ws, _| {
+        let _ = ws.navigate(Route::issue("is-ced7"));
+    }),
+    ("land-queue", |ws, _| {
+        ensure_retry_after(ws);
+        seed_land_queue(ws);
+        let _ = ws.navigate(Route::Run(run_id()));
+    }),
+    ("land-queued", |ws, _| {
+        ensure_retry_after(ws);
+        seed_land_queue(ws);
+        let _ = ws.navigate(Route::Run(fork_id()));
+    }),
+    ("log", |ws, _| open_vcs_log(ws)),
+    ("status", |ws, _| open_vcs_card(ws, STATUS_CALL, SHOW_FILE)),
+    ("show", |ws, _| open_vcs_card(ws, SHOW_CALL, SHOW_FILE)),
+    ("diff", |ws, _| open_vcs_card(ws, DIFF_CALL, DIFF_FILE)),
+    ("commit", |ws, _| open_vcs_card(ws, COMMIT_CALL, DIFF_FILE)),
+    ("push", |ws, _| {
+        ensure_retry_after(ws);
+        let _ = ws.navigate(Route::Run(run_id()));
+    }),
+    ("pushed", |ws, _| {
+        ensure_retry_after(ws);
+        let _ = ws.navigate(Route::Run(run_id()));
+    }),
+    ("uploads", |ws, _| open_uploads(ws)),
+    ("scheduled", |ws, _| open_scheduled(ws)),
+    ("codemode", |ws, _| open_codemode(ws)),
+    ("envrc-consent", |ws, _| open_envrc_consent(ws)),
+    ("skill", |ws, _| open_skill(ws, true)),
+    ("skill-missing", |ws, _| open_skill(ws, false)),
+    ("todo", |ws, _| open_todo(ws)),
+    ("watcher", |ws, _| open_watcher(ws, "new")),
+    ("watcher-open", |ws, _| open_watcher(ws, "learned")),
+    ("watcher-known", |ws, _| open_watcher(ws, "knew")),
+    ("note-open", |ws, _| {
+        ensure_retry_after(ws);
+        let _ = ws.navigate(Route::Run(run_id()));
+        ws.synced.ui_state.apply(&UiEvent {
+            plugin: heiko_luau_plugins::NAME.to_owned(),
+            key: format!(
+                "{}/note-n0.open",
+                heiko_luau_plugins::names::REASONING
+            ),
+            value: Some(json!(true)),
+        });
+    }),
 ];
 
 fn ensure_retry_after(ws: &mut HeadlessWorkspace) {
@@ -440,17 +520,17 @@ fn ask_at(ws: &mut HeadlessWorkspace, screen: &str) {
     let state = luau_fixture(heiko_luau_plugins::names::ASK, fixture);
     let call = &state["state"]["calls"][0];
     let call_id = call["call"].as_str().unwrap_or_default();
-    let already = ws
-        .synced
-        .runs
-        .iter()
-        .find(|r| r.id == run)
-        .is_some_and(|view| {
-            view.items.iter().any(|item| {
-                matches!(item, heiko_ui_state::view::Item::Tool(card)
+    let already =
+        ws.synced
+            .runs
+            .iter()
+            .find(|r| r.id == run)
+            .is_some_and(|view| {
+                view.items.iter().any(|item| {
+                    matches!(item, heiko_ui_state::view::Item::Tool(card)
                     if card.call_id == call_id)
-            })
-        });
+                })
+            });
     if !already {
         let _ = ws.apply(
             &HostUpdate::Event(RunEvent::ToolStart {
@@ -523,7 +603,11 @@ fn chatgpt_at(
     setup_at(ws, CHATGPT_STEP);
 }
 
-fn github_step(ws: &mut HeadlessWorkspace, host: &DemoHost, state: github::State) {
+fn github_step(
+    ws: &mut HeadlessWorkspace,
+    host: &DemoHost,
+    state: github::State,
+) {
     github_sign_in(ws, host, state);
     setup_at(ws, GITHUB_STEP);
 }
@@ -827,6 +911,783 @@ fn agents(ws: &mut HeadlessWorkspace, host: &DemoHost, at: AgentsAt) {
             });
         }
     }
+}
+
+fn seed_turn(ws: &mut HeadlessWorkspace, run: &RunId, turn: u32, used: u64) {
+    let _ = ws.apply(
+        &HostUpdate::Event(RunEvent::TurnStart {
+            run: run.clone(),
+            turn,
+        }),
+        0,
+    );
+    let _ = ws.apply(
+        &HostUpdate::Event(RunEvent::TurnEnd {
+            run: run.clone(),
+            turn,
+            usage: heiko_ai::message::Usage {
+                input: used,
+                output: 420,
+                total_tokens: used + 420,
+                ..heiko_ai::message::Usage::default()
+            },
+        }),
+        0,
+    );
+}
+
+fn seed_land_queue(ws: &mut HeadlessWorkspace) {
+    let fork = fork_id();
+    let title = ws
+        .synced
+        .runs
+        .iter()
+        .find(|v| v.id == fork)
+        .map_or_else(|| "Queue landings".to_owned(), |v| v.title.clone());
+    let host_rs = "crates/heiko-ui/src/host.rs".to_owned();
+    let queue = vec![
+        heiko_ui_state::queue::Waiting {
+            run: fork.0.to_string(),
+            title,
+            changes: 4,
+            conflicts: Vec::new(),
+            confirmed: Vec::new(),
+            sub_agent: None,
+        },
+        heiko_ui_state::queue::Waiting {
+            run: "load-agents".into(),
+            title: "Load AGENTS.md".into(),
+            changes: 2,
+            conflicts: vec![host_rs.clone()],
+            confirmed: vec![host_rs],
+            sub_agent: None,
+        },
+    ];
+    let _ = ws.apply(
+        &HostUpdate::LandingQueue {
+            main: run_id(),
+            queue,
+            conflicts: None,
+        },
+        0,
+    );
+}
+
+fn open_vcs_log(ws: &mut HeadlessWorkspace) {
+    ensure_retry_after(ws);
+    let run = run_id();
+    let empty = ws
+        .synced
+        .runs
+        .iter()
+        .find(|r| r.id == run)
+        .is_some_and(|r| r.items.is_empty());
+    if empty {
+        seed_turn(ws, &run, 5, 81_000);
+        let _ = ws.apply(
+            &HostUpdate::Event(RunEvent::ToolStart {
+                run: run.clone(),
+                call_id: LOG_CALL.to_owned(),
+                tool: "vcs_log".into(),
+                args: json!({}),
+                parent: None,
+            }),
+            0,
+        );
+        let _ = ws.apply(
+            &HostUpdate::Event(RunEvent::ToolEnd {
+                run: run.clone(),
+                call_id: LOG_CALL.to_owned(),
+                output: Arc::new(crate::change_log()),
+                is_error: false,
+                parent: None,
+            }),
+            0,
+        );
+    }
+    ws.synced.ui_state.apply(&UiEvent {
+        plugin: heiko_vcs::ui::NAME.to_owned(),
+        key: heiko_vcs::ui::pick_key(&run, LOG_CALL),
+        value: Some(json!(LOG_PICKED)),
+    });
+    let _ = ws.navigate(Route::Run(run));
+}
+
+fn open_vcs_card(ws: &mut HeadlessWorkspace, call: &str, file: &str) {
+    ensure_retry_after(ws);
+    let run = run_id();
+    ws.synced.ui_state.apply(&UiEvent {
+        plugin: heiko_vcs::ui::NAME.to_owned(),
+        key: heiko_ui_plugin::tree::open_key(&heiko_vcs::ui::file_id(
+            &run, call, file,
+        )),
+        value: Some(json!(true)),
+    });
+    let _ = ws.navigate(Route::Run(run));
+}
+
+fn open_uploads(ws: &mut HeadlessWorkspace) {
+    ensure_retry_after(ws);
+    let run = run_id();
+    let turn_zero = ws
+        .synced
+        .runs
+        .iter()
+        .find(|r| r.id == run)
+        .is_some_and(|r| r.turn == 0);
+    if turn_zero {
+        seed_turn(ws, &run, 1, 12_400);
+    }
+    let _ = ws.apply(
+        &HostUpdate::Event(RunEvent::Steered {
+            run: run.clone(),
+            text: "This is what the dashboard shows after the change: the \
+                   p99 still climbs on the third attempt."
+                .into(),
+        }),
+        0,
+    );
+    let _ = ws.apply(
+        &HostUpdate::Pictures {
+            run: run.clone(),
+            pictures: vec![crate::upload()],
+        },
+        0,
+    );
+    let _ = ws.navigate(Route::Run(run));
+}
+
+fn open_scheduled(ws: &mut HeadlessWorkspace) {
+    use heiko_ai::message::{
+        AssistantBlock,
+        AssistantMessage,
+        Message,
+        StopReason as AiStop,
+        TextContent,
+        Usage,
+        UserContent,
+        UserMessage,
+    };
+
+    let run = RunId("scheduled-review".into());
+    let mut fixture =
+        crate::luau_fixture(heiko_luau_plugins::names::SCHEDULE, "scheduled");
+    let shift =
+        heiko_agents::shown::now() - fixture["now"].as_i64().unwrap_or(0);
+    for wake in fixture["state"]["waiting"]
+        .as_array_mut()
+        .into_iter()
+        .flatten()
+    {
+        for field in ["at", "made"] {
+            let at = wake[field].as_i64().unwrap_or(0);
+            wake[field] = json!(at + shift);
+        }
+    }
+    shift_due(&mut fixture["view"], shift * 1000);
+    let woken = fixture["state"]["cards"]
+        .as_object()
+        .and_then(|cards| cards.keys().next().cloned())
+        .unwrap_or_default();
+
+    let text = |body: &str| {
+        Message::Assistant(AssistantMessage {
+            content: vec![AssistantBlock::Text(TextContent {
+                text: body.into(),
+                text_signature: None,
+            })],
+            model: MODEL.into(),
+            response_id: None,
+            usage: Usage::default(),
+            stop_reason: AiStop::Stop,
+            error_message: None,
+            timestamp: 0,
+        })
+    };
+    let user = |body: String| {
+        Message::User(UserMessage {
+            content: UserContent::Text(body),
+            timestamp: 0,
+        })
+    };
+    let messages = [
+        user(
+            "Open a PR for the retry jitter fix and keep an eye on its \
+             review."
+                .into(),
+        ),
+        text(
+            "Opened #415. Reviews here take a few hours, so I scheduled \
+             myself a look at 14:00.",
+        ),
+        user(woken),
+        text(
+            "One approval, and a question on the jitter's upper bound: I \
+             answered with the numbers from the backoff test and pushed a \
+             comment on the constant. CI is running; I will look again in \
+             two hours.",
+        ),
+    ];
+    let mut view = RunView::from_messages(
+        run.clone(),
+        "Retry jitter fix",
+        "coder",
+        MODEL,
+        &messages,
+    )
+    .in_repo("heiko-agent")
+    .with_origin(Origin::Fork {
+        from: run_id(),
+        turn: 2,
+    });
+    view.status = RunStatus::Running;
+    view.context = ContextWindow {
+        used: 28_400,
+        window: Some(272_000),
+        before: None,
+    };
+    view.plugins = vec![PluginStatus {
+        name: "workspace".into(),
+        state: "a commit per turn".into(),
+        tone: Tone::Quiet,
+    }];
+    let _ = ws.apply(&HostUpdate::Run(Box::new(view)), 0);
+    for record in [
+        heiko_luau_plugins::Record::State {
+            plugin: heiko_luau_plugins::names::SCHEDULE.into(),
+            state: fixture["state"].take(),
+        },
+        heiko_luau_plugins::Record::View {
+            plugin: heiko_luau_plugins::names::SCHEDULE.into(),
+            view: fixture["view"].take(),
+        },
+    ] {
+        let _ = ws.apply(
+            &HostUpdate::PluginFold {
+                run: run.clone(),
+                plugin: heiko_luau_plugins::NAME.into(),
+                body: serde_json::to_value(record).expect("plain JSON"),
+            },
+            0,
+        );
+    }
+    let _ = ws.navigate(Route::Run(run));
+}
+
+fn shift_due(node: &mut serde_json::Value, shift: i64) {
+    match node {
+        serde_json::Value::Object(fields) => {
+            if fields.get("piece").and_then(|p| p.as_str()) == Some("due")
+                && let Some(at) = fields.get("at").and_then(|a| a.as_i64())
+            {
+                fields.insert("at".into(), json!(at + shift));
+            }
+            for child in fields.values_mut() {
+                shift_due(child, shift);
+            }
+        }
+        serde_json::Value::Array(items) => {
+            for item in items {
+                shift_due(item, shift);
+            }
+        }
+        _ => {}
+    }
+}
+
+fn has_tool_call(ws: &HeadlessWorkspace, run: &RunId, call_id: &str) -> bool {
+    ws.synced
+        .runs
+        .iter()
+        .find(|r| &r.id == run)
+        .is_some_and(|r| {
+            r.items.iter().any(|item| {
+                matches!(item, heiko_ui_state::view::Item::Tool(card) if card.call_id == call_id)
+            })
+        })
+}
+
+fn open_codemode(ws: &mut HeadlessWorkspace) {
+    use heiko_codemode::result::digest;
+
+    struct Made {
+        tool: &'static str,
+        args: serde_json::Value,
+        text: String,
+        details: Option<serde_json::Value>,
+        value: serde_json::Value,
+    }
+
+    ensure_retry_after(ws);
+    let run = run_id();
+    let call = "call_codemode";
+    if has_tool_call(ws, &run, call) {
+        ws.synced.ui_state.apply(&UiEvent {
+            plugin: heiko_codemode::PLUGIN.to_owned(),
+            key: heiko_ui_plugin::tree::open_key(
+                &heiko_codemode::ui::calls_key(call),
+            ),
+            value: Some(json!(true)),
+        });
+        let _ = ws.navigate(Route::Run(run));
+        return;
+    }
+    let empty = ws
+        .synced
+        .runs
+        .iter()
+        .find(|r| r.id == run)
+        .is_some_and(|r| r.items.is_empty());
+    if empty {
+        let _ = ws.apply(
+            &HostUpdate::Event(RunEvent::Steered {
+                run: run.clone(),
+                text: "Check the workspace layout, README, and current jj \
+                       status before touching the retry policy."
+                    .into(),
+            }),
+            0,
+        );
+        seed_turn(ws, &run, 1, 16_800);
+    }
+    let read = |path: &'static str, text: &str| {
+        let count = text.lines().count();
+        let details = json!({
+            "kind": "text",
+            "complete": true,
+            "offset": 1,
+            "returned_lines": count,
+            "total_lines": count,
+        });
+        let mut value = details.clone();
+        value["path"] = json!(path);
+        value["text"] = json!(text);
+        Made {
+            tool: "read",
+            args: json!({ "path": path }),
+            text: text.to_owned(),
+            details: Some(details),
+            value,
+        }
+    };
+    let grep = |pattern: &'static str, path: &'static str, text: &str| Made {
+        tool: "grep",
+        args: json!({ "pattern": pattern, "path": path }),
+        text: text.to_owned(),
+        details: None,
+        value: json!(text),
+    };
+    let entries = json!([
+        { "name": "architecture.md", "kind": "file", "size": 6_140 },
+        { "name": "decisions", "kind": "dir", "items": 75 },
+        { "name": "reference", "kind": "dir", "items": 12 },
+    ]);
+    let change = |id: &str, commit: &str, wc: bool| {
+        json!({
+            "change_id": id,
+            "commit_id": commit,
+            "description": "",
+            "empty": wc,
+            "conflict": false,
+            "immutable": !wc,
+            "working_copy": wc,
+            "divergent": false,
+            "bookmarks": if wc { json!([]) } else { json!(["main"]) },
+        })
+    };
+    let status = json!({
+        "working_copy": change(
+            "qystttnmlrkzqyqvvkvyxqkmnlpwnwoy",
+            "1b7a0c3d9e2f4a6b8c0d1e2f3a4b5c6d7e8f9a0b",
+            true,
+        ),
+        "parents": [change(
+            "wnszvrqpkkwkvqttmlnrmzxsqvoyspum",
+            "9c41d2e7f0a35b6c8d9e0f1a2b3c4d5e6f7a8b9c",
+            false,
+        )],
+        "changes": [],
+        "conflicts": [],
+        "too_large": [],
+        "diff": "",
+        "truncated": false,
+    });
+    let first = vec![
+        read(
+            "README.md",
+            "# heiko-agent\n\nCoding agent over the OpenAI Responses API \
+             with per-chat jj workspaces.\n\n## Tests\n\n\
+             Run `cargo nextest run --release`.",
+        ),
+        read(
+            "Cargo.toml",
+            "[workspace]\nmembers = [\"crates/heiko-ai\", \
+             \"crates/heiko-agent\"]\nresolver = \"3\"",
+        ),
+        Made {
+            tool: "ls",
+            args: json!({ "path": "docs" }),
+            text: "architecture.md\ndecisions/\nreference/".into(),
+            details: Some(json!({
+                "dir": "/home/me/heiko-agent/docs",
+                "entries": entries,
+                "truncated": false,
+            })),
+            value: json!({ "entries": entries, "path": "docs" }),
+        },
+        Made {
+            tool: "vcs_status",
+            args: json!({}),
+            text: "The working copy has no changes.".into(),
+            details: Some(status.clone()),
+            value: status,
+        },
+    ];
+    let second = vec![
+        grep(
+            "retry_after",
+            "crates/heiko-ai/src",
+            "crates/heiko-ai/src/client.rs:88:     let hint = \
+             retry_after(&response);\n\
+             crates/heiko-ai/src/client.rs:104:     retry_after: hint,",
+        ),
+        grep(
+            "Retry-After",
+            "crates/heiko-ai/src",
+            "crates/heiko-ai/src/http.rs:212:     .get(\"Retry-After\")",
+        ),
+        grep(
+            "RetryPolicy",
+            "crates/heiko-ai/src",
+            "crates/heiko-ai/src/retry.rs:5: pub struct RetryPolicy {\n\
+             crates/heiko-ai/src/client.rs:91:     policy: &RetryPolicy,",
+        ),
+        read("crates/heiko-ai/src/http.rs", "fn retry_after() {}"),
+        read("crates/heiko-ai/src/client.rs", "fn send() {}"),
+    ];
+    let emit_script = |ws: &mut HeadlessWorkspace,
+                       call_id: &str,
+                       code: &str,
+                       made: &[Made],
+                       wall_ms: u64| {
+        let _ = ws.apply(
+            &HostUpdate::Event(RunEvent::ToolStart {
+                run: run.clone(),
+                call_id: call_id.to_owned(),
+                tool: heiko_codemode::description::NAME.into(),
+                args: json!({ "code": code }),
+                parent: None,
+            }),
+            0,
+        );
+        let rows: Vec<serde_json::Value> = made
+            .iter()
+            .enumerate()
+            .map(|(n, m)| {
+                json!({
+                    "id": format!("{call_id}/{}", n + 1),
+                    "name": m.tool,
+                    "args": m.args.to_string(),
+                    "status": "ok",
+                    "ms": 8,
+                    "error": null,
+                    "cost": null,
+                    "usage_uncertain": false,
+                    "result": {
+                        "text": m.text,
+                        "details": m.details,
+                        "value": digest(&m.value),
+                    },
+                })
+            })
+            .collect();
+        let output: Vec<serde_json::Value> = made
+            .iter()
+            .map(|m| match &m.value {
+                serde_json::Value::String(text) => {
+                    json!({ "kind": "text", "text": text })
+                }
+                val => json!({ "kind": "json", "value": val }),
+            })
+            .collect();
+        let mut result = heiko_agent::tool::ToolOutput::text(
+            "Script completed\nWall time 0.04 seconds\nOutput:\n",
+        );
+        result.details = Some(json!({
+            "calls": rows,
+            "complete": true,
+            "output": output,
+            "store": null,
+            "usage": heiko_ai::message::Usage::default(),
+            "wall_ms": wall_ms,
+        }));
+        let _ = ws.apply(
+            &HostUpdate::Event(RunEvent::ToolEnd {
+                run: run.clone(),
+                call_id: call_id.to_owned(),
+                output: Arc::new(result),
+                is_error: false,
+                parent: None,
+            }),
+            0,
+        );
+    };
+    emit_script(
+        ws,
+        call,
+        "text(tools.read({path='README.md'}))\n\
+         text(tools.read({path='Cargo.toml'}))\n\
+         text(tools.ls({path='docs'}))\ntext(tools.vcs_status({}))",
+        &first,
+        35,
+    );
+    let _ = ws.apply(
+        &HostUpdate::Event(RunEvent::TextDelta {
+            run: run.clone(),
+            parent: None,
+            delta: "The tests run with `cargo nextest run --release`, and \
+                    the working copy is clean on main. I'll find every \
+                    place the retry loop reads a header."
+                .into(),
+        }),
+        0,
+    );
+    emit_script(
+        ws,
+        "call_codemode_2",
+        "for _, p in {'retry_after', 'Retry-After', 'RetryPolicy'} do\n\
+         \ttext(tools.grep({pattern=p, path='crates/heiko-ai/src'}))\nend",
+        &second,
+        52,
+    );
+    ws.synced.ui_state.apply(&UiEvent {
+        plugin: heiko_codemode::PLUGIN.to_owned(),
+        key: heiko_ui_plugin::tree::open_key(&heiko_codemode::ui::calls_key(
+            call,
+        )),
+        value: Some(json!(true)),
+    });
+    let _ = ws.navigate(Route::Run(run));
+}
+
+fn open_envrc_consent(ws: &mut HeadlessWorkspace) {
+    ensure_retry_after(ws);
+    let run = run_id();
+    let record = heiko_direnv::Record::Asked {
+        repo: "heiko-agent".into(),
+        envrc: "watch_file flake.nix flake.lock nix/*.nix\n\
+                watch_file rust-toolchain.toml\n\nuse flake\n"
+            .into(),
+    };
+    let _ = ws.apply(
+        &HostUpdate::PluginFold {
+            run: run.clone(),
+            plugin: heiko_direnv::NAME.into(),
+            body: serde_json::to_value(record).expect("direnv record JSON"),
+        },
+        0,
+    );
+    let _ = ws.navigate(Route::Run(run));
+}
+
+fn open_skill(ws: &mut HeadlessWorkspace, found: bool) {
+    ensure_retry_after(ws);
+    let run = run_id();
+    let call = if found {
+        "call_skill"
+    } else {
+        "call_skill_missing"
+    }
+    .to_owned();
+    if has_tool_call(ws, &run, &call) {
+        let _ = ws.navigate(Route::Run(run));
+        return;
+    }
+    let name = if found {
+        "release-notes"
+    } else {
+        "deploy-prod"
+    };
+    let empty = ws
+        .synced
+        .runs
+        .iter()
+        .find(|r| r.id == run)
+        .is_some_and(|r| r.items.is_empty());
+    if empty {
+        let _ = ws.apply(
+            &HostUpdate::Event(RunEvent::Steered {
+                run: run.clone(),
+                text:
+                    "Draft the v0.4 release notes from the commits since v0.3."
+                        .into(),
+            }),
+            0,
+        );
+        seed_turn(ws, &run, 1, 14_200);
+    }
+    let _ = ws.apply(
+        &HostUpdate::Event(RunEvent::ToolStart {
+            run: run.clone(),
+            call_id: call.clone(),
+            tool: "skill".into(),
+            args: json!({ "name": name }),
+            parent: None,
+        }),
+        0,
+    );
+    let fixture =
+        crate::luau_fixture(heiko_luau_plugins::names::SKILLS, "skill");
+    let text = if found {
+        fixture["text"].as_str().unwrap_or_default().to_owned()
+    } else {
+        "There is no skill \"deploy-prod\". The skills are: code-review, \
+         release-notes."
+            .to_owned()
+    };
+    let details = found.then(|| {
+        json!({
+            "plugin": heiko_luau_plugins::names::SKILLS,
+            "value": fixture["value"],
+            "step": fixture["step"],
+            "kind": "look",
+        })
+    });
+    let _ = ws.apply(
+        &HostUpdate::Event(RunEvent::ToolEnd {
+            run: run.clone(),
+            call_id: call,
+            output: Arc::new(heiko_agent::tool::ToolOutput {
+                details,
+                ..heiko_agent::tool::ToolOutput::text(text)
+            }),
+            is_error: !found,
+            parent: None,
+        }),
+        0,
+    );
+    let _ = ws.navigate(Route::Run(run));
+}
+
+fn open_todo(ws: &mut HeadlessWorkspace) {
+    ensure_retry_after(ws);
+    let run = run_id();
+    if has_tool_call(ws, &run, "call_todo_1") {
+        let _ = ws.navigate(Route::Run(run));
+        return;
+    }
+    let empty = ws
+        .synced
+        .runs
+        .iter()
+        .find(|r| r.id == run)
+        .is_some_and(|r| r.items.is_empty());
+    if empty {
+        seed_turn(ws, &run, 1, 15_400);
+    }
+    let calls = [
+        (
+            "issue_create",
+            json!({ "title": "Log malformed headers once per run" }),
+            "Created is-4974: Log malformed headers once per run",
+        ),
+        (
+            "issue_propose",
+            json!({
+                "id": "is-4974",
+                "to": "blocked",
+                "reason": "is-0cad",
+            }),
+            "Asked to move is-4974 to Blocked",
+        ),
+        (
+            "todo_write",
+            json!({
+                "items": [
+                    {
+                        "text": "Find where the loop reads the header",
+                        "status": "done",
+                    },
+                    {
+                        "text": "Pass the parsed header to the retry policy",
+                        "status": "doing",
+                    },
+                    {
+                        "text": "Cap the wait at the policy's longest delay",
+                        "status": "todo",
+                    },
+                    {
+                        "text": "Add tests against the fake server",
+                        "status": "todo",
+                    },
+                ]
+            }),
+            "4 items (1 done, 1 in progress)",
+        ),
+    ];
+    for n in [2, 0, 1] {
+        let (tool, args, text) = calls[n].clone();
+        let call = format!("call_todo_{}", n + 1);
+        let _ = ws.apply(
+            &HostUpdate::Event(RunEvent::ToolStart {
+                run: run.clone(),
+                call_id: call.clone(),
+                tool: tool.into(),
+                args,
+                parent: None,
+            }),
+            0,
+        );
+        let _ = ws.apply(
+            &HostUpdate::Event(RunEvent::ToolEnd {
+                run: run.clone(),
+                call_id: call,
+                output: Arc::new(heiko_agent::tool::ToolOutput::text(
+                    text.to_owned(),
+                )),
+                is_error: false,
+                parent: None,
+            }),
+            0,
+        );
+    }
+    for plugin in [
+        heiko_luau_plugins::names::ISSUES,
+        heiko_luau_plugins::names::TODO,
+    ] {
+        let fixture = crate::luau_fixture(plugin, "note");
+        for body in crate::luau_records_of(plugin, &fixture) {
+            let _ = ws.apply(
+                &HostUpdate::PluginFold {
+                    run: run.clone(),
+                    plugin: heiko_luau_plugins::NAME.into(),
+                    body,
+                },
+                0,
+            );
+        }
+    }
+    let _ = ws.navigate(Route::Run(run));
+}
+
+fn open_watcher(ws: &mut HeadlessWorkspace, shown: &'static str) {
+    ensure_retry_after(ws);
+    let run = run_id();
+    let fixture =
+        crate::luau_fixture(heiko_luau_plugins::names::WATCHER, shown);
+    let record = heiko_luau_plugins::Record::View {
+        plugin: heiko_luau_plugins::names::WATCHER.into(),
+        view: fixture["view"].clone(),
+    };
+    let _ = ws.apply(
+        &HostUpdate::PluginFold {
+            run: run.clone(),
+            plugin: heiko_luau_plugins::NAME.into(),
+            body: serde_json::to_value(record).expect("plain JSON"),
+        },
+        0,
+    );
+    let _ = ws.navigate(Route::Run(run));
 }
 
 /// Opens the named screen on `ws`, returning `false` if no screen has that name.

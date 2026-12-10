@@ -3,6 +3,7 @@
 
 use std::{
     collections::{HashMap, HashSet},
+    path::{Path, PathBuf},
     sync::{Arc, Mutex},
 };
 
@@ -68,8 +69,16 @@ impl ShellLayout {
 #[serde(rename_all = "snake_case", tag = "screen", content = "id")]
 pub enum ShellRoute {
     Inbox,
+    Issues,
+    Issue(String),
+    Runs,
+    More,
     NewRun,
     Run(RunId),
+    Plan(RunId),
+    PullRequest(RunId),
+    Compare { main: RunId, fork: RunId },
+    Plugin { plugin: String, page: String },
     History,
     Models,
     Plugins,
@@ -79,17 +88,51 @@ pub enum ShellRoute {
 }
 
 impl ShellRoute {
-    /// Parses a route slug such as `"inbox"`, `"new_run"`, `"run:run-1"`, `"history"`.
+    /// Parses a route slug such as `"inbox"`, `"issues"`, `"new_run"`, `"run:run-1"`, `"history"`.
     pub fn parse(raw: &str) -> Option<Self> {
-        if let Some(id) = raw.strip_prefix("run:") {
-            let trimmed = id.trim();
-            if trimmed.is_empty() {
-                return None;
-            }
-            return Some(Self::Run(trimmed.to_owned()));
+        let trimmed = raw.trim();
+        if let Some(id) = trimmed.strip_prefix("run:") {
+            let id = id.trim();
+            return (!id.is_empty()).then(|| Self::Run(id.to_owned()));
         }
-        match raw.trim() {
+        if let Some(id) = trimmed.strip_prefix("issue:") {
+            let id = id.trim();
+            return (!id.is_empty()).then(|| Self::Issue(id.to_owned()));
+        }
+        if let Some(id) = trimmed.strip_prefix("plan:") {
+            let id = id.trim();
+            return (!id.is_empty()).then(|| Self::Plan(id.to_owned()));
+        }
+        if let Some(id) = trimmed
+            .strip_prefix("pull_request:")
+            .or_else(|| trimmed.strip_prefix("pr:"))
+        {
+            let id = id.trim();
+            return (!id.is_empty()).then(|| Self::PullRequest(id.to_owned()));
+        }
+        if let Some(pair) = trimmed.strip_prefix("compare:") {
+            let (main, fork) = pair.split_once("..")?;
+            let (main, fork) = (main.trim(), fork.trim());
+            return (!main.is_empty() && !fork.is_empty()).then(|| {
+                Self::Compare {
+                    main: main.to_owned(),
+                    fork: fork.to_owned(),
+                }
+            });
+        }
+        if let Some(rest) = trimmed.strip_prefix("plugin:") {
+            let (plugin, page) = rest.split_once('/').unwrap_or((rest, ""));
+            let plugin = plugin.trim();
+            return (!plugin.is_empty()).then(|| Self::Plugin {
+                plugin: plugin.to_owned(),
+                page: page.trim().to_owned(),
+            });
+        }
+        match trimmed {
             "inbox" => Some(Self::Inbox),
+            "issues" => Some(Self::Issues),
+            "runs" => Some(Self::Runs),
+            "more" => Some(Self::More),
             "new_run" | "new-run" | "new" => Some(Self::NewRun),
             "history" => Some(Self::History),
             "models" => Some(Self::Models),
@@ -105,8 +148,22 @@ impl ShellRoute {
     pub fn slug(&self) -> String {
         match self {
             Self::Inbox => "inbox".to_owned(),
+            Self::Issues => "issues".to_owned(),
+            Self::Issue(id) => format!("issue:{id}"),
+            Self::Runs => "runs".to_owned(),
+            Self::More => "more".to_owned(),
             Self::NewRun => "new_run".to_owned(),
             Self::Run(id) => format!("run:{id}"),
+            Self::Plan(id) => format!("plan:{id}"),
+            Self::PullRequest(id) => format!("pull_request:{id}"),
+            Self::Compare { main, fork } => format!("compare:{main}..{fork}"),
+            Self::Plugin { plugin, page } => {
+                if page.is_empty() {
+                    format!("plugin:{plugin}")
+                } else {
+                    format!("plugin:{plugin}/{page}")
+                }
+            }
             Self::History => "history".to_owned(),
             Self::Models => "models".to_owned(),
             Self::Plugins => "plugins".to_owned(),
@@ -120,8 +177,16 @@ impl ShellRoute {
     pub fn title(&self) -> &'static str {
         match self {
             Self::Inbox => "Inbox",
+            Self::Issues => "Issues",
+            Self::Issue(_) => "Issue",
+            Self::Runs => "Runs",
+            Self::More => "More",
             Self::NewRun => "New run",
             Self::Run(_) => "Run",
+            Self::Plan(_) => "Run plan",
+            Self::PullRequest(_) => "Pull request",
+            Self::Compare { .. } => "Compare forks",
+            Self::Plugin { .. } => "Plugin",
             Self::History => "History",
             Self::Models => "Models",
             Self::Plugins => "Plugins",
@@ -130,6 +195,23 @@ impl ShellRoute {
             Self::Pairing => "Pairing",
         }
     }
+}
+
+/// Host-local desktop action requested by the Rune shell or a plugin.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case", tag = "action", content = "target")]
+pub enum DesktopAction {
+    OpenUrl(String),
+    RevealPath(PathBuf),
+    OpenPath(PathBuf),
+    OpenInEditor {
+        dir: PathBuf,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        file: Option<PathBuf>,
+    },
+    OpenTerminal {
+        dir: PathBuf,
+    },
 }
 
 /// Lifecycle state of a run shown in the sidebar and run header.
@@ -379,7 +461,7 @@ fn format_byte_size(bytes: usize) -> String {
     }
 }
 
-fn image_mime_for_path(path: &std::path::Path) -> Option<&'static str> {
+fn image_mime_for_path(path: &Path) -> Option<&'static str> {
     let ext = path.extension()?.to_str()?.to_ascii_lowercase();
     match ext.as_str() {
         "png" => Some("image/png"),
@@ -511,8 +593,8 @@ pub struct RuneShellState {
     /// Set when the user submits a new run from `Route::NewRun` so the next
     /// arriving `HostUpdate::Run` navigates directly into that run.
     pub pending_open_new_run: bool,
-    /// URLs or local paths requested to open externally (e.g. OAuth sign-in).
-    pub open_urls: Vec<String>,
+    /// Typed desktop host actions requested by the UI or plugins (URLs, editor, terminal, file reveal).
+    pub desktop_actions: Vec<DesktopAction>,
     /// Strings requested to copy to the system clipboard (`Request::Copy`).
     pub pending_clipboard: Vec<String>,
     /// Whether the shell renders a centered 390×844 phone preview inside a
@@ -582,7 +664,7 @@ impl RuneShellState {
             fetched_trees: Arc::new(Mutex::new(HashMap::new())),
             pending_fetches: Arc::new(Mutex::new(Vec::new())),
             pending_open_new_run: false,
-            open_urls: Vec::new(),
+            desktop_actions: Vec::new(),
             pending_clipboard: Vec::new(),
             phone_preview: false,
             window_size: (viewport_width, 900.0),
@@ -690,6 +772,17 @@ impl RuneShellState {
         self.workspace_backed = true;
         self.update_workspace(|ws| {
             let events = ws.navigate(route);
+            ((), events)
+        });
+        self.overlay.dismiss();
+    }
+
+    /// Switches to a top-level phone [`Tab`](heiko_ui_state::route::Tab),
+    /// clearing back history so the tab opens at root.
+    pub fn switch_workspace_tab(&mut self, tab: heiko_ui_state::route::Tab) {
+        self.workspace_backed = true;
+        self.update_workspace(|ws| {
+            let events = ws.switch_tab(tab);
             ((), events)
         });
         self.overlay.dismiss();
@@ -824,9 +917,14 @@ impl RuneShellState {
         std::mem::take(&mut self.pending_workspace_events)
     }
 
-    /// Drains URLs / paths requested to open externally.
-    pub fn take_open_urls(&mut self) -> Vec<String> {
-        std::mem::take(&mut self.open_urls)
+    /// Queues a host-local [`DesktopAction`] (e.g. open URL, editor, or terminal).
+    pub fn push_desktop_action(&mut self, action: DesktopAction) {
+        self.desktop_actions.push(action);
+    }
+
+    /// Drains queued [`DesktopAction`]s requested by the UI or plugins.
+    pub fn take_desktop_actions(&mut self) -> Vec<DesktopAction> {
+        std::mem::take(&mut self.desktop_actions)
     }
 
     /// Drains text strings queued to copy to the system clipboard.
@@ -1167,10 +1265,15 @@ impl RuneShellState {
                     1.0
                 };
                 self.viewport_width = clamped;
-                let next = ShellLayout::from_width(clamped);
+                let effective =
+                    if self.phone_preview { 390.0 } else { clamped };
+                let next = ShellLayout::from_width(effective);
                 if next != self.layout {
                     self.layout = next;
-                    if self.overlay.on_resize(next.is_phone()) {
+                    if self
+                        .overlay
+                        .on_resize(self.phone_preview || next.is_phone())
+                    {
                         self.events.push(ShellEvent::PhoneDrawerChanged {
                             open: false,
                         });
@@ -1183,7 +1286,7 @@ impl RuneShellState {
             }
             ShellAction::TogglePhoneDrawer => {
                 if let Some(open) =
-                    self.overlay.toggle_phone_drawer(self.layout.is_phone())
+                    self.overlay.toggle_phone_drawer(self.is_compact())
                 {
                     self.events.push(ShellEvent::PhoneDrawerChanged { open });
                 }
@@ -1730,7 +1833,8 @@ impl RuneShellState {
 
     /// Whether the phone navigation drawer is currently visible.
     pub const fn phone_drawer_visible(&self) -> bool {
-        self.overlay.is_phone_drawer() && self.layout.is_phone()
+        self.overlay.is_phone_drawer()
+            && (self.phone_preview || self.layout.is_phone())
     }
 
     /// Number of items currently requiring attention in the Inbox / runs list.
@@ -1738,12 +1842,16 @@ impl RuneShellState {
         self.inbox.len()
     }
 
-    /// Active run when the route is [`ShellRoute::Run`], or the first run as fallback for inspector previews.
+    /// Active run when the route targets a specific run, or the first run as fallback for inspector previews.
     pub fn active_run(&self) -> Option<&RunSummary> {
-        if let ShellRoute::Run(id) = &self.route {
-            self.runs.iter().find(|r| &r.id == id)
-        } else {
-            self.runs.first()
+        match &self.route {
+            ShellRoute::Run(id)
+            | ShellRoute::Plan(id)
+            | ShellRoute::PullRequest(id)
+            | ShellRoute::Compare { main: id, .. } => {
+                self.runs.iter().find(|r| &r.id == id)
+            }
+            _ => self.runs.first(),
         }
     }
 
@@ -1887,5 +1995,69 @@ mod tests {
             state.selected_effort,
             heiko_ui_state::models::Effort::Medium
         );
+    }
+
+    #[test]
+    fn shell_route_slug_and_json_roundtrip_every_variant() {
+        let routes = [
+            ShellRoute::Inbox,
+            ShellRoute::Issues,
+            ShellRoute::Issue("is-3f2a".into()),
+            ShellRoute::Runs,
+            ShellRoute::More,
+            ShellRoute::NewRun,
+            ShellRoute::Run("run-1".into()),
+            ShellRoute::Plan("run-1".into()),
+            ShellRoute::PullRequest("run-1".into()),
+            ShellRoute::Compare {
+                main: "retry-after".into(),
+                fork: "backoff".into(),
+            },
+            ShellRoute::Plugin {
+                plugin: "heiko-memory".into(),
+                page: "notes".into(),
+            },
+            ShellRoute::History,
+            ShellRoute::Models,
+            ShellRoute::Plugins,
+            ShellRoute::Repositories,
+            ShellRoute::Setup,
+            ShellRoute::Pairing,
+        ];
+        for route in routes {
+            let slug = route.slug();
+            assert_eq!(ShellRoute::parse(&slug), Some(route.clone()), "{slug}");
+            let json = serde_json::to_string(&route).expect("serialize route");
+            let decoded: ShellRoute =
+                serde_json::from_str(&json).expect("deserialize route");
+            assert_eq!(decoded, route, "{json}");
+        }
+    }
+
+    #[test]
+    fn desktop_action_queues_drains_and_roundtrips_json() {
+        let actions = vec![
+            DesktopAction::OpenUrl("https://github.com/cfcosta/heiko".into()),
+            DesktopAction::RevealPath(PathBuf::from("/tmp/ws/repo/src/lib.rs")),
+            DesktopAction::OpenPath(PathBuf::from("/tmp/ws/repo")),
+            DesktopAction::OpenInEditor {
+                dir: PathBuf::from("/tmp/ws/repo"),
+                file: Some(PathBuf::from("/tmp/ws/repo/src/main.rs")),
+            },
+            DesktopAction::OpenTerminal {
+                dir: PathBuf::from("/tmp/ws/repo"),
+            },
+        ];
+        let mut state = RuneShellState::default();
+        for act in &actions {
+            let encoded =
+                serde_json::to_string(act).expect("serialize DesktopAction");
+            let decoded: DesktopAction = serde_json::from_str(&encoded)
+                .expect("deserialize DesktopAction");
+            assert_eq!(&decoded, act);
+            state.push_desktop_action(decoded);
+        }
+        assert_eq!(state.take_desktop_actions(), actions);
+        assert!(state.take_desktop_actions().is_empty());
     }
 }

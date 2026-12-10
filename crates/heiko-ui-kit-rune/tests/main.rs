@@ -823,3 +823,173 @@ fn working_status_icon_animates_smoothly_and_keeps_base_footprint() {
         (IconSize::BASE.0, IconSize::BASE.0)
     );
 }
+
+#[test]
+fn multi_file_diff_left_rule_strip_and_status_dot_render_without_overflow() {
+    use heiko_ui_kit_rune::{
+        components::{attention_dot, left_rule_strip, status_dot},
+        diff::{
+            DiffFileView,
+            file_diff_card,
+            multi_file_diff,
+            parse_files,
+            unified_diff,
+        },
+        theme::size,
+    };
+
+    const PATCH: &str = "\
+diff --git a/crates/heiko-ai/src/retry.rs b/crates/heiko-ai/src/retry.rs
+--- a/crates/heiko-ai/src/retry.rs
++++ b/crates/heiko-ai/src/retry.rs
+@@ -27,4 +27,5 @@ impl RetryPolicy {
+ pub fn delay(&self, attempt: u32, hint: Option<Duration>) -> Duration {
+-    self.base * attempt
++    hint.unwrap_or_else(|| self.base * 2u32.pow(attempt.min(6))).min(self.max_delay)
+ }
+diff --git a/crates/heiko-ai/tests/retry_after.rs b/crates/heiko-ai/tests/retry_after.rs
+new file mode 100644
+--- /dev/null
++++ b/crates/heiko-ai/tests/retry_after.rs
+@@ -0,0 +1,3 @@
++#[test]
++fn honors_seconds() {
++}
+";
+
+    for (width, height) in [(1200.0_f32, 900.0_f32), (390.0_f32, 844.0_f32)] {
+        let mut rt = Runtime::new(
+            width,
+            |&w: &f32, _| {
+                let t = Theme::heiko();
+                let parsed = parse_files(PATCH);
+                let entries = [
+                    DiffFileView::with_attribution(&parsed[0], "retry-after"),
+                    DiffFileView::new(&parsed[1]),
+                ];
+                col()
+                    .w(w)
+                    .padding(sp(3.0))
+                    .gap(sp(3.0))
+                    .fill(t.bg)
+                    .child(
+                        row()
+                            .gap(sp(2.0))
+                            .child(status_dot(t.red, &t).key("conflict-dot"))
+                            .child(attention_dot(&t).key("attention-dot")),
+                    )
+                    .child(
+                        left_rule_strip(
+                            t.red,
+                            text("Conflict in crates/heiko-ai/src/retry.rs (auth-fix × ui-cards)")
+                                .color(t.text)
+                                .wrap(),
+                            &t,
+                        )
+                        .key("conflict-strip"),
+                    )
+                    .child(multi_file_diff(&entries, &t).key("multi-diff"))
+                    .child(
+                        file_diff_card(entries[0], &t).key("single-file-card"),
+                    )
+                    .child(
+                        unified_diff(
+                            "@@ -1,2 +1,2 @@\n-let old = 1;\n+let new = 2;\n",
+                            Some("src/lib.rs"),
+                            &t,
+                        )
+                        .key("single-unified"),
+                    )
+            },
+            (width, height),
+            Env::new(true, 1.0),
+        );
+        register_fonts(&mut rt);
+        rt.frame(0.0);
+
+        assert_within_width(
+            &rt,
+            &[
+                "conflict-dot",
+                "attention-dot",
+                "conflict-strip",
+                "multi-diff",
+                "single-file-card",
+                "single-unified",
+            ],
+            width,
+        );
+
+        let dot_a = rt.presented("conflict-dot").unwrap().0;
+        let dot_b = rt.presented("attention-dot").unwrap().0;
+        assert_eq!((dot_a[2], dot_a[3]), (size::DOT, size::DOT));
+        assert_eq!((dot_a[2], dot_a[3]), (dot_b[2], dot_b[3]));
+
+        let texts: Vec<String> =
+            rt.elements().into_iter().filter_map(|e| e.text).collect();
+        assert!(
+            texts.iter().any(|s| s.contains("@@ -27,4 +27,5 @@")),
+            "hunk header should render: {texts:?}"
+        );
+        assert!(
+            texts.iter().any(|s| s == "retry-after"),
+            "run attribution should render: {texts:?}"
+        );
+    }
+}
+
+#[hegel::test(test_cases = 60)]
+fn arbitrary_unified_diffs_render_within_phone_and_desktop_bounds(
+    tc: TestCase,
+) {
+    use heiko_ui_kit_rune::diff::unified_diff;
+
+    let file_count = tc.draw(gs::integers::<usize>().min_value(1).max_value(3));
+    let width = tc.draw(gs::sampled_from(vec![390.0_f32, 1200.0_f32]));
+    let mut patch = String::new();
+    for idx in 0..file_count {
+        let lines_n =
+            tc.draw(gs::integers::<usize>().min_value(1).max_value(8));
+        let mut body = String::new();
+        let (mut old_n, mut new_n) = (0usize, 0usize);
+        for _ in 0..lines_n {
+            let content =
+                tc.draw(gs::text().codec("ascii").min_size(0).max_size(96));
+            let clean = content.replace(['\n', '\r'], " ");
+            match tc.draw(gs::integers::<u8>().max_value(2)) {
+                0 => {
+                    body.push_str(&format!(" {clean}\n"));
+                    old_n += 1;
+                    new_n += 1;
+                }
+                1 => {
+                    body.push_str(&format!("+{clean}\n"));
+                    new_n += 1;
+                }
+                _ => {
+                    body.push_str(&format!("-{clean}\n"));
+                    old_n += 1;
+                }
+            }
+        }
+        patch.push_str(&format!(
+            "diff --git a/src/mod_{idx}.rs b/src/mod_{idx}.rs\n--- a/src/mod_{idx}.rs\n+++ b/src/mod_{idx}.rs\n@@ -1,{old_n} +1,{new_n} @@\n{body}"
+        ));
+    }
+
+    let mut rt = Runtime::new(
+        (patch, width),
+        |(p, w): &(String, f32), _| {
+            let t = Theme::heiko();
+            col()
+                .w(*w)
+                .padding(sp(2.0))
+                .child(unified_diff(p, Some("src/lib.rs"), &t).key("diff"))
+        },
+        (width, 900.0),
+        Env::new(true, 1.0),
+    );
+    register_fonts(&mut rt);
+    rt.frame(0.0);
+    assert_within_width(&rt, &["diff"], width);
+}

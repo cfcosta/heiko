@@ -39,7 +39,7 @@ use heiko_ui_tree_rune::{Draw, InputSpec};
 use rune::{El, TextEdit, edit_access, text_input};
 use serde_json::Value;
 
-use crate::state::RuneShellState;
+use crate::state::{DesktopAction, RuneShellState};
 
 fn now_nanos() -> u64 {
     SystemTime::now()
@@ -524,12 +524,15 @@ pub fn apply_plugin_request(
             state.navigate_workspace(Route::Run(run));
         }
         Request::OpenUrl(url) => {
-            state.open_urls.push(url);
+            state.push_desktop_action(DesktopAction::OpenUrl(url));
         }
-        Request::Reveal(path) | Request::Open(path) => {
+        Request::Reveal(path) => {
             // Never invoke platform file-manager APIs directly in headless
-            // mode; record the path/URL so the desktop host can open it.
-            state.open_urls.push(path.display().to_string());
+            // mode; record the typed action so the desktop host can handle it.
+            state.push_desktop_action(DesktopAction::RevealPath(path));
+        }
+        Request::Open(path) => {
+            state.push_desktop_action(DesktopAction::OpenPath(path));
         }
         Request::Cancel(run) => {
             state
@@ -633,7 +636,9 @@ mod tests {
     use super::*;
 
     #[test]
-    fn copy_and_open_url_requests_queue_for_host_and_clipboard() {
+    fn copy_and_desktop_action_requests_queue_for_host_and_clipboard() {
+        use std::path::PathBuf;
+
         let mut state = RuneShellState::new_workspace(1280.0);
         apply_plugin_request(
             &mut state,
@@ -645,12 +650,31 @@ mod tests {
             "heiko-luau-plugins",
             Request::OpenUrl("https://github.com/login/device".to_owned()),
         );
+        apply_plugin_request(
+            &mut state,
+            "heiko-tools",
+            Request::Reveal(PathBuf::from("/tmp/repo/src/lib.rs")),
+        );
+        apply_plugin_request(
+            &mut state,
+            "heiko-tools",
+            Request::Open(PathBuf::from("/tmp/repo")),
+        );
         assert_eq!(state.take_clipboard(), vec!["ABCD-1234".to_owned()]);
         assert_eq!(
-            state.take_open_urls(),
-            vec!["https://github.com/login/device".to_owned()]
+            state.take_desktop_actions(),
+            vec![
+                DesktopAction::OpenUrl(
+                    "https://github.com/login/device".to_owned()
+                ),
+                DesktopAction::RevealPath(PathBuf::from(
+                    "/tmp/repo/src/lib.rs"
+                )),
+                DesktopAction::OpenPath(PathBuf::from("/tmp/repo")),
+            ]
         );
         assert!(state.take_clipboard().is_empty());
+        assert!(state.take_desktop_actions().is_empty());
     }
 
     #[test]

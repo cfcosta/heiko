@@ -708,17 +708,23 @@ pub(crate) fn project_workspace_into_shell(
 /// Projects a toolkit-free [`Route`] into a [`ShellRoute`].
 pub fn project_route(route: &Route) -> ShellRoute {
     match route {
-        Route::Inbox { .. }
-        | Route::Runs
-        | Route::More
-        | Route::Issues { .. }
-        | Route::Issue { .. }
-        | Route::Plugin { .. } => ShellRoute::Inbox,
+        Route::Inbox { .. } => ShellRoute::Inbox,
+        Route::Issues { .. } => ShellRoute::Issues,
+        Route::Issue { issue } => ShellRoute::Issue(issue.clone()),
+        Route::Runs => ShellRoute::Runs,
+        Route::More => ShellRoute::More,
         Route::NewRun => ShellRoute::NewRun,
-        Route::Run(id)
-        | Route::Plan(id)
-        | Route::PullRequest(id)
-        | Route::Compare { main: id, .. } => ShellRoute::Run(id.0.to_string()),
+        Route::Run(id) => ShellRoute::Run(id.0.to_string()),
+        Route::Plan(id) => ShellRoute::Plan(id.0.to_string()),
+        Route::PullRequest(id) => ShellRoute::PullRequest(id.0.to_string()),
+        Route::Compare { main, fork } => ShellRoute::Compare {
+            main: main.0.to_string(),
+            fork: fork.0.to_string(),
+        },
+        Route::Plugin { plugin, page, .. } => ShellRoute::Plugin {
+            plugin: plugin.clone(),
+            page: page.clone(),
+        },
         Route::History => ShellRoute::History,
         Route::Models => ShellRoute::Models,
         Route::Plugins => ShellRoute::Plugins,
@@ -732,8 +738,25 @@ pub fn project_route(route: &Route) -> ShellRoute {
 pub fn shell_route_to_workspace(route: &ShellRoute) -> Route {
     match route {
         ShellRoute::Inbox => Route::inbox(),
+        ShellRoute::Issues => Route::board(),
+        ShellRoute::Issue(issue) => Route::issue(issue.clone()),
+        ShellRoute::Runs => Route::Runs,
+        ShellRoute::More => Route::More,
         ShellRoute::NewRun => Route::NewRun,
         ShellRoute::Run(id) => Route::Run(AgentRunId(id.as_str().into())),
+        ShellRoute::Plan(id) => Route::Plan(AgentRunId(id.as_str().into())),
+        ShellRoute::PullRequest(id) => {
+            Route::PullRequest(AgentRunId(id.as_str().into()))
+        }
+        ShellRoute::Compare { main, fork } => Route::Compare {
+            main: AgentRunId(main.as_str().into()),
+            fork: AgentRunId(fork.as_str().into()),
+        },
+        ShellRoute::Plugin { plugin, page } => Route::Plugin {
+            plugin: plugin.clone(),
+            page: page.clone(),
+            params: Default::default(),
+        },
         ShellRoute::History => Route::History,
         ShellRoute::Models => Route::Models,
         ShellRoute::Plugins => Route::Plugins,
@@ -1584,6 +1607,9 @@ mod tests {
             } else {
                 let choices = [
                     ShellRoute::Inbox,
+                    ShellRoute::Issues,
+                    ShellRoute::Runs,
+                    ShellRoute::More,
                     ShellRoute::NewRun,
                     ShellRoute::History,
                     ShellRoute::Models,
@@ -1795,5 +1821,45 @@ mod tests {
                 .as_deref()
                 .is_some_and(|t| t.contains("Expanded body"))
         }));
+    }
+
+    #[test]
+    fn project_route_and_shell_route_to_workspace_preserve_distinct_screens() {
+        let shell_routes = [
+            ShellRoute::Inbox,
+            ShellRoute::Issues,
+            ShellRoute::Issue("is-3f2a".into()),
+            ShellRoute::Runs,
+            ShellRoute::More,
+            ShellRoute::NewRun,
+            ShellRoute::Run("retry-after".into()),
+            ShellRoute::Plan("retry-after".into()),
+            ShellRoute::PullRequest("retry-after".into()),
+            ShellRoute::Compare {
+                main: "retry-after".into(),
+                fork: "backoff".into(),
+            },
+            ShellRoute::Plugin {
+                plugin: "heiko-memory".into(),
+                page: "notes".into(),
+            },
+            ShellRoute::History,
+            ShellRoute::Models,
+            ShellRoute::Plugins,
+            ShellRoute::Repositories,
+            ShellRoute::Setup,
+            ShellRoute::Pairing,
+        ];
+        for sr in &shell_routes {
+            let ws_route = shell_route_to_workspace(sr);
+            assert_eq!(&project_route(&ws_route), sr);
+            if *sr != ShellRoute::Inbox {
+                assert_ne!(
+                    project_route(&ws_route),
+                    ShellRoute::Inbox,
+                    "{ws_route:?} must not collapse onto ShellRoute::Inbox"
+                );
+            }
+        }
     }
 }

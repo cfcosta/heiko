@@ -6,6 +6,7 @@
 
 pub mod assets;
 pub mod components;
+pub mod diff;
 pub mod input;
 pub mod pieces;
 pub mod prose;
@@ -14,7 +15,6 @@ pub mod theme;
 
 pub use heiko_ui_data::{
     design,
-    diff,
     format,
     markdown,
     probe,

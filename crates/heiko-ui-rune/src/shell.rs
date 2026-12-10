@@ -235,16 +235,25 @@ fn phone_shell(s: &RuneShellState, layout: ShellLayout, t: &Theme) -> El {
         .child(phone_tab_bar(s, t))
 }
 
-fn breadcrumb_bar(s: &RuneShellState, layout: ShellLayout, t: &Theme) -> El {
-    let project_label = s
-        .selected_project
-        .as_deref()
-        .and_then(|id| s.projects.iter().find(|p| p.id == id))
-        .map(|p| p.name.clone())
-        .or_else(|| s.selected_project.clone())
-        .unwrap_or_else(|| "heiko".to_owned());
+fn format_plugin_route_title(plugin: &str, page: &str) -> String {
+    let raw = if matches!(page, "" | "index" | "home" | "main") {
+        plugin.strip_prefix("heiko-").unwrap_or(plugin)
+    } else {
+        page
+    };
+    let mut chars = raw.chars();
+    match chars.next() {
+        Some(first) => {
+            let mut out = first.to_uppercase().to_string();
+            out.push_str(chars.as_str());
+            out.replace(['-', '_'], " ")
+        }
+        None => plugin.to_owned(),
+    }
+}
 
-    let route_label = if s.workspace_backed {
+fn active_route_title(s: &RuneShellState) -> String {
+    if s.workspace_backed {
         s.with_workspace(|ws| match ws.route() {
             Route::Run(id) => s
                 .runs
@@ -258,25 +267,16 @@ fn breadcrumb_bar(s: &RuneShellState, layout: ShellLayout, t: &Theme) -> El {
             Route::PullRequest(_) => "Pull request".to_owned(),
             Route::Compare { .. } => "Compare forks".to_owned(),
             Route::Plugin { plugin, page, .. } => {
-                let raw = if matches!(
-                    page.as_str(),
-                    "" | "index" | "home" | "main"
-                ) {
-                    plugin.strip_prefix("heiko-").unwrap_or(plugin)
+                format_plugin_route_title(plugin, page)
+            }
+            other => {
+                let title = other.title();
+                if title.is_empty() {
+                    s.route.title().to_owned()
                 } else {
-                    page.as_str()
-                };
-                let mut chars = raw.chars();
-                match chars.next() {
-                    Some(first) => {
-                        let mut out = first.to_uppercase().to_string();
-                        out.push_str(chars.as_str());
-                        out.replace(['-', '_'], " ")
-                    }
-                    None => plugin.clone(),
+                    title.to_owned()
                 }
             }
-            _ => s.route.title().to_owned(),
         })
     } else {
         match &s.route {
@@ -286,9 +286,25 @@ fn breadcrumb_bar(s: &RuneShellState, layout: ShellLayout, t: &Theme) -> El {
                 .find(|r| &r.id == id)
                 .map(|r| r.title.clone())
                 .unwrap_or_else(|| id.clone()),
+            ShellRoute::Issue(issue) => format!("Issues / {issue}"),
+            ShellRoute::Plugin { plugin, page } => {
+                format_plugin_route_title(plugin, page)
+            }
             other => other.title().to_owned(),
         }
-    };
+    }
+}
+
+fn breadcrumb_bar(s: &RuneShellState, layout: ShellLayout, t: &Theme) -> El {
+    let project_label = s
+        .selected_project
+        .as_deref()
+        .and_then(|id| s.projects.iter().find(|p| p.id == id))
+        .map(|p| p.name.clone())
+        .or_else(|| s.selected_project.clone())
+        .unwrap_or_else(|| "heiko".to_owned());
+
+    let route_label = active_route_title(s);
 
     let mut actions: Vec<El> = Vec::new();
     let is_run = matches!(s.route, ShellRoute::Run(_));
@@ -603,10 +619,12 @@ fn sidebar(s: &RuneShellState, width: f32, in_drawer: bool, t: &Theme) -> El {
                     continue;
                 }
                 let link = entry.to.clone();
+                let target_route = link_to_route(s, plugin, link.clone());
+                let is_active = ws_route == target_route;
                 let label = entry.label.clone();
                 let trailing = entry.detail.map(|d| pieces::row_meta(d, t));
                 sec = sec.child(
-                    pieces::side_row(None, &label, trailing, false, t)
+                    pieces::side_row(None, &label, trailing, is_active, t)
                         .key(format!("{key_prefix}nav-plugin-{plugin}-{idx}"))
                         .role("button")
                         .label(label)
@@ -635,10 +653,12 @@ fn sidebar(s: &RuneShellState, width: f32, in_drawer: bool, t: &Theme) -> El {
                 ShellRoute::Repositories,
                 t,
             ))
-            .child(sidebar_static_item(
+            .child(sidebar_nav_item(
                 format!("{key_prefix}nav-issues"),
                 "Issues",
                 Some(pieces::row_meta("3", t)),
+                matches!(s.route, ShellRoute::Issues | ShellRoute::Issue(_)),
+                ShellRoute::Issues,
                 t,
             ))
             .child(sidebar_static_item(
@@ -739,6 +759,7 @@ fn sidebar(s: &RuneShellState, width: f32, in_drawer: bool, t: &Theme) -> El {
             t,
         ));
     if s.workspace_backed {
+        let ws_route = s.with_workspace(|ws| ws.route().clone());
         for (idx, (plugin, entry)) in
             contributions_by(s, points::EVERYWHERE, &AtApp)
                 .into_iter()
@@ -748,10 +769,12 @@ fn sidebar(s: &RuneShellState, width: f32, in_drawer: bool, t: &Theme) -> El {
                 continue;
             }
             let link = entry.to.clone();
+            let target_route = link_to_route(s, plugin, link.clone());
+            let is_active = ws_route == target_route;
             let label = entry.label.clone();
             let trailing = entry.detail.map(|d| pieces::row_meta(d, t));
             bottom_nav = bottom_nav.child(
-                pieces::side_row(None, &label, trailing, false, t)
+                pieces::side_row(None, &label, trailing, is_active, t)
                     .key(format!("{key_prefix}nav-app-{plugin}-{idx}"))
                     .role("button")
                     .label(label)
@@ -930,6 +953,8 @@ fn phone_header(s: &RuneShellState, t: &Theme) -> El {
             .role("button")
             .label("Back")
             .focusable(true)
+            .shrink()
+            .min_w(0.0)
             .center_y()
             .gap(sp(1.5))
             .h(size::ICON_BUTTON_TOUCH)
@@ -942,9 +967,11 @@ fn phone_header(s: &RuneShellState, t: &Theme) -> El {
             })
             .child(icon(Icon::Back, IconSize::LARGE, t.text_soft))
             .child(
-                text(s.route.title())
+                text(active_route_title(s))
                     .font(text_style(Type::PHONE_BAR))
                     .color(t.bright)
+                    .shrink()
+                    .min_w(0.0)
                     .truncate(),
             )
     } else {
@@ -953,6 +980,8 @@ fn phone_header(s: &RuneShellState, t: &Theme) -> El {
             .role("button")
             .label("Menu")
             .focusable(true)
+            .shrink()
+            .min_w(0.0)
             .center_y()
             .gap(sp(2.0))
             .h(size::ICON_BUTTON_TOUCH)
@@ -965,6 +994,8 @@ fn phone_header(s: &RuneShellState, t: &Theme) -> El {
                 text(project_name)
                     .font(text_style(Type::PHONE_BAR))
                     .color(t.bright)
+                    .shrink()
+                    .min_w(0.0)
                     .truncate(),
             )
             .child(icon(Icon::Down, IconSize::SMALL, t.dim))
@@ -1029,13 +1060,97 @@ fn phone_header(s: &RuneShellState, t: &Theme) -> El {
         .child(right)
 }
 
+#[derive(Clone)]
+enum PhoneTabTarget {
+    Shell(ShellAction),
+    ShellTab(ShellRoute),
+    WorkspaceTab(heiko_ui_state::route::Tab),
+}
+
+impl PhoneTabTarget {
+    fn activate(self, state: &mut RuneShellState) {
+        match self {
+            Self::Shell(action) => state.apply(action),
+            Self::ShellTab(route) => {
+                state.apply(ShellAction::Navigate(route));
+                state.back_stack.clear();
+            }
+            Self::WorkspaceTab(tab) => state.switch_workspace_tab(tab),
+        }
+    }
+}
+
 fn phone_tab_bar(s: &RuneShellState, t: &Theme) -> El {
-    let active_run_route = s
-        .runs
-        .first()
-        .map(|r| ShellRoute::Run(r.id.clone()))
-        .unwrap_or(ShellRoute::History);
     let attention = s.attention_count();
+    let drawer = s.overlay.is_phone_drawer();
+    let (
+        (inbox_active, inbox_target),
+        (issues_active, issues_target),
+        (runs_active, runs_target),
+        (more_active, more_target),
+    ) = if s.workspace_backed {
+        let active_tab = s.with_workspace(|ws| ws.route().tab());
+        (
+            (
+                !drawer && active_tab == heiko_ui_state::route::Tab::Inbox,
+                PhoneTabTarget::WorkspaceTab(heiko_ui_state::route::Tab::Inbox),
+            ),
+            (
+                !drawer && active_tab == heiko_ui_state::route::Tab::Issues,
+                PhoneTabTarget::WorkspaceTab(
+                    heiko_ui_state::route::Tab::Issues,
+                ),
+            ),
+            (
+                !drawer && active_tab == heiko_ui_state::route::Tab::Runs,
+                PhoneTabTarget::WorkspaceTab(heiko_ui_state::route::Tab::Runs),
+            ),
+            (
+                drawer || active_tab == heiko_ui_state::route::Tab::More,
+                PhoneTabTarget::Shell(ShellAction::TogglePhoneDrawer),
+            ),
+        )
+    } else {
+        (
+            (
+                !drawer && s.route == ShellRoute::Inbox,
+                PhoneTabTarget::ShellTab(ShellRoute::Inbox),
+            ),
+            (
+                !drawer
+                    && matches!(
+                        s.route,
+                        ShellRoute::Issues | ShellRoute::Issue(_)
+                    ),
+                PhoneTabTarget::ShellTab(ShellRoute::Issues),
+            ),
+            (
+                !drawer
+                    && matches!(
+                        s.route,
+                        ShellRoute::Runs
+                            | ShellRoute::Run(_)
+                            | ShellRoute::NewRun
+                            | ShellRoute::Plan(_)
+                            | ShellRoute::PullRequest(_)
+                            | ShellRoute::Compare { .. }
+                    ),
+                PhoneTabTarget::ShellTab(ShellRoute::Runs),
+            ),
+            (
+                drawer
+                    || matches!(
+                        s.route,
+                        ShellRoute::More
+                            | ShellRoute::History
+                            | ShellRoute::Plugins
+                            | ShellRoute::Models
+                            | ShellRoute::Repositories
+                    ),
+                PhoneTabTarget::Shell(ShellAction::TogglePhoneDrawer),
+            ),
+        )
+    };
 
     row()
         .key("phone-tabbar")
@@ -1053,17 +1168,17 @@ fn phone_tab_bar(s: &RuneShellState, t: &Theme) -> El {
             Icon::Note,
             "Inbox",
             (attention > 0).then(|| attention.to_string()),
-            s.route == ShellRoute::Inbox,
-            ShellAction::Navigate(ShellRoute::Inbox),
+            inbox_active,
+            inbox_target,
             t,
         ))
         .child(phone_tab(
-            "tab-new-run",
+            "tab-issues",
             Icon::Runs,
             "Issues",
             None,
-            s.route == ShellRoute::NewRun,
-            ShellAction::Navigate(ShellRoute::NewRun),
+            issues_active,
+            issues_target,
             t,
         ))
         .child(phone_tab(
@@ -1071,8 +1186,8 @@ fn phone_tab_bar(s: &RuneShellState, t: &Theme) -> El {
             Icon::Goal,
             "Runs",
             None,
-            matches!(s.route, ShellRoute::Run(_) | ShellRoute::History),
-            ShellAction::Navigate(active_run_route),
+            runs_active,
+            runs_target,
             t,
         ))
         .child(phone_tab(
@@ -1080,8 +1195,8 @@ fn phone_tab_bar(s: &RuneShellState, t: &Theme) -> El {
             Icon::Plus,
             "More",
             None,
-            s.overlay.is_phone_drawer(),
-            ShellAction::TogglePhoneDrawer,
+            more_active,
+            more_target,
             t,
         ))
 }
@@ -1092,7 +1207,7 @@ fn phone_tab(
     label: &'static str,
     badge: Option<String>,
     active: bool,
-    action: ShellAction,
+    target: PhoneTabTarget,
     t: &Theme,
 ) -> El {
     let ink = if active { t.accent_text } else { t.dim };
@@ -1119,7 +1234,7 @@ fn phone_tab(
         .cursor(Cursor::Pointer)
         .motion(tok::motion::SNAPPY)
         .on_press(move |state: &mut RuneShellState| {
-            state.apply(action.clone());
+            target.clone().activate(state);
         })
         .child(top)
         .child(

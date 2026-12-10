@@ -17,6 +17,9 @@ use rune::{Key, KeyEvent, Mods};
 
 const ALL_ROUTES: &[&str] = &[
     "inbox",
+    "issues",
+    "runs",
+    "more",
     "new_run",
     "run:run-1",
     "history",
@@ -686,4 +689,236 @@ fn composer_plain_text_paste_image_file_paste_and_clear_command() {
     runner.click("composer-submit").expect("submit /clear");
     assert!(runner.state().composer_text().is_empty());
     assert!(runner.state().composer_images.is_empty());
+}
+
+#[test]
+fn phone_tab_bar_issues_tab_navigates_to_issues_board_and_never_new_run() {
+    use heiko_ui_state::{
+        catalog::{Catalog, Project},
+        route::Route,
+        update::HostUpdate,
+    };
+
+    // 1. Sample (non-workspace-backed) phone mode: "Issues" tab navigates to Issues, never NewRun.
+    let mut sample_runner = RuneScreenRunner::sample((390.0, 844.0));
+    sample_runner
+        .click("tab-issues")
+        .expect("click Issues tab in sample mode");
+    assert_eq!(sample_runner.state().route, ShellRoute::Issues);
+    assert_ne!(sample_runner.state().route, ShellRoute::NewRun);
+    assert!(sample_runner.overflow_boxes().is_empty());
+
+    // 2. Workspace-backed phone mode: all four bottom tabs route to canonical project screens.
+    let mut catalog = Catalog::default();
+    catalog
+        .projects
+        .push(Project::new("heiko", "heiko", Vec::new()));
+    let mut state = RuneShellState::new_workspace(390.0);
+    state.apply_host_update(&HostUpdate::Catalog(Box::new(catalog)), 1);
+
+    let mut runner = RuneScreenRunner::new(state, (390.0, 844.0));
+    runner
+        .click("tab-issues")
+        .expect("click Issues tab in workspace-backed mode");
+    assert_eq!(
+        runner.state().with_workspace(|ws| ws.route().clone()),
+        Route::board()
+    );
+    assert_eq!(runner.state().route, ShellRoute::Issues);
+    assert!(runner.overflow_boxes().is_empty());
+
+    runner.click("tab-runs").expect("click Runs tab");
+    assert_eq!(
+        runner.state().with_workspace(|ws| ws.route().clone()),
+        Route::Runs
+    );
+    assert_eq!(runner.state().route, ShellRoute::Runs);
+    assert!(runner.overflow_boxes().is_empty());
+
+    runner.click("tab-more").expect("click More tab");
+    assert!(
+        runner.state().overlay.is_phone_drawer(),
+        "More tab toggles phone drawer in workspace-backed mode"
+    );
+    assert!(runner.overflow_boxes().is_empty());
+    runner.click("tab-more").expect("close More drawer");
+    assert!(!runner.state().overlay.is_phone_drawer());
+
+    runner.click("tab-inbox").expect("click Inbox tab");
+    assert_eq!(
+        runner.state().with_workspace(|ws| ws.route().clone()),
+        Route::inbox()
+    );
+    assert_eq!(runner.state().route, ShellRoute::Inbox);
+    assert!(runner.overflow_boxes().is_empty());
+}
+
+#[test]
+fn compare_screen_renders_inline_diffs_and_pr_queues_typed_desktop_action() {
+    use heiko_agent::tool::RunId as AgentRunId;
+    use heiko_ui_data::diff::{DiffKind, DiffLine};
+    use heiko_ui_rune::DesktopAction;
+    use heiko_ui_state::{
+        pull_request::{Checks, PrState, PullRequest, Review},
+        route::Route,
+        update::HostUpdate,
+        view::{
+            BranchCode,
+            CodeState,
+            FileChange,
+            FileKind,
+            FileStat,
+            RunView,
+        },
+    };
+
+    let main_id = AgentRunId("retry-after".into());
+    let fork_id = AgentRunId("backoff".into());
+
+    let code = BranchCode {
+        main: vec![FileStat {
+            path: "crates/heiko-ai/src/retry.rs".into(),
+            kind: FileKind::Modified,
+            added: 4,
+            removed: 1,
+        }],
+        fork: vec![FileStat {
+            path: "crates/heiko-ai/src/retry.rs".into(),
+            kind: FileKind::Modified,
+            added: 2,
+            removed: 1,
+        }],
+        between: vec![FileChange {
+            stat: FileStat {
+                path: "crates/heiko-ai/src/retry.rs".into(),
+                kind: FileKind::Modified,
+                added: 2,
+                removed: 1,
+            },
+            lines: vec![
+                DiffLine {
+                    kind: DiffKind::Removed,
+                    text: "    self.base * attempt".into(),
+                },
+                DiffLine {
+                    kind: DiffKind::Added,
+                    text: "    self.base * 2u32.pow(attempt.min(6))".into(),
+                },
+            ],
+            numbers: vec![28, 28],
+        }],
+    };
+
+    for viewport in [(1440.0_f32, 900.0_f32), (390.0_f32, 844.0_f32)] {
+        let mut state = RuneShellState::new_workspace(viewport.0);
+        state.apply_host_update(
+            &HostUpdate::Run(Box::new(RunView::new(
+                main_id.clone(),
+                "retry-after",
+                "coder",
+                "gpt-6.2-sol",
+            ))),
+            1,
+        );
+        state.apply_host_update(
+            &HostUpdate::Run(Box::new(RunView::new(
+                fork_id.clone(),
+                "backoff",
+                "coder",
+                "gpt-6.2-sol",
+            ))),
+            2,
+        );
+        state.apply_host_update(
+            &HostUpdate::BranchCode {
+                main: main_id.clone(),
+                fork: fork_id.clone(),
+                code: CodeState::Ready(code.clone()),
+            },
+            3,
+        );
+        state.navigate_workspace(Route::Compare {
+            main: main_id.clone(),
+            fork: fork_id.clone(),
+        });
+        assert_eq!(
+            state.route,
+            ShellRoute::Compare {
+                main: "retry-after".into(),
+                fork: "backoff".into(),
+            }
+        );
+
+        let mut runner = RuneScreenRunner::new(state, viewport);
+        assert!(
+            runner
+                .elements()
+                .iter()
+                .any(|el| el.key.as_deref() == Some("compare-between-diffs")),
+            "expected inline diff container on Compare screen"
+        );
+        assert!(
+            runner.overflow_boxes().is_empty(),
+            "compare screen with inline diffs overflowed at {viewport:?}"
+        );
+
+        // Unavailable diff state renders via red left-rule strip without overflow.
+        runner.state_mut().apply_host_update(
+            &HostUpdate::BranchCode {
+                main: main_id.clone(),
+                fork: fork_id.clone(),
+                code: CodeState::Unavailable("no local checkout".into()),
+            },
+            4,
+        );
+        runner.invalidate();
+        runner.settle();
+        assert!(
+            runner
+                .elements()
+                .iter()
+                .any(|el| el.key.as_deref() == Some("compare-unavailable"))
+        );
+        assert!(runner.overflow_boxes().is_empty());
+
+        // Opened PullRequest button queues DesktopAction::OpenUrl.
+        let url = "https://github.com/cfcosta/heiko/pull/142".to_owned();
+        let pr = PullRequest {
+            repo: "cfcosta/heiko".into(),
+            repo_name: "heiko".into(),
+            head: "heiko/retry-after".into(),
+            base: "main".into(),
+            title: "Honor retry-after".into(),
+            state: PrState::Opened {
+                number: 142,
+                url: url.clone(),
+                checks: Checks::Passed,
+                review: Review::Approved,
+                mergeable: true,
+            },
+            ..PullRequest::default()
+        };
+        runner.state_mut().apply_host_update(
+            &HostUpdate::PullRequest {
+                run: main_id.clone(),
+                pr: Box::new(pr),
+            },
+            5,
+        );
+        runner
+            .state_mut()
+            .navigate_workspace(Route::PullRequest(main_id.clone()));
+        assert_eq!(
+            runner.state().route,
+            ShellRoute::PullRequest("retry-after".into())
+        );
+        runner.invalidate();
+        runner.settle();
+        assert!(runner.overflow_boxes().is_empty());
+        runner.click("pr-github-btn").expect("click Open on GitHub");
+        assert_eq!(
+            runner.state_mut().take_desktop_actions(),
+            vec![DesktopAction::OpenUrl(url)]
+        );
+    }
 }

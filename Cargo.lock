@@ -3084,6 +3084,7 @@ dependencies = [
  "heiko-chatgpt",
  "heiko-codemode-host",
  "heiko-decide",
+ "heiko-demo",
  "heiko-direnv",
  "heiko-google",
  "heiko-luau-plugins-host",

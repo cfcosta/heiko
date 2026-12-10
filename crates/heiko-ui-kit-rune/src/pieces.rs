@@ -290,11 +290,16 @@ pub fn avatar(letter: impl Into<String>, t: &Theme) -> El {
         )
 }
 
-/// Small violet dot indicating something waits on the user.
-pub fn attention_dot(t: &Theme) -> El {
+/// Small status dot in `color` (e.g. violet attention, red conflict, or dirty mark).
+pub fn status_dot(color: Color, _t: &Theme) -> El {
     el().size(size::DOT, size::DOT)
         .radius(radius::DOT)
-        .fill(t.accent_text)
+        .fill(color)
+}
+
+/// Small violet dot indicating something waits on the user.
+pub fn attention_dot(t: &Theme) -> El {
+    status_dot(t.accent_text, t)
 }
 
 // ── Status icons ──────────────────────────────────────────────────────────────
@@ -515,7 +520,14 @@ pub fn feed_row_of(glyph: El, body: El, receipt: Option<El>, t: &Theme) -> El {
         )
         .child(row().grow(1.0).min_w(0.0).child(body));
     if let Some(receipt) = receipt {
-        r = r.child(row().center_y().gap(sp(2.5)).child(receipt));
+        r = r.child(
+            row()
+                .center_y()
+                .shrink()
+                .min_w(0.0)
+                .gap(sp(2.5))
+                .child(receipt),
+        );
     }
     r
 }

@@ -25,12 +25,15 @@ use heiko_ui::{
     accounts::Credentials,
     host::{Host, HostChannels, HostConfig, HostEventsTx, HostOut},
 };
-use heiko_ui_kit_rune::assets::with_heiko_fonts;
+use heiko_ui_kit_rune::assets::{register_fonts, with_heiko_fonts};
 use heiko_ui_plugin::ProjectId;
 use heiko_ui_rune::{
+    ComposerImage,
+    DesktopAction,
     RuneShellState,
     ShellAction,
     ShellCommand,
+    ShellLayout,
     ShellRoute,
     handle_key,
     view,
@@ -38,11 +41,12 @@ use heiko_ui_rune::{
 use heiko_ui_state::{
     catalog::Catalog,
     models::ModelChoice,
+    route::Route,
     setup::SetupStep,
     update::HostUpdate,
     workspace::WorkspaceEvent,
 };
-use rune::{App, AppSpec, Tx, Waker};
+use rune::{App, AppSpec, Env, Runtime, TextEdit, Tx, Waker};
 use tokio_util::sync::CancellationToken;
 
 const DESKTOP_SIZE: (f32, f32) = (1440.0, 900.0);
@@ -59,11 +63,12 @@ subcommands:
 options:
   -h, --help            show this help message and exit
   -V, --version         print version and exit
-  --demo                open the Luau-scripted demo workspace without starting a host
+  --demo                open the demo workspace without starting a live host
   --demo-script <path>  run a custom Luau demo script (implies --demo)
   --finished            open the demo session already finished
-  --open <screen>       open a named screen (inbox, run, new_run, search, slash)
-  --phone               open at phone dimensions (390x844)
+  --steps <n>           stop the demo script after n updates
+  --open <screen>       open a named demo screen or page:<plugin>/<page>
+  --phone               open at phone dimensions (390x844), or centered phone preview with --frame
   --frame <w>x<h>       lay out at exact logical pixel dimensions
   --snap <path>         render a headless PNG snapshot via Rune tooling and exit
   --scene <name>        select a named Rune scene (inbox, new_run, run, search, slash)
@@ -105,6 +110,7 @@ struct Args {
     demo: bool,
     demo_script: Option<PathBuf>,
     finished: bool,
+    steps: Option<usize>,
     open: Option<String>,
     phone: bool,
     frame: Option<(f32, f32)>,
@@ -124,6 +130,16 @@ impl Args {
         } else {
             DESKTOP_SIZE
         }
+    }
+
+    const fn phone_preview(&self) -> bool {
+        self.phone && self.frame.is_some()
+    }
+
+    const fn uses_rich_demo(&self) -> bool {
+        self.demo
+            && self.demo_script.is_none()
+            && (self.open.is_some() || self.finished || self.steps.is_some())
     }
 
     fn rune_tooling_args(&self) -> Vec<String> {
@@ -215,6 +231,13 @@ fn parse_args(raw: &[String]) -> Result<CliOutcome, String> {
                 parsed.demo_script = Some(PathBuf::from(val));
             }
             "--finished" => parsed.finished = true,
+            "--steps" => {
+                let val = next("--steps", &mut i)?;
+                let n = val
+                    .parse::<usize>()
+                    .map_err(|_| format!("invalid --steps '{val}'"))?;
+                parsed.steps = Some(n);
+            }
             "--open" => {
                 parsed.open = Some(next("--open", &mut i)?);
             }
@@ -327,8 +350,8 @@ impl LiveBridge {
             self.events_tx.send(event);
             changed = true;
         }
-        for url in state.take_open_urls() {
-            open_external(&url);
+        for action in state.take_desktop_actions() {
+            execute_desktop_action(&action);
         }
         forward_shell_commands(state, &self.events_tx);
         changed
@@ -339,17 +362,217 @@ impl LiveBridge {
     }
 }
 
+/// In-memory plugin host driver for `heiko --demo --open <screen>` (and
+/// `--finished` / `--steps`), backed by [`heiko_demo::DemoHost`].
+struct RichDemoBridge {
+    host: Arc<heiko_demo::DemoHost>,
+    next_run: usize,
+}
+
+impl RichDemoBridge {
+    fn new(host: Arc<heiko_demo::DemoHost>) -> Self {
+        Self { host, next_run: 1 }
+    }
+
+    fn poll(&mut self, state: &mut RuneShellState, now_nanos: u64) -> bool {
+        let events = state.take_workspace_events();
+        let _ = state.drain_commands();
+        let _ = state.take_events();
+        let mut changed = false;
+        for event in events {
+            match event {
+                WorkspaceEvent::PluginFetch {
+                    plugin,
+                    key,
+                    action,
+                } => {
+                    let reply = match self.host.act(&plugin, action) {
+                        Ok(Some(value)) => value,
+                        Ok(None) => serde_json::Value::Null,
+                        Err(error) => {
+                            serde_json::json!({ "error": error.to_string() })
+                        }
+                    };
+                    state.apply_host_update(
+                        &HostUpdate::PluginFetched { plugin, key, reply },
+                        now_nanos,
+                    );
+                    changed = true;
+                }
+                WorkspaceEvent::PluginAct {
+                    plugin,
+                    action,
+                    asker,
+                } => {
+                    match self.host.act(&plugin, action) {
+                        Ok(Some(reply)) => {
+                            state.apply_host_update(
+                                &HostUpdate::PluginReply {
+                                    plugin,
+                                    reply,
+                                    asker,
+                                },
+                                now_nanos,
+                            );
+                            let catalog =
+                                self.host.catalog(heiko_demo::catalog());
+                            state.apply_host_update(
+                                &HostUpdate::Catalog(Box::new(catalog)),
+                                now_nanos,
+                            );
+                        }
+                        Ok(None) => {
+                            let catalog =
+                                self.host.catalog(heiko_demo::catalog());
+                            state.apply_host_update(
+                                &HostUpdate::Catalog(Box::new(catalog)),
+                                now_nanos,
+                            );
+                        }
+                        Err(error) => {
+                            state.apply_host_update(
+                                &HostUpdate::alert(
+                                    plugin,
+                                    format!("{error:#}"),
+                                ),
+                                now_nanos,
+                            );
+                        }
+                    }
+                    changed = true;
+                }
+                WorkspaceEvent::PluginSettings {
+                    plugin,
+                    project,
+                    settings,
+                } => {
+                    self.host.save_settings(
+                        &plugin,
+                        project.as_deref(),
+                        settings,
+                    );
+                    let catalog = self.host.catalog(heiko_demo::catalog());
+                    state.apply_host_update(
+                        &HostUpdate::Catalog(Box::new(catalog)),
+                        now_nanos,
+                    );
+                    changed = true;
+                }
+                WorkspaceEvent::Picture { picture, .. } => {
+                    state.apply_host_update(
+                        &HostUpdate::Picture {
+                            picture,
+                            data: Some(heiko_demo::upload_bytes()),
+                            error: None,
+                        },
+                        now_nanos,
+                    );
+                    changed = true;
+                }
+                WorkspaceEvent::PreviewLanding { run } => {
+                    state.apply_host_update(
+                        &HostUpdate::LandingPreview {
+                            run,
+                            preview: Ok(heiko_demo::landing_preview(false)),
+                        },
+                        now_nanos,
+                    );
+                    changed = true;
+                }
+                WorkspaceEvent::Land { run } => {
+                    self.host.landed();
+                    state.apply_host_update(
+                        &HostUpdate::Landed {
+                            run,
+                            landing: Ok(heiko_demo::landing_preview(false)),
+                        },
+                        now_nanos,
+                    );
+                    let catalog = self.host.catalog(heiko_demo::catalog());
+                    state.apply_host_update(
+                        &HostUpdate::Catalog(Box::new(catalog)),
+                        now_nanos,
+                    );
+                    changed = true;
+                }
+                WorkspaceEvent::NewRun {
+                    prompt,
+                    model,
+                    project,
+                    issue,
+                    ..
+                } => {
+                    let id = AgentRunId(
+                        format!("demo-new-{}", self.next_run).into(),
+                    );
+                    self.next_run += 1;
+                    let title = heiko_ui_state::titles::placeholder(&prompt);
+                    let repo = if project.0.is_empty() {
+                        "heiko-agent"
+                    } else {
+                        project.0.as_str()
+                    };
+                    let mut view = heiko_ui_state::view::RunView::new(
+                        id,
+                        title,
+                        "coder",
+                        &model.model,
+                    )
+                    .in_project(&project.0, repo)
+                    .started("just now");
+                    view.issue = issue;
+                    view.push_user(&prompt);
+                    view.status = heiko_ui_state::view::RunStatus::Running;
+                    state.apply_host_update(
+                        &HostUpdate::Run(Box::new(view)),
+                        now_nanos,
+                    );
+                    changed = true;
+                }
+                WorkspaceEvent::Cancel { run } => {
+                    state.apply_host_update(
+                        &HostUpdate::Event(
+                            heiko_agent::event::RunEvent::RunEnd {
+                                run,
+                                parent: None,
+                                stop: heiko_agent::event::StopReason::Cancelled,
+                                cost: 0.0,
+                            },
+                        ),
+                        now_nanos,
+                    );
+                    changed = true;
+                }
+                _ => {}
+            }
+        }
+        changed
+    }
+}
+
+enum DemoDriver {
+    Scripted(scripted_demo::ScriptedDemoHost),
+    Rich(RichDemoBridge),
+}
+
+impl DemoDriver {
+    fn poll(&mut self, state: &mut RuneShellState, now_nanos: u64) -> bool {
+        match self {
+            Self::Scripted(host) => host.poll(state, now_nanos),
+            Self::Rich(host) => host.poll(state, now_nanos),
+        }
+    }
+}
+
 static LIVE_BRIDGE: OnceLock<Mutex<Option<LiveBridge>>> = OnceLock::new();
-static SCRIPTED_DEMO: OnceLock<Mutex<Option<scripted_demo::ScriptedDemoHost>>> =
-    OnceLock::new();
+static DEMO_DRIVER: OnceLock<Mutex<Option<DemoDriver>>> = OnceLock::new();
 
 fn live_bridge_slot() -> &'static Mutex<Option<LiveBridge>> {
     LIVE_BRIDGE.get_or_init(|| Mutex::new(None))
 }
 
-fn scripted_demo_slot()
--> &'static Mutex<Option<scripted_demo::ScriptedDemoHost>> {
-    SCRIPTED_DEMO.get_or_init(|| Mutex::new(None))
+fn demo_driver_slot() -> &'static Mutex<Option<DemoDriver>> {
+    DEMO_DRIVER.get_or_init(|| Mutex::new(None))
 }
 
 fn install_live_bridge(bridge: LiveBridge) {
@@ -358,9 +581,9 @@ fn install_live_bridge(bridge: LiveBridge) {
     }
 }
 
-fn install_scripted_demo(host: scripted_demo::ScriptedDemoHost) {
-    if let Ok(mut slot) = scripted_demo_slot().lock() {
-        *slot = Some(host);
+fn install_demo_driver(driver: DemoDriver) {
+    if let Ok(mut slot) = demo_driver_slot().lock() {
+        *slot = Some(driver);
     }
 }
 
@@ -384,7 +607,7 @@ fn poll_live_bridge(
     {
         changed = true;
     }
-    if let Ok(mut slot) = scripted_demo_slot().lock()
+    if let Ok(mut slot) = demo_driver_slot().lock()
         && let Some(demo) = slot.as_mut()
         && demo.poll(state, now_nanos())
     {
@@ -394,8 +617,8 @@ fn poll_live_bridge(
         tx.copy(text);
         changed = true;
     }
-    for url in state.take_open_urls() {
-        open_external(&url);
+    for action in state.take_desktop_actions() {
+        execute_desktop_action(&action);
     }
     changed
 }
@@ -406,7 +629,7 @@ fn shutdown_live_bridge(_state: &mut RuneShellState, _tx: &mut Tx) {
     {
         bridge.shutdown();
     }
-    if let Ok(mut slot) = scripted_demo_slot().lock() {
+    if let Ok(mut slot) = demo_driver_slot().lock() {
         let _ = slot.take();
     }
 }
@@ -520,31 +743,415 @@ fn now_nanos() -> u64 {
         .unwrap_or(0)
 }
 
-fn open_external(target: &str) {
-    #[cfg(target_os = "macos")]
-    let cmd = "open";
-    #[cfg(target_os = "linux")]
-    let cmd = "xdg-open";
-    #[cfg(target_os = "windows")]
-    let cmd = "cmd";
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum DesktopPlatform {
+    Linux,
+    MacOs,
+    Windows,
+}
 
-    #[cfg(target_os = "windows")]
-    let spawn = std::process::Command::new(cmd)
-        .args(["/C", "start", "", target])
-        .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .spawn();
-    #[cfg(not(target_os = "windows"))]
-    let spawn = std::process::Command::new(cmd)
-        .arg(target)
-        .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .spawn();
+impl DesktopPlatform {
+    const fn current() -> Self {
+        if cfg!(target_os = "macos") {
+            Self::MacOs
+        } else if cfg!(target_os = "windows") {
+            Self::Windows
+        } else {
+            Self::Linux
+        }
+    }
+}
 
-    if let Err(err) = spawn {
-        eprintln!("heiko: failed to open {target}: {err}");
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+struct DesktopEnv {
+    visual: Option<String>,
+    editor: Option<String>,
+    terminal: Option<String>,
+}
+
+impl DesktopEnv {
+    fn from_process() -> Self {
+        let non_empty = |key: &str| {
+            std::env::var(key)
+                .ok()
+                .map(|v| v.trim().to_owned())
+                .filter(|v| !v.is_empty())
+        };
+        Self {
+            visual: non_empty("VISUAL"),
+            editor: non_empty("EDITOR"),
+            terminal: non_empty("TERMINAL"),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct LaunchCommand {
+    program: String,
+    args: Vec<String>,
+    current_dir: Option<PathBuf>,
+}
+
+fn split_command_words(raw: &str) -> Vec<String> {
+    let mut words = Vec::new();
+    let mut current = String::new();
+    let mut chars = raw.chars().peekable();
+    let mut in_single = false;
+    let mut in_double = false;
+    let mut active = false;
+
+    while let Some(ch) = chars.next() {
+        if in_single {
+            if ch == '\'' {
+                in_single = false;
+            } else {
+                current.push(ch);
+            }
+        } else if in_double {
+            if ch == '"' {
+                in_double = false;
+            } else if ch == '\\'
+                && matches!(chars.peek(), Some('"' | '\\' | '$' | '`'))
+            {
+                if let Some(escaped) = chars.next() {
+                    current.push(escaped);
+                }
+            } else {
+                current.push(ch);
+            }
+        } else if ch.is_whitespace() {
+            if active {
+                words.push(std::mem::take(&mut current));
+                active = false;
+            }
+        } else if ch == '\'' {
+            in_single = true;
+            active = true;
+        } else if ch == '"' {
+            in_double = true;
+            active = true;
+        } else if ch == '\\' {
+            active = true;
+            if let Some(escaped) = chars.next() {
+                current.push(escaped);
+            }
+        } else {
+            active = true;
+            current.push(ch);
+        }
+    }
+    if active {
+        words.push(current);
+    }
+    words
+}
+
+fn is_tui_editor(program: &str) -> bool {
+    matches!(
+        Path::new(program).file_name().and_then(|n| n.to_str()),
+        Some("nvim" | "vim" | "vi" | "hx" | "helix" | "nano" | "kak" | "micro")
+    )
+}
+
+fn platform_open_command(
+    platform: DesktopPlatform,
+    target: &str,
+    current_dir: Option<PathBuf>,
+) -> LaunchCommand {
+    match platform {
+        DesktopPlatform::MacOs => LaunchCommand {
+            program: "open".to_owned(),
+            args: vec![target.to_owned()],
+            current_dir,
+        },
+        DesktopPlatform::Windows => LaunchCommand {
+            program: "cmd".to_owned(),
+            args: vec![
+                "/C".to_owned(),
+                "start".to_owned(),
+                String::new(),
+                target.to_owned(),
+            ],
+            current_dir,
+        },
+        DesktopPlatform::Linux => LaunchCommand {
+            program: "xdg-open".to_owned(),
+            args: vec![target.to_owned()],
+            current_dir,
+        },
+    }
+}
+
+fn plan_desktop_action(
+    action: &DesktopAction,
+    platform: DesktopPlatform,
+    env: &DesktopEnv,
+) -> Vec<LaunchCommand> {
+    match action {
+        DesktopAction::OpenUrl(url) => {
+            vec![platform_open_command(platform, url, None)]
+        }
+        DesktopAction::OpenPath(path) => {
+            let target = path.to_string_lossy().into_owned();
+            vec![platform_open_command(platform, &target, None)]
+        }
+        DesktopAction::RevealPath(path) => match platform {
+            DesktopPlatform::MacOs => vec![LaunchCommand {
+                program: "open".to_owned(),
+                args: vec![
+                    "-R".to_owned(),
+                    path.to_string_lossy().into_owned(),
+                ],
+                current_dir: None,
+            }],
+            DesktopPlatform::Windows => vec![LaunchCommand {
+                program: "explorer.exe".to_owned(),
+                args: vec![format!("/select,{}", path.display())],
+                current_dir: None,
+            }],
+            DesktopPlatform::Linux => {
+                let dir = if path.is_dir() {
+                    path.as_path()
+                } else {
+                    path.parent()
+                        .filter(|p| !p.as_os_str().is_empty())
+                        .unwrap_or(path.as_path())
+                };
+                vec![LaunchCommand {
+                    program: "xdg-open".to_owned(),
+                    args: vec![dir.to_string_lossy().into_owned()],
+                    current_dir: None,
+                }]
+            }
+        },
+        DesktopAction::OpenInEditor { dir, file } => {
+            let target =
+                file.as_ref().unwrap_or(dir).to_string_lossy().into_owned();
+            let cwd = Some(dir.clone());
+            let mut candidates = Vec::new();
+
+            if let Some(visual) = env.visual.as_deref() {
+                let words = split_command_words(visual);
+                if let Some((prog, rest)) = words.split_first() {
+                    let mut args = rest.to_vec();
+                    args.push(target.clone());
+                    candidates.push(LaunchCommand {
+                        program: prog.clone(),
+                        args,
+                        current_dir: cwd.clone(),
+                    });
+                }
+            }
+
+            if let Some(editor) = env.editor.as_deref() {
+                let words = split_command_words(editor);
+                if let Some((prog, rest)) = words.split_first() {
+                    if is_tui_editor(prog) {
+                        let mut editor_cmd = Vec::with_capacity(rest.len() + 2);
+                        editor_cmd.push(prog.clone());
+                        editor_cmd.extend(rest.iter().cloned());
+                        editor_cmd.push(target.clone());
+
+                        if let Some(term) = env.terminal.as_deref() {
+                            let twords = split_command_words(term);
+                            if let Some((tprog, trest)) = twords.split_first() {
+                                let mut args = trest.to_vec();
+                                args.push("-e".to_owned());
+                                args.extend(editor_cmd.iter().cloned());
+                                candidates.push(LaunchCommand {
+                                    program: tprog.clone(),
+                                    args,
+                                    current_dir: cwd.clone(),
+                                });
+                            }
+                        }
+
+                        if platform == DesktopPlatform::Linux {
+                            for (term, flag) in [
+                                ("xdg-terminal-exec", None),
+                                ("ghostty", Some("-e")),
+                                ("kitty", Some("-e")),
+                                ("alacritty", Some("-e")),
+                                ("foot", None),
+                                ("x-terminal-emulator", Some("-e")),
+                            ] {
+                                let mut args = Vec::new();
+                                if let Some(flag) = flag {
+                                    args.push(flag.to_owned());
+                                }
+                                args.extend(editor_cmd.iter().cloned());
+                                candidates.push(LaunchCommand {
+                                    program: term.to_owned(),
+                                    args,
+                                    current_dir: cwd.clone(),
+                                });
+                            }
+                        }
+                    } else {
+                        let mut args = rest.to_vec();
+                        args.push(target.clone());
+                        candidates.push(LaunchCommand {
+                            program: prog.clone(),
+                            args,
+                            current_dir: cwd.clone(),
+                        });
+                    }
+                }
+            }
+
+            candidates.push(platform_open_command(platform, &target, cwd));
+            candidates
+        }
+        DesktopAction::OpenTerminal { dir } => {
+            let cwd = Some(dir.clone());
+            let dir_str = dir.to_string_lossy().into_owned();
+            let mut candidates = Vec::new();
+
+            if let Some(term) = env.terminal.as_deref() {
+                let words = split_command_words(term);
+                if let Some((prog, rest)) = words.split_first() {
+                    candidates.push(LaunchCommand {
+                        program: prog.clone(),
+                        args: rest.to_vec(),
+                        current_dir: cwd.clone(),
+                    });
+                }
+            }
+
+            match platform {
+                DesktopPlatform::Linux => {
+                    candidates.extend([
+                        LaunchCommand {
+                            program: "xdg-terminal-exec".to_owned(),
+                            args: Vec::new(),
+                            current_dir: cwd.clone(),
+                        },
+                        LaunchCommand {
+                            program: "ghostty".to_owned(),
+                            args: vec![format!(
+                                "--working-directory={dir_str}"
+                            )],
+                            current_dir: cwd.clone(),
+                        },
+                        LaunchCommand {
+                            program: "kitty".to_owned(),
+                            args: vec![
+                                "--directory".to_owned(),
+                                dir_str.clone(),
+                            ],
+                            current_dir: cwd.clone(),
+                        },
+                        LaunchCommand {
+                            program: "alacritty".to_owned(),
+                            args: vec![
+                                "--working-directory".to_owned(),
+                                dir_str.clone(),
+                            ],
+                            current_dir: cwd.clone(),
+                        },
+                        LaunchCommand {
+                            program: "foot".to_owned(),
+                            args: vec![format!(
+                                "--working-directory={dir_str}"
+                            )],
+                            current_dir: cwd.clone(),
+                        },
+                        LaunchCommand {
+                            program: "wezterm".to_owned(),
+                            args: vec![
+                                "start".to_owned(),
+                                "--cwd".to_owned(),
+                                dir_str.clone(),
+                            ],
+                            current_dir: cwd.clone(),
+                        },
+                        LaunchCommand {
+                            program: "gnome-terminal".to_owned(),
+                            args: vec![format!(
+                                "--working-directory={dir_str}"
+                            )],
+                            current_dir: cwd.clone(),
+                        },
+                        LaunchCommand {
+                            program: "konsole".to_owned(),
+                            args: vec!["--workdir".to_owned(), dir_str.clone()],
+                            current_dir: cwd.clone(),
+                        },
+                        LaunchCommand {
+                            program: "xfce4-terminal".to_owned(),
+                            args: vec![format!(
+                                "--working-directory={dir_str}"
+                            )],
+                            current_dir: cwd.clone(),
+                        },
+                        LaunchCommand {
+                            program: "x-terminal-emulator".to_owned(),
+                            args: Vec::new(),
+                            current_dir: cwd,
+                        },
+                    ]);
+                }
+                DesktopPlatform::MacOs => {
+                    for app in ["Ghostty", "iTerm", "Terminal"] {
+                        candidates.push(LaunchCommand {
+                            program: "open".to_owned(),
+                            args: vec![
+                                "-a".to_owned(),
+                                app.to_owned(),
+                                dir_str.clone(),
+                            ],
+                            current_dir: cwd.clone(),
+                        });
+                    }
+                }
+                DesktopPlatform::Windows => {
+                    candidates.push(LaunchCommand {
+                        program: "wt.exe".to_owned(),
+                        args: vec!["-d".to_owned(), dir_str],
+                        current_dir: cwd.clone(),
+                    });
+                    candidates.push(LaunchCommand {
+                        program: "cmd.exe".to_owned(),
+                        args: vec![
+                            "/C".to_owned(),
+                            "start".to_owned(),
+                            String::new(),
+                            "cmd.exe".to_owned(),
+                        ],
+                        current_dir: cwd,
+                    });
+                }
+            }
+            candidates
+        }
+    }
+}
+
+fn execute_desktop_action(action: &DesktopAction) {
+    let env = DesktopEnv::from_process();
+    let candidates =
+        plan_desktop_action(action, DesktopPlatform::current(), &env);
+    let mut last_err: Option<std::io::Error> = None;
+    for candidate in &candidates {
+        let mut cmd = std::process::Command::new(&candidate.program);
+        cmd.args(&candidate.args)
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null());
+        if let Some(dir) = &candidate.current_dir
+            && dir.is_dir()
+        {
+            cmd.current_dir(dir);
+        }
+        match cmd.spawn() {
+            Ok(_child) => return,
+            Err(err) => {
+                last_err = Some(err);
+            }
+        }
+    }
+    if let Some(err) = last_err {
+        eprintln!("heiko: failed to execute {action:?}: {err}");
     }
 }
 
@@ -563,8 +1170,6 @@ fn apply_host_out(state: &mut RuneShellState, out: HostOut) -> bool {
             true
         }
         HostOut::Steer { run, text, done } => {
-            let steered = state.with_workspace(|_| false);
-            let _ = steered;
             state.update_workspace(|ws| {
                 ws.steer(run, text);
                 ((), Vec::new())
@@ -573,16 +1178,14 @@ fn apply_host_out(state: &mut RuneShellState, out: HostOut) -> bool {
             true
         }
         HostOut::OpenUrl(url) => {
-            open_external(&url);
+            execute_desktop_action(&DesktopAction::OpenUrl(url));
             false
         }
         HostOut::ConflictsOnMain { .. } => false,
     }
 }
 
-fn acquire_instance_lock(
-    data_dir: &std::path::Path,
-) -> Result<std::fs::File, String> {
+fn acquire_instance_lock(data_dir: &Path) -> Result<std::fs::File, String> {
     heiko_ai::files::create_private_dir(data_dir).map_err(|error| {
         format!(
             "cannot create data directory {}: {error}",
@@ -609,27 +1212,283 @@ fn acquire_instance_lock(
     }
 }
 
-fn build_demo_state(
-    viewport: (f32, f32),
-    demo_script: Option<&Path>,
-    prompt: Option<String>,
-) -> anyhow::Result<(RuneShellState, scripted_demo::ScriptedDemoHost)> {
-    let mut state = RuneShellState::new_workspace(viewport.0);
-    state.window_size = viewport;
+fn parse_plugin_page_route(open: &str) -> Option<Route> {
+    let rest = open.strip_prefix("page:")?;
+    let (path, query) = rest.split_once('?').unwrap_or((rest, ""));
+    let (plugin, page) = path.split_once('/')?;
+    let params = query
+        .split('&')
+        .filter(|pair| !pair.is_empty())
+        .map(|pair| {
+            let (key, value) = pair.split_once('=').unwrap_or((pair, ""));
+            (key.to_owned(), value.to_owned())
+        })
+        .collect();
+    Some(Route::Plugin {
+        plugin: plugin.to_owned(),
+        page: page.to_owned(),
+        params,
+    })
+}
 
-    let mut host = match demo_script {
+fn new_configured_shell_state(
+    viewport: (f32, f32),
+    phone_preview: bool,
+) -> RuneShellState {
+    let layout_width = if phone_preview {
+        PHONE_SIZE.0
+    } else {
+        viewport.0
+    };
+    let mut state = RuneShellState::new_workspace(layout_width);
+    state.window_size = viewport;
+    state.phone_preview = phone_preview;
+    if phone_preview {
+        state.viewport_width = viewport.0;
+        state.layout = ShellLayout::Phone;
+    }
+    state
+}
+
+fn apply_shell_open(state: &mut RuneShellState, screen: &str) -> bool {
+    match screen {
+        "search" => {
+            state.apply(ShellAction::OpenSearch);
+            state.search_input = TextEdit::new("re".to_owned());
+            true
+        }
+        "slash" => {
+            state.set_composer_text("/");
+            true
+        }
+        _ => {
+            if let Some(route) = parse_plugin_page_route(screen) {
+                state.navigate_workspace(route);
+                return true;
+            }
+            if let Some(shell_route) = ShellRoute::parse(screen) {
+                state.apply(ShellAction::Navigate(shell_route));
+                return true;
+            }
+            false
+        }
+    }
+}
+
+fn warm_fetched_trees(
+    state: &mut RuneShellState,
+    bridge: &mut RichDemoBridge,
+    viewport: (f32, f32),
+) {
+    let now = now_nanos();
+    for _ in 0..3 {
+        let mut rt =
+            Runtime::new(state.clone(), view, viewport, Env::new(true, 1.0));
+        register_fonts(&mut rt);
+        rt.frame(0.0);
+        if !bridge.poll(state, now) {
+            break;
+        }
+    }
+}
+
+fn build_rich_demo_state(
+    args: &Args,
+) -> anyhow::Result<(RuneShellState, RichDemoBridge)> {
+    heiko::install();
+    let cores = std::thread::available_parallelism().map_or(1, usize::from);
+    heiko_luau_plugins_host::pool::set_jobs((cores / 2).max(1));
+    let _ = heiko::load_built_in_plugins();
+
+    let viewport = args.viewport_size();
+    let phone_preview = args.phone_preview();
+    let mut state = new_configured_shell_state(viewport, phone_preview);
+    let now = now_nanos();
+
+    let mut main_run = heiko_demo::retry_after();
+    if let Some(steps) = args.steps {
+        for (_, update) in heiko_demo::script().into_iter().take(steps) {
+            main_run.update(update);
+        }
+    } else if args.finished {
+        for (_, update) in heiko_demo::script() {
+            main_run.update(update);
+        }
+    } else {
+        for (_, update) in heiko_demo::script() {
+            let stop_after_turn_two = matches!(
+                &update,
+                heiko_ui_state::view::RunUpdate::Event(
+                    heiko_agent::event::RunEvent::TurnEnd { turn: 2, .. }
+                )
+            );
+            main_run.update(update);
+            if stop_after_turn_two {
+                break;
+            }
+        }
+    }
+
+    let base_catalog = heiko_demo::catalog();
+    let demo_host = Arc::new(heiko_demo::DemoHost::new(&base_catalog)?);
+    let full_catalog = demo_host.catalog(base_catalog);
+
+    state.apply_host_update(&HostUpdate::History(heiko_demo::history()), now);
+    state.apply_host_update(&HostUpdate::Run(Box::new(main_run)), now);
+    state.apply_host_update(&HostUpdate::Catalog(Box::new(full_catalog)), now);
+    state.apply_host_update(
+        &HostUpdate::PullRequest {
+            run: AgentRunId(Arc::from("mutants-triage")),
+            pr: Box::new(heiko_demo::mutants_pull_request()),
+        },
+        now,
+    );
+    state.update_workspace(|ws| {
+        heiko_demo::github_sign_in(ws, &demo_host, heiko_demo::signed_in());
+        heiko_demo::chatgpt_data(
+            ws,
+            &demo_host,
+            heiko_demo::chatgpt(heiko_demo::connected()),
+        );
+        ((), Vec::new())
+    });
+
+    if state.is_compact() {
+        state.navigate_workspace(Route::Inbox {
+            done: false,
+            item: None,
+        });
+    } else {
+        state.navigate_workspace(Route::Run(heiko_demo::run_id()));
+    }
+
+    if let Some(screen) = args.open.as_deref() {
+        open_rich_demo_screen(&mut state, &demo_host, screen)?;
+    }
+
+    let mut bridge = RichDemoBridge::new(demo_host);
+    if let Some(prompt) = args.prompt.clone() {
+        state.set_composer_text(prompt);
+        state.apply(ShellAction::SubmitPrompt);
+        bridge.poll(&mut state, now);
+    }
+
+    state.take_events();
+    state.drain_commands();
+    state.take_workspace_events();
+    warm_fetched_trees(&mut state, &mut bridge, viewport);
+    state.take_events();
+    state.drain_commands();
+
+    Ok((state, bridge))
+}
+
+fn open_rich_demo_screen(
+    state: &mut RuneShellState,
+    demo_host: &heiko_demo::DemoHost,
+    screen: &str,
+) -> anyhow::Result<()> {
+    match screen {
+        "search" => {
+            state.navigate_workspace(Route::Run(heiko_demo::run_id()));
+            state.apply(ShellAction::OpenSearch);
+            state.search_input = TextEdit::new("re".to_owned());
+            return Ok(());
+        }
+        "slash" => {
+            state.navigate_workspace(Route::Run(heiko_demo::run_id()));
+            state.set_composer_text("/");
+            return Ok(());
+        }
+        _ => {}
+    }
+
+    let opened = state.update_workspace(|ws| {
+        let ok = heiko_demo::open(screen, ws, demo_host);
+        let events = if ok && ws.route() == &ws.route().tab().route() {
+            ws.switch_tab(ws.route().tab())
+        } else {
+            Vec::new()
+        };
+        (ok, events)
+    });
+    if opened {
+        state.repo_row_menu =
+            (screen == "repository-open").then(|| "heiko-plugins".to_owned());
+        match screen {
+            "inbox-land" => state.toggle_card("rotation-jitter", "j3"),
+            "log" => state.toggle_card("retry-after", heiko_demo::LOG_CALL),
+            "status" => {
+                state.toggle_card("retry-after", heiko_demo::STATUS_CALL);
+            }
+            "show" => state.toggle_card("retry-after", heiko_demo::SHOW_CALL),
+            "diff" => state.toggle_card("retry-after", heiko_demo::DIFF_CALL),
+            "commit" => {
+                state.toggle_card("retry-after", heiko_demo::COMMIT_CALL);
+            }
+            "skill" => state.toggle_card("retry-after", "call_skill"),
+            "scheduled" => state.inspector_open = true,
+            "uploads" => {
+                let bytes = heiko_demo::upload_bytes();
+                state.apply_host_update(
+                    &HostUpdate::Picture {
+                        picture: heiko_demo::upload(),
+                        data: Some(bytes.clone()),
+                        error: None,
+                    },
+                    now_nanos(),
+                );
+                state.apply(ShellAction::AttachComposerImage(
+                    ComposerImage::from_bytes(
+                        "heiko-demo-dashboard.png",
+                        "image/png",
+                        &bytes,
+                        Some((900, 480)),
+                    ),
+                ));
+            }
+            _ => {}
+        }
+        return Ok(());
+    }
+
+    if apply_shell_open(state, screen) {
+        return Ok(());
+    }
+
+    anyhow::bail!("unknown demo screen '{screen}'");
+}
+
+fn build_demo_state(
+    args: &Args,
+) -> anyhow::Result<(RuneShellState, DemoDriver)> {
+    if args.uses_rich_demo() {
+        let (state, bridge) = build_rich_demo_state(args)?;
+        return Ok((state, DemoDriver::Rich(bridge)));
+    }
+
+    let viewport = args.viewport_size();
+    let phone_preview = args.phone_preview();
+    let mut state = new_configured_shell_state(viewport, phone_preview);
+
+    let mut host = match args.demo_script.as_deref() {
         Some(path) => scripted_demo::ScriptedDemoHost::from_file(path)?,
         None => scripted_demo::ScriptedDemoHost::default_demo()?,
     };
     host.init(&mut state, now_nanos())?;
-    if viewport.0 < 720.0 {
-        state.navigate_workspace(heiko_ui_state::route::Route::Inbox {
+    if state.is_compact() {
+        state.navigate_workspace(Route::Inbox {
             done: false,
             item: None,
         });
     }
-    if let Some(prompt) = prompt {
-        state.navigate_workspace(heiko_ui_state::route::Route::NewRun);
+    if let Some(screen) = args.open.as_deref()
+        && !apply_shell_open(&mut state, screen)
+    {
+        anyhow::bail!("unknown screen '{screen}' for scripted demo");
+    }
+    if let Some(prompt) = args.prompt.clone() {
+        state.navigate_workspace(Route::NewRun);
         state.set_composer_text(prompt);
         state.apply(ShellAction::SubmitPrompt);
         host.poll(&mut state, now_nanos());
@@ -637,17 +1496,16 @@ fn build_demo_state(
     state.take_events();
     state.drain_commands();
     state.take_workspace_events();
-    Ok((state, host))
+    Ok((state, DemoDriver::Scripted(host)))
 }
 
 fn build_live_state(
-    viewport: (f32, f32),
+    args: &Args,
     catalog: Option<Catalog>,
     signed_in: bool,
-    prompt: Option<String>,
 ) -> RuneShellState {
-    let mut state = RuneShellState::new_workspace(viewport.0);
-    state.window_size = viewport;
+    let viewport = args.viewport_size();
+    let mut state = new_configured_shell_state(viewport, args.phone_preview());
     if let Some(catalog) = catalog {
         state.apply_host_update(
             &HostUpdate::Catalog(Box::new(catalog)),
@@ -660,10 +1518,20 @@ fn build_live_state(
             ((), events)
         });
     }
+    if let Some(screen) = args.open.as_deref() {
+        if let Some(route) = parse_plugin_page_route(screen) {
+            state.navigate_workspace(route);
+        } else if !apply_shell_open(&mut state, screen) {
+            eprintln!(
+                "heiko: --open {screen} is only available with --demo \
+                 (use page:<plugin>/<page> for a live plugin page)"
+            );
+        }
+    }
     state.take_events();
     state.drain_commands();
     state.take_workspace_events();
-    if let Some(prompt) = prompt {
+    if let Some(prompt) = args.prompt.clone() {
         state.set_composer_text(prompt);
         state.apply(ShellAction::SubmitPrompt);
     }
@@ -818,13 +1686,9 @@ fn main() {
     let rune_args = args.rune_tooling_args();
 
     let initial_state = if args.demo {
-        match build_demo_state(
-            viewport,
-            args.demo_script.as_deref(),
-            args.prompt.clone(),
-        ) {
-            Ok((state, host)) => {
-                install_scripted_demo(host);
+        match build_demo_state(&args) {
+            Ok((state, driver)) => {
+                install_demo_driver(driver);
                 state
             }
             Err(error) => {
@@ -887,16 +1751,11 @@ fn main() {
                     channels,
                     instance_lock,
                 ));
-                build_live_state(
-                    viewport,
-                    Some(catalog),
-                    signed_in,
-                    args.prompt.clone(),
-                )
+                build_live_state(&args, Some(catalog), signed_in)
             }
             Err(error) => {
                 eprintln!("heiko-rune: cannot start agents: {error:#}");
-                build_live_state(viewport, None, false, args.prompt.clone())
+                build_live_state(&args, None, false)
             }
         }
     };
@@ -911,14 +1770,8 @@ fn main() {
 
 #[cfg(test)]
 mod tests {
-    use heiko_ui_kit_rune::assets::register_fonts;
-    use heiko_ui_rune::{
-        RuneScreenRunner,
-        RunnerCommand,
-        RunnerResponse,
-        ShellLayout,
-    };
-    use rune::{Env, Runtime};
+    use heiko_ui_data::probe::{ProbeRect, runs_out_rect};
+    use heiko_ui_rune::{RuneScreenRunner, RunnerCommand, RunnerResponse};
 
     use super::*;
 
@@ -927,7 +1780,7 @@ mod tests {
     }
 
     #[test]
-    fn parses_demo_phone_frame_snap_and_help_flags() {
+    fn parses_demo_steps_open_phone_frame_snap_and_help_flags() {
         assert_eq!(parse_args(&strings(&["--help"])), Ok(CliOutcome::Help));
         assert_eq!(parse_args(&strings(&["-h"])), Ok(CliOutcome::Help));
         assert_eq!(
@@ -937,6 +1790,11 @@ mod tests {
         assert_eq!(
             parse_args(&strings(&[
                 "--demo",
+                "--open",
+                "compare",
+                "--finished",
+                "--steps",
+                "9",
                 "--phone",
                 "--frame",
                 "1440x900",
@@ -945,6 +1803,9 @@ mod tests {
             ])),
             Ok(CliOutcome::Run(Args {
                 demo: true,
+                open: Some("compare".to_owned()),
+                finished: true,
+                steps: Some(9),
                 phone: true,
                 frame: Some((1440.0, 900.0)),
                 snap: Some(PathBuf::from("/tmp/out.png")),
@@ -959,25 +1820,30 @@ mod tests {
                 ..Args::default()
             }))
         );
+        assert!(parse_args(&strings(&["--steps", "abc"])).is_err());
+        assert!(parse_args(&strings(&["--steps"])).is_err());
         assert!(parse_args(&strings(&["--frame", "0x900"])).is_err());
         assert!(parse_args(&strings(&["--frame", "bad"])).is_err());
         assert!(parse_args(&strings(&["--unknown-flag"])).is_err());
     }
 
     #[test]
-    fn resolves_viewport_for_desktop_phone_and_explicit_frame() {
+    fn resolves_viewport_and_phone_preview_for_desktop_phone_and_frame() {
         assert_eq!(Args::default().viewport_size(), DESKTOP_SIZE);
+        assert!(!Args::default().phone_preview());
         let phone = Args {
             phone: true,
             ..Args::default()
         };
         assert_eq!(phone.viewport_size(), PHONE_SIZE);
+        assert!(!phone.phone_preview());
         let explicit = Args {
             phone: true,
             frame: Some((1280.0, 800.0)),
             ..Args::default()
         };
         assert_eq!(explicit.viewport_size(), (1280.0, 800.0));
+        assert!(explicit.phone_preview());
         let with_snap = Args {
             snap: Some(PathBuf::from("/tmp/snap.png")),
             scene: Some("inbox".to_owned()),
@@ -990,9 +1856,128 @@ mod tests {
     }
 
     #[test]
+    fn plans_typed_desktop_actions_across_platforms_and_environments() {
+        assert_eq!(
+            split_command_words("code --reuse-window \"/tmp/my repo\""),
+            vec!["code", "--reuse-window", "/tmp/my repo"]
+        );
+
+        let empty = DesktopEnv::default();
+        let url_plan = plan_desktop_action(
+            &DesktopAction::OpenUrl("https://github.com/cfcosta/heiko".into()),
+            DesktopPlatform::Linux,
+            &empty,
+        );
+        assert_eq!(
+            url_plan,
+            vec![LaunchCommand {
+                program: "xdg-open".to_owned(),
+                args: vec!["https://github.com/cfcosta/heiko".to_owned()],
+                current_dir: None,
+            }]
+        );
+
+        let file_path = PathBuf::from("/tmp/workspace/src/lib.rs");
+        assert_eq!(
+            plan_desktop_action(
+                &DesktopAction::RevealPath(file_path.clone()),
+                DesktopPlatform::Linux,
+                &empty,
+            )[0],
+            LaunchCommand {
+                program: "xdg-open".to_owned(),
+                args: vec!["/tmp/workspace/src".to_owned()],
+                current_dir: None,
+            }
+        );
+        assert_eq!(
+            plan_desktop_action(
+                &DesktopAction::RevealPath(file_path.clone()),
+                DesktopPlatform::MacOs,
+                &empty,
+            )[0],
+            LaunchCommand {
+                program: "open".to_owned(),
+                args: vec![
+                    "-R".to_owned(),
+                    "/tmp/workspace/src/lib.rs".to_owned(),
+                ],
+                current_dir: None,
+            }
+        );
+        assert_eq!(
+            plan_desktop_action(
+                &DesktopAction::RevealPath(file_path.clone()),
+                DesktopPlatform::Windows,
+                &empty,
+            )[0],
+            LaunchCommand {
+                program: "explorer.exe".to_owned(),
+                args: vec!["/select,/tmp/workspace/src/lib.rs".to_owned()],
+                current_dir: None,
+            }
+        );
+
+        let dir = PathBuf::from("/tmp/workspace");
+        let gui_env = DesktopEnv {
+            visual: Some("zed --wait".to_owned()),
+            editor: Some("nvim".to_owned()),
+            terminal: Some("ghostty".to_owned()),
+        };
+        let editor_plan = plan_desktop_action(
+            &DesktopAction::OpenInEditor {
+                dir: dir.clone(),
+                file: Some(file_path.clone()),
+            },
+            DesktopPlatform::Linux,
+            &gui_env,
+        );
+        assert_eq!(
+            editor_plan[0],
+            LaunchCommand {
+                program: "zed".to_owned(),
+                args: vec![
+                    "--wait".to_owned(),
+                    "/tmp/workspace/src/lib.rs".to_owned(),
+                ],
+                current_dir: Some(dir.clone()),
+            }
+        );
+        assert_eq!(
+            editor_plan[1],
+            LaunchCommand {
+                program: "ghostty".to_owned(),
+                args: vec![
+                    "-e".to_owned(),
+                    "nvim".to_owned(),
+                    "/tmp/workspace/src/lib.rs".to_owned(),
+                ],
+                current_dir: Some(dir.clone()),
+            }
+        );
+
+        let term_plan = plan_desktop_action(
+            &DesktopAction::OpenTerminal { dir: dir.clone() },
+            DesktopPlatform::Linux,
+            &gui_env,
+        );
+        assert_eq!(
+            term_plan[0],
+            LaunchCommand {
+                program: "ghostty".to_owned(),
+                args: Vec::new(),
+                current_dir: Some(dir),
+            }
+        );
+    }
+
+    #[test]
     fn renders_desktop_startup_state_headlessly_with_zero_overflow() {
-        let (state, _host) =
-            build_demo_state(DESKTOP_SIZE, None, None).expect("demo state");
+        let args = Args {
+            demo: true,
+            ..Args::default()
+        };
+        let (state, _driver) = build_demo_state(&args).expect("demo state");
         assert_eq!(state.layout, ShellLayout::Desktop);
 
         // Verify direct `rune::Runtime` rendering with embedded Heiko fonts.
@@ -1027,8 +2012,12 @@ mod tests {
 
     #[test]
     fn renders_phone_startup_state_headlessly_with_zero_overflow() {
-        let (state, _host) =
-            build_demo_state(PHONE_SIZE, None, None).expect("demo state");
+        let args = Args {
+            demo: true,
+            phone: true,
+            ..Args::default()
+        };
+        let (state, _driver) = build_demo_state(&args).expect("demo state");
         assert_eq!(state.layout, ShellLayout::Phone);
 
         let mut rt =
@@ -1053,6 +2042,125 @@ mod tests {
             overflow_ids.is_empty(),
             "phone startup overflow: {overflow_ids:?}"
         );
+    }
+
+    #[test]
+    fn wires_demo_open_steps_finished_and_centered_phone_preview() {
+        for (screen, finished, steps, expected_route) in [
+            (
+                "compare",
+                true,
+                None,
+                ShellRoute::Compare {
+                    main: "retry-after".to_owned(),
+                    fork: "backoff".to_owned(),
+                },
+            ),
+            ("issues-board", false, None, ShellRoute::Issues),
+            (
+                "pr",
+                true,
+                None,
+                ShellRoute::PullRequest("retry-after".to_owned()),
+            ),
+            (
+                "log",
+                false,
+                Some(0),
+                ShellRoute::Run("retry-after".to_owned()),
+            ),
+            (
+                "memory",
+                false,
+                None,
+                ShellRoute::Plugin {
+                    plugin: "heiko-luau-plugins".to_owned(),
+                    page: "luau-plugins".to_owned(),
+                },
+            ),
+        ] {
+            let args = Args {
+                demo: true,
+                open: Some(screen.to_owned()),
+                finished,
+                steps,
+                ..Args::default()
+            };
+            let (state, _driver) = build_demo_state(&args)
+                .unwrap_or_else(|e| panic!("open {screen}: {e:#}"));
+            assert_eq!(state.route, expected_route, "screen {screen}");
+            if screen == "memory" {
+                assert!(
+                    !state.fetched_trees.lock().unwrap().is_empty(),
+                    "warm_fetched_trees resolves Node::Fetched on startup"
+                );
+            }
+            let runner = RuneScreenRunner::new(state, DESKTOP_SIZE);
+            let overflow = runner.overflow_boxes();
+            assert!(
+                overflow.is_empty(),
+                "demo --open {screen} overflow: {overflow:?}"
+            );
+        }
+
+        // Centered 390x844 phone preview inside 1440x900 desktop frame
+        // (`scripts/readme-screenshots.sh` crops `390x844+525+28`).
+        let preview_args = Args {
+            demo: true,
+            open: Some("issues-board".to_owned()),
+            phone: true,
+            frame: Some(DESKTOP_SIZE),
+            ..Args::default()
+        };
+        let (preview_state, _driver) =
+            build_demo_state(&preview_args).expect("phone preview demo state");
+        assert!(preview_state.phone_preview);
+        assert_eq!(preview_state.layout, ShellLayout::Phone);
+        assert_eq!(preview_state.screen_origin(), (525.0, 28.0));
+
+        let runner = RuneScreenRunner::new(preview_state, DESKTOP_SIZE);
+        let frame_box = runner
+            .probed_boxes()
+            .into_iter()
+            .find(|b| b.id == "phone-preview-frame")
+            .expect("phone-preview-frame rendered");
+        assert_eq!(
+            (
+                frame_box.rect.x,
+                frame_box.rect.y,
+                frame_box.rect.width,
+                frame_box.rect.height,
+            ),
+            (525.0, 28.0, 390.0, 844.0)
+        );
+        let phone_boxes: Vec<_> = runner
+            .probed_boxes()
+            .into_iter()
+            .filter(|b| b.id != "shell-root")
+            .map(|mut b| {
+                b.rect.x -= 525.0;
+                b
+            })
+            .collect();
+        let refs: Vec<(&str, ProbeRect)> =
+            phone_boxes.iter().map(|b| (b.kind, b.rect)).collect();
+        let phone_overflow: Vec<_> = phone_boxes
+            .iter()
+            .filter(|b| {
+                runs_out_rect(b.kind, b.rect, refs.iter().copied(), 390.0)
+            })
+            .collect();
+        assert!(
+            phone_overflow.is_empty(),
+            "phone preview overflow inside 390px frame: {phone_overflow:?}"
+        );
+
+        let unknown = Args {
+            demo: true,
+            open: Some("no-such-screen".to_owned()),
+            ..Args::default()
+        };
+        assert!(build_demo_state(&unknown).is_err());
     }
 
     #[test]

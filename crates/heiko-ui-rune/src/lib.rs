@@ -25,6 +25,7 @@ pub use screen_runner::{
 pub use shell::{handle_key, view};
 pub use state::{
     ComposerImage,
+    DesktopAction,
     InboxItem,
     MAX_BACK_STACK,
     ModelEntry,

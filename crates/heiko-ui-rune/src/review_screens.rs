@@ -2,6 +2,8 @@
 
 use heiko_agent::tool::RunId;
 use heiko_ui_kit_rune::{
+    components::left_rule_strip,
+    diff::{ChangeKind, FileDiff, Hunk, HunkLine, file_diffs},
     pieces::{self, BtnKind, BtnSize},
     theme::{Theme, Type, radius, size, sp, text_style},
 };
@@ -9,14 +11,23 @@ use heiko_ui_state::{
     models::ModelChoice,
     pull_request::{Checks, PrCommit, PrState, Review},
     route::Route,
-    view::{CodeState, FileStat, Item, RunStatus, RunView},
+    view::{
+        CodeState,
+        DiffKind,
+        FileChange,
+        FileKind,
+        FileStat,
+        Item,
+        RunStatus,
+        RunView,
+    },
     workspace::{WorkspaceEvent, replies},
 };
 use rune::{Color, El, col, hairline, row, text};
 
 use crate::{
     screens::page_shell,
-    state::{RuneShellState, ShellLayout},
+    state::{DesktopAction, RuneShellState, ShellLayout},
 };
 
 fn active_model_choice(state: &RuneShellState) -> ModelChoice {
@@ -141,6 +152,49 @@ fn branch_files_summary(files: &[FileStat]) -> String {
     format!("{} {noun} changed (+{added} -{removed})", files.len())
 }
 
+fn file_change_to_diff(change: &FileChange) -> FileDiff {
+    let kind = match change.stat.kind {
+        FileKind::Added => ChangeKind::Added,
+        FileKind::Modified => ChangeKind::Modified,
+        FileKind::Removed => ChangeKind::Removed,
+    };
+    let lines: Vec<HunkLine> = change
+        .lines
+        .iter()
+        .enumerate()
+        .map(|(idx, line)| {
+            let num = change.numbers.get(idx).copied().filter(|&n| n > 0);
+            let (old, new) = match line.kind {
+                DiffKind::Removed => (num, None),
+                DiffKind::Added => (None, num),
+                DiffKind::Context => (num, num),
+            };
+            HunkLine {
+                kind: line.kind,
+                old,
+                new,
+                text: line.text.clone(),
+            }
+        })
+        .collect();
+    let hunks = if lines.is_empty() {
+        Vec::new()
+    } else {
+        vec![Hunk {
+            header: String::new(),
+            lines,
+        }]
+    };
+    FileDiff {
+        path: change.stat.path.clone(),
+        kind,
+        hunks,
+        added: change.stat.added,
+        removed: change.stat.removed,
+        binary: false,
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn compare_branch_card(
     label: &str,
@@ -251,24 +305,36 @@ pub(crate) fn compare_screen(
     let main_status = main_summary.map(|r| r.status.label()).unwrap_or("Ready");
     let fork_status = fork_summary.map(|r| r.status.label()).unwrap_or("Ready");
 
-    let (main_diff, fork_diff) = match code_state {
-        Some(CodeState::Ready(code)) => (
-            branch_files_summary(&code.main),
-            branch_files_summary(&code.fork),
-        ),
-        Some(CodeState::Loading) => (
-            "Loading main branch diff...".to_owned(),
-            "Loading fork branch diff...".to_owned(),
-        ),
-        Some(CodeState::Unavailable(reason)) => {
-            let msg = format!("Diff unavailable: {reason}");
-            (msg.clone(), msg)
-        }
-        None => (
-            "Main branch ready for comparison.".to_owned(),
-            "Fork branch ready for comparison.".to_owned(),
-        ),
-    };
+    let (main_diff, fork_diff, between_diffs, unavailable_reason) =
+        match code_state {
+            Some(CodeState::Ready(code)) => (
+                branch_files_summary(&code.main),
+                branch_files_summary(&code.fork),
+                code.between
+                    .iter()
+                    .map(file_change_to_diff)
+                    .collect::<Vec<_>>(),
+                None,
+            ),
+            Some(CodeState::Loading) => (
+                "Loading main branch diff...".to_owned(),
+                "Loading fork branch diff...".to_owned(),
+                Vec::new(),
+                None,
+            ),
+            Some(CodeState::Unavailable(reason)) => (
+                "Diff unavailable.".to_owned(),
+                "Diff unavailable.".to_owned(),
+                Vec::new(),
+                Some(reason),
+            ),
+            None => (
+                "Main branch ready for comparison.".to_owned(),
+                "Fork branch ready for comparison.".to_owned(),
+                Vec::new(),
+                None,
+            ),
+        };
 
     let sz = button_size(layout);
     let keep_main_id = main_id.clone();
@@ -308,7 +374,7 @@ pub(crate) fn compare_screen(
             }),
     ];
 
-    let body = col()
+    let mut body = col()
         .w_full()
         .min_w(0.0)
         .gap(sp(3.0))
@@ -333,6 +399,34 @@ pub(crate) fn compare_screen(
             t,
         ))
         .child(action_bar(layout, buttons));
+    if let Some(reason) = unavailable_reason {
+        body = body.child(
+            left_rule_strip(
+                t.red,
+                text(format!("Diff unavailable: {reason}"))
+                    .font(text_style(Type::BODY))
+                    .color(t.red)
+                    .wrap(),
+                t,
+            )
+            .key("compare-unavailable"),
+        );
+    }
+    if !between_diffs.is_empty() {
+        body = body.child(
+            col()
+                .key("compare-between-diffs")
+                .w_full()
+                .min_w(0.0)
+                .gap(sp(2.0))
+                .child(
+                    text("Changes between fork and main")
+                        .font(text_style(Type::CAPTION))
+                        .color(t.dim),
+                )
+                .child(file_diffs(&between_diffs, t)),
+        );
+    }
 
     page_shell(layout, "Compare", body, t)
 }
@@ -801,7 +895,9 @@ pub(crate) fn pull_request_screen(
                     .key("pr-github-btn")
                     .focusable(true)
                     .on_press(move |state: &mut RuneShellState| {
-                        state.open_urls.push(gh_url.clone());
+                        state.push_desktop_action(DesktopAction::OpenUrl(
+                            gh_url.clone(),
+                        ));
                     }),
             );
         } else {

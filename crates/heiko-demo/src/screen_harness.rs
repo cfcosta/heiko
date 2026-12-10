@@ -521,7 +521,7 @@ impl RuneSession {
                 state.take_events();
                 state.drain_commands();
                 state.take_clipboard();
-                state.take_open_urls();
+                state.take_desktop_actions();
                 self.runner = RuneScreenRunner::new(
                     state,
                     (DEFAULT_WIDTH, DEFAULT_HEIGHT),
@@ -762,7 +762,26 @@ impl RuneSession {
                 Ok(json!(items))
             }
             "take_open_urls" => {
-                let urls = self.runner.state_mut().take_open_urls();
+                let urls: Vec<String> = self
+                    .runner
+                    .state_mut()
+                    .take_desktop_actions()
+                    .into_iter()
+                    .map(|action| match action {
+                        heiko_ui_rune::DesktopAction::OpenUrl(url) => url,
+                        heiko_ui_rune::DesktopAction::RevealPath(path)
+                        | heiko_ui_rune::DesktopAction::OpenPath(path) => {
+                            path.display().to_string()
+                        }
+                        heiko_ui_rune::DesktopAction::OpenInEditor {
+                            dir,
+                            file,
+                        } => file.unwrap_or(dir).display().to_string(),
+                        heiko_ui_rune::DesktopAction::OpenTerminal { dir } => {
+                            dir.display().to_string()
+                        }
+                    })
+                    .collect();
                 Ok(json!(urls))
             }
             "assert_visible" => {

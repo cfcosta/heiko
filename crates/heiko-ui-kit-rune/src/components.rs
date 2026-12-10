@@ -520,15 +520,23 @@ fn well_code(
     box_el.child(content.child(body_text))
 }
 
-/// Blockquote container with a 2 pt left rule.
-pub fn quote(children: Vec<El>, t: &Theme) -> El {
+/// Flat-printed left-rule strip in `accent_color` with zero background fill (ADR 0057).
+pub fn left_rule_strip(accent_color: Color, body: El, _t: &Theme) -> El {
     col()
         .w_full()
         .min_w(0.0)
-        .gap(sp(2.0))
         .pl(sp(3.5))
-        .border_sides([0.0, 0.0, 0.0, 2.0], t.border_strong)
-        .children(children)
+        .border_sides([0.0, 0.0, 0.0, 2.0], accent_color)
+        .child(body)
+}
+
+/// Blockquote container with a 2 pt left rule.
+pub fn quote(children: Vec<El>, t: &Theme) -> El {
+    left_rule_strip(
+        t.border_strong,
+        col().w_full().min_w(0.0).gap(sp(2.0)).children(children),
+        t,
+    )
 }
 
 /// A list item: bullet or number marker beside its stacked blocks.

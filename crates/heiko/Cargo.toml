@@ -18,6 +18,7 @@ heiko-openrouter.workspace = true
 heiko-google.workspace = true
 heiko-codemode-host.workspace = true
 heiko-decide.workspace = true
+heiko-demo.workspace = true
 heiko-direnv.workspace = true
 heiko-luau-plugins-host.workspace = true
 heiko-mcp-host.workspace = true
