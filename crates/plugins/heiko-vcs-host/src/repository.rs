@@ -629,6 +629,44 @@ impl vcs::Repository for JjRepository {
         })
     }
 
+    fn has_upstream(&self) -> HostFuture<'_, anyhow::Result<bool>> {
+        Box::pin(async move {
+            self.checkout
+                .read(|checkout| anyhow::Ok(checkout.upstream()?.is_some()))
+                .await
+        })
+    }
+
+    fn run_stack<'a>(
+        &'a self,
+        run: &'a RunId,
+    ) -> HostFuture<'a, anyhow::Result<Vec<heiko_ui_plugin::vcs::StackChange>>>
+    {
+        let head = Head::Run(run.clone());
+        Box::pin(async move {
+            self.checkout
+                .read(move |checkout| {
+                    let Some(commit) = checkout.head(&head)? else {
+                        return anyhow::Ok(Vec::new());
+                    };
+                    Ok(checkout.stack(&commit)?)
+                })
+                .await
+        })
+    }
+
+    fn local_bookmarks<'a>(
+        &'a self,
+        prefix: &'a str,
+    ) -> HostFuture<'a, anyhow::Result<Vec<String>>> {
+        let prefix = prefix.to_owned();
+        Box::pin(async move {
+            self.checkout
+                .read(move |checkout| anyhow::Ok(checkout.bookmarks(&prefix)?))
+                .await
+        })
+    }
+
     fn has_run_commits<'a>(
         &'a self,
         run: &'a RunId,
@@ -646,13 +684,15 @@ impl vcs::Repository for JjRepository {
         })
     }
 
-    fn keep_local_bookmark<'a>(
+    fn keep_local_bookmark_cas<'a>(
         &'a self,
         run: &'a RunId,
         bookmark: &'a str,
+        expected: Option<&'a str>,
     ) -> HostFuture<'a, anyhow::Result<Option<String>>> {
         let head = Head::Run(run.clone());
         let bookmark = bookmark.to_owned();
+        let expected = expected.map(str::to_owned);
         Box::pin(async move {
             self.checkout
                 .run(move |checkout| {
@@ -662,7 +702,11 @@ impl vcs::Repository for JjRepository {
                     if checkout.stack(&commit)?.is_empty() {
                         return Ok(None);
                     }
-                    checkout.set_bookmark(&bookmark, &commit)?;
+                    checkout.set_bookmark_cas(
+                        &bookmark,
+                        expected.as_deref(),
+                        &commit,
+                    )?;
                     Ok(Some(commit))
                 })
                 .await
@@ -913,13 +957,48 @@ fn replay(
         }),
     };
     let (onto, changes) = match after {
-        // Changes keep their ids when a landing restacks them.
+        // Changes keep their ids when a landing restacks them, OR when a user
+        // amends/rewrites an already-published change in place. Verify that the
+        // exact published commit_ids up to `after.change_id` still match before
+        // replaying incrementally (issue #18).
         Some(after) => match all
             .iter()
             .position(|change| change.change_id == after.change_id)
         {
-            Some(at) => (after.head, all[at + 1..].to_vec()),
-            None => (upstream()?, all),
+            Some(at) => {
+                if !after.published_commits.is_empty() {
+                    let prefix = &all[..=at];
+                    let matched = prefix
+                        .iter()
+                        .zip(after.published_commits.iter())
+                        .take_while(|(c, expected)| c.commit_id == **expected)
+                        .count();
+                    if prefix.len() != after.published_commits.len()
+                        || matched != after.published_commits.len()
+                    {
+                        return Err(
+                            heiko_ui_plugin::vcs::PublishedHistoryRewritten {
+                                expected: after.published_commits.len(),
+                                matched,
+                            }
+                            .into(),
+                        );
+                    }
+                }
+                (after.head, all[at + 1..].to_vec())
+            }
+            None => {
+                if !after.published_commits.is_empty() {
+                    return Err(
+                        heiko_ui_plugin::vcs::PublishedHistoryRewritten {
+                            expected: after.published_commits.len(),
+                            matched: 0,
+                        }
+                        .into(),
+                    );
+                }
+                (upstream()?, all)
+            }
         },
         None => (upstream()?, all),
     };

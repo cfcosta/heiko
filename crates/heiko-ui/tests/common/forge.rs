@@ -3,7 +3,11 @@
 //! where the sign-in can push, opens pull requests, tracks statuses and
 //! cross-linked bodies, and merges pull requests onto bare `refs/heads/*`.
 
-use std::{path::PathBuf, sync::Mutex};
+use std::{
+    collections::HashMap,
+    path::PathBuf,
+    sync::{Arc, Mutex},
+};
 
 use heiko_testing::git;
 use heiko_ui_plugin::{
@@ -36,6 +40,13 @@ struct StoredPull {
     mergeable: Option<bool>,
 }
 
+/// Optional pause gate installed on the next `pull_status` call (issue #50).
+#[derive(Clone)]
+struct StatusGate {
+    entered: Arc<tokio::sync::Notify>,
+    release: Arc<tokio::sync::Notify>,
+}
+
 /// A fake GitHub whose repositories are `<web>/<owner>/<name>.git`.
 pub struct FakeForge {
     web: String,
@@ -46,6 +57,12 @@ pub struct FakeForge {
     pulls: Mutex<Vec<StoredPull>>,
     /// What it was asked that reaches GitHub's API, in order.
     asked: Mutex<Vec<String>>,
+    /// One-shot injected failures keyed by `full_name`.
+    fail_open: Mutex<HashMap<String, String>>,
+    fail_merge: Mutex<HashMap<String, String>>,
+    fail_status: Mutex<HashMap<String, String>>,
+    /// Optional pause gate for the next `pull_status` call (post-read).
+    status_gate: Mutex<Option<StatusGate>>,
 }
 
 impl FakeForge {
@@ -58,7 +75,119 @@ impl FakeForge {
             push: true,
             pulls: Mutex::default(),
             asked: Mutex::default(),
+            fail_open: Mutex::default(),
+            fail_merge: Mutex::default(),
+            fail_status: Mutex::default(),
+            status_gate: Mutex::default(),
         }
+    }
+
+    /// Injects a one-shot failure on the next `open_pull` for `full_name`.
+    #[allow(dead_code)]
+    pub fn fail_next_open_pull(&self, full_name: &str, msg: &str) {
+        self.fail_open
+            .lock()
+            .unwrap()
+            .insert(full_name.to_owned(), msg.to_owned());
+    }
+
+    /// Injects a one-shot failure on the next `merge_pull` for `full_name`.
+    #[allow(dead_code)]
+    pub fn fail_next_merge_pull(&self, full_name: &str, msg: &str) {
+        self.fail_merge
+            .lock()
+            .unwrap()
+            .insert(full_name.to_owned(), msg.to_owned());
+    }
+
+    /// Injects a one-shot failure on the next `pull_status` (and `checks`) for
+    /// `full_name`.
+    #[allow(dead_code)]
+    pub fn fail_next_pull_status(&self, full_name: &str, msg: &str) {
+        self.fail_status
+            .lock()
+            .unwrap()
+            .insert(full_name.to_owned(), msg.to_owned());
+    }
+
+    /// Mutates a stored PR's `PullState` (e.g. Draft -> Open, Open -> Closed,
+    /// Closed -> Open, Open -> Merged) to simulate external GitHub events.
+    #[allow(dead_code)]
+    pub fn set_pull_state(
+        &self,
+        full_name: &str,
+        number: u64,
+        state: PullState,
+    ) {
+        let mut pulls = self.pulls.lock().unwrap();
+        if let Some(stored) = pulls
+            .iter_mut()
+            .find(|s| s.pull.repo == full_name && s.number == number)
+        {
+            stored.state = state;
+            stored.pull.draft = state == PullState::Draft;
+        }
+    }
+
+    /// Mutates a stored PR's `Checks` state.
+    #[allow(dead_code)]
+    pub fn set_pull_checks(
+        &self,
+        full_name: &str,
+        number: u64,
+        checks: Checks,
+    ) {
+        let mut pulls = self.pulls.lock().unwrap();
+        if let Some(stored) = pulls
+            .iter_mut()
+            .find(|s| s.pull.repo == full_name && s.number == number)
+        {
+            stored.checks = checks;
+        }
+    }
+
+    /// Mutates a stored PR's `ReviewDecision`.
+    #[allow(dead_code)]
+    pub fn set_pull_review(
+        &self,
+        full_name: &str,
+        number: u64,
+        review: ReviewDecision,
+    ) {
+        let mut pulls = self.pulls.lock().unwrap();
+        if let Some(stored) = pulls
+            .iter_mut()
+            .find(|s| s.pull.repo == full_name && s.number == number)
+        {
+            stored.review = review;
+        }
+    }
+
+    /// Installs a one-shot barrier on the next `pull_status` call: it reads
+    /// the current status, notifies `entered`, and waits on `release` before
+    /// returning the stale status (issue #50).
+    #[allow(dead_code)]
+    pub fn hold_next_pull_status(
+        &self,
+    ) -> (Arc<tokio::sync::Notify>, Arc<tokio::sync::Notify>) {
+        let entered = Arc::new(tokio::sync::Notify::new());
+        let release = Arc::new(tokio::sync::Notify::new());
+        *self.status_gate.lock().unwrap() = Some(StatusGate {
+            entered: entered.clone(),
+            release: release.clone(),
+        });
+        (entered, release)
+    }
+
+    /// Returns `(repo, number, state)` for all stored pulls.
+    #[allow(dead_code)]
+    pub fn pull_records(&self) -> Vec<(String, u64, PullState)> {
+        self.pulls
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|s| (s.pull.repo.clone(), s.number, s.state))
+            .collect()
     }
 
     /// Signed in as `user`.
@@ -203,6 +332,10 @@ impl Forge for FakeForge {
         Box::pin(async move {
             self.token()?;
             self.ask(format!("open_pull {}", pull.repo));
+            if let Some(msg) = self.fail_open.lock().unwrap().remove(&pull.repo)
+            {
+                anyhow::bail!("{msg}");
+            }
             let mut pulls = self.pulls.lock().unwrap();
             let number = 6 + pulls.len() as u64 + 1;
             let state = if pull.draft {
@@ -238,6 +371,11 @@ impl Forge for FakeForge {
         Box::pin(async move {
             self.token()?;
             self.ask(format!("checks {full_name} {head}"));
+            if let Some(msg) =
+                self.fail_status.lock().unwrap().remove(full_name)
+            {
+                anyhow::bail!("{msg}");
+            }
             Ok(Checks::Passed)
         })
     }
@@ -249,6 +387,12 @@ impl Forge for FakeForge {
     ) -> HostFuture<'a, anyhow::Result<PullStatus>> {
         Box::pin(async move {
             self.token()?;
+            self.ask(format!("pull_status {full_name} #{number}"));
+            if let Some(msg) =
+                self.fail_status.lock().unwrap().get(full_name).cloned()
+            {
+                anyhow::bail!("{msg}");
+            }
             let entry = self
                 .pulls
                 .lock()
@@ -260,13 +404,19 @@ impl Forge for FakeForge {
                     anyhow::anyhow!("No pull #{number} in {full_name}")
                 })?;
             let head_sha = self.head_sha_on_disk(full_name, &entry.pull.head);
-            Ok(PullStatus {
+            let status = PullStatus {
                 state: entry.state,
                 head_sha,
                 mergeable: entry.mergeable,
                 review: entry.review,
                 checks: entry.checks,
-            })
+            };
+            let gate = self.status_gate.lock().unwrap().take();
+            if let Some(gate) = gate {
+                gate.entered.notify_one();
+                gate.release.notified().await;
+            }
+            Ok(status)
         })
     }
 
@@ -280,6 +430,10 @@ impl Forge for FakeForge {
         Box::pin(async move {
             self.token()?;
             self.ask(format!("merge_pull {full_name} #{number}"));
+            if let Some(msg) = self.fail_merge.lock().unwrap().remove(full_name)
+            {
+                anyhow::bail!("{msg}");
+            }
             let entry = self
                 .pulls
                 .lock()
@@ -290,6 +444,9 @@ impl Forge for FakeForge {
                 .ok_or_else(|| {
                     anyhow::anyhow!("No pull #{number} in {full_name}")
                 })?;
+            if entry.state == PullState::Draft {
+                anyhow::bail!("Pull request #{number} in {full_name} is draft");
+            }
             let disk_sha = self.head_sha_on_disk(full_name, &entry.pull.head);
             if !expected_head_sha.is_empty()
                 && !disk_sha.is_empty()

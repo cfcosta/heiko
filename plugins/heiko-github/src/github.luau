@@ -355,8 +355,11 @@ function github.open_pull(pull)
 	}, "open the pull request")
 	local number = type(value) == "table" and type(value.number) == "number" and value.number or 0
 	local reviewers = pull.reviewers or {}
-	if #reviewers > 0 then
-		expect(
+	if #reviewers > 0 and number > 0 then
+		-- Requesting reviewers is best-effort once POST /pulls has created the PR:
+		-- a 422/403 here must never discard an already-opened pull request.
+		pcall(
+			expect,
 			"POST",
 			"/repos/" .. pull.repo .. "/pulls/" .. string.format("%d", number) .. "/requested_reviewers",
 			{ reviewers = reviewers },

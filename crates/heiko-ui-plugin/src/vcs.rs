@@ -235,7 +235,33 @@ pub struct After {
     pub head: String,
     /// The change id of the run's last commit in it.
     pub change_id: String,
+    /// Source `commit_id`s (oldest first) of the commits already published to
+    /// the pull request up to and including `change_id`.
+    pub published_commits: Vec<String>,
 }
+
+/// Returned by [`Repository::replay_run`] when one or more commits that were
+/// already published to an open pull request have been amended, rewritten, or
+/// dropped from the run's stack.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PublishedHistoryRewritten {
+    pub expected: usize,
+    pub matched: usize,
+}
+
+impl std::fmt::Display for PublishedHistoryRewritten {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "Published pull request history was rewritten or dropped \
+             (expected {} published commit(s), matched {}); cannot push \
+             incrementally without reconciling the PR branch",
+            self.expected, self.matched
+        )
+    }
+}
+
+impl std::error::Error for PublishedHistoryRewritten {}
 
 /// A run's commits replayed for a pull request
 /// ([`Repository::replay_run`]).
@@ -805,6 +831,30 @@ pub trait Repository: Send + Sync {
         description: &'a str,
     ) -> HostFuture<'a, anyhow::Result<String>>;
 
+    /// Whether the remote has an upstream default branch (`origin/<trunk>`)
+    /// that a pull request can target.
+    fn has_upstream(&self) -> HostFuture<'_, anyhow::Result<bool>> {
+        Box::pin(async { Ok(true) })
+    }
+
+    /// Commits on `run`'s stack ahead of trunk, oldest first.
+    fn run_stack<'a>(
+        &'a self,
+        run: &'a RunId,
+    ) -> HostFuture<'a, anyhow::Result<Vec<StackChange>>> {
+        let _ = run;
+        Box::pin(async { Ok(Vec::new()) })
+    }
+
+    /// Local bookmarks whose names start with `prefix`, sorted.
+    fn local_bookmarks<'a>(
+        &'a self,
+        prefix: &'a str,
+    ) -> HostFuture<'a, anyhow::Result<Vec<String>>> {
+        let _ = prefix;
+        Box::pin(async { Ok(Vec::new()) })
+    }
+
     /// Whether `run` has at least one commit ahead of trunk in this
     /// repository (ADR 0077). Used to skip untouched repositories when
     /// shipping a multi-repo run.
@@ -824,7 +874,19 @@ pub trait Repository: Send + Sync {
         run: &'a RunId,
         bookmark: &'a str,
     ) -> HostFuture<'a, anyhow::Result<Option<String>>> {
-        let _ = (run, bookmark);
+        self.keep_local_bookmark_cas(run, bookmark, None)
+    }
+
+    /// Creates (when `expected` is `None`) or advances (when `expected`
+    /// matches the current bookmark target) a local bookmark `bookmark` at
+    /// `run`'s head without overwriting a different run's bookmark.
+    fn keep_local_bookmark_cas<'a>(
+        &'a self,
+        run: &'a RunId,
+        bookmark: &'a str,
+        expected: Option<&'a str>,
+    ) -> HostFuture<'a, anyhow::Result<Option<String>>> {
+        let _ = (run, bookmark, expected);
         Box::pin(async {
             anyhow::bail!(
                 "this repository does not support `keep_local_bookmark`"

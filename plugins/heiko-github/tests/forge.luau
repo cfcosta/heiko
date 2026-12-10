@@ -151,6 +151,19 @@ t.case("a pull request opens and asks its reviewers", function()
 	)
 end)
 
+t.case("open_pull keeps an opened pull request when requesting reviewers fails", function()
+	local http, asked = route({
+		["POST /repos/o/r/pulls"] = { status = 201, json = { number = 77, html_url = "https://github.com/o/r/pull/77" } },
+		["POST /repos/o/r/pulls/77/requested_reviewers"] = { status = 422, json = { message = "Reviews may only be requested from collaborators." } },
+	})
+	local r = t.run({ http = http, secrets = { github = true } })
+	t.equal(
+		r:forge("open_pull", { repo = "o/r", title = "T", body = "B", head = "h", base = "main", draft = false, reviewers = { "outsider" } }),
+		{ number = 77, url = "https://github.com/o/r/pull/77" }
+	)
+	t.equal(#asked, 2)
+end)
+
 -- GitHub's check run states, and the conclusions a completed run has
 -- (a run not completed has none).
 local STATUSES = { "queued", "in_progress", "waiting", "requested", "pending", "completed" }

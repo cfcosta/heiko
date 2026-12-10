@@ -275,6 +275,21 @@ pub struct Host {
     megamerge_tx: tokio::sync::broadcast::Sender<
         heiko_ui_state::project_workspace::ProjectWorkspaceSnapshot,
     >,
+    /// Runs/workspaces with new commits awaiting a coalesced keep-pushing pass
+    /// (issue #33).
+    keep_push_dirty: Arc<Mutex<pull_request::KeepPushDirty>>,
+    /// Wakes the background coalescing keep-pushing worker in [`Host::drive`].
+    keep_push_wanted: Arc<tokio::sync::Notify>,
+    /// Broadcasts live [`crate::pull_request::PullRequest`] state transitions
+    /// (partial merge, push errors, keep-pushing updates) to attached loops.
+    pr_update_tx: tokio::sync::broadcast::Sender<(
+        RunId,
+        crate::pull_request::PullRequest,
+    )>,
+    /// Fast PR poll interval while checks are `Checks::Running` (issue #17).
+    pr_poll_fast: std::time::Duration,
+    /// Idle PR poll interval while PRs are open/draft/closed (issue #17).
+    pr_poll_idle: std::time::Duration,
     /// The runs that landed and the plugins have not heard of yet, each
     /// with the repositories it landed in ([`Host::tell_landed`]).
     landed: Mutex<Vec<(RunId, Vec<String>)>>,
@@ -640,6 +655,7 @@ impl Host {
         let plugin_jobs =
             Self::plugin_jobs(&runtime, &config, &catalog_state, &pushes);
         let (megamerge_tx, _) = tokio::sync::broadcast::channel(128);
+        let (pr_update_tx, _) = tokio::sync::broadcast::channel(128);
         let host = Self {
             runtime: OwnedRuntime::new(runtime),
             base: agent,
@@ -677,6 +693,11 @@ impl Host {
             project_states: Mutex::default(),
             megamerge_wanted: Arc::default(),
             megamerge_tx,
+            keep_push_dirty: Arc::default(),
+            keep_push_wanted: Arc::default(),
+            pr_update_tx,
+            pr_poll_fast: std::time::Duration::from_secs(15),
+            pr_poll_idle: std::time::Duration::from_secs(60),
             landed: Mutex::default(),
             catalog_wanted: Arc::default(),
             catalog_seq: std::sync::atomic::AtomicU64::new(0),
@@ -1340,6 +1361,7 @@ impl Host {
         if let Some(proj) = self.project_of(&repo.name) {
             self.attach_root_commit_hook(&proj, workspace.as_ref());
         }
+        self.attach_keep_push_commit_hook(name.clone(), workspace.as_ref());
         // How the run's commands start: through what the plugins give
         // them, an environment. An agent's commands run only in its
         // sandbox: without one, its runs have no commands (ADR 0037).

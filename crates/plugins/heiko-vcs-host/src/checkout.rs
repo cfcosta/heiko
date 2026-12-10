@@ -1642,10 +1642,28 @@ impl CheckoutRepo {
     }
 
     /// Sets local bookmark `name` to `commit_hex` (ADR 0077), refusing
-    /// trunk (`main`) so local trunk is never mutated by a run's landing.
+    /// trunk (`main`) so local trunk is never mutated by a run's landing
+    /// and refusing to overwrite an existing bookmark pointing elsewhere.
     pub fn set_bookmark(
         &self,
         name: &str,
+        commit_hex: &str,
+    ) -> anyhow::Result<()> {
+        self.set_bookmark_cas(name, None, commit_hex)
+    }
+
+    /// Sets local bookmark `name` to `commit_hex` with a compare-and-swap
+    /// guard (issue #5):
+    /// - When `expected` is `None`: creates `name` if absent, or succeeds
+    ///   idempotently if `name` already points to `commit_hex`; refuses if
+    ///   `name` already points to a different commit.
+    /// - When `expected` is `Some(prev)`: updates `name` only if it currently
+    ///   points to `prev` (or already points to `commit_hex`); refuses
+    ///   otherwise.
+    pub fn set_bookmark_cas(
+        &self,
+        name: &str,
+        expected: Option<&str>,
         commit_hex: &str,
     ) -> anyhow::Result<()> {
         let trunk = self.trunk_name()?;
@@ -1656,6 +1674,34 @@ impl CheckoutRepo {
         let repo_lock = self.lock()?;
         let repo = self.load()?;
         let target = graph::commit(repo.as_ref(), commit_hex)?;
+        let current = repo.view().get_local_bookmark(RefName::new(name));
+        let current_hex = current.as_normal().map(|id| id.hex());
+        match expected {
+            None => {
+                if !current.is_absent()
+                    && current_hex.as_deref()
+                        != Some(target.id().hex().as_str())
+                {
+                    anyhow::bail!(
+                        "Local bookmark `{name}` already exists at {}; \
+                         refusing to overwrite another run's or user's bookmark",
+                        current_hex.as_deref().unwrap_or("<conflicted>")
+                    );
+                }
+            }
+            Some(prev) => {
+                if current_hex.as_deref() != Some(prev)
+                    && current_hex.as_deref()
+                        != Some(target.id().hex().as_str())
+                {
+                    anyhow::bail!(
+                        "Local bookmark `{name}` points to {} instead of \
+                         expected {prev}; refusing to overwrite it",
+                        current_hex.as_deref().unwrap_or("<absent>")
+                    );
+                }
+            }
+        }
         let mut tx = repo.start_transaction();
         tx.repo_mut().set_local_bookmark_target(
             RefName::new(name),

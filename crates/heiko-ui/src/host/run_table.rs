@@ -3,17 +3,32 @@
 //! machine ([`RunShipping`]) making draft vs open vs merged pull request
 //! states mutually exclusive and monotonic.
 
-use std::collections::HashMap;
+use std::{
+    collections::{BTreeMap, HashMap},
+    sync::Arc,
+};
 
 use heiko_agent::{agent::Prompt, event::RunEvent, tool::RunId};
-use heiko_ui_state::{models::ModelChoice, pull_request::PullRequest};
+use heiko_ui_state::{
+    models::ModelChoice,
+    pull_request::{LocalBookmark, PullRequest},
+};
 use statig::{
     Outcome::{self, Handled, Transition},
     blocking::{IntoStateMachineExt as _, StateMachine},
     state_machine,
 };
 
-use super::{Turn, idle, pull_request::OpenPr, queue};
+use super::{
+    Turn,
+    idle,
+    pull_request::{OpenPr, RepoShipProgress},
+    queue,
+};
+
+/// Snapshot of `(repo_name -> run_head commit_id)` taken when a PR draft is
+/// prepared, used to reject stale drafts before shipping (issue #37).
+pub(super) type DraftSnapshot = BTreeMap<String, Option<String>>;
 
 /// What the host knows of one run of this session: the repository it
 /// started in, those it entered since, its workspace, which has the
@@ -32,11 +47,29 @@ pub(super) struct SessionRun {
 
 /// Inputs to [`RunShipping`].
 pub(super) enum ShippingInput {
-    /// Save or replace a PR draft while not yet open/merged.
-    SaveDraft(Box<PullRequest>),
+    /// Save or replace a PR draft while not yet shipping/open/merged.
+    SaveDraft {
+        draft: Box<PullRequest>,
+        snapshot: DraftSnapshot,
+    },
+    /// Persist partial per-repo shipping progress while a multi-repo ship is
+    /// in flight or interrupted (issue #1).
+    SaveProgress {
+        draft: Box<PullRequest>,
+        snapshot: DraftSnapshot,
+        progress: Vec<RepoShipProgress>,
+        local_bookmarks: Vec<LocalBookmark>,
+    },
+    /// Restore partial shipping progress from SQLite on startup (issue #1).
+    RestoreProgress {
+        draft: Box<PullRequest>,
+        progress: Vec<RepoShipProgress>,
+        local_bookmarks: Vec<LocalBookmark>,
+    },
     /// Open (or re-open) the pull request set on the forge.
     Open(Vec<OpenPr>),
-    /// Update open pull request state (checks/review/head SHA) while open.
+    /// Update open pull request state (checks/review/head SHA/partial merge)
+    /// while open.
     UpdateOpen(Vec<OpenPr>),
     /// Restore an open pull request set from SQLite on startup.
     RestoreOpen(Vec<OpenPr>),
@@ -54,9 +87,30 @@ impl Shipping {
     #[state]
     fn unshipped(event: &ShippingInput) -> Outcome<State> {
         match event {
-            ShippingInput::SaveDraft(draft) => {
-                Transition(State::drafting(draft.clone()))
+            ShippingInput::SaveDraft { draft, snapshot } => {
+                Transition(State::drafting(draft.clone(), snapshot.clone()))
             }
+            ShippingInput::SaveProgress {
+                draft,
+                snapshot,
+                progress,
+                local_bookmarks,
+            } => Transition(State::shipping(
+                draft.clone(),
+                snapshot.clone(),
+                progress.clone(),
+                local_bookmarks.clone(),
+            )),
+            ShippingInput::RestoreProgress {
+                draft,
+                progress,
+                local_bookmarks,
+            } => Transition(State::shipping(
+                draft.clone(),
+                DraftSnapshot::new(),
+                progress.clone(),
+                local_bookmarks.clone(),
+            )),
             ShippingInput::Open(prs) | ShippingInput::RestoreOpen(prs) => {
                 Transition(State::open(prs.clone()))
             }
@@ -69,13 +123,39 @@ impl Shipping {
     #[state]
     fn drafting(
         draft: &mut Box<PullRequest>,
+        snapshot: &mut DraftSnapshot,
         event: &ShippingInput,
     ) -> Outcome<State> {
         match event {
-            ShippingInput::SaveDraft(next) => {
+            ShippingInput::SaveDraft {
+                draft: next,
+                snapshot: next_snap,
+            } => {
                 *draft = next.clone();
+                *snapshot = next_snap.clone();
                 Handled
             }
+            ShippingInput::SaveProgress {
+                draft: next,
+                snapshot: next_snap,
+                progress,
+                local_bookmarks,
+            } => Transition(State::shipping(
+                next.clone(),
+                next_snap.clone(),
+                progress.clone(),
+                local_bookmarks.clone(),
+            )),
+            ShippingInput::RestoreProgress {
+                draft: next,
+                progress,
+                local_bookmarks,
+            } => Transition(State::shipping(
+                next.clone(),
+                DraftSnapshot::new(),
+                progress.clone(),
+                local_bookmarks.clone(),
+            )),
             ShippingInput::Open(prs) | ShippingInput::RestoreOpen(prs) => {
                 Transition(State::open(prs.clone()))
             }
@@ -83,6 +163,39 @@ impl Shipping {
             ShippingInput::UpdateOpen(_) | ShippingInput::MarkMerged(_) => {
                 Handled
             }
+        }
+    }
+
+    #[state]
+    fn shipping(
+        draft: &mut Box<PullRequest>,
+        snapshot: &mut DraftSnapshot,
+        progress: &mut Vec<RepoShipProgress>,
+        local_bookmarks: &mut Vec<LocalBookmark>,
+        event: &ShippingInput,
+    ) -> Outcome<State> {
+        match event {
+            ShippingInput::SaveProgress {
+                draft: next,
+                snapshot: next_snap,
+                progress: next_progress,
+                local_bookmarks: next_local,
+            } => {
+                *draft = next.clone();
+                *snapshot = next_snap.clone();
+                *progress = next_progress.clone();
+                *local_bookmarks = next_local.clone();
+                Handled
+            }
+            ShippingInput::Open(prs) => Transition(State::open(prs.clone())),
+            ShippingInput::Clear => Transition(State::unshipped()),
+            // An in-flight partial ship must resume or be cleared, never
+            // overwritten by a fresh draft or stale startup restore.
+            ShippingInput::SaveDraft { .. }
+            | ShippingInput::RestoreProgress { .. }
+            | ShippingInput::UpdateOpen(_)
+            | ShippingInput::RestoreOpen(_)
+            | ShippingInput::MarkMerged(_) => Handled,
         }
     }
 
@@ -97,11 +210,20 @@ impl Shipping {
                 Transition(State::merged(*count))
             }
             ShippingInput::Clear => Transition(State::unshipped()),
+            // If all prior PRs are already merged (e.g., externally merged
+            // while unshipped local work kept the run non-finalized, #4),
+            // allow preparing a follow-up PR draft.
+            ShippingInput::SaveDraft { draft, snapshot }
+                if !prs.iter().any(|p| p.state.is_live()) =>
+            {
+                Transition(State::drafting(draft.clone(), snapshot.clone()))
+            }
             // An already-open PR set is never overwritten by a draft or
             // stale startup restore.
-            ShippingInput::SaveDraft(_) | ShippingInput::RestoreOpen(_) => {
-                Handled
-            }
+            ShippingInput::SaveDraft { .. }
+            | ShippingInput::SaveProgress { .. }
+            | ShippingInput::RestoreProgress { .. }
+            | ShippingInput::RestoreOpen(_) => Handled,
         }
     }
 
@@ -109,8 +231,10 @@ impl Shipping {
     fn merged(_prs: &usize, event: &ShippingInput) -> Outcome<State> {
         match event {
             ShippingInput::Clear => Transition(State::unshipped()),
-            // Once merged, ignore draft/open/update/restore transitions.
-            ShippingInput::SaveDraft(_)
+            // Once merged, ignore draft/shipping/open/update/restore.
+            ShippingInput::SaveDraft { .. }
+            | ShippingInput::SaveProgress { .. }
+            | ShippingInput::RestoreProgress { .. }
             | ShippingInput::Open(_)
             | ShippingInput::UpdateOpen(_)
             | ShippingInput::RestoreOpen(_)
@@ -120,7 +244,7 @@ impl Shipping {
 }
 
 /// Per-run pull request shipping state machine: `Unshipped` → `Drafting`
-/// → `Open` → `Merged`.
+/// → `Shipping` (resumable partial progress) → `Open` → `Merged`.
 pub(super) struct RunShipping(StateMachine<Shipping>);
 
 impl Default for RunShipping {
@@ -130,8 +254,43 @@ impl Default for RunShipping {
 }
 
 impl RunShipping {
-    pub(super) fn save_draft(&mut self, draft: PullRequest) {
-        self.0.handle(&ShippingInput::SaveDraft(Box::new(draft)));
+    pub(super) fn save_draft(
+        &mut self,
+        draft: PullRequest,
+        snapshot: DraftSnapshot,
+    ) {
+        self.0.handle(&ShippingInput::SaveDraft {
+            draft: Box::new(draft),
+            snapshot,
+        });
+    }
+
+    pub(super) fn save_progress(
+        &mut self,
+        draft: PullRequest,
+        snapshot: DraftSnapshot,
+        progress: Vec<RepoShipProgress>,
+        local_bookmarks: Vec<LocalBookmark>,
+    ) {
+        self.0.handle(&ShippingInput::SaveProgress {
+            draft: Box::new(draft),
+            snapshot,
+            progress,
+            local_bookmarks,
+        });
+    }
+
+    pub(super) fn restore_progress(
+        &mut self,
+        draft: PullRequest,
+        progress: Vec<RepoShipProgress>,
+        local_bookmarks: Vec<LocalBookmark>,
+    ) {
+        self.0.handle(&ShippingInput::RestoreProgress {
+            draft: Box::new(draft),
+            progress,
+            local_bookmarks,
+        });
     }
 
     pub(super) fn open(&mut self, prs: Vec<OpenPr>) {
@@ -157,7 +316,34 @@ impl RunShipping {
 
     pub(super) fn draft(&self) -> Option<&PullRequest> {
         match self.0.state() {
-            State::Drafting { draft } => Some(draft.as_ref()),
+            State::Drafting { draft, .. } | State::Shipping { draft, .. } => {
+                Some(draft.as_ref())
+            }
+            _ => None,
+        }
+    }
+
+    pub(super) fn draft_snapshot(&self) -> Option<&DraftSnapshot> {
+        match self.0.state() {
+            State::Drafting { snapshot, .. }
+            | State::Shipping { snapshot, .. }
+                if !snapshot.is_empty() =>
+            {
+                Some(snapshot)
+            }
+            _ => None,
+        }
+    }
+
+    pub(super) fn shipping_progress(
+        &self,
+    ) -> Option<(&[RepoShipProgress], &[LocalBookmark])> {
+        match self.0.state() {
+            State::Shipping {
+                progress,
+                local_bookmarks,
+                ..
+            } => Some((progress.as_slice(), local_bookmarks.as_slice())),
             _ => None,
         }
     }
@@ -167,6 +353,10 @@ impl RunShipping {
             State::Open { prs } => Some(prs.as_slice()),
             _ => None,
         }
+    }
+
+    pub(super) fn is_merged(&self) -> bool {
+        matches!(self.0.state(), State::Merged { .. })
     }
 
     #[cfg(test)]
@@ -369,6 +559,19 @@ pub(super) struct RunEntry {
     pub(super) turn: Turn,
     /// Pull request shipping `statig` state machine.
     pub(super) shipping: RunShipping,
+    /// Per-run async lock serializing ship, push, merge, and status-refresh
+    /// writes (issue #50).
+    pub(super) shipping_lock: Arc<tokio::sync::Mutex<()>>,
+    /// Monotonic counter incremented on every ship, push, or merge mutation;
+    /// `refresh_pull_requests` compares against this epoch after awaiting the
+    /// forge so stale polls cannot overwrite a newer push cursor or reopen a
+    /// merged run (issue #50).
+    pub(super) shipping_epoch: u64,
+    /// Whether a lifecycle-scoped PR watcher task is currently active for
+    /// this run (issue #17).
+    pub(super) pr_watching: bool,
+    /// Wakes an active PR watcher immediately after a push or state change.
+    pub(super) pr_watch_wake: Arc<tokio::sync::Notify>,
     /// Sequential follow-up `statig` state machine for `Say` bursts.
     pub(super) follow_up: RunFollowUp,
     /// Steering messages queued for this run that it has not read yet.
@@ -381,6 +584,32 @@ pub(super) struct RunEntry {
     pub(super) previews: HashMap<RunId, queue::Preview>,
     /// Idle-compaction tracking after the run's last turn.
     pub(super) idle: Option<idle::Idle>,
+}
+
+impl RunEntry {
+    /// Increments and returns the per-run shipping epoch.
+    pub(super) fn bump_shipping_epoch(&mut self) -> u64 {
+        self.shipping_epoch = self.shipping_epoch.saturating_add(1);
+        self.shipping_epoch
+    }
+
+    /// Applies a refreshed open-PR list only if `shipping_epoch == expected`
+    /// and the run is still in `Open` (not `Merged`). Returns `true` if
+    /// applied, `false` if discarded as stale (issue #50).
+    pub(super) fn try_apply_refresh(
+        &mut self,
+        expected_epoch: u64,
+        prs: Vec<OpenPr>,
+    ) -> bool {
+        if self.shipping_epoch != expected_epoch
+            || self.shipping.is_merged()
+            || self.shipping.open_prs().is_none()
+        {
+            return false;
+        }
+        self.shipping.update_open(prs);
+        true
+    }
 }
 
 /// Normalized per-run table: one [`RunEntry`] per [`RunId`].
@@ -637,6 +866,8 @@ mod tests {
             url: format!("https://github.com/acme/api/pull/{number}"),
             head: format!("sha-{number}"),
             change: format!("chg-{number}"),
+            published_commits: vec![format!("src-{number}")],
+            push_error: None,
             state: heiko_ui_state::pull_request::PrState::Opened {
                 number,
                 url: format!("https://github.com/acme/api/pull/{number}"),
@@ -647,38 +878,73 @@ mod tests {
         }]
     }
 
+    fn sample_progress(
+        pushed: bool,
+    ) -> Vec<super::super::pull_request::RepoShipProgress> {
+        vec![super::super::pull_request::RepoShipProgress {
+            repo_name: "api".into(),
+            forge_repo: "acme/api".into(),
+            branch: "heiko/feat".into(),
+            base: "main".into(),
+            title: "PR".into(),
+            body: String::new(),
+            summary: String::new(),
+            tests: None,
+            commits: Vec::new(),
+            draft: false,
+            keep_pushing: true,
+            state: if pushed {
+                super::super::pull_request::RepoShipState::Pushed {
+                    head: "sha-pushed".into(),
+                    change: "chg-1".into(),
+                    published_commits: vec!["src-1".into()],
+                }
+            } else {
+                super::super::pull_request::RepoShipState::Pending
+            },
+        }]
+    }
+
     #[derive(Clone, Copy, PartialEq, Eq, Debug)]
     enum Phase {
         Unshipped,
         Drafting,
+        Shipping,
         Open,
         Merged,
     }
 
     struct ShippingModel {
-        machine: RunShipping,
+        entry: RunEntry,
         phase: Phase,
         last_open_num: Option<u64>,
+        last_snapshot: Option<DraftSnapshot>,
         merged_prs: Option<usize>,
+        in_flight_poll: Option<(u64, u64)>,
     }
 
     impl ShippingModel {
         fn new() -> Self {
             Self {
-                machine: RunShipping::default(),
+                entry: RunEntry::default(),
                 phase: Phase::Unshipped,
                 last_open_num: None,
+                last_snapshot: None,
                 merged_prs: None,
+                in_flight_poll: None,
             }
         }
 
         fn check(&self) {
-            // Draft, Open, and Merged are strictly mutually exclusive.
-            let has_draft = self.machine.draft().is_some();
-            let has_open = self.machine.open_prs().is_some();
-            let has_merged = self.machine.merged_count().is_some();
+            let has_draft_only = self.entry.shipping.draft().is_some()
+                && self.entry.shipping.shipping_progress().is_none();
+            let has_shipping =
+                self.entry.shipping.shipping_progress().is_some();
+            let has_open = self.entry.shipping.open_prs().is_some();
+            let has_merged = self.entry.shipping.merged_count().is_some();
             assert!(
-                usize::from(has_draft)
+                usize::from(has_draft_only)
+                    + usize::from(has_shipping)
                     + usize::from(has_open)
                     + usize::from(has_merged)
                     <= 1,
@@ -686,21 +952,57 @@ mod tests {
             );
             match self.phase {
                 Phase::Unshipped => {
-                    assert!(!has_draft && !has_open && !has_merged);
+                    assert!(
+                        !has_draft_only
+                            && !has_shipping
+                            && !has_open
+                            && !has_merged
+                    );
                 }
                 Phase::Drafting => {
-                    assert!(has_draft && !has_open && !has_merged);
+                    assert!(
+                        has_draft_only
+                            && !has_shipping
+                            && !has_open
+                            && !has_merged
+                    );
+                    assert_eq!(
+                        self.entry.shipping.draft_snapshot(),
+                        self.last_snapshot.as_ref()
+                    );
+                }
+                Phase::Shipping => {
+                    assert!(
+                        !has_draft_only
+                            && has_shipping
+                            && !has_open
+                            && !has_merged
+                    );
+                    assert!(self.entry.shipping.draft().is_some());
                 }
                 Phase::Open => {
-                    assert!(!has_draft && has_open && !has_merged);
+                    assert!(
+                        !has_draft_only
+                            && !has_shipping
+                            && has_open
+                            && !has_merged
+                    );
                     assert_eq!(
-                        self.machine.open_prs().unwrap()[0].number,
+                        self.entry.shipping.open_prs().unwrap()[0].number,
                         self.last_open_num.unwrap()
                     );
                 }
                 Phase::Merged => {
-                    assert!(!has_draft && !has_open && has_merged);
-                    assert_eq!(self.machine.merged_count(), self.merged_prs);
+                    assert!(
+                        !has_draft_only
+                            && !has_shipping
+                            && !has_open
+                            && has_merged
+                    );
+                    assert_eq!(
+                        self.entry.shipping.merged_count(),
+                        self.merged_prs
+                    );
                 }
             }
         }
@@ -711,9 +1013,49 @@ mod tests {
         #[rule(weight = 3)]
         fn save_draft(&mut self, tc: TestCase) {
             let n = tc.draw(gs::integers::<u8>().max_value(10));
-            self.machine.save_draft(sample_draft(&format!("Draft {n}")));
+            let mut snap = DraftSnapshot::new();
+            snap.insert("api".into(), Some(format!("head-{n}")));
+            self.entry
+                .shipping
+                .save_draft(sample_draft(&format!("Draft {n}")), snap.clone());
             if matches!(self.phase, Phase::Unshipped | Phase::Drafting) {
                 self.phase = Phase::Drafting;
+                self.last_snapshot = Some(snap);
+            }
+            self.check();
+        }
+
+        #[rule(weight = 3)]
+        fn save_progress(&mut self, tc: TestCase) {
+            let pushed = tc.draw(gs::booleans());
+            let snap = self.last_snapshot.clone().unwrap_or_default();
+            self.entry.shipping.save_progress(
+                sample_draft("Shipping"),
+                snap,
+                sample_progress(pushed),
+                Vec::new(),
+            );
+            if matches!(
+                self.phase,
+                Phase::Unshipped | Phase::Drafting | Phase::Shipping
+            ) {
+                self.phase = Phase::Shipping;
+                self.entry.bump_shipping_epoch();
+            }
+            self.check();
+        }
+
+        #[rule(weight = 2)]
+        fn restore_progress_after_restart(&mut self, tc: TestCase) {
+            let pushed = tc.draw(gs::booleans());
+            self.entry.shipping.restore_progress(
+                sample_draft("Restored"),
+                sample_progress(pushed),
+                Vec::new(),
+            );
+            if matches!(self.phase, Phase::Unshipped | Phase::Drafting) {
+                self.phase = Phase::Shipping;
+                self.last_snapshot = None;
             }
             self.check();
         }
@@ -721,20 +1063,64 @@ mod tests {
         #[rule(weight = 3)]
         fn open(&mut self, tc: TestCase) {
             let num = tc.draw(gs::integers::<u64>().min_value(1).max_value(50));
-            self.machine.open(sample_open(num));
+            self.entry.shipping.open(sample_open(num));
             if self.phase != Phase::Merged {
                 self.phase = Phase::Open;
                 self.last_open_num = Some(num);
+                self.entry.bump_shipping_epoch();
             }
             self.check();
         }
 
         #[rule(weight = 3)]
-        fn update_open(&mut self, tc: TestCase) {
+        fn push_or_partial_merge(&mut self, tc: TestCase) {
             let num = tc.draw(gs::integers::<u64>().min_value(1).max_value(50));
-            self.machine.update_open(sample_open(num));
+            let partial_merged = tc.draw(gs::booleans());
+            let mut prs = sample_open(num);
+            if partial_merged {
+                prs.push(sample_open(num + 100).pop().unwrap());
+                prs[0].state = heiko_ui_state::pull_request::PrState::Merged {
+                    number: num,
+                    url: format!("https://github.com/acme/api/pull/{num}"),
+                };
+            }
+            self.entry.shipping.update_open(prs);
             if self.phase == Phase::Open {
                 self.last_open_num = Some(num);
+                self.entry.bump_shipping_epoch();
+            }
+            self.check();
+        }
+
+        #[rule(weight = 3)]
+        fn start_status_poll(&mut self, tc: TestCase) {
+            if self.phase == Phase::Open {
+                let stale_num =
+                    tc.draw(gs::integers::<u64>().min_value(1).max_value(50));
+                self.in_flight_poll =
+                    Some((self.entry.shipping_epoch, stale_num));
+            }
+        }
+
+        #[rule(weight = 3)]
+        fn finish_status_poll(&mut self, _tc: TestCase) {
+            let Some((poll_epoch, poll_num)) = self.in_flight_poll.take()
+            else {
+                return;
+            };
+            let applied = self
+                .entry
+                .try_apply_refresh(poll_epoch, sample_open(poll_num));
+            if applied {
+                assert_eq!(self.phase, Phase::Open);
+                assert_eq!(poll_epoch, self.entry.shipping_epoch);
+                self.last_open_num = Some(poll_num);
+            } else {
+                assert!(
+                    self.phase != Phase::Open
+                        || poll_epoch != self.entry.shipping_epoch,
+                    "stale or post-merge poll must be rejected"
+                );
             }
             self.check();
         }
@@ -742,7 +1128,7 @@ mod tests {
         #[rule(weight = 2)]
         fn restore_open(&mut self, tc: TestCase) {
             let num = tc.draw(gs::integers::<u64>().min_value(1).max_value(50));
-            self.machine.restore_open(sample_open(num));
+            self.entry.shipping.restore_open(sample_open(num));
             if matches!(self.phase, Phase::Unshipped | Phase::Drafting) {
                 self.phase = Phase::Open;
                 self.last_open_num = Some(num);
@@ -754,20 +1140,24 @@ mod tests {
         fn mark_merged(&mut self, tc: TestCase) {
             let count =
                 tc.draw(gs::integers::<usize>().min_value(1).max_value(4));
-            self.machine.mark_merged(count);
+            self.entry.shipping.mark_merged(count);
             if self.phase == Phase::Open {
                 self.phase = Phase::Merged;
                 self.merged_prs = Some(count);
+                self.entry.bump_shipping_epoch();
             }
             self.check();
         }
 
         #[rule(weight = 1)]
         fn clear(&mut self, _tc: TestCase) {
-            self.machine.clear();
+            self.entry.shipping.clear();
             self.phase = Phase::Unshipped;
             self.last_open_num = None;
+            self.last_snapshot = None;
             self.merged_prs = None;
+            self.in_flight_poll = None;
+            self.entry.bump_shipping_epoch();
             self.check();
         }
     }
@@ -787,7 +1177,7 @@ mod tests {
         table
             .entry(&idle_run)
             .shipping
-            .save_draft(sample_draft("d"));
+            .save_draft(sample_draft("d"), DraftSnapshot::new());
         table.close_ui(&idle_run);
         assert!(table.get(&idle_run).is_none());
     }

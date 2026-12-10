@@ -1082,6 +1082,8 @@ pub fn pull_request() -> PullRequest {
                 added: 18,
                 removed: 3,
             }],
+            draft: true,
+            push_error: None,
             state: PrState::Draft,
         }],
         draft: true,

@@ -1143,7 +1143,7 @@ fn handle_workspace_event(
                             },
                         );
                         if first_opened.is_some() {
-                            watch_checks(host, run, out).await;
+                            ensure_pr_watcher(&host, run, out);
                         } else if local_count > 0 {
                             send_update(
                                 &out,
@@ -2101,7 +2101,90 @@ impl Host {
             closed.clone(),
         );
 
-        // Load past runs and shipped PR sets from SQLite.
+        // Forward live PullRequest broadcasts (partial merges, push errors,
+        // keep-pushing updates) to attached UI loops (issues #3, #28, #33).
+        {
+            let mut pr_rx = host.pr_update_tx.subscribe();
+            let out = out_tx.clone();
+            let closed = closed.clone();
+            host.runtime.spawn(async move {
+                loop {
+                    tokio::select! {
+                        biased;
+                        () = closed.cancelled() => return,
+                        msg = pr_rx.recv() => match msg {
+                            Ok((run, pr)) => {
+                                if out
+                                    .send(HostOut::Update(HostUpdate::PullRequest {
+                                        run,
+                                        pr: Box::new(pr),
+                                    }))
+                                    .is_err()
+                                {
+                                    return;
+                                }
+                            }
+                            Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
+                            Err(tokio::sync::broadcast::error::RecvError::Closed) => return,
+                        }
+                    }
+                }
+            });
+        }
+
+        // Coalesced keep-pushing worker triggered by both `TurnEnd` and
+        // `on_commit` (including post-`RunEnd` `commit_pending` — issue #33).
+        {
+            let host_weak = Arc::downgrade(&host);
+            let out = out_tx.clone();
+            let closed = closed.clone();
+            let wanted = host.keep_push_wanted.clone();
+            host.runtime.spawn(async move {
+                loop {
+                    tokio::select! {
+                        biased;
+                        () = closed.cancelled() => return,
+                        () = wanted.notified() => {}
+                    }
+                    let Some(host) = host_weak.upgrade() else {
+                        return;
+                    };
+                    let (runs, workspaces) = {
+                        let mut dirty =
+                            host.keep_push_dirty.lock().expect("not poisoned");
+                        (
+                            std::mem::take(&mut dirty.runs),
+                            std::mem::take(&mut dirty.workspaces),
+                        )
+                    };
+                    let mut targets: std::collections::HashSet<RunId> = runs;
+                    for ws in workspaces {
+                        if let Some(run) = host.run_in(&ws) {
+                            targets.insert(run);
+                        }
+                    }
+                    for run in targets {
+                        if !host.keeps_pushing(&run) {
+                            continue;
+                        }
+                        match host.push_later_commits(&run).await {
+                            Ok(true) => {
+                                ensure_pr_watcher(&host, run, out.clone());
+                            }
+                            Ok(false) => {}
+                            Err(error) => {
+                                eprintln!(
+                                    "heiko-ui: cannot push the turn: {error:#}"
+                                );
+                            }
+                        }
+                    }
+                }
+            });
+        }
+
+        // Load past runs and shipped PR sets from SQLite, and start
+        // lifecycle-scoped PR watchers for all non-merged restored sets (#17).
         {
             let history = host.spawn(async move |host| {
                 let runs = host.history().await?;
@@ -2109,18 +2192,28 @@ impl Host {
                 anyhow::Ok((runs, shipped))
             });
             let out = out_tx.clone();
+            let host_watch = host.clone();
             host.runtime.spawn(async move {
                 match history.await {
                     Ok(Ok((runs, shipped))) => {
                         send_update(&out, HostUpdate::History(runs));
                         for (run, pr) in shipped {
+                            let should_watch =
+                                !pr.all_merged() && pr.total_prs() > 0;
                             send_update(
                                 &out,
                                 HostUpdate::PullRequest {
-                                    run,
+                                    run: run.clone(),
                                     pr: Box::new(pr),
                                 },
                             );
+                            if should_watch {
+                                ensure_pr_watcher(
+                                    &host_watch,
+                                    run,
+                                    out.clone(),
+                                );
+                            }
                         }
                     }
                     Ok(Err(error)) => {
@@ -2249,21 +2342,7 @@ impl Host {
                     if let RunEvent::TurnEnd { run, .. } = &event
                         && host_ref.keeps_pushing(run)
                     {
-                        let run = run.clone();
-                        let out_watch = out.clone();
-                        host_ref.spawn(async move |pusher| {
-                            match pusher.push_later_commits(&run).await {
-                                Ok(true) => {
-                                    watch_checks(pusher, run, out_watch).await;
-                                }
-                                Ok(false) => {}
-                                Err(error) => {
-                                    eprintln!(
-                                        "heiko-ui: cannot push the turn: {error:#}"
-                                    );
-                                }
-                            }
-                        });
+                        host_ref.notify_keep_push(run);
                     }
                     let stopped = match &event {
                         RunEvent::RunEnd {

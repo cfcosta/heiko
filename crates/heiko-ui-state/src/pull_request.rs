@@ -136,6 +136,10 @@ pub struct RepoPullRequest {
     pub title: String,
     pub body: String,
     pub commits: Vec<PrCommit>,
+    #[serde(default)]
+    pub draft: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub push_error: Option<String>,
     pub state: PrState,
 }
 
@@ -145,6 +149,9 @@ pub struct RepoPullRequest {
 pub struct LocalBookmark {
     pub repo: String,
     pub bookmark: String,
+    /// Last commit SHA this run wrote to `bookmark`, used for CAS updates.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target: Option<String>,
 }
 
 /// Per-repository title/description overrides sent when shipping a
@@ -179,6 +186,9 @@ pub struct PullRequest {
     pub draft: bool,
     /// Push the run's later turns to the same branch.
     pub keep_pushing: bool,
+    /// Last follow-up push error on the primary repository, if any.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub push_error: Option<String>,
     pub state: PrState,
     /// Additional GitHub repositories touched by this run (ADR 0077).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -252,10 +262,38 @@ impl PullRequest {
         count > 0
     }
 
+    /// Iterates `(repo, draft, push_error, state)` across all forge pull
+    /// requests in this set.
+    fn all_repo_meta(
+        &self,
+    ) -> impl Iterator<Item = (&str, bool, Option<&str>, &PrState)> {
+        let primary = (!self.repo.is_empty()).then_some((
+            self.repo.as_str(),
+            self.draft,
+            self.push_error.as_deref(),
+            &self.state,
+        ));
+        let rest = self.siblings.iter().map(|s| {
+            (s.repo.as_str(), s.draft, s.push_error.as_deref(), &s.state)
+        });
+        primary.into_iter().chain(rest)
+    }
+
     /// Whether any open pull request has failing CI, requested changes,
-    /// or merge conflicts.
+    /// merge conflicts, or an unresolved follow-up push error.
     pub fn needs_attention(&self) -> Option<String> {
-        for (repo, _, _, _, _, state) in self.all_states() {
+        for (repo, _, push_error, state) in self.all_repo_meta() {
+            if !matches!(state, PrState::Merged { .. })
+                && let Some(err) = push_error
+                && !err.is_empty()
+            {
+                if let Some((number, _)) = state.number_and_url() {
+                    return Some(format!(
+                        "{repo}#{number}: push failed: {err}"
+                    ));
+                }
+                return Some(format!("{repo}: push failed: {err}"));
+            }
             if let PrState::Opened {
                 number,
                 checks,
@@ -279,14 +317,17 @@ impl PullRequest {
     }
 
     /// Whether all non-merged pull requests in the set are non-draft,
-    /// conflict-free, and have passing (or no) checks with no requested
-    /// changes or pending Running checks.
+    /// conflict-free, have no unresolved push errors, and have passing (or
+    /// no) checks with no requested changes or pending Running checks.
     pub fn ready_to_merge(&self) -> bool {
-        if self.draft || !self.has_live_prs() {
+        if !self.has_live_prs() {
+            return false;
+        }
+        if self.repo.is_empty() && self.draft {
             return false;
         }
         let mut any_open = false;
-        for (_, _, _, _, _, state) in self.all_states() {
+        for (_, draft, push_error, state) in self.all_repo_meta() {
             match state {
                 PrState::Merged { .. } => {}
                 PrState::Opened {
@@ -295,6 +336,9 @@ impl PullRequest {
                     mergeable: true,
                     ..
                 } => {
+                    if draft || push_error.is_some_and(|err| !err.is_empty()) {
+                        return false;
+                    }
                     any_open = true;
                 }
                 _ => return false,
@@ -426,6 +470,8 @@ mod tests {
         use hegel::generators as gs;
         let has_primary = tc.draw(gs::booleans());
         let draft = tc.draw(gs::booleans());
+        let primary_push_err =
+            tc.draw(gs::booleans()).then(|| "lease rejected".to_owned());
         let primary_state = draw_state(&tc, 10);
         let sibling_count =
             tc.draw(gs::integers::<usize>().min_value(0).max_value(4));
@@ -437,6 +483,10 @@ mod tests {
                 base: "main".into(),
                 mergeable: true,
                 title: format!("Sib {i}"),
+                draft: tc.draw(gs::booleans()),
+                push_error: tc
+                    .draw(gs::booleans())
+                    .then(|| format!("push failed on sib-{i}")),
                 state: draw_state(&tc, 20 + i as u64),
                 ..RepoPullRequest::default()
             })
@@ -447,6 +497,7 @@ mod tests {
             .map(|i| LocalBookmark {
                 repo: format!("local-{i}"),
                 bookmark: "ship/feat".into(),
+                target: None,
             })
             .collect();
         let pr = PullRequest {
@@ -465,6 +516,7 @@ mod tests {
             mergeable: true,
             title: "Primary".into(),
             draft,
+            push_error: primary_push_err,
             state: primary_state,
             siblings,
             local_bookmarks,
@@ -483,7 +535,10 @@ mod tests {
             "needs_attention ({attention:?}) and ready_to_merge cannot both hold"
         );
 
-        if draft {
+        let any_unmerged_draft = pr
+            .all_repo_meta()
+            .any(|(_, d, _, s)| d && !matches!(s, PrState::Merged { .. }));
+        if any_unmerged_draft || (!has_primary && draft) {
             assert!(!ready, "draft PR sets are never ready_to_merge");
         }
 
@@ -494,21 +549,24 @@ mod tests {
             assert_eq!(attention, None);
         }
 
-        // Single-bad-PR dominance oracle.
-        let any_bad = states.iter().any(|s| {
-            matches!(
-                s,
-                PrState::Opened {
-                    checks: Checks::Failed,
-                    ..
-                } | PrState::Opened {
-                    review: Review::ChangesRequested,
-                    ..
-                } | PrState::Opened {
-                    mergeable: false,
-                    ..
-                }
-            )
+        // Single-bad-PR dominance oracle (includes per-repo push errors).
+        let any_bad = pr.all_repo_meta().any(|(_, _, push_err, s)| {
+            let has_push_err = !matches!(s, PrState::Merged { .. })
+                && push_err.is_some_and(|e| !e.is_empty());
+            has_push_err
+                || matches!(
+                    s,
+                    PrState::Opened {
+                        checks: Checks::Failed,
+                        ..
+                    } | PrState::Opened {
+                        review: Review::ChangesRequested,
+                        ..
+                    } | PrState::Opened {
+                        mergeable: false,
+                        ..
+                    }
+                )
         });
         assert_eq!(attention.is_some(), any_bad);
         if any_bad {
@@ -518,21 +576,17 @@ mod tests {
         // Exact ready_to_merge oracle.
         let any_opened =
             states.iter().any(|s| matches!(s, PrState::Opened { .. }));
-        let all_clear = states.iter().all(|s| {
-            matches!(
-                s,
-                PrState::Merged { .. }
-                    | PrState::Opened {
-                        checks: Checks::Passed | Checks::None,
-                        review: Review::Approved
-                            | Review::None
-                            | Review::Pending,
-                        mergeable: true,
-                        ..
-                    }
-            )
+        let all_clear = pr.all_repo_meta().all(|(_, d, push_err, s)| match s {
+            PrState::Merged { .. } => true,
+            PrState::Opened {
+                checks: Checks::Passed | Checks::None,
+                review: Review::Approved | Review::None | Review::Pending,
+                mergeable: true,
+                ..
+            } => !d && push_err.is_none_or(str::is_empty),
+            _ => false,
         });
-        assert_eq!(ready, !draft && any_opened && all_clear);
+        assert_eq!(ready, !(draft && !has_primary) && any_opened && all_clear);
 
         // Local-only sets with zero forge PRs never report forge states.
         if !has_primary && pr.siblings.is_empty() {
@@ -541,5 +595,85 @@ mod tests {
             assert!(!ready);
             assert_eq!(attention, None);
         }
+    }
+
+    #[test]
+    fn draft_sibling_blocks_ready_to_merge_even_when_primary_is_ready() {
+        let mut pr = PullRequest {
+            repo: "acme/api".into(),
+            head: "heiko/feat".into(),
+            base: "main".into(),
+            mergeable: true,
+            draft: false,
+            state: PrState::Opened {
+                number: 1,
+                url: "https://github.com/acme/api/pull/1".into(),
+                checks: Checks::Passed,
+                review: Review::Approved,
+                mergeable: true,
+            },
+            siblings: vec![RepoPullRequest {
+                repo: "acme/web".into(),
+                head: "heiko/feat".into(),
+                base: "main".into(),
+                mergeable: true,
+                draft: true,
+                state: PrState::Opened {
+                    number: 2,
+                    url: "https://github.com/acme/web/pull/2".into(),
+                    checks: Checks::Passed,
+                    review: Review::Approved,
+                    mergeable: true,
+                },
+                ..RepoPullRequest::default()
+            }],
+            ..PullRequest::default()
+        };
+        assert!(!pr.ready_to_merge());
+        pr.siblings[0].draft = false;
+        assert!(pr.ready_to_merge());
+        pr.draft = true;
+        assert!(!pr.ready_to_merge());
+    }
+
+    #[test]
+    fn per_repo_push_error_surfaces_attention_and_blocks_merge() {
+        let mut pr = PullRequest {
+            repo: "acme/api".into(),
+            head: "heiko/feat".into(),
+            base: "main".into(),
+            mergeable: true,
+            state: PrState::Opened {
+                number: 1,
+                url: "https://github.com/acme/api/pull/1".into(),
+                checks: Checks::Passed,
+                review: Review::Approved,
+                mergeable: true,
+            },
+            siblings: vec![RepoPullRequest {
+                repo: "acme/web".into(),
+                head: "heiko/feat".into(),
+                base: "main".into(),
+                mergeable: true,
+                push_error: Some("remote rejected lease".into()),
+                state: PrState::Opened {
+                    number: 2,
+                    url: "https://github.com/acme/web/pull/2".into(),
+                    checks: Checks::Passed,
+                    review: Review::Approved,
+                    mergeable: true,
+                },
+                ..RepoPullRequest::default()
+            }],
+            ..PullRequest::default()
+        };
+        let attention = pr.needs_attention().expect("sibling push error");
+        assert!(attention.contains("acme/web#2"));
+        assert!(attention.contains("remote rejected lease"));
+        assert!(!pr.ready_to_merge());
+
+        pr.siblings[0].push_error = None;
+        assert_eq!(pr.needs_attention(), None);
+        assert!(pr.ready_to_merge());
     }
 }
