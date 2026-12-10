@@ -26,6 +26,7 @@ const ALL_ROUTES: &[&str] = &[
     "models",
     "plugins",
     "repositories",
+    "workspace",
     "setup",
     "pairing",
 ];

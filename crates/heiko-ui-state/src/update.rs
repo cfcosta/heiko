@@ -258,6 +258,16 @@ pub enum HostUpdate {
     },
     /// Periodic 32-byte 5-domain BLAKE3 root commitment for drift detection.
     RootHeartbeat(heiko_crdt::merkle::RootDigest),
+    /// Authoritative snapshot of a project's always-on workspace (ADR 0078).
+    ProjectWorkspace(Box<crate::project_workspace::ProjectWorkspaceSnapshot>),
+    /// On-demand unified diff for one file in a project's combined workspace
+    /// diff against `main` (ADR 0078 §6).
+    ProjectWorkspaceFileDiff {
+        project: heiko_ui_plugin::ProjectId,
+        repo: String,
+        path: String,
+        diff: Option<heiko_ui_data::diff::FileDiff>,
+    },
 }
 
 impl HostUpdate {
@@ -310,6 +320,10 @@ impl HostUpdate {
             Self::MerkleReply { .. } => "merkle reply",
             Self::MerklePut { .. } => "merkle put",
             Self::RootHeartbeat(..) => "root heartbeat",
+            Self::ProjectWorkspace(..) => "project workspace",
+            Self::ProjectWorkspaceFileDiff { .. } => {
+                "project workspace file diff"
+            }
         }
     }
 
@@ -752,5 +766,141 @@ mod tests {
         assert!(!leaked.contains(&secret), "{plugin}, kind {kind}: {leaked}");
         let kept = sent(carrying(kind, &open, &secret));
         assert!(kept.contains(&secret), "{open}, kind {kind}: {kept}");
+    }
+
+    #[test]
+    fn project_workspace_updates_pass_for_phones_and_round_trip_cbor_and_json()
+    {
+        use heiko_ui_data::diff::{
+            ChangeKind,
+            DiffKind,
+            FileDiff,
+            Hunk,
+            HunkLine,
+        };
+        use heiko_ui_plugin::ProjectId;
+
+        use crate::project_workspace::{
+            ProjectWorkspaceCombinedFile,
+            ProjectWorkspaceConflict,
+            ProjectWorkspaceDirtyFile,
+            ProjectWorkspaceRun,
+            ProjectWorkspaceSnapshot,
+            QueuedWorkspaceRoute,
+            WorkspaceOriginSync,
+            WorkspaceRunStatus,
+        };
+
+        let diff = FileDiff {
+            path: "src/lib.rs".into(),
+            kind: ChangeKind::Modified,
+            hunks: vec![Hunk {
+                header: "@@ -1,1 +1,2 @@".into(),
+                lines: vec![
+                    HunkLine {
+                        kind: DiffKind::Context,
+                        old: Some(1),
+                        new: Some(1),
+                        text: "fn main() {}".into(),
+                    },
+                    HunkLine {
+                        kind: DiffKind::Added,
+                        old: None,
+                        new: Some(2),
+                        text: "// workspace".into(),
+                    },
+                ],
+            }],
+            added: 1,
+            removed: 0,
+            binary: false,
+        };
+        let snapshot = ProjectWorkspaceSnapshot {
+            project: ProjectId("proj-1".into()),
+            revision: 7,
+            repo_names: vec!["api".into(), "web".into()],
+            runs: vec![ProjectWorkspaceRun {
+                run: RunId("run-1".into()),
+                title: "Auth middleware".into(),
+                status: WorkspaceRunStatus::InProgress,
+                running: true,
+                excluded: false,
+                commit_count: 3,
+                touched_repos: vec!["api".into()],
+                conflicted: false,
+            }],
+            conflicts: vec![ProjectWorkspaceConflict {
+                repo: "api".into(),
+                path: "src/lib.rs".into(),
+                colliding_runs: vec![RunId("run-1".into())],
+                diff: Some(diff.clone()),
+            }],
+            dirty_files: vec![ProjectWorkspaceDirtyFile {
+                repo: "web".into(),
+                path: "src/app.tsx".into(),
+                kind: ChangeKind::Added,
+                added: 4,
+                removed: 0,
+                diff: None,
+            }],
+            dirty_added: 4,
+            dirty_removed: 0,
+            user_commits_above_megamerge: 1,
+            combined_files: vec![ProjectWorkspaceCombinedFile {
+                repo: "api".into(),
+                path: "src/lib.rs".into(),
+                kind: ChangeKind::Modified,
+                added: 1,
+                removed: 0,
+                touched_by: vec![RunId("run-1".into())],
+            }],
+            queued_route: Some(QueuedWorkspaceRoute {
+                target_run: RunId("run-1".into()),
+                commit_title: "fix: edge case".into(),
+                file_count: 1,
+            }),
+            dependency_block: None,
+            origin_sync: WorkspaceOriginSync {
+                up_to_date: false,
+                behind_commits: 2,
+                un_rebased_runs: vec![RunId("run-1".into())],
+                main_conflicted_runs: Vec::new(),
+            },
+            resolving_with_agent: false,
+            last_notice: Some("Queued while run finishes.".into()),
+        };
+
+        let updates = [
+            HostUpdate::ProjectWorkspace(Box::new(snapshot.clone())),
+            HostUpdate::ProjectWorkspaceFileDiff {
+                project: ProjectId("proj-1".into()),
+                repo: "api".into(),
+                path: "src/lib.rs".into(),
+                diff: Some(diff),
+            },
+        ];
+        for update in updates {
+            let phone = update.clone().for_phones().expect("sent to phones");
+            assert_eq!(phone, update);
+
+            let cbor = heiko_crdt::canonical::encode(&phone).unwrap();
+            let from_cbor: HostUpdate =
+                heiko_crdt::canonical::decode(&cbor).unwrap();
+            assert_eq!(from_cbor, update);
+
+            let json = serde_json::to_string(&phone).unwrap();
+            let from_json: HostUpdate = serde_json::from_str(&json).unwrap();
+            assert_eq!(from_json, update);
+        }
+
+        let mut synced = Synced::default();
+        synced
+            .project_workspaces
+            .insert(ProjectId("proj-1".into()), snapshot);
+        let snap_up = HostUpdate::Snapshot(Box::new(synced));
+        let phone_snap = snap_up.clone().for_phones().expect("snapshot sent");
+        let wire = heiko_crdt::canonical::encode_wire(&phone_snap).unwrap();
+        let back: HostUpdate = heiko_crdt::canonical::decode(&wire).unwrap();
+        assert_eq!(back, snap_up);
     }
 }

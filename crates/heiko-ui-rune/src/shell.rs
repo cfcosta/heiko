@@ -1146,6 +1146,7 @@ fn phone_tab_bar(s: &RuneShellState, t: &Theme) -> El {
                             | ShellRoute::Plugins
                             | ShellRoute::Models
                             | ShellRoute::Repositories
+                            | ShellRoute::Workspace
                     ),
                 PhoneTabTarget::Shell(ShellAction::TogglePhoneDrawer),
             ),

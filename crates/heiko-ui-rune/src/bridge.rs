@@ -729,6 +729,7 @@ pub fn project_route(route: &Route) -> ShellRoute {
         Route::Models => ShellRoute::Models,
         Route::Plugins => ShellRoute::Plugins,
         Route::Repositories => ShellRoute::Repositories,
+        Route::Workspace => ShellRoute::Workspace,
         Route::Setup(_) => ShellRoute::Setup,
         Route::Pair(_) => ShellRoute::Pairing,
     }
@@ -761,6 +762,7 @@ pub fn shell_route_to_workspace(route: &ShellRoute) -> Route {
         ShellRoute::Models => Route::Models,
         ShellRoute::Plugins => Route::Plugins,
         ShellRoute::Repositories => Route::Repositories,
+        ShellRoute::Workspace => Route::Workspace,
         ShellRoute::Setup => Route::Setup(SetupStep::Welcome),
         ShellRoute::Pairing => Route::Pair(PairStep::Welcome),
     }
@@ -1615,6 +1617,7 @@ mod tests {
                     ShellRoute::Models,
                     ShellRoute::Plugins,
                     ShellRoute::Repositories,
+                    ShellRoute::Workspace,
                     ShellRoute::Setup,
                     ShellRoute::Pairing,
                 ];
@@ -1847,6 +1850,7 @@ mod tests {
             ShellRoute::Models,
             ShellRoute::Plugins,
             ShellRoute::Repositories,
+            ShellRoute::Workspace,
             ShellRoute::Setup,
             ShellRoute::Pairing,
         ];

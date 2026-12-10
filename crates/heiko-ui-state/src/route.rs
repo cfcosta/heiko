@@ -49,6 +49,9 @@ pub enum Route {
     /// The open project's repositories: each one's branch, the runs
     /// working in it, and what is not pushed.
     Repositories,
+    /// The open project's always-on workspace (ADR 0078): active and
+    /// in-review runs integrated together, local edits, and conflicts.
+    Workspace,
     /// The open project's issues (ADR 0075): the board, the list, or
     /// one of the views the plugin that keeps them has of them.
     Issues {
@@ -175,9 +178,11 @@ impl Route {
     pub fn tab(&self) -> Tab {
         match self {
             Self::Inbox { .. } => Tab::Inbox,
-            Self::History | Self::Plugins | Self::Models | Self::More => {
-                Tab::More
-            }
+            Self::History
+            | Self::Plugins
+            | Self::Models
+            | Self::More
+            | Self::Workspace => Tab::More,
             Self::Issues { .. } | Self::Issue { .. } => Tab::Issues,
             _ => Tab::Runs,
         }
@@ -200,6 +205,7 @@ impl Route {
             Self::PullRequest(_) => "Pull request",
             Self::Models => "Models",
             Self::Repositories => "Repositories",
+            Self::Workspace => "Workspace",
             Self::Issues { .. } => "Issues",
             Self::Issue { .. } => "Issue",
             // The page names itself; see `Workspace::route_title`.
@@ -328,6 +334,7 @@ mod tests {
             ),
             (Route::Models, None, None, Tab::More, false, false),
             (Route::Repositories, None, None, Tab::Runs, false, false),
+            (Route::Workspace, None, None, Tab::More, false, false),
             (Route::board(), None, None, Tab::Issues, true, false),
             (
                 Route::Issues {

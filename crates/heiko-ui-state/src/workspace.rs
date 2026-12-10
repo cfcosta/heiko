@@ -320,6 +320,90 @@ pub enum WorkspaceEvent {
     MergePullRequest {
         run: RunId,
     },
+    /// Exclude or re-include a top-level run from `project`'s workspace
+    /// (ADR 0078 §2).
+    SetRunWorkspaceExcluded {
+        project: heiko_ui_plugin::ProjectId,
+        run: RunId,
+        excluded: bool,
+    },
+    /// Snapshot and refresh `project`'s workspace on route entry or focus
+    /// (ADR 0078 §3).
+    RefreshProjectWorkspace {
+        project: heiko_ui_plugin::ProjectId,
+    },
+    /// Fold all local edits in `project`'s workspace into a new commit on
+    /// `target_run` (or queue while `target_run` is mid-turn, ADR 0078 §4.2).
+    MoveWorkspaceToRun {
+        project: heiko_ui_plugin::ProjectId,
+        target_run: RunId,
+        title: String,
+    },
+    /// Cancel a queued `Move to run` patch before the target run's turn ends
+    /// (ADR 0078 §4.2).
+    CancelQueuedWorkspaceRoute {
+        project: heiko_ui_plugin::ProjectId,
+    },
+    /// Extract local edits from `project`'s workspace into a new top-level run
+    /// off `main` (ADR 0078 §4.3).
+    StartRunFromWorkspace {
+        project: heiko_ui_plugin::ProjectId,
+        title: String,
+        model: ModelChoice,
+    },
+    /// Fork `parent_run` with the local edits from `project`'s workspace when
+    /// those edits depend on `parent_run` (ADR 0078 §4.3).
+    ForkRunFromWorkspaceDependency {
+        project: heiko_ui_plugin::ProjectId,
+        parent_run: RunId,
+        title: String,
+        model: ModelChoice,
+    },
+    /// Dismiss the sibling-dependency prompt in `project`'s workspace
+    /// (ADR 0078 §4.3).
+    DismissWorkspaceDependency {
+        project: heiko_ui_plugin::ProjectId,
+    },
+    /// Discard all uncommitted local edits above `project`'s workspace merge
+    /// (ADR 0078 §6).
+    DiscardWorkspaceEdits {
+        project: heiko_ui_plugin::ProjectId,
+    },
+    /// Fetch `origin` and rebase clean idle runs in `project`'s workspace onto
+    /// the updated `main` (ADR 0078 §4.1).
+    UpdateProjectFromMain {
+        project: heiko_ui_plugin::ProjectId,
+    },
+    /// Rebase and resolve a `main`-conflicted run in `project` (ADR 0078 §4.1).
+    RebaseConflictedWorkspaceRun {
+        project: heiko_ui_plugin::ProjectId,
+        run: RunId,
+    },
+    /// Resolve integration conflicts in `project`'s workspace with an agent
+    /// (ADR 0078 §5).
+    ResolveWorkspaceConflictsWithAgent {
+        project: heiko_ui_plugin::ProjectId,
+        model: ModelChoice,
+    },
+    /// Load the full unified `FileDiff` for `(repo, path)` in `project`'s
+    /// combined workspace diff against `main` (ADR 0078 §6).
+    LoadProjectWorkspaceFileDiff {
+        project: heiko_ui_plugin::ProjectId,
+        repo: String,
+        path: String,
+    },
+    /// Open a local terminal in `project`'s workspace directory (or a specific
+    /// repository subdirectory, ADR 0078 §1).
+    OpenProjectTerminal {
+        project: heiko_ui_plugin::ProjectId,
+        repo: Option<String>,
+    },
+    /// Open `project`'s workspace (and optional `(repo, path)` file) in the
+    /// person's local editor (ADR 0078 §1).
+    OpenProjectInEditor {
+        project: heiko_ui_plugin::ProjectId,
+        file: Option<(String, String)>,
+    },
 }
 
 impl WorkspaceEvent {

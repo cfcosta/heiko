@@ -45,6 +45,8 @@ impl PhoneUp {
                         | WorkspaceEvent::DropViews(_)
                         | WorkspaceEvent::Picture { .. }
                         | WorkspaceEvent::PluginFetch { .. }
+                        | WorkspaceEvent::RefreshProjectWorkspace { .. }
+                        | WorkspaceEvent::LoadProjectWorkspaceFileDiff { .. }
                 )
         )
     }
@@ -70,7 +72,10 @@ impl WorkspaceEvent {
     /// new one is decided before it builds.
     pub fn from_phone(&self) -> bool {
         match self {
-            Self::Pair(_) | Self::OpenProjects(_) => false,
+            Self::Pair(_)
+            | Self::OpenProjects(_)
+            | Self::OpenProjectTerminal { .. }
+            | Self::OpenProjectInEditor { .. } => false,
             Self::Ui { .. }
             | Self::NewRun { .. }
             | Self::HideProject { .. }
@@ -109,6 +114,18 @@ impl WorkspaceEvent {
             | Self::CompareCode { .. }
             | Self::CreatePullRequest { .. }
             | Self::MergePullRequest { .. }
+            | Self::SetRunWorkspaceExcluded { .. }
+            | Self::RefreshProjectWorkspace { .. }
+            | Self::MoveWorkspaceToRun { .. }
+            | Self::CancelQueuedWorkspaceRoute { .. }
+            | Self::StartRunFromWorkspace { .. }
+            | Self::ForkRunFromWorkspaceDependency { .. }
+            | Self::DismissWorkspaceDependency { .. }
+            | Self::DiscardWorkspaceEdits { .. }
+            | Self::UpdateProjectFromMain { .. }
+            | Self::RebaseConflictedWorkspaceRun { .. }
+            | Self::ResolveWorkspaceConflictsWithAgent { .. }
+            | Self::LoadProjectWorkspaceFileDiff { .. }
             | Self::SyncClassA(_) => true,
         }
     }
@@ -165,6 +182,20 @@ mod tests {
             E::MoveRepo { .. } => 38,
             E::CreateProject { .. } => 39,
             E::MergePullRequest { .. } => 40,
+            E::SetRunWorkspaceExcluded { .. } => 41,
+            E::RefreshProjectWorkspace { .. } => 42,
+            E::MoveWorkspaceToRun { .. } => 43,
+            E::CancelQueuedWorkspaceRoute { .. } => 44,
+            E::StartRunFromWorkspace { .. } => 45,
+            E::ForkRunFromWorkspaceDependency { .. } => 46,
+            E::DismissWorkspaceDependency { .. } => 47,
+            E::DiscardWorkspaceEdits { .. } => 48,
+            E::UpdateProjectFromMain { .. } => 49,
+            E::RebaseConflictedWorkspaceRun { .. } => 50,
+            E::ResolveWorkspaceConflictsWithAgent { .. } => 51,
+            E::LoadProjectWorkspaceFileDiff { .. } => 52,
+            E::OpenProjectTerminal { .. } => 53,
+            E::OpenProjectInEditor { .. } => 54,
         }
     }
 
@@ -386,6 +417,105 @@ mod tests {
                 true,
             ),
             (E::MergePullRequest { run: run() }, true),
+            (
+                E::SetRunWorkspaceExcluded {
+                    project: "heiko".into(),
+                    run: run(),
+                    excluded: true,
+                },
+                true,
+            ),
+            (
+                E::RefreshProjectWorkspace {
+                    project: "heiko".into(),
+                },
+                true,
+            ),
+            (
+                E::MoveWorkspaceToRun {
+                    project: "heiko".into(),
+                    target_run: run(),
+                    title: "fix: bug".into(),
+                },
+                true,
+            ),
+            (
+                E::CancelQueuedWorkspaceRoute {
+                    project: "heiko".into(),
+                },
+                true,
+            ),
+            (
+                E::StartRunFromWorkspace {
+                    project: "heiko".into(),
+                    title: "feat: next".into(),
+                    model: Default::default(),
+                },
+                true,
+            ),
+            (
+                E::ForkRunFromWorkspaceDependency {
+                    project: "heiko".into(),
+                    parent_run: run(),
+                    title: "feat: follow-up".into(),
+                    model: Default::default(),
+                },
+                true,
+            ),
+            (
+                E::DismissWorkspaceDependency {
+                    project: "heiko".into(),
+                },
+                true,
+            ),
+            (
+                E::DiscardWorkspaceEdits {
+                    project: "heiko".into(),
+                },
+                true,
+            ),
+            (
+                E::UpdateProjectFromMain {
+                    project: "heiko".into(),
+                },
+                true,
+            ),
+            (
+                E::RebaseConflictedWorkspaceRun {
+                    project: "heiko".into(),
+                    run: run(),
+                },
+                true,
+            ),
+            (
+                E::ResolveWorkspaceConflictsWithAgent {
+                    project: "heiko".into(),
+                    model: Default::default(),
+                },
+                true,
+            ),
+            (
+                E::LoadProjectWorkspaceFileDiff {
+                    project: "heiko".into(),
+                    repo: "heiko".into(),
+                    path: "src/lib.rs".into(),
+                },
+                true,
+            ),
+            (
+                E::OpenProjectTerminal {
+                    project: "heiko".into(),
+                    repo: None,
+                },
+                false,
+            ),
+            (
+                E::OpenProjectInEditor {
+                    project: "heiko".into(),
+                    file: None,
+                },
+                false,
+            ),
         ]
     }
 
@@ -398,7 +528,7 @@ mod tests {
         let mut seen: Vec<usize> =
             table.iter().map(|(event, _)| variant(event)).collect();
         seen.sort_unstable();
-        let every: Vec<usize> = (0..=40).collect();
+        let every: Vec<usize> = (0..=54).collect();
         assert_eq!(seen, every, "the table has each variant once");
         for (event, asked) in &table {
             assert_eq!(event.from_phone(), *asked, "{event:?}");

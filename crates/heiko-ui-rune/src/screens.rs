@@ -151,6 +151,7 @@ pub fn render_screen(s: &RuneShellState, layout: ShellLayout) -> El {
             Route::Repositories => {
                 crate::repos_plugins_screens::repositories_screen(s, layout, &t)
             }
+            Route::Workspace => workspace_placeholder_screen(layout, &t),
             Route::Setup(step) => {
                 render_setup_shell(s, step, layout.is_phone(), &t)
             }
@@ -233,6 +234,7 @@ pub fn render_screen(s: &RuneShellState, layout: ShellLayout) -> El {
         ShellRoute::Repositories => {
             crate::repos_plugins_screens::repositories_screen(s, layout, &t)
         }
+        ShellRoute::Workspace => workspace_placeholder_screen(layout, &t),
         ShellRoute::Setup => render_setup_shell(
             s,
             heiko_ui_state::setup::SetupStep::Welcome,
@@ -276,6 +278,16 @@ pub(crate) fn page_shell(
                 .child(hairline(t.hairline).w_full())
                 .child(body),
         )
+}
+
+fn workspace_placeholder_screen(layout: ShellLayout, t: &Theme) -> El {
+    let body = col().key("workspace-screen").w_full().min_w(0.0).child(
+        text("Active and in-review runs integrated together.")
+            .font(text_style(Type::CONTROL))
+            .color(t.text_soft)
+            .wrap(),
+    );
+    page_shell(layout, "Workspace", body, t)
 }
 
 // ── Inbox screen (two-pane on desktop/narrow, single-column on phone) ─────────

@@ -8,7 +8,10 @@
 //! [`WorkspaceEvent`]s the host should carry out. Text fields are
 //! [`TextFieldState`]s, which hold their text and selection as data.
 
-use std::{collections::HashSet, ops::Range};
+use std::{
+    collections::{BTreeMap, HashSet},
+    ops::Range,
+};
 
 use heiko_agent::{event::RunEvent, tool::RunId};
 use heiko_crdt::dot::{HlcClock, ReplicaId};
@@ -29,6 +32,12 @@ use super::{
 use crate::{
     class_a::COMPOSER_DRAFT_PLUGIN,
     pairing::{PairRequest, PairStep, Pairing},
+    project_workspace::{
+        ProjectWorkspaceIntent,
+        ProjectWorkspaceSnapshot,
+        ProjectWorkspaceViewModel,
+        ProjectWorkspaceViewState,
+    },
     route::{Route, Tab},
     setup::{CloneState, RepoClone, Setup, SetupStep, SetupUpdate, Stage},
     update::HostUpdate,
@@ -421,6 +430,8 @@ pub struct HeadlessWorkspace {
     pub project: Option<ProjectId>,
     /// Whether the switcher's menu is open.
     pub switcher_open: bool,
+    /// Per-project local UI view state for the Workspace screen (ADR 0078).
+    pub project_workspace_views: BTreeMap<ProjectId, ProjectWorkspaceViewState>,
     pub fields: WorkspaceFields,
     /// The text last loaded into or read from the composer for the
     /// loaded draft key: what tells a local edit from a remote one.
@@ -448,6 +459,7 @@ impl HeadlessWorkspace {
             open_projects: HashSet::new(),
             project: None,
             switcher_open: false,
+            project_workspace_views: BTreeMap::new(),
             fields: WorkspaceFields::default(),
             composer_draft_shown: String::new(),
             composer_draft_key_loaded: None,
@@ -526,9 +538,49 @@ impl HeadlessWorkspace {
             }
             HostUpdate::Snapshot(_) => {
                 self.restore_projects();
+                for (project, snapshot) in &self.synced.project_workspaces {
+                    self.project_workspace_views
+                        .entry(project.clone())
+                        .or_default()
+                        .on_snapshot(snapshot);
+                }
                 self.sync_composer_draft();
             }
-            HostUpdate::ClassADelta(_) => self.sync_composer_draft(),
+            HostUpdate::ClassADelta(_) => {
+                if !self.synced.catalog.projects.is_empty() {
+                    self.project_workspace_views.retain(|id, _| {
+                        self.synced.catalog.is_listed_project(id)
+                    });
+                }
+                self.sync_composer_draft();
+            }
+            HostUpdate::ProjectWorkspace(snapshot) => {
+                if let Some(current) =
+                    self.synced.project_workspaces.get(&snapshot.project)
+                {
+                    self.project_workspace_views
+                        .entry(snapshot.project.clone())
+                        .or_default()
+                        .on_snapshot(current);
+                }
+            }
+            HostUpdate::ProjectWorkspaceFileDiff {
+                project,
+                repo,
+                path,
+                diff,
+            } => {
+                let current = self.synced.project_workspaces.get(project);
+                self.project_workspace_views
+                    .entry(project.clone())
+                    .or_default()
+                    .on_file_diff(
+                        current,
+                        repo.clone(),
+                        path.clone(),
+                        diff.clone(),
+                    );
+            }
             _ => {}
         }
         if out.runs_shape_changed {
@@ -625,6 +677,24 @@ impl HeadlessWorkspace {
             }
             self.project = Some(project);
         }
+        if matches!(self.route, Route::Workspace)
+            && let Some(project) = self
+                .project
+                .clone()
+                .filter(|id| {
+                    self.synced.catalog.projects.is_empty()
+                        || self.synced.catalog.is_listed_project(id)
+                })
+                .or_else(|| {
+                    self.synced
+                        .catalog
+                        .listed_projects()
+                        .next()
+                        .map(|project| project.id.clone())
+                })
+        {
+            events.push(WorkspaceEvent::RefreshProjectWorkspace { project });
+        }
         if !matches!(self.route, Route::Setup(_)) {
             self.setup_goal = None;
         }
@@ -688,6 +758,10 @@ impl HeadlessWorkspace {
         let catalog = &self.synced.catalog;
         self.open_projects
             .retain(|id| catalog.is_listed_project(id));
+        if !catalog.projects.is_empty() {
+            self.project_workspace_views
+                .retain(|id, _| catalog.is_listed_project(id));
+        }
         if self.open_projects.is_empty() {
             self.open_projects.extend(
                 catalog
@@ -758,6 +832,50 @@ impl HeadlessWorkspace {
     /// Opens or closes the switcher's menu.
     pub fn toggle_switcher(&mut self) {
         self.switcher_open = !self.switcher_open;
+    }
+
+    // Project workspace (ADR 0078).
+
+    /// Replicated workspace snapshot for `project`, if loaded.
+    pub fn project_workspace(
+        &self,
+        project: &ProjectId,
+    ) -> Option<&ProjectWorkspaceSnapshot> {
+        self.synced.project_workspaces.get(project)
+    }
+
+    /// Device-local view state for `project`'s Workspace screen, if initialized.
+    pub fn project_workspace_view(
+        &self,
+        project: &ProjectId,
+    ) -> Option<&ProjectWorkspaceViewState> {
+        self.project_workspace_views.get(project)
+    }
+
+    /// Pure derived view model for `project`'s Workspace screen.
+    pub fn project_workspace_view_model(
+        &self,
+        project: &ProjectId,
+    ) -> ProjectWorkspaceViewModel {
+        let snapshot = self.synced.project_workspaces.get(project);
+        match self.project_workspace_views.get(project) {
+            Some(view) => view.view_model(snapshot),
+            None => ProjectWorkspaceViewState::default().view_model(snapshot),
+        }
+    }
+
+    /// Dispatches one [`ProjectWorkspaceIntent`] against `project`'s Workspace
+    /// screen state and returns any resulting [`WorkspaceEvent`]s.
+    pub fn project_workspace_intent(
+        &mut self,
+        project: ProjectId,
+        intent: ProjectWorkspaceIntent,
+    ) -> Vec<WorkspaceEvent> {
+        let snapshot = self.synced.project_workspaces.get(&project);
+        self.project_workspace_views
+            .entry(project)
+            .or_default()
+            .reduce(snapshot, intent)
     }
 
     // Onboarding.

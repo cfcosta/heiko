@@ -1778,7 +1778,21 @@ fn handle_workspace_event(
         WorkspaceEvent::PluginCall { .. }
         | WorkspaceEvent::AskViews(_)
         | WorkspaceEvent::DropViews(_)
-        | WorkspaceEvent::Pair(_) => {}
+        | WorkspaceEvent::Pair(_)
+        | WorkspaceEvent::SetRunWorkspaceExcluded { .. }
+        | WorkspaceEvent::RefreshProjectWorkspace { .. }
+        | WorkspaceEvent::MoveWorkspaceToRun { .. }
+        | WorkspaceEvent::CancelQueuedWorkspaceRoute { .. }
+        | WorkspaceEvent::StartRunFromWorkspace { .. }
+        | WorkspaceEvent::ForkRunFromWorkspaceDependency { .. }
+        | WorkspaceEvent::DismissWorkspaceDependency { .. }
+        | WorkspaceEvent::DiscardWorkspaceEdits { .. }
+        | WorkspaceEvent::UpdateProjectFromMain { .. }
+        | WorkspaceEvent::RebaseConflictedWorkspaceRun { .. }
+        | WorkspaceEvent::ResolveWorkspaceConflictsWithAgent { .. }
+        | WorkspaceEvent::LoadProjectWorkspaceFileDiff { .. }
+        | WorkspaceEvent::OpenProjectTerminal { .. }
+        | WorkspaceEvent::OpenProjectInEditor { .. } => {}
     }
 }
 

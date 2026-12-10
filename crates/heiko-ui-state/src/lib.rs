@@ -12,6 +12,7 @@ pub mod models;
 pub mod pairing;
 pub mod phones;
 pub mod plugins;
+pub mod project_workspace;
 pub mod pull_request;
 pub mod queue;
 pub mod remote;

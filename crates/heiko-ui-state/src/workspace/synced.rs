@@ -2,14 +2,14 @@
 //! window and each phone (decision 0013). The rest of a workspace is
 //! the device's own: where it is, what is typed, what is open.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use heiko_agent::{
     event::{RunEvent, StopReason},
     tool::RunId,
 };
 use heiko_crdt::{dot::HlcClock, store::JoinSemilattice as _};
-use heiko_ui_plugin::vcs::Landing;
+use heiko_ui_plugin::{ProjectId, vcs::Landing};
 use serde::{Deserialize, Serialize};
 
 use super::{
@@ -24,6 +24,7 @@ use crate::{
     catalog::{Catalog, Project, Repo},
     class_a::ClassAState,
     models::ModelChoice,
+    project_workspace::ProjectWorkspaceSnapshot,
     pull_request::{PrState, PullRequest},
     queue::{MainConflicts, Waiting},
     update::HostUpdate,
@@ -108,6 +109,9 @@ pub struct Synced {
     /// Class A causal delta-CRDT state (ADR 0072 Phase 3).
     #[serde(default)]
     pub crdt: ClassAState,
+    /// Per-project always-on workspace snapshots (ADR 0078).
+    #[serde(default)]
+    pub project_workspaces: BTreeMap<ProjectId, ProjectWorkspaceSnapshot>,
 }
 
 impl Synced {
@@ -134,6 +138,7 @@ impl Synced {
             proposed: &mut self.proposed,
             pull_requests: &mut self.pull_requests,
             branch_code: &mut self.branch_code,
+            project_workspaces: &mut self.project_workspaces,
             query_result: &mut self.query_result,
             ui_state: &mut self.ui_state,
             crdt: &mut self.crdt,
@@ -169,6 +174,7 @@ impl Synced {
             proposed: &mut self.proposed,
             pull_requests: &mut self.pull_requests,
             branch_code: &mut self.branch_code,
+            project_workspaces: &mut self.project_workspaces,
             query_result: &mut self.query_result,
             ui_state: &mut self.ui_state,
             crdt: &mut self.crdt,
@@ -197,6 +203,8 @@ pub struct Replica<'a> {
     pub proposed: &'a mut HashSet<RunId>,
     pub pull_requests: &'a mut HashMap<RunId, PullRequest>,
     pub branch_code: &'a mut HashMap<(RunId, RunId), CodeState>,
+    pub project_workspaces:
+        &'a mut BTreeMap<ProjectId, ProjectWorkspaceSnapshot>,
     pub query_result: &'a mut Option<Result<heiko_store::Table, String>>,
     pub ui_state: &'a mut heiko_ui_plugin::UiState,
     pub crdt: &'a mut ClassAState,
@@ -212,6 +220,10 @@ impl Replica<'_> {
         self.crdt.project_hidden(self.catalog);
         self.crdt
             .project_model_settings(&mut self.catalog.models.settings);
+        if !self.catalog.projects.is_empty() {
+            self.project_workspaces
+                .retain(|id, _| self.catalog.is_listed_project(id));
+        }
     }
 
     pub fn stamp_close_run(&mut self, run: RunId) -> WorkspaceEvent {
@@ -278,6 +290,29 @@ impl Replica<'_> {
         *self.catalog = catalog;
         self.catalog.settle_projects();
         self.project_class_a();
+        self.project_workspaces
+            .retain(|id, _| self.catalog.is_listed_project(id));
+    }
+
+    pub fn set_project_workspace(
+        &mut self,
+        snapshot: ProjectWorkspaceSnapshot,
+    ) -> bool {
+        if self
+            .project_workspaces
+            .get(&snapshot.project)
+            .is_some_and(|existing| existing.revision > snapshot.revision)
+        {
+            return false;
+        }
+        if !self.catalog.projects.is_empty()
+            && !self.catalog.is_listed_project(&snapshot.project)
+        {
+            return false;
+        }
+        self.project_workspaces
+            .insert(snapshot.project.clone(), snapshot.sanitized());
+        true
     }
 
     pub fn replace_runs(&mut self, runs: Vec<RunView>) {
@@ -304,6 +339,7 @@ impl Replica<'_> {
             query_result,
             ui_state,
             crdt,
+            project_workspaces,
         } = synced;
         if let Some(max) = crdt.max_hlc() {
             self.hlc.receive(max, self.now);
@@ -318,6 +354,7 @@ impl Replica<'_> {
         *self.proposed = proposed;
         *self.pull_requests = pull_requests;
         *self.branch_code = branch_code;
+        *self.project_workspaces = project_workspaces;
         *self.query_result = query_result;
         *self.ui_state = ui_state;
         self.project_class_a();
@@ -867,7 +904,11 @@ impl Replica<'_> {
             HostUpdate::BranchKept(run) => {
                 *self.kept_branch = Some(run.clone());
             }
-            HostUpdate::Alert { .. }
+            HostUpdate::ProjectWorkspace(snapshot) => {
+                self.set_project_workspace((**snapshot).clone());
+            }
+            HostUpdate::ProjectWorkspaceFileDiff { .. }
+            | HostUpdate::Alert { .. }
             | HostUpdate::Stopped(_)
             | HostUpdate::LandingPreview { .. }
             | HostUpdate::Dropped { result: Err(_), .. }

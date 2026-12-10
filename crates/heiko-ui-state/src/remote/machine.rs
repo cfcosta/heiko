@@ -156,6 +156,7 @@ pub fn persists_replica(update: &HostUpdate) -> bool {
             | HostUpdate::Run(_)
             | HostUpdate::PluginRecord { .. }
             | HostUpdate::PluginFolded { .. }
+            | HostUpdate::ProjectWorkspace(_)
     )
 }
 
