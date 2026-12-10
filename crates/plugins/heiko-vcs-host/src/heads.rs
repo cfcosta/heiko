@@ -51,7 +51,11 @@
     reason = "runs only inside a job in spawn_blocking (ADR 0028)"
 )]
 
-use std::{collections::BTreeMap, fmt, path::PathBuf};
+use std::{
+    collections::BTreeMap,
+    fmt,
+    path::{Path, PathBuf},
+};
 
 use gix::refs::{
     FullName,
@@ -59,12 +63,19 @@ use gix::refs::{
     transaction::{Change, LogChange, PreviousValue, RefEdit, RefLog},
 };
 use heiko_agent::tool::RunId;
+use heiko_ui_plugin::ProjectId;
 use jj_lib::{
-    backend::CommitId,
+    backend::{ChangeId, CommitId},
     git::{REMOTE_NAME_FOR_LOCAL_GIT_REPO, get_git_backend},
     object_id::ObjectId as _,
     op_store::RefTarget,
-    ref_name::{RefName, RefNameBuf, RemoteName, WorkspaceName},
+    ref_name::{
+        RefName,
+        RefNameBuf,
+        RemoteName,
+        WorkspaceName,
+        WorkspaceNameBuf,
+    },
     repo::{ReadonlyRepo, Repo},
     transaction::Transaction,
 };
@@ -75,28 +86,47 @@ use crate::{CheckoutRepo, error::VcsError};
 /// [`CheckoutRepo::run_heads`] lists start with.
 pub const RUN_HEAD_PREFIX: &str = "refs/heiko/runs/";
 
+/// Where projects' always-on megamerge commits (`M`, ADR 0078) live in
+/// the Git store. Kept distinct from [`RUN_HEAD_PREFIX`] so
+/// [`Head::run_of`], [`CheckoutRepo::run_heads`], and startup sweeps
+/// never treat a megamerge head as a run's head.
+pub const MEGAMERGE_HEAD_PREFIX: &str = "refs/heiko/megamerge/";
+
 /// The file in a workspace's `.jj` that names the run whose head the
 /// workspace's `@-` is.
 pub(crate) const CLAIM: &str = "heiko-run";
+
+/// The file in a megamerge workspace's `.jj` recording `<project-id>`,
+/// `M`'s stable `ChangeId`, and any active semantic-glue parent `RunId`s.
+pub(crate) const MEGAMERGE_CLAIM: &str = "heiko-megamerge";
 
 /// What runs' heads were named when they were bookmarks, before
 /// [`CheckoutRepo::move_run_heads`].
 const OLD_PREFIX: &str = "heiko/";
 
-/// The head a run's commits move.
+/// The head a run's commits or a project's megamerge move.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum Head {
     /// A run's own: its newest commit.
     Run(RunId),
     /// A branch, by name: trunk's, which a main chat commits on.
     Branch(String),
+    /// A project's always-on megamerge commit (`M`, ADR 0078).
+    Megamerge(ProjectId),
 }
 
 impl Head {
     /// The run whose head goes by `name`, as [`CheckoutRepo::run_heads`]
-    /// lists it; `None` for a name that is not a run's head.
+    /// lists it; `None` for a name that is not a run's head (including
+    /// `refs/heiko/megamerge/*`).
     pub fn run_of(name: &str) -> Option<&str> {
         name.strip_prefix(RUN_HEAD_PREFIX)
+    }
+
+    /// The project whose megamerge head goes by `name`; `None` for any
+    /// other ref or branch name.
+    pub fn megamerge_of(name: &str) -> Option<&str> {
+        name.strip_prefix(MEGAMERGE_HEAD_PREFIX)
     }
 }
 
@@ -107,6 +137,9 @@ impl fmt::Display for Head {
         match self {
             Self::Run(run) => write!(f, "{RUN_HEAD_PREFIX}{}", run.0),
             Self::Branch(name) => f.write_str(name),
+            Self::Megamerge(project) => {
+                write!(f, "{MEGAMERGE_HEAD_PREFIX}{}", project.0)
+            }
         }
     }
 }
@@ -141,10 +174,21 @@ pub fn run_head_name(run: &RunId) -> String {
     Head::Run(run.clone()).to_string()
 }
 
+/// The Git ref name of `project`'s megamerge head.
+pub fn megamerge_head_name(project: &ProjectId) -> String {
+    Head::Megamerge(project.clone()).to_string()
+}
+
 /// `run`'s ref, refused when its id cannot be part of one.
 fn ref_name(run: &str) -> Result<FullName, VcsError> {
     FullName::try_from(format!("{RUN_HEAD_PREFIX}{run}"))
         .map_err(|_| VcsError::RunHeadName(run.to_owned()))
+}
+
+/// `project`'s megamerge ref, refused when its id cannot be part of one.
+fn megamerge_ref_name(project: &str) -> Result<FullName, VcsError> {
+    FullName::try_from(format!("{MEGAMERGE_HEAD_PREFIX}{project}"))
+        .map_err(|_| VcsError::MegamergeHeadName(project.to_owned()))
 }
 
 /// The commit branch `name`'s bookmark names in `repo`, if it names
@@ -182,6 +226,17 @@ pub(crate) fn point(
             );
             Ok(true)
         }
+        Head::Megamerge(project) => {
+            let target = tx.repo().store().get_commit(commit)?;
+            if let Some(root) = workspace_root(tx.base_repo(), workspace)? {
+                let semantic = read_megamerge_claim(&root)?
+                    .filter(|existing| existing.project == project.0)
+                    .map(|existing| existing.semantic_runs)
+                    .unwrap_or_default();
+                claim_megamerge(&root, project, target.change_id(), &semantic)?;
+            }
+            Ok(false)
+        }
     }
 }
 
@@ -200,6 +255,14 @@ pub(crate) fn clear(
                 RefName::new(name),
                 RefTarget::absent(),
             );
+            Ok(())
+        }
+        Head::Megamerge(_) => {
+            if let Some(root) = workspace_root(tx.base_repo(), workspace)? {
+                remove_file_if_present(
+                    &root.join(".jj").join(MEGAMERGE_CLAIM),
+                )?;
+            }
             Ok(())
         }
     }
@@ -327,8 +390,154 @@ fn run_refs(
     Ok(refs)
 }
 
-/// The edit that leaves `run`'s ref at `commit`, or deletes it.
-fn ref_edit(run: &str, commit: Option<&CommitId>) -> Result<RefEdit, VcsError> {
+/// Parsed `<workspace>/.jj/heiko-megamerge` claim record.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct MegamergeClaim {
+    pub project: String,
+    pub change_id: ChangeId,
+    pub semantic_runs: Vec<RunId>,
+}
+
+fn remove_file_if_present(path: &Path) -> Result<(), VcsError> {
+    match std::fs::remove_file(path) {
+        Ok(()) => Ok(()),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(err) => Err(err.into()),
+    }
+}
+
+/// Atomically writes `<dir>/.jj/heiko-megamerge` recording `project`,
+/// `M`'s `change_id`, and any active `semantic_runs`.
+pub(crate) fn claim_megamerge(
+    dir: &Path,
+    project: &ProjectId,
+    change_id: &ChangeId,
+    semantic_runs: &[RunId],
+) -> Result<(), VcsError> {
+    megamerge_ref_name(&project.0)?;
+    for run in semantic_runs {
+        ref_name(&run.0)?;
+    }
+    let mut content = format!("{}\n{}\n", project.0, change_id.reverse_hex());
+    for run in semantic_runs {
+        content.push_str(&run.0);
+        content.push('\n');
+    }
+    let path = dir.join(".jj").join(MEGAMERGE_CLAIM);
+    let written = path.with_extension("new");
+    std::fs::write(&written, content)?;
+    std::fs::rename(&written, &path)?;
+    Ok(())
+}
+
+/// Reads `<dir>/.jj/heiko-megamerge` if present and well-formed.
+pub(crate) fn read_megamerge_claim(
+    dir: &Path,
+) -> Result<Option<MegamergeClaim>, VcsError> {
+    let path = dir.join(".jj").join(MEGAMERGE_CLAIM);
+    let text = match std::fs::read_to_string(&path) {
+        Ok(text) => text,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+            return Ok(None);
+        }
+        Err(err) => return Err(err.into()),
+    };
+    let mut lines = text.lines();
+    let Some(project) = lines.next().map(str::trim).filter(|s| !s.is_empty())
+    else {
+        return Ok(None);
+    };
+    let Some(raw_change) =
+        lines.next().map(str::trim).filter(|s| !s.is_empty())
+    else {
+        return Ok(None);
+    };
+    let Some(change_id) = ChangeId::try_from_reverse_hex(raw_change)
+        .or_else(|| ChangeId::try_from_hex(raw_change))
+    else {
+        return Ok(None);
+    };
+    let semantic_runs = lines
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|s| RunId(s.into()))
+        .collect();
+    Ok(Some(MegamergeClaim {
+        project: project.to_owned(),
+        change_id,
+        semantic_runs,
+    }))
+}
+
+/// Atomically claims `dir` as `run`'s workspace during workspace creation
+/// (before `workspace_store` has finished listing `workspace`), removing
+/// any prior claim of `run` from other workspaces in `repo`.
+pub(crate) fn claim_run_dir(
+    repo: &ReadonlyRepo,
+    workspace: &WorkspaceName,
+    dir: &Path,
+    run: &RunId,
+) -> Result<(), VcsError> {
+    ref_name(&run.0)?;
+    for other in repo.view().wc_commit_ids().keys() {
+        if &**other != workspace
+            && claimant(repo, other)?.as_deref() == Some(&*run.0)
+            && let Some(other_root) = workspace_root(repo, other)?
+        {
+            remove_file_if_present(&other_root.join(".jj").join(CLAIM))?;
+        }
+    }
+    let path = dir.join(".jj").join(CLAIM);
+    let written = path.with_extension("new");
+    std::fs::write(&written, &*run.0)?;
+    std::fs::rename(&written, &path)?;
+    Ok(())
+}
+
+/// Finds the workspace claiming `run` in `repo`, if one exists.
+pub(crate) fn claimed_workspace_of_run(
+    repo: &ReadonlyRepo,
+    run: &str,
+) -> Result<Option<(WorkspaceNameBuf, PathBuf)>, VcsError> {
+    for name in repo.view().wc_commit_ids().keys() {
+        if claimant(repo, name)?.as_deref() == Some(run)
+            && let Some(root) = workspace_root(repo, name)?
+        {
+            return Ok(Some((name.clone(), root)));
+        }
+    }
+    Ok(None)
+}
+
+/// The megamerge refs in `git`, by project id, at their commits.
+fn megamerge_refs(
+    git: &gix::Repository,
+) -> Result<BTreeMap<String, CommitId>, VcsError> {
+    let error =
+        |error: &dyn fmt::Display| VcsError::RunHeads(error.to_string());
+    let mut refs = BTreeMap::new();
+    let references = git.references().map_err(|e| error(&e))?;
+    for reference in references
+        .prefixed(MEGAMERGE_HEAD_PREFIX)
+        .map_err(|e| error(&e))?
+    {
+        let reference = reference.map_err(|e| error(&e))?;
+        let Some(id) = reference.target().try_id().map(ToOwned::to_owned)
+        else {
+            continue;
+        };
+        let name = reference.name().as_bstr().to_string();
+        if let Some(project) = Head::megamerge_of(&name) {
+            refs.insert(
+                project.to_owned(),
+                CommitId::from_bytes(id.as_bytes()),
+            );
+        }
+    }
+    Ok(refs)
+}
+
+fn named_ref_edit(name: FullName, commit: Option<&CommitId>) -> RefEdit {
     let change = match commit {
         Some(commit) => Change::Update {
             log: LogChange::default(),
@@ -342,11 +551,24 @@ fn ref_edit(run: &str, commit: Option<&CommitId>) -> Result<RefEdit, VcsError> {
             log: RefLog::AndReference,
         },
     };
-    Ok(RefEdit {
+    RefEdit {
         change,
-        name: ref_name(run)?,
+        name,
         deref: false,
-    })
+    }
+}
+
+/// The edit that leaves `run`'s ref at `commit`, or deletes it.
+fn ref_edit(run: &str, commit: Option<&CommitId>) -> Result<RefEdit, VcsError> {
+    Ok(named_ref_edit(ref_name(run)?, commit))
+}
+
+/// The edit that leaves `project`'s megamerge ref at `commit`, or deletes it.
+fn megamerge_ref_edit(
+    project: &str,
+    commit: Option<&CommitId>,
+) -> Result<RefEdit, VcsError> {
+    Ok(named_ref_edit(megamerge_ref_name(project)?, commit))
 }
 
 fn edit_refs(
@@ -359,6 +581,54 @@ fn edit_refs(
     git.edit_references(edits)
         .map_err(|error| VcsError::RunHeads(error.to_string()))?;
     Ok(())
+}
+
+/// Explicitly points `refs/heiko/megamerge/<project>` at `commit`.
+/// The caller holds the repository and Git locks.
+pub(crate) fn set_megamerge(
+    repo: &ReadonlyRepo,
+    project: &ProjectId,
+    commit: &CommitId,
+) -> Result<(), VcsError> {
+    let Some(git) = git_store(repo)? else {
+        return Ok(());
+    };
+    edit_refs(&git, vec![megamerge_ref_edit(&project.0, Some(commit))?])
+}
+
+/// Explicitly points `refs/heiko/runs/<run>` at `commit` (for routing
+/// commits onto a run whose workspace was forgotten or not yet opened).
+/// The caller holds the repository and Git locks.
+pub(crate) fn set_run_ref(
+    repo: &ReadonlyRepo,
+    run: &RunId,
+    commit: &CommitId,
+) -> Result<(), VcsError> {
+    let Some(git) = git_store(repo)? else {
+        return Ok(());
+    };
+    edit_refs(&git, vec![ref_edit(&run.0, Some(commit))?])
+}
+
+fn resolve_claimed_megamerge(
+    repo: &ReadonlyRepo,
+    wc: &CommitId,
+    claim: &MegamergeClaim,
+) -> Result<Option<CommitId>, VcsError> {
+    match crate::graph::resolve_change(repo, &claim.change_id)? {
+        crate::graph::ChangeResolution::Single(id) => Ok(Some(id)),
+        crate::graph::ChangeResolution::Divergent(ids) => {
+            let mut ancestors = Vec::new();
+            for id in ids {
+                if pollster::block_on(repo.index().is_ancestor(&id, wc))? {
+                    ancestors.push(id);
+                }
+            }
+            Ok((ancestors.len() == 1).then(|| ancestors.remove(0)))
+        }
+        crate::graph::ChangeResolution::Missing
+        | crate::graph::ChangeResolution::Hidden => Ok(None),
+    }
 }
 
 /// Each claimed run's head in `repo`, by run id: the `@-` of the
@@ -375,11 +645,31 @@ fn claimed_heads(
     Ok(heads)
 }
 
-/// Writes the runs' refs for `repo`, as an operation just left it:
-/// each claimed run's at its workspace's `@-` ([`claimed_heads`]), and
-/// each other run's followed to where its commit's change is now, or
-/// left as it is when nothing of it is visible. Only refs that change
-/// are written. The caller holds the repository's locks.
+/// Each claimed megamerge's `M` commit in `repo`, by project id, resolved
+/// via `<workspace>/.jj/heiko-megamerge`'s stable `ChangeId` so intermediate
+/// commits (`M → c1 → @`) never move `Head::Megamerge` off `M`.
+fn claimed_megamerges(
+    repo: &ReadonlyRepo,
+) -> Result<BTreeMap<String, Option<CommitId>>, VcsError> {
+    let mut heads = BTreeMap::new();
+    for (name, wc) in repo.view().wc_commit_ids() {
+        let Some(root) = workspace_root(repo, name)? else {
+            continue;
+        };
+        if let Some(claim) = read_megamerge_claim(&root)? {
+            let resolved = resolve_claimed_megamerge(repo, wc, &claim)?;
+            heads.insert(claim.project, resolved);
+        }
+    }
+    Ok(heads)
+}
+
+/// Writes the runs' and megamerges' refs for `repo`, as an operation just
+/// left it: each claimed run's at its workspace's `@-` ([`claimed_heads`]),
+/// each claimed megamerge's at its `M` commit ([`claimed_megamerges`]), and
+/// each unclaimed ref followed to where its commit's change is now, or left
+/// as it is when nothing of it is visible. Only refs that change are
+/// written. The caller holds the repository's locks.
 pub(crate) fn settle(repo: &ReadonlyRepo) -> Result<(), VcsError> {
     let Some(git) = git_store(repo)? else {
         return Ok(());
@@ -402,12 +692,32 @@ pub(crate) fn settle(repo: &ReadonlyRepo) -> Result<(), VcsError> {
             edits.push(ref_edit(run, Some(&now))?);
         }
     }
+
+    let mm_refs = megamerge_refs(&git)?;
+    let mm_claimed = claimed_megamerges(repo)?;
+    for (project, head) in &mm_claimed {
+        if let Some(commit) = head
+            && mm_refs.get(project) != Some(commit)
+        {
+            edits.push(megamerge_ref_edit(project, Some(commit))?);
+        }
+    }
+    for (project, commit) in &mm_refs {
+        if mm_claimed.get(project).and_then(Option::as_ref).is_some() {
+            continue;
+        }
+        if let Some(now) = crate::graph::follow_commit(repo, commit)?
+            && &now != commit
+        {
+            edits.push(megamerge_ref_edit(project, Some(&now))?);
+        }
+    }
     edit_refs(&git, edits)
 }
 
 /// `run`'s head in `repo`: its workspace's `@-` while it has one, else
 /// its ref, followed to where its change is now.
-fn run_head(
+pub(crate) fn run_head_id(
     repo: &ReadonlyRepo,
     run: &str,
 ) -> Result<Option<CommitId>, VcsError> {
@@ -425,6 +735,35 @@ fn run_head(
     }
 }
 
+/// `project`'s megamerge commit (`M`) in `repo`: resolved first from any
+/// workspace claiming `project` via `.jj/heiko-megamerge` (crash-atomic
+/// fallback before the Git ref is written, and immune to user commits
+/// above `M`), else from `refs/heiko/megamerge/<project>` followed to
+/// where its change is now.
+pub(crate) fn megamerge_head(
+    repo: &ReadonlyRepo,
+    project: &str,
+) -> Result<Option<CommitId>, VcsError> {
+    for (name, wc) in repo.view().wc_commit_ids() {
+        let Some(root) = workspace_root(repo, name)? else {
+            continue;
+        };
+        if let Some(claim) = read_megamerge_claim(&root)?
+            && claim.project == project
+            && let Some(id) = resolve_claimed_megamerge(repo, wc, &claim)?
+        {
+            return Ok(Some(id));
+        }
+    }
+    let Some(git) = git_store(repo)? else {
+        return Ok(None);
+    };
+    match megamerge_refs(&git)?.get(project) {
+        Some(commit) => crate::graph::follow_commit(repo, commit),
+        None => Ok(None),
+    }
+}
+
 impl CheckoutRepo {
     /// The commit `head` names, as a full commit id in hex. `None` when
     /// it names none, or conflicting ones, and for a run whose work was
@@ -434,9 +773,13 @@ impl CheckoutRepo {
         match head {
             Head::Run(run) => {
                 let repo = self.load()?;
-                Ok(run_head(&repo, &run.0)?.map(|id| id.hex()))
+                Ok(run_head_id(&repo, &run.0)?.map(|id| id.hex()))
             }
             Head::Branch(name) => self.bookmark(name),
+            Head::Megamerge(project) => {
+                let repo = self.load()?;
+                Ok(megamerge_head(&repo, &project.0)?.map(|id| id.hex()))
+            }
         }
     }
 
@@ -463,28 +806,56 @@ impl CheckoutRepo {
     }
 
     /// Removes `head`, if the checkout has it. The commits it named stay.
-    /// A run's goes from Git and from the workspace that claimed it,
-    /// with no jj operation.
+    /// A run's or megamerge's goes from Git and from the workspace that
+    /// claimed it, with no jj operation.
     pub fn remove_head(&self, head: &Head) -> Result<(), VcsError> {
-        let Head::Run(run) = head else {
-            return self.remove_bookmark(&head.to_string());
-        };
-        let lock = self.lock()?;
-        let _git = lock.git()?;
-        let repo = self.load()?;
-        for name in repo.view().wc_commit_ids().keys() {
-            if claimant(&repo, name)?.as_deref() == Some(&*run.0)
-                && let Some(root) = workspace_root(&repo, name)?
-            {
-                std::fs::remove_file(root.join(".jj").join(CLAIM))?;
+        match head {
+            Head::Branch(name) => self.remove_bookmark(name),
+            Head::Run(run) => {
+                let lock = self.lock()?;
+                let _git = lock.git()?;
+                let repo = self.load()?;
+                for name in repo.view().wc_commit_ids().keys() {
+                    if claimant(&repo, name)?.as_deref() == Some(&*run.0)
+                        && let Some(root) = workspace_root(&repo, name)?
+                    {
+                        remove_file_if_present(&root.join(".jj").join(CLAIM))?;
+                    }
+                }
+                if let Some(git) = git_store(&repo)?
+                    && run_refs(&git)?.contains_key(&*run.0)
+                {
+                    edit_refs(&git, vec![ref_edit(&run.0, None)?])?;
+                }
+                Ok(())
+            }
+            Head::Megamerge(project) => {
+                let lock = self.lock()?;
+                let _git = lock.git()?;
+                let repo = self.load()?;
+                for name in repo.view().wc_commit_ids().keys() {
+                    let Some(root) = workspace_root(&repo, name)? else {
+                        continue;
+                    };
+                    if read_megamerge_claim(&root)?
+                        .is_some_and(|claim| claim.project == project.0)
+                    {
+                        remove_file_if_present(
+                            &root.join(".jj").join(MEGAMERGE_CLAIM),
+                        )?;
+                    }
+                }
+                if let Some(git) = git_store(&repo)?
+                    && megamerge_refs(&git)?.contains_key(&project.0)
+                {
+                    edit_refs(
+                        &git,
+                        vec![megamerge_ref_edit(&project.0, None)?],
+                    )?;
+                }
+                Ok(())
             }
         }
-        if let Some(git) = git_store(&repo)?
-            && run_refs(&git)?.contains_key(&*run.0)
-        {
-            edit_refs(&git, vec![ref_edit(&run.0, None)?])?;
-        }
-        Ok(())
     }
 
     /// Writes the runs' refs for the repository as it is now, before an
@@ -574,7 +945,167 @@ mod tests {
         let other: String = tc.draw(id());
         let name = run_head_name(&RunId(one.as_str().into()));
         assert_eq!(Head::run_of(&name), Some(one.as_str()));
+        assert_eq!(Head::megamerge_of(&name), None);
         let other_name = run_head_name(&RunId(other.as_str().into()));
         assert_eq!(name == other_name, one == other);
+    }
+
+    /// Megamerge refs round-trip through [`Head::megamerge_of`] and always
+    /// return `None` from [`Head::run_of`] so `run_heads` and `sweep::plan`
+    /// never sweep a project's megamerge commit.
+    #[hegel::test(test_cases = 300)]
+    fn megamerge_head_name_round_trips_and_is_never_a_run_head(tc: TestCase) {
+        let id = || gs::text().max_size(8).alphabet("ab01/-é");
+        let one: String = tc.draw(id());
+        let other: String = tc.draw(id());
+        let name = megamerge_head_name(&ProjectId(one.clone()));
+        assert_eq!(Head::megamerge_of(&name), Some(one.as_str()));
+        assert_eq!(Head::run_of(&name), None);
+        let run_name = run_head_name(&RunId(one.as_str().into()));
+        assert_ne!(name, run_name);
+        let other_name = megamerge_head_name(&ProjectId(other.clone()));
+        assert_eq!(name == other_name, one == other);
+    }
+
+    #[test]
+    fn megamerge_head_recovers_from_claim_settles_across_rewrites_and_ignores_stack_above_m()
+     {
+        use pollster::block_on;
+
+        use crate::Identity;
+
+        let dir = tempfile::tempdir().unwrap();
+        let root = std::fs::canonicalize(dir.path()).unwrap();
+        let checkout = CheckoutRepo::init(
+            root.join("repo"),
+            Identity::default(),
+            &[("a.txt".to_owned(), "base\n".to_owned())],
+        )
+        .unwrap();
+        let trunk = checkout.trunk().unwrap();
+        let project = ProjectId("proj-1".to_owned());
+        let ws_name = format!("heiko-megamerge-{}", project.0);
+        let ws_dir = root.join("projects/proj-1/workspace/repo");
+
+        let mut initial_m_id = None;
+        checkout
+            .create_workspace_at(&ws_name, &ws_dir, |repo, tx| {
+                let base = crate::graph::commit(repo.as_ref(), &trunk)?;
+                let m = crate::session::write_commit(tx, |r| {
+                    r.new_commit(vec![base.id().clone()], base.tree())
+                })?;
+                claim_megamerge(
+                    &ws_dir,
+                    &project,
+                    m.change_id(),
+                    &[RunId("run-a".into())],
+                )?;
+                initial_m_id = Some(m.id().clone());
+                Ok(block_on(
+                    tx.repo_mut()
+                        .check_out(WorkspaceNameBuf::from(&ws_name), &m),
+                )?)
+            })
+            .unwrap();
+        let m_id = initial_m_id.unwrap();
+
+        // Even before `refs/heiko/megamerge/proj-1` is written (if a crash cut
+        // off between `create_workspace_at` and ref settlement), `.jj/heiko-megamerge`
+        // resolves `M`, and `run_heads` never lists it.
+        assert_eq!(
+            checkout.head(&Head::Megamerge(project.clone())).unwrap(),
+            Some(m_id.hex())
+        );
+        assert!(checkout.run_heads().unwrap().is_empty());
+
+        let claim = read_megamerge_claim(&ws_dir).unwrap().unwrap();
+        assert_eq!(claim.project, "proj-1");
+        assert_eq!(claim.semantic_runs, vec![RunId("run-a".into())]);
+
+        // `settle_heads` writes `refs/heiko/megamerge/proj-1` into Git.
+        {
+            let lock = checkout.lock().unwrap();
+            let _git = lock.git().unwrap();
+            checkout.settle_heads().unwrap();
+        }
+        let repo = checkout.load().unwrap();
+        let git = git_store(&repo).unwrap().unwrap();
+        assert_eq!(megamerge_refs(&git).unwrap().get("proj-1"), Some(&m_id));
+        assert!(checkout.run_heads().unwrap().is_empty());
+
+        // Rewrite `M` in place and add a user commit `M' -> wip -> @` above it:
+        // `Head::Megamerge` follows `M'` and never mistakes `wip` (`@-`) for `M'`.
+        let rewritten_m_id = {
+            let lock = checkout.lock().unwrap();
+            let git_lock = lock.git().unwrap();
+            let repo = checkout.load_to_write(&git_lock).unwrap();
+            let old_m = repo.store().get_commit(&m_id).unwrap();
+            let mut tx = repo.start_transaction();
+            let new_m = crate::session::write_commit(&mut tx, |r| {
+                r.rewrite_commit(&old_m).set_description("rewritten m\n")
+            })
+            .unwrap();
+            let wip = crate::session::write_commit(&mut tx, |r| {
+                r.new_commit(vec![new_m.id().clone()], new_m.tree())
+                    .set_description("user wip\n")
+            })
+            .unwrap();
+            block_on(
+                tx.repo_mut()
+                    .check_out(WorkspaceNameBuf::from(&ws_name), &wip),
+            )
+            .unwrap();
+            block_on(tx.repo_mut().rebase_descendants()).unwrap();
+            crate::colocate::commit_in(
+                tx,
+                "rewrite m and add wip",
+                &git_lock,
+                WorkspaceName::new(&ws_name),
+                &ws_dir,
+            )
+            .unwrap();
+            new_m.id().clone()
+        };
+        assert_ne!(rewritten_m_id, m_id);
+        assert_eq!(
+            checkout.head(&Head::Megamerge(project.clone())).unwrap(),
+            Some(rewritten_m_id.hex())
+        );
+
+        // Removing the claim still resolves via the settled Git ref, and a
+        // subsequent rewrite without the claim still settles via `follow_commit`.
+        remove_file_if_present(&ws_dir.join(".jj").join(MEGAMERGE_CLAIM))
+            .unwrap();
+        let followed_m_id = {
+            let lock = checkout.lock().unwrap();
+            let git_lock = lock.git().unwrap();
+            let repo = checkout.load_to_write(&git_lock).unwrap();
+            let old_m = repo.store().get_commit(&rewritten_m_id).unwrap();
+            let mut tx = repo.start_transaction();
+            let new_m = crate::session::write_commit(&mut tx, |r| {
+                r.rewrite_commit(&old_m).set_description("rewritten m 2\n")
+            })
+            .unwrap();
+            block_on(tx.repo_mut().rebase_descendants()).unwrap();
+            crate::colocate::commit(tx, "rewrite m without claim", &git_lock)
+                .unwrap();
+            new_m.id().clone()
+        };
+        assert_eq!(
+            checkout.head(&Head::Megamerge(project.clone())).unwrap(),
+            Some(followed_m_id.hex())
+        );
+
+        // Explicit `set_megamerge` and `remove_head` round-trip cleanly.
+        {
+            let lock = checkout.lock().unwrap();
+            let _git = lock.git().unwrap();
+            let repo = checkout.load().unwrap();
+            set_megamerge(&repo, &project, &m_id).unwrap();
+        }
+        checkout
+            .remove_head(&Head::Megamerge(project.clone()))
+            .unwrap();
+        assert_eq!(checkout.head(&Head::Megamerge(project)).unwrap(), None);
     }
 }

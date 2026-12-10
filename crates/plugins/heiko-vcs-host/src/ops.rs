@@ -394,7 +394,7 @@ pub(crate) fn show(
 
 /// A description as jj stores it: trailing whitespace trimmed, and one
 /// final newline unless empty.
-fn description(message: &str) -> String {
+pub(crate) fn description(message: &str) -> String {
     let trimmed = message.trim_end();
     if trimmed.is_empty() {
         String::new()

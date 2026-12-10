@@ -24,6 +24,8 @@ mod jj_config_model;
 mod land;
 mod local_setup;
 mod main_workspace;
+mod megamerge;
+mod megamerge_model;
 mod merged_operations;
 mod model;
 mod operations_jj_cli;

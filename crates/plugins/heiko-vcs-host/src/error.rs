@@ -191,6 +191,10 @@ pub enum VcsError {
     ExportRefs(#[source] jj_lib::git::GitExportError),
     #[error("Run `{0}` cannot have a head: its id is no Git ref name")]
     RunHeadName(String),
+    #[error(
+        "Project `{0}` cannot have a megamerge head: its id is no Git ref name"
+    )]
+    MegamergeHeadName(String),
     #[error("Cannot write the runs' heads to Git: {0}")]
     RunHeads(String),
     #[error("Cannot point Git's HEAD at the working copy: {0}")]

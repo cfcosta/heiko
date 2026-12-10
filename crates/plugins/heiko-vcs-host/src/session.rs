@@ -235,6 +235,33 @@ fn mutate_with<T>(
     ))
 }
 
+/// Locks `workspace`'s working copy under an already-held repository
+/// and Git lock, snapshots any disk changes (`WorkingCopyStale`-safe),
+/// and returns both the locked working copy and the resulting [`Snapshot`].
+pub(crate) fn lock_and_snapshot<'w>(
+    workspace: &'w mut Workspace,
+    env: &crate::config::JjEnv,
+    git: &GitLock,
+) -> Result<(LockedWorkspace<'w>, Snapshot), VcsError> {
+    let name = workspace.workspace_name().to_owned();
+    let root = workspace.workspace_root().to_owned();
+    let loader = workspace.repo_loader().clone();
+    let revsets = ConfigRevsets::new(workspace.settings(), &root, &name)?;
+    let config =
+        SnapshotConfig::load(env, workspace.settings(), &root, loader.store())?;
+    let import = import_options(workspace)?;
+    let mut locked = block_on(workspace.start_working_copy_mutation())?;
+    let snapshot = snapshot_locked(
+        &mut locked,
+        &loader,
+        (&name, &root),
+        (&config, import.as_ref()),
+        &revsets,
+        git,
+    )?;
+    Ok((locked, snapshot))
+}
+
 /// Snapshots the working copy of workspace `name`, at `root`, with the
 /// options the jj CLI would use there (`config`): the files it starts
 /// tracking, the largest new file it takes, and the person's Git

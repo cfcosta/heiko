@@ -979,11 +979,17 @@ impl CheckoutRepo {
     /// full commit id, in hex.
     pub fn trunk(&self) -> Result<String, VcsError> {
         let repo = self.load()?;
-        let id = self
-            .trunk_bookmark(&repo)
+        Ok(self.trunk_commit_id(&repo).hex())
+    }
+
+    pub(crate) fn trunk_commit_id(&self, repo: &ReadonlyRepo) -> CommitId {
+        self.trunk_bookmark(repo)
             .map(|(_, id)| id)
-            .unwrap_or_else(|| repo.store().root_commit_id().clone());
-        Ok(id.hex())
+            .unwrap_or_else(|| repo.store().root_commit_id().clone())
+    }
+
+    pub(crate) fn identity(&self) -> &Identity {
+        &self.inner.identity
     }
 
     /// The name of trunk's bookmark: in a local repository the branch
@@ -1855,7 +1861,7 @@ impl CheckoutRepo {
     /// are imported first, in an operation of their own when they
     /// changed anything (`heiko: import git refs`), so the write starts
     /// from what the person did with `git` alone (ADR 0043).
-    fn load_to_write(
+    pub(crate) fn load_to_write(
         &self,
         git: &crate::lock::GitLock,
     ) -> Result<Arc<ReadonlyRepo>, VcsError> {

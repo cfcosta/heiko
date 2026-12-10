@@ -374,11 +374,26 @@ impl MovedOnto {
         let Some(onto) = onto else {
             return Ok(());
         };
-        let fresh = self.path.with_extension("new");
-        std::fs::write(&fresh, onto.hex())?;
-        std::fs::rename(&fresh, &self.path)?;
-        Ok(())
+        write_moved_onto(&self.path, onto)
     }
+}
+
+/// Atomically records `onto` in `<workspace_root>/.jj/heiko-moved-onto`.
+pub(crate) fn save_moved_onto_at(
+    workspace_root: &std::path::Path,
+    onto: &CommitId,
+) -> Result<(), VcsError> {
+    write_moved_onto(&workspace_root.join(".jj").join(MOVED_ONTO), onto)
+}
+
+fn write_moved_onto(
+    path: &std::path::Path,
+    onto: &CommitId,
+) -> Result<(), VcsError> {
+    let fresh = path.with_extension("new");
+    std::fs::write(&fresh, onto.hex())?;
+    std::fs::rename(&fresh, path)?;
+    Ok(())
 }
 
 /// Whether `onto` is one of the run's own commits: under `wc`, and not

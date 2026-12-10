@@ -403,7 +403,10 @@ pub(crate) fn load_workspace(
 /// Loads the jj workspace at `root` as the jj CLI does: finds its
 /// repository first, then loads it with the config jj would load there,
 /// the repository's and the workspace's included. Blocks.
-fn load(identity: &Identity, root: &Path) -> Result<Workspace, VcsError> {
+pub(crate) fn load(
+    identity: &Identity,
+    root: &Path,
+) -> Result<Workspace, VcsError> {
     load_workspace_with(
         root,
         |source| VcsError::NoWorkspace {
