@@ -988,7 +988,6 @@ fn workspace_screen_renders_all_states_with_zero_overflow_zero_jargon_and_dispat
                 status: WorkspaceRunStatus::InProgress,
                 running: true,
                 excluded: false,
-                commit_count: 3,
                 touched_repos: vec!["heiko-agent".into()],
                 conflicted,
             },
@@ -998,7 +997,6 @@ fn workspace_screen_renders_all_states_with_zero_overflow_zero_jargon_and_dispat
                 status: WorkspaceRunStatus::InReview,
                 running: false,
                 excluded: false,
-                commit_count: 2,
                 touched_repos: vec![
                     "heiko-agent".into(),
                     "heiko-plugins".into(),
@@ -1078,6 +1076,7 @@ fn workspace_screen_renders_all_states_with_zero_overflow_zero_jargon_and_dispat
                 run_b.clone(),
                 vec!["crates/heiko-ai/src/retry.rs".into()],
             )],
+            fetch_errors: Vec::new(),
         },
         ..Default::default()
     };
@@ -1091,6 +1090,7 @@ fn workspace_screen_renders_all_states_with_zero_overflow_zero_jargon_and_dispat
             repo: "heiko-agent".into(),
             path: "crates/heiko-ai/src/retry.rs".into(),
             colliding_runs: vec![run_a.clone(), run_b.clone()],
+            resolution_state: Default::default(),
             diff: Some(sample_diff.clone()),
         }],
         ..Default::default()
@@ -1175,6 +1175,7 @@ fn workspace_screen_renders_all_states_with_zero_overflow_zero_jargon_and_dispat
                 project: project.clone(),
                 repo: "heiko-agent".into(),
                 path: "crates/heiko-ai/src/retry.rs".into(),
+                diff_key: (String::new(), String::new()),
                 diff: Some(sample_diff.clone()),
             },
             3,

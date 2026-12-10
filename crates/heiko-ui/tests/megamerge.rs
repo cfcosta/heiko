@@ -117,6 +117,7 @@ struct MarkerModel {
     inner: ScriptedModel,
     gates: GateRegistry,
     drawing: Arc<Mutex<()>>,
+    fail_resolve: Arc<std::sync::atomic::AtomicBool>,
 }
 
 #[derive(Debug, Clone)]
@@ -316,6 +317,36 @@ impl LlmSession for MarkerSession {
         transcript: &[Message],
         timestamp: Timestamp,
     ) -> EventStream {
+        let is_resolve = transcript.iter().any(|m| {
+            matches!(
+                m,
+                Message::User(u)
+                    if matches!(&u.content, heiko_ai::message::UserContent::Text(t)
+                        if t.contains("Resolve the integration conflict markers"))
+            )
+        });
+        let tool_results = transcript
+            .iter()
+            .filter(|m| matches!(m, Message::ToolResult(_)))
+            .count();
+        if !self.side
+            && is_resolve
+            && tool_results >= 1
+            && self
+                .model
+                .fail_resolve
+                .load(std::sync::atomic::Ordering::SeqCst)
+        {
+            return Box::pin(futures_util::stream::once(async {
+                heiko_ai::event::AssistantEvent::Error {
+                    reason: heiko_ai::event::ErrorReason::Error,
+                    message: "injected resolve provider failure".into(),
+                    usage: Default::default(),
+                    class: heiko_ai::retry::Class::Fatal,
+                }
+            }));
+        }
+
         let action = if self.side {
             Action::Text("Workspace update")
         } else {
@@ -377,6 +408,7 @@ struct DrivenHarness {
     data_root: PathBuf,
     store: heiko_store::Store,
     gates: GateRegistry,
+    fail_resolve: Arc<std::sync::atomic::AtomicBool>,
     repos: HashMap<String, RepoHandle>,
     project: ProjectId,
     host: Arc<Host>,
@@ -414,8 +446,10 @@ impl DrivenHarness {
             .unwrap();
 
         let gates = GateRegistry::default();
+        let fail_resolve = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let model = MarkerModel {
             gates: gates.clone(),
+            fail_resolve: fail_resolve.clone(),
             ..MarkerModel::default()
         };
         let config = HostConfig {
@@ -490,6 +524,7 @@ impl DrivenHarness {
             data_root,
             store,
             gates,
+            fail_resolve,
             repos,
             project: project.clone(),
             host,
@@ -1024,10 +1059,12 @@ fn golden_1_parallel_multi_repo_runs_converge_live_while_uncommitted_wip_stays_i
         project: h.project.clone(),
         file: None,
     });
+    let diff_key = h.snapshot().diff_key_for(REPO_A);
     h.send(WorkspaceEvent::LoadProjectWorkspaceFileDiff {
         project: h.project.clone(),
         repo: REPO_A.into(),
         path: "auth.rs".into(),
+        diff_key,
     });
     h.settle();
 
@@ -1093,7 +1130,7 @@ fn golden_2_drive_by_move_to_zero_commit_and_n_commit_runs_plus_multi_repo_atomi
         .iter()
         .find(|r| r.run == run_zero)
         .unwrap();
-    assert_eq!(zero_summary.commit_count, 1);
+    assert!(zero_summary.touched_repos.contains(&REPO_A.to_owned()));
 
     // PR branch purity: `Head::Megamerge` must NEVER be an ancestor of `run_zero`.
     {
@@ -1468,12 +1505,15 @@ fn golden_5_safe_update_from_main_skips_active_run_and_rebases_conflicted_run_wi
     assert!(h.host.is_running(&run_active));
     h.wait_until(|h| {
         let snap = h.snapshot();
-        snap.runs
-            .iter()
-            .any(|r| r.run == run_clean && r.commit_count == 1 && !r.running)
-            && snap.runs.iter().any(|r| {
-                r.run == run_conflict && r.commit_count == 1 && !r.running
-            })
+        snap.runs.iter().any(|r| {
+            r.run == run_clean
+                && r.touched_repos.contains(&REPO_A.to_owned())
+                && !r.running
+        }) && snap.runs.iter().any(|r| {
+            r.run == run_conflict
+                && r.touched_repos.contains(&REPO_A.to_owned())
+                && !r.running
+        })
     });
 
     // Advance upstream `origin/main` with `upstream_new.rs` + conflicting `hot.rs`,
@@ -1545,4 +1585,329 @@ fn golden_5_safe_update_from_main_skips_active_run_and_rebases_conflicted_run_wi
             .unwrap(),
         "rebased_and_resolved\n"
     );
+}
+
+#[test]
+fn manual_workspace_conflict_resolution_works_without_agent() {
+    let mut h = DrivenHarness::single_repo();
+    let _run_a = h.start_root_run(
+        "«write repo-a/shared.rs::pub fn v() -> i32 { 1 }\n»",
+        REPO_A,
+    );
+    let _run_b = h.start_root_run(
+        "«write repo-a/shared.rs::pub fn v() -> i32 { 2 }\n»",
+        REPO_A,
+    );
+    h.settle();
+    h.wait_until(|h| h.snapshot().conflicts.len() == 1);
+    assert_eq!(
+        h.snapshot().conflicts[0].resolution_state,
+        heiko_ui_state::project_workspace::ConflictResolutionState::Unresolved
+    );
+
+    // Also create an unrelated dirty file that MUST survive manual resolution (#9).
+    std::fs::write(h.repo_workspace(REPO_A).join("keep.txt"), "keep me\n")
+        .unwrap();
+    // User manually resolves `shared.rs` on disk.
+    std::fs::write(
+        h.repo_workspace(REPO_A).join("shared.rs"),
+        "pub fn v() -> i32 { 3 }\n",
+    )
+    .unwrap();
+    h.send(WorkspaceEvent::RefreshProjectWorkspace {
+        project: h.project.clone(),
+    });
+    h.settle();
+    assert_eq!(
+        h.snapshot().conflicts[0].resolution_state,
+        heiko_ui_state::project_workspace::ConflictResolutionState::ReadyToApply
+    );
+
+    h.send(WorkspaceEvent::ApplyManualWorkspaceResolution {
+        project: h.project.clone(),
+        repo: REPO_A.into(),
+        path: "shared.rs".into(),
+        choice:
+            heiko_ui_state::project_workspace::ManualConflictChoice::WorkingCopy,
+    });
+    h.settle();
+
+    let snap = h.snapshot();
+    assert!(snap.conflicts.is_empty());
+    assert_eq!(
+        snap.dirty_files
+            .iter()
+            .map(|f| f.path.as_str())
+            .collect::<Vec<_>>(),
+        vec!["keep.txt"]
+    );
+    assert_eq!(
+        std::fs::read_to_string(h.repo_workspace(REPO_A).join("shared.rs"))
+            .unwrap(),
+        "pub fn v() -> i32 { 3 }\n"
+    );
+}
+
+#[test]
+fn queued_move_applies_only_pinned_patch_and_keeps_later_edits_in_workspace() {
+    let mut h = DrivenHarness::single_repo();
+    let target = h.start_root_run(
+        "«gated gate_pin_queue repo-a/target.rs::pub fn t() {}\n»",
+        REPO_A,
+    );
+    h.gates.gate("gate_pin_queue").wait_entered_blocking();
+    assert!(h.host.is_running(&target));
+
+    // Confirm file A = "v1\n" and queue MoveWorkspaceToRun while target is running.
+    std::fs::write(h.repo_workspace(REPO_A).join("a.txt"), "v1\n").unwrap();
+    h.send(WorkspaceEvent::MoveWorkspaceToRun {
+        project: h.project.clone(),
+        target_run: target.clone(),
+        title: "feat: move pinned a v1".into(),
+    });
+    h.wait_until(|h| h.snapshot().queued_route.is_some());
+
+    // While target is still running, create file B and edit file A -> "v2\n".
+    std::fs::write(h.repo_workspace(REPO_A).join("b.txt"), "later b\n")
+        .unwrap();
+    std::fs::write(h.repo_workspace(REPO_A).join("a.txt"), "v2\n").unwrap();
+
+    // Release target's turn and let the queued route drain!
+    h.gates.gate("gate_pin_queue").release();
+    h.settle();
+    h.wait_until(|h| h.snapshot().queued_route.is_none());
+
+    // Target run's committed head must have ONLY `a.txt` = "v1\n" (and NOT `b.txt` or "v2\n")!
+    let target_head = h.repos[REPO_A]
+        .checkout
+        .blocking()
+        .head(&Head::Run(target.clone()))
+        .unwrap()
+        .expect("target run head");
+    let target_files: HashMap<String, Vec<u8>> = h.repos[REPO_A]
+        .checkout
+        .blocking()
+        .files_under(&target_head, "")
+        .unwrap()
+        .into_iter()
+        .collect();
+    assert_eq!(
+        target_files.get("a.txt").map(Vec::as_slice),
+        Some(b"v1\n".as_slice())
+    );
+    assert!(!target_files.contains_key("b.txt"));
+
+    // Later edits (`a.txt` = "v2\n" and `b.txt`) must remain in Your changes!
+    assert_eq!(
+        std::fs::read_to_string(h.repo_workspace(REPO_A).join("a.txt"))
+            .unwrap(),
+        "v2\n"
+    );
+    assert_eq!(
+        std::fs::read_to_string(h.repo_workspace(REPO_A).join("b.txt"))
+            .unwrap(),
+        "later b\n"
+    );
+    let dirty_paths: Vec<&str> = h
+        .snapshot()
+        .dirty_files
+        .iter()
+        .map(|f| f.path.as_str())
+        .collect();
+    assert!(dirty_paths.contains(&"a.txt"));
+    assert!(dirty_paths.contains(&"b.txt"));
+}
+
+#[test]
+fn omitted_large_files_surface_clear_notice_on_oversized_only_and_mixed_move() {
+    let mut h = DrivenHarness::single_repo();
+    let run_a =
+        h.start_root_run("«write repo-a/a.rs::pub fn a() {}\n»", REPO_A);
+    h.settle();
+
+    // Oversized-only (> 1 MiB default limit):
+    std::fs::write(
+        h.repo_workspace(REPO_A).join("huge.bin"),
+        vec![b'z'; 1024 * 1024 + 1],
+    )
+    .unwrap();
+    h.send(WorkspaceEvent::MoveWorkspaceToRun {
+        project: h.project.clone(),
+        target_run: run_a.clone(),
+        title: "chore: move huge".into(),
+    });
+    h.settle();
+    let snap = h.snapshot();
+    assert_eq!(snap.omitted_large_files.len(), 1);
+    assert_eq!(snap.omitted_large_files[0].path, "huge.bin");
+    let notice = snap.last_notice.as_deref().unwrap_or_default();
+    assert!(
+        notice.contains("huge.bin") && notice.contains("snapshot limit"),
+        "expected omission notice, got: {notice:?}"
+    );
+    assert!(!notice.contains("No local changes"));
+
+    // Mixed-size: add a small file alongside huge.bin -> small moves, notice still warns about huge.bin.
+    std::fs::write(h.repo_workspace(REPO_A).join("small.txt"), "hello\n")
+        .unwrap();
+    h.send(WorkspaceEvent::MoveWorkspaceToRun {
+        project: h.project.clone(),
+        target_run: run_a,
+        title: "chore: mixed move".into(),
+    });
+    h.settle();
+    let snap2 = h.snapshot();
+    let notice2 = snap2.last_notice.as_deref().unwrap_or_default();
+    assert!(
+        notice2.contains("huge.bin") && notice2.contains("omitted"),
+        "mixed move must still warn about omitted oversized file, got: {notice2:?}"
+    );
+}
+
+#[test]
+fn bounded_workspace_diff_truncates_giant_line_and_stays_under_wire_cap() {
+    let mut h = DrivenHarness::single_repo();
+    let giant_line = "a".repeat(200_000);
+    std::fs::write(h.repo_workspace(REPO_A).join("giant.json"), &giant_line)
+        .unwrap();
+    h.send(WorkspaceEvent::RefreshProjectWorkspace {
+        project: h.project.clone(),
+    });
+    h.settle();
+
+    let snap = h.snapshot();
+    let dirty = snap
+        .dirty_files
+        .iter()
+        .find(|f| f.path == "giant.json")
+        .expect("giant.json dirty");
+    let diff = dirty.diff.as_ref().expect("bounded preview diff");
+    assert!(diff.truncated, "giant single line must be marked truncated");
+    let cbor = heiko_crdt::canonical::encode_wire(
+        &HostUpdate::ProjectWorkspace(Box::new(snap.clone())),
+    )
+    .unwrap();
+    assert!(
+        cbor.len() < 128 * 1024,
+        "wire snapshot must stay far below 16 MiB cap, got {} bytes",
+        cbor.len()
+    );
+}
+
+#[test]
+fn broken_repo_refresh_failure_is_isolated_into_repo_errors_and_healthy_repo_updates()
+ {
+    let mut h = DrivenHarness::two_repos();
+    // Corrupt repo-b's workspace directory by replacing its `.jj` with a file
+    // so `refresh_megamerge` fails for repo-b while repo-a stays healthy.
+    let broken_jj = h.repo_workspace(REPO_B).join(".jj");
+    std::fs::remove_dir_all(&broken_jj).unwrap();
+    std::fs::write(&broken_jj, "corrupt").unwrap();
+
+    // Edit a file in healthy repo-a.
+    std::fs::write(h.repo_workspace(REPO_A).join("healthy.txt"), "ok\n")
+        .unwrap();
+    h.send(WorkspaceEvent::RefreshProjectWorkspace {
+        project: h.project.clone(),
+    });
+    h.settle();
+
+    let snap = h.snapshot();
+    assert!(
+        snap.repo_errors.iter().any(|(repo, _)| repo == REPO_B),
+        "broken repo-b must be surfaced in repo_errors: {:?}",
+        snap.repo_errors
+    );
+    assert!(
+        snap.dirty_files
+            .iter()
+            .any(|f| f.repo == REPO_A && f.path == "healthy.txt"),
+        "healthy repo-a must still refresh cleanly despite repo-b failure"
+    );
+}
+
+#[test]
+fn resolve_with_agent_does_not_fold_on_provider_error_and_re_enables_action() {
+    let mut h = DrivenHarness::single_repo();
+    let _run_a = h.start_root_run(
+        "«write repo-a/shared.rs::pub fn v() -> i32 { 1 }\n»",
+        REPO_A,
+    );
+    let _run_b = h.start_root_run(
+        "«write repo-a/shared.rs::pub fn v() -> i32 { 2 }\n»",
+        REPO_A,
+    );
+    h.settle();
+    h.wait_until(|h| h.snapshot().conflicts.len() == 1);
+
+    // Inject provider failure AFTER the agent writes a partial edit.
+    h.fail_resolve
+        .store(true, std::sync::atomic::Ordering::SeqCst);
+    h.send(WorkspaceEvent::ResolveWorkspaceConflictsWithAgent {
+        project: h.project.clone(),
+        model: ModelChoice::default(),
+    });
+    h.settle();
+    h.wait_until(|h| {
+        let snap = h.snapshot();
+        !snap.resolving_with_agent && snap.last_notice.is_some()
+    });
+
+    let snap = h.snapshot();
+    assert!(
+        !snap.resolving_with_agent,
+        "resolving_with_agent must reset and publish immediately on failure"
+    );
+    assert_eq!(
+        snap.conflicts.len(),
+        1,
+        "conflict must NOT be folded into M after StopReason::Error"
+    );
+    assert!(
+        snap.last_notice
+            .as_deref()
+            .unwrap_or_default()
+            .contains("No resolutions were applied"),
+        "notice must explain that resolution was not applied: {:?}",
+        snap.last_notice
+    );
+}
+
+#[test]
+fn update_from_main_reports_real_upstream_lag_when_active_run_is_skipped() {
+    let mut h = DrivenHarness::single_repo();
+    let run_active = h.start_root_run(
+        "«write repo-a/active.rs::pub fn active() -> i32 { 1 }\n»",
+        REPO_A,
+    );
+    h.settle();
+
+    // Advance upstream main by 2 commits and fetch.
+    let upstream = h.repos[REPO_A].upstream.clone();
+    std::fs::write(upstream.join("m1.txt"), "m1\n").unwrap();
+    git(&upstream, &["add", "."]);
+    git(&upstream, &["commit", "--quiet", "-m", "main 1"]);
+    std::fs::write(upstream.join("m2.txt"), "m2\n").unwrap();
+    git(&upstream, &["add", "."]);
+    git(&upstream, &["commit", "--quiet", "-m", "main 2"]);
+    let repository: Arc<dyn Repository> = h.repos[REPO_A].repository.clone();
+    h.host
+        .block_on(repository.update(Remote {
+            url: upstream.to_str().unwrap().to_owned(),
+            token: None,
+        }))
+        .unwrap();
+
+    // Refresh without rebasing `run_active`: must report real lag!
+    h.send(WorkspaceEvent::RefreshProjectWorkspace {
+        project: h.project.clone(),
+    });
+    h.settle();
+    let sync = &h.snapshot().origin_sync;
+    assert!(
+        !sync.up_to_date,
+        "un-rebased run must set up_to_date = false"
+    );
+    assert_eq!(sync.behind_commits, 2);
+    assert_eq!(sync.un_rebased_runs, vec![run_active]);
 }

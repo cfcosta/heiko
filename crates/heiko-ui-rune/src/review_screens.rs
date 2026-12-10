@@ -194,6 +194,7 @@ fn file_change_to_diff(change: &FileChange) -> FileDiff {
         binary: false,
         old_mode: None,
         new_mode: None,
+        truncated: false,
     }
 }
 

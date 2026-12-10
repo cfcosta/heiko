@@ -314,7 +314,6 @@ fn view_model_for(s: &RuneShellState) -> ProjectWorkspaceViewModel {
             status: WorkspaceRunStatus::InProgress,
             running: run.status == RunStatus::Running,
             excluded: false,
-            commit_count: 2,
             touched_repos: vec![run.repository.clone()],
             conflicted: false,
         })
@@ -1079,6 +1078,68 @@ fn render_conflict_block(
             diff.removed,
             t,
         ));
+    }
+    match conflict.resolution_state {
+        heiko_ui_state::project_workspace::ConflictResolutionState::ReadyToApply => {
+            let repo = conflict.repo.clone();
+            let path = conflict.path.clone();
+            right_actions = right_actions.child(
+                pieces::word("Apply resolution", t)
+                    .key(format!("ws-conflict-apply-{idx}"))
+                    .role("button")
+                    .label("Apply resolution")
+                    .focusable(true)
+                    .on_press(move |state: &mut RuneShellState| {
+                        state.dispatch_project_workspace(
+                            ProjectWorkspaceIntent::ApplyManualResolution {
+                                repo: repo.clone(),
+                                path: path.clone(),
+                                choice: heiko_ui_state::project_workspace::ManualConflictChoice::WorkingCopy,
+                            },
+                        );
+                    }),
+            );
+        }
+        heiko_ui_state::project_workspace::ConflictResolutionState::MarkerlessNeedsChoice => {
+            let repo_keep = conflict.repo.clone();
+            let path_keep = conflict.path.clone();
+            let repo_del = conflict.repo.clone();
+            let path_del = conflict.path.clone();
+            right_actions = right_actions
+                .child(
+                    pieces::word("Keep file", t)
+                        .key(format!("ws-conflict-keep-{idx}"))
+                        .role("button")
+                        .label("Keep file")
+                        .focusable(true)
+                        .on_press(move |state: &mut RuneShellState| {
+                            state.dispatch_project_workspace(
+                                ProjectWorkspaceIntent::ApplyManualResolution {
+                                    repo: repo_keep.clone(),
+                                    path: path_keep.clone(),
+                                    choice: heiko_ui_state::project_workspace::ManualConflictChoice::KeepPresent,
+                                },
+                            );
+                        }),
+                )
+                .child(
+                    pieces::word("Delete file", t)
+                        .key(format!("ws-conflict-delete-{idx}"))
+                        .role("button")
+                        .label("Delete file")
+                        .focusable(true)
+                        .on_press(move |state: &mut RuneShellState| {
+                            state.dispatch_project_workspace(
+                                ProjectWorkspaceIntent::ApplyManualResolution {
+                                    repo: repo_del.clone(),
+                                    path: path_del.clone(),
+                                    choice: heiko_ui_state::project_workspace::ManualConflictChoice::Delete,
+                                },
+                            );
+                        }),
+                );
+        }
+        heiko_ui_state::project_workspace::ConflictResolutionState::Unresolved => {}
     }
     right_actions = right_actions.child(open_link);
 

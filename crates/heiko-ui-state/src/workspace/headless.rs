@@ -539,10 +539,12 @@ impl HeadlessWorkspace {
             HostUpdate::Snapshot(_) => {
                 self.restore_projects();
                 for (project, snapshot) in &self.synced.project_workspaces {
-                    self.project_workspace_views
-                        .entry(project.clone())
-                        .or_default()
-                        .on_snapshot(snapshot);
+                    events.extend(
+                        self.project_workspace_views
+                            .entry(project.clone())
+                            .or_default()
+                            .on_snapshot(snapshot),
+                    );
                 }
                 self.sync_composer_draft();
             }
@@ -558,16 +560,19 @@ impl HeadlessWorkspace {
                 if let Some(current) =
                     self.synced.project_workspaces.get(&snapshot.project)
                 {
-                    self.project_workspace_views
-                        .entry(snapshot.project.clone())
-                        .or_default()
-                        .on_snapshot(current);
+                    events.extend(
+                        self.project_workspace_views
+                            .entry(snapshot.project.clone())
+                            .or_default()
+                            .on_snapshot(current),
+                    );
                 }
             }
             HostUpdate::ProjectWorkspaceFileDiff {
                 project,
                 repo,
                 path,
+                diff_key,
                 diff,
             } => {
                 let current = self.synced.project_workspaces.get(project);
@@ -578,6 +583,7 @@ impl HeadlessWorkspace {
                         current,
                         repo.clone(),
                         path.clone(),
+                        diff_key.clone(),
                         diff.clone(),
                     );
             }

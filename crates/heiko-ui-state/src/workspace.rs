@@ -385,12 +385,22 @@ pub enum WorkspaceEvent {
         project: heiko_ui_plugin::ProjectId,
         model: ModelChoice,
     },
+    /// Manually fold a resolved file (or an explicit markerless choice) into
+    /// `project`'s integrated workspace commit `M` without an agent.
+    ApplyManualWorkspaceResolution {
+        project: heiko_ui_plugin::ProjectId,
+        repo: String,
+        path: String,
+        choice: heiko_ui_plugin::vcs::ManualConflictChoice,
+    },
     /// Load the full unified `FileDiff` for `(repo, path)` in `project`'s
     /// combined workspace diff against `main` (ADR 0078 §6).
     LoadProjectWorkspaceFileDiff {
         project: heiko_ui_plugin::ProjectId,
         repo: String,
         path: String,
+        #[serde(default)]
+        diff_key: (String, String),
     },
     /// Open a local terminal in `project`'s workspace directory (or a specific
     /// repository subdirectory, ADR 0078 §1).

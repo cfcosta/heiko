@@ -1813,6 +1813,7 @@ fn handle_workspace_event(
         }
         WorkspaceEvent::RefreshProjectWorkspace { project } => {
             let project = project.clone();
+            handler.project_state(&project).reset_backoff();
             spawn_host_job(
                 handler,
                 out,
@@ -1994,10 +1995,33 @@ fn handle_workspace_event(
                 alert_handler("Could not resolve Workspace conflicts"),
             );
         }
+        WorkspaceEvent::ApplyManualWorkspaceResolution {
+            project,
+            repo,
+            path,
+            choice,
+        } => {
+            let (project, repo, path, choice) =
+                (project.clone(), repo.clone(), path.clone(), *choice);
+            spawn_host_job(
+                handler,
+                out,
+                async move |host| {
+                    host.apply_manual_workspace_resolution(
+                        &project, &repo, &path, choice,
+                    )
+                    .await
+                    .map(drop)
+                },
+                |(), _| {},
+                alert_handler("Could not apply manual Workspace resolution"),
+            );
+        }
         WorkspaceEvent::LoadProjectWorkspaceFileDiff {
             project,
             repo,
             path,
+            diff_key: _,
         } => {
             let (job_project, job_repo, job_path) =
                 (project.clone(), repo.clone(), path.clone());
@@ -2014,13 +2038,14 @@ fn handle_workspace_event(
                     )
                     .await
                 },
-                move |diff, out| {
+                move |(diff_key, diff), out| {
                     send_update(
                         out,
                         HostUpdate::ProjectWorkspaceFileDiff {
                             project,
                             repo,
                             path,
+                            diff_key,
                             diff,
                         },
                     );

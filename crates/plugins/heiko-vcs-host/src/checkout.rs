@@ -38,10 +38,11 @@ use jj_lib::{
     backend::{ChangeId, CommitId},
     commit::Commit,
     git::{GitImportOptions, import_refs},
-    matchers::EverythingMatcher,
+    matchers::{EverythingMatcher, FilesMatcher},
     object_id::ObjectId as _,
     ref_name::{RefName, RemoteName, WorkspaceName, WorkspaceNameBuf},
     repo::{ReadonlyRepo, Repo as _},
+    repo_path::RepoPathBuf,
     settings::UserSettings,
     workspace::Workspace,
 };
@@ -1956,6 +1957,32 @@ impl CheckoutRepo {
             &to,
             &EverythingMatcher,
         )
+    }
+
+    /// How one `path` differs from commit `from` to commit `to` (full hex ids),
+    /// using a path-scoped [`FilesMatcher`] so unrelated files are never read
+    /// or diffed.
+    pub fn diff_path(
+        &self,
+        from: &str,
+        to: &str,
+        path: &str,
+    ) -> Result<Option<FileDiff>, VcsError> {
+        let repo = self.load()?;
+        let from = graph::commit(repo.as_ref(), from)?.tree();
+        let to = graph::commit(repo.as_ref(), to)?.tree();
+        let repo_path = RepoPathBuf::from_internal_string(path)
+            .map_err(|err| VcsError::NotInRepo(format!("{path}: {err}")))?;
+        let matcher = FilesMatcher::new([&repo_path]);
+        let settings = self.settings();
+        let files = crate::diff::unified_files(
+            repo.as_ref(),
+            &settings,
+            &from,
+            &to,
+            &matcher,
+        )?;
+        Ok(files.into_iter().find(|f| f.path == path))
     }
 
     /// The names of the workspaces runs have, sorted: those heiko made,

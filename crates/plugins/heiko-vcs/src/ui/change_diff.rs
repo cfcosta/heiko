@@ -109,6 +109,7 @@ pub fn files_of(
                 binary: false,
                 old_mode: None,
                 new_mode: None,
+                truncated: false,
             }),
             None => {}
         }

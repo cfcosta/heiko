@@ -125,6 +125,7 @@ impl WorkspaceEvent {
             | Self::UpdateProjectFromMain { .. }
             | Self::RebaseConflictedWorkspaceRun { .. }
             | Self::ResolveWorkspaceConflictsWithAgent { .. }
+            | Self::ApplyManualWorkspaceResolution { .. }
             | Self::LoadProjectWorkspaceFileDiff { .. }
             | Self::SyncClassA(_) => true,
         }
@@ -193,9 +194,10 @@ mod tests {
             E::UpdateProjectFromMain { .. } => 49,
             E::RebaseConflictedWorkspaceRun { .. } => 50,
             E::ResolveWorkspaceConflictsWithAgent { .. } => 51,
-            E::LoadProjectWorkspaceFileDiff { .. } => 52,
-            E::OpenProjectTerminal { .. } => 53,
-            E::OpenProjectInEditor { .. } => 54,
+            E::ApplyManualWorkspaceResolution { .. } => 52,
+            E::LoadProjectWorkspaceFileDiff { .. } => 53,
+            E::OpenProjectTerminal { .. } => 54,
+            E::OpenProjectInEditor { .. } => 55,
         }
     }
 
@@ -495,10 +497,21 @@ mod tests {
                 true,
             ),
             (
+                E::ApplyManualWorkspaceResolution {
+                    project: "heiko".into(),
+                    repo: "heiko".into(),
+                    path: "src/lib.rs".into(),
+                    choice:
+                        heiko_ui_plugin::vcs::ManualConflictChoice::WorkingCopy,
+                },
+                true,
+            ),
+            (
                 E::LoadProjectWorkspaceFileDiff {
                     project: "heiko".into(),
                     repo: "heiko".into(),
                     path: "src/lib.rs".into(),
+                    diff_key: (String::new(), String::new()),
                 },
                 true,
             ),
@@ -528,7 +541,7 @@ mod tests {
         let mut seen: Vec<usize> =
             table.iter().map(|(event, _)| variant(event)).collect();
         seen.sort_unstable();
-        let every: Vec<usize> = (0..=54).collect();
+        let every: Vec<usize> = (0..=55).collect();
         assert_eq!(seen, every, "the table has each variant once");
         for (event, asked) in &table {
             assert_eq!(event.from_phone(), *asked, "{event:?}");

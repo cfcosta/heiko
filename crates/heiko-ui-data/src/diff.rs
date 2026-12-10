@@ -51,6 +51,10 @@ pub struct FileDiff {
     /// File mode after the change (e.g. `"100755"`), when present in headers.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub new_mode: Option<String>,
+    /// Whether hunk lines or line text were trimmed to stay within wire byte
+    /// or line caps.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub truncated: bool,
 }
 
 impl FileDiff {
@@ -437,6 +441,7 @@ fn new_file(path: String, kind: ChangeKind) -> FileDiff {
         binary: false,
         old_mode: None,
         new_mode: None,
+        truncated: false,
     }
 }
 
@@ -928,6 +933,7 @@ mod tests {
             binary: false,
             old_mode: old_mode.map(str::to_owned),
             new_mode: new_mode.map(str::to_owned),
+            truncated: false,
         };
         let summary = file.metadata_summary();
         if let (Some(old), Some(new)) = (old_mode, new_mode)

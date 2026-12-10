@@ -167,6 +167,11 @@ impl Fuse {
         state.counted
     }
 
+    /// Resets the fuse for a simulated restart.
+    fn reset(&self) {
+        *self.0.lock().unwrap() = FuseState::default();
+    }
+
     fn blown(&self) -> Option<String> {
         self.0.lock().unwrap().blown.clone()
     }
@@ -682,12 +687,16 @@ impl Repository for FusedRepository {
         project: ProjectId,
         dir: PathBuf,
         included_runs: Vec<RunId>,
+        paths: Vec<String>,
+        choice: Option<heiko_ui_plugin::vcs::ManualConflictChoice>,
     ) -> HostFuture<'_, anyhow::Result<MegamergeStatus>> {
         match self.fuse.write("resolve_megamerge_from_working_copy") {
             Ok(()) => self.inner.resolve_megamerge_from_working_copy(
                 project,
                 dir,
                 included_runs,
+                paths,
+                choice,
             ),
             Err(error) => closed(error),
         }
@@ -714,15 +723,21 @@ impl Repository for FusedRepository {
         dir: PathBuf,
         target_run: RunId,
         included_runs: Vec<RunId>,
+        pinned: Option<heiko_ui_plugin::vcs::PinnedPatch>,
     ) -> HostFuture<'_, anyhow::Result<MoveToRunPreflight>> {
         self.inner.preflight_move_to_run(
             project,
             dir,
             target_run,
             included_runs,
+            pinned,
         )
     }
 
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "mirrors CheckoutRepo::move_megamerge_to_run"
+    )]
     fn move_megamerge_to_run(
         &self,
         project: ProjectId,
@@ -731,6 +746,7 @@ impl Repository for FusedRepository {
         target_run_dir: Option<PathBuf>,
         message: String,
         included_runs: Vec<RunId>,
+        pinned: Option<heiko_ui_plugin::vcs::PinnedPatch>,
     ) -> HostFuture<'_, anyhow::Result<MoveToRunOutcome>> {
         match self.fuse.write("move_megamerge_to_run") {
             Ok(()) => self.inner.move_megamerge_to_run(
@@ -740,6 +756,7 @@ impl Repository for FusedRepository {
                 target_run_dir,
                 message,
                 included_runs,
+                pinned,
             ),
             Err(error) => closed(error),
         }
@@ -758,6 +775,7 @@ impl Repository for FusedRepository {
         new_workspace_dir: PathBuf,
         message: String,
         included_runs: Vec<RunId>,
+        pinned: Option<heiko_ui_plugin::vcs::PinnedPatch>,
     ) -> HostFuture<'_, anyhow::Result<ExtractToRunOutcome>> {
         match self.fuse.write("extract_megamerge_to_new_run") {
             Ok(()) => self.inner.extract_megamerge_to_new_run(
@@ -768,6 +786,7 @@ impl Repository for FusedRepository {
                 new_workspace_dir,
                 message,
                 included_runs,
+                pinned,
             ),
             Err(error) => closed(error),
         }
@@ -3217,4 +3236,192 @@ fn add_local_recovers_setup_after_catalog_write_failure() {
     assert_eq!(added.name, "local-repo");
     drop(handle2);
     drop(restarted);
+}
+
+#[test]
+fn cross_repo_workspace_move_and_extract_recover_after_partial_write() {
+    use heiko_testing::git::git;
+    use heiko_ui::accounts::Credentials;
+    use heiko_ui_plugin::vcs::WORKSPACE_PLUGIN;
+    use heiko_ui_state::models::ModelChoice;
+    use heiko_vcs_host::{Checkout, CheckoutRepo, Identity, JjRepository};
+
+    let tmp = tempfile::tempdir().unwrap();
+    let data_root = tmp.path().join("data");
+    std::fs::create_dir_all(&data_root).unwrap();
+
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()
+        .unwrap();
+    let db_path = data_root.join("runs.db");
+    let store = runtime
+        .block_on(heiko_store_sqlite::open(&db_path))
+        .unwrap();
+
+    let config = HostConfig {
+        credentials: Credentials::new(data_root.join("config")),
+        model: Some("gpt-6-luna".into()),
+        store: db_path,
+        repos: data_root.join("repos"),
+        settings: data_root.join("models.json"),
+        project_list: data_root.join("projects.json"),
+        home: Some(data_root.join("home")),
+        services: Default::default(),
+    };
+    heiko::install();
+    let (mut host, _events) = Host::with_agent(
+        runtime,
+        Agent::new(ScriptedModel::default()).name("coder"),
+        store.clone(),
+        config,
+    );
+
+    let fuse_b = Arc::new(Fuse::default());
+    let mut checkouts = std::collections::HashMap::new();
+    for name in ["repo-a", "repo-b"] {
+        let upstream = tmp.path().join(format!("up-{name}"));
+        std::fs::create_dir_all(&upstream).unwrap();
+        git(&upstream, &["init", "-b", "main", "--quiet"]);
+        std::fs::write(upstream.join("base.txt"), "base\n").unwrap();
+        git(&upstream, &["add", "."]);
+        git(&upstream, &["commit", "--quiet", "-m", "initial"]);
+
+        let checkout_root = data_root.join("repos").join(name);
+        let identity = Identity::default();
+        let repo = CheckoutRepo::open_or_import(
+            upstream.to_str().unwrap(),
+            &checkout_root,
+            identity.clone(),
+        )
+        .unwrap();
+        let checkout = Checkout::from(repo);
+        let jj_repo: Arc<dyn Repository> =
+            Arc::new(JjRepository::new(checkout.clone(), identity));
+        let wrapped: Arc<dyn Repository> = if name == "repo-b" {
+            Arc::new(FusedRepository {
+                inner: jj_repo,
+                fuse: fuse_b.clone(),
+            })
+        } else {
+            jj_repo
+        };
+        host = host.with_repository(name, wrapped);
+        checkouts.insert(name, checkout);
+    }
+
+    let project = host.project_of("repo-a").unwrap();
+    host.block_on(host.move_repo("repo-b", &project)).unwrap();
+    host.block_on(host.refresh_project_megamerge(&project))
+        .unwrap();
+
+    let ws_a = data_root
+        .join("projects")
+        .join(&project.0)
+        .join("workspace")
+        .join("repo-a");
+    let ws_b = data_root
+        .join("projects")
+        .join(&project.0)
+        .join("workspace")
+        .join("repo-b");
+    let journal_path = data_root
+        .join("projects")
+        .join(&project.0)
+        .join("pending-workspace-op.json");
+
+    // 1. Two-repo Extract (`start_run_from_project_workspace`) with Fuse
+    //    blowing on repo-b after repo-a commits.
+    std::fs::write(ws_a.join("ext_a.txt"), "extracted a\n").unwrap();
+    std::fs::write(ws_b.join("ext_b.txt"), "extracted b\n").unwrap();
+    fuse_b.arm(0);
+    let extract_res = host.block_on(host.start_run_from_project_workspace(
+        &project,
+        "feat: two-repo extract",
+        &ModelChoice::default(),
+    ));
+    assert!(extract_res.is_err(), "repo-b fuse must fail extract");
+    assert!(
+        journal_path.exists(),
+        "durable journal must remain on disk after partial extract"
+    );
+
+    // Reset fuse (restart) and run `Host::sweep`: must recover repo-b idempotently!
+    fuse_b.reset();
+    host.block_on(host.sweep()).unwrap();
+    assert!(
+        !journal_path.exists(),
+        "journal must be removed after recovery"
+    );
+
+    let runs = host.block_on(store.retained_runs()).unwrap();
+    assert_eq!(runs.len(), 1);
+    let extracted_run = RunId(runs[0].id.as_str().into());
+    assert_eq!(runs[0].status, heiko_store::Status::Done);
+    let extract_links = host
+        .block_on(store.records(&extracted_run.0, WORKSPACE_PLUGIN))
+        .unwrap();
+    assert_eq!(
+        extract_links.len(),
+        2,
+        "both repo-a and repo-b Link records must exist after recovery"
+    );
+    assert!(
+        checkouts["repo-a"]
+            .blocking()
+            .head(&heiko_vcs_host::Head::Run(extracted_run.clone()))
+            .unwrap()
+            .is_some()
+    );
+    assert!(
+        checkouts["repo-b"]
+            .blocking()
+            .head(&heiko_vcs_host::Head::Run(extracted_run.clone()))
+            .unwrap()
+            .is_some()
+    );
+
+    // 2. Two-repo Move (`move_project_workspace_to_run`) onto `extracted_run`
+    //    with Fuse blowing on repo-b after repo-a commits.
+    std::fs::write(ws_a.join("move_a.txt"), "moved a\n").unwrap();
+    std::fs::write(ws_b.join("move_b.txt"), "moved b\n").unwrap();
+    fuse_b.arm(0);
+    let move_res = host.block_on(host.move_project_workspace_to_run(
+        &project,
+        &extracted_run,
+        "feat: two-repo move",
+    ));
+    assert!(move_res.is_err(), "repo-b fuse must fail move");
+    assert!(
+        journal_path.exists(),
+        "durable journal must remain on disk after partial move"
+    );
+
+    fuse_b.reset();
+    host.block_on(host.sweep()).unwrap();
+    assert!(
+        !journal_path.exists(),
+        "journal must be removed after move recovery"
+    );
+    let move_links = host
+        .block_on(store.records(&extracted_run.0, WORKSPACE_PLUGIN))
+        .unwrap();
+    assert_eq!(
+        move_links.len(),
+        4,
+        "2 extract links + 2 move links must exist after move recovery"
+    );
+    let snap = host
+        .block_on(host.refresh_project_megamerge(&project))
+        .unwrap();
+    assert!(snap.dirty_files.is_empty());
+    assert_eq!(
+        std::fs::read_to_string(ws_a.join("move_a.txt")).unwrap(),
+        "moved a\n"
+    );
+    assert_eq!(
+        std::fs::read_to_string(ws_b.join("move_b.txt")).unwrap(),
+        "moved b\n"
+    );
 }

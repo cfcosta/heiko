@@ -130,11 +130,58 @@ pub fn megamerge_workspace_name(project: &ProjectId) -> String {
     format!("heiko-megamerge-{}", project.0)
 }
 
+/// Resolution readiness of a conflicted path in the Workspace working copy.
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum ConflictResolutionState {
+    /// Working copy still has conflict markers or an unresolved tree value.
+    #[default]
+    Unresolved,
+    /// Working copy has clean resolved bytes on disk ready to fold into `M`.
+    ReadyToApply,
+    /// Conflict is markerless (e.g. modify/delete, binary, symlink, or mode)
+    /// and requires choosing an explicit resolution side.
+    MarkerlessNeedsChoice,
+}
+
+/// Explicit choice when applying a manual Workspace conflict resolution.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ManualConflictChoice {
+    /// Fold the resolved bytes currently saved in the Workspace working copy.
+    WorkingCopy,
+    /// Keep the present file version (for markerless conflicts).
+    KeepPresent,
+    /// Remove the file in the resolved integration tree.
+    Delete,
+}
+
+/// Exact `(m_commit_id, wc_commit_id)` commits pinned at preflight or queue
+/// time so later disk edits never silently join a confirmed route.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct PinnedPatch {
+    pub m_commit_id: String,
+    pub wc_commit_id: String,
+}
+
+/// A new file on disk omitted from a Jujutsu snapshot because it exceeded
+/// `snapshot.max-new-file-size`.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct OmittedLargeFile {
+    pub path: String,
+    pub size: u64,
+    pub max_size: u64,
+}
+
 /// One conflicted path in `M` with the active runs whose changes collide on it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MegamergeConflict {
     pub path: String,
     pub colliding_runs: Vec<RunId>,
+    #[serde(default)]
+    pub resolution_state: ConflictResolutionState,
 }
 
 /// One changed path in `trunk..M` with the active runs that modified it.
@@ -156,6 +203,16 @@ pub struct MegamergeStatus {
     pub dirty_changes: Vec<FileChange>,
     pub user_commits_above_m: usize,
     pub combined_changes: Vec<AttributedFileChange>,
+    #[serde(default)]
+    pub un_rebased_runs: Vec<RunId>,
+    #[serde(default)]
+    pub behind_commits: usize,
+    #[serde(default)]
+    pub too_large: Vec<OmittedLargeFile>,
+    /// Tracked paths living inside directories normally skipped by the
+    /// filesystem watcher (`build`, `dist`, `target`, etc.).
+    #[serde(default)]
+    pub tracked_ignored_paths: Vec<String>,
 }
 
 /// Non-mutating preflight check for routing `M..=@` onto `target_run`
@@ -693,6 +750,21 @@ pub trait Repository: Send + Sync {
         to: &'a str,
     ) -> HostFuture<'a, anyhow::Result<Vec<FileDiff>>>;
 
+    /// How one `path` differs from commit `from` to commit `to` (full hex ids),
+    /// without rendering unrelated paths in the repository.
+    fn diff_path<'a>(
+        &'a self,
+        from: &'a str,
+        to: &'a str,
+        path: &'a str,
+    ) -> HostFuture<'a, anyhow::Result<Option<FileDiff>>> {
+        let path = path.to_owned();
+        Box::pin(async move {
+            let diffs = self.diff(from, to).await?;
+            Ok(diffs.into_iter().find(|d| d.path == path))
+        })
+    }
+
     /// Brings in what the remote `from` has: new commits, and trunk where
     /// the remote has it now. Runs keep their workspaces and commits.
     fn update(&self, from: Remote) -> HostFuture<'_, anyhow::Result<Updated>>;
@@ -923,15 +995,19 @@ pub trait Repository: Send + Sync {
         })
     }
 
-    /// Folds conflict resolutions from the working copy at `dir` into `M`
-    /// while preserving clean user edits in `M..=@`.
+    /// Folds conflict resolutions for explicit `paths` from the working copy at
+    /// `dir` (or an explicit `choice` for markerless conflicts) into `M` while
+    /// preserving unrelated dirty edits, unresolved conflicts, and user commits
+    /// in `M..=@`.
     fn resolve_megamerge_from_working_copy(
         &self,
         project: ProjectId,
         dir: PathBuf,
         included_runs: Vec<RunId>,
+        paths: Vec<String>,
+        choice: Option<ManualConflictChoice>,
     ) -> HostFuture<'_, anyhow::Result<MegamergeStatus>> {
-        let _ = (project, dir, included_runs);
+        let _ = (project, dir, included_runs, paths, choice);
         Box::pin(async {
             anyhow::bail!("this repository does not support megamerge")
         })
@@ -951,22 +1027,29 @@ pub trait Repository: Send + Sync {
         })
     }
 
-    /// Non-mutating preflight check for routing `M..=@` onto `target_run`.
+    /// Non-mutating preflight check for routing `M..=@` (or an explicit
+    /// `pinned` patch) onto `target_run`.
     fn preflight_move_to_run(
         &self,
         project: ProjectId,
         dir: PathBuf,
         target_run: RunId,
         included_runs: Vec<RunId>,
+        pinned: Option<PinnedPatch>,
     ) -> HostFuture<'_, anyhow::Result<MoveToRunPreflight>> {
-        let _ = (project, dir, target_run, included_runs);
+        let _ = (project, dir, target_run, included_runs, pinned);
         Box::pin(async {
             anyhow::bail!("this repository does not support megamerge")
         })
     }
 
-    /// Routes `M..=@` onto `target_run` by minting a new commit on
-    /// `target_run`'s committed head, resetting `@` to empty, and refreshing `M`.
+    /// Routes `M..=@` (or an explicit `pinned` patch, preserving any later live
+    /// edits in `Your changes`) onto `target_run` by minting a new commit on
+    /// `target_run`'s committed head and refreshing `M`.
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "mirrors CheckoutRepo::move_megamerge_to_run"
+    )]
     fn move_megamerge_to_run(
         &self,
         project: ProjectId,
@@ -975,6 +1058,7 @@ pub trait Repository: Send + Sync {
         target_run_dir: Option<PathBuf>,
         message: String,
         included_runs: Vec<RunId>,
+        pinned: Option<PinnedPatch>,
     ) -> HostFuture<'_, anyhow::Result<MoveToRunOutcome>> {
         let _ = (
             project,
@@ -983,14 +1067,16 @@ pub trait Repository: Send + Sync {
             target_run_dir,
             message,
             included_runs,
+            pinned,
         );
         Box::pin(async {
             anyhow::bail!("this repository does not support megamerge")
         })
     }
 
-    /// Extracts `M..=@` into a brand-new `Root` run workspace off `trunk`,
-    /// resetting `@` to empty and refreshing `M`.
+    /// Extracts `M..=@` (or an explicit `pinned` patch, preserving any later
+    /// live edits in `Your changes`) into a brand-new `Root` run workspace off
+    /// `trunk` and refreshes `M`.
     #[allow(
         clippy::too_many_arguments,
         reason = "mirrors CheckoutRepo::extract_megamerge_to_new_run"
@@ -1004,6 +1090,7 @@ pub trait Repository: Send + Sync {
         new_workspace_dir: PathBuf,
         message: String,
         included_runs: Vec<RunId>,
+        pinned: Option<PinnedPatch>,
     ) -> HostFuture<'_, anyhow::Result<ExtractToRunOutcome>> {
         let _ = (
             project,
@@ -1013,6 +1100,7 @@ pub trait Repository: Send + Sync {
             new_workspace_dir,
             message,
             included_runs,
+            pinned,
         );
         Box::pin(async {
             anyhow::bail!("this repository does not support megamerge")

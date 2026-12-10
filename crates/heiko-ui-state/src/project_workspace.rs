@@ -11,6 +11,7 @@ use std::collections::BTreeMap;
 use heiko_agent::tool::RunId;
 use heiko_ui_data::diff::{ChangeKind, FileDiff};
 use heiko_ui_plugin::ProjectId;
+pub use heiko_ui_plugin::vcs::{ConflictResolutionState, ManualConflictChoice};
 use serde::{Deserialize, Serialize};
 
 use crate::{models::ModelChoice, workspace::WorkspaceEvent};
@@ -89,7 +90,6 @@ pub struct ProjectWorkspaceRun {
     pub status: WorkspaceRunStatus,
     pub running: bool,
     pub excluded: bool,
-    pub commit_count: usize,
     #[serde(default)]
     pub touched_repos: Vec<String>,
     pub conflicted: bool,
@@ -103,7 +103,19 @@ pub struct ProjectWorkspaceConflict {
     #[serde(default)]
     pub colliding_runs: Vec<RunId>,
     #[serde(default)]
+    pub resolution_state: ConflictResolutionState,
+    #[serde(default)]
     pub diff: Option<FileDiff>,
+}
+
+/// One new file on disk omitted by Jujutsu's `snapshot.max-new-file-size`
+/// limit, surfaced before Workspace routing so edits are never silently skipped.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProjectWorkspaceOmittedFile {
+    pub repo: String,
+    pub path: String,
+    pub size: u64,
+    pub max_size: u64,
 }
 
 /// One locally modified file in `Your changes` above the integrated workspace.
@@ -162,6 +174,8 @@ pub struct WorkspaceOriginSync {
     pub un_rebased_runs: Vec<RunId>,
     #[serde(default)]
     pub main_conflicted_runs: Vec<(RunId, Vec<String>)>,
+    #[serde(default)]
+    pub fetch_errors: Vec<(String, String)>,
 }
 
 impl Default for WorkspaceOriginSync {
@@ -171,6 +185,7 @@ impl Default for WorkspaceOriginSync {
             behind_commits: 0,
             un_rebased_runs: Vec::new(),
             main_conflicted_runs: Vec::new(),
+            fetch_errors: Vec::new(),
         }
     }
 }
@@ -197,6 +212,16 @@ pub struct ProjectWorkspaceSnapshot {
     pub user_commits_above_megamerge: usize,
     #[serde(default)]
     pub combined_files: Vec<ProjectWorkspaceCombinedFile>,
+    /// Per-repository `(trunk_commit_id, megamerge_commit_id)` identity used to
+    /// key and invalidate on-demand combined file diffs.
+    #[serde(default)]
+    pub repo_revisions: BTreeMap<String, (String, String)>,
+    /// Files omitted by Jujutsu's `snapshot.max-new-file-size` limit.
+    #[serde(default)]
+    pub omitted_large_files: Vec<ProjectWorkspaceOmittedFile>,
+    /// Per-repository refresh/snapshot errors isolated from healthy repos.
+    #[serde(default)]
+    pub repo_errors: Vec<(String, String)>,
     #[serde(default)]
     pub queued_route: Option<QueuedWorkspaceRoute>,
     #[serde(default)]
@@ -210,6 +235,11 @@ pub struct ProjectWorkspaceSnapshot {
 }
 
 impl ProjectWorkspaceSnapshot {
+    /// Returns the `(trunk_commit_id, megamerge_commit_id)` diff key for
+    /// `repo`, defaulting to `("", "")` when not present.
+    pub fn diff_key_for(&self, repo: &str) -> (String, String) {
+        self.repo_revisions.get(repo).cloned().unwrap_or_default()
+    }
     /// Whether the integrated workspace currently has unresolved conflicts.
     pub fn has_conflicts(&self) -> bool {
         !self.conflicts.is_empty()
@@ -305,6 +335,12 @@ pub enum ProjectWorkspaceIntent {
     ClickResolveWithAgent {
         model: ModelChoice,
     },
+    ApplyManualResolution {
+        repo: String,
+        path: String,
+        choice: ManualConflictChoice,
+    },
+    RetryRefresh,
     ClickOpenTerminal {
         repo: Option<String>,
     },
@@ -326,7 +362,6 @@ pub struct ProjectWorkspaceRunRow {
     pub effective_excluded: bool,
     /// Whether an optimistic toggle is currently awaiting backend confirmation.
     pub optimistic_pending: bool,
-    pub commit_count: usize,
     pub touched_repos: Vec<String>,
     pub conflicted: bool,
     pub queued_route: Option<QueuedWorkspaceRoute>,
@@ -353,6 +388,8 @@ pub struct ProjectWorkspaceViewModel {
     pub dirty_removed: usize,
     pub user_commits_above_megamerge: usize,
     pub visible_combined_files: Vec<ProjectWorkspaceCombinedFile>,
+    pub omitted_large_files: Vec<ProjectWorkspaceOmittedFile>,
+    pub repo_errors: Vec<(String, String)>,
     pub repo_filter: Option<String>,
     pub run_filter: Option<RunId>,
     pub commit_title: String,
@@ -407,6 +444,15 @@ mod tuple_key_map {
     }
 }
 
+/// Cached on-demand combined [`FileDiff`] tagged with the exact
+/// `(trunk_commit_id, megamerge_commit_id)` revision pair it was rendered from.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CachedCombinedDiff {
+    #[serde(default)]
+    pub diff_key: (String, String),
+    pub diff: FileDiff,
+}
+
 /// Device-local, pure serializable UI view state for one project's Workspace
 /// screen (ADR 0045, ADR 0078 §6).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -425,9 +471,9 @@ pub struct ProjectWorkspaceViewState {
     #[serde(default)]
     pub optimistic_excluded: BTreeMap<RunId, (u64, bool)>,
     /// On-demand expanded `FileDiff`s for `CombinedDiff` entries keyed by
-    /// `(repo, path)`.
+    /// `(repo, path)` and validated against `snapshot.repo_revisions`.
     #[serde(default, with = "tuple_key_map")]
-    pub loaded_combined_diffs: BTreeMap<(String, String), FileDiff>,
+    pub loaded_combined_diffs: BTreeMap<(String, String), CachedCombinedDiff>,
     /// Tracks whether the view has observed dirty edits or an active queued
     /// route so `commit_title` resets cleanly once edits finish or are
     /// discarded, while surviving mid-turn collision returns.
@@ -651,14 +697,15 @@ impl ProjectWorkspaceViewState {
         );
         match snapshot {
             Some(snap) => {
-                self.loaded_combined_diffs.retain(|(repo, path), diff| {
-                    snap.combined_files.iter().any(|f| {
-                        &f.repo == repo
-                            && &f.path == path
-                            && f.kind == diff.kind
-                            && f.added == diff.added
-                            && f.removed == diff.removed
-                    })
+                self.loaded_combined_diffs.retain(|(repo, path), cached| {
+                    cached.diff_key == snap.diff_key_for(repo)
+                        && snap.combined_files.iter().any(|f| {
+                            &f.repo == repo
+                                && &f.path == path
+                                && f.kind == cached.diff.kind
+                                && f.added == cached.diff.added
+                                && f.removed == cached.diff.removed
+                        })
                 });
             }
             None => {
@@ -670,7 +717,13 @@ impl ProjectWorkspaceViewState {
 
     /// Reconciles local view state when an authoritative
     /// [`ProjectWorkspaceSnapshot`] arrives from the host.
-    pub fn on_snapshot(&mut self, snapshot: &ProjectWorkspaceSnapshot) {
+    ///
+    /// Returns any follow-up [`WorkspaceEvent`]s needed (such as re-requesting
+    /// the selected `CombinedDiff` file whose cached revision was invalidated).
+    pub fn on_snapshot(
+        &mut self,
+        snapshot: &ProjectWorkspaceSnapshot,
+    ) -> Vec<WorkspaceEvent> {
         self.optimistic_excluded
             .retain(|run_id, (toggle_rev, desired)| {
                 if snapshot.revision > *toggle_rev {
@@ -694,20 +747,55 @@ impl ProjectWorkspaceViewState {
             self.had_dirty_or_queued = false;
         }
 
+        let had_cached_selection = self
+            .selected_file
+            .as_ref()
+            .is_some_and(|key| self.loaded_combined_diffs.contains_key(key));
+
         self.sanitize(Some(snapshot));
+
+        let mut events = Vec::new();
+        if had_cached_selection
+            && surface_of(Some(snapshot))
+                == ProjectWorkspaceSurface::CombinedDiff
+            && let Some((repo, path)) = &self.selected_file
+            && !self
+                .loaded_combined_diffs
+                .contains_key(&(repo.clone(), path.clone()))
+        {
+            events.push(WorkspaceEvent::LoadProjectWorkspaceFileDiff {
+                project: snapshot.project.clone(),
+                repo: repo.clone(),
+                path: path.clone(),
+                diff_key: snapshot.diff_key_for(repo),
+            });
+        }
+        events
     }
 
     /// Applies an on-demand [`FileDiff`] response for `(repo, path)` in the
-    /// combined diff against `main`.
+    /// combined diff against `main`, rejecting replies whose `diff_key` does
+    /// not match the current snapshot revision.
     pub fn on_file_diff(
         &mut self,
         snapshot: Option<&ProjectWorkspaceSnapshot>,
         repo: String,
         path: String,
+        diff_key: (String, String),
         diff: Option<FileDiff>,
     ) {
-        match (snapshot, diff) {
-            (Some(snap), Some(file_diff))
+        let Some(snap) = snapshot else {
+            self.loaded_combined_diffs.remove(&(repo, path));
+            return;
+        };
+        let expected_key = snap.diff_key_for(&repo);
+        if diff_key != expected_key {
+            // Stale out-of-order reply for a previous revision: ignore without
+            // disturbing any newer cached diff.
+            return;
+        }
+        match diff {
+            Some(file_diff)
                 if snap.combined_files.iter().any(|f| {
                     f.repo == repo
                         && f.path == path
@@ -716,7 +804,13 @@ impl ProjectWorkspaceViewState {
                         && f.removed == file_diff.removed
                 }) =>
             {
-                self.loaded_combined_diffs.insert((repo, path), file_diff);
+                self.loaded_combined_diffs.insert(
+                    (repo, path),
+                    CachedCombinedDiff {
+                        diff_key,
+                        diff: file_diff,
+                    },
+                );
             }
             _ => {
                 self.loaded_combined_diffs.remove(&(repo, path));
@@ -771,11 +865,13 @@ impl ProjectWorkspaceViewState {
                                 .loaded_combined_diffs
                                 .contains_key(&(repo.clone(), path.clone()))
                         {
+                            let diff_key = snap.diff_key_for(&repo);
                             events.push(
                                 WorkspaceEvent::LoadProjectWorkspaceFileDiff {
                                     project: snap.project.clone(),
                                     repo,
                                     path,
+                                    diff_key,
                                 },
                             );
                         }
@@ -953,6 +1049,46 @@ impl ProjectWorkspaceViewState {
                     );
                 }
             }
+            ProjectWorkspaceIntent::ApplyManualResolution {
+                repo,
+                path,
+                choice,
+            } => {
+                if let Some(snap) = snapshot
+                    && let Some(conflict) = snap
+                        .conflicts
+                        .iter()
+                        .find(|c| c.repo == repo && c.path == path)
+                {
+                    let allowed = match choice {
+                        ManualConflictChoice::WorkingCopy => {
+                            conflict.resolution_state
+                                == ConflictResolutionState::ReadyToApply
+                        }
+                        ManualConflictChoice::KeepPresent
+                        | ManualConflictChoice::Delete => conflict
+                            .resolution_state
+                            == ConflictResolutionState::MarkerlessNeedsChoice,
+                    };
+                    if allowed {
+                        events.push(
+                            WorkspaceEvent::ApplyManualWorkspaceResolution {
+                                project: snap.project.clone(),
+                                repo,
+                                path,
+                                choice,
+                            },
+                        );
+                    }
+                }
+            }
+            ProjectWorkspaceIntent::RetryRefresh => {
+                if let Some(snap) = snapshot {
+                    events.push(WorkspaceEvent::RefreshProjectWorkspace {
+                        project: snap.project.clone(),
+                    });
+                }
+            }
             ProjectWorkspaceIntent::ClickOpenTerminal { repo } => {
                 if let Some(snap) = snapshot
                     && !snap.repo_names.is_empty()
@@ -1022,6 +1158,8 @@ impl ProjectWorkspaceViewState {
                 dirty_removed: 0,
                 user_commits_above_megamerge: 0,
                 visible_combined_files: Vec::new(),
+                omitted_large_files: Vec::new(),
+                repo_errors: Vec::new(),
                 repo_filter: None,
                 run_filter: None,
                 commit_title,
@@ -1073,7 +1211,6 @@ impl ProjectWorkspaceViewState {
                     running: entry.running,
                     effective_excluded,
                     optimistic_pending,
-                    commit_count: entry.commit_count,
                     touched_repos: entry.touched_repos.clone(),
                     conflicted: entry.conflicted,
                     queued_route: run_queued,
@@ -1111,16 +1248,17 @@ impl ProjectWorkspaceViewState {
                     ProjectWorkspaceSurface::CombinedDiff => self
                         .loaded_combined_diffs
                         .get(&(repo.clone(), path.clone()))
-                        .filter(|diff| {
-                            snap.combined_files.iter().any(|f| {
-                                &f.repo == repo
-                                    && &f.path == path
-                                    && f.kind == diff.kind
-                                    && f.added == diff.added
-                                    && f.removed == diff.removed
-                            })
+                        .filter(|cached| {
+                            cached.diff_key == snap.diff_key_for(repo)
+                                && snap.combined_files.iter().any(|f| {
+                                    &f.repo == repo
+                                        && &f.path == path
+                                        && f.kind == cached.diff.kind
+                                        && f.added == cached.diff.added
+                                        && f.removed == cached.diff.removed
+                                })
                         })
-                        .cloned(),
+                        .map(|cached| cached.diff.clone()),
                 });
 
         let has_repos = !snap.repo_names.is_empty();
@@ -1151,6 +1289,8 @@ impl ProjectWorkspaceViewState {
             dirty_removed: snap.dirty_removed,
             user_commits_above_megamerge: snap.user_commits_above_megamerge,
             visible_combined_files,
+            omitted_large_files: snap.omitted_large_files.clone(),
+            repo_errors: snap.repo_errors.clone(),
             repo_filter,
             run_filter,
             commit_title,
@@ -1232,6 +1372,7 @@ mod tests {
             binary: false,
             old_mode: None,
             new_mode: None,
+            truncated: false,
         }
     }
 
@@ -1247,7 +1388,6 @@ mod tests {
                     status: WorkspaceRunStatus::InProgress,
                     running: false,
                     excluded: false,
-                    commit_count: 2,
                     touched_repos: vec!["api".into()],
                     conflicted: false,
                 },
@@ -1257,7 +1397,6 @@ mod tests {
                     status: WorkspaceRunStatus::InReview,
                     running: false,
                     excluded: false,
-                    commit_count: 1,
                     touched_repos: vec!["web".into()],
                     conflicted: false,
                 },
@@ -1280,6 +1419,18 @@ mod tests {
                     touched_by: vec![run_id("run-b")],
                 },
             ],
+            repo_revisions: [
+                (
+                    "api".to_owned(),
+                    ("trunk-1".to_owned(), format!("m-api-{revision}")),
+                ),
+                (
+                    "web".to_owned(),
+                    ("trunk-1".to_owned(), format!("m-web-{revision}")),
+                ),
+            ]
+            .into_iter()
+            .collect(),
             ..ProjectWorkspaceSnapshot::default()
         }
     }
@@ -1310,6 +1461,7 @@ mod tests {
             repo: "api".into(),
             path: "src/auth.rs".into(),
             colliding_runs: vec![run_id("run-a"), run_id("run-b")],
+            resolution_state: ConflictResolutionState::Unresolved,
             diff: None,
         });
         assert!(snap.has_conflicts());
@@ -1361,6 +1513,7 @@ mod tests {
             repo: "api".into(),
             path: "src/auth.rs".into(),
             colliding_runs: vec![run_id("run-a"), run_id("run-b")],
+            resolution_state: ConflictResolutionState::Unresolved,
             diff: None,
         });
         let vm = view.view_model(Some(&conflicted));
@@ -1490,6 +1643,7 @@ mod tests {
                 project: ProjectId("proj-alpha".into()),
                 repo: "api".into(),
                 path: "src/auth.rs".into(),
+                diff_key: ("trunk-1".into(), "m-api-1".into()),
             }]
         );
 
@@ -1498,6 +1652,7 @@ mod tests {
             Some(&snap),
             "api".into(),
             "src/auth.rs".into(),
+            ("trunk-1".into(), "m-api-1".into()),
             Some(diff.clone()),
         );
         let vm = view.view_model(Some(&snap));
@@ -1731,7 +1886,7 @@ mod tests {
                 .backend
                 .runs
                 .iter()
-                .filter(|r| !r.excluded && r.commit_count > 0)
+                .filter(|r| !r.excluded && !r.touched_repos.is_empty())
                 .map(|r| r.run.clone())
                 .collect();
             if !included.is_empty() {
@@ -1783,6 +1938,14 @@ mod tests {
 
         fn advance_and_deliver(&mut self) {
             self.backend.revision += 1;
+            let rev = self.backend.revision;
+            self.backend.repo_revisions.clear();
+            for repo in &self.backend.repo_names {
+                self.backend.repo_revisions.insert(
+                    repo.clone(),
+                    ("trunk-1".to_owned(), format!("m-{repo}-{rev}")),
+                );
+            }
             self.rebuild_combined_files();
             let snap = self.backend.clone();
             self.history.push(snap.clone());
@@ -1876,9 +2039,37 @@ mod tests {
                             snap.has_conflicts() && !snap.resolving_with_agent
                         );
                     }
+                    WorkspaceEvent::ApplyManualWorkspaceResolution {
+                        repo,
+                        path,
+                        choice,
+                        ..
+                    } => {
+                        let snap =
+                            pre_snap.expect("ApplyManualResolution needs snap");
+                        let conflict = snap
+                            .conflicts
+                            .iter()
+                            .find(|c| &c.repo == repo && &c.path == path)
+                            .expect(
+                                "ApplyManualResolution targets real conflict",
+                            );
+                        match choice {
+                            ManualConflictChoice::WorkingCopy => assert_eq!(
+                                conflict.resolution_state,
+                                ConflictResolutionState::ReadyToApply
+                            ),
+                            ManualConflictChoice::KeepPresent
+                            | ManualConflictChoice::Delete => assert_eq!(
+                                conflict.resolution_state,
+                                ConflictResolutionState::MarkerlessNeedsChoice
+                            ),
+                        }
+                    }
                     WorkspaceEvent::LoadProjectWorkspaceFileDiff {
                         repo,
                         path,
+                        diff_key,
                         ..
                     } => {
                         let snap = pre_snap.expect("LoadFileDiff needs snap");
@@ -1886,6 +2077,7 @@ mod tests {
                             surface_of(Some(snap)),
                             ProjectWorkspaceSurface::CombinedDiff
                         );
+                        assert_eq!(diff_key, &snap.diff_key_for(repo));
                         assert!(
                             snap.combined_files
                                 .iter()
@@ -2207,7 +2399,7 @@ mod tests {
 
         #[rule(weight = 2)]
         fn intent_sync_conflict_and_desktop_actions(&mut self, tc: TestCase) {
-            match tc.draw(gs::integers::<u8>().max_value(4)) {
+            match tc.draw(gs::integers::<u8>().max_value(6)) {
                 0 => self
                     .apply_intent(ProjectWorkspaceIntent::ClickUpdateFromMain),
                 1 => {
@@ -2227,6 +2419,24 @@ mod tests {
                     },
                 ),
                 3 => {
+                    let (repo, path) =
+                        tc.draw(gs::sampled_from(self.candidate_files()));
+                    let choice =
+                        match tc.draw(gs::integers::<u8>().max_value(2)) {
+                            0 => ManualConflictChoice::WorkingCopy,
+                            1 => ManualConflictChoice::KeepPresent,
+                            _ => ManualConflictChoice::Delete,
+                        };
+                    self.apply_intent(
+                        ProjectWorkspaceIntent::ApplyManualResolution {
+                            repo,
+                            path,
+                            choice,
+                        },
+                    );
+                }
+                4 => self.apply_intent(ProjectWorkspaceIntent::RetryRefresh),
+                5 => {
                     let repo = tc.draw(gs::sampled_from(vec![
                         None,
                         Some("api".to_owned()),
@@ -2265,7 +2475,6 @@ mod tests {
                     status,
                     running: tc.draw(gs::booleans()),
                     excluded: tc.draw(gs::booleans()),
-                    commit_count: tc.draw(gs::integers::<usize>().max_value(3)),
                     touched_repos: self.backend.repo_names.clone(),
                     conflicted: false,
                 });
@@ -2306,10 +2515,17 @@ mod tests {
                         .take(2)
                         .map(|r| r.run.clone())
                         .collect();
+                    let resolution_state =
+                        match tc.draw(gs::integers::<u8>().max_value(2)) {
+                            0 => ConflictResolutionState::Unresolved,
+                            1 => ConflictResolutionState::ReadyToApply,
+                            _ => ConflictResolutionState::MarkerlessNeedsChoice,
+                        };
                     self.backend.conflicts.push(ProjectWorkspaceConflict {
                         repo,
                         path: "src/auth.rs".into(),
                         colliding_runs: colliding,
+                        resolution_state,
                         diff: Some(sample_diff(
                             "src/auth.rs",
                             ChangeKind::Modified,
@@ -2427,8 +2643,15 @@ mod tests {
                             commit_title: "feat: follow-up".into(),
                         });
                     let behind = tc.draw(gs::integers::<usize>().max_value(4));
+                    let fetch_errors = if tc.draw(gs::booleans()) {
+                        vec![("api".into(), "offline".into())]
+                    } else {
+                        Vec::new()
+                    };
                     self.backend.origin_sync = WorkspaceOriginSync {
-                        up_to_date: behind == 0,
+                        up_to_date: behind == 0
+                            && included.is_empty()
+                            && fetch_errors.is_empty(),
                         behind_commits: behind,
                         un_rebased_runs: included.clone(),
                         main_conflicted_runs: included
@@ -2437,7 +2660,25 @@ mod tests {
                                 vec![(r.clone(), vec!["src/auth.rs".into()])]
                             })
                             .unwrap_or_default(),
+                        fetch_errors,
                     };
+                    if tc.draw(gs::booleans()) {
+                        self.backend.omitted_large_files =
+                            vec![ProjectWorkspaceOmittedFile {
+                                repo: "api".into(),
+                                path: "assets/big.bin".into(),
+                                size: 2_000_000,
+                                max_size: 1_048_576,
+                            }];
+                    } else {
+                        self.backend.omitted_large_files.clear();
+                    }
+                    if tc.draw(gs::booleans()) {
+                        self.backend.repo_errors =
+                            vec![("web".into(), "checkout missing".into())];
+                    } else {
+                        self.backend.repo_errors.clear();
+                    }
                 }
             }
             self.advance_and_deliver();
@@ -2467,6 +2708,14 @@ mod tests {
         fn backend_file_diff_response(&mut self, tc: TestCase) {
             let (repo, path) =
                 tc.draw(gs::sampled_from(self.candidate_files()));
+            let diff_key = if tc.draw(gs::booleans()) {
+                self.current_snapshot
+                    .as_ref()
+                    .map(|s| s.diff_key_for(&repo))
+                    .unwrap_or_default()
+            } else {
+                ("trunk-stale".into(), "m-stale".into())
+            };
             let diff = if tc.draw(gs::booleans()) {
                 let matching = self
                     .current_snapshot
@@ -2486,6 +2735,7 @@ mod tests {
                 self.current_snapshot.as_ref(),
                 repo.clone(),
                 path.clone(),
+                diff_key.clone(),
                 diff.clone(),
             );
             let now = self.tick();
@@ -2493,6 +2743,7 @@ mod tests {
                 project: self.project.clone(),
                 repo,
                 path,
+                diff_key,
                 diff,
             };
             self.desktop_ws.apply(&update, now);
@@ -2502,6 +2753,210 @@ mod tests {
             self.phone_ws.apply(&phone_up, now);
             self.check(&[], None, None);
         }
+    }
+
+    #[test]
+    fn manual_conflict_resolution_intent_respects_resolution_state() {
+        let mut view = ProjectWorkspaceViewState::default();
+        let mut snap = base_snapshot(1);
+        snap.conflicts = vec![
+            ProjectWorkspaceConflict {
+                repo: "api".into(),
+                path: "unresolved.rs".into(),
+                colliding_runs: vec![run_id("run-a"), run_id("run-b")],
+                resolution_state: ConflictResolutionState::Unresolved,
+                diff: None,
+            },
+            ProjectWorkspaceConflict {
+                repo: "api".into(),
+                path: "ready.rs".into(),
+                colliding_runs: vec![run_id("run-a"), run_id("run-b")],
+                resolution_state: ConflictResolutionState::ReadyToApply,
+                diff: None,
+            },
+            ProjectWorkspaceConflict {
+                repo: "api".into(),
+                path: "deleted.bin".into(),
+                colliding_runs: vec![run_id("run-a"), run_id("run-b")],
+                resolution_state:
+                    ConflictResolutionState::MarkerlessNeedsChoice,
+                diff: None,
+            },
+        ];
+        view.on_snapshot(&snap);
+
+        assert!(
+            view.reduce(
+                Some(&snap),
+                ProjectWorkspaceIntent::ApplyManualResolution {
+                    repo: "api".into(),
+                    path: "unresolved.rs".into(),
+                    choice: ManualConflictChoice::WorkingCopy,
+                },
+            )
+            .is_empty()
+        );
+        assert_eq!(
+            view.reduce(
+                Some(&snap),
+                ProjectWorkspaceIntent::ApplyManualResolution {
+                    repo: "api".into(),
+                    path: "ready.rs".into(),
+                    choice: ManualConflictChoice::WorkingCopy,
+                },
+            ),
+            vec![WorkspaceEvent::ApplyManualWorkspaceResolution {
+                project: ProjectId("proj-alpha".into()),
+                repo: "api".into(),
+                path: "ready.rs".into(),
+                choice: ManualConflictChoice::WorkingCopy,
+            }]
+        );
+        assert_eq!(
+            view.reduce(
+                Some(&snap),
+                ProjectWorkspaceIntent::ApplyManualResolution {
+                    repo: "api".into(),
+                    path: "deleted.bin".into(),
+                    choice: ManualConflictChoice::Delete,
+                },
+            ),
+            vec![WorkspaceEvent::ApplyManualWorkspaceResolution {
+                project: ProjectId("proj-alpha".into()),
+                repo: "api".into(),
+                path: "deleted.bin".into(),
+                choice: ManualConflictChoice::Delete,
+            }]
+        );
+    }
+
+    #[test]
+    fn combined_diff_cache_invalidates_on_revision_change_and_rejects_stale_reply()
+     {
+        let mut view = ProjectWorkspaceViewState::default();
+        let mut snap1 = base_snapshot(1);
+        snap1.combined_files = vec![ProjectWorkspaceCombinedFile {
+            repo: "api".into(),
+            path: "src/auth.rs".into(),
+            kind: ChangeKind::Modified,
+            added: 1,
+            removed: 1,
+            touched_by: vec![run_id("run-a")],
+        }];
+        let key1 = snap1.diff_key_for("api");
+        view.on_snapshot(&snap1);
+
+        let ev = view.reduce(
+            Some(&snap1),
+            ProjectWorkspaceIntent::SelectFile(Some((
+                "api".into(),
+                "src/auth.rs".into(),
+            ))),
+        );
+        assert_eq!(
+            ev,
+            vec![WorkspaceEvent::LoadProjectWorkspaceFileDiff {
+                project: ProjectId("proj-alpha".into()),
+                repo: "api".into(),
+                path: "src/auth.rs".into(),
+                diff_key: key1.clone(),
+            }]
+        );
+
+        let mut diff_v1 =
+            sample_diff("src/auth.rs", ChangeKind::Modified, 1, 1);
+        diff_v1.hunks[0].lines[1].text = "old-body".into();
+        view.on_file_diff(
+            Some(&snap1),
+            "api".into(),
+            "src/auth.rs".into(),
+            key1.clone(),
+            Some(diff_v1.clone()),
+        );
+        assert_eq!(
+            view.view_model(Some(&snap1)).selected_diff,
+            Some(diff_v1.clone())
+        );
+
+        // Revision 2 keeps IDENTICAL kind/added/removed (1 add / 1 remove),
+        // but advances `repo_revisions["api"]`.
+        let mut snap2 = snap1.clone();
+        snap2.revision = 2;
+        let key2 = ("trunk-1".to_owned(), "m-api-2".to_owned());
+        snap2.repo_revisions.insert("api".into(), key2.clone());
+        let reload_events = view.on_snapshot(&snap2);
+        assert_eq!(
+            reload_events,
+            vec![WorkspaceEvent::LoadProjectWorkspaceFileDiff {
+                project: ProjectId("proj-alpha".into()),
+                repo: "api".into(),
+                path: "src/auth.rs".into(),
+                diff_key: key2.clone(),
+            }]
+        );
+        assert_eq!(view.view_model(Some(&snap2)).selected_diff, None);
+
+        // Stale out-of-order reply for key1 must be rejected!
+        view.on_file_diff(
+            Some(&snap2),
+            "api".into(),
+            "src/auth.rs".into(),
+            key1.clone(),
+            Some(diff_v1.clone()),
+        );
+        assert_eq!(view.view_model(Some(&snap2)).selected_diff, None);
+
+        // Reply for key2 is accepted, and a subsequent stale key1 reply must
+        // not overwrite or erase it.
+        let mut diff_v2 =
+            sample_diff("src/auth.rs", ChangeKind::Modified, 1, 1);
+        diff_v2.hunks[0].lines[1].text = "new-body".into();
+        view.on_file_diff(
+            Some(&snap2),
+            "api".into(),
+            "src/auth.rs".into(),
+            key2,
+            Some(diff_v2.clone()),
+        );
+        view.on_file_diff(
+            Some(&snap2),
+            "api".into(),
+            "src/auth.rs".into(),
+            key1,
+            Some(diff_v1),
+        );
+        assert_eq!(view.view_model(Some(&snap2)).selected_diff, Some(diff_v2));
+    }
+
+    #[test]
+    fn retry_refresh_intent_and_error_fields_project_into_view_model() {
+        let mut view = ProjectWorkspaceViewState::default();
+        let mut snap = base_snapshot(1);
+        snap.repo_errors = vec![("web".into(), "broken checkout".into())];
+        snap.omitted_large_files = vec![ProjectWorkspaceOmittedFile {
+            repo: "api".into(),
+            path: "blob.bin".into(),
+            size: 2_000_000,
+            max_size: 1_048_576,
+        }];
+        snap.origin_sync.fetch_errors =
+            vec![("api".into(), "network timeout".into())];
+        snap.origin_sync.up_to_date = false;
+
+        view.on_snapshot(&snap);
+        let vm = view.view_model(Some(&snap));
+        assert_eq!(vm.repo_errors, snap.repo_errors);
+        assert_eq!(vm.omitted_large_files, snap.omitted_large_files);
+        assert_eq!(vm.origin_sync.fetch_errors, snap.origin_sync.fetch_errors);
+        assert!(!vm.origin_sync.up_to_date);
+
+        let ev = view.reduce(Some(&snap), ProjectWorkspaceIntent::RetryRefresh);
+        assert_eq!(
+            ev,
+            vec![WorkspaceEvent::RefreshProjectWorkspace {
+                project: ProjectId("proj-alpha".into()),
+            }]
+        );
     }
 
     #[hegel::test(test_cases = 250)]

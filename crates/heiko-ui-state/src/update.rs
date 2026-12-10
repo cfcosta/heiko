@@ -266,6 +266,8 @@ pub enum HostUpdate {
         project: heiko_ui_plugin::ProjectId,
         repo: String,
         path: String,
+        #[serde(default)]
+        diff_key: (String, String),
         diff: Option<heiko_ui_data::diff::FileDiff>,
     },
 }
@@ -816,6 +818,7 @@ mod tests {
             binary: false,
             old_mode: None,
             new_mode: None,
+            truncated: false,
         };
         let snapshot = ProjectWorkspaceSnapshot {
             project: ProjectId("proj-1".into()),
@@ -827,7 +830,6 @@ mod tests {
                 status: WorkspaceRunStatus::InProgress,
                 running: true,
                 excluded: false,
-                commit_count: 3,
                 touched_repos: vec!["api".into()],
                 conflicted: false,
             }],
@@ -835,6 +837,7 @@ mod tests {
                 repo: "api".into(),
                 path: "src/lib.rs".into(),
                 colliding_runs: vec![RunId("run-1".into())],
+                resolution_state: Default::default(),
                 diff: Some(diff.clone()),
             }],
             dirty_files: vec![ProjectWorkspaceDirtyFile {
@@ -856,6 +859,14 @@ mod tests {
                 removed: 0,
                 touched_by: vec![RunId("run-1".into())],
             }],
+            repo_revisions: [(
+                "api".to_owned(),
+                ("trunk-1".to_owned(), "m-1".to_owned()),
+            )]
+            .into_iter()
+            .collect(),
+            omitted_large_files: Vec::new(),
+            repo_errors: Vec::new(),
             queued_route: Some(QueuedWorkspaceRoute {
                 target_run: RunId("run-1".into()),
                 commit_title: "fix: edge case".into(),
@@ -867,6 +878,7 @@ mod tests {
                 behind_commits: 2,
                 un_rebased_runs: vec![RunId("run-1".into())],
                 main_conflicted_runs: Vec::new(),
+                fetch_errors: Vec::new(),
             },
             resolving_with_agent: false,
             last_notice: Some("Queued while run finishes.".into()),
@@ -878,6 +890,7 @@ mod tests {
                 project: ProjectId("proj-1".into()),
                 repo: "api".into(),
                 path: "src/lib.rs".into(),
+                diff_key: ("trunk-1".into(), "m-1".into()),
                 diff: Some(diff),
             },
         ];

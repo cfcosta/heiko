@@ -25,6 +25,7 @@ use heiko_ui_plugin::{
         Landing,
         Link,
         LocalFolder,
+        ManualConflictChoice,
         MegamergeStatus,
         MoveToRunOutcome,
         MoveToRunPreflight,
@@ -32,6 +33,7 @@ use heiko_ui_plugin::{
         Onto,
         Open,
         Owner,
+        PinnedPatch,
         Remote,
         Replayed,
         ReplayedCommit,
@@ -310,6 +312,22 @@ impl vcs::Repository for JjRepository {
             let diff = self
                 .checkout
                 .read(move |checkout| checkout.diff(&from, &to));
+            Ok(diff.await?)
+        })
+    }
+
+    fn diff_path<'a>(
+        &'a self,
+        from: &'a str,
+        to: &'a str,
+        path: &'a str,
+    ) -> HostFuture<'a, anyhow::Result<Option<FileDiff>>> {
+        Box::pin(async move {
+            let (from, to, path) =
+                (from.to_owned(), to.to_owned(), path.to_owned());
+            let diff = self
+                .checkout
+                .read(move |checkout| checkout.diff_path(&from, &to, &path));
             Ok(diff.await?)
         })
     }
@@ -769,6 +787,8 @@ impl vcs::Repository for JjRepository {
         project: ProjectId,
         dir: PathBuf,
         included_runs: Vec<RunId>,
+        paths: Vec<String>,
+        choice: Option<ManualConflictChoice>,
     ) -> HostFuture<'_, anyhow::Result<MegamergeStatus>> {
         Box::pin(async move {
             Ok(self
@@ -777,6 +797,8 @@ impl vcs::Repository for JjRepository {
                     project,
                     dir,
                     included_runs,
+                    paths,
+                    choice,
                 )
                 .await?)
         })
@@ -802,15 +824,26 @@ impl vcs::Repository for JjRepository {
         dir: PathBuf,
         target_run: RunId,
         included_runs: Vec<RunId>,
+        pinned: Option<PinnedPatch>,
     ) -> HostFuture<'_, anyhow::Result<MoveToRunPreflight>> {
         Box::pin(async move {
             Ok(self
                 .checkout
-                .preflight_move_to_run(project, dir, target_run, included_runs)
+                .preflight_move_to_run(
+                    project,
+                    dir,
+                    target_run,
+                    included_runs,
+                    pinned,
+                )
                 .await?)
         })
     }
 
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "mirrors CheckoutRepo::move_megamerge_to_run"
+    )]
     fn move_megamerge_to_run(
         &self,
         project: ProjectId,
@@ -819,6 +852,7 @@ impl vcs::Repository for JjRepository {
         target_run_dir: Option<PathBuf>,
         message: String,
         included_runs: Vec<RunId>,
+        pinned: Option<PinnedPatch>,
     ) -> HostFuture<'_, anyhow::Result<MoveToRunOutcome>> {
         Box::pin(async move {
             Ok(self
@@ -830,6 +864,7 @@ impl vcs::Repository for JjRepository {
                     target_run_dir,
                     message,
                     included_runs,
+                    pinned,
                 )
                 .await?)
         })
@@ -848,6 +883,7 @@ impl vcs::Repository for JjRepository {
         new_workspace_dir: PathBuf,
         message: String,
         included_runs: Vec<RunId>,
+        pinned: Option<PinnedPatch>,
     ) -> HostFuture<'_, anyhow::Result<ExtractToRunOutcome>> {
         Box::pin(async move {
             Ok(self
@@ -860,6 +896,7 @@ impl vcs::Repository for JjRepository {
                     new_workspace_dir,
                     message,
                     included_runs,
+                    pinned,
                 )
                 .await?)
         })

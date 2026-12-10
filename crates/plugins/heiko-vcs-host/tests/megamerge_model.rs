@@ -877,6 +877,7 @@ impl MegamergeMachine {
                 Some(&fork_dir),
                 "feat: routed onto 0-commit fork",
                 &included,
+                None,
             )
             .unwrap();
 
@@ -1018,8 +1019,10 @@ impl MegamergeMachine {
         tc.event("DiscardWorkspaceEdits");
     }
 
-    /// Resolves one or more conflicted paths in `M` via
-    /// `resolve_megamerge_from_working_copy`.
+    /// Resolves one or more conflicted paths in `M` via path-scoped
+    /// `resolve_megamerge_from_working_copy`, verifying `ReadyToApply` (#10)
+    /// and that unrelated dirty edits and user commits in `M..=@` are
+    /// preserved (#9).
     #[rule(weight = 3)]
     fn resolve_conflict_in_m(&mut self, tc: TestCase) {
         let conflicted_repos: Vec<usize> = (0..self.repos.len())
@@ -1029,12 +1032,16 @@ impl MegamergeMachine {
         let repo_idx = tc.draw(gs::sampled_from(conflicted_repos));
 
         let conflict_paths = conflicts(&self.repos[repo_idx].m_tree);
+        let mut resolve_paths = Vec::new();
         let mut chosen_edits = Vec::new();
         for path_str in &conflict_paths {
-            let static_path =
-                PATHS.iter().copied().find(|p| p == path_str).unwrap();
-            let val = tc.draw(gs::sampled_from(RESOLUTIONS.to_vec()));
-            chosen_edits.push((static_path, val));
+            if resolve_paths.is_empty() || tc.draw(gs::booleans()) {
+                let static_path =
+                    PATHS.iter().copied().find(|p| p == path_str).unwrap();
+                let val = tc.draw(gs::sampled_from(RESOLUTIONS.to_vec()));
+                chosen_edits.push((static_path, val));
+                resolve_paths.push(path_str.clone());
+            }
         }
 
         {
@@ -1049,51 +1056,86 @@ impl MegamergeMachine {
         self.model_snapshot_mm(&tc, repo_idx);
 
         let included = self.included_run_ids();
-        let active_runs: Vec<usize> = self
-            .active_parent_runs_in(repo_idx)
-            .into_iter()
-            .map(|(r, _)| r)
-            .collect();
+        let pre_snap = self.repos[repo_idx]
+            .checkout
+            .snapshot_megamerge(
+                &self.project,
+                &self.repos[repo_idx].mm_dir,
+                &included,
+            )
+            .unwrap();
+        for p in &resolve_paths {
+            let entry = pre_snap
+                .conflicts
+                .iter()
+                .find(|c| &c.path == p)
+                .expect("conflict still in M before fold");
+            assert_eq!(
+                entry.resolution_state,
+                heiko_vcs_host::megamerge::ConflictResolutionState::ReadyToApply,
+                "resolved bytes on disk must report ReadyToApply before fold"
+            );
+        }
 
         let repo = &mut self.repos[repo_idx];
-        let mut folded_tree = repo.m_base_tree.clone();
-        let mut has_semantic = false;
-        for path in PATHS {
-            let base_term = get(&repo.m_base_tree, path);
+        let mut folded_tree = repo.m_tree.clone();
+        for path_str in &resolve_paths {
+            let path = PATHS.iter().copied().find(|p| p == path_str).unwrap();
             let wc_term = get(&repo.mm_wc_seen, path);
-            if wc_term != base_term && wc_term.value().is_some() {
-                if base_term.value().is_none() {
-                    set(&mut folded_tree, path, wc_term);
-                } else if !active_runs.is_empty() {
-                    set(&mut folded_tree, path, wc_term);
-                    has_semantic = true;
-                }
+            if wc_term.value().is_some() {
+                set(&mut folded_tree, path, wc_term);
             }
         }
 
+        let expected_user_commits = repo.user_stack.len();
         let status = repo
             .checkout
             .resolve_megamerge_from_working_copy(
                 &self.project,
                 &repo.mm_dir,
                 &included,
+                &resolve_paths,
+                None,
             )
             .unwrap();
 
         assert_eq!(status.megamerge_change_id, repo.m_change_id);
-        assert!(status.dirty_changes.is_empty());
-        assert_eq!(status.user_commits_above_m, 0);
+        assert_eq!(
+            status.user_commits_above_m, expected_user_commits,
+            "path-scoped resolution must preserve intermediate user commits"
+        );
+
+        let old_m_tree = repo.m_tree.clone();
+        // Rebase model user_stack and mm_wc_seen onto `folded_tree`, snapping
+        // any resolved conflict paths cleanly to `folded_tree`.
+        let mut prev_old = old_m_tree;
+        let mut prev_new = folded_tree.clone();
+        for commit_tree in &mut repo.user_stack {
+            let old_c = commit_tree.clone();
+            let mut rebased = rebase_tree(&prev_new, &prev_old, &old_c);
+            for path_str in &resolve_paths {
+                let path =
+                    PATHS.iter().copied().find(|p| p == path_str).unwrap();
+                if get(&rebased, path).value().is_none() {
+                    set(&mut rebased, path, get(&folded_tree, path));
+                }
+            }
+            prev_old = old_c;
+            prev_new = rebased.clone();
+            *commit_tree = rebased;
+        }
+        let mut new_wc = rebase_tree(&prev_new, &prev_old, &repo.mm_wc_seen);
+        for path_str in &resolve_paths {
+            let path = PATHS.iter().copied().find(|p| p == path_str).unwrap();
+            if get(&new_wc, path).value().is_none() {
+                set(&mut new_wc, path, get(&folded_tree, path));
+            }
+        }
 
         repo.m_commit_id = status.megamerge_commit_id;
-        repo.m_tree = folded_tree.clone();
-        repo.m_semantic_runs = if has_semantic && !active_runs.is_empty() {
-            active_runs
-        } else {
-            Vec::new()
-        };
-        repo.user_stack.clear();
-        repo.mm_wc_seen = folded_tree.clone();
-        repo.mm_wc_disk = folded_tree;
+        repo.m_tree = folded_tree;
+        repo.mm_wc_seen = new_wc.clone();
+        repo.mm_wc_disk = new_wc;
         tc.event("ResolveConflictInM");
     }
 
@@ -1138,6 +1180,7 @@ impl MegamergeMachine {
                     &repo.mm_dir,
                     &target_id,
                     &included,
+                    None,
                 )
                 .unwrap();
 
@@ -1214,6 +1257,7 @@ impl MegamergeMachine {
                             Some(&target_dir),
                             "fix: should conflict",
                             &included,
+                            None,
                         )
                         .unwrap();
                     if matches!(outcome, MoveToRunOutcome::Conflicted { .. }) {
@@ -1265,6 +1309,7 @@ impl MegamergeMachine {
                     Some(&target_dir),
                     "feat: routed from workspace",
                     &included,
+                    None,
                 )
                 .unwrap();
             let MoveToRunOutcome::Moved {
@@ -1376,6 +1421,7 @@ impl MegamergeMachine {
                 &new_ws_dir,
                 "feat: extracted run",
                 &included,
+                None,
             )
             .unwrap();
 

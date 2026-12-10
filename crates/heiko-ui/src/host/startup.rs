@@ -231,6 +231,9 @@ impl Host {
         let slot_ids: Vec<RepoId> =
             slots.iter().map(|slot| slot.id.clone()).collect();
         let _permits = self.lock_repos_sorted(&slot_ids).await;
+        // Complete any interrupted cross-repo Workspace move/extract/fork
+        // journals idempotently BEFORE reconciling megamerges or sweeping.
+        self.recover_pending_workspace_ops().await?;
         // Reconcile active projects' megamerge parents onto still-kept Root
         // runs BEFORE `Repository::sweep` calls `abandon_beyond` on any
         // crashed/discarded runs (ADR 0078 §3).

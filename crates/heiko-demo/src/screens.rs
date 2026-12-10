@@ -1710,7 +1710,6 @@ fn demo_workspace_runs(
             status: WorkspaceRunStatus::InProgress,
             running: !conflicted,
             excluded: false,
-            commit_count: 3,
             touched_repos: vec!["heiko-agent".into()],
             conflicted,
         },
@@ -1720,7 +1719,6 @@ fn demo_workspace_runs(
             status: WorkspaceRunStatus::InProgress,
             running: false,
             excluded: false,
-            commit_count: 2,
             touched_repos: vec!["heiko-agent".into()],
             conflicted,
         },
@@ -1730,7 +1728,6 @@ fn demo_workspace_runs(
             status: WorkspaceRunStatus::InReview,
             running: false,
             excluded: false,
-            commit_count: 4,
             touched_repos: vec!["heiko-agent".into(), "heiko-plugins".into()],
             conflicted: false,
         },
@@ -1831,6 +1828,7 @@ fn open_workspace_clean(ws: &mut HeadlessWorkspace) {
             behind_commits: 0,
             un_rebased_runs: Vec::new(),
             main_conflicted_runs: Vec::new(),
+            fetch_errors: Vec::new(),
         },
         ..Default::default()
     };
@@ -1848,6 +1846,7 @@ fn open_workspace_clean(ws: &mut HeadlessWorkspace) {
             project,
             repo: "heiko-agent".into(),
             path: "crates/heiko-ai/src/retry.rs".into(),
+            diff_key: (String::new(), String::new()),
             diff: Some(demo_retry_combined_diff()),
         },
         0,
@@ -2029,6 +2028,7 @@ fn open_workspace_conflict(ws: &mut HeadlessWorkspace) {
                 RunId(Arc::from("retry-after")),
                 RunId(Arc::from("rotation-jitter")),
             ],
+            resolution_state: Default::default(),
             diff: Some(conflict_diff),
         }],
         combined_files: demo_workspace_combined_files(),
@@ -2037,6 +2037,7 @@ fn open_workspace_conflict(ws: &mut HeadlessWorkspace) {
             behind_commits: 2,
             un_rebased_runs: vec![RunId(Arc::from("mutants-triage"))],
             main_conflicted_runs: Vec::new(),
+            fetch_errors: Vec::new(),
         },
         ..Default::default()
     };

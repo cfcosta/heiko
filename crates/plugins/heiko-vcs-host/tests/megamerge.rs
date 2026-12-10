@@ -502,6 +502,7 @@ fn external_jj_commit_stack_above_megamerge_survives_refresh_and_routes_whole()
             Some(&dir_b),
             "feat: route whole stack to run-b",
             &included,
+            None,
         )
         .unwrap();
     let MoveToRunOutcome::Moved {
@@ -586,10 +587,14 @@ fn three_run_conflict_resolution_survives_parent_commit_and_prunes_on_exclude()
             MegamergeConflict {
                 path: "auth.rs".to_owned(),
                 colliding_runs: vec![run_a.clone(), run_b.clone()],
+                resolution_state:
+                    heiko_vcs_host::megamerge::ConflictResolutionState::Unresolved,
             },
             MegamergeConflict {
                 path: "ui.rs".to_owned(),
                 colliding_runs: vec![run_b.clone(), run_c.clone()],
+                resolution_state:
+                    heiko_vcs_host::megamerge::ConflictResolutionState::Unresolved,
             },
         ]
     );
@@ -597,7 +602,13 @@ fn three_run_conflict_resolution_survives_parent_commit_and_prunes_on_exclude()
     // Resolve `auth.rs` (`A × B`) in `M`, leaving `ui.rs` (`B × C`) unresolved.
     std::fs::write(mm_dir.join("auth.rs"), "resolved a+b\n").unwrap();
     let resolved = checkout
-        .resolve_megamerge_from_working_copy(&project, &mm_dir, &all_three)
+        .resolve_megamerge_from_working_copy(
+            &project,
+            &mm_dir,
+            &all_three,
+            &["auth.rs".to_owned()],
+            None,
+        )
         .unwrap();
     assert!(resolved.dirty_changes.is_empty());
     assert_eq!(
@@ -605,6 +616,8 @@ fn three_run_conflict_resolution_survives_parent_commit_and_prunes_on_exclude()
         vec![MegamergeConflict {
             path: "ui.rs".to_owned(),
             colliding_runs: vec![run_b.clone(), run_c.clone()],
+            resolution_state:
+                heiko_vcs_host::megamerge::ConflictResolutionState::Unresolved,
         }]
     );
     // Resolution lives strictly in `M` and never leaks into `run-a` or `run-b`.
@@ -643,6 +656,8 @@ fn three_run_conflict_resolution_survives_parent_commit_and_prunes_on_exclude()
         vec![MegamergeConflict {
             path: "ui.rs".to_owned(),
             colliding_runs: vec![run_b.clone(), run_c.clone()],
+            resolution_state:
+                heiko_vcs_host::megamerge::ConflictResolutionState::Unresolved,
         }]
     );
 
@@ -666,23 +681,40 @@ fn three_run_conflict_resolution_survives_parent_commit_and_prunes_on_exclude()
         vec![MegamergeConflict {
             path: "ui.rs".to_owned(),
             colliding_runs: vec![run_b.clone(), run_c.clone()],
+            resolution_state:
+                heiko_vcs_host::megamerge::ConflictResolutionState::Unresolved,
         }]
     );
 
-    // Also verify semantic (non-textual) glue in `M`: resolve `ui.rs` and add
-    // clean-path glue to `readme.md` for `[B, C]`; excluding `C` prunes both.
+    // Path-scoped resolution (#9): resolving `ui.rs` folds ONLY `ui.rs` into
+    // `M`, leaving unrelated dirty edits (`readme.md`) in `Your changes` so
+    // excluding `C` snaps `ui.rs` back to `B` without dropping `readme.md`.
     std::fs::write(mm_dir.join("ui.rs"), "resolved b+c\n").unwrap();
-    std::fs::write(mm_dir.join("readme.md"), "b+c semantic glue\n").unwrap();
-    let glued = checkout
-        .resolve_megamerge_from_working_copy(&project, &mm_dir, &without_a)
+    std::fs::write(mm_dir.join("readme.md"), "unrelated local edit\n").unwrap();
+    let resolved_ui = checkout
+        .resolve_megamerge_from_working_copy(
+            &project,
+            &mm_dir,
+            &without_a,
+            &["ui.rs".to_owned()],
+            None,
+        )
         .unwrap();
-    assert!(glued.conflicts.is_empty());
+    assert!(resolved_ui.conflicts.is_empty());
+    assert_eq!(
+        resolved_ui
+            .dirty_changes
+            .iter()
+            .map(|c| c.path.as_str())
+            .collect::<Vec<_>>(),
+        vec!["readme.md"]
+    );
     assert_eq!(
         std::fs::read_to_string(mm_dir.join("readme.md")).unwrap(),
-        "b+c semantic glue\n"
+        "unrelated local edit\n"
     );
 
-    // `run-b` commits an unrelated file -> semantic glue survives while `[B, C]` stay.
+    // `run-b` commits an unrelated file -> `readme.md` stays in `Your changes`.
     commit_in_run(
         &vcs_b,
         &run_b,
@@ -690,16 +722,17 @@ fn three_run_conflict_resolution_survives_parent_commit_and_prunes_on_exclude()
         &[("extra.rs", Some("from b\n"))],
         "b: extra",
     );
-    let glued_survives = checkout
+    let survives = checkout
         .refresh_megamerge(&project, &mm_dir, &without_a)
         .unwrap();
-    assert!(glued_survives.conflicts.is_empty());
+    assert!(survives.conflicts.is_empty());
     assert_eq!(
         std::fs::read_to_string(mm_dir.join("readme.md")).unwrap(),
-        "b+c semantic glue\n"
+        "unrelated local edit\n"
     );
 
-    // Excluding `C` prunes the semantic glue cleanly back to `B` alone.
+    // Excluding `C` snaps `ui.rs` back to `B` while preserving `readme.md` in
+    // `Your changes`.
     let only_b = checkout
         .refresh_megamerge(&project, &mm_dir, std::slice::from_ref(&run_b))
         .unwrap();
@@ -710,7 +743,15 @@ fn three_run_conflict_resolution_survives_parent_commit_and_prunes_on_exclude()
     );
     assert_eq!(
         std::fs::read_to_string(mm_dir.join("readme.md")).unwrap(),
-        "main\n"
+        "unrelated local edit\n"
+    );
+    assert_eq!(
+        only_b
+            .dirty_changes
+            .iter()
+            .map(|c| c.path.as_str())
+            .collect::<Vec<_>>(),
+        vec!["readme.md"]
     );
 }
 
@@ -759,7 +800,7 @@ fn move_to_run_mints_commit_on_zero_commit_and_multi_commit_runs_and_refuses_sib
     std::fs::write(mm_dir.join("zero.txt"), "minted on zero-commit run\n")
         .unwrap();
     let preflight = checkout
-        .preflight_move_to_run(&project, &mm_dir, &run_zero, &included)
+        .preflight_move_to_run(&project, &mm_dir, &run_zero, &included, None)
         .unwrap();
     assert!(matches!(
         preflight,
@@ -774,6 +815,7 @@ fn move_to_run_mints_commit_on_zero_commit_and_multi_commit_runs_and_refuses_sib
             Some(&dir_zero),
             "fix: seed zero-commit run",
             &included,
+            None,
         )
         .unwrap();
     let MoveToRunOutcome::Moved {
@@ -809,6 +851,7 @@ fn move_to_run_mints_commit_on_zero_commit_and_multi_commit_runs_and_refuses_sib
             Some(&dir_multi),
             "docs: document multi feature",
             &included,
+            None,
         )
         .unwrap();
     let MoveToRunOutcome::Moved {
@@ -837,7 +880,7 @@ fn move_to_run_mints_commit_on_zero_commit_and_multi_commit_runs_and_refuses_sib
     std::fs::write(mm_dir.join("auth.rs"), "multi step 1 + sibling edit\n")
         .unwrap();
     let preflight_conflict = checkout
-        .preflight_move_to_run(&project, &mm_dir, &run_zero, &included)
+        .preflight_move_to_run(&project, &mm_dir, &run_zero, &included, None)
         .unwrap();
     assert_eq!(
         preflight_conflict,
@@ -856,6 +899,7 @@ fn move_to_run_mints_commit_on_zero_commit_and_multi_commit_runs_and_refuses_sib
             Some(&dir_zero),
             "fix: wrong target run",
             &included,
+            None,
         )
         .unwrap();
     assert_eq!(
@@ -920,6 +964,7 @@ fn extract_to_new_run_branches_off_main_or_reports_sibling_dependency() {
             &new_ws_dir,
             "feat: dependent extract",
             &included,
+            None,
         )
         .unwrap();
     assert_eq!(
@@ -955,6 +1000,7 @@ fn extract_to_new_run_branches_off_main_or_reports_sibling_dependency() {
             &new_ws_dir,
             "feat: independent feature",
             &included,
+            None,
         )
         .unwrap();
     let ExtractToRunOutcome::Extracted {
@@ -1073,6 +1119,8 @@ fn detach_before_abandon_leaves_megamerge_clean_and_sweep_ignores_megamerge() {
         vec![MegamergeConflict {
             path: "ui.rs".to_owned(),
             colliding_runs: vec![run_b.clone()],
+            resolution_state:
+                heiko_vcs_host::megamerge::ConflictResolutionState::Unresolved,
         }]
     );
 
@@ -1209,6 +1257,7 @@ fn zero_commit_run_after_main_advances_routes_onto_current_main_and_conflicted_w
             &extract_dir,
             "feat: must not extract conflicted @",
             std::slice::from_ref(&run_zero),
+            None,
         )
         .unwrap();
     assert_eq!(
@@ -1241,6 +1290,7 @@ fn zero_commit_run_after_main_advances_routes_onto_current_main_and_conflicted_w
             Some(&dir_zero),
             "docs: update readme on current main",
             std::slice::from_ref(&run_zero),
+            None,
         )
         .unwrap();
     let MoveToRunOutcome::Moved { commit_id, .. } = moved else {
@@ -1320,15 +1370,17 @@ fn resolve_megamerge_ignores_unresolved_wc_conflict_on_clean_base_and_stays_idem
     // (without touching the conflicted `readme.md` in `@`).
     std::fs::write(mm_dir.join("auth.rs"), "resolved-auth\n").unwrap();
     let resolved = checkout
-        .resolve_megamerge_from_working_copy(&project, &mm_dir, &included)
+        .resolve_megamerge_from_working_copy(
+            &project,
+            &mm_dir,
+            &included,
+            &["auth.rs".to_owned()],
+            None,
+        )
         .unwrap();
     assert!(
         resolved.conflicts.is_empty(),
         "clean-in-base path readme.md must not inherit @'s unresolved conflict"
-    );
-    assert_eq!(
-        std::fs::read_to_string(mm_dir.join("readme.md")).unwrap(),
-        "main-v2\n"
     );
 
     // 5. Immediate repeat `refresh_megamerge` must be strictly idempotent (0 ops).
@@ -1575,6 +1627,7 @@ fn move_to_zero_commit_fork_workspace_branches_off_parent_run_head() {
             Some(&fork_dir),
             "feat: extend run-a on fork",
             &included,
+            None,
         )
         .unwrap();
     let MoveToRunOutcome::Moved {
@@ -1655,7 +1708,13 @@ fn update_from_main_captures_pre_rebase_old_base_for_conflict_pruning() {
     // Resolve `doc.md` in `M` to `"res-2\n"`.
     std::fs::write(mm_dir.join("doc.md"), "res-2\n").unwrap();
     let resolved = checkout
-        .resolve_megamerge_from_working_copy(&project, &mm_dir, &included)
+        .resolve_megamerge_from_working_copy(
+            &project,
+            &mm_dir,
+            &included,
+            &["doc.md".to_owned()],
+            None,
+        )
         .unwrap();
     assert!(resolved.conflicts.is_empty());
 
@@ -1676,4 +1735,307 @@ fn update_from_main_captures_pre_rebase_old_base_for_conflict_pruning() {
         on_disk.contains("<<<<<<<"),
         "pruned conflict must materialize conflict markers on disk, got {on_disk:?}"
     );
+}
+
+#[test]
+fn path_scoped_conflict_resolution_preserves_unrelated_edits_and_user_commits()
+{
+    let home = tempfile::tempdir().unwrap();
+    let checkout = seeded_checkout(
+        home.path(),
+        &[("shared.rs", "base\n"), ("other.rs", "other base\n")],
+    );
+    let project = project_id("proj-path-scoped");
+    let mm_dir = megamerge_dir(home.path(), &project);
+
+    let (run_a, dir_a, vcs_a) = start_run(&checkout, "run-a");
+    let (run_b, dir_b, vcs_b) = start_run(&checkout, "run-b");
+    commit_in_run(
+        &vcs_a,
+        &run_a,
+        &dir_a,
+        &[("shared.rs", Some("from a\n"))],
+        "a: edit shared",
+    );
+    commit_in_run(
+        &vcs_b,
+        &run_b,
+        &dir_b,
+        &[("shared.rs", Some("from b\n"))],
+        "b: edit shared",
+    );
+
+    let included = vec![run_a.clone(), run_b.clone()];
+    let before = checkout
+        .refresh_megamerge(&project, &mm_dir, &included)
+        .unwrap();
+    assert_eq!(before.conflicts.len(), 1);
+    assert_eq!(
+        before.conflicts[0].resolution_state,
+        heiko_vcs_host::megamerge::ConflictResolutionState::Unresolved
+    );
+
+    // Create an intermediate user commit AND an unrelated dirty file above M.
+    std::fs::write(mm_dir.join("user_commit.txt"), "saved commit\n").unwrap();
+    let mm_vcs = block_on_io(Vcs::open(&mm_dir, Identity::default())).unwrap();
+    let commit_tool: Arc<dyn AgentTool> = VcsPlugin::new(mm_vcs)
+        .tools()
+        .into_iter()
+        .find(|tool| tool.name() == "vcs_commit")
+        .unwrap();
+    block_on_io(commit_tool.call(
+        json!({ "message": "user: wip commit" }),
+        ToolCtx::detached(),
+    ))
+    .unwrap();
+    std::fs::write(mm_dir.join("unrelated.txt"), "dirty before resolve\n")
+        .unwrap();
+
+    // Resolve ONLY `shared.rs` on disk -> snapshot reports `ReadyToApply`.
+    std::fs::write(mm_dir.join("shared.rs"), "resolved a+b\n").unwrap();
+    let snapped = checkout
+        .snapshot_megamerge(&project, &mm_dir, &included)
+        .unwrap();
+    assert_eq!(
+        snapped.conflicts[0].resolution_state,
+        heiko_vcs_host::megamerge::ConflictResolutionState::ReadyToApply
+    );
+    assert_eq!(snapped.user_commits_above_m, 1);
+
+    // Fold ONLY `shared.rs` into M.
+    let resolved = checkout
+        .resolve_megamerge_from_working_copy(
+            &project,
+            &mm_dir,
+            &included,
+            &["shared.rs".to_owned()],
+            None,
+        )
+        .unwrap();
+    assert!(resolved.conflicts.is_empty());
+    assert_eq!(resolved.user_commits_above_m, 1);
+    let dirty_paths: Vec<&str> = resolved
+        .dirty_changes
+        .iter()
+        .map(|c| c.path.as_str())
+        .collect();
+    assert!(dirty_paths.contains(&"unrelated.txt"));
+    assert!(dirty_paths.contains(&"user_commit.txt"));
+    assert!(!dirty_paths.contains(&"shared.rs"));
+
+    // Excluding `run_b` must preserve BOTH `unrelated.txt` and `user_commit.txt`!
+    let after_exclude = checkout
+        .refresh_megamerge(&project, &mm_dir, std::slice::from_ref(&run_a))
+        .unwrap();
+    assert_eq!(after_exclude.user_commits_above_m, 1);
+    assert_eq!(
+        std::fs::read_to_string(mm_dir.join("unrelated.txt")).unwrap(),
+        "dirty before resolve\n"
+    );
+    assert_eq!(
+        std::fs::read_to_string(mm_dir.join("user_commit.txt")).unwrap(),
+        "saved commit\n"
+    );
+    assert_eq!(
+        std::fs::read_to_string(mm_dir.join("shared.rs")).unwrap(),
+        "from a\n"
+    );
+}
+
+#[test]
+fn markerless_conflict_reports_needs_choice_and_resolves_keep_or_delete() {
+    let home = tempfile::tempdir().unwrap();
+    let checkout = seeded_checkout(home.path(), &[("file.txt", "base\n")]);
+    let project = project_id("proj-markerless");
+    let mm_dir = megamerge_dir(home.path(), &project);
+
+    let (run_a, dir_a, vcs_a) = start_run(&checkout, "run-a");
+    let (run_b, dir_b, vcs_b) = start_run(&checkout, "run-b");
+    commit_in_run(
+        &vcs_a,
+        &run_a,
+        &dir_a,
+        &[("file.txt", Some("modified by a\n"))],
+        "a: modify file.txt",
+    );
+    commit_in_run(
+        &vcs_b,
+        &run_b,
+        &dir_b,
+        &[("file.txt", None)],
+        "b: delete file.txt",
+    );
+
+    let included = vec![run_a.clone(), run_b.clone()];
+    let before = checkout
+        .refresh_megamerge(&project, &mm_dir, &included)
+        .unwrap();
+    assert_eq!(before.conflicts.len(), 1);
+    assert_eq!(
+        before.conflicts[0].resolution_state,
+        heiko_vcs_host::megamerge::ConflictResolutionState::MarkerlessNeedsChoice
+    );
+
+    // Resolve with explicit `Delete` choice.
+    let deleted = checkout
+        .resolve_megamerge_from_working_copy(
+            &project,
+            &mm_dir,
+            &included,
+            &["file.txt".to_owned()],
+            Some(heiko_vcs_host::megamerge::ManualConflictChoice::Delete),
+        )
+        .unwrap();
+    assert!(deleted.conflicts.is_empty());
+    assert!(!mm_dir.join("file.txt").exists());
+}
+
+#[test]
+fn pinned_patch_move_preserves_later_live_edits_and_reports_lag_and_diff_path()
+{
+    let home = tempfile::tempdir().unwrap();
+    let checkout = seeded_checkout(
+        home.path(),
+        &[("a.txt", "base a\n"), ("other.txt", "base other\n")],
+    );
+    let src = home.path().join("src");
+    let project = project_id("proj-pinned");
+    let mm_dir = megamerge_dir(home.path(), &project);
+
+    let (run_a, dir_a, vcs_a) = start_run(&checkout, "run-a");
+    commit_in_run(
+        &vcs_a,
+        &run_a,
+        &dir_a,
+        &[("other.txt", Some("run a other\n"))],
+        "a: edit other",
+    );
+
+    let included = vec![run_a.clone()];
+    checkout
+        .refresh_megamerge(&project, &mm_dir, &included)
+        .unwrap();
+
+    // Queue-time edit: `a.txt` -> "v1\n".
+    std::fs::write(mm_dir.join("a.txt"), "v1\n").unwrap();
+    let preflight = checkout
+        .preflight_move_to_run(&project, &mm_dir, &run_a, &included, None)
+        .unwrap();
+    let MoveToRunPreflight::Clean { status, .. } = preflight else {
+        panic!("expected Clean preflight");
+    };
+    let pinned = heiko_vcs_host::megamerge::PinnedPatch {
+        m_commit_id: status.megamerge_commit_id,
+        wc_commit_id: status.wc_commit_id,
+    };
+
+    // Later live edits after pinning: create `b.txt` and edit `a.txt` -> "v2\n".
+    std::fs::write(mm_dir.join("b.txt"), "later file\n").unwrap();
+    std::fs::write(mm_dir.join("a.txt"), "v2\n").unwrap();
+
+    let moved = checkout
+        .move_megamerge_to_run(
+            &project,
+            &mm_dir,
+            &run_a,
+            Some(&dir_a),
+            "feat: pinned v1 only",
+            &included,
+            Some(&pinned),
+        )
+        .unwrap();
+    let MoveToRunOutcome::Moved {
+        paths,
+        status: post,
+        ..
+    } = moved
+    else {
+        panic!("expected Moved, got {moved:?}");
+    };
+    assert_eq!(paths, vec!["a.txt".to_owned()]);
+    // Target run received ONLY v1, NOT b.txt or v2!
+    assert_eq!(
+        std::fs::read_to_string(dir_a.join("a.txt")).unwrap(),
+        "v1\n"
+    );
+    assert!(!dir_a.join("b.txt").exists());
+    // Workspace still has `a.txt` = "v2\n" and `b.txt` = "later file\n" in Your changes!
+    assert_eq!(
+        std::fs::read_to_string(mm_dir.join("a.txt")).unwrap(),
+        "v2\n"
+    );
+    assert_eq!(
+        std::fs::read_to_string(mm_dir.join("b.txt")).unwrap(),
+        "later file\n"
+    );
+    let dirty_paths: Vec<&str> =
+        post.dirty_changes.iter().map(|c| c.path.as_str()).collect();
+    assert!(dirty_paths.contains(&"a.txt"));
+    assert!(dirty_paths.contains(&"b.txt"));
+
+    // #26: `diff_path` returns ONLY the requested path.
+    let single = checkout
+        .diff_path(
+            &post.trunk_commit_id,
+            &post.megamerge_commit_id,
+            "other.txt",
+        )
+        .unwrap()
+        .expect("other.txt diff present");
+    assert_eq!(single.path, "other.txt");
+    assert!(single.text.contains("run a other"));
+
+    // #13: Advance upstream main by 2 commits -> `un_rebased_runs` and `behind_commits == 2`.
+    std::fs::write(src.join("up1.txt"), "up1\n").unwrap();
+    git(&src, &["add", "."]);
+    git(&src, &["commit", "--quiet", "-m", "upstream 1"]);
+    std::fs::write(src.join("up2.txt"), "up2\n").unwrap();
+    git(&src, &["add", "."]);
+    git(&src, &["commit", "--quiet", "-m", "upstream 2"]);
+    checkout.update(UpdateFrom::Clone(&src)).unwrap();
+
+    let lagged = checkout
+        .refresh_megamerge(&project, &mm_dir, &included)
+        .unwrap();
+    assert_eq!(lagged.un_rebased_runs, vec![run_a]);
+    assert_eq!(lagged.behind_commits, 2);
+}
+
+#[test]
+fn megamerge_status_surfaces_omitted_large_files_and_handles_zero_limit() {
+    let home = tempfile::tempdir().unwrap();
+    let checkout = seeded_checkout(home.path(), &[("small.txt", "ok\n")]);
+    let project = project_id("proj-large");
+    let mm_dir = megamerge_dir(home.path(), &project);
+
+    checkout.refresh_megamerge(&project, &mm_dir, &[]).unwrap();
+
+    // Default limit is 1 MiB: write a file 1 byte over 1 MiB.
+    std::fs::write(mm_dir.join("huge.bin"), vec![b'x'; 1024 * 1024 + 1])
+        .unwrap();
+    let snapped = checkout.snapshot_megamerge(&project, &mm_dir, &[]).unwrap();
+    assert_eq!(snapped.too_large.len(), 1);
+    assert_eq!(snapped.too_large[0].path, "huge.bin");
+    assert_eq!(snapped.too_large[0].size, 1024 * 1024 + 1);
+    assert_eq!(snapped.too_large[0].max_size, 1024 * 1024);
+
+    // With `snapshot.max-new-file-size = 0` (unlimited), the file IS tracked
+    // and `too_large` is empty.
+    let cfg_dir = home.path().join("jj-unlimited-cfg");
+    std::fs::create_dir_all(cfg_dir.join("jj")).unwrap();
+    std::fs::write(
+        cfg_dir.join("jj/config.toml"),
+        "[snapshot]\nmax-new-file-size = 0\n",
+    )
+    .unwrap();
+    let mut unlimited_id = Identity::default();
+    unlimited_id.env.config_dir = Some(cfg_dir);
+    let unlimited_checkout =
+        CheckoutRepo::open(checkout.root().to_path_buf(), unlimited_id)
+            .unwrap();
+    let unlimited = unlimited_checkout
+        .snapshot_megamerge(&project, &mm_dir, &[])
+        .unwrap();
+    assert!(unlimited.too_large.is_empty());
+    assert!(unlimited.dirty_changes.iter().any(|c| c.path == "huge.bin"));
 }
