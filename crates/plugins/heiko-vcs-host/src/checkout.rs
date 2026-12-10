@@ -1658,14 +1658,13 @@ impl CheckoutRepo {
         let repo = self.load()?;
         let from = graph::commit(repo.as_ref(), from)?.tree();
         let to = graph::commit(repo.as_ref(), to)?.tree();
-        let (text, changes) = crate::diff::unified(
+        crate::diff::unified_files(
             repo.as_ref(),
             &self.inner.settings,
             &from,
             &to,
             &EverythingMatcher,
-        )?;
-        Ok(crate::diff::split_files(&text, changes))
+        )
     }
 
     /// The names of the workspaces runs have, sorted: those heiko made,

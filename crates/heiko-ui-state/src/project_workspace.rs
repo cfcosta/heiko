@@ -1230,6 +1230,8 @@ mod tests {
             added,
             removed,
             binary: false,
+            old_mode: None,
+            new_mode: None,
         }
     }
 

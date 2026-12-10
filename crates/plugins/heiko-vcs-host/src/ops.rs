@@ -177,7 +177,9 @@ pub(crate) fn status(worker: &mut Worker) -> Result<Report, VcsError> {
         &wc.tree(),
         &jj_lib::matchers::EverythingMatcher,
     )?;
-    let (diff_text, truncated) = diff::cut(diff_text);
+    let (diff_text, next_offset, _) =
+        diff::cut_window(&diff_text, 0, diff::MAX_DIFF_BYTES);
+    let truncated = next_offset.is_some();
     if changes.is_empty() {
         text.push_str("\nThe working copy has no changes.");
     } else {
@@ -243,7 +245,10 @@ pub(crate) fn diff(
     worker: &mut Worker,
     change: Option<String>,
     paths: Vec<String>,
+    offset: Option<usize>,
+    limit: Option<usize>,
 ) -> Result<Report, VcsError> {
+    let requested_paths = !paths.is_empty();
     let paths = repo_paths(worker, &paths)?;
     let settings = worker.workspace()?.settings().clone();
     let snapshot = session::snapshot(worker)?;
@@ -254,7 +259,7 @@ pub(crate) fn diff(
     };
     let parent_tree = block_on(commit.parent_tree(repo.index()))?;
     let matcher = session::matcher(paths);
-    let (text, files) = diff::unified(
+    let (full_text, files) = diff::unified(
         repo,
         &settings,
         &parent_tree,
@@ -263,11 +268,31 @@ pub(crate) fn diff(
     )?;
     let info =
         change_info(repo, &commit, snapshot.wc.id(), &snapshot.immutable)?;
-    let (diff, truncated) = diff::cut(text);
-    let text = if diff.is_empty() {
+    let requested_offset = offset.unwrap_or(0);
+    let limit = limit
+        .unwrap_or(diff::MAX_DIFF_BYTES)
+        .clamp(1, diff::MAX_DIFF_BYTES);
+    let start =
+        full_text.floor_char_boundary(requested_offset.min(full_text.len()));
+    let (diff, next_offset, total_bytes) =
+        diff::cut_window(&full_text, start, limit);
+    let end = start + diff.len();
+    let truncated = next_offset.is_some();
+    let text = if total_bytes == 0 {
         format!("No changes in {}.", log_line(&info))
-    } else if truncated {
-        format!("{diff}{}", diff::CUT_NOTICE)
+    } else if diff.is_empty() {
+        format!(
+            "[Offset {start} is at or past the end of the diff ({total_bytes} bytes).]"
+        )
+    } else if let Some(next) = next_offset {
+        let mut notice = format!(
+            "\n[Diff truncated: showing bytes {start}..{end} of {total_bytes}. Pass offset: {next} to continue."
+        );
+        if start == 0 && (!requested_paths || files.len() > 1) {
+            notice.push_str(" Or pass paths to narrow to specific files.");
+        }
+        notice.push(']');
+        format!("{diff}{notice}")
     } else {
         diff.clone()
     };
@@ -278,6 +303,9 @@ pub(crate) fn diff(
             "files": files,
             "diff": diff,
             "truncated": truncated,
+            "offset": start,
+            "next_offset": next_offset,
+            "total_bytes": total_bytes,
         }),
     })
 }
@@ -371,7 +399,9 @@ pub(crate) fn show(
         &commit.tree(),
         &jj_lib::matchers::EverythingMatcher,
     )?;
-    let (diff_text, truncated) = diff::cut(diff_text);
+    let (diff_text, next_offset, _) =
+        diff::cut_window(&diff_text, 0, diff::MAX_DIFF_BYTES);
+    let truncated = next_offset.is_some();
     if !diff_text.is_empty() {
         text.push('\n');
         text.push_str(&diff_text);
@@ -523,7 +553,9 @@ pub(crate) fn commit(
         &commit.tree(),
         &EverythingMatcher,
     )?;
-    let (diff_text, truncated) = diff::cut(diff_text);
+    let (diff_text, next_offset, _) =
+        diff::cut_window(&diff_text, 0, diff::MAX_DIFF_BYTES);
+    let truncated = next_offset.is_some();
     let (left_text, left_files) = diff::unified(
         repo,
         &settings,
@@ -531,7 +563,9 @@ pub(crate) fn commit(
         &snapshot.wc.tree(),
         &EverythingMatcher,
     )?;
-    let (left_text, left_truncated) = diff::cut(left_text);
+    let (left_text, left_next_offset, _) =
+        diff::cut_window(&left_text, 0, diff::MAX_DIFF_BYTES);
+    let left_truncated = left_next_offset.is_some();
     let committed =
         change_info(repo, &commit, snapshot.wc.id(), &snapshot.immutable)?;
     let (line, info) = wc_line(&snapshot)?;
@@ -1191,5 +1225,91 @@ fn undoable(
             continue;
         }
         return Ok(op);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use heiko_testing::block_on_io;
+
+    use crate::{Identity, Vcs, ops};
+
+    #[test]
+    fn vcs_diff_pages_through_60k_single_line_file_and_tailors_notice() {
+        let dir = tempfile::tempdir().unwrap();
+        block_on_io(async {
+            let vcs = Vcs::init(dir.path(), Identity::default()).await.unwrap();
+            let payload = format!(
+                "{{\"data\":\"{}\"}}\nSECOND_LINE_MARKER\n",
+                "x".repeat(60_000)
+            );
+            std::fs::write(dir.path().join("big.json"), &payload).unwrap();
+
+            // Page 1 with explicit single path: must show content beyond the
+            // ~100-byte headers and must not tell the caller to pass `paths`.
+            let first = vcs
+                .call(|w| {
+                    ops::diff(w, None, vec!["big.json".into()], None, None)
+                })
+                .await
+                .unwrap();
+            assert_eq!(first.details["truncated"].as_bool(), Some(true));
+            assert_eq!(first.details["offset"].as_u64(), Some(0));
+            let total = first.details["total_bytes"].as_u64().unwrap() as usize;
+            assert!(total > 60_000);
+            let first_diff = first.details["diff"].as_str().unwrap();
+            assert!(
+                first_diff.len() > 10_000,
+                "first page must make content progress past headers, got {} bytes",
+                first_diff.len()
+            );
+            assert!(
+                first.text.contains("Pass offset:"),
+                "notice must tell caller how to continue: {}",
+                first.text
+            );
+            assert!(
+                !first.text.contains("pass paths"),
+                "notice must not suggest paths when a single path was already given: {}",
+                first.text
+            );
+
+            // Page to completion and verify full reconstruction including the
+            // second line after the 60k-char line.
+            let mut rebuilt = first_diff.to_owned();
+            let mut next = first.details["next_offset"].as_u64();
+            while let Some(offset) = next {
+                let page = vcs
+                    .call(move |w| {
+                        ops::diff(
+                            w,
+                            None,
+                            vec!["big.json".into()],
+                            Some(offset as usize),
+                            None,
+                        )
+                    })
+                    .await
+                    .unwrap();
+                rebuilt.push_str(page.details["diff"].as_str().unwrap());
+                next = page.details["next_offset"].as_u64();
+            }
+            assert_eq!(rebuilt.len(), total);
+            assert!(rebuilt.contains(&"x".repeat(60_000)));
+            assert!(rebuilt.contains("+SECOND_LINE_MARKER\n"));
+
+            // With no `paths` filter at offset 0, the notice may suggest `paths`.
+            let unfiltered = vcs
+                .call(|w| ops::diff(w, None, Vec::new(), None, None))
+                .await
+                .unwrap();
+            assert!(
+                unfiltered
+                    .text
+                    .contains("Or pass paths to narrow to specific files."),
+                "unfiltered diff at offset 0 should mention paths: {}",
+                unfiltered.text
+            );
+        });
     }
 }

@@ -109,3 +109,45 @@ fn a_diffs_files_open_to_their_hunks() {
     // A file with no hunks says so in place of a diff.
     assert_eq!(children[3], Node::text("No lines changed."));
 }
+
+#[test]
+fn metadata_only_files_show_mode_and_empty_file_summaries() {
+    let diff = ChangeDiff::parse(&json!({
+        "change": {
+            "change_id": "onvkmqwo", "commit_id": "abc", "description": "",
+            "empty": false, "conflict": false, "immutable": false,
+            "working_copy": false, "divergent": false, "bookmarks": [],
+        },
+        "files": [
+            { "path": "run.sh", "kind": "modified" },
+            { "path": "empty.txt", "kind": "added" },
+            { "path": "link", "kind": "modified" },
+        ],
+        "diff": "\
+diff --git a/run.sh b/run.sh
+old mode 100644
+new mode 100755
+diff --git a/empty.txt b/empty.txt
+new file mode 100644
+diff --git a/link b/link
+old mode 100644
+new mode 120000
+",
+        "truncated": false,
+    }))
+    .expect("a diff");
+    let card = Card {
+        run: RunId("r".into()),
+        call_id: "c".into(),
+        compact: false,
+    };
+    let Node::Stack { children } =
+        diff_card::files_body(&card, &diff, &|_| true)
+    else {
+        panic!("a stack of files");
+    };
+    assert_eq!(children.len(), 6);
+    assert_eq!(children[1], Node::text("mode 100644 → 100755 (executable)"));
+    assert_eq!(children[3], Node::text("Empty file added"));
+    assert_eq!(children[5], Node::text("mode 100644 → 120000 (symlink)"));
+}

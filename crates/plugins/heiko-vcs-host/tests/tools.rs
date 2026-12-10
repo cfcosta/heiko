@@ -391,12 +391,16 @@ fn a_long_diff_is_cut() {
     repo.write("big.txt", &format!("{line}\n").repeat(600));
     let (text, details) = repo.ok("vcs_diff", json!({}));
     assert!(
-        text.ends_with("a few files at a time.]"),
+        text.contains("Pass offset: ")
+            && text.ends_with("Or pass paths to narrow to specific files.]"),
         "{}",
-        &text[text.len() - 80..]
+        &text[text.len() - 100..]
     );
     assert_eq!(details["truncated"], json!(true));
+    assert_eq!(details["offset"], json!(0));
     let diff = details["diff"].as_str().unwrap();
+    assert_eq!(details["next_offset"], json!(diff.len()));
+    assert!(details["total_bytes"].as_u64().unwrap() as usize > diff.len());
     assert!(diff.len() <= heiko_vcs_host::MAX_DIFF_BYTES);
     assert!(diff.ends_with(&format!("+{line}\n")));
     assert!(text.starts_with(diff));

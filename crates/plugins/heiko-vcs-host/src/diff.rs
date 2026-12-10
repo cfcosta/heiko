@@ -8,6 +8,7 @@
 
 use futures_util::StreamExt as _;
 use heiko_ui_plugin::vcs::{ChangeKind, FileChange, FileDiff};
+use heiko_vcs::ui::change_diff::quote_git_path;
 use jj_lib::{
     backend::MergedTreeValue,
     conflicts::{ConflictMaterializeOptions, materialize_tree_value},
@@ -65,18 +66,16 @@ pub(crate) fn changed_paths(
     })
 }
 
-/// The diff from `from` to `to` under `matcher`, as unified diff text
-/// with the config's `diff.git.context` lines of context (three by
-/// default), and the paths it touches. A conflicted file shows its
-/// markers in the config's `ui.conflict-marker-style`, merged with the
-/// store's merge options, as `jj diff --git` writes it.
-pub(crate) fn unified(
+/// Visits every changed file between `from` and `to` under `matcher` with its
+/// materialized Git diff parts and configured context lines.
+fn for_each_file_diff(
     repo: &dyn Repo,
     settings: &UserSettings,
     from: &MergedTree,
     to: &MergedTree,
     matcher: &dyn Matcher,
-) -> Result<(String, Vec<FileChange>), VcsError> {
+    mut visit: impl FnMut(String, ChangeKind, &GitDiffPart, &GitDiffPart, usize),
+) -> Result<(), VcsError> {
     let context: usize = settings.get("diff.git.context")?;
     let options = ConflictMaterializeOptions {
         marker_style: settings.get("ui.conflict-marker-style")?,
@@ -86,8 +85,6 @@ pub(crate) fn unified(
     let store = repo.store();
     block_on(async {
         let mut stream = from.diff(to, matcher);
-        let mut text = String::new();
-        let mut changes = Vec::new();
         while let Some(entry) = stream.next().await {
             let path = entry.path;
             let values = entry.values?;
@@ -119,14 +116,73 @@ pub(crate) fn unified(
                     source,
                 },
             )?;
-            file_diff(&mut text, &name, &before, &after, context);
+            visit(name, change, &before, &after, context);
+        }
+        Ok(())
+    })
+}
+
+/// The diff from `from` to `to` under `matcher`, as unified diff text
+/// with the config's `diff.git.context` lines of context (three by
+/// default), and the paths it touches. A conflicted file shows its
+/// markers in the config's `ui.conflict-marker-style`, merged with the
+/// store's merge options, as `jj diff --git` writes it.
+pub(crate) fn unified(
+    repo: &dyn Repo,
+    settings: &UserSettings,
+    from: &MergedTree,
+    to: &MergedTree,
+    matcher: &dyn Matcher,
+) -> Result<(String, Vec<FileChange>), VcsError> {
+    let mut text = String::new();
+    let mut changes = Vec::new();
+    for_each_file_diff(
+        repo,
+        settings,
+        from,
+        to,
+        matcher,
+        |name, change, before, after, context| {
+            file_diff(&mut text, &name, before, after, context);
             changes.push(FileChange {
                 path: name,
                 kind: change,
             });
-        }
-        Ok((text, changes))
-    })
+        },
+    )?;
+    Ok((text, changes))
+}
+
+/// Collects per-file unified diffs directly during tree iteration so unusual
+/// filenames or file contents can never split or corrupt file boundaries.
+pub(crate) fn unified_files(
+    repo: &dyn Repo,
+    settings: &UserSettings,
+    from: &MergedTree,
+    to: &MergedTree,
+    matcher: &dyn Matcher,
+) -> Result<Vec<FileDiff>, VcsError> {
+    let mut files = Vec::new();
+    for_each_file_diff(
+        repo,
+        settings,
+        from,
+        to,
+        matcher,
+        |name, change, before, after, context| {
+            let mut text = String::new();
+            let (added, removed) =
+                file_diff(&mut text, &name, before, after, context);
+            files.push(FileDiff {
+                path: name,
+                kind: change,
+                added,
+                removed,
+                text,
+            });
+        },
+    )?;
+    Ok(files)
 }
 
 fn kind(before_absent: bool, after_absent: bool) -> ChangeKind {
@@ -137,15 +193,17 @@ fn kind(before_absent: bool, after_absent: bool) -> ChangeKind {
     }
 }
 
-/// Appends one file's diff, as `git diff` writes it.
+/// Appends one file's diff, as `git diff` writes it, returning `(added, removed)` line counts.
 fn file_diff(
     out: &mut String,
     path: &str,
     before: &GitDiffPart,
     after: &GitDiffPart,
     context: usize,
-) {
-    out.push_str(&format!("diff --git a/{path} b/{path}\n"));
+) -> (usize, usize) {
+    let a_name = quote_git_path(&format!("a/{path}"));
+    let b_name = quote_git_path(&format!("b/{path}"));
+    out.push_str(&format!("diff --git {a_name} {b_name}\n"));
     match (before.mode, after.mode) {
         (None, Some(mode)) => {
             out.push_str(&format!("new file mode {mode}\n"));
@@ -159,26 +217,26 @@ fn file_diff(
         _ => {}
     }
     if before.content.contents == after.content.contents {
-        return;
+        return (0, 0);
     }
     let old_name = match before.mode {
-        Some(_) => format!("a/{path}"),
+        Some(_) => a_name,
         None => "/dev/null".to_owned(),
     };
     let new_name = match after.mode {
-        Some(_) => format!("b/{path}"),
+        Some(_) => b_name,
         None => "/dev/null".to_owned(),
     };
     if before.content.is_binary || after.content.is_binary {
         out.push_str(&format!(
             "Binary files {old_name} and {new_name} differ\n"
         ));
-        return;
+        return (0, 0);
     }
     let old = String::from_utf8_lossy(&before.content.contents);
     let new = String::from_utf8_lossy(&after.content.contents);
     out.push_str(&format!("--- {old_name}\n+++ {new_name}\n"));
-    unified_hunks(out, &git_lines(&old), &git_lines(&new), context);
+    unified_hunks(out, &git_lines(&old), &git_lines(&new), context)
 }
 
 /// `text`'s lines as Git splits them: each ends at `\n`, and the last
@@ -188,14 +246,21 @@ fn git_lines(text: &str) -> Vec<&str> {
 }
 
 /// Appends the hunks from `old` to `new`, with `context` lines of
-/// context.
+/// context, returning `(added, removed)` line counts.
 /// A line without its `\n` is followed by `\ No newline at end of file`,
 /// as Git writes it. `similar`'s own unified diff is not used: it takes
 /// a lone `\r` for a line end, so it would split lines Git keeps whole
 /// and leave out the marker after a last line that ends in `\r`.
-fn unified_hunks(out: &mut String, old: &[&str], new: &[&str], context: usize) {
+fn unified_hunks(
+    out: &mut String,
+    old: &[&str],
+    new: &[&str],
+    context: usize,
+) -> (usize, usize) {
     use similar::{ChangeTag, TextDiff, udiff::UnifiedHunkHeader};
 
+    let mut added = 0usize;
+    let mut removed = 0usize;
     let diff = TextDiff::from_slices(old, new);
     for group in diff.grouped_ops(context) {
         out.push_str(&format!("{}\n", UnifiedHunkHeader::new(&group)));
@@ -203,8 +268,14 @@ fn unified_hunks(out: &mut String, old: &[&str], new: &[&str], context: usize) {
             for change in diff.iter_changes(op) {
                 out.push(match change.tag() {
                     ChangeTag::Equal => ' ',
-                    ChangeTag::Delete => '-',
-                    ChangeTag::Insert => '+',
+                    ChangeTag::Delete => {
+                        removed += 1;
+                        '-'
+                    }
+                    ChangeTag::Insert => {
+                        added += 1;
+                        '+'
+                    }
                 });
                 let line = change.value();
                 out.push_str(line);
@@ -214,72 +285,72 @@ fn unified_hunks(out: &mut String, old: &[&str], new: &[&str], context: usize) {
             }
         }
     }
+    (added, removed)
 }
 
-/// Splits a multi-file diff into its files, in the order `changes` lists
-/// them, and counts each file's lines.
-pub(crate) fn split_files(
-    text: &str,
-    changes: Vec<FileChange>,
-) -> Vec<FileDiff> {
-    let mut sections: Vec<&str> = Vec::new();
-    let mut start = None;
-    for (at, _) in text.match_indices("diff --git a/") {
-        if at == 0 || text.as_bytes()[at - 1] == b'\n' {
-            if let Some(begin) = start {
-                sections.push(&text[begin..at]);
-            }
-            start = Some(at);
-        }
-    }
-    if let Some(begin) = start {
-        sections.push(&text[begin..]);
-    }
-    changes
-        .into_iter()
-        .zip(
-            sections
-                .into_iter()
-                .map(Some)
-                .chain(std::iter::repeat(None)),
-        )
-        .map(|(change, section)| {
-            let text = section.unwrap_or_default().to_owned();
-            // The `---`/`+++` header lines come before the first hunk;
-            // in a hunk, `---` is a removed line that starts with `--`.
-            let hunks = text.find("\n@@").map_or("", |at| &text[at + 1..]);
-            let (mut added, mut removed) = (0, 0);
-            for line in hunks.lines() {
-                if line.starts_with('+') {
-                    added += 1;
-                } else if line.starts_with('-') {
-                    removed += 1;
-                }
-            }
-            FileDiff {
-                path: change.path,
-                kind: change.kind,
-                added,
-                removed,
-                text,
-            }
-        })
-        .collect()
-}
-
-/// What follows a diff cut to [`MAX_DIFF_BYTES`] in the model's text.
+/// What follows a diff cut to [`MAX_DIFF_BYTES`] in `vcs_show`'s text.
 pub(crate) const CUT_NOTICE: &str = "\n[Diff truncated at 50KB. Pass paths \
                                      to see the rest, a few files at a time.]";
 
-/// Cuts `text` to [`MAX_DIFF_BYTES`] at a line boundary. Whether it cut
-/// comes second.
-pub(crate) fn cut(text: String) -> (String, bool) {
-    if text.len() <= MAX_DIFF_BYTES {
-        return (text, false);
+fn is_diff_header_line(line: &str) -> bool {
+    line.starts_with("diff --git ")
+        || line.starts_with("new file mode ")
+        || line.starts_with("deleted file mode ")
+        || line.starts_with("old mode ")
+        || line.starts_with("new mode ")
+        || line.starts_with("--- ")
+        || line.starts_with("+++ ")
+        || line.starts_with("@@ ")
+}
+
+/// Returns a bounded page of `text` starting at byte `offset` (snapped down to
+/// a UTF-8 char boundary) of at most `limit` bytes (clamped to `1..=MAX_DIFF_BYTES`).
+///
+/// Prefers cutting at the last `\n` within `limit`, unless no `\n` fits or only
+/// diff headers precede a single oversized line (`> limit`), in which case it
+/// cuts at `floor_char_boundary(start + limit)` (advancing at least one char)
+/// so every page makes forward content progress.
+///
+/// Returns `(slice, next_offset, total_bytes)`.
+pub(crate) fn cut_window(
+    text: &str,
+    offset: usize,
+    limit: usize,
+) -> (String, Option<usize>, usize) {
+    let total_bytes = text.len();
+    let limit = limit.clamp(1, MAX_DIFF_BYTES);
+    if offset >= total_bytes {
+        return (String::new(), None, total_bytes);
     }
-    let end = text.floor_char_boundary(MAX_DIFF_BYTES);
-    let end = text[..end].rfind('\n').map_or(end, |newline| newline + 1);
-    (text[..end].to_owned(), true)
+    let start = text.floor_char_boundary(offset);
+    let remaining = total_bytes - start;
+    if remaining <= limit {
+        return (text[start..].to_owned(), None, total_bytes);
+    }
+    let mut max_end = text.floor_char_boundary(start + limit);
+    if max_end == start {
+        // Limit is smaller than the single UTF-8 character at `start`: advance
+        // one character so pagination always makes forward progress.
+        max_end = text.ceil_char_boundary(start + 1);
+    }
+    let end = match text[start..max_end].rfind('\n') {
+        Some(rel) => {
+            let line_end = start + rel + 1;
+            let next_line_len = text[line_end..]
+                .find('\n')
+                .map_or(total_bytes - line_end, |pos| pos + 1);
+            let only_headers_before_oversized_line = next_line_len > limit
+                && text[start..line_end].lines().all(is_diff_header_line);
+            if only_headers_before_oversized_line {
+                max_end
+            } else {
+                line_end
+            }
+        }
+        None => max_end,
+    };
+    let next_offset = (end < total_bytes).then_some(end);
+    (text[start..end].to_owned(), next_offset, total_bytes)
 }
 
 #[cfg(test)]
@@ -493,13 +564,27 @@ mod tests {
     fn a_diff_parsed_back_is_the_diff_written(tc: hegel::TestCase) {
         use heiko_vcs::ui::change_diff::parse_files;
         let path: Vec<&str> = tc.draw(
-            gs::vecs(gs::sampled_from(vec!["plan", " b/", "x.md", " ", "é"]))
-                .min_size(1)
-                .max_size(4),
+            gs::vecs(gs::sampled_from(vec![
+                "plan",
+                " b/",
+                "x.md",
+                " ",
+                "é",
+                "日本語",
+                "\n",
+                "\r",
+                "\t",
+                "\"",
+                "\\",
+            ]))
+            .min_size(1)
+            .max_size(4),
         );
         let path = path.concat();
         let (old_mode, new_mode) = tc.draw(gs::sampled_from(vec![
             (Some("100644"), Some("100644")),
+            (Some("100644"), Some("100755")),
+            (Some("100644"), Some("120000")),
             (None, Some("100644")),
             (Some("100644"), None),
         ]));
@@ -513,7 +598,7 @@ mod tests {
         };
         let context: usize = tc.draw(gs::integers().max_value(3));
         let mut text = String::new();
-        file_diff(
+        let (counted_added, counted_removed) = file_diff(
             &mut text,
             &path,
             &part(old_mode, &old),
@@ -566,30 +651,98 @@ mod tests {
         applied.extend_from_slice(&old[next - 1..]);
         assert_eq!(applied, new);
         assert_eq!((file.added, file.removed), (added, removed));
+        assert_eq!((counted_added, counted_removed), (added, removed));
     }
 
-    /// A diff at most [`MAX_DIFF_BYTES`] long comes back whole. A longer
-    /// one is cut to its longest prefix that fits and ends a line, or,
-    /// when no line ends in reach, to the longest that fits and splits
-    /// no character.
-    #[hegel::test(test_cases = 300)]
-    fn a_cut_keeps_the_most_whole_lines_that_fit(tc: hegel::TestCase) {
-        let text = tc.draw(text());
-        let (kept, was_cut) = cut(text.clone());
-        assert_eq!(was_cut, text.len() > MAX_DIFF_BYTES);
-        if !was_cut {
-            assert_eq!(kept, text);
-            return;
+    #[test]
+    fn git_apply_stat_accepts_quoted_unusual_filenames() {
+        use std::{
+            io::Write as _,
+            process::{Command, Stdio},
+        };
+
+        let mut diff_text = String::new();
+        let names = [
+            "line\nbreak.txt",
+            "tab\tname.txt",
+            "back\\slash.txt",
+            "quote\"name.txt",
+            "café\nuni.txt",
+        ];
+        for name in names {
+            file_diff(
+                &mut diff_text,
+                name,
+                &part(None, ""),
+                &part(Some("100644"), "hello\n"),
+                3,
+            );
         }
-        let fits = (0..=MAX_DIFF_BYTES)
-            .rev()
-            .filter(|&end| text.is_char_boundary(end));
-        let expected = fits
-            .clone()
-            .find(|&end| text[..end].ends_with('\n'))
-            .or_else(|| fits.max())
+
+        let mut child = Command::new("git")
+            .args(["apply", "--stat"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("spawn git apply --stat");
+        child
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(diff_text.as_bytes())
             .unwrap();
-        assert_eq!(kept.len(), expected);
-        assert!(text.starts_with(&kept));
+        let output = child.wait_with_output().expect("wait git apply --stat");
+        assert!(
+            output.status.success(),
+            "git apply --stat failed: {}\ndiff:\n{diff_text}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let parsed = heiko_vcs::ui::change_diff::parse_files(&diff_text);
+        let parsed_paths: Vec<&str> =
+            parsed.iter().map(|f| f.path.as_str()).collect();
+        assert_eq!(parsed_paths, names);
+    }
+
+    /// Paging through `cut_window` from `offset = 0` until `next_offset` is
+    /// `None` always makes forward progress and reconstructs the original text
+    /// byte-for-byte, including >50 KiB single lines and multibyte UTF-8.
+    #[hegel::test(test_cases = 250)]
+    fn cut_window_reconstructs_full_text_byte_for_byte(tc: hegel::TestCase) {
+        let text = tc.draw(text());
+        let limit = tc.draw(hegel::one_of!(
+            gs::just(MAX_DIFF_BYTES),
+            gs::integers::<usize>().min_value(1).max_value(128),
+            gs::integers::<usize>()
+                .min_value(1024)
+                .max_value(MAX_DIFF_BYTES),
+        ));
+        let mut rebuilt = String::new();
+        let mut offset = 0usize;
+        let mut pages = 0usize;
+        loop {
+            let (page, next, total) = cut_window(&text, offset, limit);
+            assert_eq!(total, text.len());
+            assert!(
+                page.len() <= limit.max(4),
+                "page exceeded limit: {} > {limit}",
+                page.len()
+            );
+            rebuilt.push_str(&page);
+            pages += 1;
+            assert!(pages <= text.len() + 1, "pagination must terminate");
+            match next {
+                Some(next_offset) => {
+                    assert!(
+                        next_offset > offset,
+                        "every page must advance: {next_offset} <= {offset}"
+                    );
+                    assert!(text.is_char_boundary(next_offset));
+                    offset = next_offset;
+                }
+                None => break,
+            }
+        }
+        assert_eq!(rebuilt, text);
     }
 }

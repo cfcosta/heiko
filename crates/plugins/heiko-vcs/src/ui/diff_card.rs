@@ -106,14 +106,28 @@ fn parent_line(parent: &Change) -> String {
 
 /// A file's hunks, colored by its language, or why there are none.
 fn hunks(file: &FileDiff) -> Node {
+    let meta = file.metadata_summary();
     if file.binary {
-        Node::text("A binary file.")
+        match meta {
+            Some(meta) => Node::stack(vec![
+                Node::text(meta),
+                Node::text("A binary file."),
+            ]),
+            None => Node::text("A binary file."),
+        }
     } else if file.hunks.is_empty() {
-        Node::text("No lines changed.")
+        match meta {
+            Some(meta) => Node::text(meta),
+            None => Node::text("No lines changed."),
+        }
     } else {
-        Node::Diff {
+        let diff = Node::Diff {
             text: file.unified(),
             path: Some(file.path.clone()),
+        };
+        match meta {
+            Some(meta) => Node::stack(vec![Node::text(meta), diff]),
+            None => diff,
         }
     }
 }

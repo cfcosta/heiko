@@ -173,6 +173,13 @@ pub struct DiffArgs {
     /// Only these files or directories, relative to the repository root
     /// (default: all)
     pub paths: Option<Vec<String>>,
+    /// Byte offset into the unified diff to start from (default: 0; snapped
+    /// to a UTF-8 character boundary). Pass the `offset` from a previous
+    /// truncated page to continue reading.
+    pub offset: Option<usize>,
+    /// Maximum bytes of diff text to return in this page (default: 50KB,
+    /// clamped to 1..=51200).
+    pub limit: Option<usize>,
     /// Repository of the project to act in, by name (default: the
     /// project's first repository)
     pub repository: Option<String>,
@@ -185,7 +192,7 @@ pub struct Diff(pub Workspaces);
 impl TypedTool for Diff {
     type Args = DiffArgs;
     const NAME: &'static str = crate::details::DIFF;
-    const DESCRIPTION: &'static str = "Show a change's diff against its parent as a unified diff, the working copy by default. Output is truncated to 50KB; pass paths to narrow it.";
+    const DESCRIPTION: &'static str = "Show a change's diff against its parent as a unified diff, the working copy by default. Output is capped at 50KB per page; pass paths to narrow it, or offset/limit to page through a large diff.";
 
     async fn call(
         &self,
@@ -193,7 +200,13 @@ impl TypedTool for Diff {
         ctx: ToolCtx,
     ) -> Result<ToolOutput, ToolError> {
         run(&self.0, args.repository, &ctx, move |worker| {
-            ops::diff(worker, args.change, args.paths.unwrap_or_default())
+            ops::diff(
+                worker,
+                args.change,
+                args.paths.unwrap_or_default(),
+                args.offset,
+                args.limit,
+            )
         })
         .await
     }

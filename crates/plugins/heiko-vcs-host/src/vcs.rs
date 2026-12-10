@@ -222,7 +222,8 @@ impl Vcs {
     /// tools' size.
     pub async fn working_copy_diff(&self) -> Result<String, VcsError> {
         self.call(|worker| {
-            crate::ops::diff(worker, None, Vec::new()).map(|report| report.text)
+            crate::ops::diff(worker, None, Vec::new(), None, None)
+                .map(|report| report.text)
         })
         .await
     }

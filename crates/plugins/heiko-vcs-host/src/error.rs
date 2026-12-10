@@ -23,6 +23,8 @@ pub enum VcsError {
     NoParent,
     #[error("Name at least one path (\".\" matches everything)")]
     NoPaths,
+    #[error("Path must not be empty (pass \".\" to match everything)")]
+    EmptyPath,
     #[error("The working copy changes none of {0}. It changes: {1}")]
     NothingToCommit(String, String),
     #[error(

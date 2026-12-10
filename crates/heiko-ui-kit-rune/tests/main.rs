@@ -993,3 +993,60 @@ fn arbitrary_unified_diffs_render_within_phone_and_desktop_bounds(
     rt.frame(0.0);
     assert_within_width(&rt, &["diff"], width);
 }
+
+#[test]
+fn metadata_only_diff_cards_render_summaries_on_desktop_and_phone() {
+    use heiko_ui_kit_rune::diff::{file_diffs, parse_files};
+
+    const PATCH: &str = "\
+diff --git a/scripts/run.sh b/scripts/run.sh
+old mode 100644
+new mode 100755
+diff --git a/empty.txt b/empty.txt
+new file mode 100644
+diff --git a/link b/link
+old mode 100644
+new mode 120000
+";
+    let parsed = parse_files(PATCH);
+    assert_eq!(parsed.len(), 3);
+
+    for (width, height) in [(1200.0_f32, 900.0_f32), (390.0_f32, 844.0_f32)] {
+        let mut rt = Runtime::new(
+            (parsed.clone(), width),
+            |(files, w): &(Vec<heiko_ui_kit_rune::diff::FileDiff>, f32), _| {
+                let t = Theme::heiko();
+                col()
+                    .w(*w)
+                    .padding(sp(2.0))
+                    .child(file_diffs(files, &t).key("meta-diffs"))
+            },
+            (width, height),
+            Env::new(true, 1.0),
+        );
+        register_fonts(&mut rt);
+        rt.frame(0.0);
+        assert_within_width(&rt, &["meta-diffs"], width);
+
+        let texts: Vec<String> =
+            rt.elements().into_iter().filter_map(|e| e.text).collect();
+        assert!(
+            texts
+                .iter()
+                .any(|s| s == "mode 100644 → 100755 (executable)"),
+            "expected chmod summary at {width}pt: {texts:?}"
+        );
+        assert!(
+            texts.iter().any(|s| s == "Empty file added"),
+            "expected empty added file summary at {width}pt: {texts:?}"
+        );
+        assert!(
+            texts.iter().any(|s| s == "mode 100644 → 120000 (symlink)"),
+            "expected symlink summary at {width}pt: {texts:?}"
+        );
+        assert!(
+            !texts.iter().any(|s| s == "No line changes."),
+            "metadata-only changes must not show 'No line changes.' at {width}pt: {texts:?}"
+        );
+    }
+}

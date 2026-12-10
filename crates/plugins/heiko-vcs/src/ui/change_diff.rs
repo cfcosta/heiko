@@ -9,6 +9,8 @@ pub use heiko_ui_data::diff::{
     Hunk,
     HunkLine,
     parse_files,
+    quote_git_path,
+    unquote_git_path,
 };
 use heiko_ui_data::format::counted;
 use serde::Deserialize;
@@ -105,6 +107,8 @@ pub fn files_of(
                 added: 0,
                 removed: 0,
                 binary: false,
+                old_mode: None,
+                new_mode: None,
             }),
             None => {}
         }

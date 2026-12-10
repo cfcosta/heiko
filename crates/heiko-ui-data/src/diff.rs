@@ -45,6 +45,12 @@ pub struct FileDiff {
     pub removed: usize,
     /// Git said the file is binary, so it has no hunks.
     pub binary: bool,
+    /// File mode before the change (e.g. `"100644"`), when present in headers.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub old_mode: Option<String>,
+    /// File mode after the change (e.g. `"100755"`), when present in headers.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub new_mode: Option<String>,
 }
 
 impl FileDiff {
@@ -67,6 +73,171 @@ impl FileDiff {
         }
         text
     }
+
+    /// Describes non-line metadata changes (mode/file-type changes, or empty
+    /// added/removed files) without inventing line counts.
+    pub fn metadata_summary(&self) -> Option<String> {
+        if let (Some(old), Some(new)) =
+            (self.old_mode.as_deref(), self.new_mode.as_deref())
+            && old != new
+        {
+            return Some(match mode_transition_label(old, new) {
+                Some(label) => format!("mode {old} → {new} ({label})"),
+                None => format!("mode {old} → {new}"),
+            });
+        }
+        if self.hunks.is_empty() && !self.binary {
+            match self.kind {
+                ChangeKind::Added => {
+                    return Some(match self.new_mode.as_deref() {
+                        Some("100755") => {
+                            "Empty file added (mode 100755, executable)"
+                                .to_owned()
+                        }
+                        Some("120000") => {
+                            "Symlink added (mode 120000)".to_owned()
+                        }
+                        Some("160000") => {
+                            "Submodule added (mode 160000)".to_owned()
+                        }
+                        Some("100644") | None => "Empty file added".to_owned(),
+                        Some(mode) => format!("Empty file added (mode {mode})"),
+                    });
+                }
+                ChangeKind::Removed => {
+                    return Some(match self.old_mode.as_deref() {
+                        Some("100755") => {
+                            "Empty file removed (mode 100755, executable)"
+                                .to_owned()
+                        }
+                        Some("120000") => {
+                            "Symlink removed (mode 120000)".to_owned()
+                        }
+                        Some("160000") => {
+                            "Submodule removed (mode 160000)".to_owned()
+                        }
+                        Some("100644") | None => {
+                            "Empty file removed".to_owned()
+                        }
+                        Some(mode) => {
+                            format!("Empty file removed (mode {mode})")
+                        }
+                    });
+                }
+                ChangeKind::Modified => {}
+            }
+        }
+        None
+    }
+}
+
+fn mode_transition_label(old: &str, new: &str) -> Option<&'static str> {
+    match new {
+        "100755" => Some("executable"),
+        "120000" => Some("symlink"),
+        "160000" => Some("submodule"),
+        "100644" if old == "100755" => Some("non-executable"),
+        "100644" => Some("regular file"),
+        _ => None,
+    }
+}
+
+/// Quotes `path` using Git's C-style quoting when it contains `"`, `\`,
+/// or ASCII control characters (`< 0x20` or `0x7f`), keeping valid
+/// printable UTF-8 unescaped.
+pub fn quote_git_path(path: &str) -> String {
+    let needs_quote = path
+        .bytes()
+        .any(|b| b < 0x20 || b == 0x7f || b == b'"' || b == b'\\');
+    if !needs_quote {
+        return path.to_owned();
+    }
+    let mut out = String::with_capacity(path.len() + 2);
+    out.push('"');
+    for ch in path.chars() {
+        match ch {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\x07' => out.push_str("\\a"),
+            '\x08' => out.push_str("\\b"),
+            '\t' => out.push_str("\\t"),
+            '\n' => out.push_str("\\n"),
+            '\x0b' => out.push_str("\\v"),
+            '\x0c' => out.push_str("\\f"),
+            '\r' => out.push_str("\\r"),
+            c if (c as u32) < 0x20 || c as u32 == 0x7f => {
+                use std::fmt::Write as _;
+                let _ = write!(out, "\\{:03o}", c as u32);
+            }
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+    out
+}
+
+/// Unquotes a Git C-style quoted path (or returns an unquoted path as-is).
+/// Returns `None` if a quoted string is unterminated or has an invalid escape.
+pub fn unquote_git_path(raw: &str) -> Option<String> {
+    if !raw.starts_with('"') {
+        return Some(raw.to_owned());
+    }
+    let (decoded, rest) = parse_git_path_token(raw)?;
+    rest.is_empty().then_some(decoded)
+}
+
+/// Parses a leading Git C-style quoted token `"..."` and returns
+/// `(decoded_string, remaining_slice_after_closing_quote)`.
+fn parse_git_path_token(input: &str) -> Option<(String, &str)> {
+    let bytes = input.as_bytes();
+    if bytes.first() != Some(&b'"') {
+        return None;
+    }
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 1;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'"' => {
+                let decoded = String::from_utf8(out).ok()?;
+                return Some((decoded, &input[i + 1..]));
+            }
+            b'\\' => {
+                i += 1;
+                let esc = *bytes.get(i)?;
+                match esc {
+                    b'"' => out.push(b'"'),
+                    b'\\' => out.push(b'\\'),
+                    b'a' => out.push(0x07),
+                    b'b' => out.push(0x08),
+                    b't' => out.push(b'\t'),
+                    b'n' => out.push(b'\n'),
+                    b'v' => out.push(0x0b),
+                    b'f' => out.push(0x0c),
+                    b'r' => out.push(b'\r'),
+                    b'0'..=b'3' => {
+                        let d0 = esc - b'0';
+                        let d1 = bytes.get(i + 1).copied()?;
+                        let d2 = bytes.get(i + 2).copied()?;
+                        if !(b'0'..=b'7').contains(&d1)
+                            || !(b'0'..=b'7').contains(&d2)
+                        {
+                            return None;
+                        }
+                        let val = (d0 << 6) | ((d1 - b'0') << 3) | (d2 - b'0');
+                        out.push(val);
+                        i += 2;
+                    }
+                    _ => return None,
+                }
+                i += 1;
+            }
+            b => {
+                out.push(b);
+                i += 1;
+            }
+        }
+    }
+    None
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -177,11 +348,9 @@ pub fn parse_files(diff: &str) -> Vec<FileDiff> {
             (old_left, new_left) = (0, 0);
         }
 
-        if let Some(paths) = line.strip_prefix("diff --git a/") {
-            let path = same_path(paths)
-                .or_else(|| paths.split_once(" b/").map(|(path, _)| path))
-                .unwrap_or(paths)
-                .to_owned();
+        if let Some(rest) = line.strip_prefix("diff --git ")
+            && let Some(path) = parse_git_diff_header_path(rest)
+        {
             files.push(new_file(path, ChangeKind::Modified));
             in_git_header = true;
             pending_old = None;
@@ -224,10 +393,32 @@ pub fn parse_files(diff: &str) -> Vec<FileDiff> {
         let Some(file) = files.last_mut() else {
             continue;
         };
-        if line.starts_with("new file mode") {
+        if let Some(mode) = line.strip_prefix("new file mode ") {
             file.kind = ChangeKind::Added;
+            let mode = mode.trim();
+            if !mode.is_empty() {
+                file.new_mode = Some(mode.to_owned());
+            }
+        } else if line.starts_with("new file mode") {
+            file.kind = ChangeKind::Added;
+        } else if let Some(mode) = line.strip_prefix("deleted file mode ") {
+            file.kind = ChangeKind::Removed;
+            let mode = mode.trim();
+            if !mode.is_empty() {
+                file.old_mode = Some(mode.to_owned());
+            }
         } else if line.starts_with("deleted file mode") {
             file.kind = ChangeKind::Removed;
+        } else if let Some(mode) = line.strip_prefix("old mode ") {
+            let mode = mode.trim();
+            if !mode.is_empty() {
+                file.old_mode = Some(mode.to_owned());
+            }
+        } else if let Some(mode) = line.strip_prefix("new mode ") {
+            let mode = mode.trim();
+            if !mode.is_empty() {
+                file.new_mode = Some(mode.to_owned());
+            }
         } else if line.starts_with("Binary files ") {
             file.binary = true;
             in_git_header = false;
@@ -244,13 +435,63 @@ fn new_file(path: String, kind: ChangeKind) -> FileDiff {
         added: 0,
         removed: 0,
         binary: false,
+        old_mode: None,
+        new_mode: None,
     }
+}
+
+/// Extracts the path from the arguments of a `diff --git <old> <new>` line,
+/// supporting both unquoted `a/<path> b/<path>` and Git C-style quoted
+/// `"a/<path>" "b/<path>"` headers.
+fn parse_git_diff_header_path(rest: &str) -> Option<String> {
+    if rest.starts_with('"') {
+        let (old_raw, after_old) = parse_git_path_token(rest)?;
+        let new_part = after_old.strip_prefix(' ').unwrap_or(after_old);
+        let new_raw = if new_part.starts_with('"') {
+            parse_git_path_token(new_part).map(|(p, _)| p)
+        } else if !new_part.is_empty() {
+            Some(new_part.to_owned())
+        } else {
+            None
+        };
+        if let Some(new_raw) = new_raw
+            && let Some(path) = new_raw.strip_prefix("b/")
+        {
+            return Some(path.to_owned());
+        }
+        return Some(old_raw.strip_prefix("a/").unwrap_or(&old_raw).to_owned());
+    }
+    let paths = rest.strip_prefix("a/")?;
+    if let Some(path) = same_path(paths) {
+        return Some(path.to_owned());
+    }
+    if let Some((_, quoted_new)) = paths.split_once(" \"")
+        && let Some((new_raw, _)) =
+            parse_git_path_token(&format!("\"{quoted_new}"))
+        && let Some(path) = new_raw.strip_prefix("b/")
+    {
+        return Some(path.to_owned());
+    }
+    Some(
+        paths
+            .split_once(" b/")
+            .map_or(paths, |(path, _)| path)
+            .to_owned(),
+    )
 }
 
 fn header_file(old_path: &str, new_path: &str) -> (String, ChangeKind) {
     let clean = |raw: &str, prefix: &str| {
-        let raw = raw.split('\t').next().unwrap_or(raw);
-        raw.strip_prefix(prefix).unwrap_or(raw).to_owned()
+        let decoded = if raw.starts_with('"') {
+            parse_git_path_token(raw)
+                .map(|(path, _)| path)
+                .unwrap_or_else(|| {
+                    raw.split('\t').next().unwrap_or(raw).to_owned()
+                })
+        } else {
+            raw.split('\t').next().unwrap_or(raw).to_owned()
+        };
+        decoded.strip_prefix(prefix).unwrap_or(&decoded).to_owned()
     };
     let is_null =
         |raw: &str| raw == "/dev/null" || raw.starts_with("/dev/null\t");
@@ -547,6 +788,160 @@ mod tests {
                 .map(|l| (l.kind, l.old, l.new, l.text.as_str()))
                 .collect();
             assert_eq!(&actual, lines);
+        }
+    }
+
+    #[test]
+    fn quote_and_unquote_git_path_edge_cases() {
+        assert_eq!(quote_git_path("a/src/lib.rs"), "a/src/lib.rs");
+        assert_eq!(quote_git_path("a/café/plan b.md"), "a/café/plan b.md");
+        assert_eq!(quote_git_path("a/foo\nbar"), "\"a/foo\\nbar\"");
+        assert_eq!(quote_git_path("a/foo\tbar"), "\"a/foo\\tbar\"");
+        assert_eq!(quote_git_path("a/foo\rbar"), "\"a/foo\\rbar\"");
+        assert_eq!(quote_git_path("a/\"q\"\\b"), "\"a/\\\"q\\\"\\\\b\"");
+        assert_eq!(quote_git_path("a/\x07\x08\x0b\x0c"), "\"a/\\a\\b\\v\\f\"");
+        assert_eq!(quote_git_path("a/\x01\x7f"), "\"a/\\001\\177\"");
+
+        for sample in [
+            "a/src/lib.rs",
+            "a/café/plan b.md",
+            "a/foo\nbar",
+            "a/foo\tbar",
+            "a/foo\rbar",
+            "a/\"q\"\\b",
+            "a/\x07\x08\x0b\x0c\x01\x7f",
+        ] {
+            let quoted = quote_git_path(sample);
+            assert_eq!(unquote_git_path(&quoted).as_deref(), Some(sample));
+        }
+        // Octal-escaped UTF-8 (as Git emits with core.quotePath=true) decodes cleanly.
+        assert_eq!(
+            unquote_git_path("\"a/caf\\303\\251.txt\"").as_deref(),
+            Some("a/café.txt")
+        );
+    }
+
+    #[hegel::test(test_cases = 200)]
+    fn quote_git_path_roundtrips_arbitrary_paths(tc: hegel::TestCase) {
+        use hegel::generators as gs;
+
+        let pieces: Vec<&str> = tc.draw(
+            gs::vecs(gs::sampled_from(vec![
+                "a",
+                "/",
+                " b/",
+                " ",
+                "\n",
+                "\r",
+                "\t",
+                "\"",
+                "\\",
+                "\x07",
+                "\x08",
+                "\x0b",
+                "\x0c",
+                "\x01",
+                "\x7f",
+                "é",
+                "日本語",
+                "😀",
+            ]))
+            .min_size(1)
+            .max_size(8),
+        );
+        let path = pieces.concat();
+        let quoted = quote_git_path(&path);
+        assert!(
+            !quoted.contains('\n') && !quoted.contains('\r'),
+            "quoted path must stay single-line: {quoted:?}"
+        );
+        assert_eq!(unquote_git_path(&quoted).as_deref(), Some(path.as_str()));
+    }
+
+    #[test]
+    fn parse_files_extracts_modes_and_metadata_summaries() {
+        let chmod =
+            "diff --git a/run.sh b/run.sh\nold mode 100644\nnew mode 100755\n";
+        let [file] = parse_files(chmod).try_into().unwrap();
+        assert_eq!(file.old_mode.as_deref(), Some("100644"));
+        assert_eq!(file.new_mode.as_deref(), Some("100755"));
+        assert_eq!(
+            file.metadata_summary().as_deref(),
+            Some("mode 100644 → 100755 (executable)")
+        );
+
+        let symlink =
+            "diff --git a/link b/link\nold mode 100644\nnew mode 120000\n";
+        let [file] = parse_files(symlink).try_into().unwrap();
+        assert_eq!(
+            file.metadata_summary().as_deref(),
+            Some("mode 100644 → 120000 (symlink)")
+        );
+
+        let empty_added =
+            "diff --git a/empty.txt b/empty.txt\nnew file mode 100644\n";
+        let [file] = parse_files(empty_added).try_into().unwrap();
+        assert_eq!(file.kind, ChangeKind::Added);
+        assert_eq!(file.new_mode.as_deref(), Some("100644"));
+        assert_eq!(
+            file.metadata_summary().as_deref(),
+            Some("Empty file added")
+        );
+
+        let empty_removed =
+            "diff --git a/gone.txt b/gone.txt\ndeleted file mode 100644\n";
+        let [file] = parse_files(empty_removed).try_into().unwrap();
+        assert_eq!(file.kind, ChangeKind::Removed);
+        assert_eq!(file.old_mode.as_deref(), Some("100644"));
+        assert_eq!(
+            file.metadata_summary().as_deref(),
+            Some("Empty file removed")
+        );
+    }
+
+    #[hegel::test(test_cases = 150)]
+    fn metadata_summary_reports_every_mode_change_and_empty_add_or_remove(
+        tc: hegel::TestCase,
+    ) {
+        use hegel::generators as gs;
+
+        let modes = [
+            None,
+            Some("100644"),
+            Some("100755"),
+            Some("120000"),
+            Some("160000"),
+        ];
+        let old_mode = tc.draw(gs::sampled_from(modes.to_vec()));
+        let new_mode = tc.draw(gs::sampled_from(modes.to_vec()));
+        let kind = match tc.draw(gs::integers::<u8>().max_value(2)) {
+            0 => ChangeKind::Added,
+            1 => ChangeKind::Modified,
+            _ => ChangeKind::Removed,
+        };
+        let file = FileDiff {
+            path: "f".to_owned(),
+            kind,
+            hunks: Vec::new(),
+            added: 0,
+            removed: 0,
+            binary: false,
+            old_mode: old_mode.map(str::to_owned),
+            new_mode: new_mode.map(str::to_owned),
+        };
+        let summary = file.metadata_summary();
+        if let (Some(old), Some(new)) = (old_mode, new_mode)
+            && old != new
+        {
+            let text = summary.expect("mode transition must have a summary");
+            assert!(text.contains(old) && text.contains(new), "{text}");
+        } else if matches!(kind, ChangeKind::Added | ChangeKind::Removed) {
+            assert!(
+                summary.is_some(),
+                "empty added/removed file must have a summary"
+            );
+        } else {
+            assert!(summary.is_none());
         }
     }
 }

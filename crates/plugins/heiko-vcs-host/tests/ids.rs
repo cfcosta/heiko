@@ -211,12 +211,16 @@ fn a_change_argument_is_read_as_the_rule_says(tc: TestCase) {
 enum PathReading {
     /// The repository path it names (`""` is the root).
     Inside(String),
+    Empty,
     Outside,
     NotInside,
 }
 
 fn path_reading(root: &Path, input: &str) -> PathReading {
-    let path = Path::new(input.trim());
+    if input.is_empty() {
+        return PathReading::Empty;
+    }
+    let path = Path::new(input);
     let relative = if path.is_absolute() {
         match path.strip_prefix(root) {
             Ok(rest) => rest.to_owned(),
@@ -247,6 +251,7 @@ fn path_arg(tc: &TestCase, root: String) -> String {
     let parts: Vec<&str> = tc.draw(
         gs::vecs(gs::sampled_from(vec![
             "a.txt", "dir", "sub", "b.txt", "c.txt", "é", "d.txt", ".", "..",
+            "   ", " a.txt ",
         ]))
         .max_size(4),
     );
@@ -278,6 +283,13 @@ fn a_path_argument_is_read_as_the_rule_says(tc: TestCase) {
         let input = tc.draw(path_arg(root.clone()));
         let result = repo.call("vcs_diff", json!({ "paths": [input] }));
         match path_reading(repo.dir.path(), &input) {
+            PathReading::Empty => {
+                let err = result.expect_err("empty");
+                assert!(
+                    err.contains("Path must not be empty"),
+                    "{input:?}: {err}"
+                );
+            }
             PathReading::Outside => {
                 let err = result.expect_err("outside");
                 assert!(

@@ -209,13 +209,25 @@ fn render_file_card(
         )
         .child(right);
 
+    let meta = file.metadata_summary();
     let (body_rows, omitted) = if file.binary {
-        (vec![quiet_well_row("Binary file.", t)], 0)
+        let mut rows = Vec::new();
+        if let Some(meta) = meta {
+            rows.push(quiet_well_row(&meta, t));
+        }
+        rows.push(quiet_well_row("Binary file.", t));
+        (rows, 0)
     } else if file.hunks.is_empty() {
-        (vec![quiet_well_row("No line changes.", t)], 0)
+        let label = meta.as_deref().unwrap_or("No line changes.");
+        (vec![quiet_well_row(label, t)], 0)
     } else {
         let lang = Lang::of_path(&file.path);
-        render_hunk_rows(&file.hunks, lang, budget, t)
+        let (mut rows, omitted) =
+            render_hunk_rows(&file.hunks, lang, budget, t);
+        if let Some(meta) = meta {
+            rows.insert(0, quiet_well_row(&meta, t));
+        }
+        (rows, omitted)
     };
 
     let card = col()

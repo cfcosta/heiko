@@ -814,6 +814,8 @@ mod tests {
             added: 1,
             removed: 0,
             binary: false,
+            old_mode: None,
+            new_mode: None,
         };
         let snapshot = ProjectWorkspaceSnapshot {
             project: ProjectId("proj-1".into()),

@@ -265,6 +265,8 @@ fn convert_vcs_diff(
         added: vcs_diff.added,
         removed: vcs_diff.removed,
         binary: vcs_diff.text.contains("Binary files "),
+        old_mode: None,
+        new_mode: None,
     });
     ui.path = vcs_diff.path.clone();
     ui.kind = vcs_diff.kind;

@@ -180,6 +180,11 @@ pub(crate) fn file_row(file: &FileDiff, name: Node, conflicted: bool) -> Node {
     }
     if file.binary {
         row.push(Node::quiet_mono("binary"));
+    } else if file.added == 0
+        && file.removed == 0
+        && let Some(meta) = file.metadata_summary()
+    {
+        row.push(Node::quiet_mono(meta));
     } else {
         row.push(Node::toned_mono(format!("+{}", file.added), Tone::Good));
         row.push(Node::toned_mono(format!("−{}", file.removed), Tone::Bad));

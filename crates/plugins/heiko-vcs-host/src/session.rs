@@ -587,9 +587,20 @@ pub(crate) fn repo_path(
     given_root: &Path,
     input: &str,
 ) -> Result<RepoPathBuf, VcsError> {
-    let path = Path::new(input.trim());
+    repo_path_from_roots(workspace.workspace_root(), given_root, input)
+}
+
+fn repo_path_from_roots(
+    workspace_root: &Path,
+    given_root: &Path,
+    input: &str,
+) -> Result<RepoPathBuf, VcsError> {
+    if input.is_empty() {
+        return Err(VcsError::EmptyPath);
+    }
+    let path = Path::new(input);
     let relative = if path.is_absolute() {
-        path.strip_prefix(workspace.workspace_root())
+        path.strip_prefix(workspace_root)
             .or_else(|_| path.strip_prefix(given_root))
             .map_err(|_| VcsError::OutsideRepo(input.to_owned()))?
     } else {
@@ -677,6 +688,132 @@ mod tests {
                 ),
                 "expected NotOurs, got {err:?} after {op_id:?}"
             );
+        });
+    }
+
+    #[hegel::test(test_cases = 200)]
+    fn repo_path_preserves_whitespace_and_only_explicit_root_matches_root(
+        tc: hegel::TestCase,
+    ) {
+        use hegel::generators as gs;
+
+        let root = Path::new("/tmp/heiko-repo-root");
+        let pieces: Vec<&str> = tc.draw(
+            gs::vecs(gs::sampled_from(vec![
+                "",
+                " ",
+                "   ",
+                "\t",
+                ".",
+                "./",
+                "..",
+                "/",
+                "foo.txt",
+                " padded.txt ",
+                "dir",
+            ]))
+            .min_size(0)
+            .max_size(4),
+        );
+        let input = pieces.concat();
+        let res = repo_path_from_roots(root, root, &input);
+        if input.is_empty() {
+            assert!(matches!(res, Err(VcsError::EmptyPath)));
+            return;
+        }
+        if let Ok(rp) = res {
+            if rp.is_root() {
+                // Only explicit root selectors (`.` / `./` / workspace root)
+                // may ever resolve to root — never whitespace-only or padded.
+                assert!(
+                    !input.chars().any(char::is_whitespace),
+                    "whitespace input {input:?} must never resolve to root"
+                );
+                assert!(
+                    input.split('/').all(|seg| seg.is_empty() || seg == "."),
+                    "non-root input {input:?} resolved to root"
+                );
+            } else {
+                // Leading/trailing spaces on path components must survive intact.
+                let internal = rp.as_internal_file_string();
+                if !input.contains('/') && input != "." && input != ".." {
+                    assert_eq!(internal, input);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn vcs_restore_rejects_empty_and_keeps_unrelated_files_for_whitespace() {
+        let dir = tempfile::tempdir().unwrap();
+        block_on_io(async {
+            let vcs = Vcs::init(dir.path(), Identity::default()).await.unwrap();
+            for name in ["a.txt", "b.txt", "c.txt"] {
+                std::fs::write(dir.path().join(name), "v1\n").unwrap();
+            }
+            vcs.call(|w| crate::ops::commit(w, "init".into(), None, None))
+                .await
+                .unwrap();
+            for name in ["a.txt", "b.txt", "c.txt"] {
+                std::fs::write(dir.path().join(name), "v2\n").unwrap();
+            }
+
+            // Empty string is rejected with a clear error.
+            let err = vcs
+                .call(|w| crate::ops::restore(w, vec![String::new()], None))
+                .await
+                .err()
+                .expect("empty path must error");
+            assert_eq!(
+                err.to_string(),
+                "Path must not be empty (pass \".\" to match everything)"
+            );
+
+            // Whitespace-only selector must NOT restore unrelated tracked files.
+            let report = vcs
+                .call(|w| crate::ops::restore(w, vec!["   ".into()], None))
+                .await
+                .unwrap();
+            assert_eq!(report.details["restored"].as_array().unwrap().len(), 0);
+            for name in ["a.txt", "b.txt", "c.txt"] {
+                assert_eq!(
+                    std::fs::read_to_string(dir.path().join(name)).unwrap(),
+                    "v2\n",
+                    "{name} must not be restored by whitespace selector"
+                );
+            }
+        });
+    }
+
+    #[test]
+    fn vcs_diff_preserves_padded_filename_whitespace() {
+        let dir = tempfile::tempdir().unwrap();
+        block_on_io(async {
+            let vcs = Vcs::init(dir.path(), Identity::default()).await.unwrap();
+            std::fs::write(dir.path().join(" padded.txt "), "before\n")
+                .unwrap();
+            std::fs::write(dir.path().join("other.txt"), "before\n").unwrap();
+            vcs.call(|w| crate::ops::commit(w, "init".into(), None, None))
+                .await
+                .unwrap();
+            std::fs::write(dir.path().join(" padded.txt "), "after\n").unwrap();
+            std::fs::write(dir.path().join("other.txt"), "after\n").unwrap();
+
+            let report = vcs
+                .call(|w| {
+                    crate::ops::diff(
+                        w,
+                        None,
+                        vec![" padded.txt ".into()],
+                        None,
+                        None,
+                    )
+                })
+                .await
+                .unwrap();
+            let files = report.details["files"].as_array().unwrap();
+            assert_eq!(files.len(), 1);
+            assert_eq!(files[0]["path"].as_str(), Some(" padded.txt "));
         });
     }
 }
