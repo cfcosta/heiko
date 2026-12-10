@@ -711,6 +711,15 @@ pub trait Repository: Send + Sync {
         name: &'a str,
     ) -> HostFuture<'a, anyhow::Result<()>>;
 
+    /// Materializes a fork workspace `name` on disk standing on `parent_run`'s
+    /// committed head (falling back to `trunk` when `parent_run` has no commits
+    /// in this repository).
+    fn ready_fork_workspace<'a>(
+        &'a self,
+        name: &'a str,
+        parent_run: &'a RunId,
+    ) -> HostFuture<'a, anyhow::Result<()>>;
+
     /// Lands a child's commits on its parent (ADR 0009), or says what
     /// landing them would do.
     fn land(&self, land: Land) -> HostFuture<'_, anyhow::Result<Landing>>;
@@ -938,6 +947,22 @@ pub trait Repository: Send + Sync {
         included_runs: Vec<RunId>,
     ) -> HostFuture<'_, anyhow::Result<UpdateFromMainOutcome>> {
         let _ = (project, dir, idle_runs, included_runs);
+        Box::pin(async {
+            anyhow::bail!("this repository does not support megamerge")
+        })
+    }
+
+    /// Force-rebases a single idle `run` onto `trunk` (materializing any
+    /// first-class conflict markers in `run`'s isolated workspace so `run` can
+    /// resolve them) and refreshes `M`. Returns `(conflicted_paths, status)`.
+    fn rebase_run_onto_main(
+        &self,
+        project: ProjectId,
+        dir: PathBuf,
+        run: RunId,
+        included_runs: Vec<RunId>,
+    ) -> HostFuture<'_, anyhow::Result<(Vec<String>, MegamergeStatus)>> {
+        let _ = (project, dir, run, included_runs);
         Box::pin(async {
             anyhow::bail!("this repository does not support megamerge")
         })

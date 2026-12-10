@@ -405,6 +405,7 @@ impl Host {
                 }
             }
             self.catalog_changed();
+            self.notify_all_project_megamerges();
         }
         (changed, joined)
     }

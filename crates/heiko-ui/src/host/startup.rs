@@ -231,6 +231,10 @@ impl Host {
         let slot_ids: Vec<RepoId> =
             slots.iter().map(|slot| slot.id.clone()).collect();
         let _permits = self.lock_repos_sorted(&slot_ids).await;
+        // Reconcile active projects' megamerge parents onto still-kept Root
+        // runs BEFORE `Repository::sweep` calls `abandon_beyond` on any
+        // crashed/discarded runs (ADR 0078 §3).
+        self.reconcile_megamerges_before_sweep_locked().await?;
         // What the checkouts hold, before what the store says: a run that
         // starts after is in neither.
         let mut held = Vec::new();

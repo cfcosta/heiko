@@ -1532,3 +1532,148 @@ fn update_from_main_with_tree_identical_rebase_syncs_colocated_git_head_and_stay
         updated.status.megamerge_commit_id
     );
 }
+
+#[test]
+fn move_to_zero_commit_fork_workspace_branches_off_parent_run_head() {
+    let home = tempfile::tempdir().unwrap();
+    let checkout = seeded_checkout(
+        home.path(),
+        &[("auth.rs", "main\n"), ("readme.md", "main\n")],
+    );
+    let project = project_id("proj-fork-route");
+    let mm_dir = megamerge_dir(home.path(), &project);
+
+    // `run-a` commits a change on `auth.rs`.
+    let (run_a, dir_a, vcs_a) = start_run(&checkout, "run-a");
+    let head_a = commit_in_run(
+        &vcs_a,
+        &run_a,
+        &dir_a,
+        &[("auth.rs", Some("from_run_a\n"))],
+        "feat: run-a auth",
+    );
+    let included = vec![run_a.clone()];
+    checkout
+        .refresh_megamerge(&project, &mm_dir, &included)
+        .unwrap();
+
+    // User modifies `auth.rs` in Workspace (which depends on `run-a`, not `trunk`),
+    // creates a brand-new 0-commit fork workspace off `head_a` (`Head::Run(fork_run)`
+    // does not exist yet!), and routes `megamerge@` onto `fork_run`.
+    std::fs::write(mm_dir.join("auth.rs"), "from_run_a_extended_on_fork\n")
+        .unwrap();
+    let fork_run = run_id("fork-of-a");
+    let _fork_vcs = checkout.add_workspace("fork-of-a", &head_a).unwrap();
+    let fork_dir = checkout.workspace_dir("fork-of-a");
+    assert_eq!(checkout.head(&Head::Run(fork_run.clone())).unwrap(), None);
+
+    let moved = checkout
+        .move_megamerge_to_run(
+            &project,
+            &mm_dir,
+            &fork_run,
+            Some(&fork_dir),
+            "feat: extend run-a on fork",
+            &included,
+        )
+        .unwrap();
+    let MoveToRunOutcome::Moved {
+        commit_id, status, ..
+    } = moved
+    else {
+        panic!("expected Moved onto 0-commit fork workspace, got {moved:?}");
+    };
+    assert_eq!(
+        checkout.parent_of(&commit_id).unwrap(),
+        Some(head_a),
+        "routed commit on 0-commit fork must sit directly on parent run's head"
+    );
+    assert!(status.dirty_changes.is_empty());
+    assert_eq!(
+        std::fs::read_to_string(fork_dir.join("auth.rs")).unwrap(),
+        "from_run_a_extended_on_fork\n"
+    );
+    // `M` merges only `included` Root runs, so `mm_dir` still shows `run-a`'s head
+    // until the fork lands!
+    assert_eq!(
+        std::fs::read_to_string(mm_dir.join("auth.rs")).unwrap(),
+        "from_run_a\n"
+    );
+}
+
+/// Pins the sixth edge case discovered by the Layer 1 `hegel` state machine:
+/// when `update_megamerge_from_main` rebases a clean idle run (`run-clean`)
+/// that had deleted `doc.md` alongside an already-advanced `origin/main` that
+/// also deleted `doc.md`, while a second idle run (`run-conflict`) modified
+/// `doc.md` on the older `main` and cannot rebase, `jj`'s automatic descendant
+/// rebase of `M` inside the run-rebase transaction must not obscure the
+/// pre-rebase `old_base` multiplicity when pruning a prior resolution on `M`.
+#[test]
+fn update_from_main_captures_pre_rebase_old_base_for_conflict_pruning() {
+    let home = tempfile::tempdir().unwrap();
+    let checkout = seeded_checkout(
+        home.path(),
+        &[("doc.md", "main\n"), ("other.rs", "main\n")],
+    );
+    let project = project_id("proj-pre-rebase-base");
+    let mm_dir = megamerge_dir(home.path(), &project);
+    let src = home.path().join("src");
+
+    // Both runs start on `trunk_0` (`doc.md = "main\n"`).
+    let (run_clean, dir_clean, vcs_clean) = start_run(&checkout, "run-clean");
+    let (run_conflict, dir_conflict, vcs_conflict) =
+        start_run(&checkout, "run-conflict");
+
+    // `run_clean` deletes `doc.md`; `run_conflict` edits `doc.md = "two\n"`.
+    commit_in_run(
+        &vcs_clean,
+        &run_clean,
+        &dir_clean,
+        &[("doc.md", None)],
+        "clean: delete doc.md",
+    );
+    commit_in_run(
+        &vcs_conflict,
+        &run_conflict,
+        &dir_conflict,
+        &[("doc.md", Some("two\n"))],
+        "conflict: edit doc.md",
+    );
+
+    // `origin/main` advances (`trunk_1`), also deleting `doc.md`!
+    std::fs::remove_file(src.join("doc.md")).unwrap();
+    git(&src, &["add", "-A"]);
+    git(&src, &["commit", "--quiet", "-m", "trunk_1: delete doc.md"]);
+    checkout.update(UpdateFrom::Clone(&src)).unwrap();
+
+    let included = vec![run_clean.clone(), run_conflict.clone()];
+    let before_res = checkout
+        .refresh_megamerge(&project, &mm_dir, &included)
+        .unwrap();
+    assert_eq!(before_res.conflicts.len(), 1);
+
+    // Resolve `doc.md` in `M` to `"res-2\n"`.
+    std::fs::write(mm_dir.join("doc.md"), "res-2\n").unwrap();
+    let resolved = checkout
+        .resolve_megamerge_from_working_copy(&project, &mm_dir, &included)
+        .unwrap();
+    assert!(resolved.conflicts.is_empty());
+
+    // Now run `update_megamerge_from_main`: `run_clean` rebases onto `trunk_1`
+    // (dropping `trunk_1` as a separate parent of `M` and changing `M`'s base
+    // conflict arity), while `run_conflict` conflicts with `trunk_1` on `doc.md`.
+    let updated = checkout
+        .update_megamerge_from_main(&project, &mm_dir, &included, &included)
+        .unwrap();
+    assert_eq!(updated.rebased_runs, vec![run_clean]);
+    assert_eq!(
+        updated.conflicted_runs,
+        vec![(run_conflict, vec!["doc.md".to_owned()])]
+    );
+    assert_eq!(updated.status.conflicts.len(), 1);
+    let on_disk = std::fs::read_to_string(mm_dir.join("doc.md")).unwrap();
+    assert!(
+        on_disk.contains("<<<<<<<"),
+        "pruned conflict must materialize conflict markers on disk, got {on_disk:?}"
+    );
+}

@@ -28,6 +28,16 @@ pub enum HostOut {
     },
     /// A plugin asked to open a URL in the system browser (e.g., OAuth).
     OpenUrl(String),
+    /// The Workspace screen asked to open a local terminal at `dir` (ADR 0078 §1).
+    OpenTerminal {
+        dir: PathBuf,
+    },
+    /// The Workspace screen asked to open a local editor at `dir` (and optional
+    /// `file` or `.code-workspace`, ADR 0078 §1).
+    OpenInEditor {
+        dir: PathBuf,
+        file: Option<PathBuf>,
+    },
     /// A landing left conflicts on `main` (desktop may show an OS notice).
     ConflictsOnMain {
         main: RunId,
@@ -930,6 +940,7 @@ fn recover_in_background(host: &Arc<Host>, slots: Vec<RepoSlot>, out: &OutTx) {
             send_update(&out, HostUpdate::LandingFinished(record));
         }
         drain_all_in_background(&host_ref, &out);
+        host_ref.notify_all_project_megamerges();
         for slot in slots.iter().filter(|slot| slot.local.is_none()) {
             update_in_background(&host_ref, &slot.name, false, &out);
         }
@@ -1775,24 +1786,284 @@ fn handle_workspace_event(
             }
         }
         WorkspaceEvent::Cancel { run } => handler.cancel(run),
+        WorkspaceEvent::SetRunWorkspaceExcluded {
+            project,
+            run,
+            excluded,
+        } => {
+            handler
+                .project_state(project)
+                .desired_excluded
+                .lock()
+                .expect("not poisoned")
+                .insert(run.clone(), *excluded);
+            let (project, run, excluded) =
+                (project.clone(), run.clone(), *excluded);
+            spawn_host_job(
+                handler,
+                out,
+                async move |host| {
+                    host.set_run_workspace_excluded(&project, &run, excluded)
+                        .await
+                        .map(drop)
+                },
+                |(), _| {},
+                alert_handler("Could not update Workspace run membership"),
+            );
+        }
+        WorkspaceEvent::RefreshProjectWorkspace { project } => {
+            let project = project.clone();
+            spawn_host_job(
+                handler,
+                out,
+                async move |host| {
+                    host.refresh_project_megamerge(&project).await.map(drop)
+                },
+                |(), _| {},
+                |error, _| {
+                    eprintln!("heiko-ui: cannot refresh Workspace: {error}");
+                },
+            );
+        }
+        WorkspaceEvent::MoveWorkspaceToRun {
+            project,
+            target_run,
+            title,
+        } => {
+            let (project, target_run, title) =
+                (project.clone(), target_run.clone(), title.clone());
+            spawn_host_job(
+                handler,
+                out,
+                async move |host| {
+                    host.move_project_workspace_to_run(
+                        &project,
+                        &target_run,
+                        &title,
+                    )
+                    .await
+                    .map(drop)
+                },
+                |(), _| {},
+                alert_handler("Could not move changes to the run"),
+            );
+        }
+        WorkspaceEvent::CancelQueuedWorkspaceRoute { project } => {
+            let project = project.clone();
+            spawn_host_job(
+                handler,
+                out,
+                async move |host| {
+                    host.cancel_queued_workspace_route(&project).await.map(drop)
+                },
+                |(), _| {},
+                alert_handler("Could not cancel queued route"),
+            );
+        }
+        WorkspaceEvent::StartRunFromWorkspace {
+            project,
+            title,
+            model,
+        } => {
+            let (project, title, model) =
+                (project.clone(), title.clone(), model.clone());
+            spawn_host_job(
+                handler,
+                out,
+                async move |host| {
+                    host.start_run_from_project_workspace(
+                        &project, &title, &model,
+                    )
+                    .await
+                },
+                move |(view, _snap), out| {
+                    if let Some(view) = view {
+                        send_update(out, HostUpdate::Run(Box::new(view)));
+                    }
+                },
+                alert_handler("Could not start a new run from Workspace"),
+            );
+        }
+        WorkspaceEvent::ForkRunFromWorkspaceDependency {
+            project,
+            parent_run,
+            title,
+            model,
+        } => {
+            let (project, parent_run, title, model) = (
+                project.clone(),
+                parent_run.clone(),
+                title.clone(),
+                model.clone(),
+            );
+            spawn_host_job(
+                handler,
+                out,
+                async move |host| {
+                    host.fork_run_from_workspace_dependency(
+                        &project,
+                        &parent_run,
+                        &title,
+                        &model,
+                    )
+                    .await
+                },
+                move |(view, _snap), out| {
+                    if let Some(view) = view {
+                        send_update(out, HostUpdate::Run(Box::new(view)));
+                    }
+                },
+                alert_handler("Could not fork from the sibling run"),
+            );
+        }
+        WorkspaceEvent::DismissWorkspaceDependency { project } => {
+            let project = project.clone();
+            spawn_host_job(
+                handler,
+                out,
+                async move |host| {
+                    host.dismiss_workspace_dependency(&project).await.map(drop)
+                },
+                |(), _| {},
+                |_, _| {},
+            );
+        }
+        WorkspaceEvent::DiscardWorkspaceEdits { project } => {
+            let project = project.clone();
+            spawn_host_job(
+                handler,
+                out,
+                async move |host| {
+                    host.discard_project_workspace_edits(&project)
+                        .await
+                        .map(drop)
+                },
+                |(), _| {},
+                alert_handler("Could not discard Workspace changes"),
+            );
+        }
+        WorkspaceEvent::UpdateProjectFromMain { project } => {
+            let project = project.clone();
+            spawn_host_job(
+                handler,
+                out,
+                async move |host| {
+                    host.update_project_from_main(&project).await.map(drop)
+                },
+                |(), _| {},
+                alert_handler("Could not update Workspace from main"),
+            );
+        }
+        WorkspaceEvent::RebaseConflictedWorkspaceRun { project, run } => {
+            let (project, job_run, resolve_run) =
+                (project.clone(), run.clone(), run.clone());
+            let resolver = handler.clone();
+            spawn_host_job(
+                handler,
+                out,
+                async move |host| {
+                    host.rebase_conflicted_workspace_run(&project, &job_run)
+                        .await
+                },
+                move |(conflicts, _snap), out| {
+                    if !conflicts.is_empty() {
+                        let prompt = format!(
+                            "Your branch was rebased onto the updated `main` branch and now has conflict markers in: {}. Resolve the conflicts cleanly and commit with `vcs_commit`.",
+                            conflicts.join(", ")
+                        );
+                        resolve_main(&resolver, &resolve_run, prompt, out);
+                    }
+                },
+                alert_handler("Could not rebase the run onto main"),
+            );
+        }
+        WorkspaceEvent::ResolveWorkspaceConflictsWithAgent {
+            project,
+            model,
+        } => {
+            let (project, model) = (project.clone(), model.clone());
+            spawn_host_job(
+                handler,
+                out,
+                async move |host| {
+                    host.resolve_project_workspace_with_agent(&project, &model)
+                        .await
+                        .map(drop)
+                },
+                |(), _| {},
+                alert_handler("Could not resolve Workspace conflicts"),
+            );
+        }
+        WorkspaceEvent::LoadProjectWorkspaceFileDiff {
+            project,
+            repo,
+            path,
+        } => {
+            let (job_project, job_repo, job_path) =
+                (project.clone(), repo.clone(), path.clone());
+            let (project, repo, path) =
+                (project.clone(), repo.clone(), path.clone());
+            spawn_host_job(
+                handler,
+                out,
+                async move |host| {
+                    host.load_project_workspace_file_diff(
+                        &job_project,
+                        &job_repo,
+                        &job_path,
+                    )
+                    .await
+                },
+                move |diff, out| {
+                    send_update(
+                        out,
+                        HostUpdate::ProjectWorkspaceFileDiff {
+                            project,
+                            repo,
+                            path,
+                            diff,
+                        },
+                    );
+                },
+                |error, _| {
+                    eprintln!("heiko-ui: cannot load Workspace diff: {error}");
+                },
+            );
+        }
+        WorkspaceEvent::OpenProjectTerminal { project, repo } => {
+            let (project, repo) = (project.clone(), repo.clone());
+            spawn_host_job(
+                handler,
+                out,
+                async move |host| {
+                    host.resolve_project_terminal_dir(&project, repo.as_deref())
+                        .await
+                },
+                |dir, out| {
+                    let _ = out.send(HostOut::OpenTerminal { dir });
+                },
+                alert_handler("Could not open terminal in Workspace"),
+            );
+        }
+        WorkspaceEvent::OpenProjectInEditor { project, file } => {
+            let (project, file) = (project.clone(), file.clone());
+            spawn_host_job(
+                handler,
+                out,
+                async move |host| {
+                    host.resolve_project_editor_target(&project, file.as_ref())
+                        .await
+                },
+                |(dir, file), out| {
+                    let _ = out.send(HostOut::OpenInEditor { dir, file });
+                },
+                alert_handler("Could not open Workspace in editor"),
+            );
+        }
         WorkspaceEvent::PluginCall { .. }
         | WorkspaceEvent::AskViews(_)
         | WorkspaceEvent::DropViews(_)
-        | WorkspaceEvent::Pair(_)
-        | WorkspaceEvent::SetRunWorkspaceExcluded { .. }
-        | WorkspaceEvent::RefreshProjectWorkspace { .. }
-        | WorkspaceEvent::MoveWorkspaceToRun { .. }
-        | WorkspaceEvent::CancelQueuedWorkspaceRoute { .. }
-        | WorkspaceEvent::StartRunFromWorkspace { .. }
-        | WorkspaceEvent::ForkRunFromWorkspaceDependency { .. }
-        | WorkspaceEvent::DismissWorkspaceDependency { .. }
-        | WorkspaceEvent::DiscardWorkspaceEdits { .. }
-        | WorkspaceEvent::UpdateProjectFromMain { .. }
-        | WorkspaceEvent::RebaseConflictedWorkspaceRun { .. }
-        | WorkspaceEvent::ResolveWorkspaceConflictsWithAgent { .. }
-        | WorkspaceEvent::LoadProjectWorkspaceFileDiff { .. }
-        | WorkspaceEvent::OpenProjectTerminal { .. }
-        | WorkspaceEvent::OpenProjectInEditor { .. } => {}
+        | WorkspaceEvent::Pair(_) => {}
     }
 }
 
@@ -1824,6 +2095,11 @@ impl Host {
         };
 
         show_catalogs(&host, &out_tx, closed.clone());
+        super::megamerge::spawn_megamerge_workers(
+            &host,
+            &out_tx,
+            closed.clone(),
+        );
 
         // Load past runs and shipped PR sets from SQLite.
         {
@@ -1944,8 +2220,31 @@ impl Host {
                         }
                         continue;
                     }
-                    if matches!(event, RunEvent::RunEnd { .. }) {
+                    if let RunEvent::RunEnd { run, .. } = &event {
                         host_ref.catalog_changed();
+                        if !host_ref.is_sub_agent(run) {
+                            let run_for_mm = run.clone();
+                            let counted = host_ref.job();
+                            host_ref.spawn(async move |drainer| {
+                                let _counted = counted;
+                                if let Err(error) = drainer
+                                    .drain_queued_workspace_routes_for_run(
+                                        &run_for_mm,
+                                    )
+                                    .await
+                                {
+                                    eprintln!(
+                                        "heiko-ui: cannot drain queued Workspace route for {}: {error:#}",
+                                        run_for_mm.0
+                                    );
+                                }
+                                if let Some(proj) =
+                                    drainer.project_of_run(&run_for_mm).await
+                                {
+                                    drainer.notify_project_megamerge(&proj);
+                                }
+                            });
+                        }
                     }
                     if let RunEvent::TurnEnd { run, .. } = &event
                         && host_ref.keeps_pushing(run)

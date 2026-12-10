@@ -14,6 +14,7 @@ mod host;
 mod issues_model;
 mod kernel;
 mod landings_at_once_model;
+mod megamerge;
 mod notify;
 mod perf;
 mod phone_views;

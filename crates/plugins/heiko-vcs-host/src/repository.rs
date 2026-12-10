@@ -424,6 +424,27 @@ impl vcs::Repository for JjRepository {
         })
     }
 
+    fn ready_fork_workspace<'a>(
+        &'a self,
+        name: &'a str,
+        parent_run: &'a RunId,
+    ) -> HostFuture<'a, anyhow::Result<()>> {
+        Box::pin(async move {
+            let name = name.to_owned();
+            let parent_run = parent_run.clone();
+            self.checkout
+                .run(move |checkout| {
+                    let base = match checkout.head(&Head::Run(parent_run))? {
+                        Some(head) => head,
+                        None => checkout.trunk()?,
+                    };
+                    checkout.add_workspace(&name, &base)?;
+                    anyhow::Ok(())
+                })
+                .await
+        })
+    }
+
     fn land(&self, land: Land) -> HostFuture<'_, anyhow::Result<Landing>> {
         Box::pin(async move {
             let head = self.head(land.onto).await?;
@@ -788,6 +809,21 @@ impl vcs::Repository for JjRepository {
                     idle_runs,
                     included_runs,
                 )
+                .await?)
+        })
+    }
+
+    fn rebase_run_onto_main(
+        &self,
+        project: ProjectId,
+        dir: PathBuf,
+        run: RunId,
+        included_runs: Vec<RunId>,
+    ) -> HostFuture<'_, anyhow::Result<(Vec<String>, MegamergeStatus)>> {
+        Box::pin(async move {
+            Ok(self
+                .checkout
+                .rebase_run_onto_main(project, dir, run, included_runs)
                 .await?)
         })
     }

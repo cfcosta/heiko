@@ -163,15 +163,30 @@ fn recompute_megamerge_tree(
 ) -> Result<(MergedTree, Vec<RunId>), VcsError> {
     let old_parents = block_on(old_m.parents())?;
     let old_base = block_on(merge_commit_trees(repo, &old_parents))?;
+    recompute_megamerge_tree_from_old_base(
+        repo,
+        &old_base,
+        &old_m.tree(),
+        desired,
+        claim_semantic_runs,
+    )
+}
+
+fn recompute_megamerge_tree_from_old_base(
+    repo: &dyn Repo,
+    old_base: &MergedTree,
+    old_m_tree: &MergedTree,
+    desired: &DesiredParents,
+    claim_semantic_runs: &[RunId],
+) -> Result<(MergedTree, Vec<RunId>), VcsError> {
     let new_base = block_on(merge_commit_trees(repo, &desired.parent_commits))?;
 
-    if old_m.tree().tree_ids() == old_base.tree_ids() {
+    if old_m_tree.tree_ids() == old_base.tree_ids() {
         return Ok((new_base, Vec::new()));
     }
 
-    let old_m_tree = old_m.tree();
     let diffs = block_on(async {
-        let mut stream = old_base.diff(&old_m_tree, &EverythingMatcher);
+        let mut stream = old_base.diff(old_m_tree, &EverythingMatcher);
         let mut out = Vec::new();
         while let Some(entry) = stream.next().await {
             let values = entry.values?;
@@ -210,8 +225,8 @@ fn recompute_megamerge_tree(
             let rebased = ensure_rebased_full(
                 &mut rebased_full,
                 &new_base,
-                &old_base,
-                &old_m_tree,
+                old_base,
+                old_m_tree,
             )?;
             let rebased_val = block_on(rebased.path_value(&path))?;
             if let Ok(resolved) = rebased_val.into_resolved() {
@@ -225,8 +240,8 @@ fn recompute_megamerge_tree(
             let rebased = ensure_rebased_full(
                 &mut rebased_full,
                 &new_base,
-                &old_base,
-                &old_m_tree,
+                old_base,
+                old_m_tree,
             )?;
             let rebased_val = block_on(rebased.path_value(&path))?;
             if let Ok(resolved) = rebased_val.into_resolved() {
@@ -243,6 +258,27 @@ fn recompute_megamerge_tree(
         Vec::new()
     };
     Ok((new_tree, kept_semantic))
+}
+
+/// Captures `(old_base, old_m_tree, claim_semantic_runs)` before a run-rebasing
+/// transaction (`update_megamerge_from_main` or `rebase_run_onto_main`) so
+/// `jj`'s automatic descendant rebase of `M` cannot obscure the true pre-rebase
+/// `old_base` during conflict/semantic pruning.
+fn capture_pre_rebase_m(
+    repo: &ReadonlyRepo,
+    project: &ProjectId,
+    dir: &Path,
+) -> Result<Option<(MergedTree, MergedTree, Vec<RunId>)>, VcsError> {
+    if !crate::workspace_init::is_made(dir) {
+        return Ok(None);
+    }
+    let (Some(old_m), claim_semantic) = resolve_existing_m(repo, project, dir)?
+    else {
+        return Ok(None);
+    };
+    let old_parents = block_on(old_m.parents())?;
+    let old_base = block_on(merge_commit_trees(repo, &old_parents))?;
+    Ok(Some((old_base, old_m.tree(), claim_semantic)))
 }
 
 fn ensure_rebased_full<'a>(
@@ -468,18 +504,33 @@ fn resolve_existing_m(
 }
 
 /// Base commit for minting a routed commit onto `target_run`: `target_run`'s
-/// committed head when it is ahead of `trunk`, else `trunk` (including when a
-/// 0-commit run's workspace was opened or snapshotted on an older `trunk`
-/// before `origin/main` advanced).
+/// committed head when it is ahead of `trunk`, else its workspace's `@-` when
+/// ahead of `trunk` (e.g. a 0-commit `Fork` branched off a sibling run), else
+/// `trunk` (including when a 0-commit `Root` run's workspace was opened on an
+/// older `trunk` before `origin/main` advanced).
 fn target_run_base_id(
+    checkout: &CheckoutRepo,
     repo: &ReadonlyRepo,
     trunk_id: &CommitId,
     target_run: &RunId,
+    target_run_dir: Option<&Path>,
 ) -> Result<CommitId, VcsError> {
     if let Some(head_id) = heads::run_head_id(repo, &target_run.0)?
         && !block_on(repo.index().is_ancestor(&head_id, trunk_id))?
     {
         return Ok(head_id);
+    }
+    if let Some((ws_name, _)) =
+        find_run_workspace(checkout, repo, target_run, target_run_dir)?
+        && let Some(wc_id) = repo.view().get_wc_commit_id(&ws_name)
+    {
+        let wc = repo.store().get_commit(wc_id)?;
+        if let Some(parent_id) = wc.parent_ids().first()
+            && *parent_id != *repo.store().root_commit_id()
+            && !block_on(repo.index().is_ancestor(parent_id, trunk_id))?
+        {
+            return Ok(parent_id.clone());
+        }
     }
     Ok(trunk_id.clone())
 }
@@ -667,6 +718,16 @@ impl CheckoutRepo {
         dir: &Path,
         included_runs: &[RunId],
     ) -> Result<MegamergeStatus, VcsError> {
+        self.refresh_megamerge_with_prior(project, dir, included_runs, None)
+    }
+
+    fn refresh_megamerge_with_prior(
+        &self,
+        project: &ProjectId,
+        dir: &Path,
+        included_runs: &[RunId],
+        prior_m: Option<&(MergedTree, MergedTree, Vec<RunId>)>,
+    ) -> Result<MegamergeStatus, VcsError> {
         let ws_name = megamerge_workspace_name(project);
         let ws_name_buf = WorkspaceNameBuf::from(&ws_name);
 
@@ -781,16 +842,32 @@ impl CheckoutRepo {
                             .is_ancestor(old_m.id(), before.wc.id()),
                     )?
                 {
-                    let (new_m_tree, kept_semantic) = recompute_megamerge_tree(
-                        before.repo.as_ref(),
-                        &old_m,
-                        &desired,
-                        &claim_semantic,
-                    )?;
+                    let (new_m_tree, kept_semantic) = match prior_m {
+                        Some((prior_base, prior_m_tree, prior_semantic)) => {
+                            recompute_megamerge_tree_from_old_base(
+                                before.repo.as_ref(),
+                                prior_base,
+                                prior_m_tree,
+                                &desired,
+                                prior_semantic,
+                            )?
+                        }
+                        None => recompute_megamerge_tree(
+                            before.repo.as_ref(),
+                            &old_m,
+                            &desired,
+                            &claim_semantic,
+                        )?,
+                    };
+                    let effective_claim_semantic = prior_m
+                        .map_or(claim_semantic.as_slice(), |(_, _, s)| {
+                            s.as_slice()
+                        });
                     if old_m.parent_ids() == desired.parent_ids.as_slice()
                         && old_m.tree().tree_ids() == new_m_tree.tree_ids()
                     {
-                        if kept_semantic != claim_semantic {
+                        if kept_semantic.as_slice() != effective_claim_semantic
+                        {
                             heads::claim_megamerge(
                                 dir,
                                 project,
@@ -1202,8 +1279,13 @@ impl CheckoutRepo {
             .collect();
 
         let trunk_id = self.trunk_commit_id(&before.repo);
-        let target_base_id =
-            target_run_base_id(&before.repo, &trunk_id, target_run)?;
+        let target_base_id = target_run_base_id(
+            self,
+            &before.repo,
+            &trunk_id,
+            target_run,
+            None,
+        )?;
         let target_base = before.repo.store().get_commit(&target_base_id)?;
 
         let merged_onto_target =
@@ -1317,8 +1399,13 @@ impl CheckoutRepo {
                 changes.into_iter().map(|c| c.path).collect();
 
             let trunk_id = self.trunk_commit_id(&before.repo);
-            let target_base_id =
-                target_run_base_id(&before.repo, &trunk_id, target_run)?;
+            let target_base_id = target_run_base_id(
+                self,
+                &before.repo,
+                &trunk_id,
+                target_run,
+                target_run_dir,
+            )?;
             let target_base =
                 before.repo.store().get_commit(&target_base_id)?;
 
@@ -1423,11 +1510,17 @@ impl CheckoutRepo {
                 &desired,
                 &claim_semantic,
             )?;
-            let new_m = session::write_commit(&mut tx, |r| {
-                r.rewrite_commit(&old_m)
-                    .set_parents(desired.parent_ids.clone())
-                    .set_tree(new_m_tree.clone())
-            })?;
+            let new_m = if old_m.parent_ids() == desired.parent_ids.as_slice()
+                && old_m.tree().tree_ids() == new_m_tree.tree_ids()
+            {
+                old_m.clone()
+            } else {
+                session::write_commit(&mut tx, |r| {
+                    r.rewrite_commit(&old_m)
+                        .set_parents(desired.parent_ids.clone())
+                        .set_tree(new_m_tree.clone())
+                })?
+            };
             let new_wc = session::write_commit(&mut tx, |r| {
                 r.new_commit(vec![new_m.id().clone()], new_m.tree())
             })?;
@@ -1757,6 +1850,7 @@ impl CheckoutRepo {
         let megamerge_ws_name = megamerge_workspace_name(project);
         let mut rebased_runs = Vec::new();
         let mut conflicted_runs = Vec::new();
+        let mut prior_m = None;
 
         {
             let lock = self.lock()?;
@@ -1845,6 +1939,7 @@ impl CheckoutRepo {
             }
 
             if !clean_roots.is_empty() {
+                prior_m = capture_pre_rebase_m(&repo, project, dir)?;
                 let wc_before: BTreeMap<WorkspaceNameBuf, CommitId> =
                     repo.view().wc_commit_ids().clone();
                 let mut tx = repo.start_transaction();
@@ -1890,12 +1985,125 @@ impl CheckoutRepo {
             }
         }
 
-        let status = self.refresh_megamerge(project, dir, included_runs)?;
+        let status = self.refresh_megamerge_with_prior(
+            project,
+            dir,
+            included_runs,
+            prior_m.as_ref(),
+        )?;
         Ok(UpdateFromMainOutcome {
             rebased_runs,
             conflicted_runs,
             status,
         })
+    }
+
+    /// Force-rebases a single idle `run` onto `trunk`, freshening `run`'s
+    /// workspace (materializing any Jujutsu conflict markers on disk so `run`
+    /// can resolve them) and refreshing `M`.
+    pub fn rebase_run_onto_main(
+        &self,
+        project: &ProjectId,
+        dir: &Path,
+        run: &RunId,
+        included_runs: &[RunId],
+    ) -> Result<(Vec<String>, MegamergeStatus), VcsError> {
+        let megamerge_ws_name = megamerge_workspace_name(project);
+        let mut conflicts = Vec::new();
+        let mut prior_m = None;
+        {
+            let lock = self.lock()?;
+            let git = lock.git()?;
+            let initial_repo = self.load_to_write(&git)?;
+            if let Some((_, ws_dir)) =
+                find_run_workspace(self, &initial_repo, run, None)?
+            {
+                freshen_workspace_on_disk(self, &ws_dir, &git)?;
+            }
+
+            let repo = self.load()?;
+            let trunk_id = self.trunk_commit_id(&repo);
+            if let Some(head_id) = heads::run_head_id(&repo, &run.0)? {
+                let range = graph::commits_between(
+                    repo.as_ref(),
+                    std::slice::from_ref(&trunk_id),
+                    &head_id,
+                )?;
+                if !range.is_empty() {
+                    let roots = graph::roots_of_range(repo.as_ref(), &range)?;
+                    let mut already_on_trunk = true;
+                    for root in &roots {
+                        if !block_on(
+                            repo.index().is_ancestor(&trunk_id, root.id()),
+                        )? {
+                            already_on_trunk = false;
+                            break;
+                        }
+                    }
+                    if !already_on_trunk {
+                        prior_m = capture_pre_rebase_m(&repo, project, dir)?;
+                        let wc_before: BTreeMap<WorkspaceNameBuf, CommitId> =
+                            repo.view().wc_commit_ids().clone();
+                        let mut tx = repo.start_transaction();
+                        land::rebase_roots_onto(&mut tx, roots, &trunk_id)?;
+                        if let Some((_, ws_dir)) =
+                            find_run_workspace(self, &repo, run, None)?
+                            && crate::workspace_init::is_made(&ws_dir)
+                        {
+                            land::save_moved_onto_at(&ws_dir, &trunk_id)?;
+                        }
+                        let after_repo = crate::colocate::commit(
+                            tx,
+                            "rebase run onto main",
+                            &git,
+                        )?;
+                        let mut stale_dirs = Vec::new();
+                        for (ws_name, new_wc_id) in
+                            after_repo.view().wc_commit_ids()
+                        {
+                            if ws_name.as_str() == self.main_workspace()
+                                || ws_name.as_str() == megamerge_ws_name
+                            {
+                                continue;
+                            }
+                            if wc_before.get(ws_name) != Some(new_wc_id)
+                                && let Some(ws_dir) = after_repo
+                                    .loader()
+                                    .workspace_store()
+                                    .get_workspace_path(ws_name)?
+                            {
+                                stale_dirs.push(ws_dir);
+                            }
+                        }
+                        stale_dirs.sort();
+                        stale_dirs.dedup();
+                        for ws_dir in stale_dirs {
+                            freshen_workspace_on_disk(self, &ws_dir, &git)?;
+                        }
+                        let final_repo = self.load()?;
+                        if let Some((ws_name, _)) =
+                            find_run_workspace(self, &final_repo, run, None)?
+                        {
+                            let wc = session::wc_commit(&final_repo, &ws_name)?;
+                            conflicts = graph::conflict_paths(&wc);
+                        } else if let Some(new_head_id) =
+                            heads::run_head_id(&final_repo, &run.0)?
+                        {
+                            let commit =
+                                final_repo.store().get_commit(&new_head_id)?;
+                            conflicts = graph::conflict_paths(&commit);
+                        }
+                    }
+                }
+            }
+        }
+        let status = self.refresh_megamerge_with_prior(
+            project,
+            dir,
+            included_runs,
+            prior_m.as_ref(),
+        )?;
+        Ok((conflicts, status))
     }
 
     /// Detaches `dropping_run` from `project`'s megamerge parents *before*
@@ -2078,6 +2286,20 @@ impl Checkout {
                 &idle_runs,
                 &included_runs,
             )
+        })
+        .await
+    }
+
+    /// Async wrapper around [`CheckoutRepo::rebase_run_onto_main`].
+    pub async fn rebase_run_onto_main(
+        &self,
+        project: ProjectId,
+        dir: PathBuf,
+        run: RunId,
+        included_runs: Vec<RunId>,
+    ) -> Result<(Vec<String>, MegamergeStatus), VcsError> {
+        self.run(move |checkout| {
+            checkout.rebase_run_onto_main(&project, &dir, &run, &included_runs)
         })
         .await
     }

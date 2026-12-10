@@ -377,6 +377,25 @@ pub fn run_headless_mirror(
                         HostOut::OpenUrl(url) => {
                             println!("heiko serve: open in browser: {url}");
                         }
+                        HostOut::OpenTerminal { dir } => {
+                            println!(
+                                "heiko serve: open terminal: {}",
+                                dir.display()
+                            );
+                        }
+                        HostOut::OpenInEditor { dir, file } => {
+                            match file {
+                                Some(f) => println!(
+                                    "heiko serve: open in editor: {} ({})",
+                                    f.display(),
+                                    dir.display()
+                                ),
+                                None => println!(
+                                    "heiko serve: open in editor: {}",
+                                    dir.display()
+                                ),
+                            }
+                        }
                         HostOut::ConflictsOnMain { main, repo, files } => {
                             eprintln!(
                                 "heiko serve: conflicts on {repo} ({}): {}",
@@ -809,7 +828,9 @@ mod tests {
         let mut child_alive = true;
         for step in 0..steps {
             let now = shared_now.load(Ordering::Relaxed);
-            let update = match tc.draw(gs::integers::<u8>().min_value(0).max_value(5)) {
+            let update = match tc
+                .draw(gs::integers::<u8>().min_value(0).max_value(5))
+            {
                 0 => HostUpdate::Event(RunEvent::TextDelta {
                     run: main_id.clone(),
                     parent: None,
@@ -848,7 +869,11 @@ mod tests {
             ws.apply(&update, now);
 
             shared_now.fetch_add(1_000, Ordering::Relaxed);
-            assert_eq!(headless.synced(), &ws.synced, "step {step} full Synced");
+            assert_eq!(
+                headless.synced(),
+                &ws.synced,
+                "step {step} full Synced"
+            );
             assert_eq!(
                 headless.class_b_merkle_for("phone-1").runs.root(),
                 ClassBMerkle::from_synced(&ws.synced, &Default::default())
@@ -1218,7 +1243,8 @@ mod tests {
         fn apply_update(&mut self, label: &str, update: HostUpdate) {
             use std::sync::atomic::Ordering;
 
-            let now = self.shared_now.fetch_add(1_000, Ordering::Relaxed) + 1_000;
+            let now =
+                self.shared_now.fetch_add(1_000, Ordering::Relaxed) + 1_000;
             self.ws_closes.clear();
             self.headless_feeds.lock().unwrap().clear();
 
@@ -1243,7 +1269,8 @@ mod tests {
         fn apply_streamed(&mut self, label: &str, event: RunEvent) {
             use std::sync::atomic::Ordering;
 
-            let now = self.shared_now.fetch_add(1_000, Ordering::Relaxed) + 1_000;
+            let now =
+                self.shared_now.fetch_add(1_000, Ordering::Relaxed) + 1_000;
             self.ws_closes.clear();
             self.headless_feeds.lock().unwrap().clear();
 

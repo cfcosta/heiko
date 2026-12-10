@@ -1181,6 +1181,14 @@ fn apply_host_out(state: &mut RuneShellState, out: HostOut) -> bool {
             execute_desktop_action(&DesktopAction::OpenUrl(url));
             false
         }
+        HostOut::OpenTerminal { dir } => {
+            execute_desktop_action(&DesktopAction::OpenTerminal { dir });
+            false
+        }
+        HostOut::OpenInEditor { dir, file } => {
+            execute_desktop_action(&DesktopAction::OpenInEditor { dir, file });
+            false
+        }
         HostOut::ConflictsOnMain { .. } => false,
     }
 }

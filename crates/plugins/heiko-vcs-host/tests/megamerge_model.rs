@@ -798,6 +798,118 @@ impl MegamergeMachine {
         self.refresh_repo(&tc, repo_idx);
     }
 
+    /// Creates a 0-commit `Fork` workspace off an open `Root` run's committed
+    /// head (`Head::Run(fork)` unset) and routes `megamerge@` edits onto it,
+    /// verifying `target_run_base_id` resolves `@-` (`Head::Run(parent)`) rather
+    /// than falling back to `trunk`.
+    #[rule(weight = 2)]
+    fn route_workspace_to_zero_commit_fork(&mut self, tc: TestCase) {
+        let headed_open: Vec<usize> = self
+            .open_runs()
+            .into_iter()
+            .filter(|&idx| {
+                self.runs[idx].included
+                    && (0..self.repos.len()).any(|r| {
+                        let rs = &self.runs[idx].per_repo[r];
+                        !rs.stack.is_empty()
+                            && !is_commit_ancestor(
+                                &self.repos[r].commits,
+                                rs.head_index(),
+                                self.repos[r].trunk,
+                            )
+                    })
+            })
+            .collect();
+        tc.assume(!headed_open.is_empty());
+        let run_idx = tc.draw(gs::sampled_from(headed_open));
+        let repo_candidates: Vec<usize> = (0..self.repos.len())
+            .filter(|&r| {
+                let rs = &self.runs[run_idx].per_repo[r];
+                !rs.stack.is_empty()
+                    && !is_commit_ancestor(
+                        &self.repos[r].commits,
+                        rs.head_index(),
+                        self.repos[r].trunk,
+                    )
+            })
+            .collect();
+        let repo_idx = tc.draw(gs::sampled_from(repo_candidates));
+        self.model_snapshot_mm(&tc, repo_idx);
+        tc.assume(
+            self.repos[repo_idx].mm_wc_seen != self.repos[repo_idx].m_tree,
+        );
+
+        self.fork_counter += 1;
+        let fork_name = format!("fork-route-{}", self.fork_counter);
+        let fork_run_id = RunId(fork_name.as_str().into());
+        let parent_head_idx =
+            self.runs[run_idx].per_repo[repo_idx].head_index();
+        let parent_head_hex = self.repos[repo_idx].commits[parent_head_idx]
+            .commit_id
+            .clone();
+        let parent_head_tree =
+            self.repos[repo_idx].commits[parent_head_idx].tree.clone();
+
+        let _fork_vcs = self.repos[repo_idx]
+            .checkout
+            .add_workspace(&fork_name, &parent_head_hex)
+            .unwrap();
+        let fork_dir = self.repos[repo_idx].checkout.workspace_dir(&fork_name);
+
+        let merged = rebase_tree(
+            &parent_head_tree,
+            &self.repos[repo_idx].m_tree,
+            &self.repos[repo_idx].mm_wc_seen,
+        );
+        let has_new_conflict = PATHS.iter().any(|path| {
+            let after = get(&merged, path);
+            let before = get(&parent_head_tree, path);
+            after.value().is_none() && after != before
+        });
+
+        let included = self.included_run_ids();
+        let outcome = self.repos[repo_idx]
+            .checkout
+            .move_megamerge_to_run(
+                &self.project,
+                &self.repos[repo_idx].mm_dir,
+                &fork_run_id,
+                Some(&fork_dir),
+                "feat: routed onto 0-commit fork",
+                &included,
+            )
+            .unwrap();
+
+        if has_new_conflict {
+            assert!(matches!(outcome, MoveToRunOutcome::Conflicted { .. }));
+            tc.event("RouteToZeroCommitFork (conflicted)");
+        } else {
+            let MoveToRunOutcome::Moved { commit_id, .. } = outcome else {
+                panic!("expected Moved onto 0-commit fork, got {outcome:?}");
+            };
+            assert_eq!(
+                self.repos[repo_idx].checkout.parent_of(&commit_id).unwrap(),
+                Some(parent_head_hex),
+                "0-commit fork routed commit must descend from parent run head"
+            );
+            self.repos[repo_idx].user_stack.clear();
+            self.repos[repo_idx].mm_wc_seen =
+                self.repos[repo_idx].m_tree.clone();
+            self.repos[repo_idx].mm_wc_disk =
+                self.repos[repo_idx].m_tree.clone();
+            tc.event("RouteToZeroCommitFork (moved)");
+        }
+
+        self.repos[repo_idx]
+            .checkout
+            .forget_workspace(&fork_name)
+            .unwrap();
+        self.repos[repo_idx]
+            .checkout
+            .remove_head(&Head::Run(fork_run_id))
+            .unwrap();
+    }
+
     /// Excludes (mutes) an active `Root` run from `M`.
     #[rule(weight = 3)]
     fn exclude_run(&mut self, tc: TestCase) {
@@ -1049,6 +1161,7 @@ impl MegamergeMachine {
                     new_conflicts.push(path.to_owned());
                 }
             }
+            new_conflicts.sort();
 
             if !new_conflicts.is_empty() {
                 assert!(

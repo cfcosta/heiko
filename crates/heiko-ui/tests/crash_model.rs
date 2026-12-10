@@ -552,6 +552,17 @@ impl Repository for FusedRepository {
         }
     }
 
+    fn ready_fork_workspace<'a>(
+        &'a self,
+        name: &'a str,
+        parent_run: &'a RunId,
+    ) -> HostFuture<'a, anyhow::Result<()>> {
+        match self.fuse.write("ready_fork_workspace") {
+            Ok(()) => self.inner.ready_fork_workspace(name, parent_run),
+            Err(error) => closed(error),
+        }
+    }
+
     fn land(&self, land: Land) -> HostFuture<'_, anyhow::Result<Landing>> {
         // Only a landing that lands writes.
         if land.confirm
@@ -774,6 +785,24 @@ impl Repository for FusedRepository {
                 project,
                 dir,
                 idle_runs,
+                included_runs,
+            ),
+            Err(error) => closed(error),
+        }
+    }
+
+    fn rebase_run_onto_main(
+        &self,
+        project: ProjectId,
+        dir: PathBuf,
+        run: RunId,
+        included_runs: Vec<RunId>,
+    ) -> HostFuture<'_, anyhow::Result<(Vec<String>, MegamergeStatus)>> {
+        match self.fuse.write("rebase_run_onto_main") {
+            Ok(()) => self.inner.rebase_run_onto_main(
+                project,
+                dir,
+                run,
                 included_runs,
             ),
             Err(error) => closed(error),
@@ -1442,11 +1471,14 @@ enum Step {
     Land,
     Drop,
     Upstream,
+    RefreshWorkspace,
+    ToggleExcluded,
+    MoveWorkspaceToMain,
 }
 
 /// The steps heiko closes in, landings twice as often: they have the
 /// most steps of their own.
-const STEPS: [Step; 8] = [
+const STEPS: [Step; 11] = [
     Step::StartChat,
     Step::WriteToChat,
     Step::WriteToMain,
@@ -1455,6 +1487,9 @@ const STEPS: [Step; 8] = [
     Step::Land,
     Step::Drop,
     Step::Upstream,
+    Step::RefreshWorkspace,
+    Step::ToggleExcluded,
+    Step::MoveWorkspaceToMain,
 ];
 
 struct Machine {
@@ -1487,6 +1522,12 @@ struct Machine {
     /// Chats started in the other repositories, each with its home's
     /// name.
     elsewhere: Vec<(RunId, String)>,
+    /// Unrouted user edits written directly into `<data>/projects/<id>/workspace/repo/`
+    /// (`megamerge@`) that must never be lost across crashes, sweeps, or restarts.
+    workspace_dirty: BTreeMap<ProjectId, Vec<String>>,
+    /// User edits a crashed `MoveWorkspaceToMain` was routing onto `main`:
+    /// after restart, each is either committed on `main` or still on disk in `megamerge@`.
+    maybe_routed: BTreeMap<ProjectId, Vec<String>>,
 }
 
 use projects::Listing;
@@ -1506,6 +1547,8 @@ impl Machine {
         let mut machine = Self {
             listing: projects::listing(&catalog),
             elsewhere: Vec::new(),
+            workspace_dirty: BTreeMap::new(),
+            maybe_routed: BTreeMap::new(),
             disk,
             life: Some(life),
             // Made below, with its first turn.
@@ -1539,6 +1582,13 @@ impl Machine {
         assert!(machine.life().wait(&main), "main's first turn ended");
         machine.turn_whole(&main, &text);
         machine.on_trunk.insert(file);
+        // Materialize the project's always-on megamerge workspace (ADR 0078)
+        // so every step, crash cut, and startup sweep runs with it live.
+        let home_proj = machine.life().host.project_of(REPO).expect("listed");
+        let life = machine.life();
+        life.host
+            .block_on(life.host.refresh_project_megamerge(&home_proj))
+            .unwrap();
         machine
     }
 
@@ -1719,6 +1769,10 @@ impl Machine {
                 repos.push(REPO.to_owned());
                 let repo = tc.draw(gs::sampled_from(repos));
                 let _ = host.block_on(host.move_repo(&repo, &project));
+                if host.project_of(REPO).as_ref() != Some(&home) {
+                    // Moving REPO out of `home` forgets `home`'s REPO megamerge dir.
+                    self.workspace_dirty.remove(&home);
+                }
             }
         }
         let catalog = host.block_on(host.catalog());
@@ -1946,6 +2000,136 @@ impl Machine {
         }
     }
 
+    fn repo_workspace_dir(&self, project: &ProjectId) -> PathBuf {
+        self.disk
+            .dir
+            .path()
+            .join("projects")
+            .join(project.as_str())
+            .join("workspace")
+            .join(REPO)
+    }
+
+    fn refresh_workspace(&mut self) {
+        let project = self.life().host.project_of(REPO).expect("listed");
+        let refreshed = {
+            let life = self.life();
+            life.host
+                .block_on(life.host.refresh_project_megamerge(&project))
+        };
+        match refreshed {
+            Ok(_) => {
+                // Seed an external editor save in `megamerge@` if none is sitting there,
+                // so subsequent steps, sweeps, and crashes exercise non-empty `@` preservation.
+                let dir = self.repo_workspace_dir(&project);
+                if dir.join(".jj").exists()
+                    && self
+                        .workspace_dirty
+                        .get(&project)
+                        .is_none_or(Vec::is_empty)
+                {
+                    let file = self.file("ws");
+                    std::fs::write(dir.join(&file), format!("{file}\n"))
+                        .unwrap();
+                    self.workspace_dirty.entry(project).or_default().push(file);
+                }
+            }
+            Err(_) if self.blown() => {}
+            Err(error) => panic!("refresh_project_megamerge failed: {error:#}"),
+        }
+    }
+
+    fn toggle_excluded(&mut self) {
+        let project = self.life().host.project_of(REPO).expect("listed");
+        let main = self.main.clone();
+        let toggled = {
+            let life = self.life();
+            let current = life
+                .host
+                .block_on(life.raw.run(&main.0))
+                .unwrap()
+                .expect("main stored")
+                .megamerge_excluded;
+            life.host.block_on(
+                life.host
+                    .set_run_workspace_excluded(&project, &main, !current),
+            )
+        };
+        match toggled {
+            Ok(_) => {}
+            Err(_) if self.blown() => {}
+            Err(error) => {
+                panic!("set_run_workspace_excluded failed: {error:#}")
+            }
+        }
+    }
+
+    fn move_workspace_to_main(&mut self) {
+        let project = self.life().host.project_of(REPO).expect("listed");
+        let dir = self.repo_workspace_dir(&project);
+        if !dir.join(".jj").exists() {
+            let refreshed = {
+                let life = self.life();
+                life.host
+                    .block_on(life.host.refresh_project_megamerge(&project))
+            };
+            if refreshed.is_err() {
+                assert!(self.blown(), "refresh before move failed");
+                return;
+            }
+        }
+        if self.workspace_dirty.get(&project).is_none_or(Vec::is_empty) {
+            let file = self.file("wm");
+            std::fs::write(dir.join(&file), format!("{file}\n")).unwrap();
+            self.workspace_dirty
+                .entry(project.clone())
+                .or_default()
+                .push(file);
+        }
+        let files = self
+            .workspace_dirty
+            .get(&project)
+            .cloned()
+            .unwrap_or_default();
+        let main = self.main.clone();
+        let title = format!("feat: {}", files.join(", "));
+        let (main_excluded, moved) = {
+            let life = self.life();
+            let excluded = life
+                .host
+                .block_on(life.raw.run(&main.0))
+                .unwrap()
+                .expect("main stored")
+                .megamerge_excluded;
+            let res =
+                life.host
+                    .block_on(life.host.move_project_workspace_to_run(
+                        &project, &main, &title,
+                    ));
+            (excluded, res)
+        };
+        match moved {
+            Ok(_) => {
+                self.workspace_dirty.remove(&project);
+                self.on_trunk.extend(files);
+            }
+            Err(_) if self.blown() => {
+                if let Some(pending) = self.workspace_dirty.remove(&project) {
+                    self.maybe_routed
+                        .entry(project)
+                        .or_default()
+                        .extend(pending);
+                }
+            }
+            Err(_) if main_excluded => {
+                // Moving onto an excluded run is cleanly refused without touching `@`.
+            }
+            Err(error) => {
+                panic!("move_project_workspace_to_run failed: {error:#}")
+            }
+        }
+    }
+
     fn step(&mut self, tc: &TestCase, step: Step) {
         match step {
             Step::StartChat => self.start_chat(),
@@ -1955,6 +2139,9 @@ impl Machine {
             Step::Land => self.land(tc),
             Step::Drop => self.drop_chat(tc),
             Step::Upstream => self.upstream(),
+            Step::RefreshWorkspace => self.refresh_workspace(),
+            Step::ToggleExcluded => self.toggle_excluded(),
+            Step::MoveWorkspaceToMain => self.move_workspace_to_main(),
         }
     }
 
@@ -2043,6 +2230,27 @@ impl Machine {
                 self.on_trunk.insert(file);
             }
         }
+        // Files a crashed `MoveWorkspaceToMain` was routing either committed
+        // onto `main` before the crash, or remained untouched on disk in `megamerge@`.
+        let maybe_routed = std::mem::take(&mut self.maybe_routed);
+        for (proj, files) in maybe_routed {
+            for file in files {
+                let there = committed(
+                    life.checkout.blocking(),
+                    &self.disk.base,
+                    &self.main,
+                    &file,
+                );
+                if there {
+                    self.on_trunk.insert(file);
+                } else {
+                    self.workspace_dirty
+                        .entry(proj.clone())
+                        .or_default()
+                        .push(file);
+                }
+            }
+        }
     }
 
     fn crash_in(&mut self, tc: &TestCase) {
@@ -2053,8 +2261,10 @@ impl Machine {
             Step::WriteToMain => 14,
             Step::Spawn => 44,
             Step::Land => 13,
-            Step::Drop => 3,
-            Step::Upstream => 1,
+            Step::Drop => 4,
+            Step::Upstream | Step::RefreshWorkspace => 2,
+            Step::ToggleExcluded => 3,
+            Step::MoveWorkspaceToMain => 5,
         };
         let writes: usize = tc.draw(gs::integers().max_value(most));
         // A step that has nothing to act on is rejected before the fuse
@@ -2063,6 +2273,25 @@ impl Machine {
             && self.chats.is_empty()
         {
             tc.reject();
+        }
+        if step == Step::MoveWorkspaceToMain {
+            let main = self.main.clone();
+            let (project, excluded) = {
+                let life = self.life();
+                let proj = life.host.project_of(REPO).expect("listed");
+                let ex = life
+                    .host
+                    .block_on(life.raw.run(&main.0))
+                    .unwrap()
+                    .expect("main stored")
+                    .megamerge_excluded;
+                (proj, ex)
+            };
+            if excluded
+                || !self.repo_workspace_dir(&project).join(".jj").exists()
+            {
+                tc.reject();
+            }
         }
         tc.note(&format!("heiko closes in {step:?} after {writes} writes"));
         self.life().fuse.arm(writes);
@@ -2136,6 +2365,21 @@ impl Machine {
     #[rule]
     fn bring_in_upstream(&mut self, tc: TestCase) {
         self.step(&tc, Step::Upstream);
+    }
+
+    #[rule]
+    fn refresh_the_project_workspace(&mut self, tc: TestCase) {
+        self.step(&tc, Step::RefreshWorkspace);
+    }
+
+    #[rule]
+    fn toggle_main_in_project_workspace(&mut self, tc: TestCase) {
+        self.step(&tc, Step::ToggleExcluded);
+    }
+
+    #[rule]
+    fn move_project_workspace_edits_to_main(&mut self, tc: TestCase) {
+        self.step(&tc, Step::MoveWorkspaceToMain);
     }
 
     /// heiko closes in the middle of a step, after a drawn number of its
@@ -2438,6 +2682,76 @@ fn check(machine: &mut Machine) {
             assert!(on_trunk(&sub.file), "sub-agent {} is stranded", sub.id.0);
         }
     }
+
+    // ADR 0078 Layer 5 megamerge crash-recovery invariants:
+    // 1. Any unrouted user edits in `<data>/projects/<id>/workspace/repo/` (`megamerge@`)
+    //    survive crashes, sweeps, drops, and restarts byte-for-byte.
+    // 2. Materialized `heiko-megamerge-<project>` workspaces are never swept while listed.
+    // 3. `Head::Megamerge` never pollutes the ancestry of `main` or any fork (`PR branch purity`).
+    let home_proj = host.project_of(REPO).expect("REPO is always listed");
+    if let Some(dirty_files) = machine.workspace_dirty.get(&home_proj) {
+        let ws_dir = machine.repo_workspace_dir(&home_proj);
+        for file in dirty_files {
+            let path = ws_dir.join(file);
+            assert!(
+                path.exists(),
+                "unrouted megamerge@ user edit {file} was lost at {}",
+                path.display()
+            );
+            assert_eq!(
+                std::fs::read_to_string(&path).unwrap(),
+                format!("{file}\n"),
+                "unrouted megamerge@ user edit {file} corrupted"
+            );
+        }
+    }
+    if let Some(mm_commit) =
+        checkout.head(&Head::Megamerge(home_proj.clone())).unwrap()
+    {
+        let mm_dir = machine.repo_workspace_dir(&home_proj);
+        assert!(
+            mm_dir.join(".jj").exists(),
+            "active project megamerge checkout {} missing after sweep",
+            mm_dir.display()
+        );
+        for run_id in std::iter::once(main.clone()).chain(
+            machine
+                .chats
+                .iter()
+                .filter(|c| c.fate == Fate::Open)
+                .map(|c| c.id.clone()),
+        ) {
+            if let Some(run_head) =
+                checkout.head(&Head::Run(run_id.clone())).unwrap()
+            {
+                let mm_in_run_ancestry = run_head == mm_commit
+                    || checkout
+                        .changes_between(&machine.disk.base, &run_head)
+                        .unwrap()
+                        .iter()
+                        .any(|c| c.commit_id == mm_commit);
+                assert!(
+                    !mm_in_run_ancestry,
+                    "Head::Megamerge polluted PR branch ancestry of {}",
+                    run_id.0
+                );
+            }
+        }
+        let main_excluded = host
+            .block_on(life.raw.run(&main.0))
+            .unwrap()
+            .expect("main stored")
+            .megamerge_excluded;
+        let snap = host
+            .block_on(host.snapshot_project_megamerge(&home_proj))
+            .expect("snapshot_project_megamerge succeeds after recovery");
+        if let Some(main_entry) = snap.runs.iter().find(|r| &r.run == main) {
+            assert_eq!(
+                main_entry.excluded, main_excluded,
+                "snapshot excluded flag disagrees with SQLite runs.megamerge_excluded"
+            );
+        }
+    }
 }
 
 fn run_machine(tc: TestCase, steps: i64) {
@@ -2610,6 +2924,34 @@ fn a_chat_cut_off_before_its_first_turn_takes_a_message() {
     check(&mut machine);
 }
 
+/// When a repository moves to another project (`Host::move_repo`), its open
+/// top-level runs move with their home repository so the new project's
+/// Workspace immediately recognizes and accepts `Move to run` onto them
+/// (found by `a_crash_anywhere_loses_nothing`).
+#[test]
+fn moving_a_repo_to_another_project_carries_its_runs_into_the_new_project_workspace()
+ {
+    let mut machine = Machine::in_layout(vec![
+        vec![REPO.to_owned()],
+        vec!["other".to_owned()],
+    ]);
+    let other_project = machine
+        .life()
+        .host
+        .project_of("other")
+        .expect("other listed");
+    {
+        let life = machine.life();
+        life.host
+            .block_on(life.host.move_repo(REPO, &other_project))
+            .unwrap();
+        let catalog = life.host.block_on(life.host.catalog());
+        machine.listing = projects::listing(&catalog);
+    }
+    machine.move_workspace_to_main();
+    check(&mut machine);
+}
+
 /// What [`every_write_is_a_place_to_close`] cuts off.
 #[derive(Debug, Clone, Copy)]
 enum Cut {
@@ -2620,6 +2962,9 @@ enum Cut {
     LandNow,
     Drop,
     Upstream,
+    RefreshWorkspace,
+    ToggleExcluded,
+    MoveWorkspaceToMain,
 }
 
 /// Each step, with heiko closing before each of its writes in turn, from
@@ -2637,6 +2982,9 @@ fn every_write_is_a_place_to_close() {
         Cut::LandNow,
         Cut::Drop,
         Cut::Upstream,
+        Cut::RefreshWorkspace,
+        Cut::ToggleExcluded,
+        Cut::MoveWorkspaceToMain,
     ];
     fn run_cut(cut: Cut, machine: &mut Machine, chat: &RunId) {
         match cut {
@@ -2647,6 +2995,9 @@ fn every_write_is_a_place_to_close() {
             Cut::LandNow => machine.land_now(chat),
             Cut::Drop => machine.drop_one(chat),
             Cut::Upstream => machine.upstream(),
+            Cut::RefreshWorkspace => machine.refresh_workspace(),
+            Cut::ToggleExcluded => machine.toggle_excluded(),
+            Cut::MoveWorkspaceToMain => machine.move_workspace_to_main(),
         }
     }
 

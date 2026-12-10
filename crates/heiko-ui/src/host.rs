@@ -267,6 +267,14 @@ pub struct Host {
     /// Each repository's own locks, forecast counter, and sub-agents, by id
     /// (ADR 0028).
     repo_states: Mutex<HashMap<RepoId, Arc<RepoState>>>,
+    /// Per-project megamerge workspace orchestration state (ADR 0078).
+    project_states: Mutex<HashMap<ProjectId, Arc<megamerge::ProjectState>>>,
+    /// Wakes the background coalescing megamerge refresh worker in [`Host::drive`].
+    megamerge_wanted: Arc<tokio::sync::Notify>,
+    /// Broadcasts authoritative [`ProjectWorkspaceSnapshot`]s to attached loops.
+    megamerge_tx: tokio::sync::broadcast::Sender<
+        heiko_ui_state::project_workspace::ProjectWorkspaceSnapshot,
+    >,
     /// The runs that landed and the plugins have not heard of yet, each
     /// with the repositories it landed in ([`Host::tell_landed`]).
     landed: Mutex<Vec<(RunId, Vec<String>)>>,
@@ -357,6 +365,7 @@ mod instructions;
 mod issues;
 mod landing;
 mod lanes;
+mod megamerge;
 mod onboarding;
 mod pull_request;
 pub mod queue;
@@ -630,6 +639,7 @@ impl Host {
         }));
         let plugin_jobs =
             Self::plugin_jobs(&runtime, &config, &catalog_state, &pushes);
+        let (megamerge_tx, _) = tokio::sync::broadcast::channel(128);
         let host = Self {
             runtime: OwnedRuntime::new(runtime),
             base: agent,
@@ -664,6 +674,9 @@ impl Host {
             replica_id,
             crdt_saving: Saving::default(),
             repo_states: Mutex::default(),
+            project_states: Mutex::default(),
+            megamerge_wanted: Arc::default(),
+            megamerge_tx,
             landed: Mutex::default(),
             catalog_wanted: Arc::default(),
             catalog_seq: std::sync::atomic::AtomicU64::new(0),
@@ -877,7 +890,19 @@ impl Host {
             rt.close_ui(run);
             self.unshown_count
                 .store(rt.unshown_len(), std::sync::atomic::Ordering::Release);
+            let states = self.project_states.lock().expect("not poisoned");
+            for st in states.values() {
+                let mut qr = st.queued_route.lock().expect("not poisoned");
+                if qr.as_ref().is_some_and(|q| &q.target_run == run) {
+                    *qr = None;
+                    *st.last_notice.lock().expect("not poisoned") = Some(
+                        "Target run closed before queued changes applied; your changes remain in Workspace."
+                            .to_owned(),
+                    );
+                }
+            }
         }
+        self.notify_all_project_megamerges();
         Ok(())
     }
 
@@ -1312,6 +1337,9 @@ impl Host {
             let root = self.runs_dir().join(&name);
             Arc::new(entering::ProjectWorkspace::new(root, home_ws, &mounts)?)
         };
+        if let Some(proj) = self.project_of(&repo.name) {
+            self.attach_root_commit_hook(&proj, workspace.as_ref());
+        }
         // How the run's commands start: through what the plugins give
         // them, an environment. An agent's commands run only in its
         // sandbox: without one, its runs have no commands (ADR 0037).
@@ -1687,6 +1715,9 @@ impl Host {
             if !records.is_empty() {
                 view.restate(name, &records);
             }
+        }
+        if let Some(proj) = self.project_of(&repo.name) {
+            self.notify_project_megamerge(&proj);
         }
         Ok(view)
     }

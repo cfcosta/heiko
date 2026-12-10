@@ -98,7 +98,8 @@ impl HeadlessHost {
         f: impl FnOnce(&mut HeadlessWorkspace) -> (R, Vec<WorkspaceEvent>),
     ) -> R {
         let (out, events) = {
-            let mut ws = self.workspace.lock().expect("headless workspace lock");
+            let mut ws =
+                self.workspace.lock().expect("headless workspace lock");
             f(&mut ws)
         };
         for event in events {
@@ -174,15 +175,14 @@ impl Host {
                 loop {
                     let (item, _guard) = match next_out.take() {
                         Some(item) => item,
-                        None => match recv_until_closed(
-                            &mut updates_rx,
-                            &closed_bg,
-                        )
-                        .await
-                        {
-                            Some(item) => item,
-                            None => break,
-                        },
+                        None => {
+                            match recv_until_closed(&mut updates_rx, &closed_bg)
+                                .await
+                            {
+                                Some(item) => item,
+                                None => break,
+                            }
+                        }
                     };
                     match item {
                         HostOut::Streamed(ev) if is_streaming_delta(&ev) => {
@@ -295,7 +295,9 @@ impl Host {
                                 ))
                             });
                         }
-                        HostOut::OpenUrl(_) => {}
+                        HostOut::OpenUrl(_)
+                        | HostOut::OpenTerminal { .. }
+                        | HostOut::OpenInEditor { .. } => {}
                         HostOut::ConflictsOnMain { main, repo, files } => {
                             if let Some(hook) = host_bg.conflicts_hook.clone() {
                                 hook(&main, &repo, &files);
@@ -444,10 +446,7 @@ impl Mirrored {
                         let on = next.is_some();
                         *sink.lock().expect("mirror sink") = next;
                         if !on {
-                            phones
-                                .lock()
-                                .expect("phone views")
-                                .forget_all();
+                            phones.lock().expect("phone views").forget_all();
                             if let Some(tok) = heartbeat_cancel
                                 .lock()
                                 .expect("heartbeat")
@@ -484,9 +483,8 @@ impl Mirrored {
                                     let ws = ws_hb
                                         .lock()
                                         .expect("headless workspace lock");
-                                    let phones_guard = phones_hb
-                                        .lock()
-                                        .expect("phone views");
+                                    let phones_guard =
+                                        phones_hb.lock().expect("phone views");
                                     let views_by_device = targets
                                         .into_iter()
                                         .map(|device| {
@@ -677,8 +675,9 @@ pub fn answer_phone(
         }
         PhoneUp::MerkleFetch { domain, keys } => {
             let views = phones.views_for(device);
-            let (entries, deleted) = ClassBMerkle::from_synced(&ws.synced, &views)
-                .answer_fetch(domain, &keys);
+            let (entries, deleted) =
+                ClassBMerkle::from_synced(&ws.synced, &views)
+                    .answer_fetch(domain, &keys);
             Some(HostUpdate::MerklePut {
                 domain,
                 entries,
@@ -770,7 +769,10 @@ fn sightings(synced: &Synced) -> Vec<Sighting> {
                 forecast: run.forecast.clone(),
                 ending: run.ending.clone(),
                 queued: None,
-                main_conflicts: run.main_conflicts.as_ref().map(|c| c.files.clone()),
+                main_conflicts: run
+                    .main_conflicts
+                    .as_ref()
+                    .map(|c| c.files.clone()),
             }),
         })
         .collect()

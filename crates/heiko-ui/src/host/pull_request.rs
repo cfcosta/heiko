@@ -1146,6 +1146,7 @@ impl Host {
     }
 
     async fn cleanup_shipped_workspaces(&self, run: &RunId) {
+        let _ = self.detach_run_from_project_megamerge(run, false).await;
         let workspace = match self.session(run, |s| s.workspace.take()) {
             Some(ws) => Some(ws),
             None => self.workspace_of(run).await.ok(),

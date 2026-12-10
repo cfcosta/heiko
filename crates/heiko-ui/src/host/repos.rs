@@ -768,6 +768,9 @@ impl Host {
         }
         let _ = (dir, id);
         self.show_project_of_repo(&name).await;
+        if let Some(proj) = self.project_of(&name) {
+            self.notify_project_megamerge(&proj);
+        }
         self.repo_entry(&name)
     }
 
@@ -1012,6 +1015,9 @@ impl Host {
         // Added into a project hidden before, it shows the project
         // again, for every interface too.
         self.show_project_of_repo(&name).await;
+        if let Some(proj) = self.project_of(&name) {
+            self.notify_project_megamerge(&proj);
+        }
         self.catalog_changed();
         let _ = (folder, id, repository);
         self.repo_entry(&name).map_err(NotAdded::Failed)
@@ -1043,6 +1049,9 @@ impl Host {
         };
         self.show_project_of_repo(name).await;
         self.save_list().await?;
+        if let Some(proj) = self.project_of(name) {
+            self.notify_project_megamerge(&proj);
+        }
         if self.slot(name).is_none()
             && let Some(listed) = self.listed(name)
         {
@@ -1145,7 +1154,13 @@ impl Host {
                 token: None,
             },
         };
-        repository.update(remote).await
+        let updated = repository.update(remote).await?;
+        if updated.changed()
+            && let Some(proj) = self.project_of(name)
+        {
+            self.notify_project_megamerge(&proj);
+        }
+        Ok(updated)
     }
 
     /// Lists heiko's own repositories of each kind the plugins keep
@@ -1389,9 +1404,15 @@ impl Host {
     /// Removes the repository `name` from its project. Its checkout and
     /// runs stay, and the project remains listed even with 0 repositories.
     pub async fn remove_repo(&self, name: &str) -> anyhow::Result<()> {
+        let old_project = self.project_of(name);
         let removed = self.catalog_state().list.remove_repo(name);
         anyhow::ensure!(removed, "No repository {name} to remove");
-        self.save_list().await
+        self.save_list().await?;
+        if let Some(proj) = old_project {
+            self.forget_repo_from_project_megamerge(&proj, name).await;
+            self.notify_project_megamerge(&proj);
+        }
+        Ok(())
     }
 
     /// Moves the repository `name` into the project `to`. The project it
@@ -1402,9 +1423,18 @@ impl Host {
         name: &str,
         to: &ProjectId,
     ) -> anyhow::Result<()> {
+        let old_project = self.project_of(name);
         let moved = self.catalog_state().list.move_repo(name, to);
         anyhow::ensure!(moved, "{name} cannot move there");
-        self.save_list().await
+        self.save_list().await?;
+        if let Some(old) = old_project
+            && &old != to
+        {
+            self.forget_repo_from_project_megamerge(&old, name).await;
+            self.notify_project_megamerge(&old);
+        }
+        self.notify_project_megamerge(to);
+        Ok(())
     }
 
     /// Remembers which projects the sidebar shows open.
