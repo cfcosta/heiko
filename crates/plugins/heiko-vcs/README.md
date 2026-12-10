@@ -28,10 +28,10 @@ This is the interface half (decisions 0006, 0017, 0030). Its partner is
 [heiko-vcs-host](../heiko-vcs-host), which runs the tools on jj-lib and
 re-exports the shapes above.
 
-- Builds on `heiko-agent`, `heiko-ui-plugin` and `heiko-ui-kit`. It has no
+- Builds on `heiko-agent`, `heiko-ui-data`, and `heiko-ui-plugin`. It has no
   jj-lib or gix dependency.
-- Used by `heiko-ui-remote` (which lists `heiko_vcs::ui::VcsUi` among the
-  plugins a phone runs), `heiko-ui` and `heiko-vcs-host`.
+- Used by `heiko-ui-state`, `heiko-ui-rune`, `heiko-phone`, `heiko-remote`,
+  `heiko-ui`, and `heiko-vcs-host`.
 
 ## Usage
 

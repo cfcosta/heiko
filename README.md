@@ -65,22 +65,27 @@ In a run, what you wrote and what the model answered lead. A tool call
 is one line on the turn's line: an icon, the tool's name, its subject and
 its count. It opens to show matches by file, a diff, or output.
 
-### Repositories and stacked diffs
+### Repositories, Workspace, and stacked diffs
 
-The Repositories screen has each repository's branch, the runs working in
-it, and what is not pushed. Any run but a sub-agent can spawn up to 8
-sub-agents to work side by side, or be forked at a turn; its crew sits
-above the composer while they work.
+The Repositories screen lists each repository's default branch and open runs,
+while the project **Workspace** integrates all active runs into one working
+tree where you can run tests, edit files, and route changes back to a run or
+into a new run. Any run but a sub-agent can spawn up to 8 sub-agents to work
+side by side, or be forked at a turn; its crew sits above the composer while
+they work.
 
 <p>
   <img src="docs/screenshots/repositories.png" alt="A project's repositories" width="49%">
   <img src="docs/screenshots/crew.png" alt="A run's crew: sub-agents at work above the composer" width="49%">
 </p>
 
-A finished fork lands on its parent, and a top-level run on each
-repository's `main`: its commits are rebased on top, in every repository
-it touched or in none. A conflict goes to the parent's next turn to
-resolve, and while the parent is working, landings wait in a queue.
+Each repository's local `main` stays a read-only mirror of
+`origin/<default-branch>`. A finished fork lands on its parent across every
+repository it touched (or in none), and while the parent is working, landings
+wait in a queue; any conflict goes to the parent's next turn to resolve. A
+top-level run ships by replaying its stack onto `origin/<default-branch>` and
+opening pull requests on GitHub (or advancing a local `ship/<slug>` bookmark
+for local-only folders).
 
 <p>
   <img src="docs/screenshots/land.png" alt="A fork landing on its parent, with a conflict" width="49%">
@@ -255,7 +260,10 @@ search reaches any run, issue or action.
 - Linux, on x86_64 or aarch64. Building the phone app also needs
   x86_64.
 - A ChatGPT plan that allows use through Sign in with ChatGPT.
-- A GitHub account. heiko works only in repositories cloned from GitHub.
+- A GitHub account is optional: required for cloning from GitHub, syncing
+  GitHub issues, and opening/merging pull requests. Existing local Git or
+  Jujutsu folders work offline without GitHub and ship to local
+  `ship/<slug>` bookmarks.
 - For the plugins that ask the decider: `TYPESAFE_API_KEY` in the environment.
 - `git` and `bwrap` (`bubblewrap`) on `PATH`, since pushes go through
   `git` and agent commands run in a `bwrap` sandbox. The Nix package
@@ -283,10 +291,17 @@ was built from, or from `HEIKO_PLUGINS_DIR` (ADR 0051). Without them it starts
 no agents, and says why. `heiko-plugin test plugins/heiko-goal` runs one's tests
 with nothing to compile, and `heiko-plugin check` loads them all (ADR 0053).
 
-On first start, heiko asks you to sign in with ChatGPT and with GitHub,
-then to make a project. A project needs no repository; "Add a
+On first start, heiko asks you to sign in with ChatGPT and (optionally)
+GitHub, then to make a project. A project needs no repository; "Add a
 repository" on its Repositories screen picks one from GitHub to clone,
-or a folder of your own.
+or adds an existing local Git or Jujutsu folder in place:
+
+| Repository kind | GitHub auth | Setup effect | Working copies | Shipping destination |
+| --- | --- | --- | --- | --- |
+| **No repositories** | Optional | None | Plain run folder (no VCS tools) | N/A |
+| **GitHub clone** | Required | Cloned under heiko's data dir with `main` read-only | Isolated per-run workspaces + combined project **Workspace** | Pull request on `heiko/<slug>` against `origin/<default-branch>` |
+| **Local Git folder** | Not required | Initializes colocated `.jj/` in place (leaves `.git/` and branches intact) | Isolated per-run workspaces + combined project **Workspace** | Local `ship/<slug>` bookmark (`main` stays read-only) |
+| **Local Jujutsu folder** | Not required | Reuses existing `.jj/` and tracks run heads under `refs/heiko/` | Isolated per-run workspaces + combined project **Workspace** | Local `ship/<slug>` bookmark (`main` stays read-only) |
 
 <p>
   <img src="docs/screenshots/welcome.png" alt="The first screen of onboarding" width="49%">

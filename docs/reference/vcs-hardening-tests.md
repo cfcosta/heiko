@@ -130,11 +130,10 @@ run suites sequentially, and set `CARGO_INCREMENTAL=0`,
 `CARGO_PROFILE_DEV_DEBUG=0`, and `CARGO_PROFILE_TEST_DEBUG=0`. These build
 settings do not reduce property cases or change the shipped CI profiles.
 
-### Checked result
+### Historical baseline (original hardening pass)
 
-The combined fixes passed 438 tests: 139 VCS, 146 UI, and 153 Agent tests.
-Seven existing opt-in tests remain ignored. The VCS total includes the
-final executable-choice table added after the full suite and checked with
-the conflict history property. Strict all-target Clippy, the UI build,
-supported host-disabled VCS/remote-UI library Clippy, and canonical
-formatting passed. No live-provider or performance claim is made.
+When this hardening pass landed, the combined fixes passed 438 tests
+(139 VCS, 146 UI, and 153 Agent tests, with 7 opt-in tests ignored).
+Current test counts grow as new VCS and Workspace suites are added; run
+the commands above (plus `-p heiko-vcs-host megamerge_model::` and
+`-p heiko-ui megamerge::`) to verify the current tree.

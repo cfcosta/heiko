@@ -17,6 +17,24 @@ runs `jj` or `git` in a shell. The tools work on a jj repository, so
 there is no staging area, and file edits made with `write`, `edit` or
 `exec_command` are recorded when the next vcs tool snapshots the working copy.
 
+## User walkthrough: repositories, Workspace, and shipping
+
+- **Adding a repository:** Pick a GitHub repository to clone (requires GitHub
+  sign-in), or add an existing local Git/Jujutsu folder in place (no GitHub
+  sign-in required; initializes colocated `.jj/` if absent and leaves your
+  branches intact).
+- **Per-run vs combined Workspace:** Every run works in its own isolated
+  workspace under `<runs>/<ws>/<repo>/` and commits changes on its own
+  `refs/heiko/runs/<run>` head. The project's **Workspace** merges all
+  included active runs on top of read-only `main` so you can build, test,
+  edit, and route **Your changes** to an existing run (`Move to <run>`) or
+  into a new run (`Start new run`).
+- **Committed vs pushed:** Local run commits and Workspace edits stay on your
+  machine until you ship. GitHub clones ship by replaying onto
+  `origin/<default-branch>` and opening a pull request on `heiko/<slug>`;
+  local folders ship by advancing a local `ship/<slug>` bookmark without
+  mutating `main`.
+
 ## Setup
 
 ```rust
@@ -66,7 +84,7 @@ loading:
   `config.toml` and the `.toml` files of `conf.d/` (in name order) in
   `$XDG_CONFIG_HOME/jj` or `~/.config/jj`. `JJ_CONFIG`, a list of
   files and directories, replaces all of them, and the system's too.
-- The repository's and the workspace's configs are where jj 0.46 keeps
+- The repository's and the workspace's configs are where jj 0.47 keeps
   them, outside the repository: `repos/<id>/config.toml` and
   `workspaces/<id>/config.toml` in jj's config directory, named by
   `.jj/repo/config-id` and `.jj/workspace-config-id`. heiko reads them
@@ -936,10 +954,12 @@ from the list is listed again as it was), sets jj up in it with
 the runs'), and lists it in `projects.json` with its `Local` entry (the
 folder, those two directories, the main workspace's name, where pushes
 go, and the untracked paths linked into each run's workspace). It makes
-no run (ADR 0076). A run's pull request branch goes to GitHub only when
-`origin` is GitHub's and heiko's app can push to it; otherwise a local
-bookmark is its shipping (ADR 0077). When adding fails,
-nothing is listed and the setup leaves the folder as it was.
+no run (ADR 0076). Local folders added in place do not use GitHub forge
+operations; top-level runs ship by creating or advancing a local
+`ship/<slug>` bookmark without touching `main` (ADR 0077), while
+GitHub-cloned repositories ship as pull requests on `heiko/<slug>`.
+When adding fails, nothing is listed and the setup leaves the folder as
+it was.
 
 Started again, the host opens each listed local repository where it
 was set up (`Open::Local` through the `heiko.vcs` slot, never

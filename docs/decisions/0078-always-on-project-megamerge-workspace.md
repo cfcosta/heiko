@@ -7,9 +7,9 @@
   multi-repo landing); follows
   [0024](0024-landings-queue-while-the-parent-works.md) for queuing
   writes into an active run,
-  [0043](0043-run-heads-live-under-refs-heiko.md) for non-bookmark Git
+  [0043](0043-local-repositories-in-place.md) for non-bookmark Git
   refs under `refs/heiko/`,
-  [0045](0045-ui-state-is-data.md) for pure serializable UI state, and
+  [0045](0045-everything-is-a-plugin.md) for pure serializable UI state, and
   [0057](0057-the-interface-is-flat-and-printed.md) for the Flat
   Printed visual language; keeps local `main` read-only and independent
   per-run pull requests unchanged.

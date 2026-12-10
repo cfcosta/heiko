@@ -1,7 +1,8 @@
-//! The kernel test (ADR 0045, step 12): no source of heiko-ui or
-//! heiko-ui-remote, their tests apart, names a plugin. What still does is
-//! listed here, each with why, and the list only shrinks: a name not on
-//! it fails, and so does one on it that the source no longer has.
+//! The kernel test (ADR 0045, step 12): no source of the UI kernel,
+//! remote transport, state, kit, or Rune shell crates (their tests apart)
+//! names a plugin. What still does is listed here, each with why, and the
+//! list only shrinks: a name not on it fails, and so does one on it that
+//! the source no longer has.
 
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -9,12 +10,44 @@ use std::{
 };
 
 /// Where a plugin may still be named, and why. `*` is every plugin.
-const ALLOWED: &[(&str, &str, &str)] = &[(
-    "heiko-ui/src/hosted.rs",
-    "*",
-    "the host halves heiko-ui gives the plugins: the app's composition, \
+const ALLOWED: &[(&str, &str, &str)] = &[
+    (
+        "heiko-ui/src/hosted.rs",
+        "*",
+        "the host halves heiko-ui gives the plugins: the app's composition, \
          as heiko-plugins is the interface's",
-)];
+    ),
+    (
+        "heiko-ui-kit-rune/src/assets.rs",
+        "heiko_goal",
+        "built-in SVG icon lookup table maps plugin names to vector assets",
+    ),
+    (
+        "heiko-ui-kit-rune/src/assets.rs",
+        "heiko_memory",
+        "built-in SVG icon lookup table maps plugin names to vector assets",
+    ),
+    (
+        "heiko-ui-rune/src/bridge.rs",
+        "heiko_luau_plugins",
+        "bridge projects the Luau plugin overview from heiko-luau-plugins",
+    ),
+    (
+        "heiko-ui-rune/src/repos_plugins_screens.rs",
+        "heiko_luau_plugins",
+        "Plugins screen dispatches setup actions to heiko-luau-plugins",
+    ),
+    (
+        "heiko-ui-rune/src/state.rs",
+        "heiko_luau_plugins",
+        "shell state unpacks Luau plugin catalog data from heiko-luau-plugins",
+    ),
+    (
+        "heiko-ui-rune/src/shell.rs",
+        "heiko_phones",
+        "desktop Phones nav route opens the heiko-phones plugin surface",
+    ),
+];
 
 fn crates() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -110,9 +143,13 @@ fn the_kernel_names_no_plugin_but_what_is_listed() {
     let mut found: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
     for krate in [
         "heiko-ui",
-        "heiko-ui-remote",
-        "heiko-ui-kit",
+        "heiko-ui-data",
+        "heiko-ui-kit-rune",
         "heiko-ui-plugin",
+        "heiko-ui-rune",
+        "heiko-ui-state",
+        "heiko-ui-tree-rune",
+        "heiko-remote",
     ] {
         let mut files = Vec::new();
         sources(&crates().join(krate).join("src"), &mut files);
@@ -167,5 +204,66 @@ fn the_kernel_names_no_plugin_but_what_is_listed() {
         stale.is_empty(),
         "take these off the list:\n{}",
         stale.join("\n")
+    );
+}
+
+fn collect_markdown_files(dir: &Path, out: &mut Vec<PathBuf>) {
+    for entry in std::fs::read_dir(dir).expect("a docs directory") {
+        let path = entry.expect("an entry").path();
+        if path.is_dir() {
+            collect_markdown_files(&path, out);
+        } else if path.extension().is_some_and(|ext| ext == "md") {
+            out.push(path);
+        }
+    }
+}
+
+/// Every relative Markdown link in `README.md` and `docs/**/*.md` resolves
+/// on disk from the linking file's directory (issue #8).
+#[test]
+fn docs_relative_markdown_links_resolve() {
+    let repo_root = crates().parent().expect("repo root").to_owned();
+    let mut md_files = vec![repo_root.join("README.md")];
+    collect_markdown_files(&repo_root.join("docs"), &mut md_files);
+    md_files.sort();
+
+    let mut broken = Vec::new();
+    for file in md_files {
+        let text = std::fs::read_to_string(&file).expect("markdown file");
+        let parent = file.parent().expect("file parent");
+        for (line_idx, line) in text.lines().enumerate() {
+            let mut rest = line;
+            while let Some(open) = rest.find("](") {
+                rest = &rest[open + 2..];
+                let Some(close) = rest.find(')') else {
+                    break;
+                };
+                let raw = rest[..close].trim();
+                rest = &rest[close + 1..];
+                // Strip optional title and fragment.
+                let dest = raw.split_whitespace().next().unwrap_or("");
+                let dest = dest.split('#').next().unwrap_or("");
+                if dest.is_empty()
+                    || dest.starts_with("http://")
+                    || dest.starts_with("https://")
+                    || dest.starts_with("mailto:")
+                    || dest.starts_with("file://")
+                {
+                    continue;
+                }
+                if !parent.join(dest).exists() {
+                    let rel = file
+                        .strip_prefix(&repo_root)
+                        .unwrap_or(&file)
+                        .display();
+                    broken.push(format!("{rel}:{} -> {dest}", line_idx + 1));
+                }
+            }
+        }
+    }
+    assert!(
+        broken.is_empty(),
+        "broken relative Markdown links:\n{}",
+        broken.join("\n")
     );
 }

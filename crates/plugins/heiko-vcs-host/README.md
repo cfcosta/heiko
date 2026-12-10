@@ -94,12 +94,13 @@ cargo nextest run --release -p heiko-vcs-host
   (`heiko_testing::git`), so `git` must be on `PATH`. They never read the
   user's Git settings.
 - Many suites are Hegel model-based tests (`model`, `runs_model`,
-  `workspaces_model`, `update_model`, `concurrent_runs`, and more).
-  Their long variants are `#[ignore = "nightly"]`.
+  `workspaces_model`, `update_model`, `megamerge_model`, `local_setup`,
+  `concurrent_runs`, and more). Their long variants are
+  `#[ignore = "nightly"]`.
 - One test in `tests/checkout.rs` clones a public repository from GitHub
   and is `#[ignore = "needs the network"]`.
-- `tests/agent.rs` runs the tools inside a real run, with
-  `ScriptedModel` choosing the calls.
+- `tests/run_workspace.rs` and `tests/entered_repos.rs` exercise the tools
+  and multi-repo workspaces inside real runs with `ScriptedModel`.
 
 Run the ignored tests with:
 

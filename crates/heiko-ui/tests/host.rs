@@ -2399,10 +2399,23 @@ fn memory_notes_are_kept_shown_and_marked_stale_by_commits() {
         "body": "Read a.txt for the count.",
         "links": [{ "to": "a.txt", "type": "about" }],
     });
+    let unrelated = serde_json::json!({
+        "type": "fact",
+        "title": "other.txt holds labels",
+        "description": "Unrelated labels live in other.txt.",
+        "body": "Read other.txt for labels.",
+        "links": [{ "to": "other.txt", "type": "about" }],
+    });
     let exec = serde_json::json!({ "cmd": "echo two > repo/a.txt" });
     let llm = ScriptedModel::new()
         .turn(|t| {
             t.tool_call("codemode", common::script_call("memory_write", &note))
+        })
+        .turn(|t| {
+            t.tool_call(
+                "codemode",
+                common::script_call("memory_write", &unrelated),
+            )
         })
         .turn(|t| t.text("noted"))
         .turn(|t| {
@@ -2434,12 +2447,19 @@ fn memory_notes_are_kept_shown_and_marked_stale_by_commits() {
             })
             .unwrap_or(0)
     };
-    let page = |host: &Host| {
+    let page = |host: &Host, note_id: Option<&str>| {
         let project = host.project_of(REPO).expect("listed");
+        let mut params = std::collections::BTreeMap::from([(
+            "project".to_owned(),
+            project.0,
+        )]);
+        if let Some(id) = note_id {
+            params.insert("note".to_owned(), id.to_owned());
+        }
         let act = heiko_luau_plugins::Act::Page {
             plugin: heiko_luau_plugins::names::MEMORY.into(),
             page: "notes".into(),
-            params: [("project".to_owned(), project.0)].into(),
+            params,
             decide: false,
             drafts: Default::default(),
         };
@@ -2464,27 +2484,43 @@ fn memory_notes_are_kept_shown_and_marked_stale_by_commits() {
         .unwrap();
     until_end(&mut events);
     wait_until_done(&host, &first.id);
-    assert_eq!(kept(&host), 1);
-    let shown = page(&host);
+    assert_eq!(kept(&host), 2);
+    let shown = page(&host, None);
     assert!(shown.contains("a.txt holds the count"), "{shown}");
+    assert!(shown.contains("other.txt holds labels"), "{shown}");
     assert!(shown.contains("a.txt"), "{shown}");
-    assert!(!shown.contains("May be stale"), "{shown}");
+    let a_detail = page(&host, Some("a-txt-holds-the-count"));
+    assert!(!a_detail.contains("May be stale"), "{a_detail}");
+    let other_detail = page(&host, Some("other-txt-holds-labels"));
+    assert!(!other_detail.contains("May be stale"), "{other_detail}");
 
     let second = host
         .block_on(host.start("change it", &ModelChoice::default(), REPO))
         .unwrap();
-    until_end(&mut events);
+    let second_events = until_end(&mut events);
     wait_until_done(&host, &second.id);
+    // Confirm the scripted shell edit actually ran and modified repo/a.txt.
+    let second_ws = host.block_on(host.workspace(&second.id)).unwrap();
+    assert_eq!(
+        std::fs::read_to_string(second_ws.join("repo/a.txt")).unwrap(),
+        "two\n",
+        "scripted exec_command must have updated repo/a.txt; events={second_events:?}"
+    );
     // The mark is made off the run's thread; give it a moment.
     let deadline = std::time::Instant::now() + WAIT;
     loop {
-        let shown = page(&host);
-        if shown.contains("May be stale") {
+        let a_detail = page(&host, Some("a-txt-holds-the-count"));
+        if a_detail.contains("May be stale") {
+            let other_detail = page(&host, Some("other-txt-holds-labels"));
+            assert!(
+                !other_detail.contains("May be stale"),
+                "unrelated note should not be marked stale: {other_detail}"
+            );
             break;
         }
         assert!(
             std::time::Instant::now() < deadline,
-            "never marked stale: {shown}"
+            "never marked stale: {a_detail}"
         );
         std::thread::sleep(Duration::from_millis(20));
     }

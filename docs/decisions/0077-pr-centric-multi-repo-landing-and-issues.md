@@ -1,12 +1,13 @@
 # 0077: PR-centric multi-repo landing and issue-tracked workflows
 
 - Status: accepted. Supersedes the local-trunk landing of
-  [0009](0009-stacked-runs-fork-and-land-with-jj.md),
+  [0009](0009-child-runs-land-on-their-parent.md),
   [0014](0014-the-model-commits-and-runs-land-as-stacked-diffs.md), and
   the trunk-landing rule of
   [0076](0076-projects-own-runs-and-workspaces.md); expands
-  [0023](0023-pull-requests-from-a-run.md) and
-  [0048](0048-project-issues.md).
+  [0023](0023-main-pushes-with-git-chat-prs-replay-onto-origin.md),
+  [0048](0048-a-todo-plugin-like-beads.md), and
+  [0075](0075-projects-an-inbox-issues-and-runs.md).
 - Date: 2026-12-03
 
 ## Context
@@ -57,7 +58,7 @@ project that the run modified (skipping untouched repositories):
      opened.
   3. Push each branch and open the pull requests on GitHub.
 - **Top-level (`Root`) runs on local-only repositories (no forge
-  remote):** create or advance a local bookmark `heiko/<issue-or-slug>`
+  remote):** create or advance a local bookmark `ship/<issue-or-slug>`
   at the run's head without touching `main`.
 - **Stacked (`Fork`) runs:** fold commits back into their parent run
   across all touched repositories (`Onto::Run(parent)`). If the parent
