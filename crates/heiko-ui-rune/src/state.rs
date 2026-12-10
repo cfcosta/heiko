@@ -1581,9 +1581,7 @@ impl RuneShellState {
                         }
                         _ => {
                             let project = self
-                                .selected_project
-                                .clone()
-                                .map(ProjectId::from)
+                                .with_workspace(resolve_workspace_project_id)
                                 .unwrap_or_default();
                             let issue = self.selected_issue.take();
                             self.pending_open_new_run = true;

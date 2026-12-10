@@ -70,9 +70,11 @@ function M.progress(imports)
 	if p == nil or p == json.null then
 		return nil
 	end
+	local lit = math.max(0, math.min(20, math.floor((tonumber(p.fraction) or 0) * 20 + 0.5)))
 	return ui.stack({
 		ui.row({
-			ui.progress(p.fraction, p.line),
+			ui.bars(lit, { total = 20 }),
+			ui.toned(p.line or "", "neutral"),
 			ui.button("Stop", "act", act("stop"), "plain"),
 		}),
 		ui.rule(),

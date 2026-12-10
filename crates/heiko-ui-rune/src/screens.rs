@@ -1150,8 +1150,7 @@ fn composer_bar(
             .gap(sp(0.5))
             .radius(radius::BOX)
             .fill(t.raised)
-            .border(size::LINE, t.border_strong)
-            .motion(tok::motion::SNAPPY);
+            .border(size::LINE, t.border_strong);
 
         for cmd in suggestions {
             let cmd_name = cmd.name.to_owned();
@@ -1210,8 +1209,7 @@ fn composer_bar(
             .border(size::LINE, t.border_strong)
             .scroll(ScrollSpec {
                 stick_bottom: false,
-            })
-            .motion(tok::motion::SNAPPY);
+            });
 
         for m in &s.models {
             let id = m.id.clone();
@@ -1271,8 +1269,7 @@ fn composer_bar(
             .gap(sp(0.5))
             .radius(radius::BOX)
             .fill(t.raised)
-            .border(size::LINE, t.border_strong)
-            .motion(tok::motion::SNAPPY);
+            .border(size::LINE, t.border_strong);
         let efforts = [
             heiko_ui_state::models::Effort::Low,
             heiko_ui_state::models::Effort::Medium,
@@ -1332,8 +1329,7 @@ fn composer_bar(
             .border(size::LINE, t.border_strong)
             .scroll(ScrollSpec {
                 stick_bottom: false,
-            })
-            .motion(tok::motion::SNAPPY);
+            });
         let none_active = s.selected_issue.is_none();
         picker = picker.child(
             row()
@@ -1436,8 +1432,7 @@ fn composer_bar(
             .border(size::LINE, t.border_strong)
             .scroll(ScrollSpec {
                 stick_bottom: false,
-            })
-            .motion(tok::motion::SNAPPY);
+            });
         for repo in s.repositories.iter().take(12) {
             let repo_name = repo.name.clone();
             picker = picker.child(

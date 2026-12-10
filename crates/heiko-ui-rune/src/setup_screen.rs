@@ -993,13 +993,22 @@ fn repos(s: &RuneShellState, compact: bool, t: &Theme) -> El {
         .child(action_row(compact, vec![clone_btn, skip_btn]).mt(sp(5.0)))
 }
 
+fn submit_first_run(state: &mut RuneShellState) {
+    let prompt = state.setup_first_task.text().trim().to_owned();
+    state.setup_first_task.clear();
+    state.update_workspace(|ws| {
+        let events = ws.finish_setup();
+        ((), events)
+    });
+    if !prompt.is_empty() {
+        state.set_composer_text(prompt);
+        state.apply(crate::ShellAction::SubmitPrompt);
+    }
+}
+
 fn ready(s: &RuneShellState, compact: bool, t: &Theme) -> El {
-    let (clones, repo_name, model_name) = s.with_workspace(|ws| {
+    let (clones, model_name) = s.with_workspace(|ws| {
         let clones = ws.setup.clones.clone();
-        let repo = clones
-            .first()
-            .map(|c| c.name.clone())
-            .unwrap_or_else(|| "heiko".to_owned());
         let models = &ws.synced.catalog.models;
         let model = models
             .access
@@ -1007,7 +1016,7 @@ fn ready(s: &RuneShellState, compact: bool, t: &Theme) -> El {
             .then(|| models.default_for("coder").model)
             .filter(|m| !m.is_empty())
             .unwrap_or_else(|| "no model yet".to_owned());
-        (clones, repo, model)
+        (clones, model)
     });
 
     let mut out = col().w_full().min_w(0.0).child(headline(
@@ -1120,35 +1129,21 @@ fn ready(s: &RuneShellState, compact: bool, t: &Theme) -> El {
             .min_h(if compact { 64.0 } else { 72.0 })
             .on_edit(edit_access(|st: &mut RuneShellState| {
                 &mut st.setup_first_task.edit
-            }));
+            }))
+            .on_submit(|state: &mut RuneShellState, _tx| {
+                submit_first_run(state);
+            });
 
     let start_btn =
         pieces::btn("Start run", BtnKind::Primary, BtnSize::Medium, t)
             .key("first-run")
             .motion(tok::motion::SNAPPY)
-            .on_press(|state: &mut RuneShellState| {
-                let prompt = state.setup_first_task.text().trim().to_owned();
-                if prompt.is_empty() {
-                    state.update_workspace(|ws| {
-                        let events = ws.finish_setup();
-                        ((), events)
-                    });
-                    return;
-                }
-                state.setup_first_task.clear();
-                state.set_composer_text(prompt);
-                state.update_workspace(|ws| {
-                    let events = ws.finish_setup();
-                    ((), events)
-                });
-            });
+            .on_press(submit_first_run);
 
     let composer = pieces::composer_shell(
         first_input,
         pieces::with_sentence(
             vec![
-                Phrase::Said("in".to_owned()),
-                Phrase::Word(pieces::word(repo_name, t)),
                 Phrase::Said("with".to_owned()),
                 Phrase::Word(pieces::word(model_name, t)),
             ],
