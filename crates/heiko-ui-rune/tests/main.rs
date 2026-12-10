@@ -923,3 +923,387 @@ fn compare_screen_renders_inline_diffs_and_pr_queues_typed_desktop_action() {
         );
     }
 }
+
+#[test]
+fn workspace_screen_renders_all_states_with_zero_overflow_zero_jargon_and_dispatches_intents()
+ {
+    use heiko_agent::tool::RunId as AgentRunId;
+    use heiko_ui_data::diff::{ChangeKind, parse_files};
+    use heiko_ui_plugin::ProjectId;
+    use heiko_ui_state::{
+        catalog::{Catalog, Project, Repo},
+        project_workspace::{
+            ProjectWorkspaceCombinedFile,
+            ProjectWorkspaceConflict,
+            ProjectWorkspaceDirtyFile,
+            ProjectWorkspaceRun,
+            ProjectWorkspaceSnapshot,
+            QueuedWorkspaceRoute,
+            WorkspaceDependencyBlock,
+            WorkspaceOriginSync,
+            WorkspaceRunStatus,
+            WorkspaceSidebarIndicator,
+        },
+        route::Route,
+        update::HostUpdate,
+        workspace::WorkspaceEvent,
+    };
+
+    let project = ProjectId::from("heiko-agent");
+    let run_a = AgentRunId("retry-after".into());
+    let run_b = AgentRunId("rotation-jitter".into());
+
+    let mut catalog = Catalog::default();
+    let mut repo_a = Repo::new("heiko-agent", "");
+    repo_a.project = project.clone();
+    let mut repo_b = Repo::new("heiko-plugins", "");
+    repo_b.project = project.clone();
+    catalog.projects.push(Project::new(
+        "heiko-agent",
+        "heiko-agent",
+        vec![repo_a.id.clone(), repo_b.id.clone()],
+    ));
+    catalog.repos.push(repo_a);
+    catalog.repos.push(repo_b);
+
+    let sample_diff = parse_files(
+        "--- a/crates/heiko-ai/src/retry.rs\n\
+         +++ b/crates/heiko-ai/src/retry.rs\n\
+         @@ -10,3 +10,4 @@\n\
+         \x20pub fn delay() {\n\
+         -    old_backoff();\n\
+         +    clamped_retry_after();\n\
+         +    record_attempt();\n\
+         \x20}\n",
+    )
+    .into_iter()
+    .next()
+    .expect("parsed FileDiff");
+
+    let base_runs = |conflicted: bool| {
+        vec![
+            ProjectWorkspaceRun {
+                run: run_a.clone(),
+                title: "retry-after".into(),
+                status: WorkspaceRunStatus::InProgress,
+                running: true,
+                excluded: false,
+                commit_count: 3,
+                touched_repos: vec!["heiko-agent".into()],
+                conflicted,
+            },
+            ProjectWorkspaceRun {
+                run: run_b.clone(),
+                title: "rotation-jitter".into(),
+                status: WorkspaceRunStatus::InReview,
+                running: false,
+                excluded: false,
+                commit_count: 2,
+                touched_repos: vec![
+                    "heiko-agent".into(),
+                    "heiko-plugins".into(),
+                ],
+                conflicted,
+            },
+        ]
+    };
+
+    let combined_files = vec![
+        ProjectWorkspaceCombinedFile {
+            repo: "heiko-agent".into(),
+            path: "crates/heiko-ai/src/retry.rs".into(),
+            kind: ChangeKind::Modified,
+            added: sample_diff.added,
+            removed: sample_diff.removed,
+            touched_by: vec![run_a.clone()],
+        },
+        ProjectWorkspaceCombinedFile {
+            repo: "heiko-plugins".into(),
+            path: "plugins/heiko-checks/init.luau".into(),
+            kind: ChangeKind::Added,
+            added: 12,
+            removed: 0,
+            touched_by: vec![run_b.clone()],
+        },
+    ];
+
+    let clean_snap = ProjectWorkspaceSnapshot {
+        project: project.clone(),
+        revision: 1,
+        repo_names: vec!["heiko-agent".into(), "heiko-plugins".into()],
+        runs: base_runs(false),
+        combined_files: combined_files.clone(),
+        ..Default::default()
+    };
+
+    let dirty_snap = ProjectWorkspaceSnapshot {
+        project: project.clone(),
+        revision: 2,
+        repo_names: vec!["heiko-agent".into(), "heiko-plugins".into()],
+        runs: base_runs(false),
+        dirty_files: vec![ProjectWorkspaceDirtyFile {
+            repo: "heiko-agent".into(),
+            path: "crates/heiko-ai/src/retry.rs".into(),
+            kind: ChangeKind::Modified,
+            added: sample_diff.added,
+            removed: sample_diff.removed,
+            diff: Some(sample_diff.clone()),
+        }],
+        dirty_added: sample_diff.added,
+        dirty_removed: sample_diff.removed,
+        dependency_block: Some(WorkspaceDependencyBlock {
+            blocking_runs: vec![run_b.clone()],
+            paths: vec!["crates/heiko-ai/src/retry.rs".into()],
+            commit_title: "Clamp retry delay".into(),
+        }),
+        ..Default::default()
+    };
+
+    let queued_snap = ProjectWorkspaceSnapshot {
+        project: project.clone(),
+        revision: 3,
+        repo_names: vec!["heiko-agent".into(), "heiko-plugins".into()],
+        runs: base_runs(false),
+        combined_files: combined_files.clone(),
+        queued_route: Some(QueuedWorkspaceRoute {
+            target_run: run_a.clone(),
+            commit_title: "Clamp retry delay".into(),
+            file_count: 2,
+        }),
+        origin_sync: WorkspaceOriginSync {
+            up_to_date: false,
+            behind_commits: 1,
+            un_rebased_runs: Vec::new(),
+            main_conflicted_runs: vec![(
+                run_b.clone(),
+                vec!["crates/heiko-ai/src/retry.rs".into()],
+            )],
+        },
+        ..Default::default()
+    };
+
+    let conflict_snap = ProjectWorkspaceSnapshot {
+        project: project.clone(),
+        revision: 4,
+        repo_names: vec!["heiko-agent".into(), "heiko-plugins".into()],
+        runs: base_runs(true),
+        conflicts: vec![ProjectWorkspaceConflict {
+            repo: "heiko-agent".into(),
+            path: "crates/heiko-ai/src/retry.rs".into(),
+            colliding_runs: vec![run_a.clone(), run_b.clone()],
+            diff: Some(sample_diff.clone()),
+        }],
+        ..Default::default()
+    };
+
+    let assert_no_vcs_jargon = |runner: &RuneScreenRunner, label: &str| {
+        for b in runner.probed_boxes() {
+            let lower = b.text.to_ascii_lowercase();
+            for banned in ["megamerge", "squash", "rebase"] {
+                assert!(
+                    !lower.contains(banned),
+                    "{label}: UI leaked VCS jargon {banned:?} in {:?}",
+                    b.text
+                );
+            }
+            for word in lower.split(|c: char| !c.is_ascii_alphanumeric()) {
+                assert_ne!(
+                    word, "jj",
+                    "{label}: UI leaked VCS jargon 'jj' in {:?}",
+                    b.text
+                );
+            }
+        }
+    };
+
+    for (vp_label, viewport) in [
+        ("desktop", (1440.0, 900.0)),
+        ("narrow", (900.0, 800.0)),
+        ("phone", (390.0, 844.0)),
+    ] {
+        let mut state = RuneShellState::new_workspace(viewport.0);
+        state.apply_host_update(
+            &HostUpdate::Catalog(Box::new(catalog.clone())),
+            1,
+        );
+        state.navigate_workspace(Route::Workspace);
+        state.take_workspace_events();
+
+        let mut runner = RuneScreenRunner::new(state, viewport);
+
+        // 1. Clean state: quiet sidebar indicator, CombinedDiff surface, on-demand file diff load.
+        runner.state_mut().apply_host_update(
+            &HostUpdate::ProjectWorkspace(Box::new(clean_snap.clone())),
+            2,
+        );
+        runner.invalidate();
+        runner.settle();
+        assert_eq!(
+            runner.state().active_workspace_sidebar_indicator(),
+            None,
+            "{vp_label}: clean workspace must have no sidebar indicator"
+        );
+        assert!(
+            runner.overflow_boxes().is_empty(),
+            "{vp_label} clean overflow: {:?}",
+            runner.overflow_boxes()
+        );
+        assert_no_vcs_jargon(&runner, &format!("{vp_label}/clean"));
+
+        runner
+            .click("ws-combined-file-0")
+            .expect("expand first combined file");
+        let events = runner.state_mut().take_workspace_events();
+        assert!(
+            events.iter().any(|ev| matches!(
+                ev,
+                WorkspaceEvent::LoadProjectWorkspaceFileDiff { repo, path, .. }
+                    if repo == "heiko-agent" && path == "crates/heiko-ai/src/retry.rs"
+            )),
+            "{vp_label}: expected LoadProjectWorkspaceFileDiff, got {events:?}"
+        );
+        runner.state_mut().apply_host_update(
+            &HostUpdate::ProjectWorkspaceFileDiff {
+                project: project.clone(),
+                repo: "heiko-agent".into(),
+                path: "crates/heiko-ai/src/retry.rs".into(),
+                diff: Some(sample_diff.clone()),
+            },
+            3,
+        );
+        runner.invalidate();
+        runner.settle();
+        assert!(runner.overflow_boxes().is_empty());
+
+        runner
+            .click("ws-primary-terminal")
+            .expect("click Open terminal");
+        let events = runner.state_mut().take_workspace_events();
+        assert!(events.iter().any(|ev| matches!(
+            ev,
+            WorkspaceEvent::OpenProjectTerminal { project: p, repo: None }
+                if p == &project
+        )));
+
+        // 2. Dirty + dependency-prompt state: Dirty sidebar indicator, routing & fork intents.
+        runner.state_mut().apply_host_update(
+            &HostUpdate::ProjectWorkspace(Box::new(dirty_snap.clone())),
+            4,
+        );
+        runner.invalidate();
+        runner.settle();
+        assert_eq!(
+            runner.state().active_workspace_sidebar_indicator(),
+            Some(WorkspaceSidebarIndicator::Dirty)
+        );
+        assert!(
+            runner.overflow_boxes().is_empty(),
+            "{vp_label} dirty overflow: {:?}",
+            runner.overflow_boxes()
+        );
+        assert_no_vcs_jargon(&runner, &format!("{vp_label}/dirty"));
+
+        runner.state_mut().workspace_commit_title.edit =
+            rune::TextEdit::new("Clamp retry delay");
+        runner
+            .click("ws-btn-move-to-run")
+            .expect("click Move to run");
+        let events = runner.state_mut().take_workspace_events();
+        assert!(
+            events.iter().any(|ev| matches!(
+                ev,
+                WorkspaceEvent::MoveWorkspaceToRun {
+                    target_run,
+                    title,
+                    ..
+                } if *target_run == run_a && title == "Clamp retry delay"
+            )),
+            "{vp_label}: expected MoveWorkspaceToRun with typed summary, got {events:?}"
+        );
+
+        runner
+            .click("ws-dep-fork")
+            .expect("click Fork from rotation-jitter");
+        let events = runner.state_mut().take_workspace_events();
+        assert!(events.iter().any(|ev| matches!(
+            ev,
+            WorkspaceEvent::ForkRunFromWorkspaceDependency {
+                parent_run,
+                ..
+            } if *parent_run == run_b
+        )));
+
+        // 3. Queued + main-conflicted run state: cancel queued route & Update & resolve.
+        runner.state_mut().apply_host_update(
+            &HostUpdate::ProjectWorkspace(Box::new(queued_snap.clone())),
+            5,
+        );
+        runner.invalidate();
+        runner.settle();
+        assert!(
+            runner.overflow_boxes().is_empty(),
+            "{vp_label} queued overflow: {:?}",
+            runner.overflow_boxes()
+        );
+        assert_no_vcs_jargon(&runner, &format!("{vp_label}/queued"));
+
+        runner
+            .click("ws-cancel-queued")
+            .expect("cancel queued route");
+        let events = runner.state_mut().take_workspace_events();
+        assert!(events.iter().any(|ev| matches!(
+            ev,
+            WorkspaceEvent::CancelQueuedWorkspaceRoute { project: p } if p == &project
+        )));
+
+        runner
+            .click("ws-rebase-run-rotation-jitter")
+            .expect("click Update & resolve");
+        let events = runner.state_mut().take_workspace_events();
+        assert!(events.iter().any(|ev| matches!(
+            ev,
+            WorkspaceEvent::RebaseConflictedWorkspaceRun { run, .. } if *run == run_b
+        )));
+
+        // 4. Conflict state: Conflict sidebar indicator, Resolve with agent, and Exclude toggle.
+        runner.state_mut().apply_host_update(
+            &HostUpdate::ProjectWorkspace(Box::new(conflict_snap.clone())),
+            6,
+        );
+        runner.invalidate();
+        runner.settle();
+        assert_eq!(
+            runner.state().active_workspace_sidebar_indicator(),
+            Some(WorkspaceSidebarIndicator::Conflict)
+        );
+        assert!(
+            runner.overflow_boxes().is_empty(),
+            "{vp_label} conflict overflow: {:?}",
+            runner.overflow_boxes()
+        );
+        assert_no_vcs_jargon(&runner, &format!("{vp_label}/conflict"));
+
+        runner
+            .click("ws-primary-resolve")
+            .expect("click Resolve with agent");
+        let events = runner.state_mut().take_workspace_events();
+        assert!(events.iter().any(|ev| matches!(
+            ev,
+            WorkspaceEvent::ResolveWorkspaceConflictsWithAgent { project: p, .. }
+                if p == &project
+        )));
+
+        runner
+            .click("ws-conflict-exclude-rotation-jitter")
+            .expect("exclude rotation-jitter from conflict surface");
+        let events = runner.state_mut().take_workspace_events();
+        assert!(events.iter().any(|ev| matches!(
+            ev,
+            WorkspaceEvent::SetRunWorkspaceExcluded {
+                run,
+                excluded: true,
+                ..
+            } if *run == run_b
+        )));
+    }
+}

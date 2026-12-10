@@ -6,9 +6,11 @@
   [0009](../decisions/0009-child-runs-land-on-their-parent.md) (child
   runs land on their parent),
   [0014](../decisions/0014-the-model-commits-and-runs-land-as-stacked-diffs.md)
-  (the model commits; runs land as stacked diffs) and
+  (the model commits; runs land as stacked diffs),
   [0023](../decisions/0023-main-pushes-with-git-chat-prs-replay-onto-origin.md)
-  (main pushes with git; chat pull requests replay onto origin).
+  (main pushes with git; chat pull requests replay onto origin) and
+  [0078](../decisions/0078-always-on-project-megamerge-workspace.md)
+  (always-on project megamerge workspace).
 
 The model reaches version control only through these tools. It never
 runs `jj` or `git` in a shell. The tools work on a jj repository, so
@@ -1373,6 +1375,39 @@ first move the run's changes, up to `@`, onto it, as a catch-up does,
 in the same operation, and `move_onto` goes onto that commit instead
 of the one it was given. Only a catch-up of the main workspace moves a
 branch now.
+
+## Project workspace (megamerge)
+
+Each listed project also keeps an always-on integrated working copy at
+`<data>/projects/<project-id>/workspace/<repo-name>/`
+([ADR 0078](../decisions/0078-always-on-project-megamerge-workspace.md)),
+tracked under the non-bookmark Git ref `refs/heiko/megamerge/<project-id>`
+(`Head::Megamerge(ProjectId)`):
+
+- Its merge commit `M` combines local `trunk` with the committed heads
+  (`Head::Run`) of every active or in-review top-level run in the
+  project that is not marked `megamerge_excluded`. Empty `@` edits inside
+  a run stay out of `M` until committed; local `trunk` remains read-only
+  and each run's pull request graph stays free of `M`.
+- Above `M` sits a normal working-copy commit (`M..=@`) paired with a
+  linked colocated Git worktree whose `HEAD` and index track `M`, so
+  editors, `git status`, `heiko-direnv`, terminals, and dev servers work
+  directly in `<workspace>/<repo-name>/` (or via a generated
+  `<project-slug>.code-workspace` at `<workspace>/` for multi-repository
+  projects).
+- Refreshing `M` (`heiko_vcs_host::megamerge::refresh_megamerge`)
+  preserves per-path manual or agent conflict resolutions across parent
+  commits, prunes resolutions on paths whose conflicting arity drops when
+  a parent is excluded, dropped, or merged, and rebases any user edits in
+  `M..=@` onto the updated `M` without touching files on disk whose blobs
+  did not change.
+- From the **Workspace** screen, local edits in `M..=@` can mint a commit
+  on an included run (`move_to_run`, queued until `RunEnd` when the
+  target run is mid-turn, ADR 0024) or seed a new top-level or forked run
+  (`extract_for_new_run`, detecting sibling-run line dependencies).
+  `Host::sweep`, `Host::drop_child`, and pull-request merge finalization
+  detach closing runs from `M` before abandoning commits and never sweep
+  active project megamerge workspaces.
 
 ## Sub-agents: spawn
 

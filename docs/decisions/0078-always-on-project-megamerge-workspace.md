@@ -1,6 +1,6 @@
 # 0078: Always-on project megamerge workspace
 
-- Status: proposed. Expands
+- Status: accepted. Expands
   [0076](0076-projects-own-runs-and-workspaces.md) (project-owned
   workspaces) and
   [0077](0077-pr-centric-multi-repo-landing-and-issues.md) (PR-centric
@@ -405,7 +405,7 @@ core human workflows from `ofcr.se/jujutsu-merge-workflow` (parallel
 integration, drive-by `Move to run` on both 0-commit and N-commit runs,
 `Start new run` clean + sibling-dependent fork prompt, 3-run conflict
 resolution & exclude lifecycle, and safe `Update from main`), paired
-with `1440×900` desktop and `390×844` `--phone` headless sway
+with `1440×900` desktop and `390×844` `--phone` native Rune (`--snap`)
 screenshots audited against `ui-deslop`.
 
 ### Layer 5: `Fuse` crash-recovery model (`crates/heiko-ui/tests/crash_model.rs`)
@@ -465,4 +465,4 @@ megamerge workspaces.
 1. **Slice 1 — Megamerge engine in `heiko-vcs-host` + Layer 1 `hegel` model.**
 2. **Slice 2 — Host `ProjectState` worker, debounced watcher, Layer 2 concurrency & Layer 5 `Fuse` crash model.**
 3. **Slice 3 — `Move to run`, `Start new run`, `Update from main`, `Resolve with agent` & Layer 4 golden scenarios.**
-4. **Slice 4 — Flat Printed Workspace UI, Layer 3 UI `hegel` model & desktop/phone Sway screenshots.**
+4. **Slice 4 — Flat Printed Workspace UI, Layer 3 UI `hegel` model & desktop/phone native Rune screenshots.**

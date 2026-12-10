@@ -2086,6 +2086,10 @@ mod tests {
                     page: "luau-plugins".to_owned(),
                 },
             ),
+            ("workspace-clean", false, None, ShellRoute::Workspace),
+            ("workspace-dirty", false, None, ShellRoute::Workspace),
+            ("workspace-queued", false, None, ShellRoute::Workspace),
+            ("workspace-conflict", false, None, ShellRoute::Workspace),
         ] {
             let args = Args {
                 demo: true,

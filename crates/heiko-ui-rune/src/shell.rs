@@ -10,7 +10,10 @@ use heiko_ui_kit_rune::{
     theme::{IconSize, Theme, Type, radius, size, sp, text_style},
 };
 use heiko_ui_plugin::points::{self, AtApp, AtProject};
-use heiko_ui_state::route::{IssuesView, Route};
+use heiko_ui_state::{
+    project_workspace::WorkspaceSidebarIndicator,
+    route::{IssuesView, Route},
+};
 use rune::{
     Color,
     Cursor,
@@ -182,7 +185,11 @@ fn desktop_shell(s: &RuneShellState, layout: ShellLayout, t: &Theme) -> El {
 
         if layout.allows_inspector()
             && s.inspector_open
-            && ((!s.workspace_backed && s.route != ShellRoute::NewRun)
+            && ((!s.workspace_backed
+                && !matches!(
+                    s.route,
+                    ShellRoute::NewRun | ShellRoute::Workspace
+                ))
                 || is_run_route)
         {
             body_row = body_row.child(
@@ -307,9 +314,17 @@ fn breadcrumb_bar(s: &RuneShellState, layout: ShellLayout, t: &Theme) -> El {
     let route_label = active_route_title(s);
 
     let mut actions: Vec<El> = Vec::new();
-    let is_run = matches!(s.route, ShellRoute::Run(_));
+    let is_run = if s.workspace_backed {
+        s.with_workspace(|ws| matches!(ws.route(), Route::Run(_)))
+    } else {
+        matches!(s.route, ShellRoute::Run(_))
+    };
+    let can_show_inspector = layout.allows_inspector()
+        && ((!s.workspace_backed
+            && !matches!(s.route, ShellRoute::NewRun | ShellRoute::Workspace))
+            || is_run);
 
-    if layout.allows_inspector() && s.route != ShellRoute::NewRun {
+    if can_show_inspector {
         actions.push(
             top_bar_action(
                 "btn-inspector",
@@ -564,14 +579,29 @@ fn sidebar(s: &RuneShellState, width: f32, in_drawer: bool, t: &Theme) -> El {
     // 4. `Runs` rail-and-tree section with colored SVG status marks.
     let runs_section = render_runs_tree(s, key_prefix, t);
 
-    // 5. `Project` section with right-aligned dim counts.
+    // 5. `Project` section with right-aligned dim counts and motivated Workspace mark.
     let repo_count = s.repositories.len();
+    let workspace_trailing =
+        s.active_workspace_sidebar_indicator().map(|ind| match ind {
+            WorkspaceSidebarIndicator::Conflict => pieces::status_dot(t.red, t),
+            WorkspaceSidebarIndicator::Dirty => {
+                pieces::status_dot(t.accent_text, t)
+            }
+        });
     let project_section = if s.workspace_backed {
         let mut sec = col().w_full().min_w(0.0);
         if let Some(proj_id) = s.selected_project.clone() {
             let ws_route = s.with_workspace(|ws| ws.route().clone());
             sec = sec
                 .child(pieces::side_section("Project", t))
+                .child(sidebar_nav_item(
+                    format!("{key_prefix}nav-workspace"),
+                    "Workspace",
+                    workspace_trailing,
+                    ws_route == Route::Workspace,
+                    ShellRoute::Workspace,
+                    t,
+                ))
                 .child(sidebar_nav_item(
                     format!("{key_prefix}nav-repositories"),
                     "Repositories",
@@ -644,6 +674,14 @@ fn sidebar(s: &RuneShellState, width: f32, in_drawer: bool, t: &Theme) -> El {
             .w_full()
             .min_w(0.0)
             .child(pieces::side_section("Project", t))
+            .child(sidebar_nav_item(
+                format!("{key_prefix}nav-workspace"),
+                "Workspace",
+                workspace_trailing,
+                s.route == ShellRoute::Workspace,
+                ShellRoute::Workspace,
+                t,
+            ))
             .child(sidebar_nav_item(
                 format!("{key_prefix}nav-repositories"),
                 "Repositories",
@@ -1392,6 +1430,11 @@ fn search_palette_overlay(
             "Plugins",
             "plugins",
             SearchTarget::Shell(ShellRoute::Plugins),
+        ),
+        (
+            "Workspace",
+            "workspace",
+            SearchTarget::Shell(ShellRoute::Workspace),
         ),
         (
             "Repositories",

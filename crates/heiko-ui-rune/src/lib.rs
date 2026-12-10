@@ -12,6 +12,7 @@ pub mod screens;
 pub mod setup_screen;
 pub mod shell;
 pub mod state;
+mod workspace_screen;
 
 pub use heiko_ui_kit_rune as kit;
 pub use heiko_ui_tree_rune as tree;

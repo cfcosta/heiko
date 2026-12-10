@@ -12,6 +12,8 @@ use heiko_crdt::dot::ReplicaId;
 use heiko_ui_data::theme::{Accent, NARROW_MAX_PX, PHONE_MAX_PX, ToolKind};
 use heiko_ui_plugin::ProjectId;
 use heiko_ui_state::{
+    models::ModelChoice,
+    project_workspace::{ProjectWorkspaceIntent, WorkspaceSidebarIndicator},
     route::Route,
     update::HostUpdate,
     workspace::{WorkspaceEvent, headless::HeadlessWorkspace},
@@ -476,6 +478,25 @@ fn image_mime_for_path(path: &Path) -> Option<&'static str> {
     }
 }
 
+pub(crate) fn resolve_workspace_project_id(
+    ws: &HeadlessWorkspace,
+) -> Option<ProjectId> {
+    ws.project
+        .clone()
+        .filter(|id| {
+            ws.synced.catalog.projects.is_empty()
+                || ws.synced.catalog.is_listed_project(id)
+        })
+        .or_else(|| {
+            ws.synced
+                .catalog
+                .listed_projects()
+                .next()
+                .map(|p| p.id.clone())
+        })
+        .or_else(|| ws.synced.project_workspaces.keys().next().cloned())
+}
+
 /// Outgoing commands queued by the shell for `Host::drive` / `remote::drive`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case", tag = "command")]
@@ -623,6 +644,7 @@ pub struct RuneShellState {
     pub setup_project_name: SyncedEdit,
     pub setup_repo_filter: SyncedEdit,
     pub setup_first_task: SyncedEdit,
+    pub workspace_commit_title: SyncedEdit,
     pub model_search: TextEdit,
     pub pair_address: SyncedEdit,
     pub pair_code: SyncedEdit,
@@ -682,6 +704,7 @@ impl RuneShellState {
             setup_project_name: SyncedEdit::default(),
             setup_repo_filter: SyncedEdit::default(),
             setup_first_task: SyncedEdit::default(),
+            workspace_commit_title: SyncedEdit::default(),
             model_search: TextEdit::default(),
             pair_address: SyncedEdit::default(),
             pair_code: SyncedEdit::default(),
@@ -764,6 +787,14 @@ impl RuneShellState {
                 .push_to_workspace(|v| ws.fields.pair_address.set_text(v));
             self.pair_code
                 .push_to_workspace(|v| ws.fields.pair_code.set_text(v));
+            if let Some(proj_id) = resolve_workspace_project_id(&ws) {
+                self.workspace_commit_title.push_to_workspace(|v| {
+                    let _ = ws.project_workspace_intent(
+                        proj_id,
+                        ProjectWorkspaceIntent::EditCommitTitle(v),
+                    );
+                });
+            }
             f(&mut ws)
         };
         self.pending_workspace_events.extend(events);
@@ -890,6 +921,14 @@ impl RuneShellState {
         if self.phone_name.text != phone_name {
             self.phone_name = TextEdit::new(phone_name);
         }
+        let commit_title = resolve_workspace_project_id(&ws)
+            .and_then(|proj_id| {
+                ws.project_workspace_view(&proj_id)
+                    .map(|v| v.commit_title.clone())
+            })
+            .unwrap_or_default();
+        self.workspace_commit_title
+            .pull_from_workspace(commit_title);
     }
 
     /// Returns the debug representation of the active workspace [`Route`],
@@ -979,6 +1018,76 @@ impl RuneShellState {
             });
         } else {
             self.apply(ShellAction::SelectProject(id.0.clone()));
+        }
+    }
+
+    /// Active project ID for project-scoped surfaces such as Workspace.
+    pub fn active_workspace_project_id(&self) -> Option<ProjectId> {
+        if self.workspace_backed {
+            self.with_workspace(resolve_workspace_project_id)
+        } else {
+            self.selected_project
+                .clone()
+                .or_else(|| self.projects.first().map(|p| p.id.clone()))
+                .map(ProjectId::from)
+        }
+    }
+
+    /// Motivated sidebar indicator for the active project's Workspace entry
+    /// (`Conflict` > `Dirty` > `None`, ADR 0078 §6).
+    pub fn active_workspace_sidebar_indicator(
+        &self,
+    ) -> Option<WorkspaceSidebarIndicator> {
+        if !self.workspace_backed {
+            return None;
+        }
+        self.with_workspace(|ws| {
+            let proj_id = resolve_workspace_project_id(ws)?;
+            ws.project_workspace(&proj_id)
+                .and_then(|snap| snap.sidebar_indicator())
+        })
+    }
+
+    /// Active [`ModelChoice`] combining the selected/default model with
+    /// `selected_effort`.
+    pub fn active_model_choice(&self) -> ModelChoice {
+        if self.workspace_backed {
+            let mut choice = self.with_workspace(|ws| {
+                let agent = if ws.synced.catalog.agent.is_empty() {
+                    "coder"
+                } else {
+                    ws.synced.catalog.agent.as_str()
+                };
+                ws.synced.catalog.models.default_for(agent)
+            });
+            choice.effort = self.selected_effort;
+            choice
+        } else {
+            let model = self
+                .models
+                .iter()
+                .find(|m| m.active)
+                .or_else(|| self.models.first())
+                .map(|m| m.id.clone())
+                .unwrap_or_else(|| "gpt-6.2-sol".to_owned());
+            ModelChoice::new(model, self.selected_effort)
+        }
+    }
+
+    /// Dispatches one [`ProjectWorkspaceIntent`] to the active project's
+    /// Workspace reducer and queues any resulting [`WorkspaceEvent`]s.
+    pub fn dispatch_project_workspace(
+        &mut self,
+        intent: ProjectWorkspaceIntent,
+    ) {
+        if self.workspace_backed {
+            self.update_workspace(|ws| {
+                let Some(proj_id) = resolve_workspace_project_id(ws) else {
+                    return ((), Vec::new());
+                };
+                let events = ws.project_workspace_intent(proj_id, intent);
+                ((), events)
+            });
         }
     }
 

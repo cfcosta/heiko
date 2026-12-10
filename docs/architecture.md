@@ -138,6 +138,13 @@ first its home. Every repository belongs to exactly one project.
   (`Host::land_all_atomic`); one that would conflict lands in none. A
   top-level run lands nowhere: it ships a pull request per repository
   it changed (ADR 0077).
+- Each open project also maintains an always-on integrated workspace on
+  disk at `<data>/projects/<project-id>/workspace/<repo-name>/`
+  (`Head::Megamerge(ProjectId)`, [0078](decisions/0078-always-on-project-megamerge-workspace.md)),
+  merging all non-excluded active and in-review top-level runs above
+  read-only local `main` and surfacing conflicts, drive-by local edits
+  (*Move to run* / *Start new run*), and the combined diff on the
+  top-level **Workspace** screen.
 - The catalog (`heiko-ui-remote/src/catalog.rs`) carries the projects
   and the repositories to every interface, the phone's too. A removed
   project or repository stays in it, marked hidden: its runs leave the
