@@ -32,6 +32,71 @@ const ALL_ROUTES: &[&str] = &[
 ];
 
 #[test]
+fn chat_text_can_be_drag_selected_and_copied() {
+    use heiko_ui_state::{
+        route::Route,
+        update::HostUpdate,
+        view::{Item, RunView},
+        workspace::headless::HeadlessWorkspace,
+    };
+
+    let mut ws =
+        HeadlessWorkspace::new(heiko_crdt::dot::ReplicaId::from_bytes([7; 16]));
+    let id = heiko_agent::tool::RunId("copy-chat".into());
+    let mut run = RunView::new(id.clone(), "Copy chat", "coder", "test");
+    run.items = vec![
+        Item::User("Copy the user prompt".into()),
+        Item::Text(
+            "Copy plain prose\n\nCopy **styled** prose\n\n```rust\nlet n = 42;\n```".into(),
+        ),
+    ];
+    ws.apply(&HostUpdate::Run(Box::new(run)), 1);
+    ws.navigate(Route::Run(id));
+    let mut runner = RuneScreenRunner::new(
+        RuneShellState::from_workspace(ws, 1440.0),
+        (1440.0, 900.0),
+    );
+    let clipboard = rune::clipboard::memory();
+    runner.use_clipboard(&clipboard);
+
+    for expected in [
+        "Copy the user prompt",
+        "Copy plain prose",
+        "Copy styled prose",
+        "let n = 42;",
+    ] {
+        let node = runner
+            .elements()
+            .into_iter()
+            .find(|el| el.text.as_deref() == Some(expected))
+            .unwrap_or_else(|| panic!("missing chat text {expected:?}"));
+        let [x, y, _, _] = node.rect;
+        let [width, height] = node.text_size.expect("laid out text");
+        let [left, top, _, _] = node.inset;
+        let start = x + left;
+        let midline = y + top + height / 2.0;
+        clipboard.set_text("not copied");
+        runner.drag_xy((start + 0.5, midline), (start + width - 0.5, midline));
+        assert!(
+            runner
+                .elements()
+                .iter()
+                .any(|el| el.selected.as_deref() == Some(expected)),
+            "drag did not select {expected:?} in {:?}",
+            node.rect,
+        );
+        runner.send_key(KeyEvent {
+            key: Key::Command('c'),
+            mods: Mods {
+                cmd: true,
+                ..Mods::default()
+            },
+        });
+        assert_eq!(clipboard.content().unwrap().text(), expected);
+    }
+}
+
+#[test]
 fn desktop_narrow_and_phone_render_every_route_without_horizontal_overflow() {
     let viewports = [
         ("desktop", (1440.0, 900.0), ShellLayout::Desktop),

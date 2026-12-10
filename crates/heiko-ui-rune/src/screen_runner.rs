@@ -163,6 +163,17 @@ impl RuneScreenRunner {
         self.settle();
     }
 
+    /// Drags between two logical window coordinates and settles the frame.
+    pub fn drag_xy(&mut self, from: (f32, f32), to: (f32, f32)) {
+        self.runtime.pointer_move(from.0, from.1);
+        self.runtime.pointer_down(from.0, from.1);
+        self.runtime.frame(0.0);
+        self.runtime.pointer_move(to.0, to.1);
+        self.runtime.frame(0.0);
+        self.runtime.pointer_up(to.0, to.1);
+        self.settle();
+    }
+
     /// Dispatches a keyboard event through Rune's key routing and renders.
     pub fn send_key(&mut self, ev: KeyEvent) {
         self.runtime.key(ev);

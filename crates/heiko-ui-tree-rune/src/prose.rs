@@ -281,12 +281,14 @@ fn draw_inline(
             .font(to_text_style(ty))
             .color(color)
             .wrap_anywhere()
+            .selectable(true)
             .shrink()
     } else {
         rich(content, spans)
             .font(to_text_style(ty))
             .color(color)
             .wrap_anywhere()
+            .selectable(true)
             .shrink()
     }
 }
@@ -317,12 +319,14 @@ pub fn draw_code_block(
                     .font(to_text_style(Type::CODE))
                     .color(base_color)
                     .wrap_anywhere()
+                    .selectable(true)
                     .shrink()
             } else {
                 rich(line, line_spans)
                     .font(to_text_style(Type::CODE))
                     .color(base_color)
                     .wrap_anywhere()
+                    .selectable(true)
                     .shrink()
             };
             rows.push(
@@ -348,12 +352,14 @@ pub fn draw_code_block(
                 .font(to_text_style(Type::CODE))
                 .color(base_color)
                 .wrap_anywhere()
+                .selectable(true)
                 .shrink()
         } else {
             rich(code, spans)
                 .font(to_text_style(Type::CODE))
                 .color(base_color)
                 .wrap_anywhere()
+                .selectable(true)
                 .shrink()
         }
     };
