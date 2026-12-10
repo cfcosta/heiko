@@ -28,7 +28,7 @@ t.screen("Plugins screen shows individual Luau plugins and toggles them cleanly 
 	end
 
 	app:open("plugins")
-	app:desktop()
+	app:resize(1440, 2400)
 	app:take_events()
 	app:click("plugin-toggle-heiko-goal")
 	local events = app:take_events()
@@ -45,7 +45,7 @@ t.screen("Plugins screen shows individual Luau plugins and toggles them cleanly 
 			end
 		end
 	end
-	t.is_true(toggled, "clicking plugin-toggle-heiko-goal should dispatch set_enabled=false to heiko-luau-plugins")
+	t.equal(toggled, true, "clicking plugin-toggle-heiko-goal should dispatch set_enabled=false to heiko-luau-plugins")
 	app:assert_layout_clean()
 end)
 
