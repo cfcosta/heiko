@@ -25,12 +25,14 @@ use std::{
 };
 
 use jj_lib::{
+    backend::CommitId,
     commit::Commit,
     git::{
         GitImportOptions,
         GitSettings,
         export_refs,
         get_git_backend,
+        import_head,
         import_refs,
         reset_head,
     },
@@ -161,6 +163,38 @@ fn keep_in_step(
     // jj-lib 0.47 took the old one to update it in place.
     block_on(reset_head(tx.repo_mut(), name, root, (None, wc)))
         .map_err(VcsError::ResetHead)
+}
+
+/// Reads the current Git `HEAD` commit id of a managed colocated worktree
+/// at `root`. Returns `None` when `repo` has no Git backend, `root` is
+/// not a readable Git worktree, or `root` is the person's own checkout in
+/// a local repository. Returns `Some(None)` when `HEAD` is unborn.
+pub(crate) fn worktree_git_head(
+    repo: &ReadonlyRepo,
+    root: &Path,
+) -> Option<Option<CommitId>> {
+    let backend = get_git_backend(repo.store()).ok()?;
+    if is_persons_checkout(backend.git_repo().workdir(), root) {
+        return None;
+    }
+    let git_repo = backend.open_git_repo_at_workdir(root).ok()?;
+    let head = git_repo
+        .head_id()
+        .ok()
+        .map(|oid| CommitId::from_bytes(oid.as_bytes()));
+    Some(head)
+}
+
+/// Imports only the Git `HEAD` commit of workspace `name` at `root` into
+/// `tx` (without touching `refs/remotes/origin/*` or any bookmarks).
+pub(crate) fn import_worktree_head(
+    tx: &mut Transaction,
+    name: &WorkspaceName,
+    root: &Path,
+    _git: &GitLock,
+) -> Result<(), VcsError> {
+    block_on(import_head(tx.repo_mut(), name, root))
+        .map_err(VcsError::ImportBranches)
 }
 
 /// Whether `root` is the person's own checkout in a local repository

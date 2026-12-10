@@ -502,12 +502,26 @@ impl vcs::Repository for JjRepository {
     fn landed<'a>(
         &'a self,
         child: &'a str,
-    ) -> HostFuture<'a, anyhow::Result<Option<Landing>>> {
+    ) -> HostFuture<'a, anyhow::Result<heiko_ui_plugin::vcs::LandingLookup>>
+    {
         Box::pin(async move {
             let child = child.to_owned();
             let landed =
                 self.checkout.read(move |checkout| checkout.landed(&child));
             Ok(landed.await?)
+        })
+    }
+
+    fn clear_landing_receipt<'a>(
+        &'a self,
+        child: &'a str,
+    ) -> HostFuture<'a, anyhow::Result<()>> {
+        Box::pin(async move {
+            let child = child.to_owned();
+            self.checkout
+                .run(move |checkout| checkout.clear_landing_receipt(&child))
+                .await?;
+            Ok(())
         })
     }
 
@@ -692,12 +706,7 @@ impl vcs::Repository for JjRepository {
         let head = Head::Run(run.clone());
         Box::pin(async move {
             self.checkout
-                .read(move |checkout| {
-                    let Some(commit) = checkout.head(&head)? else {
-                        return anyhow::Ok(false);
-                    };
-                    Ok(!checkout.stack(&commit)?.is_empty())
-                })
+                .read(move |checkout| Ok(!checkout.stack_of(&head)?.is_empty()))
                 .await
         })
     }
@@ -717,7 +726,7 @@ impl vcs::Repository for JjRepository {
                     let Some(commit) = checkout.head(&head)? else {
                         return anyhow::Ok(None);
                     };
-                    if checkout.stack(&commit)?.is_empty() {
+                    if checkout.stack_of(&head)?.is_empty() {
                         return Ok(None);
                     }
                     checkout.set_bookmark_cas(
@@ -977,10 +986,7 @@ fn replay(
     head: &Head,
     after: Option<After>,
 ) -> anyhow::Result<Replayed> {
-    let all = match checkout.head(head)? {
-        Some(head) => checkout.stack(&head)?,
-        None => Vec::new(),
-    };
+    let all = checkout.stack_of(head)?;
     if all.is_empty() {
         anyhow::bail!("The run has no commits, so there is nothing to propose");
     }

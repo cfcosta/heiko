@@ -1389,9 +1389,9 @@ impl Machine {
         // Git has each run's head under `refs/heiko/runs/`, and no branch
         // of a run's; jj has no bookmark of a run's.
         assert_eq!(
-            common::git_refs(&self.checkout, "refs/heiko/"),
+            common::git_refs(&self.checkout, "refs/heiko/runs/"),
             refs,
-            "refs/heiko"
+            "refs/heiko/runs"
         );
         common::assert_no_run_branches(&self.checkout);
 

@@ -86,6 +86,11 @@ use crate::{CheckoutRepo, error::VcsError};
 /// [`CheckoutRepo::run_heads`] lists start with.
 pub const RUN_HEAD_PREFIX: &str = "refs/heiko/runs/";
 
+/// Where runs' recorded upstream base commits live in the Git store.
+/// Kept distinct from [`RUN_HEAD_PREFIX`] so [`Head::run_of`] and
+/// [`CheckoutRepo::run_heads`] never treat a base ref as a run head.
+pub const RUN_BASE_PREFIX: &str = "refs/heiko/bases/";
+
 /// Where projects' always-on megamerge commits (`M`, ADR 0078) live in
 /// the Git store. Kept distinct from [`RUN_HEAD_PREFIX`] so
 /// [`Head::run_of`], [`CheckoutRepo::run_heads`], and startup sweeps
@@ -95,6 +100,11 @@ pub const MEGAMERGE_HEAD_PREFIX: &str = "refs/heiko/megamerge/";
 /// The file in a workspace's `.jj` that names the run whose head the
 /// workspace's `@-` is.
 pub(crate) const CLAIM: &str = "heiko-run";
+
+/// The file in a workspace's `.jj` recording the upstream base commit
+/// the workspace started on, so [`settle`] can persist
+/// `refs/heiko/bases/<run>` as soon as the workspace is claimed by a run.
+pub(crate) const BASE_CLAIM: &str = "heiko-base";
 
 /// The file in a megamerge workspace's `.jj` recording `<project-id>`,
 /// `M`'s stable `ChangeId`, and any active semantic-glue parent `RunId`s.
@@ -182,6 +192,12 @@ pub fn megamerge_head_name(project: &ProjectId) -> String {
 /// `run`'s ref, refused when its id cannot be part of one.
 fn ref_name(run: &str) -> Result<FullName, VcsError> {
     FullName::try_from(format!("{RUN_HEAD_PREFIX}{run}"))
+        .map_err(|_| VcsError::RunHeadName(run.to_owned()))
+}
+
+/// `run`'s upstream base ref, refused when its id cannot be part of one.
+fn base_ref_name(run: &str) -> Result<FullName, VcsError> {
+    FullName::try_from(format!("{RUN_BASE_PREFIX}{run}"))
         .map_err(|_| VcsError::RunHeadName(run.to_owned()))
 }
 
@@ -558,9 +574,67 @@ fn named_ref_edit(name: FullName, commit: Option<&CommitId>) -> RefEdit {
     }
 }
 
+/// The runs' recorded upstream base refs in `git`, by run id.
+fn run_base_refs(
+    git: &gix::Repository,
+) -> Result<BTreeMap<String, CommitId>, VcsError> {
+    let error =
+        |error: &dyn fmt::Display| VcsError::RunHeads(error.to_string());
+    let mut refs = BTreeMap::new();
+    let references = git.references().map_err(|e| error(&e))?;
+    for reference in references
+        .prefixed(RUN_BASE_PREFIX)
+        .map_err(|e| error(&e))?
+    {
+        let reference = reference.map_err(|e| error(&e))?;
+        let Some(id) = reference.target().try_id().map(ToOwned::to_owned)
+        else {
+            continue;
+        };
+        let name = reference.name().as_bstr().to_string();
+        if let Some(run) = name.strip_prefix(RUN_BASE_PREFIX) {
+            refs.insert(run.to_owned(), CommitId::from_bytes(id.as_bytes()));
+        }
+    }
+    Ok(refs)
+}
+
+/// Atomically records `base` in `<dir>/.jj/heiko-base` when `base` is not
+/// the synthetic root commit.
+pub(crate) fn record_workspace_base(
+    dir: &Path,
+    base: &CommitId,
+) -> Result<(), VcsError> {
+    let path = dir.join(".jj").join(BASE_CLAIM);
+    let written = path.with_extension("new");
+    std::fs::write(&written, base.hex())?;
+    std::fs::rename(&written, &path)?;
+    Ok(())
+}
+
+/// Reads `<dir>/.jj/heiko-base` if present and valid hex.
+pub(crate) fn read_workspace_base(
+    dir: &Path,
+) -> Result<Option<CommitId>, VcsError> {
+    let path = dir.join(".jj").join(BASE_CLAIM);
+    match std::fs::read_to_string(&path) {
+        Ok(text) => Ok(CommitId::try_from_hex(text.trim())),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(err) => Err(err.into()),
+    }
+}
+
 /// The edit that leaves `run`'s ref at `commit`, or deletes it.
 fn ref_edit(run: &str, commit: Option<&CommitId>) -> Result<RefEdit, VcsError> {
     Ok(named_ref_edit(ref_name(run)?, commit))
+}
+
+/// The edit that leaves `run`'s base ref at `commit`, or deletes it.
+fn base_ref_edit(
+    run: &str,
+    commit: Option<&CommitId>,
+) -> Result<RefEdit, VcsError> {
+    Ok(named_ref_edit(base_ref_name(run)?, commit))
 }
 
 /// The edit that leaves `project`'s megamerge ref at `commit`, or deletes it.
@@ -608,6 +682,129 @@ pub(crate) fn set_run_ref(
         return Ok(());
     };
     edit_refs(&git, vec![ref_edit(&run.0, Some(commit))?])
+}
+
+/// Records `refs/heiko/bases/<run>` at `commit` (or deletes it when
+/// `commit` is the synthetic root commit, which Git cannot store as a
+/// ref). The caller holds the repository and Git locks.
+pub(crate) fn set_run_base(
+    repo: &ReadonlyRepo,
+    run: &RunId,
+    commit: &CommitId,
+) -> Result<(), VcsError> {
+    let Some(git) = git_store(repo)? else {
+        return Ok(());
+    };
+    let target = (commit != repo.store().root_commit_id()).then_some(commit);
+    if target.is_none() && !run_base_refs(&git)?.contains_key(&*run.0) {
+        return Ok(());
+    }
+    edit_refs(&git, vec![base_ref_edit(&run.0, target)?])
+}
+
+/// Records `refs/heiko/bases/<run>` at `commit` only if `run` does not
+/// already have a recorded base. The caller holds the repository and Git
+/// locks.
+pub(crate) fn set_run_base_if_absent(
+    repo: &ReadonlyRepo,
+    run: &RunId,
+    commit: &CommitId,
+) -> Result<(), VcsError> {
+    if commit == repo.store().root_commit_id() {
+        return Ok(());
+    }
+    let Some(git) = git_store(repo)? else {
+        return Ok(());
+    };
+    if run_base_refs(&git)?.contains_key(&*run.0) {
+        return Ok(());
+    }
+    edit_refs(&git, vec![base_ref_edit(&run.0, Some(commit))?])
+}
+
+fn known_commit(repo: &ReadonlyRepo, id: &CommitId) -> bool {
+    id != repo.store().root_commit_id()
+        && repo.store().get_commit(id).is_ok()
+        && pollster::block_on(repo.index().has_id(id)).unwrap_or(false)
+}
+
+/// `run`'s recorded upstream base commit in `repo`, if any and still
+/// present in the store/index. Intentionally does NOT follow change-id
+/// rewrites: when upstream amends or rewinds a commit `B`, `B` itself
+/// remains in the run's ancestry and is the exact boundary to exclude.
+pub(crate) fn run_base_id(
+    repo: &ReadonlyRepo,
+    run: &str,
+) -> Result<Option<CommitId>, VcsError> {
+    if let Some(git) = git_store(repo)?
+        && let Some(id) = run_base_refs(&git)?.get(run)
+        && known_commit(repo, id)
+    {
+        return Ok(Some(id.clone()));
+    }
+    if let Some((_, root)) = claimed_workspace_of_run(repo, run)?
+        && let Some(id) = read_workspace_base(&root)?
+        && known_commit(repo, &id)
+    {
+        return Ok(Some(id));
+    }
+    Ok(None)
+}
+
+/// Recorded upstream base commits of every run whose current head equals
+/// `target`. Used by [`CheckoutRepo::stack`] when only a commit id is
+/// passed without an explicit [`RunId`].
+pub(crate) fn run_bases_for_commit(
+    repo: &ReadonlyRepo,
+    target: &CommitId,
+) -> Result<Vec<CommitId>, VcsError> {
+    let mut bases = Vec::new();
+    let mut seen_runs = std::collections::HashSet::new();
+    let git = git_store(repo)?;
+    let base_refs = match &git {
+        Some(git) => run_base_refs(git)?,
+        None => BTreeMap::new(),
+    };
+    for (name, wc) in repo.view().wc_commit_ids() {
+        let Some(run) = claimant(repo, name)? else {
+            continue;
+        };
+        seen_runs.insert(run.clone());
+        if newest(repo, wc)?.as_ref() != Some(target) {
+            continue;
+        }
+        let base = base_refs.get(&run).cloned().or_else(|| {
+            workspace_root(repo, name)
+                .ok()
+                .flatten()
+                .and_then(|root| read_workspace_base(&root).ok().flatten())
+        });
+        if let Some(id) = base
+            && known_commit(repo, &id)
+            && !bases.contains(&id)
+        {
+            bases.push(id);
+        }
+    }
+    if let Some(git) = &git {
+        for (run, commit) in run_refs(git)? {
+            if seen_runs.contains(&run) {
+                continue;
+            }
+            if crate::graph::follow_commit(repo, &commit)?.as_ref()
+                != Some(target)
+            {
+                continue;
+            }
+            if let Some(id) = base_refs.get(&run)
+                && known_commit(repo, id)
+                && !bases.contains(id)
+            {
+                bases.push(id.clone());
+            }
+        }
+    }
+    Ok(bases)
 }
 
 fn resolve_claimed_megamerge(
@@ -675,11 +872,19 @@ pub(crate) fn settle(repo: &ReadonlyRepo) -> Result<(), VcsError> {
         return Ok(());
     };
     let refs = run_refs(&git)?;
+    let base_refs = run_base_refs(&git)?;
     let claimed = claimed_heads(repo)?;
     let mut edits = Vec::new();
     for (run, head) in &claimed {
         if refs.get(run) != head.as_ref() {
             edits.push(ref_edit(run, head.as_ref())?);
+        }
+        if !base_refs.contains_key(run)
+            && let Some((_, root)) = claimed_workspace_of_run(repo, run)?
+            && let Some(base) = read_workspace_base(&root)?
+            && known_commit(repo, &base)
+        {
+            edits.push(base_ref_edit(run, Some(&base))?);
         }
     }
     for (run, commit) in &refs {
@@ -820,12 +1025,20 @@ impl CheckoutRepo {
                         && let Some(root) = workspace_root(&repo, name)?
                     {
                         remove_file_if_present(&root.join(".jj").join(CLAIM))?;
+                        remove_file_if_present(
+                            &root.join(".jj").join(BASE_CLAIM),
+                        )?;
                     }
                 }
-                if let Some(git) = git_store(&repo)?
-                    && run_refs(&git)?.contains_key(&*run.0)
-                {
-                    edit_refs(&git, vec![ref_edit(&run.0, None)?])?;
+                if let Some(git) = git_store(&repo)? {
+                    let mut edits = Vec::new();
+                    if run_refs(&git)?.contains_key(&*run.0) {
+                        edits.push(ref_edit(&run.0, None)?);
+                    }
+                    if run_base_refs(&git)?.contains_key(&*run.0) {
+                        edits.push(base_ref_edit(&run.0, None)?);
+                    }
+                    edit_refs(&git, edits)?;
                 }
                 Ok(())
             }
@@ -864,6 +1077,40 @@ impl CheckoutRepo {
     pub(crate) fn settle_heads(&self) -> Result<(), VcsError> {
         let repo = self.load()?;
         settle(&repo)
+    }
+
+    /// Records `base` (full commit id in hex) as `run`'s upstream base
+    /// commit (`refs/heiko/bases/<run>`).
+    pub fn set_run_base(
+        &self,
+        run: &RunId,
+        base: &str,
+    ) -> Result<(), VcsError> {
+        let base_id = crate::graph::commit_id(base)?;
+        let lock = self.lock()?;
+        let _git = lock.git()?;
+        let repo = self.load()?;
+        set_run_base(&repo, run, &base_id)
+    }
+
+    /// Records `base` (full commit id in hex) as `run`'s upstream base
+    /// commit only if `run` does not already have one recorded.
+    pub fn set_run_base_if_absent(
+        &self,
+        run: &RunId,
+        base: &str,
+    ) -> Result<(), VcsError> {
+        let base_id = crate::graph::commit_id(base)?;
+        let lock = self.lock()?;
+        let _git = lock.git()?;
+        let repo = self.load()?;
+        set_run_base_if_absent(&repo, run, &base_id)
+    }
+
+    /// The upstream base commit recorded for `run`, as full hex, if any.
+    pub fn run_base(&self, run: &RunId) -> Result<Option<String>, VcsError> {
+        let repo = self.load()?;
+        Ok(run_base_id(&repo, &run.0)?.map(|id| id.hex()))
     }
 
     /// Moves the runs' heads of a checkout made before they were refs:

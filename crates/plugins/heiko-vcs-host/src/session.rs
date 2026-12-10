@@ -341,45 +341,38 @@ fn snapshot_locked(
         }
     }
 
-    let (tree, stats) = block_on(locked.locked_wc().snapshot(&options))?;
-    // A new file `snapshot.auto-track` does not match stays out as the
-    // person asked, as an ignored one does; only size is reported.
-    let too_large = stats
-        .untracked_paths
-        .iter()
-        .filter_map(|(path, reason)| match reason {
-            UntrackedReason::FileTooLarge { size, max_size } => {
-                Some(TooLarge {
-                    path: path.as_internal_file_string().to_owned(),
-                    size: *size,
-                    max_size: *max_size,
-                })
-            }
-            UntrackedReason::FileNotAutoTracked => None,
-        })
-        .collect();
-
-    if tree.tree_ids_and_labels() != wc.tree().tree_ids_and_labels() {
-        let mut tx = repo.start_transaction();
-        tx.set_is_snapshot(true);
-        tx.set_workspace_name(name);
-        // A snapshot can be the very commit an undo hid, as when a file
-        // a restore deleted is deleted again once the restore is undone.
-        let new_wc = write_commit(&mut tx, |repo| {
-            repo.rewrite_commit(&wc).set_tree(tree.clone())
-        })?;
-        tx.repo_mut()
-            .set_wc_commit(name.to_owned(), new_wc.id().clone())?;
-        block_on(tx.repo_mut().rebase_descendants())?;
-        repo = crate::colocate::commit_in(
-            tx,
-            "snapshot working copy",
-            git,
-            name,
-            root,
-        )?;
-        wc = new_wc;
-    }
+    let too_large = if let Some(imported) =
+        sync_worktree_git_head(locked, &repo, &wc, (name, root), &options, git)?
+    {
+        repo = imported.repo;
+        wc = imported.wc;
+        imported.too_large
+    } else {
+        let (tree, stats) = block_on(locked.locked_wc().snapshot(&options))?;
+        let too_large = collect_too_large(&stats);
+        if tree.tree_ids_and_labels() != wc.tree().tree_ids_and_labels() {
+            let mut tx = repo.start_transaction();
+            tx.set_is_snapshot(true);
+            tx.set_workspace_name(name);
+            // A snapshot can be the very commit an undo hid, as when a file
+            // a restore deleted is deleted again once the restore is undone.
+            let new_wc = write_commit(&mut tx, |repo| {
+                repo.rewrite_commit(&wc).set_tree(tree.clone())
+            })?;
+            tx.repo_mut()
+                .set_wc_commit(name.to_owned(), new_wc.id().clone())?;
+            block_on(tx.repo_mut().rebase_descendants())?;
+            repo = crate::colocate::commit_in(
+                tx,
+                "snapshot working copy",
+                git,
+                name,
+                root,
+            )?;
+            wc = new_wc;
+        }
+        too_large
+    };
     let snapshot = Snapshot {
         immutable: Immutable::of(repo.as_ref(), revsets)?,
         repo,
@@ -397,6 +390,125 @@ fn snapshot_locked(
         ),
         None => Ok(snapshot),
     }
+}
+
+/// Extracts new files skipped by `snapshot.max-new-file-size` from `stats`.
+fn collect_too_large(
+    stats: &jj_lib::working_copy::SnapshotStats,
+) -> Vec<TooLarge> {
+    // A new file `snapshot.auto-track` does not match stays out as the
+    // person asked, as an ignored one does; only size is reported.
+    stats
+        .untracked_paths
+        .iter()
+        .filter_map(|(path, reason)| match reason {
+            UntrackedReason::FileTooLarge { size, max_size } => {
+                Some(TooLarge {
+                    path: path.as_internal_file_string().to_owned(),
+                    size: *size,
+                    max_size: *max_size,
+                })
+            }
+            UntrackedReason::FileNotAutoTracked => None,
+        })
+        .collect()
+}
+
+/// Detects when a managed worktree's Git `HEAD` moved independently of jj
+/// (e.g. the user ran `git commit` in a run terminal).
+///
+/// - When Git `HEAD` descends from `@-`, imports only that `HEAD` commit
+///   into jj (without touching `refs/remotes/origin/*` or any bookmarks)
+///   and reparents `@` onto it while preserving any uncommitted edits in `@`.
+/// - When Git `HEAD` moved to an unrelated or rewritten commit, returns
+///   [`VcsError::GitHeadDiverged`] instead of letting a later write fail
+///   with [`VcsError::ResetHead`].
+struct ImportedGitHead {
+    repo: Arc<ReadonlyRepo>,
+    wc: Commit,
+    too_large: Vec<TooLarge>,
+}
+
+fn sync_worktree_git_head(
+    locked: &mut LockedWorkspace<'_>,
+    repo: &Arc<ReadonlyRepo>,
+    wc: &Commit,
+    (name, root): (&WorkspaceName, &Path),
+    options: &jj_lib::working_copy::SnapshotOptions<'_>,
+    git: &GitLock,
+) -> Result<Option<ImportedGitHead>, VcsError> {
+    let Some(actual_head) = crate::colocate::worktree_git_head(repo, root)
+    else {
+        return Ok(None);
+    };
+    let root_id = repo.store().root_commit_id();
+    let expected_parent =
+        wc.parent_ids().first().filter(|parent| *parent != root_id);
+    if actual_head.as_ref() == expected_parent {
+        return Ok(None);
+    }
+    // If Git's HEAD still matches what jj last recorded for this workspace,
+    // Git did NOT move behind jj's back (another workspace rewrote `@` and
+    // jj's own `reset_head` will advance Git's HEAD cleanly).
+    let recorded_git_head = repo.view().git_head(name).as_normal();
+    if actual_head.as_ref() == recorded_git_head {
+        return Ok(None);
+    }
+    let expected_label = expected_parent
+        .map(short_commit)
+        .unwrap_or_else(|| "root".to_owned());
+    if wc.parent_ids().len() > 1 {
+        let actual_label = actual_head
+            .as_ref()
+            .map(short_commit)
+            .unwrap_or_else(|| "unborn".to_owned());
+        return Err(VcsError::GitHeadDiverged {
+            workspace: name.as_str().to_owned(),
+            expected: expected_label,
+            actual: actual_label,
+        });
+    }
+    let Some(git_head_id) = actual_head else {
+        return Err(VcsError::GitHeadDiverged {
+            workspace: name.as_str().to_owned(),
+            expected: expected_label,
+            actual: "unborn".to_owned(),
+        });
+    };
+    let mut tx = repo.start_transaction();
+    tx.set_is_snapshot(true);
+    tx.set_workspace_name(name);
+    crate::colocate::import_worktree_head(&mut tx, name, root, git)?;
+    let descends = match expected_parent {
+        Some(expected) => {
+            block_on(tx.repo().index().is_ancestor(expected, &git_head_id))?
+        }
+        None => true,
+    };
+    if !descends {
+        return Err(VcsError::GitHeadDiverged {
+            workspace: name.as_str().to_owned(),
+            expected: expected_label,
+            actual: short_commit(&git_head_id),
+        });
+    }
+    let (tree, stats) = block_on(locked.locked_wc().snapshot(options))?;
+    let too_large = collect_too_large(&stats);
+    let new_wc = write_commit(&mut tx, |repo| {
+        repo.rewrite_commit(wc)
+            .set_parents(vec![git_head_id.clone()])
+            .set_tree(tree.clone())
+    })?;
+    tx.repo_mut()
+        .set_wc_commit(name.to_owned(), new_wc.id().clone())?;
+    block_on(tx.repo_mut().rebase_descendants())?;
+    let repo =
+        crate::colocate::commit_in(tx, "import git head", git, name, root)?;
+    Ok(Some(ImportedGitHead {
+        repo,
+        wc: new_wc,
+        too_large,
+    }))
 }
 
 /// Imports Git's refs after a snapshot, in one operation, `heiko: import

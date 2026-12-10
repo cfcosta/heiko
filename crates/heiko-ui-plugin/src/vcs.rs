@@ -713,6 +713,22 @@ pub struct Held {
     pub heads: Vec<String>,
 }
 
+/// Outcome of checking whether a landing for a given `child_head` already
+/// committed in the repository.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LandingLookup {
+    /// A durable receipt or operation-log entry proved the landing committed
+    /// and returned its [`Landing`] payload.
+    Found(Landing),
+    /// The entire reachable operation history was inspected and no landing
+    /// for `child_head` exists.
+    NotFound,
+    /// No durable receipt was present and the operation history could not be
+    /// exhaustively inspected; callers must not treat this as authorization
+    /// to replay the landing.
+    Inconclusive,
+}
+
 /// One repository's checkout, as the kernel asks it: its workspaces, and
 /// its runs' landings.
 pub trait Repository: Send + Sync {
@@ -847,7 +863,17 @@ pub trait Repository: Send + Sync {
     fn landed<'a>(
         &'a self,
         child: &'a str,
-    ) -> HostFuture<'a, anyhow::Result<Option<Landing>>>;
+    ) -> HostFuture<'a, anyhow::Result<LandingLookup>>;
+
+    /// Removes the durable landing recovery receipt for `child` after the
+    /// host has durably persisted the landing record.
+    fn clear_landing_receipt<'a>(
+        &'a self,
+        child: &'a str,
+    ) -> HostFuture<'a, anyhow::Result<()>> {
+        let _ = child;
+        Box::pin(async { Ok(()) })
+    }
 
     /// Removes these run workspaces, by name. Their commits stay.
     fn forget_workspaces(

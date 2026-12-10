@@ -1988,6 +1988,9 @@ impl CheckoutRepo {
                     new_workspace_dir,
                     new_run,
                 )?;
+                if &trunk_id != repo.store().root_commit_id() {
+                    heads::record_workspace_base(new_workspace_dir, &trunk_id)?;
+                }
                 let wc = block_on(tx.repo_mut().check_out(
                     WorkspaceNameBuf::from(new_workspace_name),
                     &minted,
@@ -2159,24 +2162,21 @@ impl CheckoutRepo {
                 let Some(head_id) = heads::run_head_id(&repo, &run.0)? else {
                     continue;
                 };
-                let range = graph::commits_between(
-                    repo.as_ref(),
-                    std::slice::from_ref(&trunk_id),
-                    &head_id,
-                )?;
+                let mut bases = vec![trunk_id.clone()];
+                if let Some(run_base) = heads::run_base_id(&repo, &run.0)?
+                    && !bases.contains(&run_base)
+                {
+                    bases.push(run_base);
+                }
+                let range =
+                    graph::commits_between(repo.as_ref(), &bases, &head_id)?;
                 if range.is_empty() {
                     continue;
                 }
                 let roots = graph::roots_of_range(repo.as_ref(), &range)?;
-                let mut already_on_trunk = true;
-                for root in &roots {
-                    if !block_on(
-                        repo.index().is_ancestor(&trunk_id, root.id()),
-                    )? {
-                        already_on_trunk = false;
-                        break;
-                    }
-                }
+                let already_on_trunk = roots.iter().all(|root| {
+                    root.parent_ids() == std::slice::from_ref(&trunk_id)
+                });
                 if already_on_trunk {
                     continue;
                 }
@@ -2228,14 +2228,19 @@ impl CheckoutRepo {
                 let mut tx = repo.start_transaction();
                 land::rebase_roots_onto(&mut tx, clean_roots, &trunk_id)?;
 
-                // Record `.jj/heiko-moved-onto` for rebased runs' workspaces
-                // before committing the operation, matching `land::move_onto`.
+                // Record `.jj/heiko-moved-onto` and `refs/heiko/bases/<run>`
+                // for rebased runs before committing the operation, matching
+                // `land::move_onto`.
                 for run in &rebased_runs {
+                    heads::set_run_base(&repo, run, &trunk_id)?;
                     if let Some((_, ws_dir)) =
                         find_run_workspace(self, &repo, run, None)?
                         && crate::workspace_init::is_made(&ws_dir)
                     {
                         land::save_moved_onto_at(&ws_dir, &trunk_id)?;
+                        if &trunk_id != repo.store().root_commit_id() {
+                            heads::record_workspace_base(&ws_dir, &trunk_id)?;
+                        }
                     }
                 }
 
@@ -2307,33 +2312,36 @@ impl CheckoutRepo {
             let repo = self.load()?;
             let trunk_id = self.trunk_commit_id(&repo);
             if let Some(head_id) = heads::run_head_id(&repo, &run.0)? {
-                let range = graph::commits_between(
-                    repo.as_ref(),
-                    std::slice::from_ref(&trunk_id),
-                    &head_id,
-                )?;
+                let mut bases = vec![trunk_id.clone()];
+                if let Some(run_base) = heads::run_base_id(&repo, &run.0)?
+                    && !bases.contains(&run_base)
+                {
+                    bases.push(run_base);
+                }
+                let range =
+                    graph::commits_between(repo.as_ref(), &bases, &head_id)?;
                 if !range.is_empty() {
                     let roots = graph::roots_of_range(repo.as_ref(), &range)?;
-                    let mut already_on_trunk = true;
-                    for root in &roots {
-                        if !block_on(
-                            repo.index().is_ancestor(&trunk_id, root.id()),
-                        )? {
-                            already_on_trunk = false;
-                            break;
-                        }
-                    }
+                    let already_on_trunk = roots.iter().all(|root| {
+                        root.parent_ids() == std::slice::from_ref(&trunk_id)
+                    });
                     if !already_on_trunk {
                         prior_m = capture_pre_rebase_m(&repo, project, dir)?;
                         let wc_before: BTreeMap<WorkspaceNameBuf, CommitId> =
                             repo.view().wc_commit_ids().clone();
                         let mut tx = repo.start_transaction();
                         land::rebase_roots_onto(&mut tx, roots, &trunk_id)?;
+                        heads::set_run_base(&repo, run, &trunk_id)?;
                         if let Some((_, ws_dir)) =
                             find_run_workspace(self, &repo, run, None)?
                             && crate::workspace_init::is_made(&ws_dir)
                         {
                             land::save_moved_onto_at(&ws_dir, &trunk_id)?;
+                            if &trunk_id != repo.store().root_commit_id() {
+                                heads::record_workspace_base(
+                                    &ws_dir, &trunk_id,
+                                )?;
+                            }
                         }
                         let after_repo = crate::colocate::commit(
                             tx,

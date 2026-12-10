@@ -1273,7 +1273,7 @@ impl Machine {
             }
             refs.insert(run_head(run).to_string(), head.unwrap());
         }
-        assert_eq!(common::git_refs(&self.checkout, "refs/heiko/"), refs);
+        assert_eq!(common::git_refs(&self.checkout, "refs/heiko/runs/"), refs);
         common::assert_no_run_branches(&self.checkout);
     }
 }
@@ -1705,4 +1705,179 @@ fn an_undone_describe_with_an_edit_since_stays_undone_after_an_update() {
 /// The head of run `run`, whose workspace has its name.
 fn run_head(run: &str) -> heiko_vcs_host::Head {
     heiko_vcs_host::Head::Run(heiko_agent::tool::RunId(run.into()))
+}
+
+/// Issue #47: Running `git commit` inside a managed run worktree of a
+/// Heiko-owned checkout hands off cleanly to Heiko snapshot, commit, and
+/// PR replay with zero `ResetHead` errors and full byte preservation,
+/// while a non-descendant `git reset` returns a typed `GitHeadDiverged`.
+#[test]
+fn git_commit_in_managed_run_worktree_hands_off_cleanly_to_heiko() {
+    let (_home, checkout, _main) = checkout();
+    let trunk = checkout.trunk().unwrap();
+    let head = run_head("run-git");
+    let run_vcs = checkout.add_workspace("run-git", &trunk).unwrap();
+    let dir = run_vcs.root().to_owned();
+    let run = Workspace::new(run_vcs.clone());
+
+    // Claim the workspace for `run-git` with an initial Heiko commit.
+    std::fs::write(dir.join("seed.txt"), "seed\n").unwrap();
+    block_on(run_vcs.commit_all("seed commit", head.clone())).unwrap();
+
+    // User runs a real `git commit` inside the managed run worktree and
+    // leaves an additional dirty file on disk.
+    std::fs::write(dir.join("from-git.txt"), "committed by git\n").unwrap();
+    git(&dir, &["add", "from-git.txt"]);
+    git(&dir, &["commit", "--quiet", "-m", "user git commit"]);
+    let git_head = git(&dir, &["rev-parse", "HEAD"]);
+    std::fs::write(dir.join("dirty.txt"), "uncommitted follow-up\n").unwrap();
+
+    // Heiko snapshot imports the descendant Git commit and reparents `@`
+    // onto it without losing the dirty file or failing with ResetHead.
+    let wc = block_on(run_vcs.working_copy()).unwrap();
+    assert_eq!(
+        wc.paths,
+        vec!["dirty.txt".to_owned()],
+        "from-git.txt must already be committed in @-, only dirty.txt uncommitted"
+    );
+    let _ = run.ok("vcs_status", json!({}));
+    assert_eq!(
+        checkout.head(&head).unwrap().as_deref(),
+        Some(git_head.as_str()),
+        "run head must advance to the imported Git commit"
+    );
+    assert_eq!(
+        checkout.description_of(&git_head).unwrap().trim(),
+        "user git commit"
+    );
+    assert_eq!(
+        std::fs::read_to_string(dir.join("dirty.txt")).unwrap(),
+        "uncommitted follow-up\n"
+    );
+
+    // Follow-up Heiko commit succeeds without `ResetHead` and ships cleanly.
+    let committed =
+        block_on(run_vcs.commit_all("heiko follow-up", head.clone())).unwrap();
+    let stack = checkout.stack_of(&head).unwrap();
+    assert_eq!(
+        stack.len(),
+        3,
+        "expected seed + git + heiko commits: {stack:?}"
+    );
+    assert_eq!(stack[1].commit_id, git_head);
+    assert_eq!(stack[1].description.trim(), "user git commit");
+    assert_eq!(stack[2].commit_id, committed.commit_id);
+
+    let ids: Vec<String> = stack.iter().map(|c| c.commit_id.clone()).collect();
+    let copies = checkout.replay(&ids, &trunk).unwrap();
+    let tip = copies.last().unwrap();
+    assert_eq!(
+        checkout.file_at(tip, "from-git.txt").unwrap(),
+        Some((b"committed by git\n".to_vec(), false))
+    );
+    assert_eq!(
+        checkout.file_at(tip, "dirty.txt").unwrap(),
+        Some((b"uncommitted follow-up\n".to_vec(), false))
+    );
+
+    // Moving Git HEAD backwards to a non-descendant commit returns a clear
+    // typed `GitHeadDiverged` error instead of `ResetHead`.
+    git(&dir, &["reset", "--hard", "--quiet", &trunk]);
+    let err = block_on(run_vcs.working_copy()).unwrap_err();
+    assert!(
+        matches!(err, heiko_vcs_host::VcsError::GitHeadDiverged { .. }),
+        "expected GitHeadDiverged, got {err:?}"
+    );
+}
+
+/// Property test for Issue #47: interleaving real `git commit`, dirty edits,
+/// Heiko snapshots, Heiko commits, and diverged `git reset` + recovery in a
+/// managed run worktree never triggers `ResetHead` and preserves all bytes.
+#[hegel::test(test_cases = 20)]
+fn managed_worktree_git_commits_interleave_cleanly_with_heiko(tc: TestCase) {
+    let (_home, checkout, _main) = checkout();
+    let trunk = checkout.trunk().unwrap();
+    let head = run_head("run-prop-git");
+    let run_vcs = checkout.add_workspace("run-prop-git", &trunk).unwrap();
+    let dir = run_vcs.root().to_owned();
+
+    // Expected committed files (relative to trunk, which starts with a.txt).
+    let mut committed_files: BTreeMap<String, String> = BTreeMap::new();
+    let mut dirty_files: BTreeMap<String, String> = BTreeMap::new();
+    let mut seq = 0usize;
+
+    let steps = tc.draw(gs::integers::<usize>().min_value(3).max_value(8));
+    for _ in 0..steps {
+        let action: u8 =
+            tc.draw(gs::integers::<u8>().min_value(0).max_value(4));
+        seq += 1;
+        let file = format!(
+            "f{}.txt",
+            tc.draw(gs::integers::<u8>().min_value(0).max_value(3))
+        );
+        let body = format!("v{seq}\n");
+        match action {
+            0 => {
+                // Real `git commit` in the managed worktree.
+                std::fs::write(dir.join(&file), &body).unwrap();
+                git(&dir, &["add", &file]);
+                git(&dir, &["commit", "--quiet", "-m", &format!("git {seq}")]);
+                committed_files.insert(file.clone(), body);
+                dirty_files.remove(&file);
+            }
+            1 => {
+                // Dirty edit on disk without committing.
+                std::fs::write(dir.join(&file), &body).unwrap();
+                dirty_files.insert(file, body);
+            }
+            2 => {
+                // Heiko snapshot (`working_copy`).
+                block_on(run_vcs.working_copy()).unwrap();
+            }
+            3 => {
+                // Heiko `commit_all`.
+                block_on(
+                    run_vcs.commit_all(format!("heiko {seq}"), head.clone()),
+                )
+                .unwrap();
+                for (k, v) in std::mem::take(&mut dirty_files) {
+                    committed_files.insert(k, v);
+                }
+            }
+            _ => {
+                // Diverged Git HEAD (reset back to trunk) must return
+                // `GitHeadDiverged` when `@-` is already ahead of trunk, then
+                // resetting HEAD back to `@-` restores normal operation.
+                let wc = block_on(run_vcs.working_copy()).unwrap();
+                let current_head = git(&dir, &["rev-parse", "HEAD"]);
+                if wc.head != trunk && current_head != trunk {
+                    git(&dir, &["reset", "--soft", "--quiet", &trunk]);
+                    let err = block_on(run_vcs.working_copy()).unwrap_err();
+                    assert!(
+                        matches!(
+                            err,
+                            heiko_vcs_host::VcsError::GitHeadDiverged { .. }
+                        ),
+                        "expected GitHeadDiverged, got {err:?}"
+                    );
+                    git(&dir, &["reset", "--soft", "--quiet", &current_head]);
+                }
+            }
+        }
+    }
+
+    // Final commit must succeed cleanly and match all committed + dirty bytes.
+    block_on(run_vcs.commit_all("final heiko commit", head.clone())).unwrap();
+    for (k, v) in std::mem::take(&mut dirty_files) {
+        committed_files.insert(k, v);
+    }
+    if let Some(tip) = checkout.head(&head).unwrap() {
+        for (name, expected) in &committed_files {
+            assert_eq!(
+                checkout.file_at(&tip, name).unwrap(),
+                Some((expected.as_bytes().to_vec(), false)),
+                "file {name} bytes diverged after git/heiko interleaving"
+            );
+        }
+    }
 }

@@ -110,12 +110,14 @@ impl Entered {
     /// a restart it holds the run's files.
     async fn ready(&self, run: &RunId) -> Result<(), VcsError> {
         let name = self.workspace.name.clone();
+        let run_id = run.clone();
         let at = self
             .workspace
             .checkout
             .run(move |checkout| {
                 let trunk = checkout.trunk()?;
                 checkout.add_workspace(&name, &trunk)?;
+                checkout.set_run_base_if_absent(&run_id, &trunk)?;
                 checkout.workspace_head(&name)
             })
             .await?;
@@ -374,29 +376,42 @@ impl Plugin for RunWorkspace {
         let checkout = self.checkout.clone();
         let name = self.name.clone();
         let base = self.base.clone();
+        let run_id = ctx.run.clone();
         // `@` as the run starts: what its first turn changed is told
         // from it. A fork's `@` holds its turn's files, merged onto the
         // parent as it is now, which the fork's own turn did not change.
         let start = checkout
             .run(move |checkout| {
-                match (inherited, base) {
-                    (Some(link), _) if link.snapshot => checkout
-                        .add_workspace_from_snapshot(&name, &link.commit_id)
-                        .map(|_| ())?,
+                let trunk = checkout.trunk()?;
+                let recorded_base = match (inherited, base) {
+                    (Some(link), _) if link.snapshot => {
+                        checkout
+                            .add_workspace_from_snapshot(&name, &link.commit_id)
+                            .map(|_| ())?;
+                        trunk
+                    }
                     // The change may have been restacked since.
                     (Some(link), _) => {
                         let base =
                             checkout.current([link])?.remove(0).commit_id;
-                        checkout.add_workspace(&name, &base).map(|_| ())?
+                        checkout.add_workspace(&name, &base).map(|_| ())?;
+                        trunk
                     }
                     (None, Some(base)) => {
-                        checkout.add_workspace(&name, &base).map(|_| ())?
+                        checkout.add_workspace(&name, &base).map(|_| ())?;
+                        if checkout.is_ancestor(&base, &trunk).unwrap_or(false)
+                        {
+                            base
+                        } else {
+                            trunk
+                        }
                     }
                     (None, None) => {
-                        let trunk = checkout.trunk()?;
-                        checkout.add_workspace(&name, &trunk).map(|_| ())?
+                        checkout.add_workspace(&name, &trunk).map(|_| ())?;
+                        trunk
                     }
-                }
+                };
+                checkout.set_run_base_if_absent(&run_id, &recorded_base)?;
                 checkout.workspace_head(&name)
             })
             .await?;

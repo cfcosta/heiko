@@ -451,6 +451,9 @@ impl Host {
                     .await?;
             }
         }
+        // Only clear the durable VCS receipt AFTER SQLite has durably
+        // committed `LANDING_RECORD`.
+        let _ = repository.clear_landing_receipt(&intent.child_head).await;
         self.cut(LandingStep::Record)?;
         if let Some(proj) = self.project_of_run(parent).await {
             self.notify_project_megamerge(&proj);
@@ -635,10 +638,11 @@ impl Host {
             item.repository
                 .ready_workspace(&item.parent_workspace)
                 .await?;
+            let child_head = item.child_head;
             let landing = item
                 .repository
                 .land(heiko_ui_plugin::vcs::Land {
-                    child: item.child_head,
+                    child: child_head.clone(),
                     workspace: item.parent_workspace.clone(),
                     onto: item.onto,
                     confirm: true,
@@ -683,6 +687,7 @@ impl Host {
                     .append_turn(&parent.0, &entries, TurnUsage::default())
                     .await?;
             }
+            let _ = item.repository.clear_landing_receipt(&child_head).await;
             let _ = item
                 .repository
                 .forget_workspaces(vec![child_workspace.clone()])
@@ -908,16 +913,19 @@ impl Host {
                 match repository.landed(&intent.child_head).await? {
                     // A child that goes on and whose landing was recorded
                     // is done: nothing to finish, or to show again.
-                    Some(landing)
+                    heiko_ui_plugin::vcs::LandingLookup::Found(landing)
                         if intent.keep
                             && self
                                 .landing_record(&parent, &child, &landing)
                                 .await?
                                 .is_some() =>
                     {
+                        let _ = repository
+                            .clear_landing_receipt(&intent.child_head)
+                            .await;
                         Ok(None)
                     }
-                    Some(landing) => self
+                    heiko_ui_plugin::vcs::LandingLookup::Found(landing) => self
                         .finish_landing(
                             repository.as_ref(),
                             &parent,
@@ -927,7 +935,7 @@ impl Host {
                         )
                         .await
                         .map(Some),
-                    None => {
+                    heiko_ui_plugin::vcs::LandingLookup::NotFound => {
                         let landing = self
                             .land_as(&child, &parent, true, intent.keep)
                             .await?;
@@ -937,6 +945,15 @@ impl Host {
                             .ok_or_else(|| {
                                 anyhow::anyhow!("The landing left no record")
                             })
+                    }
+                    heiko_ui_plugin::vcs::LandingLookup::Inconclusive => {
+                        anyhow::bail!(
+                            "Cannot confirm whether {} already landed on {}: \
+                             durable receipt missing and operation log lookup \
+                             was inconclusive; refusing to replay landing",
+                            child.0,
+                            parent.0
+                        )
                     }
                 }
             };

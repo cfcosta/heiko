@@ -49,6 +49,7 @@ pub(crate) fn land(
     let record = MovedOnto::load(worker)?;
     let revsets = worker.revsets()?;
     if confirm {
+        let repo_path = worker.workspace()?.repo_path().to_owned();
         let (_, landing) = session::mutate_host(worker, "land", |tx, wc| {
             let (landing, onto) = follow_and_restack(
                 tx,
@@ -80,6 +81,11 @@ pub(crate) fn land(
             );
             Ok(landing)
         })?;
+        // Persist a durable recovery receipt under the repository lock so
+        // `CheckoutRepo::landed` remains authoritative across arbitrarily
+        // many unrelated operations and merged concurrent op histories.
+        let _lock = crate::lock::lock_repo(&repo_path)?;
+        write_landing_receipt(&repo_path, &child_head, &landing)?;
         return Ok(landing);
     }
     // A preview: the same rewrite in a transaction that is dropped.
@@ -305,6 +311,9 @@ pub(crate) fn move_onto(
                 let onto = past(tx, wc, &onto, head)?;
                 if !is_own(tx.repo(), wc, last.as_ref(), &onto)? {
                     record.save(Some(&onto))?;
+                    if let Head::Run(run) = head {
+                        heads::set_run_base(tx.base_repo(), run, &onto)?;
+                    }
                 }
                 tx.set_attribute(
                     session::CAUGHT_UP_ATTRIBUTE.to_owned(),
@@ -511,4 +520,64 @@ fn rebase_run(
         conflicts: found,
         head: head.id().hex(),
     })
+}
+
+/// Path of the durable landing recovery receipt for `child_head` under
+/// `<repo_path>/heiko/landings/<child_head>.json`.
+pub(crate) fn landing_receipt_path(
+    repo_path: &std::path::Path,
+    child_head: &str,
+) -> Result<std::path::PathBuf, VcsError> {
+    let id = graph::commit_id(child_head)?;
+    Ok(repo_path
+        .join("heiko")
+        .join("landings")
+        .join(format!("{}.json", id.hex())))
+}
+
+/// Atomically writes the durable landing receipt for `child_head`.
+/// Caller holds the repository lock.
+pub(crate) fn write_landing_receipt(
+    repo_path: &std::path::Path,
+    child_head: &CommitId,
+    landing: &Landing,
+) -> Result<(), VcsError> {
+    let dir = repo_path.join("heiko").join("landings");
+    std::fs::create_dir_all(&dir)?;
+    let path = dir.join(format!("{}.json", child_head.hex()));
+    let fresh = dir.join(format!("{}.json.new", child_head.hex()));
+    let bytes = serde_json::to_vec(landing).map_err(std::io::Error::other)?;
+    std::fs::write(&fresh, bytes)?;
+    std::fs::rename(&fresh, &path)?;
+    Ok(())
+}
+
+/// Reads the durable landing receipt for `child_head` if present and valid.
+pub(crate) fn read_landing_receipt(
+    repo_path: &std::path::Path,
+    child_head: &str,
+) -> Result<Option<Landing>, VcsError> {
+    let path = landing_receipt_path(repo_path, child_head)?;
+    let bytes = match std::fs::read(&path) {
+        Ok(bytes) => bytes,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+            return Ok(None);
+        }
+        Err(err) => return Err(err.into()),
+    };
+    Ok(serde_json::from_slice::<Landing>(&bytes).ok())
+}
+
+/// Removes the durable landing receipt for `child_head` if present.
+/// Caller holds the repository lock.
+pub(crate) fn clear_landing_receipt(
+    repo_path: &std::path::Path,
+    child_head: &str,
+) -> Result<(), VcsError> {
+    let path = landing_receipt_path(repo_path, child_head)?;
+    match std::fs::remove_file(&path) {
+        Ok(()) => Ok(()),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(err) => Err(err.into()),
+    }
 }

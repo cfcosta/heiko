@@ -581,8 +581,19 @@ impl Repository for FusedRepository {
     fn landed<'a>(
         &'a self,
         child: &'a str,
-    ) -> HostFuture<'a, anyhow::Result<Option<Landing>>> {
+    ) -> HostFuture<'a, anyhow::Result<heiko_ui_plugin::vcs::LandingLookup>>
+    {
         self.inner.landed(child)
+    }
+
+    fn clear_landing_receipt<'a>(
+        &'a self,
+        child: &'a str,
+    ) -> HostFuture<'a, anyhow::Result<()>> {
+        match self.fuse.write("clear_landing_receipt") {
+            Ok(()) => self.inner.clear_landing_receipt(child),
+            Err(error) => closed(error),
+        }
     }
 
     fn forget_workspaces(
@@ -3423,5 +3434,167 @@ fn cross_repo_workspace_move_and_extract_recover_after_partial_write() {
     assert_eq!(
         std::fs::read_to_string(ws_b.join("move_b.txt")).unwrap(),
         "moved b\n"
+    );
+}
+
+/// Issue #53: Simulate a crash after VCS landing restack but before SQLite
+/// commits `LANDING_RECORD`, then perform 1,001 unrelated describe operations
+/// in another workspace AND create a merged concurrent operation. Restarting
+/// `Host` must find the durable receipt and finalize exactly once without
+/// re-landing, then clear the receipt only after SQLite commits the record.
+#[test]
+fn landing_recovery_survives_1001_unrelated_ops_and_merged_concurrent_op() {
+    use heiko_agent::{plugin::Plugin as _, tool::ToolCtx};
+    use heiko_ui::host::LandingStep;
+
+    let mut machine = Machine::new();
+    machine.start_chat();
+    let main = machine.main.clone();
+    let child = machine.chats[0].id.clone();
+    let fork_file = machine.chats[0].files[0].clone();
+
+    let child_head = {
+        let life = machine.life();
+        life.host
+            .block_on(life.repository.run_head(&child))
+            .unwrap()
+            .expect("fork committed")
+    };
+
+    // Simulate a crash right after VCS restack (before SQLite LANDING_RECORD).
+    {
+        let life = machine.life();
+        life.host.cut_landing_after(Some(LandingStep::Restack));
+        assert!(
+            life.host.block_on(life.host.land(&child)).is_err(),
+            "landing should simulate crash after Restack"
+        );
+    }
+
+    // Durable receipt must exist on disk before SQLite commits LANDING_RECORD.
+    let checkout_path = machine.disk.dir.path().join("p");
+    let checkout =
+        CheckoutRepo::open(&checkout_path, Identity::default()).unwrap();
+    let receipt_path = checkout
+        .layout()
+        .repo_path()
+        .join("heiko")
+        .join("landings")
+        .join(format!("{child_head}.json"));
+    assert!(
+        receipt_path.exists(),
+        "durable landing receipt must exist after Restack: {}",
+        receipt_path.display()
+    );
+
+    // Perform 1,001 unrelated describe operations in another workspace of the
+    // same repository, AND create a merged concurrent operation via `jj`.
+    let trunk = checkout.trunk().unwrap();
+    let other_ws = checkout.add_workspace("other-unrelated", &trunk).unwrap();
+    let describe_tool = heiko_vcs_host::VcsPlugin::new(other_ws.clone())
+        .tools()
+        .into_iter()
+        .find(|t| t.name() == "vcs_describe")
+        .expect("vcs_describe tool");
+    for i in 0..1001 {
+        heiko_testing::block_on(describe_tool.call(
+            serde_json::json!({ "message": format!("unrelated {i}") }),
+            ToolCtx::detached(),
+        ))
+        .unwrap();
+    }
+    if let Ok(jj) = std::env::var("HEIKO_TEST_JJ") {
+        let base_op = String::from_utf8(
+            std::process::Command::new(&jj)
+                .current_dir(other_ws.root())
+                .args([
+                    "--no-pager",
+                    "--color=never",
+                    "op",
+                    "log",
+                    "--no-graph",
+                    "-n",
+                    "1",
+                    "-T",
+                    "id",
+                ])
+                .output()
+                .unwrap()
+                .stdout,
+        )
+        .unwrap();
+        let base_op = base_op.trim().to_owned();
+        for side in ["concurrent-a", "concurrent-b"] {
+            let out = std::process::Command::new(&jj)
+                .current_dir(other_ws.root())
+                .args([
+                    "--ignore-working-copy",
+                    "--at-op",
+                    &base_op,
+                    "describe",
+                    "-m",
+                    side,
+                ])
+                .output()
+                .unwrap();
+            assert!(
+                out.status.success(),
+                "jj concurrent describe failed: {}",
+                String::from_utf8_lossy(&out.stderr)
+            );
+        }
+        let out = std::process::Command::new(&jj)
+            .current_dir(other_ws.root())
+            .args(["--ignore-working-copy", "describe", "-m", "merged"])
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "jj merge describe failed: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+    drop(describe_tool);
+    drop(other_ws);
+    drop(checkout);
+
+    // Drop the crashed Host and restart a fresh Host on the same Disk.
+    machine.life.take();
+    let restarted = Life::open(&machine.disk);
+    let finished = restarted
+        .host
+        .block_on(restarted.host.finish_landings())
+        .unwrap();
+    assert_eq!(
+        finished.len(),
+        1,
+        "expected exactly one recovered landing, got {finished:?}"
+    );
+    assert!(finished[0].recovered);
+    assert_eq!(finished[0].from, child.0.as_ref());
+    assert!(
+        !receipt_path.exists(),
+        "durable landing receipt must be cleared after SQLite commits LANDING_RECORD"
+    );
+
+    // Landed bytes remain intact on the parent's head and a second call finds
+    // nothing left to finish.
+    let checkout =
+        CheckoutRepo::open(&checkout_path, Identity::default()).unwrap();
+    let parent_head = checkout
+        .head(&Head::Run(main))
+        .unwrap()
+        .expect("parent has landed head");
+    assert_eq!(
+        checkout.file_at(&parent_head, &fork_file).unwrap(),
+        Some((format!("{fork_file}\n").into_bytes(), false))
+    );
+    assert!(
+        restarted
+            .host
+            .block_on(restarted.host.finish_landings())
+            .unwrap()
+            .is_empty(),
+        "subsequent finish_landings must not re-land"
     );
 }

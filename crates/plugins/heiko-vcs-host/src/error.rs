@@ -213,6 +213,16 @@ pub enum VcsError {
     RunHeads(String),
     #[error("Cannot point Git's HEAD at the working copy: {0}")]
     ResetHead(#[source] jj_lib::git::GitResetHeadError),
+    #[error(
+        "Git HEAD in workspace `{workspace}` moved to {actual}, which does not \
+         descend from the run's expected commit {expected}. Reset Git HEAD \
+         back to {expected} or move the work to a new run."
+    )]
+    GitHeadDiverged {
+        workspace: String,
+        expected: String,
+        actual: String,
+    },
     #[error("Cannot import the Git branches: {0}")]
     ImportBranches(#[source] GitImportError),
     #[error("Cannot check out the workspace's files: {0}")]

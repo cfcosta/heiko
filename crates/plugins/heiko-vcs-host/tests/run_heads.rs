@@ -445,7 +445,7 @@ impl World {
         }
         // A ref left behind is the workspace's again after heiko's next
         // operation; until then the head is read from the workspace.
-        let mut refs = common::git_refs(&self.checkout, "refs/heiko/");
+        let mut refs = common::git_refs(&self.checkout, "refs/heiko/runs/");
         for (run, r) in self.runs.iter().enumerate() {
             if r.behind {
                 let name = run_head(&run_name(run)).to_string();
@@ -688,7 +688,7 @@ fn old_run_bookmarks_become_the_same_heads(tc: TestCase) {
         );
         want.insert(run_head(name).to_string(), target.clone());
     }
-    assert_eq!(common::git_refs(&checkout, "refs/heiko/"), want);
+    assert_eq!(common::git_refs(&checkout, "refs/heiko/runs/"), want);
     let branches: Vec<String> = common::git_refs(&checkout, "refs/heads/")
         .into_keys()
         .collect();

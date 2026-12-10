@@ -1355,3 +1355,283 @@ fn local_tags_survive_updates_while_deleted_upstream_tags_are_pruned() {
         );
     }
 }
+
+/// Issue #40: When upstream rewinds or amends `main`, dropped upstream
+/// commits must never reappear in a run's stack, PR replay, or Workspace
+/// `update_megamerge_from_main`, and `remove_head` cleans up the recorded
+/// base ref.
+#[test]
+fn dropped_upstream_commits_stay_out_of_pr_replay_and_megamerge_updates() {
+    let home = tempfile::tempdir().unwrap();
+    let root = std::fs::canonicalize(home.path()).unwrap();
+    let src = root.join("src");
+    std::fs::create_dir_all(&src).unwrap();
+    git(&src, &["init", "--quiet", "-b", "main"]);
+    std::fs::write(src.join("base.txt"), "base\n").unwrap();
+    git(&src, &["add", "base.txt"]);
+    git(&src, &["commit", "--quiet", "-m", "commit A"]);
+    let commit_a = git(&src, &["rev-parse", "HEAD"]);
+
+    std::fs::write(src.join("upstream-only.txt"), "dropped upstream\n")
+        .unwrap();
+    git(&src, &["add", "upstream-only.txt"]);
+    git(&src, &["commit", "--quiet", "-m", "commit B"]);
+    let commit_b = git(&src, &["rev-parse", "HEAD"]);
+
+    let checkout = CheckoutRepo::import(
+        src.to_str().unwrap(),
+        root.join("p"),
+        Identity::default(),
+    )
+    .unwrap();
+    assert_eq!(checkout.trunk().unwrap(), commit_b);
+
+    // Start run-1 at upstream commit B and commit run-only.txt.
+    let run_id = RunId("run-1".into());
+    let head = Head::Run(run_id.clone());
+    let run = checkout.add_workspace("run-1", &commit_b).unwrap();
+    std::fs::write(run.root().join("run-only.txt"), "run work\n").unwrap();
+    let committed =
+        block_on(run.commit_all("feat: run work", head.clone())).unwrap();
+    assert_eq!(
+        checkout.run_base(&run_id).unwrap().as_deref(),
+        Some(commit_b.as_str())
+    );
+
+    // Rewind upstream `main` from B back to A and update the checkout.
+    git(&src, &["reset", "--hard", "--quiet", &commit_a]);
+    checkout.update(UpdateFrom::Clone(&src)).unwrap();
+    assert_eq!(checkout.trunk().unwrap(), commit_a);
+
+    // 1. Both `stack` and `stack_of` must list ONLY the run's own commit.
+    let stack = checkout.stack(&committed.commit_id).unwrap();
+    assert_eq!(
+        stack.len(),
+        1,
+        "dropped upstream B must not be in stack: {stack:?}"
+    );
+    assert_eq!(stack[0].commit_id, committed.commit_id);
+    let stack_of = checkout.stack_of(&head).unwrap();
+    assert_eq!(stack_of, stack);
+
+    // 2. PR replay onto A must NOT bring back `upstream-only.txt`.
+    let ids: Vec<String> = stack.iter().map(|c| c.commit_id.clone()).collect();
+    let copies = checkout.replay(&ids, &commit_a).unwrap();
+    assert_eq!(copies.len(), 1);
+    assert_eq!(
+        checkout.file_at(&copies[0], "upstream-only.txt").unwrap(),
+        None,
+        "PR replay must not re-introduce dropped upstream file"
+    );
+    assert_eq!(
+        checkout.file_at(&copies[0], "run-only.txt").unwrap(),
+        Some((b"run work\n".to_vec(), false))
+    );
+
+    // 3. Workspace `update_megamerge_from_main` must rebase run-1 onto A
+    //    without re-introducing `upstream-only.txt`.
+    let project = heiko_ui_plugin::ProjectId("proj-rewind".into());
+    let mm_dir = root.join("workspace/p");
+    checkout
+        .refresh_megamerge(&project, &mm_dir, std::slice::from_ref(&run_id))
+        .unwrap();
+    let outcome = checkout
+        .update_megamerge_from_main(
+            &project,
+            &mm_dir,
+            std::slice::from_ref(&run_id),
+            std::slice::from_ref(&run_id),
+        )
+        .unwrap();
+    assert_eq!(outcome.rebased_runs, vec![run_id.clone()]);
+    assert!(outcome.conflicted_runs.is_empty());
+    assert_eq!(
+        checkout.run_base(&run_id).unwrap().as_deref(),
+        Some(commit_a.as_str()),
+        "rebased run base must advance to new trunk A"
+    );
+    let new_head = checkout.head(&head).unwrap().unwrap();
+    assert_eq!(
+        checkout.file_at(&new_head, "upstream-only.txt").unwrap(),
+        None,
+        "rebased run head must not contain dropped upstream file"
+    );
+    assert_eq!(
+        checkout.file_at(&new_head, "run-only.txt").unwrap(),
+        Some((b"run work\n".to_vec(), false))
+    );
+    assert!(
+        !mm_dir.join("upstream-only.txt").exists(),
+        "Workspace must not rematerialize dropped upstream file"
+    );
+    assert_eq!(
+        std::fs::read_to_string(mm_dir.join("run-only.txt")).unwrap(),
+        "run work\n"
+    );
+
+    // 4. Now test upstream amend: upstream adds C, run-2 starts on C,
+    //    upstream amends C -> C' dropping `upstream-c.txt`.
+    std::fs::write(src.join("upstream-c.txt"), "c\n").unwrap();
+    git(&src, &["add", "upstream-c.txt"]);
+    git(&src, &["commit", "--quiet", "-m", "commit C"]);
+    let commit_c = git(&src, &["rev-parse", "HEAD"]);
+    checkout.update(UpdateFrom::Clone(&src)).unwrap();
+
+    let run2_id = RunId("run-2".into());
+    let head2 = Head::Run(run2_id.clone());
+    let run2 = checkout.add_workspace("run-2", &commit_c).unwrap();
+    std::fs::write(run2.root().join("run2.txt"), "run2\n").unwrap();
+    let committed2 =
+        block_on(run2.commit_all("feat: run2", head2.clone())).unwrap();
+
+    // Amend C -> C' removing upstream-c.txt and adding upstream-c-prime.txt.
+    git(&src, &["rm", "--quiet", "upstream-c.txt"]);
+    std::fs::write(src.join("upstream-c-prime.txt"), "c prime\n").unwrap();
+    git(&src, &["add", "upstream-c-prime.txt"]);
+    git(
+        &src,
+        &["commit", "--quiet", "--amend", "-m", "commit C prime"],
+    );
+    let commit_c_prime = git(&src, &["rev-parse", "HEAD"]);
+    checkout.update(UpdateFrom::Clone(&src)).unwrap();
+    assert_eq!(checkout.trunk().unwrap(), commit_c_prime);
+
+    let stack2 = checkout.stack_of(&head2).unwrap();
+    assert_eq!(stack2.len(), 1);
+    assert_eq!(stack2[0].commit_id, committed2.commit_id);
+    let copies2 = checkout
+        .replay(&[stack2[0].commit_id.clone()], &commit_c_prime)
+        .unwrap();
+    assert_eq!(
+        checkout.file_at(&copies2[0], "upstream-c.txt").unwrap(),
+        None
+    );
+    assert_eq!(
+        checkout
+            .file_at(&copies2[0], "upstream-c-prime.txt")
+            .unwrap(),
+        Some((b"c prime\n".to_vec(), false))
+    );
+    assert_eq!(
+        checkout.file_at(&copies2[0], "run2.txt").unwrap(),
+        Some((b"run2\n".to_vec(), false))
+    );
+
+    // 5. Removing the run head also cleans up `refs/heiko/bases/<run>`.
+    checkout.remove_head(&head).unwrap();
+    assert_eq!(checkout.run_base(&run_id).unwrap(), None);
+}
+
+/// Property test for Issue #40: across arbitrary sequences of upstream
+/// commits, rewinds, and amends interleaved with run commits, dropped
+/// upstream commits never leak into `stack_of`, PR `replay`, or
+/// `update_megamerge_from_main`.
+#[hegel::test(test_cases = 20)]
+fn upstream_rewind_and_amend_never_leak_dropped_commits(tc: TestCase) {
+    let home = tempfile::tempdir().unwrap();
+    let root = std::fs::canonicalize(home.path()).unwrap();
+    let src = root.join("src");
+    std::fs::create_dir_all(&src).unwrap();
+    git(&src, &["init", "--quiet", "-b", "main"]);
+    std::fs::write(src.join("base.txt"), "base\n").unwrap();
+    git(&src, &["add", "base.txt"]);
+    git(&src, &["commit", "--quiet", "-m", "init"]);
+    let init = git(&src, &["rev-parse", "HEAD"]);
+
+    // Add 1..=3 upstream commits that may later be rewound or amended.
+    let upstream_count: usize =
+        tc.draw(gs::integers::<usize>().min_value(1).max_value(3));
+    let mut upstream_files = Vec::new();
+    for i in 0..upstream_count {
+        let name = format!("up-{i}.txt");
+        std::fs::write(src.join(&name), format!("up-{i}\n")).unwrap();
+        git(&src, &["add", &name]);
+        git(&src, &["commit", "--quiet", "-m", &format!("upstream {i}")]);
+        upstream_files.push(name);
+    }
+
+    let checkout = CheckoutRepo::import(
+        src.to_str().unwrap(),
+        root.join("p"),
+        Identity::default(),
+    )
+    .unwrap();
+    let start_trunk = checkout.trunk().unwrap();
+    let run_id = RunId("run-prop".into());
+    let head = Head::Run(run_id.clone());
+    let run = checkout.add_workspace("run-prop", &start_trunk).unwrap();
+
+    let run_commits: usize =
+        tc.draw(gs::integers::<usize>().min_value(1).max_value(2));
+    for j in 0..run_commits {
+        let name = format!("run-{j}.txt");
+        std::fs::write(run.root().join(&name), format!("run-{j}\n")).unwrap();
+        block_on(run.commit_all(format!("run commit {j}"), head.clone()))
+            .unwrap();
+    }
+
+    // Rewrite upstream: either rewind 1..=upstream_count commits, or amend top.
+    let amend: bool = tc.draw(gs::booleans());
+    let dropped_files: Vec<String> = if amend {
+        let top = upstream_files.pop().unwrap();
+        git(&src, &["rm", "--quiet", &top]);
+        std::fs::write(src.join("amended.txt"), "amended\n").unwrap();
+        git(&src, &["add", "amended.txt"]);
+        git(&src, &["commit", "--quiet", "--amend", "-m", "amended"]);
+        vec![top]
+    } else {
+        let drop_n: usize = tc.draw(
+            gs::integers::<usize>()
+                .min_value(1)
+                .max_value(upstream_count),
+        );
+        let target = if drop_n == upstream_count {
+            init.clone()
+        } else {
+            git(&src, &["rev-parse", &format!("HEAD~{drop_n}")])
+        };
+        git(&src, &["reset", "--hard", "--quiet", &target]);
+        upstream_files[upstream_count - drop_n..].to_vec()
+    };
+
+    checkout.update(UpdateFrom::Clone(&src)).unwrap();
+    let new_trunk = checkout.trunk().unwrap();
+
+    let stack = checkout.stack_of(&head).unwrap();
+    assert_eq!(
+        stack.len(),
+        run_commits,
+        "stack must contain only the run's {run_commits} commits, got {stack:?}"
+    );
+    let ids: Vec<String> = stack.iter().map(|c| c.commit_id.clone()).collect();
+    let replayed = checkout.replay(&ids, &new_trunk).unwrap();
+    let replayed_tip = replayed.last().unwrap();
+    for dropped in &dropped_files {
+        assert_eq!(
+            checkout.file_at(replayed_tip, dropped).unwrap(),
+            None,
+            "dropped upstream file {dropped} leaked into PR replay"
+        );
+    }
+
+    let project = heiko_ui_plugin::ProjectId("proj-prop".into());
+    let mm_dir = root.join("ws/p");
+    checkout
+        .refresh_megamerge(&project, &mm_dir, std::slice::from_ref(&run_id))
+        .unwrap();
+    let outcome = checkout
+        .update_megamerge_from_main(
+            &project,
+            &mm_dir,
+            std::slice::from_ref(&run_id),
+            std::slice::from_ref(&run_id),
+        )
+        .unwrap();
+    assert_eq!(outcome.rebased_runs, vec![run_id.clone()]);
+    for dropped in &dropped_files {
+        assert!(
+            !mm_dir.join(dropped).exists(),
+            "dropped upstream file {dropped} leaked into megamerge workspace"
+        );
+    }
+}

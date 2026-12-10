@@ -683,7 +683,7 @@ fn a_batch_ends_as_the_model_says(tc: TestCase) {
         // Git has each as `refs/heiko/runs/<run>`, at its head: a kept
         // sub-agent's workspace is gone, and its ref is its head. No
         // run's head is a branch or a bookmark (ADR 0043).
-        let refs = common::git_refs(&checkout, "refs/heiko/");
+        let refs = common::git_refs(&checkout, "refs/heiko/runs/");
         assert_eq!(refs.keys().cloned().collect::<Vec<_>>(), heads);
         for (name, id) in &refs {
             let run = Head::run_of(name).unwrap();

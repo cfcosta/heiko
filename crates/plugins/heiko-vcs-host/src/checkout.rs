@@ -1278,14 +1278,49 @@ impl CheckoutRepo {
             })
     }
 
-    /// The changes `head` (a full commit id in hex) has that trunk lacks,
-    /// oldest first: a run's stack, as a pull request replays it.
+    /// The changes `head` (a full commit id in hex) has that trunk (and
+    /// any recorded upstream base of a run at `head`) lacks, oldest first:
+    /// a run's stack, as a pull request replays it.
     pub fn stack(&self, head: &str) -> Result<Vec<StackChange>, VcsError> {
         let repo = self.load()?;
         let head = graph::commit(repo.as_ref(), head)?;
-        let trunk =
-            CommitId::try_from_hex(self.trunk()?).ok_or(VcsError::NotHex)?;
-        range(&repo, head.id(), Some(&trunk))
+        let mut bases = vec![self.trunk_commit_id(&repo)];
+        for base in crate::heads::run_bases_for_commit(&repo, head.id())? {
+            if !bases.contains(&base) {
+                bases.push(base);
+            }
+        }
+        range(&repo, head.id(), &bases)
+    }
+
+    /// The changes `head` has that trunk and `head`'s recorded upstream
+    /// base commit lack, oldest first.
+    pub fn stack_of(
+        &self,
+        head: &crate::Head,
+    ) -> Result<Vec<StackChange>, VcsError> {
+        let repo = self.load()?;
+        let Some(head_id) = (match head {
+            crate::Head::Run(run) => crate::heads::run_head_id(&repo, &run.0)?,
+            crate::Head::Branch(name) => repo
+                .view()
+                .get_local_bookmark(RefName::new(name))
+                .as_normal()
+                .cloned(),
+            crate::Head::Megamerge(project) => {
+                crate::heads::megamerge_head(&repo, &project.0)?
+            }
+        }) else {
+            return Ok(Vec::new());
+        };
+        let mut bases = vec![self.trunk_commit_id(&repo)];
+        if let crate::Head::Run(run) = head
+            && let Some(base) = crate::heads::run_base_id(&repo, &run.0)?
+            && !bases.contains(&base)
+        {
+            bases.push(base);
+        }
+        range(&repo, &head_id, &bases)
     }
 
     /// The changes `head` has that `base` lacks (both full commit ids in
@@ -1299,7 +1334,7 @@ impl CheckoutRepo {
         let repo = self.load()?;
         let head = graph::commit(repo.as_ref(), head)?;
         let base = CommitId::try_from_hex(base).ok_or(VcsError::NotHex)?;
-        range(&repo, head.id(), Some(&base))
+        range(&repo, head.id(), std::slice::from_ref(&base))
     }
 
     /// Shared workspace creation lifecycle under [`Self::workspace_dir`].
@@ -1584,16 +1619,41 @@ impl CheckoutRepo {
 
     /// What the landing of the child whose head was `child_head` (a
     /// full commit id in hex, as given to `Vcs::land`) did, if one was
-    /// confirmed: read back from its operation, which records it, so a
-    /// host that closed between the landing and recording it can finish.
-    /// Looks back over the newest [`LANDING_LOOKBACK`] operations.
+    /// confirmed: first checks the durable receipt file under
+    /// `<repo_path>/heiko/landings/<child_head>.json`, then falls back to
+    /// a full BFS DAG walk over all parents of merged operations up to
+    /// [`LANDING_LOOKBACK`] operations. Returns
+    /// [`heiko_ui_plugin::vcs::LandingLookup::Inconclusive`] if the cap is
+    /// reached without finding a receipt, so callers never replay a landing
+    /// on an incomplete history scan.
     pub fn landed(
         &self,
         child_head: &str,
-    ) -> Result<Option<crate::Landing>, VcsError> {
+    ) -> Result<heiko_ui_plugin::vcs::LandingLookup, VcsError> {
+        use std::collections::VecDeque;
+
+        use heiko_ui_plugin::vcs::LandingLookup;
+
+        if let Some(landing) = crate::land::read_landing_receipt(
+            &self.inner.layout.repo_path(),
+            child_head,
+        )? {
+            return Ok(LandingLookup::Found(landing));
+        }
+
         let repo = self.load()?;
-        let mut op = repo.operation().clone();
-        for _ in 0..LANDING_LOOKBACK {
+        let start = repo.operation().clone();
+        let mut visited = HashSet::new();
+        visited.insert(start.id().clone());
+        let mut queue = VecDeque::new();
+        queue.push_back(start);
+        let mut inspected = 0usize;
+
+        while let Some(op) = queue.pop_front() {
+            if inspected >= LANDING_LOOKBACK {
+                return Ok(LandingLookup::Inconclusive);
+            }
+            inspected += 1;
             if let Some(record) = op
                 .metadata()
                 .attributes
@@ -1605,15 +1665,28 @@ impl CheckoutRepo {
                 && let Ok(landing) =
                     serde_json::from_value(record["landing"].clone())
             {
-                return Ok(Some(landing));
+                return Ok(LandingLookup::Found(landing));
             }
-            // Concurrent operations merge into one: follow the first.
-            match block_on(op.parents())?.into_iter().next() {
-                Some(parent) => op = parent,
-                None => break,
+            for parent in block_on(op.parents())? {
+                if visited.insert(parent.id().clone()) {
+                    queue.push_back(parent);
+                }
             }
         }
-        Ok(None)
+        Ok(LandingLookup::NotFound)
+    }
+
+    /// Removes the durable landing recovery receipt for `child_head` after
+    /// the host has durably recorded the landing.
+    pub fn clear_landing_receipt(
+        &self,
+        child_head: &str,
+    ) -> Result<(), VcsError> {
+        let _lock = self.lock()?;
+        crate::land::clear_landing_receipt(
+            &self.inner.layout.repo_path(),
+            child_head,
+        )
     }
 
     /// The local bookmarks whose names start with `prefix`, sorted.
@@ -1825,13 +1898,20 @@ impl CheckoutRepo {
         name: &str,
         base: &str,
     ) -> Result<Vcs, VcsError> {
-        self.create_workspace(name, |repo, tx| {
+        let dir = self.workspace_dir(name);
+        self.create_workspace_at(name, &dir, |repo, tx| {
             // Where `base`'s change is now: a catch-up may have rewritten it
             // since the caller read it, and checking out the old commit would
             // bring it back beside the new one, a divergent change.
             let base = graph::commit(repo.as_ref(), base)?;
             let base = graph::unique_visible_commit(repo.as_ref(), &base)?
                 .unwrap_or(base);
+            let trunk_id = self.trunk_commit_id(repo);
+            if base.id() != repo.store().root_commit_id()
+                && block_on(repo.index().is_ancestor(base.id(), &trunk_id))?
+            {
+                crate::heads::record_workspace_base(&dir, base.id())?;
+            }
             Ok(block_on(
                 tx.repo_mut().check_out(WorkspaceNameBuf::from(name), &base),
             )?)
@@ -2308,15 +2388,14 @@ fn unsafe_to_stand(
     }
 }
 
-/// The changes `head` has that `base` lacks (all of its ancestors when
-/// `None`), oldest first.
+/// The changes `head` has that none of `bases` has (all of its ancestors
+/// when `bases` is empty), oldest first.
 fn range(
     repo: &Arc<ReadonlyRepo>,
     head: &CommitId,
-    base: Option<&CommitId>,
+    bases: &[CommitId],
 ) -> Result<Vec<StackChange>, VcsError> {
-    let bases: Vec<CommitId> = base.into_iter().cloned().collect();
-    let ids = graph::commits_between(repo.as_ref(), &bases, head)?;
+    let ids = graph::commits_between(repo.as_ref(), bases, head)?;
     ids.iter()
         .rev()
         .map(|id| {
@@ -2448,5 +2527,167 @@ mod tests {
         assert!(!custom_dir.exists());
         assert!(checkout.workspace_head(name).unwrap().is_none());
         assert!(checkout.main_dir().exists());
+    }
+
+    /// Issue #53: Durable landing receipts survive 1,001 unrelated operations
+    /// and merged concurrent operations; without the receipt, `landed` walks
+    /// ALL parents of merged operations via BFS and returns `Inconclusive`
+    /// (never `NotFound`) when `LANDING_LOOKBACK` is exceeded.
+    #[test]
+    fn landing_receipt_durable_and_bfs_covers_merged_parents_and_inconclusive()
+    {
+        use heiko_agent::tool::RunId;
+        use heiko_ui_plugin::vcs::LandingLookup;
+
+        let dir = tempfile::tempdir().unwrap();
+        let root = std::fs::canonicalize(dir.path()).unwrap();
+        let checkout = CheckoutRepo::init(
+            root.join("repo"),
+            Identity::default(),
+            &[("base.txt".to_owned(), "base\n".to_owned())],
+        )
+        .unwrap();
+        let trunk = checkout.trunk().unwrap();
+
+        let parent_id = RunId("parent".into());
+        let child_id = RunId("child".into());
+        let parent_ws = checkout.add_workspace("parent", &trunk).unwrap();
+        let child_ws = checkout.add_workspace("child", &trunk).unwrap();
+        let other_ws = checkout.add_workspace("other", &trunk).unwrap();
+
+        std::fs::write(child_ws.root().join("fork.txt"), "from fork\n")
+            .unwrap();
+        let child_committed = heiko_testing::block_on_io(
+            child_ws
+                .commit_all("feat: fork change", crate::Head::Run(child_id)),
+        )
+        .unwrap();
+        let child_head = child_committed.commit_id;
+
+        // Before landing, `landed` walks the whole DAG and returns `NotFound`.
+        assert_eq!(
+            checkout.landed(&child_head).unwrap(),
+            LandingLookup::NotFound
+        );
+
+        // Snapshot base repo BEFORE landing so we can create a concurrent
+        // sibling operation that merges with the landing operation.
+        let before_land_repo = checkout.load().unwrap();
+
+        let landing = heiko_testing::block_on_io(parent_ws.land(
+            child_head.clone(),
+            crate::Head::Run(parent_id),
+            true,
+        ))
+        .unwrap();
+        assert_eq!(
+            checkout.landed(&child_head).unwrap(),
+            LandingLookup::Found(landing.clone())
+        );
+
+        // Create a concurrent operation from `before_land_repo` and merge it
+        // by loading at head, so the landing op sits on a non-first parent.
+        {
+            let mut concurrent_tx = before_land_repo.start_transaction();
+            let other_wc_id = before_land_repo
+                .view()
+                .get_wc_commit_id(WorkspaceName::new("other"))
+                .unwrap()
+                .clone();
+            let other_wc =
+                before_land_repo.store().get_commit(&other_wc_id).unwrap();
+            let rewritten =
+                crate::session::write_commit(&mut concurrent_tx, |r| {
+                    r.rewrite_commit(&other_wc)
+                        .set_description("concurrent sibling op\n")
+                })
+                .unwrap();
+            concurrent_tx
+                .repo_mut()
+                .set_wc_commit(
+                    WorkspaceNameBuf::from("other"),
+                    rewritten.id().clone(),
+                )
+                .unwrap();
+            block_on(concurrent_tx.repo_mut().rebase_descendants()).unwrap();
+            block_on(concurrent_tx.commit("concurrent op")).unwrap();
+        }
+        // Trigger a merge of the two concurrent op heads into one op with 2 parents.
+        {
+            let merged_repo = checkout.load().unwrap();
+            let mut tx = merged_repo.start_transaction();
+            let other_wc_id = merged_repo
+                .view()
+                .get_wc_commit_id(WorkspaceName::new("other"))
+                .unwrap()
+                .clone();
+            let other_wc =
+                merged_repo.store().get_commit(&other_wc_id).unwrap();
+            let rewritten = crate::session::write_commit(&mut tx, |r| {
+                r.rewrite_commit(&other_wc).set_description("merged op\n")
+            })
+            .unwrap();
+            tx.repo_mut()
+                .set_wc_commit(
+                    WorkspaceNameBuf::from("other"),
+                    rewritten.id().clone(),
+                )
+                .unwrap();
+            block_on(tx.repo_mut().rebase_descendants()).unwrap();
+            block_on(tx.commit("merge concurrent ops")).unwrap();
+        }
+
+        // Even if the receipt file is temporarily removed, full BFS over ALL
+        // parents finds the landing across the merged concurrent op!
+        let receipt_path = crate::land::landing_receipt_path(
+            &checkout.layout().repo_path(),
+            &child_head,
+        )
+        .unwrap();
+        let saved_receipt = std::fs::read(&receipt_path).unwrap();
+        checkout.clear_landing_receipt(&child_head).unwrap();
+        assert!(!receipt_path.exists());
+        assert_eq!(
+            checkout.landed(&child_head).unwrap(),
+            LandingLookup::Found(landing.clone()),
+            "BFS must inspect all parents of merged operations"
+        );
+
+        // Restore the receipt and perform 1,001 unrelated describe operations
+        // in `other_ws` (pushing the landing op past `LANDING_LOOKBACK`).
+        std::fs::write(&receipt_path, &saved_receipt).unwrap();
+        let mut repo = checkout.load().unwrap();
+        let other_name = WorkspaceNameBuf::from("other");
+        for i in 0..=LANDING_LOOKBACK {
+            let mut tx = repo.start_transaction();
+            let wc_id =
+                repo.view().get_wc_commit_id(&other_name).unwrap().clone();
+            let wc = repo.store().get_commit(&wc_id).unwrap();
+            let next = crate::session::write_commit(&mut tx, |r| {
+                r.rewrite_commit(&wc)
+                    .set_description(format!("unrelated op {i}\n"))
+            })
+            .unwrap();
+            tx.repo_mut()
+                .set_wc_commit(other_name.clone(), next.id().clone())
+                .unwrap();
+            block_on(tx.repo_mut().rebase_descendants()).unwrap();
+            repo = block_on(tx.commit(format!("unrelated {i}"))).unwrap();
+        }
+
+        // Durable receipt still resolves `Found(landing)` after 1,001 ops!
+        assert_eq!(
+            checkout.landed(&child_head).unwrap(),
+            LandingLookup::Found(landing)
+        );
+
+        // Once the durable receipt is cleared, >1,000 ops without finding the
+        // landing MUST return `Inconclusive` (never `NotFound`).
+        checkout.clear_landing_receipt(&child_head).unwrap();
+        assert_eq!(
+            checkout.landed(&child_head).unwrap(),
+            LandingLookup::Inconclusive
+        );
+        drop(other_ws);
     }
 }
