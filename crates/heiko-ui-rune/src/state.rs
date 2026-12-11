@@ -308,6 +308,14 @@ pub enum TranscriptItem {
         id: String,
         step: SpineStep,
     },
+    Notice {
+        id: String,
+        label: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        detail: Option<String>,
+        #[serde(default)]
+        is_error: bool,
+    },
 }
 
 impl TranscriptItem {
@@ -315,7 +323,8 @@ impl TranscriptItem {
         match self {
             Self::User { id, .. }
             | Self::Assistant { id, .. }
-            | Self::Step { id, .. } => id,
+            | Self::Step { id, .. }
+            | Self::Notice { id, .. } => id,
         }
     }
 }

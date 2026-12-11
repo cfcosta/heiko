@@ -3587,3 +3587,176 @@ fn details_panel_shows_only_run_repositories_and_handles_zero_and_historical() {
     assert!(!hist.iter().any(|t| t == "alpha-core"));
     assert!(!hist.iter().any(|t| t == "beta-docs"));
 }
+
+#[test]
+fn retry_and_stop_formatting_property_preserves_diagnostics() {
+    use std::time::Duration;
+
+    use hegel::{TestCase, generators as gs};
+    use heiko_agent::event::StopReason;
+    use heiko_ui_rune::bridge::{format_retry_label, format_stop_notice};
+
+    hegel::hegel(|tc: TestCase| {
+        let attempt = tc.draw(gs::integers::<u32>().min_value(1).max_value(20));
+        let secs = tc.draw(gs::integers::<u64>().min_value(1).max_value(300));
+        let retry_label = format_retry_label(attempt, Duration::from_secs(secs));
+        assert!(retry_label.contains(&format!("attempt {attempt}")));
+        assert!(retry_label.contains("Retrying"));
+
+        let err = tc.draw(
+            gs::text()
+                .alphabet("abcdefghijklmnopqrstuvwxyz0123456789 _-:")
+                .min_size(1)
+                .max_size(40),
+        );
+        let trimmed = err.trim();
+        if !trimmed.is_empty() {
+            let (headline, detail, is_error) =
+                format_stop_notice(&StopReason::Error(err.clone()))
+                    .expect("error stop produces notice");
+            assert_eq!(headline, "Run failed");
+            assert_eq!(detail.as_deref(), Some(err.as_str()));
+            assert!(is_error);
+        }
+        assert!(format_stop_notice(&StopReason::Stop).is_none());
+    });
+}
+
+#[test]
+fn run_transcript_and_inspector_surface_retries_and_terminal_errors_on_desktop_and_phone()
+{
+    use std::time::Duration;
+
+    use heiko_agent::{
+        event::{RunEvent, StopReason},
+        tool::RunId as AgentRunId,
+    };
+    use heiko_ui_plugin::{ProjectId, RepoId};
+    use heiko_ui_state::{
+        catalog::{Catalog, Project, Repo},
+        route::Route,
+        update::HostUpdate,
+        view::RunView,
+    };
+
+    let project = ProjectId("proj-diag".into());
+    let repo = RepoId("repo-diag".into());
+    let mut catalog = Catalog {
+        agent: "coder".into(),
+        person: "alice".into(),
+        ..Catalog::default()
+    };
+    catalog.projects = vec![Project::new("proj-diag", "Diag", [repo.clone()])];
+    catalog.repos = vec![Repo {
+        id: repo.clone(),
+        project: project.clone(),
+        name: "diag-repo".into(),
+        path: "/tmp/diag".into(),
+        trunk: Some("main".into()),
+        ..Repo::default()
+    }];
+
+    let build_state = |width: f32| {
+        let run_id = AgentRunId("run-diag-1".into());
+        let mut run = RunView::new(run_id.clone(), "Retry test", "coder", "gpt-5.4");
+        run.project = project.clone();
+        run.repos = vec![repo.clone()];
+
+        let mut state = RuneShellState::new_workspace(width);
+        state.inspector_open = true;
+        state.inspector_events_open = true;
+        state.apply_host_update(
+            &HostUpdate::Catalog(Box::new(catalog.clone())),
+            1,
+        );
+        state.apply_host_update(&HostUpdate::Run(Box::new(run)), 2);
+        state.apply_run_event(
+            &RunEvent::Retry {
+                run: run_id.clone(),
+                turn: 1,
+                attempt: 2,
+                delay: Duration::from_secs(20),
+                error: "provider rate limit 429".to_owned(),
+            },
+            3,
+        );
+        state.apply_run_event(
+            &RunEvent::RunEnd {
+                run: run_id.clone(),
+                parent: None,
+                stop: StopReason::Error("upstream 503 gateway failure".to_owned()),
+                cost: 0.0,
+            },
+            4,
+        );
+        state.navigate_workspace(Route::Run(run_id));
+        state
+    };
+
+    // Desktop: visible in transcript, Details error block, and Events list.
+    let mut desktop = RuneScreenRunner::new(build_state(1440.0), (1440.0, 900.0));
+    desktop.settle();
+    let desk_texts: Vec<String> = desktop
+        .elements()
+        .into_iter()
+        .filter_map(|el| el.text)
+        .collect();
+    assert!(
+        desk_texts
+            .iter()
+            .any(|t| t.contains("Retrying (attempt 2) in 20s")),
+        "missing retry headline on desktop: {desk_texts:?}"
+    );
+    assert!(
+        desk_texts
+            .iter()
+            .any(|t| t.contains("provider rate limit 429")),
+        "missing retry error on desktop: {desk_texts:?}"
+    );
+    assert!(
+        desk_texts.iter().any(|t| t == "Run failed"),
+        "missing terminal failure headline on desktop: {desk_texts:?}"
+    );
+    assert!(
+        desk_texts
+            .iter()
+            .any(|t| t.contains("upstream 503 gateway failure")),
+        "missing terminal error text on desktop: {desk_texts:?}"
+    );
+    assert!(
+        desktop
+            .elements()
+            .iter()
+            .any(|el| el.key.as_deref() == Some("inspector-error-detail")),
+        "Details inspector should display error detail block"
+    );
+
+    // Phone: visible in transcript with zero horizontal overflow.
+    let mut phone = RuneScreenRunner::new(build_state(390.0), (390.0, 844.0));
+    phone.settle();
+    let phone_texts: Vec<String> = phone
+        .elements()
+        .into_iter()
+        .filter_map(|el| el.text)
+        .collect();
+    assert!(
+        phone_texts
+            .iter()
+            .any(|t| t.contains("Retrying (attempt 2) in 20s"))
+    );
+    assert!(
+        phone_texts
+            .iter()
+            .any(|t| t.contains("provider rate limit 429"))
+    );
+    assert!(
+        phone_texts
+            .iter()
+            .any(|t| t.contains("upstream 503 gateway failure"))
+    );
+    assert!(
+        phone.overflow_boxes().is_empty(),
+        "phone retry/error transcript overflowed: {:?}",
+        phone.overflow_boxes()
+    );
+}

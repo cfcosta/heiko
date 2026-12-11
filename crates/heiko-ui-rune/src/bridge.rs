@@ -2,8 +2,10 @@
 //! [`heiko_ui_tree_rune::Draw`], and `remote::drive` channels to
 //! [`RuneShellState`] for the Rune frontend (ADR 0028, ADR 0045, ADR 0075).
 
+use std::time::Duration;
+
 use heiko_agent::{
-    event::{RunEvent, StopReason},
+    event::{LimitKind, RunEvent, StopReason},
     tool::RunId as AgentRunId,
 };
 use heiko_crdt::dot::ReplicaId;
@@ -1021,6 +1023,70 @@ fn attention_summary(attention: &Attention, unread: usize) -> String {
     }
 }
 
+/// Formats an automatic retry delay into a compact human-readable duration.
+pub fn format_retry_delay(delay: Duration) -> String {
+    let secs = delay.as_secs();
+    if secs >= 60 {
+        let mins = secs / 60;
+        let rem = secs % 60;
+        if rem == 0 {
+            format!("{mins}m")
+        } else {
+            format!("{mins}m {rem}s")
+        }
+    } else if secs > 0 {
+        format!("{secs}s")
+    } else {
+        format!("{}ms", delay.as_millis())
+    }
+}
+
+/// Formats the headline for an automatic retry event.
+pub fn format_retry_label(attempt: u32, delay: Duration) -> String {
+    format!(
+        "Retrying (attempt {attempt}) in {}",
+        format_retry_delay(delay)
+    )
+}
+
+/// Formats a terminal [`StopReason`] into `(headline, detail, is_error)` when it
+/// should be surfaced in the transcript or inspector.
+pub fn format_stop_notice(
+    stop: &StopReason,
+) -> Option<(String, Option<String>, bool)> {
+    match stop {
+        StopReason::Stop => None,
+        StopReason::Error(err) => Some((
+            "Run failed".to_owned(),
+            (!err.trim().is_empty()).then(|| err.clone()),
+            true,
+        )),
+        StopReason::Limit(LimitKind::Turns) => Some((
+            "Turn limit reached".to_owned(),
+            Some("Send a follow-up message to continue.".to_owned()),
+            false,
+        )),
+        StopReason::Limit(LimitKind::Tokens) => Some((
+            "Token limit reached".to_owned(),
+            Some(
+                "Start a new run or send a follow-up message to continue."
+                    .to_owned(),
+            ),
+            false,
+        )),
+        StopReason::Limit(LimitKind::Time) => Some((
+            "Time limit reached".to_owned(),
+            Some("Send a follow-up message to continue.".to_owned()),
+            false,
+        )),
+        StopReason::Cancelled => Some((
+            "Run stopped".to_owned(),
+            Some("Send a message to continue.".to_owned()),
+            false,
+        )),
+    }
+}
+
 /// Resolves display names for a run's own repository membership against the
 /// catalog without falling back to unrelated catalog repositories.
 pub fn resolve_run_repository_names(
@@ -1079,15 +1145,35 @@ fn project_transcript(run: &RunView, person: &str) -> Vec<TranscriptItem> {
                 agent: note.plugin.clone(),
                 body: note.text.clone(),
             }),
+            Item::Retry {
+                attempt,
+                delay,
+                error,
+            } => out.push(TranscriptItem::Notice {
+                id: format!("retry-{idx}"),
+                label: format_retry_label(*attempt, *delay),
+                detail: (!error.trim().is_empty()).then(|| error.clone()),
+                is_error: false,
+            }),
+            Item::Stop { stop, .. } => {
+                if let Some((label, detail, is_error)) =
+                    format_stop_notice(stop)
+                {
+                    out.push(TranscriptItem::Notice {
+                        id: format!("stop-{idx}"),
+                        label,
+                        detail,
+                        is_error,
+                    });
+                }
+            }
             Item::Pictures(_)
             | Item::Thinking { .. }
             | Item::Anchor { .. }
             | Item::Landed(_)
             | Item::ForkReady { .. }
             | Item::Rewrite { .. }
-            | Item::Retry { .. }
-            | Item::TurnEnd { .. }
-            | Item::Stop { .. } => {}
+            | Item::TurnEnd { .. } => {}
         }
     }
     out

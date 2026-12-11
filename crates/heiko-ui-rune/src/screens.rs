@@ -27,7 +27,13 @@ use heiko_ui_state::{
     pairing::PairStep,
     plugins::{Origin, registry},
     route::Route,
-    view::{Item, RunView, ToolCard, ToolState},
+    view::{
+        Item,
+        RunStatus as ViewRunStatus,
+        RunView,
+        ToolCard,
+        ToolState,
+    },
 };
 use rune::{
     Cursor,
@@ -46,6 +52,8 @@ use rune::{
 
 use crate::{
     bridge::{
+        format_retry_label,
+        format_stop_notice,
         resolve_run_repository_names,
     },
     plugins::{
@@ -1300,7 +1308,65 @@ fn render_transcript_item(
         TranscriptItem::Step { step, .. } => {
             render_spine_step(step, is_phone, t)
         }
+        TranscriptItem::Notice {
+            id,
+            label,
+            detail,
+            is_error,
+        } => render_transcript_notice(
+            id,
+            label,
+            detail.as_deref(),
+            *is_error,
+            false,
+            is_phone,
+            t,
+        ),
     }
+}
+
+/// A retry or a stop as one spine row (ADR 0074), its diagnostic hanging
+/// under it: red for a failure, a clock for an automatic retry.
+fn render_transcript_notice(
+    key: &str,
+    headline: &str,
+    detail: Option<&str>,
+    is_error: bool,
+    is_retry: bool,
+    is_phone: bool,
+    t: &Theme,
+) -> El {
+    let glyph = if is_error {
+        pieces::status_icon(State::Failing, t)
+    } else if is_retry {
+        pieces::feed_icon(Icon::Clock, t)
+    } else {
+        pieces::feed_icon(Icon::Stop, t)
+    };
+    let says = text(headline)
+        .font(text_style_weighted(Type::CONTROL, Weight::SEMIBOLD))
+        .color(if is_error { t.red } else { t.text })
+        .wrap_anywhere()
+        .shrink();
+    let mut out = col()
+        .key(key.to_owned())
+        .w_full()
+        .min_w(0.0)
+        .child(pieces::feed_line(true, t))
+        .child(pieces::feed_row_of(glyph, says, None, t));
+    if let Some(detail) = detail.filter(|d| !d.trim().is_empty()) {
+        out = out.child(pieces::feed_said(
+            text(detail)
+                .font(text_style(Type::CAPTION))
+                .color(t.text_soft)
+                .wrap_anywhere()
+                .selectable(true)
+                .shrink(),
+            is_phone,
+            t,
+        ));
+    }
+    out
 }
 
 /// Renders one ADR 0060 / ADR 0075 spine step directly on the continuous 1px vertical spine.
@@ -2237,8 +2303,53 @@ fn workspace_run_screen(
                     t,
                 ));
             }
+            Item::Retry {
+                attempt,
+                delay,
+                error,
+            } => {
+                let label = format_retry_label(*attempt, *delay);
+                feed_items.push(render_transcript_notice(
+                    &format!("transcript-retry-{idx}"),
+                    &label,
+                    (!error.trim().is_empty()).then_some(error.as_str()),
+                    false,
+                    true,
+                    is_phone,
+                    t,
+                ));
+            }
+            Item::Stop { stop, .. } => {
+                if let Some((label, detail, is_error)) =
+                    format_stop_notice(stop)
+                {
+                    feed_items.push(render_transcript_notice(
+                        &format!("transcript-stop-{idx}"),
+                        &label,
+                        detail.as_deref(),
+                        is_error,
+                        false,
+                        is_phone,
+                        t,
+                    ));
+                }
+            }
             _ => {}
         }
+    }
+
+    if matches!(run.status, ViewRunStatus::Interrupted)
+        && !matches!(run.items.last(), Some(Item::Stop { .. }))
+    {
+        feed_items.push(render_transcript_notice(
+            "transcript-interrupted",
+            "Run interrupted",
+            Some("Send a message to continue."),
+            false,
+            false,
+            is_phone,
+            t,
+        ));
     }
 
     let at_run = AtRun { run: run.info() };
@@ -3164,6 +3275,48 @@ pub fn inspector_panel(s: &RuneShellState) -> El {
             ));
 
         if let Some(live) = live_run.as_ref() {
+            let terminal_error = match &live.status {
+                ViewRunStatus::Finished(
+                    heiko_agent::event::StopReason::Error(err),
+                ) if !err.trim().is_empty() => Some(err.as_str()),
+                _ => live.items.iter().rev().find_map(|item| match item {
+                    Item::Stop {
+                        stop: heiko_agent::event::StopReason::Error(err),
+                        ..
+                    } if !err.trim().is_empty() => Some(err.as_str()),
+                    _ => None,
+                }),
+            };
+            if let Some(err) = terminal_error {
+                upper = upper.child(
+                    col()
+                        .key("inspector-error-detail")
+                        .w_full()
+                        .min_w(0.0)
+                        .mt(sp(2.5))
+                        .pl(sp(2.5))
+                        .py(sp(1.0))
+                        .gap(sp(1.0))
+                        .border_sides([0.0, 0.0, 0.0, 2.0], t.red)
+                        .child(
+                            text("Error")
+                                .font(text_style_weighted(
+                                    Type::CAPTION,
+                                    Weight::SEMIBOLD,
+                                ))
+                                .color(t.red),
+                        )
+                        .child(
+                            text(err)
+                                .font(text_style(Type::CAPTION))
+                                .color(t.text_soft)
+                                .wrap_anywhere()
+                                .selectable(true)
+                                .shrink(),
+                        ),
+                );
+            }
+
             let at_run = AtRun { run: live.info() };
             let insp_w = (size::PROPS - sp(9.0)).max(160.0);
             for panel in drawn_point(s, points::INSPECTOR, &at_run, insp_w) {
@@ -3278,6 +3431,13 @@ pub fn inspector_panel(s: &RuneShellState) -> El {
                     }
                     TranscriptItem::Step { step, .. } => {
                         format!("{} {}", step.verb, step.subject)
+                    }
+                    TranscriptItem::Notice { label, detail, .. } => {
+                        match detail.as_deref().filter(|d| !d.trim().is_empty())
+                        {
+                            Some(d) => format!("{label}: {d}"),
+                            None => label.clone(),
+                        }
                     }
                 };
                 events_list = events_list.child(
