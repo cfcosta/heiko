@@ -15,6 +15,21 @@ pub mod types;
 pub use canonical::{CanonicalError, Hash, ZERO_HASH};
 pub use dot::{Dot, DotContext, Hlc, HlcClock, ReplicaId, WallNanos};
 pub use egwalker::{ActiveDraft, DraftSlot, EgText, TextEvent, TextOpKind};
-pub use merkle::{MerkleMap, NibblePrefix, NodeSummary, RootDigest};
+pub use merkle::{
+    MerkleMap,
+    NibblePrefix,
+    NodeSummary,
+    RootDigest,
+    SummaryVerifyError,
+    ValueHashMismatch,
+};
 pub use store::{Causal, DotFun, DotMap, DotSet, DotStore, JoinSemilattice};
+pub use sync::{
+    DEFAULT_MERKLE_PUT_BUDGET,
+    MerkleChunk,
+    MerklePutBatch,
+    MerkleVerifyError,
+    VerifiedReconciler,
+    pack_merkle_puts,
+};
 pub use types::{AwSet, CausalLwwMap, ExecutedIntents};

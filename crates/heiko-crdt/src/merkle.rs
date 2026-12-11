@@ -77,6 +77,64 @@ fn nibble_at(hash: &Hash, depth: usize) -> u8 {
     }
 }
 
+/// Error returned when a supplied value digest does not match the BLAKE3 hash
+/// of the supplied value bytes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[error("value bytes digest does not match supplied value hash")]
+pub struct ValueHashMismatch;
+
+/// Errors returned when verifying a [`NodeSummary`] against a prefix and
+/// expected commitment hash.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum SummaryVerifyError {
+    #[error("prefix depth {depth} exceeds maximum 64 nibbles")]
+    PrefixTooDeep { depth: usize },
+    #[error("prefix contains out-of-range nibble {nibble}")]
+    InvalidPrefixNibble { nibble: u8 },
+    #[error("empty summary cannot match non-zero expected hash")]
+    UnexpectedEmpty,
+    #[error("leaf path does not match BLAKE3 key hash")]
+    InvalidLeafPath,
+    #[error("leaf path does not belong under queried prefix")]
+    LeafPrefixMismatch,
+    #[error("recomputed node hash does not match summary node_hash")]
+    InternalHashMismatch,
+    #[error("summary hash does not match expected parent/root hash")]
+    ExpectedHashMismatch,
+    #[error("branch summary at max depth 64 is illegal")]
+    BranchAtMaxDepth,
+    #[error("branch summary must contain at least one child")]
+    EmptyBranch,
+    #[error("branch child nibble {nibble} is out of range 0..16")]
+    InvalidChildNibble { nibble: u8 },
+    #[error("branch children are not strictly ordered by distinct nibble")]
+    UnsortedOrDuplicateChild,
+    #[error("branch child nibble {nibble} carries zero hash")]
+    ZeroChildHash { nibble: u8 },
+}
+
+/// Computes the canonical 32-byte key path hash used by [`MerkleMap`].
+pub fn hash_key_path(key: &[u8]) -> Hash {
+    hash_domain(&DOMAIN_KEY, key)
+}
+
+/// Computes the canonical leaf node commitment hash.
+pub fn hash_leaf_node(path: &Hash, key: &[u8], value_hash: &Hash) -> Hash {
+    TrieNode::hash_leaf(path, key, value_hash)
+}
+
+/// Computes the canonical branch node commitment hash from sorted non-empty
+/// `(nibble, child_hash)` pairs at `depth`.
+pub fn hash_branch_node(depth: usize, children: &[(u8, Hash)]) -> Hash {
+    let mut hasher = blake3::Hasher::new_keyed(&DOMAIN_NODE);
+    hasher.update(&(depth as u16).to_be_bytes());
+    for &(nibble, child_hash) in children {
+        hasher.update(&[nibble]);
+        hasher.update(&child_hash);
+    }
+    *hasher.finalize().as_bytes()
+}
+
 /// Summary of a [`MerkleMap`] node at a queried [`NibblePrefix`].
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum NodeSummary {
@@ -98,6 +156,103 @@ pub enum NodeSummary {
         #[serde(with = "cbor_bytes::nibble_hashes")]
         children: Vec<(u8, Hash)>,
     },
+}
+
+impl NodeSummary {
+    /// Verifies that this summary is structurally well-formed for `prefix`,
+    /// that its internal `node_hash` matches the canonical BLAKE3 hash of its
+    /// fields, and that it matches `expected_hash` committed by the root or a
+    /// previously verified parent branch.
+    pub fn verify(
+        &self,
+        prefix: &NibblePrefix,
+        expected_hash: Hash,
+    ) -> Result<(), SummaryVerifyError> {
+        if prefix.0.len() > 64 {
+            return Err(SummaryVerifyError::PrefixTooDeep {
+                depth: prefix.0.len(),
+            });
+        }
+        for &n in &prefix.0 {
+            if n >= 16 {
+                return Err(SummaryVerifyError::InvalidPrefixNibble {
+                    nibble: n,
+                });
+            }
+        }
+        match self {
+            Self::Empty => {
+                if expected_hash != ZERO_HASH {
+                    return Err(SummaryVerifyError::UnexpectedEmpty);
+                }
+                Ok(())
+            }
+            Self::Leaf {
+                path,
+                key,
+                value_hash,
+                node_hash,
+            } => {
+                if *path != hash_key_path(key) {
+                    return Err(SummaryVerifyError::InvalidLeafPath);
+                }
+                let matches_prefix = prefix
+                    .0
+                    .iter()
+                    .enumerate()
+                    .all(|(d, &n)| nibble_at(path, d) == n);
+                if !matches_prefix {
+                    return Err(SummaryVerifyError::LeafPrefixMismatch);
+                }
+                let recomputed = hash_leaf_node(path, key, value_hash);
+                if recomputed != *node_hash {
+                    return Err(SummaryVerifyError::InternalHashMismatch);
+                }
+                if *node_hash != expected_hash {
+                    return Err(SummaryVerifyError::ExpectedHashMismatch);
+                }
+                Ok(())
+            }
+            Self::Branch {
+                node_hash,
+                children,
+            } => {
+                if prefix.0.len() >= 64 {
+                    return Err(SummaryVerifyError::BranchAtMaxDepth);
+                }
+                if children.is_empty() {
+                    return Err(SummaryVerifyError::EmptyBranch);
+                }
+                let mut prev: Option<u8> = None;
+                for &(nibble, child_hash) in children {
+                    if nibble >= 16 {
+                        return Err(SummaryVerifyError::InvalidChildNibble {
+                            nibble,
+                        });
+                    }
+                    if prev.is_some_and(|p| nibble <= p) {
+                        return Err(
+                            SummaryVerifyError::UnsortedOrDuplicateChild,
+                        );
+                    }
+                    if child_hash == ZERO_HASH {
+                        return Err(SummaryVerifyError::ZeroChildHash {
+                            nibble,
+                        });
+                    }
+                    prev = Some(nibble);
+                }
+                let recomputed = hash_branch_node(prefix.0.len(), children);
+                if recomputed != *node_hash {
+                    return Err(SummaryVerifyError::InternalHashMismatch);
+                }
+                if *node_hash != expected_hash {
+                    return Err(SummaryVerifyError::ExpectedHashMismatch);
+                }
+                Ok(())
+            }
+        }
+    }
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -326,14 +481,16 @@ impl MerkleMap {
         self.root.hash()
     }
 
-    /// Inserts or updates `key` with canonical `value_bytes` and its
-    /// precomputed or derived `value_hash`.
-    pub fn insert_hashed(
+    /// Inserts or updates `key` with canonical `value_bytes` and its verified
+    /// `value_hash`. Private so external callers cannot violate the commitment
+    /// invariant that `value_hash == blake3::hash(&value_bytes)`.
+    fn insert_hashed(
         &mut self,
         key: Vec<u8>,
         value_hash: Hash,
         value_bytes: Vec<u8>,
     ) {
+        debug_assert_eq!(value_hash, *blake3::hash(&value_bytes).as_bytes());
         if let Some((existing_hash, existing_bytes)) = self.entries.get(&key)
             && *existing_hash == value_hash
             && *existing_bytes == value_bytes
@@ -343,6 +500,25 @@ impl MerkleMap {
         let path = hash_domain(&DOMAIN_KEY, &key);
         self.root.insert(0, path, key.clone(), value_hash);
         self.entries.insert(key, (value_hash, value_bytes));
+    }
+
+    /// Inserts or updates `key` with canonical `value_bytes` after verifying
+    /// that `blake3::hash(&value_bytes) == value_hash`.
+    ///
+    /// Returns [`ValueHashMismatch`] without mutating the map or root if the
+    /// supplied digest does not match the bytes.
+    pub fn try_insert_hashed(
+        &mut self,
+        key: Vec<u8>,
+        value_hash: Hash,
+        value_bytes: Vec<u8>,
+    ) -> Result<(), ValueHashMismatch> {
+        let actual = *blake3::hash(&value_bytes).as_bytes();
+        if actual != value_hash {
+            return Err(ValueHashMismatch);
+        }
+        self.insert_hashed(key, value_hash, value_bytes);
+        Ok(())
     }
 
     /// Inserts or updates `key` with canonical `value_bytes`, computing its

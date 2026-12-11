@@ -7,13 +7,21 @@ use heiko_crdt::{
     Dot,
     DotContext,
     ExecutedIntents,
+    Hash,
     HlcClock,
     JoinSemilattice as _,
+    MerkleChunk,
     MerkleMap,
+    MerkleVerifyError,
     NibblePrefix,
+    NodeSummary,
     ReplicaId,
     RootDigest,
+    ValueHashMismatch,
+    VerifiedReconciler,
+    ZERO_HASH,
     canonical,
+    pack_merkle_puts,
     sync::reconcile_merkle_reply,
 };
 use serde_json::{Value, json};
@@ -672,4 +680,746 @@ fn offline_first_host_and_phones_converge_by_blake3_root(tc: TestCase) {
     hegel::stateful::machine(OfflineCrdtSyncMachine::new())
         .steps(45)
         .run(tc);
+}
+
+// ---------------------------------------------------------------------------
+// Issue #81: Value bytes stay bound to their committed BLAKE3 hash
+// ---------------------------------------------------------------------------
+
+#[test]
+fn try_insert_hashed_rejects_mismatched_digest_without_mutating() {
+    let mut map = MerkleMap::new();
+    let key = b"doc-1".to_vec();
+    let initial = b"one".to_vec();
+    map.insert(key.clone(), initial.clone());
+    let root_before = map.root();
+    let initial_hash = map.get_hash(&key).unwrap();
+
+    // Attempting to overwrite with different bytes under the old digest must fail.
+    let err = map.try_insert_hashed(key.clone(), initial_hash, b"two".to_vec());
+    assert_eq!(err, Err(ValueHashMismatch));
+    assert_eq!(map.get(&key), Some(initial.as_slice()));
+    assert_eq!(map.get_hash(&key), Some(initial_hash));
+    assert_eq!(map.root(), root_before);
+
+    // Attempting to insert a new key with a bogus digest must fail without adding it.
+    let new_key = b"doc-2".to_vec();
+    assert_eq!(
+        map.try_insert_hashed(new_key.clone(), [0xab; 32], b"payload".to_vec()),
+        Err(ValueHashMismatch)
+    );
+    assert_eq!(map.get(&new_key), None);
+    assert_eq!(map.root(), root_before);
+
+    // Matching digest succeeds and matches `insert`.
+    let valid_bytes = b"two".to_vec();
+    let valid_hash = *blake3::hash(&valid_bytes).as_bytes();
+    map.try_insert_hashed(key.clone(), valid_hash, valid_bytes.clone())
+        .unwrap();
+    let mut oracle = MerkleMap::new();
+    oracle.insert(key, valid_bytes);
+    assert_eq!(map.root(), oracle.root());
+    assert_eq!(map, oracle);
+}
+
+#[hegel::test(test_cases = 150)]
+fn merkle_map_public_paths_always_bind_bytes_to_digest(tc: TestCase) {
+    let steps = tc.draw(gs::integers::<usize>().min_value(1).max_value(40));
+    let mut map = MerkleMap::new();
+    let mut oracle = MerkleMap::new();
+
+    for _ in 0..steps {
+        let key = format!("k-{}", tc.draw(gs::integers::<u8>().max_value(12)))
+            .into_bytes();
+        let val =
+            format!("v-{}", tc.draw(gs::integers::<u16>().max_value(500)))
+                .into_bytes();
+        match tc.draw(gs::integers::<u8>().max_value(3)) {
+            0 => {
+                map.insert(key.clone(), val.clone());
+                oracle.insert(key, val);
+            }
+            1 => {
+                let good_hash = *blake3::hash(&val).as_bytes();
+                map.try_insert_hashed(key.clone(), good_hash, val.clone())
+                    .unwrap();
+                oracle.insert(key, val);
+            }
+            2 => {
+                // Corrupt one bit of the hash: must fail without changing state.
+                let mut bad_hash = *blake3::hash(&val).as_bytes();
+                bad_hash[0] ^= 0x01;
+                let before_root = map.root();
+                let before_val = map.get(&key).map(|b| b.to_vec());
+                assert_eq!(
+                    map.try_insert_hashed(key.clone(), bad_hash, val),
+                    Err(ValueHashMismatch)
+                );
+                assert_eq!(map.root(), before_root);
+                assert_eq!(map.get(&key).map(|b| b.to_vec()), before_val);
+            }
+            _ => {
+                map.remove(&key);
+                oracle.remove(&key);
+            }
+        }
+        assert_eq!(map.root(), oracle.root());
+        for (k, v) in map.iter() {
+            assert_eq!(
+                map.get_hash(k),
+                Some(*blake3::hash(v).as_bytes()),
+                "stored hash must always equal blake3(bytes)"
+            );
+        }
+    }
+
+    // Round-trip through canonical CBOR sync representation preserves binding.
+    let pairs: Vec<(Vec<u8>, Vec<u8>)> =
+        map.iter().map(|(k, v)| (k.to_vec(), v.to_vec())).collect();
+    let wire = canonical::encode(&pairs).unwrap();
+    let decoded: Vec<(Vec<u8>, Vec<u8>)> = canonical::decode(&wire).unwrap();
+    let mut rebuilt = MerkleMap::new();
+    for (k, v) in decoded {
+        rebuilt.insert(k, v);
+    }
+    assert_eq!(rebuilt.root(), map.root());
+    assert_eq!(rebuilt, map);
+}
+
+// ---------------------------------------------------------------------------
+// Issue #80: Independent slow Merkle trie oracle & frozen root vectors
+// ---------------------------------------------------------------------------
+
+fn oracle_domain_key() -> [u8; 32] {
+    blake3::derive_key("heiko.crdt.v1.merkle.key", b"")
+}
+
+fn oracle_domain_leaf() -> [u8; 32] {
+    blake3::derive_key("heiko.crdt.v1.merkle.leaf", b"")
+}
+
+fn oracle_domain_node() -> [u8; 32] {
+    blake3::derive_key("heiko.crdt.v1.merkle.node", b"")
+}
+
+fn oracle_key_path(key: &[u8]) -> Hash {
+    *blake3::keyed_hash(&oracle_domain_key(), key).as_bytes()
+}
+
+fn oracle_nibble(hash: &Hash, depth: usize) -> u8 {
+    let b = hash[depth / 2];
+    if depth.is_multiple_of(2) {
+        b >> 4
+    } else {
+        b & 0x0f
+    }
+}
+
+fn oracle_leaf_hash(path: &Hash, key: &[u8], value_hash: &Hash) -> Hash {
+    let mut h = blake3::Hasher::new_keyed(&oracle_domain_leaf());
+    h.update(path);
+    h.update(&(key.len() as u64).to_be_bytes());
+    h.update(key);
+    h.update(value_hash);
+    *h.finalize().as_bytes()
+}
+
+fn oracle_branch_hash(depth: usize, children: &[(u8, Hash)]) -> Hash {
+    let mut h = blake3::Hasher::new_keyed(&oracle_domain_node());
+    h.update(&(depth as u16).to_be_bytes());
+    for &(nibble, child_hash) in children {
+        h.update(&[nibble]);
+        h.update(&child_hash);
+    }
+    *h.finalize().as_bytes()
+}
+
+/// Slow independent reference summary builder from a flat sorted byte map.
+fn oracle_summarize(
+    entries: &BTreeMap<Vec<u8>, Vec<u8>>,
+    prefix: &NibblePrefix,
+) -> NodeSummary {
+    if prefix.0.len() > 64 || prefix.0.iter().any(|&n| n >= 16) {
+        return NodeSummary::Empty;
+    }
+    let matching: Vec<(&[u8], &[u8], Hash)> = entries
+        .iter()
+        .filter_map(|(k, v)| {
+            let p = oracle_key_path(k);
+            let ok = prefix
+                .0
+                .iter()
+                .enumerate()
+                .all(|(d, &n)| oracle_nibble(&p, d) == n);
+            ok.then_some((k.as_slice(), v.as_slice(), p))
+        })
+        .collect();
+    oracle_summarize_slice(&matching, prefix.0.len())
+}
+
+fn oracle_summarize_slice(
+    matching: &[(&[u8], &[u8], Hash)],
+    depth: usize,
+) -> NodeSummary {
+    match matching.len() {
+        0 => NodeSummary::Empty,
+        1 => {
+            let (key, val, path) = matching[0];
+            let value_hash = *blake3::hash(val).as_bytes();
+            let node_hash = oracle_leaf_hash(&path, key, &value_hash);
+            NodeSummary::Leaf {
+                path,
+                key: key.to_vec(),
+                value_hash,
+                node_hash,
+            }
+        }
+        _ => {
+            let mut children = Vec::new();
+            for nibble in 0u8..16 {
+                let bucket: Vec<_> = matching
+                    .iter()
+                    .copied()
+                    .filter(|(_, _, p)| oracle_nibble(p, depth) == nibble)
+                    .collect();
+                if !bucket.is_empty() {
+                    let child_summary =
+                        oracle_summarize_slice(&bucket, depth + 1);
+                    let child_hash = match child_summary {
+                        NodeSummary::Empty => ZERO_HASH,
+                        NodeSummary::Leaf { node_hash, .. }
+                        | NodeSummary::Branch { node_hash, .. } => node_hash,
+                    };
+                    children.push((nibble, child_hash));
+                }
+            }
+            let node_hash = oracle_branch_hash(depth, &children);
+            NodeSummary::Branch {
+                node_hash,
+                children,
+            }
+        }
+    }
+}
+
+fn oracle_root(entries: &BTreeMap<Vec<u8>, Vec<u8>>) -> Hash {
+    match oracle_summarize(entries, &NibblePrefix::root()) {
+        NodeSummary::Empty => ZERO_HASH,
+        NodeSummary::Leaf { node_hash, .. }
+        | NodeSummary::Branch { node_hash, .. } => node_hash,
+    }
+}
+
+/// Finds two distinct keys whose `oracle_key_path` shares at least `min_nibbles`
+/// leading nibbles (deterministic search for shared-prefix branch chains).
+fn find_shared_prefix_keys(min_nibbles: usize) -> (Vec<u8>, Vec<u8>) {
+    let first = b"shared-base-0".to_vec();
+    let p0 = oracle_key_path(&first);
+    for i in 1u32..100_000 {
+        let cand = format!("shared-cand-{i}").into_bytes();
+        let p = oracle_key_path(&cand);
+        if (0..min_nibbles)
+            .all(|d| oracle_nibble(&p, d) == oracle_nibble(&p0, d))
+        {
+            return (first, cand);
+        }
+    }
+    panic!("failed to find shared prefix keys of length {min_nibbles}");
+}
+
+#[test]
+fn frozen_merkle_root_vectors_match_independent_oracle() {
+    // 1. Empty map -> ZERO_HASH.
+    let empty = MerkleMap::new();
+    assert_eq!(empty.root(), ZERO_HASH);
+    assert_eq!(empty.root(), oracle_root(&BTreeMap::new()));
+
+    // 2. Single leaf.
+    let mut single_entries = BTreeMap::new();
+    single_entries.insert(b"alpha".to_vec(), b"value-alpha".to_vec());
+    let mut single = MerkleMap::new();
+    single.insert(b"alpha".to_vec(), b"value-alpha".to_vec());
+    let expected_single = oracle_root(&single_entries);
+    assert_eq!(single.root(), expected_single);
+    assert_eq!(
+        single.summarize(&NibblePrefix::root()),
+        oracle_summarize(&single_entries, &NibblePrefix::root())
+    );
+
+    // 3. Single-child branch chain (2 keys sharing >= 2 leading nibbles).
+    let (k1, k2) = find_shared_prefix_keys(2);
+    let mut chain_entries = BTreeMap::new();
+    chain_entries.insert(k1.clone(), b"v1".to_vec());
+    chain_entries.insert(k2.clone(), b"v2".to_vec());
+    let mut chain = MerkleMap::new();
+    chain.insert(k1.clone(), b"v1".to_vec());
+    chain.insert(k2.clone(), b"v2".to_vec());
+    assert_eq!(chain.root(), oracle_root(&chain_entries));
+    // Root must be a 1-child Branch at depth 0, and depth 1 must also be a Branch.
+    let root_sum = chain.summarize(&NibblePrefix::root());
+    assert_eq!(
+        root_sum,
+        oracle_summarize(&chain_entries, &NibblePrefix::root())
+    );
+    if let NodeSummary::Branch { children, .. } = root_sum {
+        assert_eq!(
+            children.len(),
+            1,
+            "shared 2-nibble prefix forms 1-child branch"
+        );
+        let n0 = children[0].0;
+        let p1 = NibblePrefix(vec![n0]);
+        assert_eq!(chain.summarize(&p1), oracle_summarize(&chain_entries, &p1));
+    } else {
+        panic!("expected Branch at root for 2 keys");
+    }
+
+    // 4. Divergence at depth 0 (two keys with different first nibbles).
+    let p_k1 = oracle_key_path(&k1);
+    let mut k_diff = b"diff-0".to_vec();
+    for i in 0u32..1000 {
+        let cand = format!("diff-{i}").into_bytes();
+        if oracle_nibble(&oracle_key_path(&cand), 0) != oracle_nibble(&p_k1, 0)
+        {
+            k_diff = cand;
+            break;
+        }
+    }
+    let mut div_entries = BTreeMap::new();
+    div_entries.insert(k1.clone(), b"v1".to_vec());
+    div_entries.insert(k_diff.clone(), b"vd".to_vec());
+    let mut div = MerkleMap::new();
+    div.insert(k1, b"v1".to_vec());
+    div.insert(k_diff, b"vd".to_vec());
+    assert_eq!(div.root(), oracle_root(&div_entries));
+    assert_eq!(
+        div.summarize(&NibblePrefix::root()),
+        oracle_summarize(&div_entries, &NibblePrefix::root())
+    );
+}
+
+#[hegel::test(test_cases = 120)]
+fn merkle_map_matches_independent_oracle_over_arbitrary_histories(
+    tc: TestCase,
+) {
+    // Include pre-selected shared-prefix keys to stress multi-level branch chains.
+    let (shared_a, shared_b) = find_shared_prefix_keys(2);
+    let mut key_pool: Vec<Vec<u8>> = vec![shared_a, shared_b];
+    for i in 0..14 {
+        key_pool.push(format!("k-{i}").into_bytes());
+    }
+
+    let steps = tc.draw(gs::integers::<usize>().min_value(1).max_value(35));
+    let mut prod = MerkleMap::new();
+    let mut flat: BTreeMap<Vec<u8>, Vec<u8>> = BTreeMap::new();
+
+    for step in 0..steps {
+        let key = key_pool
+            [tc.draw(gs::integers::<usize>().max_value(key_pool.len() - 1))]
+        .clone();
+        if tc.draw(gs::integers::<u8>().max_value(3)) == 0 {
+            prod.remove(&key);
+            flat.remove(&key);
+        } else {
+            let val = format!(
+                "v-{step}-{}",
+                tc.draw(gs::integers::<u16>().max_value(100))
+            )
+            .into_bytes();
+            prod.insert(key.clone(), val.clone());
+            flat.insert(key, val);
+        }
+
+        // 1. Root & exact iteration match.
+        assert_eq!(prod.root(), oracle_root(&flat));
+        let prod_items: BTreeMap<Vec<u8>, Vec<u8>> =
+            prod.iter().map(|(k, v)| (k.to_vec(), v.to_vec())).collect();
+        assert_eq!(prod_items, flat);
+
+        // 2. Root summary and every child hash agrees with actual child summary.
+        let root_p = NibblePrefix::root();
+        let root_s = prod.summarize(&root_p);
+        assert_eq!(root_s, oracle_summarize(&flat, &root_p));
+        if let NodeSummary::Branch { children, .. } = root_s {
+            for (nibble, expected_child_hash) in children {
+                let cp = root_p.push(nibble);
+                let cs = prod.summarize(&cp);
+                assert_eq!(cs, oracle_summarize(&flat, &cp));
+                let actual_hash = match cs {
+                    NodeSummary::Empty => ZERO_HASH,
+                    NodeSummary::Leaf { node_hash, .. }
+                    | NodeSummary::Branch { node_hash, .. } => node_hash,
+                };
+                assert_eq!(actual_hash, expected_child_hash);
+            }
+        }
+    }
+
+    // 3. Query edge cases: below compressed leaf, max-depth 64-nibble prefix,
+    //    and non-matching sibling prefixes.
+    for k in flat.keys() {
+        let path = oracle_key_path(k);
+        let full_64: Vec<u8> =
+            (0..64).map(|d| oracle_nibble(&path, d)).collect();
+        let max_prefix = NibblePrefix(full_64.clone());
+        assert_eq!(
+            prod.summarize(&max_prefix),
+            oracle_summarize(&flat, &max_prefix)
+        );
+        // Flip the last nibble -> nonmatching sibling at depth 64.
+        let mut sibling_64 = full_64;
+        sibling_64[63] ^= 1;
+        let sib_prefix = NibblePrefix(sibling_64);
+        assert_eq!(
+            prod.summarize(&sib_prefix),
+            oracle_summarize(&flat, &sib_prefix)
+        );
+        // Prefix of length 5 extending below a compressed leaf.
+        let p5 =
+            NibblePrefix((0..5).map(|d| oracle_nibble(&path, d)).collect());
+        assert_eq!(prod.summarize(&p5), oracle_summarize(&flat, &p5));
+    }
+    // Empty/nonmatching single-nibble prefixes.
+    for n in 0u8..16 {
+        let p = NibblePrefix(vec![n]);
+        assert_eq!(prod.summarize(&p), oracle_summarize(&flat, &p));
+    }
+}
+
+#[hegel::test(test_cases = 150)]
+fn verified_reconciler_matches_flat_map_diff_on_frozen_host(tc: TestCase) {
+    let mut host_flat: BTreeMap<Vec<u8>, Vec<u8>> = BTreeMap::new();
+    let mut phone_flat: BTreeMap<Vec<u8>, Vec<u8>> = BTreeMap::new();
+
+    // Cover empty/nonempty, disjoint, overlapping, and shared-prefix keys.
+    let (sa, sb) = find_shared_prefix_keys(2);
+    let mut pool = vec![sa, sb];
+    for i in 0..24 {
+        pool.push(format!("key-{i:02}").into_bytes());
+    }
+
+    let host_n = tc.draw(gs::integers::<usize>().max_value(18));
+    for _ in 0..host_n {
+        let k = pool
+            [tc.draw(gs::integers::<usize>().max_value(pool.len() - 1))]
+        .clone();
+        let v = format!("hv-{}", tc.draw(gs::integers::<u8>().max_value(8)))
+            .into_bytes();
+        host_flat.insert(k, v);
+    }
+    let phone_n = tc.draw(gs::integers::<usize>().max_value(18));
+    for _ in 0..phone_n {
+        let k = pool
+            [tc.draw(gs::integers::<usize>().max_value(pool.len() - 1))]
+        .clone();
+        let v = format!("hv-{}", tc.draw(gs::integers::<u8>().max_value(8)))
+            .into_bytes();
+        phone_flat.insert(k, v);
+    }
+
+    let mut host = MerkleMap::new();
+    for (k, v) in &host_flat {
+        host.insert(k.clone(), v.clone());
+    }
+    let mut phone = MerkleMap::new();
+    for (k, v) in &phone_flat {
+        phone.insert(k.clone(), v.clone());
+    }
+
+    // Flat-map diff oracle: exact expected fetches and deletions.
+    let expected_fetches: BTreeSet<Vec<u8>> = host_flat
+        .iter()
+        .filter(|(k, v)| phone_flat.get(*k) != Some(*v))
+        .map(|(k, _)| k.clone())
+        .collect();
+    let expected_deletes: BTreeSet<Vec<u8>> = phone_flat
+        .keys()
+        .filter(|k| !host_flat.contains_key(*k))
+        .cloned()
+        .collect();
+
+    let mut reconciler = VerifiedReconciler::new(phone.clone(), host.root());
+    let mut probes = reconciler.initial_probes();
+    let mut actual_fetches = BTreeSet::new();
+    let mut actual_deletes = BTreeSet::new();
+    let mut rounds = 0usize;
+
+    while !probes.is_empty() {
+        rounds += 1;
+        assert!(rounds <= 65, "reconciliation must terminate");
+        let mut answers: Vec<_> = probes
+            .iter()
+            .map(|p| (p.clone(), host.summarize(p)))
+            .collect();
+        if tc.draw(gs::booleans()) {
+            answers.reverse();
+        }
+        let step = reconciler.apply_reply(&answers).unwrap();
+        // Valid duplicate reply must be an idempotent no-op.
+        if tc.draw(gs::booleans()) {
+            let dup = reconciler.apply_reply(&answers).unwrap();
+            assert!(dup.next_probes.is_empty());
+            assert!(dup.fetch_keys.is_empty());
+            assert!(dup.deleted_keys.is_empty());
+        }
+        actual_deletes.extend(step.deleted_keys);
+        if !step.fetch_keys.is_empty() {
+            actual_fetches.extend(step.fetch_keys.iter().cloned());
+            let entries: Vec<_> = step
+                .fetch_keys
+                .iter()
+                .map(|k| (k.clone(), host.get(k).unwrap().to_vec()))
+                .collect();
+            reconciler.apply_put(&entries, &[], &[]).unwrap();
+            // Duplicate valid put is also an idempotent no-op.
+            if tc.draw(gs::booleans()) {
+                reconciler.apply_put(&entries, &[], &[]).unwrap();
+            }
+        }
+        probes = step.next_probes;
+    }
+
+    let converged = reconciler.finish().unwrap();
+    assert_eq!(converged.root(), host.root());
+    assert_eq!(converged, host);
+    assert_eq!(actual_fetches, expected_fetches);
+    assert_eq!(actual_deletes, expected_deletes);
+}
+
+// ---------------------------------------------------------------------------
+// Issue #79: Root-to-bytes verification & non-destructive rejection
+// ---------------------------------------------------------------------------
+
+#[test]
+fn verified_reconciler_rejects_forged_empty_and_mismatched_put_nondestructively()
+ {
+    let mut host = MerkleMap::new();
+    host.insert(b"k1".to_vec(), b"host-v1".to_vec());
+    host.insert(b"k2".to_vec(), b"host-v2".to_vec());
+
+    let mut local = MerkleMap::new();
+    local.insert(b"k1".to_vec(), b"local-v1".to_vec());
+    local.insert(b"keep".to_vec(), b"important".to_vec());
+
+    let mut rec = VerifiedReconciler::new(local.clone(), host.root());
+    let staged_before = rec.staged().clone();
+
+    // Forged Empty at root must be rejected without pruning local keys!
+    let err = rec.apply_reply(&[(NibblePrefix::root(), NodeSummary::Empty)]);
+    assert!(err.is_err());
+    assert_eq!(rec.staged(), &staged_before);
+
+    // Valid root branch reply succeeds, then forged Leaf value_bytes in put fails.
+    let root_ans =
+        vec![(NibblePrefix::root(), host.summarize(&NibblePrefix::root()))];
+    let step = rec.apply_reply(&root_ans).unwrap();
+    assert!(!step.next_probes.is_empty());
+
+    // Drive until we have a fetch_key, then send tampered bytes.
+    let mut probes = step.next_probes;
+    let mut fetch_keys = Vec::new();
+    while !probes.is_empty() && fetch_keys.is_empty() {
+        let ans: Vec<_> = probes
+            .iter()
+            .map(|p| (p.clone(), host.summarize(p)))
+            .collect();
+        let s = rec.apply_reply(&ans).unwrap();
+        fetch_keys.extend(s.fetch_keys);
+        probes = s.next_probes;
+    }
+    assert!(!fetch_keys.is_empty());
+    let staged_before_put = rec.staged().clone();
+    let bad_put = vec![(fetch_keys[0].clone(), b"tampered-bytes".to_vec())];
+    assert_eq!(
+        rec.apply_put(&bad_put, &[], &[]),
+        Err(MerkleVerifyError::ValueHashMismatch)
+    );
+    assert_eq!(rec.staged(), &staged_before_put);
+
+    // Unexpected key in put is rejected.
+    assert_eq!(
+        rec.apply_put(&[(b"unrequested".to_vec(), b"x".to_vec())], &[], &[]),
+        Err(MerkleVerifyError::UnexpectedKey)
+    );
+    // Unexpected deletion in put is rejected.
+    assert_eq!(
+        rec.apply_put(&[], &[], &[fetch_keys[0].clone()]),
+        Err(MerkleVerifyError::UnexpectedDeletion)
+    );
+}
+
+#[hegel::test(test_cases = 120)]
+fn verified_reconciler_rejects_one_field_corruptions_nondestructively(
+    tc: TestCase,
+) {
+    let mut host = MerkleMap::new();
+    let n = tc.draw(gs::integers::<usize>().min_value(1).max_value(10));
+    for i in 0..n {
+        host.insert(
+            format!("hk-{i}").into_bytes(),
+            format!("hv-{i}").into_bytes(),
+        );
+    }
+    let mut local = MerkleMap::new();
+    local.insert(b"local-only".to_vec(), b"stay".to_vec());
+
+    let mut rec = VerifiedReconciler::new(local.clone(), host.root());
+    let root_p = NibblePrefix::root();
+    let valid_root = host.summarize(&root_p);
+    let snapshot = rec.staged().clone();
+
+    let corrupted = match valid_root.clone() {
+        NodeSummary::Empty => return,
+        NodeSummary::Leaf {
+            mut path,
+            mut key,
+            mut value_hash,
+            mut node_hash,
+        } => {
+            match tc.draw(gs::integers::<u8>().max_value(4)) {
+                0 => path[0] ^= 1,
+                1 => key.push(0xff),
+                2 => value_hash[0] ^= 1,
+                3 => node_hash[0] ^= 1,
+                _ => {
+                    // Wrong summary variant (Empty for non-zero root).
+                    let err = rec.apply_reply(&[(root_p, NodeSummary::Empty)]);
+                    assert!(err.is_err());
+                    assert_eq!(rec.staged(), &snapshot);
+                    return;
+                }
+            }
+            NodeSummary::Leaf {
+                path,
+                key,
+                value_hash,
+                node_hash,
+            }
+        }
+        NodeSummary::Branch {
+            mut node_hash,
+            mut children,
+        } => {
+            match tc.draw(gs::integers::<u8>().max_value(5)) {
+                0 => node_hash[0] ^= 1,
+                1 => children[0].1[0] ^= 1,
+                2 => children[0].1 = ZERO_HASH,
+                3 => {
+                    // Duplicate child slot.
+                    let first = children[0];
+                    children.push(first);
+                }
+                4 => {
+                    // Out-of-range nibble.
+                    children[0].0 = 16;
+                }
+                _ => {
+                    // Empty children list.
+                    children.clear();
+                }
+            }
+            NodeSummary::Branch {
+                node_hash,
+                children,
+            }
+        }
+    };
+
+    assert!(
+        rec.apply_reply(&[(root_p.clone(), corrupted)]).is_err(),
+        "corrupted summary must be rejected"
+    );
+    assert_eq!(
+        rec.staged(),
+        &snapshot,
+        "failed verification must not mutate staged state"
+    );
+
+    // Unexpected prefix must also be rejected without mutating staged state.
+    assert_eq!(
+        rec.apply_reply(&[(NibblePrefix(vec![0, 1, 2]), valid_root.clone())]),
+        Err(MerkleVerifyError::UnexpectedPrefix)
+    );
+    assert_eq!(rec.staged(), &snapshot);
+
+    // Duplicate prefix within the same reply batch must be rejected.
+    assert_eq!(
+        rec.apply_reply(&[
+            (root_p.clone(), valid_root.clone()),
+            (root_p, valid_root),
+        ]),
+        Err(MerkleVerifyError::DuplicatePrefix)
+    );
+    assert_eq!(rec.staged(), &snapshot);
+}
+
+// ---------------------------------------------------------------------------
+// Issue #83: Bounded pack_merkle_puts & chunked reassembly verification
+// ---------------------------------------------------------------------------
+
+#[hegel::test(test_cases = 100)]
+fn pack_merkle_puts_caps_frame_bytes_and_reassembles_out_of_order(
+    tc: TestCase,
+) {
+    let budget = tc.draw(gs::integers::<usize>().min_value(160).max_value(600));
+    let count = tc.draw(gs::integers::<usize>().min_value(1).max_value(8));
+    let mut host = MerkleMap::new();
+    let mut keys = Vec::new();
+    for i in 0..count {
+        let k = format!("blob-{i}").into_bytes();
+        let len = tc.draw(gs::integers::<usize>().min_value(0).max_value(1400));
+        let v: Vec<u8> =
+            (0..len).map(|j| ((i * 31 + j * 7) & 0xff) as u8).collect();
+        host.insert(k.clone(), v);
+        keys.push(k);
+    }
+
+    let mut rec = VerifiedReconciler::new(MerkleMap::new(), host.root());
+    let mut probes = rec.initial_probes();
+    let mut to_fetch = Vec::new();
+    while !probes.is_empty() {
+        let ans: Vec<_> = probes
+            .iter()
+            .map(|p| (p.clone(), host.summarize(p)))
+            .collect();
+        let step = rec.apply_reply(&ans).unwrap();
+        to_fetch.extend(step.fetch_keys);
+        probes = step.next_probes;
+    }
+
+    let raw_entries: Vec<(Vec<u8>, Vec<u8>)> = to_fetch
+        .iter()
+        .map(|k| (k.clone(), host.get(k).unwrap().to_vec()))
+        .collect();
+
+    let measure = |entries: &[(Vec<u8>, Vec<u8>)], chunks: &[MerkleChunk]| {
+        canonical::encode_wire(&(entries, chunks))
+            .expect("wire frame encodes")
+            .len()
+    };
+
+    let mut batches = pack_merkle_puts(raw_entries, budget, measure);
+    for batch in &batches {
+        let wire_len = measure(&batch.entries, &batch.chunks);
+        assert!(
+            wire_len <= budget,
+            "encoded batch {wire_len} exceeded budget {budget}"
+        );
+    }
+
+    // Reorder and duplicate batches before delivering to VerifiedReconciler.
+    if tc.draw(gs::booleans()) {
+        batches.reverse();
+    }
+    for batch in &batches {
+        rec.apply_put(&batch.entries, &batch.chunks, &[]).unwrap();
+        if tc.draw(gs::booleans()) {
+            // Duplicate delivery must be an idempotent no-op.
+            rec.apply_put(&batch.entries, &batch.chunks, &[]).unwrap();
+        }
+    }
+
+    let converged = rec.finish().unwrap();
+    assert_eq!(converged.root(), host.root());
+    assert_eq!(converged, host);
 }
