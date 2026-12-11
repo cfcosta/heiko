@@ -28,7 +28,8 @@ heiko/
 │   ├── heiko-scripted/      # scripted model definitions shared by tests and demo
 │   ├── heiko-store/         # runs, messages, fork transcripts: the types and the
 │   │                        # Backend a Store is, with no database driver
-│   ├── heiko-store-sqlite/  # the Backend on SQLite via sqlx, with migrations
+│   ├── heiko-store-sqlite/  # the Backend on SQLite via sqlx, with migrations, and the
+│   │                        # `heiko-sqlite` plugin (`heiko.store`, optional `plugin` feature)
 │   ├── heiko-sub-agents/    # sub-agent spawning and coordination
 │   ├── heiko-terminal/      # libghostty-vt terminal parser, plain text, styled snapshots;
 │   │                        # no heiko deps
@@ -46,19 +47,22 @@ heiko/
 │   ├── heiko-ui-tree-rune/  # declarative plugin UI tree renderer on Rune
 │   ├── heiko-ui/            # the computer's side: the host that runs agents, the
 │   │                        # phone server, onboarding's sign-ins
-│   └── plugins/             # Rust plugins: interface half (`heiko-<name>`) and host half
-│       │                    # (`heiko-<name>-host`, or behind `default = ["host"]`) (ADR 0030)
-│       ├── heiko-agents{,-host}/       # scheduled and background agents
+│   ├── evals/               # end-to-end agent evaluations (4 crates)
+│   └── plugins/             # Rust plugins: single crates with `default = ["host"]`, or
+│       │                    # interface + `-host` pairs where multiple crates share the UI
+│       │                    # half (ADR 0030) — 48 workspace packages total
+│       ├── heiko-agents/               # scheduled and background agents (`default = ["host"]`)
 │       ├── heiko-chatgpt/              # ChatGPT plan provider (`heiko.provider`)
 │       ├── heiko-codemode{,-host}/     # Luau scripts calling tools and the decider
 │       ├── heiko-decide/               # TypeSafe System One decider client and key store
 │       ├── heiko-direnv/               # agent commands in the repository's direnv environment
+│       ├── heiko-google/               # Google AI provider (`heiko.provider`)
 │       ├── heiko-luau-plugins{,-host}/ # Luau plugin runtime, Elm/coroutine host, packages
-│       ├── heiko-mcp{,-host}/          # MCP servers' tools (rmcp), the Servers page
+│       ├── heiko-mcp/                  # MCP servers' tools (rmcp), the Servers page (`default = ["host"]`)
+│       ├── heiko-openrouter/           # OpenRouter provider (`heiko.provider`)
 │       ├── heiko-phones/               # phone pairing page and server controls
-│       ├── heiko-sqlite/               # SQLite store plugin (`heiko.store`)
 │       ├── heiko-tools{,-host}/        # read, exec_command, write_stdin, edit, grep, bwrap sandbox
-│       └── heiko-vcs{,-host}/          # version control on jj-lib, landing queue, pushes
+│       └── heiko-vcs/                  # version control on jj-lib, landing queue, pushes (`default = ["host"]`)
 ├── plugins/                 # built-in Luau plugins loaded at startup (ADR 0050, 0051, 0056)
 │   ├── heiko-ask/           # agent questions panel in the composer's place
 │   ├── heiko-compaction/    # summarizing compaction
@@ -85,9 +89,10 @@ Dependency direction:
 
 - `heiko-agent` depends on `heiko-ai` and `heiko-store`, which has no
   database driver: the agent loop and the plugins build while
-  `heiko-store-sqlite` compiles SQLite. Whoever opens a store depends
-  on `heiko-store-sqlite`: the heiko-sqlite plugin, which fills `heiko.store`
-  for the host, the evaluations and tests.
+  `heiko-store-sqlite` compiles SQLite. `heiko-store-sqlite` without its
+  optional `plugin` feature depends only on `heiko-store`; with `plugin`
+  enabled it exposes `SqliteUi` and `SqliteHost` (plugin ID
+  `"heiko-sqlite"`), which fills the `heiko.store` slot for the host.
 - `heiko-testing` depends on `heiko-ai`.
 - `heiko-ui-kit-rune` depends on Rune, `heiko-ui-data`, and `heiko-terminal`
   (the theme's terminal palette).
@@ -158,7 +163,7 @@ first its home. Every repository belongs to exactly one project.
 - One of heiko's own repositories (an agent's, the plugins repository)
   is a project of that one repository, which the switcher leaves out.
 - The jj working copy heiko keeps of a repository is its **checkout**
-  (`heiko_vcs_host::Checkout`).
+  (`heiko_vcs::Checkout`).
 
 ## Data flow for one turn
 

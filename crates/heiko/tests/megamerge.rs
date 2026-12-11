@@ -38,7 +38,7 @@ use heiko_ui_state::{
     view::{HEIKO_MESSAGE_RECORD, Origin},
     workspace::{WorkspaceEvent, headless::HeadlessWorkspace},
 };
-use heiko_vcs_host::{Checkout, CheckoutRepo, Head, Identity, JjRepository};
+use heiko_vcs::{Checkout, CheckoutRepo, Head, Identity, JjRepository};
 use tokio::sync::Notify;
 
 use crate::common::LuauSettings as _;

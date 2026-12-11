@@ -10,18 +10,18 @@ use heiko_ui_state::plugins;
 pub fn plugins() -> Registry {
     heiko_plugins::plugins()
         .host(heiko_tools_host::ToolsHost)
-        .host(heiko_vcs_host::VcsHost)
+        .host(heiko_vcs::VcsHost)
         .host(heiko_direnv::DirenvHost)
-        .host(heiko_mcp_host::McpHost)
+        .host(heiko_mcp::McpHost)
         .host(heiko_phones::PhonesHost)
         .host(heiko_decide::DecideHost)
-        .host(heiko_sqlite::SqliteHost)
+        .host(heiko_store_sqlite::SqliteHost)
         .host(heiko_chatgpt::ChatGptHost)
         .host(heiko_openrouter::OpenRouterHost)
         .host(heiko_google::GoogleHost)
         .host(heiko_luau_plugins_host::LuauPluginsHost)
         .host(heiko_codemode_host::CodemodeHost)
-        .host(heiko_agents_host::AgentsHost)
+        .host(heiko_agents::AgentsHost)
 }
 
 /// What the app gives its plugins beside the host's own services
@@ -31,10 +31,8 @@ pub fn app_services(
     home: Option<&std::path::Path>,
 ) -> heiko_ui_plugin::Services {
     use heiko_ui_plugin::services::names;
-    let services = heiko_ui_plugin::Services::default().offer(
-        names::IDENTITY,
-        heiko_vcs_host::Identity::from_environment(),
-    );
+    let services = heiko_ui_plugin::Services::default()
+        .offer(names::IDENTITY, heiko_vcs::Identity::from_environment());
     match home {
         Some(home) => services.offer(
             names::SKILLS_DIR,

@@ -20,7 +20,7 @@ use heiko_ui::{
     host::{Host, HostConfig},
 };
 use heiko_ui_state::{models::ModelChoice, view::Item};
-use heiko_vcs_host::{Checkout, Identity};
+use heiko_vcs::{Checkout, Identity};
 use tokio::sync::mpsc::UnboundedReceiver;
 
 use crate::common::LuauSettings as _;
@@ -52,7 +52,7 @@ fn checkout_of(clone: &Path) -> Checkout {
             &["commit", "--quiet", "--allow-empty", "-m", "first"],
         );
     }
-    heiko_vcs_host::CheckoutRepo::import(
+    heiko_vcs::CheckoutRepo::import(
         clone.to_str().unwrap(),
         tempfile::tempdir().unwrap().keep().join("p"),
         Identity::default(),
@@ -120,7 +120,7 @@ fn host_of(
     (
         host.with_repository(
             REPO,
-            std::sync::Arc::new(heiko_vcs_host::JjRepository::new(
+            std::sync::Arc::new(heiko_vcs::JjRepository::new(
                 checkout_of(root),
                 Identity::default(),
             )),
@@ -479,7 +479,7 @@ fn a_large_output_is_pruned_into_heiko_s_archive() {
     );
     let host = host.with_repository(
         REPO,
-        std::sync::Arc::new(heiko_vcs_host::JjRepository::new(
+        std::sync::Arc::new(heiko_vcs::JjRepository::new(
             checkout_of(dir.path()),
             Identity::default(),
         )),

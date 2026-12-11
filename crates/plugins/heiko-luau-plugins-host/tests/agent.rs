@@ -806,9 +806,9 @@ impl AgentTool for Click {
 #[test]
 fn a_button_pressed_mid_run_is_where_the_next_hook_starts() {
     let home = tempfile::tempdir().unwrap();
-    let repo = heiko_vcs_host::CheckoutRepo::init(
+    let repo = heiko_vcs::CheckoutRepo::init(
         home.path().join("v1"),
-        heiko_vcs_host::Identity::default(),
+        heiko_vcs::Identity::default(),
         &[
             (
                 "counter/heiko.toml".to_owned(),
@@ -824,9 +824,9 @@ fn a_button_pressed_mid_run_is_where_the_next_hook_starts() {
         home.path().join("allowed.json"),
         || {},
     );
-    let jj = heiko_vcs_host::JjRepository::new(
-        heiko_vcs_host::Checkout::from(repo),
-        heiko_vcs_host::Identity::default(),
+    let jj = heiko_vcs::JjRepository::new(
+        heiko_vcs::Checkout::from(repo),
+        heiko_vcs::Identity::default(),
     );
     block_on_io(registry.reload(&jj, &trunk));
     let llm = ScriptedModel::new()

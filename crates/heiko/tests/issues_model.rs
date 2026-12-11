@@ -64,7 +64,7 @@ use heiko_ui_plugin::{
     UiPlugin,
 };
 use heiko_ui_state::models::ModelChoice;
-use heiko_vcs_host::{Checkout, Identity};
+use heiko_vcs::{Checkout, Identity};
 use tokio::sync::mpsc::UnboundedReceiver;
 
 use crate::common::LuauSettings as _;
@@ -304,7 +304,7 @@ impl Disk {
         git(src.path(), &["add", "README.md"]);
         git(src.path(), &["commit", "--quiet", "-m", "first"]);
         let dir = tempfile::tempdir().unwrap();
-        let checkout = heiko_vcs_host::CheckoutRepo::import(
+        let checkout = heiko_vcs::CheckoutRepo::import(
             src.path().to_str().unwrap(),
             dir.path().join("p"),
             Identity::default(),
@@ -376,7 +376,7 @@ impl Disk {
         (
             host.with_repository(
                 REPO,
-                std::sync::Arc::new(heiko_vcs_host::JjRepository::new(
+                std::sync::Arc::new(heiko_vcs::JjRepository::new(
                     self.checkout.clone(),
                     Identity::default(),
                 )),

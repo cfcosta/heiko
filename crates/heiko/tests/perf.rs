@@ -24,7 +24,7 @@ use heiko_ui::{
     host::{Host, HostConfig},
 };
 use heiko_ui_state::models::ModelChoice;
-use heiko_vcs_host::{Checkout, Identity};
+use heiko_vcs::{Checkout, Identity};
 use serde_json::json;
 
 use crate::common::LuauSettings as _;
@@ -46,7 +46,7 @@ fn checkout() -> Checkout {
         &checkout,
         &["commit", "--quiet", "--allow-empty", "-m", "first"],
     );
-    heiko_vcs_host::CheckoutRepo::import(
+    heiko_vcs::CheckoutRepo::import(
         checkout.to_str().unwrap(),
         own_dir().join("p"),
         Identity::default(),
@@ -105,7 +105,7 @@ fn a_scripted_run_of_many_turns_is_measured() {
         )
         .with_repository(
             REPO,
-            Arc::new(heiko_vcs_host::JjRepository::new(
+            Arc::new(heiko_vcs::JjRepository::new(
                 checkout(),
                 Identity::default(),
             )),

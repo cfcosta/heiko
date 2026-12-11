@@ -10,7 +10,7 @@ command = "scripts/no-disk-syncs.sh"
 filter = "all()"
 setup = "no-disk-syncs"
 
-# The state-machine model tests, and heiko-vcs-host's tests that check
+# The state-machine model tests, and heiko-vcs's tests that check
 # parity with the jj or git CLI: the slowest half of the suite, run by the
 # Nightly tier rather than on every push (docs/reference/testing.md, "CI
 # tiers"). `ci` leaves them out; `models` runs only them. Keep the two
@@ -18,7 +18,7 @@ setup = "no-disk-syncs"
 [profile.ci]
 default-filter = """
 not (test(/(^|::)[a-z0-9_]*_model::/)
-  | (package(heiko-vcs-host) & binary(=tests) & (
+  | (package(heiko-vcs) & binary(=tests) & (
       test(/^(model|worktrees|git_lock|operations_jj_cli|jj_cli_repo_format)::/)
       | test(/^run_heads::(run_heads_are_refs_no_branch_or_bookmark_shows|old_run_bookmarks_become_the_same_heads)$/)
       | test(/^clone_trunk_config::(a_clone_sets_trunk_as_jj_git_clone_does|a_clone_keeps_what_the_repository_config_held)$/)
@@ -32,7 +32,7 @@ not (test(/(^|::)[a-z0-9_]*_model::/)
 [profile.models]
 default-filter = """
 test(/(^|::)[a-z0-9_]*_model::/)
-  | (package(heiko-vcs-host) & binary(=tests) & (
+  | (package(heiko-vcs) & binary(=tests) & (
       test(/^(model|worktrees|git_lock|operations_jj_cli|jj_cli_repo_format)::/)
       | test(/^run_heads::(run_heads_are_refs_no_branch_or_bookmark_shows|old_run_bookmarks_become_the_same_heads)$/)
       | test(/^clone_trunk_config::(a_clone_sets_trunk_as_jj_git_clone_does|a_clone_keeps_what_the_repository_config_held)$/)

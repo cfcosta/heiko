@@ -1181,7 +1181,7 @@ struct Machine {
 }
 
 impl Machine {
-    fn new(policy: RetryPolicy, driver: Arc<dyn Loop>) -> Self {
+    fn new(policy: RetryPolicy, driver: Arc<dyn Loop>, inner: Store) -> Self {
         let rt = tokio::runtime::Builder::new_current_thread()
             .enable_time()
             .start_paused(true)
@@ -1191,7 +1191,6 @@ impl Machine {
         let wire = Arc::new(Mutex::new(Wire::default()));
         let desk = Arc::new(Mutex::new(Desk::default()));
         let world = Arc::new(Mutex::new(World::default()));
-        let inner = rt.block_on(heiko_store_sqlite::memory()).unwrap();
         let store = Arc::new(Flaky {
             inner,
             armed: Mutex::new(None),
@@ -2043,9 +2042,9 @@ impl Machine {
 /// Runs the loop with `driver` against its model, for `steps` drawn
 /// steps under a drawn retry policy, checking every invariant after
 /// each: what [`crate::runner::driver::Loop`]s are held to.
-pub fn check(tc: TestCase, driver: Arc<dyn Loop>, steps: i64) {
+pub fn check(tc: TestCase, driver: Arc<dyn Loop>, store: Store, steps: i64) {
     let max_attempts = tc.draw(gs::integers::<u32>().min_value(1).max_value(3));
-    let mut machine = Machine::new(policy(max_attempts), driver);
+    let mut machine = Machine::new(policy(max_attempts), driver, store);
     machine.compact(tc.draw(gs::default::<Compaction>()));
     hegel::stateful::machine(machine).steps(steps).run(tc);
 }
@@ -2062,12 +2061,14 @@ fn policy(max_attempts: u32) -> RetryPolicy {
 /// `max_attempts`, checking every invariant after each.
 fn regression(
     driver: &Arc<dyn Loop>,
+    make_store: &(dyn Fn() -> Store + Send + Sync),
     max_attempts: u32,
     steps: fn(&mut Machine, &TestCase),
 ) {
     let driver = driver.clone();
     hegel::Hegel::new(move |tc| {
-        let mut machine = Machine::new(policy(max_attempts), driver.clone());
+        let mut machine =
+            Machine::new(policy(max_attempts), driver.clone(), make_store());
         machine.check(&tc);
         steps(&mut machine, &tc);
     })
@@ -2077,13 +2078,16 @@ fn regression(
 
 /// Regressions the model found, as histories it checks, with `driver`:
 /// each runs once.
-pub fn regressions(driver: Arc<dyn Loop>) {
+pub fn regressions(
+    driver: Arc<dyn Loop>,
+    make_store: impl Fn() -> Store + Send + Sync,
+) {
     // A steer cuts a response short, and its write fails: the run had
     // announced that it read the steer (`Steered`) before storing it, so
     // the host took it off the unread messages it hands on, and the
     // message was in no transcript. A steer the run could not store is
     // unread.
-    regression(&driver, 1, |machine, tc| {
+    regression(&driver, &make_store, 1, |machine, tc| {
         // The cut turn's write goes through; the steer's fails.
         machine.arm(1);
         machine.the_person_steers(tc.clone());
@@ -2092,7 +2096,7 @@ pub fn regressions(driver: Arc<dyn Loop>) {
     // A plugin sends the answer back, and the write of its message fails:
     // the run had announced the message (`Continued`) before storing it,
     // so the events showed a message no transcript holds.
-    regression(&driver, 1, |machine, tc| {
+    regression(&driver, &make_store, 1, |machine, tc| {
         machine.a_plugin_will_refuse_an_answer(tc.clone());
         // The answer's turn is stored; the message sent back is not.
         machine.arm(1);

@@ -63,7 +63,7 @@ notify-rust = { version = "4.18", default-features = false, features = ["z"] }
 image = { workspace = true, features = ["png"] }
 hegeltest.workspace = true
 heiko-plugins.workspace = true
-heiko-vcs-host.workspace = true
+heiko-vcs.workspace = true
 async-trait.workspace = true
 heiko-ui-plugin = { workspace = true, features = ["testing"] }
 heiko-agent.workspace = true

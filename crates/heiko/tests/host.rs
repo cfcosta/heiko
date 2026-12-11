@@ -24,7 +24,7 @@ use heiko_ui_state::{
     models::{Effort, ModelChoice},
     view::{DiffKind, FileStat, Item, Origin, RunStatus, ToolState},
 };
-use heiko_vcs_host::{Checkout, Identity};
+use heiko_vcs::{Checkout, Identity};
 use tokio::sync::mpsc::UnboundedReceiver;
 
 use crate::common::{self, LuauSettings as _, forge::FakeForge};
@@ -47,7 +47,7 @@ fn checkout_of(clone: &Path) -> Checkout {
             &["commit", "--quiet", "--allow-empty", "-m", "first"],
         );
     }
-    heiko_vcs_host::CheckoutRepo::import(
+    heiko_vcs::CheckoutRepo::import(
         clone.to_str().unwrap(),
         tempfile::tempdir().unwrap().keep().join("p"),
         Identity::default(),
@@ -149,7 +149,7 @@ fn host_of(
     (
         host.with_repository(
             REPO,
-            std::sync::Arc::new(heiko_vcs_host::JjRepository::new(
+            std::sync::Arc::new(heiko_vcs::JjRepository::new(
                 checkout_of(root),
                 Identity::default(),
             )),
@@ -639,7 +639,7 @@ fn forks_start_from_a_turn_and_come_back_in_history() {
     git(src.path(), &["add", "README.md"]);
     git(src.path(), &["commit", "--quiet", "-m", "first"]);
     let repos = tempfile::tempdir().unwrap();
-    let checkout = heiko_vcs_host::CheckoutRepo::import(
+    let checkout = heiko_vcs::CheckoutRepo::import(
         src.path().to_str().unwrap(),
         repos.path().join("p"),
         Identity::default(),
@@ -665,7 +665,7 @@ fn forks_start_from_a_turn_and_come_back_in_history() {
     let (host, mut events) = host_on(llm.clone(), src.path());
     let host = host.with_repository(
         REPO,
-        std::sync::Arc::new(heiko_vcs_host::JjRepository::new(
+        std::sync::Arc::new(heiko_vcs::JjRepository::new(
             checkout,
             Identity::default(),
         )),
@@ -790,7 +790,7 @@ fn a_fork_lands_on_its_parent_and_closes() {
     git(src.path(), &["add", "README.md"]);
     git(src.path(), &["commit", "--quiet", "-m", "first"]);
     let repos = tempfile::tempdir().unwrap();
-    let checkout = heiko_vcs_host::CheckoutRepo::import(
+    let checkout = heiko_vcs::CheckoutRepo::import(
         src.path().to_str().unwrap(),
         repos.path().join("p"),
         Identity::default(),
@@ -817,7 +817,7 @@ fn a_fork_lands_on_its_parent_and_closes() {
     let (host, mut events) = host_on(llm, src.path());
     let host = host.with_repository(
         REPO,
-        std::sync::Arc::new(heiko_vcs_host::JjRepository::new(
+        std::sync::Arc::new(heiko_vcs::JjRepository::new(
             checkout.clone(),
             Identity::default(),
         )),
@@ -875,10 +875,10 @@ fn a_fork_lands_on_its_parent_and_closes() {
     }
     // The fork is closed: no workspace, no head.
     assert!(!fork_dir.exists());
-    let fork_head = heiko_vcs_host::Head::Run(fork.id.clone());
+    let fork_head = heiko_vcs::Head::Run(fork.id.clone());
     assert_eq!(checkout.blocking().head(&fork_head).unwrap(), None);
     // Landing moved the parent's head, and only it: trunk stays.
-    let main_head = heiko_vcs_host::Head::Run(main.clone());
+    let main_head = heiko_vcs::Head::Run(main.clone());
     assert_eq!(
         checkout.blocking().head(&main_head).unwrap(),
         Some(landed.head.clone())
@@ -929,7 +929,7 @@ fn a_chat_after_an_update() -> AfterUpdate {
     git(src.path(), &["add", "README.md"]);
     git(src.path(), &["commit", "--quiet", "-m", "first"]);
     let repos = tempfile::tempdir().unwrap();
-    let checkout = heiko_vcs_host::CheckoutRepo::import(
+    let checkout = heiko_vcs::CheckoutRepo::import(
         src.path().to_str().unwrap(),
         repos.path().join("p"),
         Identity::default(),
@@ -955,7 +955,7 @@ fn a_chat_after_an_update() -> AfterUpdate {
     let (host, mut events) = host_on(llm, src.path());
     let host = host.with_repository(
         REPO,
-        std::sync::Arc::new(heiko_vcs_host::JjRepository::new(
+        std::sync::Arc::new(heiko_vcs::JjRepository::new(
             checkout.clone(),
             Identity::default(),
         )),
@@ -976,7 +976,7 @@ fn a_chat_after_an_update() -> AfterUpdate {
     git(src.path(), &["commit", "--quiet", "-m", "second"]);
     checkout
         .blocking()
-        .update(heiko_vcs_host::UpdateFrom::Clone(src.path()))
+        .update(heiko_vcs::UpdateFrom::Clone(src.path()))
         .unwrap();
     AfterUpdate {
         host,
@@ -998,7 +998,7 @@ fn a_chat_lands_after_an_update() {
     assert_eq!(landed.changes.len(), 1);
     let checkout = after.checkout.blocking();
     let head = checkout
-        .head(&heiko_vcs_host::Head::Run(after.main.clone()))
+        .head(&heiko_vcs::Head::Run(after.main.clone()))
         .unwrap()
         .expect("the parent's head");
     assert_eq!(head, landed.head);
@@ -1144,7 +1144,7 @@ fn a_chat_drops_after_an_update() {
     assert!(!mounted.join("c.txt").exists());
     let checkout = after.checkout.blocking();
     let head = checkout
-        .head(&heiko_vcs_host::Head::Run(after.main.clone()))
+        .head(&heiko_vcs::Head::Run(after.main.clone()))
         .unwrap()
         .expect("the parent's head");
     assert!(checkout.file_at(&head, "a.txt").unwrap().is_some());
@@ -1282,7 +1282,7 @@ fn a_sub_agent_nobody_waits_for_lands_and_is_reported() {
     git(src.path(), &["add", "README.md"]);
     git(src.path(), &["commit", "--quiet", "-m", "first"]);
     let repos = tempfile::tempdir().unwrap();
-    let checkout = heiko_vcs_host::CheckoutRepo::import(
+    let checkout = heiko_vcs::CheckoutRepo::import(
         src.path().to_str().unwrap(),
         repos.path().join("p"),
         Identity::default(),
@@ -1328,7 +1328,7 @@ fn a_sub_agent_nobody_waits_for_lands_and_is_reported() {
     let (host, mut events) = host_of(runtime, store, agent, src.path());
     let host = host.with_repository(
         REPO,
-        std::sync::Arc::new(heiko_vcs_host::JjRepository::new(
+        std::sync::Arc::new(heiko_vcs::JjRepository::new(
             checkout.clone(),
             Identity::default(),
         )),
@@ -1400,7 +1400,7 @@ fn a_sub_agent_nobody_waits_for_lands_and_is_reported() {
     assert_eq!(checkout.blocking().workspaces().unwrap(), [main_workspace]);
     assert_eq!(
         checkout.blocking().run_heads().unwrap(),
-        [heiko_vcs_host::Head::Run(main.clone()).to_string()]
+        [heiko_vcs::Head::Run(main.clone()).to_string()]
     );
     assert!(checkout.blocking().bookmarks("heiko/").unwrap().is_empty());
     assert!(matches!(
@@ -1437,7 +1437,7 @@ fn detached_sub_agent(
     git(src.path(), &["add", "README.md"]);
     git(src.path(), &["commit", "--quiet", "-m", "first"]);
     let repos = tempfile::tempdir().unwrap();
-    let checkout = heiko_vcs_host::CheckoutRepo::import(
+    let checkout = heiko_vcs::CheckoutRepo::import(
         src.path().to_str().unwrap(),
         repos.path().join("p"),
         Identity::default(),
@@ -1457,7 +1457,7 @@ fn detached_sub_agent(
     let (host, mut events) = host_of(runtime, store, agent, src.path());
     let host = host.with_repository(
         REPO,
-        std::sync::Arc::new(heiko_vcs_host::JjRepository::new(
+        std::sync::Arc::new(heiko_vcs::JjRepository::new(
             checkout,
             Identity::default(),
         )),
@@ -1664,12 +1664,12 @@ fn changes_nothing_and_is_reported(without_head: bool) {
     let (host, mut events, main, child, dirs) =
         detached_sub_agent(&main_llm, &child_llm);
     if without_head {
-        let checkout = heiko_vcs_host::CheckoutRepo::open(
+        let checkout = heiko_vcs::CheckoutRepo::open(
             dirs[1].path().join("p"),
             Identity::default(),
         )
         .unwrap();
-        let head = heiko_vcs_host::Head::Run(child.clone());
+        let head = heiko_vcs::Head::Run(child.clone());
         checkout.remove_head(&head).unwrap();
         assert_eq!(checkout.head(&head).unwrap(), None);
     }
@@ -1746,7 +1746,7 @@ fn what_waits_lands_after_a_main_turn_that_finishes_slowly() {
     git(src.path(), &["add", "README.md"]);
     git(src.path(), &["commit", "--quiet", "-m", "first"]);
     let repos = tempfile::tempdir().unwrap();
-    let checkout = heiko_vcs_host::CheckoutRepo::import(
+    let checkout = heiko_vcs::CheckoutRepo::import(
         src.path().to_str().unwrap(),
         repos.path().join("p"),
         Identity::default(),
@@ -1779,7 +1779,7 @@ fn what_waits_lands_after_a_main_turn_that_finishes_slowly() {
     let (host, mut events) = host_of(runtime, store, agent, src.path());
     let host = host.with_repository(
         REPO,
-        std::sync::Arc::new(heiko_vcs_host::JjRepository::new(
+        std::sync::Arc::new(heiko_vcs::JjRepository::new(
             checkout,
             Identity::default(),
         )),
@@ -1859,7 +1859,7 @@ fn runs_come_back_under_their_repository() {
     let (host, mut events) = host(llm);
     let host = host.with_repository(
         "other",
-        std::sync::Arc::new(heiko_vcs_host::JjRepository::new(
+        std::sync::Arc::new(heiko_vcs::JjRepository::new(
             checkout_of(other.path()),
             Identity::default(),
         )),
@@ -2172,7 +2172,7 @@ fn runs_use_the_plan_and_never_a_declined_one() {
     let (host, _events) = Host::new(config).unwrap();
     let host = host.with_repository(
         REPO,
-        std::sync::Arc::new(heiko_vcs_host::JjRepository::new(
+        std::sync::Arc::new(heiko_vcs::JjRepository::new(
             checkout_of(&tempfile::tempdir().unwrap().keep()),
             Identity::default(),
         )),
@@ -2268,7 +2268,7 @@ fn a_finished_run_goes_on_in_its_workspace() {
     git(src.path(), &["add", "README.md"]);
     git(src.path(), &["commit", "--quiet", "-m", "first"]);
     let repos = tempfile::tempdir().unwrap();
-    let checkout = heiko_vcs_host::CheckoutRepo::import(
+    let checkout = heiko_vcs::CheckoutRepo::import(
         src.path().to_str().unwrap(),
         repos.path().join("p"),
         Identity::default(),
@@ -2293,7 +2293,7 @@ fn a_finished_run_goes_on_in_its_workspace() {
     let (host, mut events) = host_on(llm.clone(), src.path());
     let host = host.with_repository(
         REPO,
-        std::sync::Arc::new(heiko_vcs_host::JjRepository::new(
+        std::sync::Arc::new(heiko_vcs::JjRepository::new(
             checkout,
             Identity::default(),
         )),
@@ -2385,7 +2385,7 @@ fn memory_notes_are_kept_shown_and_marked_stale_by_commits() {
     git(src.path(), &["add", "a.txt"]);
     git(src.path(), &["commit", "--quiet", "-m", "first"]);
     let repos = tempfile::tempdir().unwrap();
-    let checkout = heiko_vcs_host::CheckoutRepo::import(
+    let checkout = heiko_vcs::CheckoutRepo::import(
         src.path().to_str().unwrap(),
         repos.path().join("p"),
         Identity::default(),
@@ -2421,7 +2421,7 @@ fn memory_notes_are_kept_shown_and_marked_stale_by_commits() {
     let (host, mut events) = host_on(llm, src.path());
     let host = host.with_repository(
         REPO,
-        std::sync::Arc::new(heiko_vcs_host::JjRepository::new(
+        std::sync::Arc::new(heiko_vcs::JjRepository::new(
             checkout,
             Identity::default(),
         )),
@@ -2578,7 +2578,7 @@ fn landing_keeps_a_chat_whose_final_commit_failed() {
     assert!(
         checkout
             .blocking()
-            .head(&heiko_vcs_host::Head::Run(chat.id.clone()))
+            .head(&heiko_vcs::Head::Run(chat.id.clone()))
             .unwrap()
             .is_some()
     );
@@ -2758,7 +2758,7 @@ fn a_chat_lands_and_goes_on() {
     let main_head = || {
         checkout
             .blocking()
-            .head(&heiko_vcs_host::Head::Run(main.clone()))
+            .head(&heiko_vcs::Head::Run(main.clone()))
             .unwrap()
             .expect("main's head")
     };
@@ -2785,7 +2785,7 @@ fn a_chat_lands_and_goes_on() {
     assert_eq!(main_head(), landed.head);
     assert!(on_main("a.txt"));
     // It goes on: no ending, its head and workspace stay.
-    let head = heiko_vcs_host::Head::Run(chat.clone());
+    let head = heiko_vcs::Head::Run(chat.clone());
     assert_eq!(host.block_on(host.ending_of(&chat)).unwrap(), None);
     assert!(checkout.blocking().head(&head).unwrap().is_some());
     let dir = host.block_on(host.workspace(&chat)).unwrap();
@@ -2909,7 +2909,7 @@ fn a_landed_or_dropped_chat_takes_no_more_messages() {
         assert_eq!(
             checkout
                 .blocking()
-                .head(&heiko_vcs_host::Head::Run(run.clone()))
+                .head(&heiko_vcs::Head::Run(run.clone()))
                 .unwrap(),
             None
         );
@@ -3392,12 +3392,12 @@ fn an_agent_without_a_sandbox_has_no_commands() {
     heiko_ui_state::plugins::install(
         heiko_plugins::plugins()
             .host(heiko_tools_host::ToolsHost)
-            .host(heiko_vcs_host::VcsHost)
+            .host(heiko_vcs::VcsHost)
             .host(heiko_direnv::DirenvHost)
-            .host(heiko_mcp_host::McpHost)
+            .host(heiko_mcp::McpHost)
             .host(heiko_phones::PhonesHost)
             .host(heiko_decide::DecideHost)
-            .host(heiko_sqlite::SqliteHost)
+            .host(heiko_store_sqlite::SqliteHost)
             .host(heiko_chatgpt::ChatGptHost),
     );
     let llm = ScriptedModel::new()
@@ -3884,11 +3884,11 @@ fn project_interactive_dir_and_sweep_protect_active_project_megamerge() {
         store,
         config.clone(),
     );
-    let backend_repo = Arc::new(heiko_vcs_host::JjRepository::new(
+    let backend_repo = Arc::new(heiko_vcs::JjRepository::new(
         checkout_of(&tempfile::tempdir().unwrap().keep()),
         Identity::default(),
     ));
-    let frontend_repo = Arc::new(heiko_vcs_host::JjRepository::new(
+    let frontend_repo = Arc::new(heiko_vcs::JjRepository::new(
         checkout_of(&tempfile::tempdir().unwrap().keep()),
         Identity::default(),
     ));
@@ -3951,7 +3951,7 @@ fn active_project_root_runs_filters_by_project_kind_ending_and_closed() {
         .turn(|t| t.text("b1"))
         .turn(|t| t.text("fork-a1"));
     let (host, mut events) = host(llm);
-    let other_repo = Arc::new(heiko_vcs_host::JjRepository::new(
+    let other_repo = Arc::new(heiko_vcs::JjRepository::new(
         checkout_of(&tempfile::tempdir().unwrap().keep()),
         Identity::default(),
     ));

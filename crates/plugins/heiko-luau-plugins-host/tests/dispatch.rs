@@ -21,7 +21,7 @@ use heiko_luau_plugins_host::{
 };
 use heiko_testing::{block_on_io, scripted::ScriptedModel};
 use heiko_ui_plugin::{Conversations, Turn, registry::HostFuture};
-use heiko_vcs_host::{Checkout, CheckoutRepo, Identity, JjRepository};
+use heiko_vcs::{Checkout, CheckoutRepo, Identity, JjRepository};
 use serde_json::{Value, json};
 
 /// `env.run` as a run's host gives it: a run of `kind` on `model` in the

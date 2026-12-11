@@ -9,6 +9,9 @@
 //! loop gives it and knows nothing about message shapes beyond the `role`
 //! column that queries may filter on.
 
+#[cfg(feature = "plugin")]
+pub mod plugin;
+
 use std::{
     borrow::Cow,
     mem,
@@ -39,6 +42,8 @@ use heiko_store::{
     Table,
     TurnUsage,
 };
+#[cfg(feature = "plugin")]
+pub use plugin::{NAME, SqliteHost, SqliteUi};
 use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
 use sqlx::{

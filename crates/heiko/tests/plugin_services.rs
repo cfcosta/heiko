@@ -35,7 +35,7 @@ use heiko_ui_plugin::{
     UiPlugin,
     points::{SetupClone, SetupRepo},
 };
-use heiko_vcs_host::{Checkout, Identity};
+use heiko_vcs::{Checkout, Identity};
 use tokio::sync::mpsc::UnboundedReceiver;
 use tokio_util::sync::CancellationToken;
 
@@ -189,7 +189,7 @@ fn checkout() -> Checkout {
         &checkout,
         &["commit", "--quiet", "--allow-empty", "-m", "first"],
     );
-    heiko_vcs_host::CheckoutRepo::import(
+    heiko_vcs::CheckoutRepo::import(
         checkout.to_str().unwrap(),
         tempfile::tempdir().unwrap().keep().join("p"),
         Identity::default(),
@@ -248,7 +248,7 @@ fn a_job_resumes_reports_reads_live_repositories_and_stops() {
 
     let host = host.with_repository(
         "later",
-        std::sync::Arc::new(heiko_vcs_host::JjRepository::new(
+        std::sync::Arc::new(heiko_vcs::JjRepository::new(
             checkout(),
             Identity::default(),
         )),
@@ -385,7 +385,7 @@ fn the_store_is_opened_by_what_fills_its_slot() {
     assert_eq!(
         heiko_ui::hosted::early_fills(&ui)
             .filler(heiko_ui_plugin::store::STORE.name()),
-        Some(heiko_sqlite::NAME.to_owned())
+        Some(heiko_store_sqlite::NAME.to_owned())
     );
     let store = runtime
         .block_on(heiko_ui::hosted::open_store(&path, &ui))

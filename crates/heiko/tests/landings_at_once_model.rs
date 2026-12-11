@@ -185,7 +185,7 @@ fn landing_calls_at_once_leave_what_a_landing_may(tc: TestCase) {
         let checkout = crate::common::checkout(&host, "repo");
         let checkout = checkout.blocking();
         let head = checkout
-            .head(&heiko_vcs_host::Head::Run(top.clone()))
+            .head(&heiko_vcs::Head::Run(top.clone()))
             .unwrap()
             .expect("the parent's head");
         assert!(checkout.file_at(&head, "c.txt").unwrap().is_some());

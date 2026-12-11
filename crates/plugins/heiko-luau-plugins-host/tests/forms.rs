@@ -18,7 +18,7 @@ use heiko_luau_plugins_host::{
     registry::{ActionCall, Registry},
 };
 use heiko_testing::{block_on_io, scripted::ScriptedModel};
-use heiko_vcs_host::{Checkout, CheckoutRepo, Identity};
+use heiko_vcs::{Checkout, CheckoutRepo, Identity};
 use serde_json::{Value, json};
 
 /// `env.run` as a run's host gives it: a run of `kind` on `model` in the
@@ -111,10 +111,8 @@ fn registry(home: &std::path::Path) -> Registry {
     let trunk = repo.trunk().unwrap();
     let registry =
         Registry::at(home.join("x"), home.join("allowed.json"), || {});
-    let jj = heiko_vcs_host::JjRepository::new(
-        Checkout::from(repo),
-        Identity::default(),
-    );
+    let jj =
+        heiko_vcs::JjRepository::new(Checkout::from(repo), Identity::default());
     block_on_io(registry.reload(&jj, &trunk));
     let overview = block_on_io(registry.overview());
     assert!(

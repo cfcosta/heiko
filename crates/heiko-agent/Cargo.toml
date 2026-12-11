@@ -14,7 +14,7 @@ publish.workspace = true
 serde = ["serde/rc"]
 # What a loop is held to (`testing`): the runner's model, for any filler
 # of `heiko.loop` to check itself against.
-testing = ["dep:hegeltest", "dep:heiko-store-sqlite"]
+testing = ["dep:hegeltest"]
 
 [dependencies]
 async-trait.workspace = true
@@ -31,7 +31,6 @@ uuid.workspace = true
 heiko-ai.workspace = true
 heiko-store.workspace = true
 hegeltest = { workspace = true, optional = true }
-heiko-store-sqlite = { workspace = true, optional = true }
 
 [dev-dependencies]
 heiko-agent = { workspace = true, features = ["testing"] }

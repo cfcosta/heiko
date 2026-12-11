@@ -53,13 +53,13 @@ jobs:
       - name: Clippy without the plugins' host halves
         run: |
           nix develop -c cargo clippy -p heiko-ui-rune -p heiko-ui-state --all-targets -- -D warnings
-          for plugin in heiko-chatgpt heiko-decide heiko-direnv heiko-phones heiko-sqlite; do
+          for plugin in heiko-agents heiko-chatgpt heiko-decide heiko-direnv heiko-mcp heiko-phones heiko-vcs; do
             nix develop -c cargo clippy -p "$plugin" --no-default-features --lib -- -D warnings
           done
 
       # Ubuntu's AppArmor keeps unprivileged processes out of user
       # namespaces, which bwrap makes an agent's sandbox in
-      # (heiko-agents-host's sandbox test runs a real one).
+      # (heiko-agents' sandbox test runs a real one).
       - name: Allow user namespaces
         run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
 

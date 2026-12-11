@@ -48,7 +48,7 @@ pub(crate) fn ensure_plugins_installed() {
     PLUGINS_INSTALLED.call_once(|| {
         heiko_ui_state::plugins::install_if_unset(|| {
             heiko_plugins::plugins()
-                .host(heiko_sqlite::SqliteHost)
+                .host(heiko_store_sqlite::SqliteHost)
                 .host(heiko_luau_plugins_host::LuauPluginsHost)
         });
         let _ = heiko_luau_plugins_host::built_in::load_at_start();

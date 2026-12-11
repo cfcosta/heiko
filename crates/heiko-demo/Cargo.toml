@@ -12,7 +12,7 @@ publish.workspace = true
 # `heiko-plugin` and `heiko-built-in-tests`).
 test-harness = [
   "dep:heiko-plugins",
-  "dep:heiko-sqlite",
+  "dep:heiko-store-sqlite",
   "dep:heiko-ui-kit-rune",
   "dep:heiko-ui-rune",
   "dep:heiko-ui-tree-rune",
@@ -22,9 +22,9 @@ test-harness = [
 [dependencies]
 anyhow.workspace = true
 base64.workspace = true
-heiko-agents.workspace = true
+heiko-agents = { path = "../plugins/heiko-agents", default-features = false }
 heiko-plugins = { workspace = true, optional = true }
-heiko-sqlite = { workspace = true, optional = true }
+heiko-store-sqlite = { workspace = true, features = ["plugin"], optional = true }
 heiko-ui-kit-rune = { workspace = true, optional = true }
 heiko-ui-rune = { workspace = true, optional = true }
 heiko-ui-tree-rune = { workspace = true, optional = true }
@@ -52,10 +52,10 @@ heiko-luau-plugins.workspace = true
 heiko-luau-plugins-host.workspace = true
 # The demo's chart, drawn as a PNG.
 image = { workspace = true, features = ["png"] }
-heiko-mcp = { workspace = true, features = ["demo"] }
+heiko-mcp = { path = "../plugins/heiko-mcp", default-features = false, features = ["demo"] }
 heiko-phones = { path = "../plugins/heiko-phones", default-features = false }
 heiko-tools.workspace = true
-heiko-vcs.workspace = true
+heiko-vcs = { path = "../plugins/heiko-vcs", default-features = false }
 
 [dev-dependencies]
 heiko-plugins.workspace = true

@@ -13,7 +13,7 @@ anyhow.workspace = true
 # Every plugin's host half is composed here (ADR 0030, ADR 0069).
 heiko-ai.workspace = true
 heiko-agent = { workspace = true, features = ["serde"] }
-heiko-agents-host.workspace = true
+heiko-agents.workspace = true
 heiko-chatgpt.workspace = true
 heiko-openrouter.workspace = true
 heiko-google.workspace = true
@@ -22,11 +22,11 @@ heiko-decide.workspace = true
 heiko-demo.workspace = true
 heiko-direnv.workspace = true
 heiko-luau-plugins-host.workspace = true
-heiko-mcp-host.workspace = true
+heiko-mcp.workspace = true
 heiko-phones.workspace = true
-heiko-sqlite.workspace = true
+heiko-store-sqlite = { workspace = true, features = ["plugin"] }
 heiko-tools-host.workspace = true
-heiko-vcs-host.workspace = true
+heiko-vcs.workspace = true
 heiko-perf.workspace = true
 heiko-ui.workspace = true
 heiko-ui-data.workspace = true
@@ -47,11 +47,9 @@ async-trait.workspace = true
 base64.workspace = true
 futures-util = { workspace = true, features = ["async-await-macro"] }
 hegeltest.workspace = true
-heiko-agents.workspace = true
 heiko-crdt.workspace = true
 heiko-luau-plugins.workspace = true
 heiko-store.workspace = true
-heiko-store-sqlite.workspace = true
 heiko-testing.workspace = true
 image = { workspace = true, features = ["png"] }
 serde.workspace = true

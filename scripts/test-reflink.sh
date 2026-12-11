@@ -45,7 +45,7 @@ if [ "${1:-}" = --inside ]; then
   exit $status
 fi
 
-tests=$(cargo test --release -p heiko-vcs-host --lib --no-run --message-format=json |
+tests=$(cargo test --release -p heiko-vcs --lib --no-run --message-format=json |
   sed -n 's/.*"executable":"\([^"]*\)".*/\1/p' | tail -1)
 
 path=

@@ -1,11 +1,38 @@
 [package]
+autotests = false
 name = "heiko-vcs"
-description = "heiko-vcs's interface half: the cards of its version-control tools, and the shapes they read."
+description = "Version-control tools for heiko agents, backed by jj-lib, with the cards of its tools and the shapes they read."
 version.workspace = true
 edition.workspace = true
 repository.workspace = true
 license.workspace = true
 publish.workspace = true
+
+[features]
+default = ["host"]
+# The host half: jj-lib workspaces, landing queue, pushes, and agent tools
+# (ADR 0030).
+host = [
+  "dep:anyhow",
+  "dep:async-trait",
+  "dep:etcetera",
+  "dep:futures-util",
+  "dep:gix",
+  "dep:heiko-ai",
+  "dep:jiff",
+  "dep:jj-lib",
+  "dep:pollster",
+  "dep:rand",
+  "dep:rand_chacha",
+  "dep:rustix",
+  "dep:schemars",
+  "dep:similar",
+  "dep:thiserror",
+  "dep:tokio",
+  "dep:tokio-rustls",
+  "dep:uuid",
+  "dep:whoami",
+]
 
 [dependencies]
 serde.workspace = true
@@ -15,7 +42,49 @@ heiko-agent.workspace = true
 heiko-ui-data.workspace = true
 heiko-ui-plugin.workspace = true
 
+# Host-half dependencies.
+anyhow = { workspace = true, optional = true }
+async-trait = { workspace = true, optional = true }
+etcetera = { workspace = true, optional = true }
+futures-util = { workspace = true, optional = true }
+# Clones over HTTPS without the git binary. reqwest brings rustls,
+# with the ring provider tokio-rustls already builds. `status` lists a
+# local repository's uncommitted files before it is added.
+gix = { workspace = true, optional = true, features = [
+  "blocking-http-transport-reqwest",
+  "blocking-network-client",
+  "status",
+] }
+heiko-ai = { workspace = true, optional = true }
+jiff = { workspace = true, optional = true }
+jj-lib = { workspace = true, optional = true }
+pollster = { workspace = true, optional = true }
+rand = { workspace = true, optional = true }
+rand_chacha = { workspace = true, optional = true }
+# Clones a run's files from another workspace's (ADR 0061).
+rustix = { workspace = true, optional = true, features = ["fs"] }
+schemars = { workspace = true, optional = true }
+similar = { workspace = true, optional = true }
+thiserror = { workspace = true, optional = true }
+tokio = { workspace = true, optional = true, features = ["rt", "sync"] }
+tokio-rustls = { workspace = true, optional = true }
+uuid = { workspace = true, optional = true }
+whoami = { workspace = true, optional = true }
+
 [dev-dependencies]
+# jj-lib's `test` signing backend, for signing on push.
+jj-lib = { workspace = true, features = ["testing"] }
+heiko-store-sqlite.workspace = true
+heiko-sub-agents.workspace = true
 heiko-ui-plugin = { workspace = true, features = ["testing"] }
 hegeltest.workspace = true
+heiko-tools-host.workspace = true
 serde_json.workspace = true
+heiko-store.workspace = true
+heiko-testing.workspace = true
+tempfile.workspace = true
+tokio = { workspace = true, features = ["rt", "rt-multi-thread"] }
+
+[[test]]
+name = "tests"
+path = "tests/main.rs"

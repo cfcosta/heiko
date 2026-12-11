@@ -1,9 +1,9 @@
 //! heiko-agents: agents, each a conversation that never ends in a
 //! repository of its own, woken by the events it declares
-//! ([ADR 0037](../../../docs/decisions/0037-agents.md)). This is its
-//! interface half: what every interface shows of an agent. Loading an
-//! agent's `src/agent.luau`, firing its triggers and starting its turns is
-//! `heiko-agents-host`'s (ADR 0030).
+//! ([ADR 0037](../../../docs/decisions/0037-agents.md)). The interface half
+//! is always compiled; loading an agent's `src/agent.luau`, firing its
+//! triggers and starting its turns are behind the `host` feature (enabled
+//! by default, ADR 0030).
 //!
 //! - [`Overview`], [`Agent`], [`Trigger`], [`Version`]: the agents as
 //!   the host last read them, for every interface.
@@ -12,12 +12,45 @@
 //! - [`Act`]: what the interface asks the host.
 //! - [`event`]: the message an agent's events reach it as.
 
+#[cfg(feature = "host")]
+mod agents;
 pub mod alert;
+#[cfg(feature = "host")]
+pub mod artifacts;
+#[cfg(feature = "host")]
+pub mod env;
 pub mod event;
+#[cfg(feature = "host")]
+mod half;
+#[cfg(feature = "host")]
+pub mod poll;
+#[cfg(feature = "host")]
+pub mod registry;
 pub mod repository;
+#[cfg(feature = "host")]
+pub mod resource;
+#[cfg(feature = "host")]
+pub mod sandbox;
 pub mod shown;
+#[cfg(feature = "host")]
+pub mod state;
+#[cfg(feature = "host")]
+pub mod stream;
 pub mod ui;
 
+#[cfg(feature = "host")]
+pub use agents::{
+    Agents,
+    SAVE_SOON,
+    scheduled::{MAX_SCHEDULED, Made, Plan},
+    talk::{MAX_HOPS, MAX_MESSAGE, MAX_TEXT, message_data},
+};
+#[cfg(feature = "host")]
+pub use half::AgentsHost;
+/// The host's clock and local days (heiko-clock), which chats' and Luau
+/// plugins' local times go by too.
+#[cfg(feature = "host")]
+pub use heiko_clock as clock;
 /// One case of an agent's tests, as a Luau plugin's come out.
 pub use heiko_luau_plugins::TestResult;
 /// The directory under heiko's data directory where agents live, one
@@ -25,6 +58,47 @@ pub use heiko_luau_plugins::TestResult;
 pub use repository::ROOT;
 use serde::{Deserialize, Serialize};
 pub use ui::AgentsUi;
+
+/// An agent's repository as a package (ADR 0051): `heiko.toml`, its entry
+/// `src/agent.luau`, required as `agent`, with its modules beside it and
+/// its tests under `tests/`.
+#[cfg(feature = "host")]
+pub const AGENT: heiko_ui_plugin::luau::Root = heiko_ui_plugin::luau::Root {
+    entry: ENTRY,
+    module: "agent",
+    subject: "_agent",
+};
+
+/// What an agent named `name` with `source` as its entry holds, by paths:
+/// what a new one is, or a test's.
+#[cfg(feature = "host")]
+pub fn package(name: &str, source: &str) -> Vec<(String, String)> {
+    vec![
+        (
+            heiko_ui_plugin::luau::MANIFEST.to_owned(),
+            heiko_ui_plugin::luau::Manifest::text(
+                name,
+                &format!("The agent {name}."),
+            ),
+        ),
+        (AGENT.entry.to_owned(), source.to_owned()),
+    ]
+}
+
+/// Writes `text` to `path` whole or not at all: to a file beside it,
+/// then over it, through tokio's files.
+#[cfg(feature = "host")]
+pub(crate) async fn write_atomic(
+    path: &std::path::Path,
+    text: &str,
+) -> std::io::Result<()> {
+    if let Some(dir) = path.parent() {
+        tokio::fs::create_dir_all(dir).await?;
+    }
+    let partial = path.with_extension("partial");
+    tokio::fs::write(&partial, text).await?;
+    tokio::fs::rename(partial, path).await
+}
 
 /// The host plugin's name, for both its halves.
 pub const NAME: &str = "heiko-agents";

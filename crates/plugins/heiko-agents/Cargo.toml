@@ -1,12 +1,32 @@
 [package]
 autotests = false
 name = "heiko-agents"
-description = "heiko-agents' interface half: agents, each a conversation that never ends in a repository of its own (ADR 0037)."
+description = "Agents, each a conversation that never ends in a repository of its own, woken by the events it declares (ADR 0037)."
 version.workspace = true
 edition.workspace = true
 repository.workspace = true
 license.workspace = true
 publish.workspace = true
+
+[features]
+default = ["host"]
+# The host half: loading each agent's `src/agent.luau` from its repository's
+# trunk, queueing events, and delivering them to its conversation (ADR 0030).
+host = [
+  "dep:anyhow",
+  "dep:async-trait",
+  "dep:base64",
+  "dep:futures-util",
+  "dep:heiko-artifacts",
+  "dep:heiko-clock",
+  "dep:heiko-net",
+  "dep:reqwest",
+  "dep:sha2",
+  "dep:tokio",
+  "dep:tokio-tungstenite",
+  "dep:tokio-util",
+  "dep:which",
+]
 
 [dependencies]
 serde.workspace = true
@@ -23,10 +43,44 @@ heiko-tools.workspace = true
 heiko-ui-data.workspace = true
 heiko-ui-plugin.workspace = true
 
+# Host-half dependencies.
+anyhow = { workspace = true, optional = true }
+async-trait = { workspace = true, optional = true }
+# A websocket's binary messages reach `parse` in base64.
+base64 = { workspace = true, optional = true }
+futures-util = { workspace = true, optional = true }
+# An event's data too large for its message.
+heiko-artifacts = { workspace = true, optional = true }
+# The clock and local days its schedules go by, which Luau plugins' share.
+heiko-clock = { workspace = true, optional = true }
+# heiko's HTTP client and secret store, which an agent's requests name keys from.
+heiko-net = { workspace = true, optional = true }
+# Server-sent events, over heiko's TLS.
+reqwest = { workspace = true, optional = true }
+# What an `mcp` trigger read last, as a digest.
+sha2 = { workspace = true, optional = true }
+tokio = { workspace = true, optional = true, features = ["net"] }
+# Websocket streams.
+tokio-tungstenite = { workspace = true, optional = true }
+tokio-util = { workspace = true, optional = true }
+which = { workspace = true, optional = true }
+
 [dev-dependencies]
 hegeltest.workspace = true
-regex.workspace = true
+heiko-luau-plugins-host.workspace = true
+heiko-store-sqlite.workspace = true
+heiko-testing.workspace = true
 heiko-ui-plugin = { workspace = true, features = ["testing"] }
+heiko-vcs.workspace = true
+regex.workspace = true
+tempfile.workspace = true
+tokio = { workspace = true, features = [
+  "io-util",
+  "macros",
+  "net",
+  "rt-multi-thread",
+  "time",
+] }
 
 [[test]]
 name = "tests"

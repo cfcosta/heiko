@@ -20,7 +20,7 @@
     # bumped in the same change. Its own nixpkgs and Zig are kept, so its
     # Zig build matches what Ghostty tests.
     ghostty.url = "github:ghostty-org/ghostty/108cacb17ed8990840cd14abfce43d8ed8503ca1";
-    # The jj CLI the tests compare heiko-vcs-host with: it must be the
+    # The jj CLI the tests compare heiko-vcs with: it must be the
     # version of the jj-lib in Cargo.lock (0.47.0), so the two move
     # together. A nixos-unstable revision whose jujutsu is that version;
     # only the dev shell uses it, and only through `HEIKO_TEST_JJ`.
@@ -499,7 +499,7 @@
 
               nativeBuildInputs = [ pkgs.pkg-config ];
 
-              # The jj CLI at jj-lib's version, which heiko-vcs-host's tests
+              # The jj CLI at jj-lib's version, which heiko-vcs's tests
               # compare heiko with. Not on `PATH`: the shell's `jj` stays the
               # person's own.
               HEIKO_TEST_JJ = "${nixpkgs-jj.legacyPackages.${system}.jujutsu}/bin/jj";

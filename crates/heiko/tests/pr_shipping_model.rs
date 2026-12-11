@@ -1246,7 +1246,7 @@ fn issue_04_unshipped_local_work_blocks_merge_and_preserves_workspace_on_externa
     // Run head must still exist locally!
     let head = common::checkout(m.host(), "api")
         .blocking()
-        .head(&heiko_vcs_host::Head::Run(run.clone()))
+        .head(&heiko_vcs::Head::Run(run.clone()))
         .unwrap();
     assert!(
         head.is_some(),
@@ -1349,7 +1349,7 @@ fn issue_05_local_shipping_allocates_unique_bookmarks_and_cas_guards_overwrite()
     let notes_repo = common::checkout(m.host(), "notes");
     let run2_head = notes_repo
         .blocking()
-        .head(&heiko_vcs_host::Head::Run(run2.id.clone()))
+        .head(&heiko_vcs::Head::Run(run2.id.clone()))
         .unwrap()
         .unwrap();
     assert!(
@@ -1586,7 +1586,7 @@ fn issue_18_detects_rewritten_published_commit_instead_of_silently_skipping() {
     let api_ws_dir = api_checkout.blocking().workspace_dir(ws);
     let head_before = api_checkout
         .blocking()
-        .head(&heiko_vcs_host::Head::Run(run.clone()))
+        .head(&heiko_vcs::Head::Run(run.clone()))
         .unwrap()
         .unwrap();
     let status = std::process::Command::new(&jj)
@@ -1597,7 +1597,7 @@ fn issue_18_detects_rewritten_published_commit_instead_of_silently_skipping() {
     assert!(status.success(), "jj describe @- must succeed");
     let head_after = api_checkout
         .blocking()
-        .head(&heiko_vcs_host::Head::Run(run.clone()))
+        .head(&heiko_vcs::Head::Run(run.clone()))
         .unwrap()
         .unwrap();
     assert_ne!(

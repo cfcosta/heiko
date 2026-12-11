@@ -19,7 +19,7 @@ pub fn plugins() -> Registry {
         .with(heiko_luau_plugins::LuauPluginsUi)
         .with(heiko_mcp::McpUi)
         .with(heiko_phones::PhonesUi)
-        .with(heiko_sqlite::SqliteUi)
+        .with(heiko_store_sqlite::SqliteUi)
         .with(heiko_tools::ui::ToolsUi)
         .with(heiko_vcs::ui::VcsUi)
         // Who fills each slot first when several plugins can, until the

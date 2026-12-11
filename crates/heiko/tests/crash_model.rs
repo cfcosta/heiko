@@ -116,7 +116,7 @@ use heiko_ui_state::{
     models::ModelChoice,
     view::{Ending, LANDING_RECORD},
 };
-use heiko_vcs_host::{Checkout, CheckoutRepo, Head, Identity, JjRepository};
+use heiko_vcs::{Checkout, CheckoutRepo, Head, Identity, JjRepository};
 use tokio::sync::mpsc::UnboundedReceiver;
 
 use crate::common::{
@@ -2472,9 +2472,8 @@ fn main_line(
     main: &RunId,
 ) -> (Vec<String>, Vec<StackChange>) {
     let mut tips = vec![checkout.trunk().unwrap()];
-    if let Some(head) = checkout
-        .head(&heiko_vcs_host::Head::Run(main.clone()))
-        .unwrap()
+    if let Some(head) =
+        checkout.head(&heiko_vcs::Head::Run(main.clone())).unwrap()
     {
         tips.push(head);
     }
@@ -3262,7 +3261,7 @@ fn cross_repo_workspace_move_and_extract_recover_after_partial_write() {
     use heiko_ui::accounts::Credentials;
     use heiko_ui_plugin::vcs::WORKSPACE_PLUGIN;
     use heiko_ui_state::models::ModelChoice;
-    use heiko_vcs_host::{Checkout, CheckoutRepo, Identity, JjRepository};
+    use heiko_vcs::{Checkout, CheckoutRepo, Identity, JjRepository};
 
     let tmp = tempfile::tempdir().unwrap();
     let data_root = tmp.path().join("data");
@@ -3388,14 +3387,14 @@ fn cross_repo_workspace_move_and_extract_recover_after_partial_write() {
     assert!(
         checkouts["repo-a"]
             .blocking()
-            .head(&heiko_vcs_host::Head::Run(extracted_run.clone()))
+            .head(&heiko_vcs::Head::Run(extracted_run.clone()))
             .unwrap()
             .is_some()
     );
     assert!(
         checkouts["repo-b"]
             .blocking()
-            .head(&heiko_vcs_host::Head::Run(extracted_run.clone()))
+            .head(&heiko_vcs::Head::Run(extracted_run.clone()))
             .unwrap()
             .is_some()
     );
@@ -3498,7 +3497,7 @@ fn landing_recovery_survives_1001_unrelated_ops_and_merged_concurrent_op() {
     // same repository, AND create a merged concurrent operation via `jj`.
     let trunk = checkout.trunk().unwrap();
     let other_ws = checkout.add_workspace("other-unrelated", &trunk).unwrap();
-    let describe_tool = heiko_vcs_host::VcsPlugin::new(other_ws.clone())
+    let describe_tool = heiko_vcs::VcsPlugin::new(other_ws.clone())
         .tools()
         .into_iter()
         .find(|t| t.name() == "vcs_describe")

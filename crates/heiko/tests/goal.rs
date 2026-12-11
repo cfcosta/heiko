@@ -25,7 +25,7 @@ use heiko_ui_state::{
     models::ModelChoice,
     view::{Item, RunView},
 };
-use heiko_vcs_host::{Checkout, Identity};
+use heiko_vcs::{Checkout, Identity};
 use serde_json::{Value, json};
 use tokio::sync::mpsc::UnboundedReceiver;
 
@@ -54,7 +54,7 @@ fn checkout() -> Checkout {
         &checkout,
         &["commit", "--quiet", "--allow-empty", "-m", "first"],
     );
-    heiko_vcs_host::CheckoutRepo::import(
+    heiko_vcs::CheckoutRepo::import(
         checkout.to_str().unwrap(),
         own_dir().join("p"),
         Identity::default(),
@@ -108,7 +108,7 @@ fn host_with(
         )
         .with_repository(
             REPO,
-            Arc::new(heiko_vcs_host::JjRepository::new(
+            Arc::new(heiko_vcs::JjRepository::new(
                 checkout(),
                 Identity::default(),
             )),

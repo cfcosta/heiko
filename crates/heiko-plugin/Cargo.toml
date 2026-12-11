@@ -16,7 +16,7 @@ serde_json.workspace = true
 heiko-demo = { workspace = true, features = ["test-harness"] }
 heiko-luau-plugins.workspace = true
 heiko-luau-plugins-host.workspace = true
-heiko-vcs-host.workspace = true
+heiko-vcs.workspace = true
 tokio.workspace = true
 tokio-util.workspace = true
 

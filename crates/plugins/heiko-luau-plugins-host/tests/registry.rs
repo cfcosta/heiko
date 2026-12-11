@@ -19,7 +19,7 @@ use heiko_luau_plugins_host::{
     runtime::{Files, Loaded, Manifest, load},
 };
 use heiko_testing::block_on_io;
-use heiko_vcs_host::{Checkout, CheckoutRepo, Identity, JjRepository, JjVcs};
+use heiko_vcs::{Checkout, CheckoutRepo, Identity, JjRepository, JjVcs};
 
 const TOOL_ONLY: &str = r#"
 local heiko = require("heiko")

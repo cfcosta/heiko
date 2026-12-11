@@ -13,7 +13,7 @@ pub mod projects;
 use std::time::{Duration, Instant};
 
 use heiko_ui::host::Host;
-use heiko_vcs_host::{Checkout, CheckoutRepo, Identity};
+use heiko_vcs::{Checkout, CheckoutRepo, Identity};
 
 /// The checkout of the repository `host` lists as `repo`, once every
 /// import ends, opened again where its workspaces are: for checks that

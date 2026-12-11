@@ -56,7 +56,7 @@ fn crates() -> PathBuf {
         .to_owned()
 }
 
-/// Every plugin, by the name its crate has in Rust: `heiko_vcs_host`.
+/// Every plugin, by the name its crate has in Rust: `heiko_vcs`.
 fn plugins() -> BTreeSet<String> {
     // The Rust plugins, and the Luau ones heiko comes with (ADR 0051).
     let luau = crates().join("../plugins");

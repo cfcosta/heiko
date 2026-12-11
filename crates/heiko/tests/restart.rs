@@ -17,7 +17,7 @@ use heiko_ui::{
     host::{Host, HostConfig},
 };
 use heiko_ui_state::models::ModelChoice;
-use heiko_vcs_host::{Checkout, Identity};
+use heiko_vcs::{Checkout, Identity};
 use tokio::sync::mpsc::UnboundedReceiver;
 
 use crate::common::LuauSettings as _;
@@ -40,7 +40,7 @@ impl Disk {
         git(src.path(), &["add", "README.md"]);
         git(src.path(), &["commit", "--quiet", "-m", "first"]);
         let dir = tempfile::tempdir().unwrap();
-        let checkout = heiko_vcs_host::CheckoutRepo::import(
+        let checkout = heiko_vcs::CheckoutRepo::import(
             src.path().to_str().unwrap(),
             dir.path().join("p"),
             Identity::default(),
@@ -101,7 +101,7 @@ impl Disk {
         (
             host.with_repository(
                 REPO,
-                std::sync::Arc::new(heiko_vcs_host::JjRepository::new(
+                std::sync::Arc::new(heiko_vcs::JjRepository::new(
                     self.checkout.clone(),
                     Identity::default(),
                 )),
@@ -218,7 +218,7 @@ fn a_restart_sweeps_what_no_open_chat_owns() {
     let cut_head = disk
         .checkout
         .blocking()
-        .head(&heiko_vcs_host::Head::Run(cut.clone()))
+        .head(&heiko_vcs::Head::Run(cut.clone()))
         .unwrap();
     assert!(cut_head.is_some());
 
@@ -235,7 +235,7 @@ fn a_restart_sweeps_what_no_open_chat_owns() {
     assert!(checkout.main_dir().to_owned().exists());
     assert_eq!(
         checkout.blocking().run_heads().unwrap(),
-        [heiko_vcs_host::heads::run_head_name(&kept)]
+        [heiko_vcs::heads::run_head_name(&kept)]
     );
     assert_eq!(checkout.blocking().bookmarks("heiko/").unwrap().len(), 0);
     // The cut chat's commit is no longer on any stack: trunk's has not
@@ -385,7 +385,7 @@ fn landed_state(
     let checkout = &disk.checkout;
     let head = checkout
         .blocking()
-        .head(&heiko_vcs_host::Head::Run(main.clone()))
+        .head(&heiko_vcs::Head::Run(main.clone()))
         .unwrap()
         .expect("the parent's head");
     let history = host.block_on(host.history()).unwrap();
