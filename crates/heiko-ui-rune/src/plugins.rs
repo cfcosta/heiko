@@ -345,6 +345,11 @@ pub fn plugin_tree(
     Draw::<RuneShellState>::new(palette, id)
         .width(width)
         .window(window)
+        .modal_boundary(if state.phone_preview {
+            "phone-preview-frame"
+        } else {
+            "shell-root"
+        })
         .compact(compact)
         .ui(&ui_snapshot)
         .on_act(on_act)

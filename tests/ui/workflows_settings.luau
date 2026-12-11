@@ -91,15 +91,47 @@ t.screen("issues list and board open an issue detail screen on click", function(
 	end
 end)
 
-t.screen("mcp-add modal dismisses cleanly on Cancel", function(app)
-	app:desktop()
-	app:open("mcp-add")
-	app:assert_visible("Cancel")
-	app:assert_visible("Save")
-	app:assert_layout_clean()
+t.screen("mcp-add modal keeps its actions inside the window and dismisses on Cancel", function(app)
+	local function check_dialog(width, height)
+		app:assert_layout_clean()
+		local dialog, buttons = nil, {}
+		for _, el in ipairs(app:elements()) do
+			if el.kind == "dialog" and el.text == "Add server" then
+				dialog = el
+			elseif el.kind == "button" and (el.text == "Cancel" or el.text == "Save") then
+				buttons[el.text] = el
+			end
+		end
+		t.equal(dialog ~= nil, true, "the Add server dialog is drawn")
+		for _, label in ipairs({ "Cancel", "Save" }) do
+			local button = buttons[label]
+			t.equal(button ~= nil, true, label .. " is drawn")
+			local button_bottom, dialog_bottom = button.y + button.h, dialog.y + dialog.h
+			t.equal(
+				button.y >= dialog.y and button_bottom < dialog_bottom,
+				true,
+				string.format("%s bottom (%g) stays inside the dialog bottom (%g) at %dx%d", label, button_bottom, dialog_bottom, width, height)
+			)
+			t.equal(button.x >= dialog.x and button.x + button.w <= dialog.x + dialog.w, true, label .. " stays between the dialog sides")
+		end
+		t.equal(dialog.y >= 0 and dialog.y + dialog.h <= height, true, "the Add server dialog fits vertically in the window")
+	end
 
+	app:open("mcp-add")
+	for _, viewport in ipairs({ { 1440, 900 }, { 720, 600 }, { 390, 844 }, { 615, 279 } }) do
+		app:resize(viewport[1], viewport[2])
+		check_dialog(viewport[1], viewport[2])
+	end
+
+	app:desktop()
+	app:click("Save")
+	app:assert_text("The entry is not JSON")
+	check_dialog(1440, 900)
 	app:click("Cancel")
 	app:assert_layout_clean()
+	for _, el in ipairs(app:elements()) do
+		t.equal(el.kind == "dialog" and el.text == "Add server", false, "Cancel closes the Add server dialog")
+	end
 end)
 
 t.screen("onboarding repo filter narrows visible repositories without losing project name", function(app)

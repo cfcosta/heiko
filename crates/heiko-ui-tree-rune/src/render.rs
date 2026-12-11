@@ -182,6 +182,7 @@ pub struct Draw<'a, S: 'static> {
     pub compact: Option<bool>,
     /// Viewport size `(width, height)` in logical points for modal backdrops.
     pub window: (f32, f32),
+    modal_boundary: Option<&'a str>,
 }
 
 impl<'a, S: 'static> Draw<'a, S> {
@@ -201,6 +202,7 @@ impl<'a, S: 'static> Draw<'a, S> {
             width: 960.0,
             compact: None,
             window: (960.0, 720.0),
+            modal_boundary: None,
         }
     }
 
@@ -256,6 +258,12 @@ impl<'a, S: 'static> Draw<'a, S> {
 
     pub fn window(mut self, window: (f32, f32)) -> Self {
         self.window = window;
+        self
+    }
+
+    /// Hosts dialogs above page content, inside the keyed viewport.
+    pub fn modal_boundary(mut self, key: &'a str) -> Self {
+        self.modal_boundary = Some(key);
         self
     }
 
@@ -1989,15 +1997,18 @@ impl<'a, S: 'static> Draw<'a, S> {
                 children,
                 dismiss,
             } => {
-                let panel_w =
-                    size::DIALOG.min((self.width - sp(4.0)).max(80.0));
+                let viewport_w = if self.modal_boundary.is_some() {
+                    self.window.0
+                } else {
+                    self.width
+                };
+                let panel_w = size::DIALOG.min((viewport_w - sp(4.0)).max(0.0));
+                let top = size::DIALOG_TOP.min(self.window.1 * 0.1);
                 let mut panel = col()
                     .key(format!("{path}:modal"))
                     .role("dialog")
                     .label(title.clone())
-                    .mt(size::DIALOG_TOP.min(self.window.1 * 0.25))
                     .w(panel_w)
-                    .max_w(self.width)
                     .gap(sp(3.0))
                     .padding(sp(5.0))
                     .fill(to_rune_color(p.raised))
@@ -2028,14 +2039,21 @@ impl<'a, S: 'static> Draw<'a, S> {
                     panel = panel.modal_trap();
                 }
 
-                el().key(format!("{path}:backdrop"))
-                    .w_full()
+                let backdrop = col()
+                    .key(format!("{path}:backdrop"))
                     .min_w(0.0)
-                    .px(sp(2.0))
-                    .justify_center()
-                    .items_start()
+                    .w(viewport_w)
+                    .pt(top)
+                    .items_center()
                     .fill(to_rune_color(p.scrim))
-                    .child(panel)
+                    .child(panel);
+                match self.modal_boundary {
+                    Some(key) => backdrop
+                        .anchored_backdrop(key)
+                        .anchored_in(key)
+                        .h(self.window.1),
+                    None => backdrop,
+                }
             }
             Node::Image {
                 key,
