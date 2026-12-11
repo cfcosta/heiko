@@ -516,6 +516,16 @@ pub static SCREENS: &[(&str, Screen)] = &[
     ("issue-empty", |ws, _| {
         let _ = ws.navigate(Route::issue("is-ced7"));
     }),
+    // An issue's edit form, open with no run (ADR 0079): the key the
+    // issue page keeps it open by, under the plugin that keeps issues.
+    ("issue-edit", |ws, _| {
+        let _ = ws.navigate(Route::issue("is-3f2a"));
+        ws.synced.ui_state.apply(&UiEvent {
+            plugin: heiko_luau_plugins::NAME.to_owned(),
+            key: "issue-edit.is-3f2a".to_owned(),
+            value: Some(json!(true)),
+        });
+    }),
     ("land-queue", |ws, _| {
         ensure_retry_after(ws);
         seed_land_queue(ws);

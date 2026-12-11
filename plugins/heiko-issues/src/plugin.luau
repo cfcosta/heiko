@@ -854,6 +854,28 @@ local actions = {
 			store.bump()
 		end
 	end,
+	-- The person edits an issue with no run (ADR 0079): its title,
+	-- description, priority, type or labels. Its column is not a field:
+	-- `triage` moves it.
+	edit = function(args, model, env, store)
+		local id = opt(args.issue) or opt(args.id)
+		issues.update(store, heiko.now(env), {
+			id = id,
+			title = args.title,
+			description = args.description,
+			priority = args.priority,
+			type = args.type,
+			labels = args.labels,
+		})
+		store.bump()
+	end,
+	-- The person moves an issue by hand, with no run (ADR 0079): to
+	-- Ready, Blocked or Done, as its page offers. A move a run proposed
+	-- for it is answered by this one.
+	triage = function(args, model, env, store)
+		issues.triage(store, heiko.now(env), opt(args.issue) or opt(args.id), args.to, args.reason)
+		store.bump()
+	end,
 	-- The person starts a run on an issue. Runs outside `atomic`: it
 	-- asks heiko for the run.
 	start = function(args, model, env)

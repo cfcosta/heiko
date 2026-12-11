@@ -17,17 +17,35 @@ use heiko_ui_kit_rune::{
 };
 use heiko_ui_plugin::{
     ProjectId,
-    points::{self, AtProject, IssueHead, ProposedMove},
+    Request,
+    points::{self, AtProject, IssueHead, MoveAnswer, ProposedMove},
 };
 use heiko_ui_state::{
     plugins::Origin,
     route::{IssuesView, Route},
     workspace::WorkspaceEvent,
 };
-use rune::{Color, Cursor, El, ScrollSpec, col, hairline, row, text};
+use rune::{
+    Color,
+    Cursor,
+    El,
+    ScrollSpec,
+    TextEdit,
+    col,
+    edit_access,
+    hairline,
+    row,
+    text,
+    text_input,
+};
+use serde_json::{Value, json};
 
 use crate::{
-    plugins::{contributions_by, dispatch_plugin_action},
+    plugins::{
+        apply_plugin_request,
+        contributions_by,
+        dispatch_plugin_action,
+    },
     screens::page_shell,
     state::{RuneShellState, ShellAction, ShellLayout, ShellRoute},
 };
@@ -549,6 +567,7 @@ pub(crate) fn issue_screen(
     let mut found_issue: Option<IssueHead> = None;
     let mut found_column = String::new();
     let mut matching_moves: Vec<(&'static str, ProposedMove)> = Vec::new();
+    let mut keeper: Option<(&'static str, Option<String>)> = None;
     let proj_id = s.selected_project.clone();
 
     if let Some(pid) = proj_id.clone() {
@@ -575,6 +594,7 @@ pub(crate) fn issue_screen(
                     }
                 }
                 found_issue = Some(issue.clone());
+                keeper = Some((plugin, book.edit.clone()));
                 break;
             }
         }
@@ -644,7 +664,9 @@ pub(crate) fn issue_screen(
                 ),
         );
     }
-    if !found_priority.is_empty() {
+    // The priority shows in the triage bar, where it is changed; with no
+    // plugin to change it, it shows here.
+    if !found_priority.is_empty() && keeper.is_none() {
         left_meta = left_meta.child(pieces::mono_pill(&found_priority, t));
     }
 
@@ -699,19 +721,50 @@ pub(crate) fn issue_screen(
         .child(left_meta)
         .child(start_btn);
 
+    let editing = match (&keeper, &found_issue) {
+        (Some((plugin, Some(_))), Some(_)) => is_editing(s, plugin, issue_id),
+        _ => false,
+    };
+
     let mut content = col()
         .w_full()
         .max_w(780.0)
         .min_w(0.0)
         .gap(sp(4.0))
-        .child(top_bar)
-        .child(
+        .child(top_bar);
+
+    if let (Some((plugin, Some(edit_action))), Some(issue), Some(pid)) =
+        (&keeper, &found_issue, proj_id.as_deref())
+        && editing
+    {
+        content = content.child(issue_edit_form(
+            s,
+            plugin,
+            edit_action,
+            pid,
+            issue,
+            t,
+        ));
+    } else {
+        content = content.child(
             text(&found_title)
                 .font(text_style_weighted(Type::HEADING, Weight::SEMIBOLD))
                 .color(t.bright)
                 .wrap(),
-        )
-        .child(hairline(t.hairline).w_full());
+        );
+        if let (Some((plugin, edit_action)), Some(issue), Some(pid)) =
+            (&keeper, &found_issue, proj_id.as_deref())
+        {
+            content = content.child(issue_triage_bar(
+                plugin,
+                edit_action.as_deref(),
+                pid,
+                issue,
+                t,
+            ));
+        }
+    }
+    content = content.child(hairline(t.hairline).w_full());
 
     if let Some(pid) = proj_id.as_deref() {
         for (plugin, proposed) in &matching_moves {
@@ -742,7 +795,9 @@ pub(crate) fn issue_screen(
                 &heiko_ui_data::theme::Palette::HEIKO,
             )
         });
-    content = content.child(desc_card);
+    if !editing {
+        content = content.child(desc_card);
+    }
 
     if let Some(issue) = &found_issue {
         // Linked tags (only when non-empty).
@@ -927,4 +982,369 @@ fn issue_dep_row(
                 .min_w(0.0),
         )
         .child(pieces::mono_pill(&dep.id, t))
+}
+
+// ── Editing and triage with no run (ADR 0079) ────────────────────────────────
+
+/// The synced UI key that says `issue` is being edited, under the plugin
+/// that keeps the issues: every device of the person shows the same form.
+fn editing_key(issue: &str) -> String {
+    format!("issue-edit.{issue}")
+}
+
+/// The synced draft of `field` (`title`, `description`) of `issue`'s
+/// edit form.
+fn draft_key(issue: &str, field: &str) -> String {
+    format!("issue-edit.{issue}.{field}.draft")
+}
+
+/// Whether `issue`'s edit form is open.
+pub(crate) fn is_editing(
+    s: &RuneShellState,
+    plugin: &str,
+    issue: &str,
+) -> bool {
+    s.with_workspace(|ws| {
+        ws.synced.ui_state.get(plugin, &editing_key(issue)) == Some(&Value::Bool(true))
+    })
+}
+
+/// What the form's `field` holds: the live edit, else its synced draft,
+/// else `fallback`.
+fn draft_text(
+    s: &RuneShellState,
+    plugin: &str,
+    issue: &str,
+    field: &str,
+    fallback: &str,
+) -> String {
+    let key = draft_key(issue, field);
+    if let Some(edit) = s.plugin_inputs.get(&format!("{plugin}:{key}")) {
+        return edit.text.clone();
+    }
+    s.with_workspace(|ws| {
+        ws.synced
+            .ui_state
+            .get(plugin, &key)
+            .and_then(Value::as_str)
+            .map(str::to_owned)
+    })
+    .unwrap_or_else(|| fallback.to_owned())
+}
+
+/// Opens `issue`'s edit form, its fields seeded from the issue as it is.
+pub(crate) fn open_issue_edit(
+    state: &mut RuneShellState,
+    plugin: &'static str,
+    issue: &IssueHead,
+) {
+    for (field, value) in
+        [("title", &issue.title), ("description", &issue.description)]
+    {
+        let key = draft_key(&issue.id, field);
+        let input = format!("{plugin}:{key}");
+        state.plugin_inputs.insert(input.clone(), TextEdit::new(value.clone()));
+        state
+            .synced_plugin_inputs
+            .insert(input, (plugin.to_owned(), key.clone()));
+        state.sync_plugin_input_to_workspace(plugin, &key);
+    }
+    apply_plugin_request(
+        state,
+        plugin,
+        Request::Ui {
+            key: editing_key(&issue.id),
+            value: Some(Value::Bool(true)),
+        },
+    );
+}
+
+/// Closes `issue`'s edit form and forgets its drafts.
+pub(crate) fn close_issue_edit(
+    state: &mut RuneShellState,
+    plugin: &'static str,
+    issue: &str,
+) {
+    for field in ["title", "description"] {
+        let key = draft_key(issue, field);
+        let input = format!("{plugin}:{key}");
+        state.plugin_inputs.remove(&input);
+        state.synced_plugin_inputs.remove(&input);
+        state.clear_plugin_input_draft_in_workspace(plugin, &key);
+    }
+    apply_plugin_request(
+        state,
+        plugin,
+        Request::Ui {
+            key: editing_key(issue),
+            value: None,
+        },
+    );
+}
+
+/// Carries out one of the issue plugin's actions in the project `project`.
+fn issue_action(
+    state: &mut RuneShellState,
+    plugin: &'static str,
+    project: &str,
+    action: &str,
+    args: &Value,
+) {
+    if action.is_empty() {
+        return;
+    }
+    let mut origin = Origin::default();
+    origin
+        .params
+        .insert("project".to_owned(), project.to_owned());
+    dispatch_plugin_action(state, plugin, action, args, &origin);
+}
+
+/// The bar under an issue's title: its priority, the moves the person
+/// may make by hand, and Edit, all with no run.
+fn issue_triage_bar(
+    plugin: &'static str,
+    edit_action: Option<&str>,
+    project: &str,
+    issue: &IssueHead,
+    t: &Theme,
+) -> El {
+    let mut priorities = row()
+        .key("issue-priority")
+        .min_w(0.0)
+        .center_y()
+        .gap(sp(1.0));
+    for level in ["P0", "P1", "P2", "P3", "P4"] {
+        let active = issue.priority == level;
+        let mut chip = row()
+            .key(format!("issue-priority-{level}"))
+            .role("button")
+            .label(format!("Priority {level}"))
+            .center_y()
+            .h(size::TAB)
+            .px(sp(2.0))
+            .radius(radius::CONTROL)
+            .border(
+                size::LINE,
+                if active {
+                    t.border_strong
+                } else {
+                    Color::TRANSPARENT
+                },
+            )
+            .fill(if active { t.card } else { Color::TRANSPARENT })
+            .child(
+                text(level)
+                    .font(text_style(Type::LABEL.mono()))
+                    .color(if active { t.text } else { t.dim }),
+            );
+        if let Some(action) = edit_action.filter(|_| !active) {
+            let action = action.to_owned();
+            let project = project.to_owned();
+            let id = issue.id.clone();
+            chip = chip
+                .focusable(true)
+                .hover_fill(t.card)
+                .cursor(Cursor::Pointer)
+                .on_press(move |state: &mut RuneShellState| {
+                    issue_action(
+                        state,
+                        plugin,
+                        &project,
+                        &action,
+                        &json!({ "issue": id, "priority": level }),
+                    );
+                });
+        }
+        priorities = priorities.child(chip);
+    }
+
+    let mut actions = row()
+        .min_w(0.0)
+        .flex_wrap()
+        .center_y()
+        .gap(sp(1.5));
+    for answer in &issue.triage {
+        actions = actions.child(triage_button(plugin, project, &issue.id, answer, t));
+    }
+    if edit_action.is_some() {
+        let head = issue.clone();
+        actions = actions.child(
+            pieces::btn("Edit", BtnKind::Secondary, BtnSize::Small, t)
+                .key("issue-edit")
+                .focusable(true)
+                .on_press(move |state: &mut RuneShellState| {
+                    open_issue_edit(state, plugin, &head);
+                }),
+        );
+    }
+
+    row()
+        .key("issue-triage-bar")
+        .w_full()
+        .min_w(0.0)
+        .flex_wrap()
+        .center_y()
+        .justify_between()
+        .gap(sp(2.5))
+        .child(priorities)
+        .child(actions)
+}
+
+fn triage_button(
+    plugin: &'static str,
+    project: &str,
+    issue: &str,
+    answer: &MoveAnswer,
+    t: &Theme,
+) -> El {
+    let to = answer.args.get("to").and_then(Value::as_str).unwrap_or_default();
+    let kind = if to == "done" {
+        BtnKind::Secondary
+    } else {
+        BtnKind::Ghost
+    };
+    let action = answer.action.clone();
+    let args = answer.args.clone();
+    let project = project.to_owned();
+    pieces::btn(answer.label.clone(), kind, BtnSize::Small, t)
+        .key(format!("issue-triage-{issue}-{to}"))
+        .focusable(true)
+        .on_press(move |state: &mut RuneShellState| {
+            issue_action(state, plugin, &project, &action, &args);
+        })
+}
+
+/// One field of the edit form, its text kept as a synced draft.
+fn edit_field(
+    s: &RuneShellState,
+    plugin: &'static str,
+    issue: &IssueHead,
+    field: &'static str,
+    multiline: bool,
+    t: &Theme,
+) -> El {
+    let fallback = if field == "title" {
+        &issue.title
+    } else {
+        &issue.description
+    };
+    let key = draft_key(&issue.id, field);
+    let input = format!("{plugin}:{key}");
+    let seed = draft_text(s, plugin, &issue.id, field, fallback);
+    let fallback_edit = TextEdit::new(seed.clone());
+    let edit_ref = s.plugin_inputs.get(&input).unwrap_or(&fallback_edit);
+    let style = if field == "title" {
+        text_style_weighted(Type::ENTRY, Weight::SEMIBOLD)
+    } else {
+        text_style(Type::BODY)
+    };
+    let on_edit_key = key.clone();
+    let mut field_input = text_input(edit_ref, style)
+        .key(format!("issue-edit-{field}"))
+        .color(t.text)
+        .placeholder(
+            if field == "title" {
+                "Title"
+            } else {
+                "What it is, and how to tell it is done"
+            },
+            t.dim,
+        )
+        .w_full()
+        .min_w(0.0)
+        .on_edit(edit_access(move |st: &mut RuneShellState| {
+            st.synced_plugin_inputs
+                .entry(input.clone())
+                .or_insert_with(|| (plugin.to_owned(), on_edit_key.clone()));
+            st.plugin_inputs
+                .entry(input.clone())
+                .or_insert_with(|| TextEdit::new(seed.clone()))
+        }))
+        .on_input_change(move |st: &mut RuneShellState, _tx| {
+            st.sync_plugin_input_to_workspace(plugin, &key);
+        });
+    if !multiline {
+        field_input = field_input.single_line();
+    }
+    col()
+        .w_full()
+        .min_w(0.0)
+        .min_h(if multiline { 120.0 } else { size::BUTTON })
+        .px(sp(3.0))
+        .py(sp(2.0))
+        .radius(radius::CONTROL)
+        .fill(t.bg)
+        .border(size::LINE, t.border_strong)
+        .child(field_input)
+}
+
+/// The form that edits an issue's title and description with no run.
+fn issue_edit_form(
+    s: &RuneShellState,
+    plugin: &'static str,
+    edit_action: &str,
+    project: &str,
+    issue: &IssueHead,
+    t: &Theme,
+) -> El {
+    let title = draft_text(s, plugin, &issue.id, "title", &issue.title);
+    let blank = title.trim().is_empty();
+    let save = if blank {
+        pieces::btn_disabled("Save", BtnKind::Primary, BtnSize::Small, t)
+            .key("issue-edit-save")
+    } else {
+        let action = edit_action.to_owned();
+        let project = project.to_owned();
+        let head = issue.clone();
+        pieces::btn("Save", BtnKind::Primary, BtnSize::Small, t)
+            .key("issue-edit-save")
+            .focusable(true)
+            .on_press(move |state: &mut RuneShellState| {
+                let title = draft_text(state, plugin, &head.id, "title", &head.title);
+                let description = draft_text(
+                    state,
+                    plugin,
+                    &head.id,
+                    "description",
+                    &head.description,
+                );
+                issue_action(
+                    state,
+                    plugin,
+                    &project,
+                    &action,
+                    &json!({
+                        "issue": head.id,
+                        "title": title.trim(),
+                        "description": description.trim(),
+                    }),
+                );
+                close_issue_edit(state, plugin, &head.id);
+            })
+    };
+    let id = issue.id.clone();
+    let cancel = pieces::btn("Cancel", BtnKind::Ghost, BtnSize::Small, t)
+        .key("issue-edit-cancel")
+        .focusable(true)
+        .on_press(move |state: &mut RuneShellState| {
+            close_issue_edit(state, plugin, &id);
+        });
+    col()
+        .key("issue-edit-form")
+        .w_full()
+        .min_w(0.0)
+        .gap(sp(2.5))
+        .child(edit_field(s, plugin, issue, "title", false, t))
+        .child(edit_field(s, plugin, issue, "description", true, t))
+        .child(
+            row()
+                .w_full()
+                .min_w(0.0)
+                .center_y()
+                .justify_end()
+                .gap(sp(2.0))
+                .child(cancel)
+                .child(save),
+        )
 }

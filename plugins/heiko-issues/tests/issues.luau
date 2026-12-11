@@ -113,6 +113,90 @@ t.case("the person's Save for later is a Ready issue of theirs, from what they w
 	t.equal(#book(run).issues, 1)
 end)
 
+-- The hand moves `id`'s page offers, by the column each moves it to.
+local function offered(run, id)
+	local out = {}
+	for _, button in ipairs(listed(run, id).triage) do
+		out[button.args.to] = button.label
+	end
+	return out
+end
+
+t.case("the person edits an issue with no run, and no column moves", function()
+	local run = t.run({ id = "person" })
+	run:action("save", { text = "Retry budget\n\nCount retries." })
+	local id = book(run).issues[1].id
+	t.equal(book(run).edit, "edit", "the book names the edit action")
+	run:action("edit", { issue = id, title = "Retry budget per request", description = "Per request, not per connection.", priority = "P0" })
+	local issue = listed(run, id)
+	t.equal({ issue.title, issue.description, issue.priority, issue.column, issue.runs }, { "Retry budget per request", "Per request, not per connection.", "P0", "ready", {} })
+	-- A field left out stays as it was.
+	run:action("edit", { issue = id, priority = "P3" })
+	t.equal({ listed(run, id).title, listed(run, id).priority }, { "Retry budget per request", "P3" })
+	t.errors(function()
+		run:action("edit", { issue = id, title = "  " })
+	end, "a title is a text")
+	t.errors(function()
+		run:action("edit", { issue = "is-nope", title = "x" })
+	end, "there is no issue is-nope")
+	t.equal(listed(run, id).title, "Retry budget per request")
+end)
+
+t.case("the person moves an issue by hand: block, unblock, close and reopen, with no run", function()
+	local run = t.run({ id = "person", now = "2026-11-05T09:00:00Z" })
+	run:action("save", { text = "Draw the board" })
+	local id = book(run).issues[1].id
+	t.equal(offered(run, id), { blocked = "Block", done = "Close" }, "a Ready issue")
+	run:action("triage", { issue = id, to = "blocked", reason = "waits on the vendor" })
+	t.equal(listed(run, id).column, "blocked")
+	t.equal(run.store["issue/" .. id].blocked, "waits on the vendor")
+	t.equal(offered(run, id), { ready = "Unblock", done = "Close" }, "a Blocked issue")
+	run:action("triage", { issue = id, to = "ready" })
+	t.equal({ listed(run, id).column, run.store["issue/" .. id].blocked }, { "ready", nil })
+	run:action("triage", { issue = id, to = "done", reason = "" })
+	t.equal(listed(run, id).column, "done")
+	t.equal(run.store["issue/" .. id].close_reason, "Closed by the person")
+	t.equal(offered(run, id), { ready = "Reopen" }, "a Done issue")
+	run:action("triage", { issue = id, to = "ready" })
+	t.equal({ listed(run, id).column, run.store["issue/" .. id].closed }, { "ready", nil })
+end)
+
+t.case("a hand move answers the move a run proposed, and one not offered is refused", function()
+	local store = {}
+	local person = t.run({ id = "person", store = store })
+	local id = open_in(person, "r1", "fix it")
+	local run = t.run({ id = "r1", store = store })
+	run:tool("issue_propose", { to = "in_review", reason = "The tests pass." })
+	t.equal(move_of(person, id) ~= nil, true, "a move waits")
+	t.equal(offered(person, id), { ready = "Back to Ready", blocked = "Block", done = "Close" }, "an issue In progress")
+	-- In progress and In review are a run's: never a hand move.
+	t.errors(function()
+		person:action("triage", { issue = id, to = "in_review" })
+	end, "cannot be moved to In review by hand")
+	t.equal({ listed(person, id).column, move_of(person, id) ~= nil }, { "in_progress", true })
+	person:action("triage", { issue = id, to = "done", reason = "Shipped by hand." })
+	t.equal(listed(person, id).column, "done")
+	t.equal(move_of(person, id), nil, "the person's move answered the run's")
+	t.equal(listed(person, id).runs, { "r1" }, "the run stays the issue's")
+	t.errors(function()
+		person:action("triage", { issue = id, to = "done" })
+	end, "cannot be moved to Done by hand from Done")
+end)
+
+t.case("an epic is closed by hand only once its children are done", function()
+	local run = t.run({ id = "person" })
+	local epic = run:tool("issue_create", { title = "The epic", type = "epic" }).issue.id
+	local child = run:tool("issue_create", { title = "A child", parent = epic }).issue.id
+	t.equal(offered(run, epic).done, nil, "no Close while a child is open")
+	t.errors(function()
+		run:action("triage", { issue = epic, to = "done" })
+	end, "children not done")
+	run:action("triage", { issue = child, to = "done" })
+	t.equal(offered(run, epic).done, "Close")
+	run:action("triage", { issue = epic, to = "done" })
+	t.equal(listed(run, epic).column, "done")
+end)
+
 t.case("a long first line is a title cut short, and the whole text is kept", function()
 	local long = string.rep("word ", 40)
 	local title, description = issues.split(long .. "\nmore")

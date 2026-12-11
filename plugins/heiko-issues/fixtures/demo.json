@@ -30,6 +30,7 @@
             "title": "Done"
           }
         ],
+        "edit": "edit",
         "filters": [
           {
             "id": "p0",
@@ -56,6 +57,24 @@
             "runs": [],
             "tags": ["done"],
             "title": "Jitter on top of the hint",
+            "triage": [
+              {
+                "action": "triage",
+                "args": {
+                  "issue": "is-14cd",
+                  "to": "blocked"
+                },
+                "label": "Block"
+              },
+              {
+                "action": "triage",
+                "args": {
+                  "issue": "is-14cd",
+                  "to": "done"
+                },
+                "label": "Close"
+              }
+            ],
             "waits_on": []
           },
           {
@@ -69,6 +88,24 @@
             "runs": [],
             "tags": ["done"],
             "title": "Retry budget per request",
+            "triage": [
+              {
+                "action": "triage",
+                "args": {
+                  "issue": "is-6414",
+                  "to": "blocked"
+                },
+                "label": "Block"
+              },
+              {
+                "action": "triage",
+                "args": {
+                  "issue": "is-6414",
+                  "to": "done"
+                },
+                "label": "Close"
+              }
+            ],
             "waits_on": []
           },
           {
@@ -88,6 +125,24 @@
             "runs": [],
             "tags": ["done"],
             "title": "Log malformed headers once per run",
+            "triage": [
+              {
+                "action": "triage",
+                "args": {
+                  "issue": "is-ced7",
+                  "to": "blocked"
+                },
+                "label": "Block"
+              },
+              {
+                "action": "triage",
+                "args": {
+                  "issue": "is-ced7",
+                  "to": "done"
+                },
+                "label": "Close"
+              }
+            ],
             "waits_on": []
           },
           {
@@ -101,6 +156,32 @@
             "runs": ["backoff"],
             "tags": ["done"],
             "title": "Honor Retry-After on 429 and 503",
+            "triage": [
+              {
+                "action": "triage",
+                "args": {
+                  "issue": "is-3f2a",
+                  "to": "ready"
+                },
+                "label": "Back to Ready"
+              },
+              {
+                "action": "triage",
+                "args": {
+                  "issue": "is-3f2a",
+                  "to": "blocked"
+                },
+                "label": "Block"
+              },
+              {
+                "action": "triage",
+                "args": {
+                  "issue": "is-3f2a",
+                  "to": "done"
+                },
+                "label": "Close"
+              }
+            ],
             "waits_on": []
           },
           {
@@ -114,6 +195,32 @@
             "runs": ["lane-audit"],
             "tags": ["done"],
             "title": "Audit WebSocket lane transitions for leaked continuations",
+            "triage": [
+              {
+                "action": "triage",
+                "args": {
+                  "issue": "is-5d07",
+                  "to": "ready"
+                },
+                "label": "Back to Ready"
+              },
+              {
+                "action": "triage",
+                "args": {
+                  "issue": "is-5d07",
+                  "to": "blocked"
+                },
+                "label": "Block"
+              },
+              {
+                "action": "triage",
+                "args": {
+                  "issue": "is-5d07",
+                  "to": "done"
+                },
+                "label": "Close"
+              }
+            ],
             "waits_on": []
           },
           {
@@ -127,6 +234,32 @@
             "runs": ["plugin-docs"],
             "tags": ["done"],
             "title": "Document the Luau plugin hooks and manifest schema",
+            "triage": [
+              {
+                "action": "triage",
+                "args": {
+                  "issue": "is-8c41",
+                  "to": "ready"
+                },
+                "label": "Back to Ready"
+              },
+              {
+                "action": "triage",
+                "args": {
+                  "issue": "is-8c41",
+                  "to": "blocked"
+                },
+                "label": "Block"
+              },
+              {
+                "action": "triage",
+                "args": {
+                  "issue": "is-8c41",
+                  "to": "done"
+                },
+                "label": "Close"
+              }
+            ],
             "waits_on": []
           },
           {
@@ -166,6 +299,32 @@
             "runs": ["rotation-jitter"],
             "tags": ["done"],
             "title": "Spread out connection rotations with jitter",
+            "triage": [
+              {
+                "action": "triage",
+                "args": {
+                  "issue": "is-7a20",
+                  "to": "ready"
+                },
+                "label": "Back to Ready"
+              },
+              {
+                "action": "triage",
+                "args": {
+                  "issue": "is-7a20",
+                  "to": "blocked"
+                },
+                "label": "Block"
+              },
+              {
+                "action": "triage",
+                "args": {
+                  "issue": "is-7a20",
+                  "to": "done"
+                },
+                "label": "Close"
+              }
+            ],
             "waits_on": []
           },
           {
@@ -189,6 +348,32 @@
             "runs": ["mutants-triage"],
             "tags": ["done"],
             "title": "Add tests for every surviving mutant in heiko-ai",
+            "triage": [
+              {
+                "action": "triage",
+                "args": {
+                  "issue": "is-b3e9",
+                  "to": "ready"
+                },
+                "label": "Back to Ready"
+              },
+              {
+                "action": "triage",
+                "args": {
+                  "issue": "is-b3e9",
+                  "to": "blocked"
+                },
+                "label": "Block"
+              },
+              {
+                "action": "triage",
+                "args": {
+                  "issue": "is-b3e9",
+                  "to": "done"
+                },
+                "label": "Close"
+              }
+            ],
             "waits_on": []
           },
           {
@@ -203,6 +388,24 @@
             "runs": [],
             "tags": ["done"],
             "title": "Document the header's log line",
+            "triage": [
+              {
+                "action": "triage",
+                "args": {
+                  "issue": "is-4e99",
+                  "to": "blocked"
+                },
+                "label": "Block"
+              },
+              {
+                "action": "triage",
+                "args": {
+                  "issue": "is-4e99",
+                  "to": "done"
+                },
+                "label": "Close"
+              }
+            ],
             "waits_on": [
               {
                 "id": "is-ced7",

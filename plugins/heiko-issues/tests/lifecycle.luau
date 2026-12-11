@@ -6,9 +6,10 @@
 -- plugin must do: which column each issue is kept in and shows in, the
 -- runs it has, and the one move that may wait for it.
 --
--- A column changes in three places only, and the model has no other:
+-- A column changes in four places only, and the model has no other:
 -- a run starts on an issue that is ready, a run's agent opens its issue
--- or joins a ready one, and the person confirms a move.
+-- or joins a ready one, the person confirms a move, and the person
+-- moves an issue by hand to Ready, Blocked or Done (ADR 0079).
 --
 -- A run started on no issue has none, and is in no issue's runs, until
 -- its agent opens one: one call makes it, the agent's, made in that
@@ -814,6 +815,90 @@ rules.fields = {
 	end,
 }
 
+-- The columns the person may move `id` to by hand, in the page's order.
+local function triage_moves(w, id)
+	local column = w.issues[id].column
+	local out = {}
+	if column ~= "ready" then
+		table.insert(out, "ready")
+	end
+	if column ~= "blocked" and column ~= "done" then
+		table.insert(out, "blocked")
+	end
+	if column ~= "done" and may_close(w, id) then
+		table.insert(out, "done")
+	end
+	return out
+end
+
+-- The person edits an issue's fields with no run: no column moves, and
+-- the move that waits for it still waits.
+rules.edit = {
+	weight = 2,
+	run = function(w, draw)
+		tick(w, draw)
+		local id = an_issue(w, draw)
+		local args = { issue = id }
+		if draw(g.booleans()) then
+			args.title = draw(words) .. " (edited " .. id .. ")"
+		end
+		if draw(g.booleans()) then
+			args.description = draw(g.sampled_from({ "", "Steps to reproduce.", "Seen on the phone." }))
+		end
+		if draw(g.booleans()) then
+			args.priority = "P" .. draw(g.integers({ min = 0, max = 4 }))
+		end
+		local blank = draw(g.booleans({ p = 0.1 }))
+		if blank then
+			args.title = "   "
+		end
+		attempt(w, blank, function()
+			run_of(w):action("edit", args)
+		end, "editing " .. id)
+		if blank then
+			return
+		end
+		if args.title then
+			w.issues[id].title = args.title
+		end
+		if args.description then
+			w.issues[id].description = args.description
+		end
+		if args.priority then
+			w.issues[id].priority = tonumber(string.sub(args.priority, 2))
+		end
+	end,
+}
+
+-- The person moves an issue by hand: a move its page offers goes
+-- through and answers the move that waited for it; any other is
+-- refused and changes nothing.
+rules.triage = {
+	weight = 4,
+	run = function(w, draw)
+		tick(w, draw)
+		local id = an_issue(w, draw)
+		local to = draw(g.sampled_from(COLUMNS))
+		local offered = table.find(triage_moves(w, id), to) ~= nil
+		local reason = draw(g.sampled_from({ "", "a duplicate", "waits on the vendor" }))
+		attempt(w, not offered, function()
+			run_of(w):action("triage", { issue = id, to = to, reason = reason })
+		end, "moving " .. id .. " to " .. to .. " by hand")
+		if not offered then
+			return
+		end
+		place(w, id, to)
+		w.moves[id] = nil
+		settle(w)
+		if to == "done" then
+			local kept_issue = w.store["issue/" .. id]
+			t.equal(kept_issue.close_reason, reason ~= "" and reason or "Closed by the person", "why " .. id .. " is done")
+		elseif to == "blocked" then
+			t.equal(w.store["issue/" .. id].blocked, reason ~= "" and reason or "something outside heiko", "what " .. id .. " waits for")
+		end
+	end,
+}
+
 -- The plugin against the model, after every step.
 local function invariant(w)
 	local data = book_of(w)
@@ -836,6 +921,13 @@ local function invariant(w)
 		t.equal(issue.made_in, model.made_in, "the run " .. id .. " was made in")
 		t.equal(issue.title, model.title, "the title of " .. id)
 		t.equal(issue.description, model.description, "the description of " .. id)
+		local offered = {}
+		for _, button in ipairs(issue.triage) do
+			t.equal(button.action, "triage", "a hand move is the triage action")
+			t.equal(button.args.issue, id, "a hand move names its issue")
+			table.insert(offered, button.args.to)
+		end
+		t.equal(offered, triage_moves(w, id), "the hand moves " .. id .. " offers")
 		t.equal(table.find(issue.tags, "done") ~= nil, true, "every issue passes All done")
 		t.equal(issue.shown_by, nil, id .. " was closed today, if at all")
 		-- Columns in the board's order; in each, by priority, age, id.

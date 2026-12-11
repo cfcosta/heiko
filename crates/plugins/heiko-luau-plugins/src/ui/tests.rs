@@ -721,8 +721,10 @@ fn the_issue_book_is_the_first_active_plugins_issues() {
               "column": "ready", "priority": "P2", "maker": "agent",
               "made_in": "r1", "created": 1_700_000_000, "runs": ["r2"],
               "waits_on": [{ "id": "is-2", "title": "Jitter" }],
-              "blocks": {}, "tags": ["mine"], "shown_by": "closed" },
-            { "id": "is-2" },
+              "blocks": {}, "tags": ["mine"], "shown_by": "closed",
+              "triage": [{ "label": "Close", "action": "triage",
+                           "args": { "issue": "is-1", "to": "done" } }] },
+            { "id": "is-2", "triage": {} },
         ],
         "moves": [
             { "id": "m1", "issue": "is-1", "run": "r2", "to": "done",
@@ -739,6 +741,7 @@ fn the_issue_book_is_the_first_active_plugins_issues() {
             { "label": "No page" },
         ],
         "save": "save_issue",
+        "edit": "edit_issue",
     });
     let kept = crate::ProjectValues(
         [
@@ -789,6 +792,11 @@ fn the_issue_book_is_the_first_active_plugins_issues() {
                     shown_by: Some("closed".into()),
                     prs: Vec::new(),
                     github_issues: Vec::new(),
+                    triage: vec![MoveAnswer {
+                        label: "Close".into(),
+                        action: "luau-project/tracker/triage".into(),
+                        args: json!({ "issue": "is-1", "to": "done" }),
+                    }],
                 },
                 IssueHead {
                     id: "is-2".into(),
@@ -819,6 +827,7 @@ fn the_issue_book_is_the_first_active_plugins_issues() {
             ],
             save: Some("luau-project/tracker/save_issue".into()),
             link_github: None,
+            edit: Some("luau-project/tracker/edit_issue".into()),
         }
     );
     assert_eq!(book.in_column("ready").count(), 1);

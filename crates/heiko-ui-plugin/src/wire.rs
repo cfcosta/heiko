@@ -763,6 +763,7 @@ mod tests {
                             url: word(&tc),
                         })
                         .collect(),
+                    triage: (0..some(&tc)).map(|_| answer(&tc)).collect(),
                 })
                 .collect(),
             moves: (0..some(&tc))
@@ -791,6 +792,7 @@ mod tests {
                 .collect(),
             save: maybe(&tc),
             link_github: maybe(&tc),
+            edit: maybe(&tc),
         };
         wired_back(&book);
         assert_eq!(back(&book), book);

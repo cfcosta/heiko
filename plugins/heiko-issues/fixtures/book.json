@@ -21,6 +21,7 @@
       "title": "Done"
     }
   ],
+  "edit": "edit",
   "filters": [
     {
       "id": "p0",
@@ -47,6 +48,24 @@
       "runs": [],
       "tags": ["done"],
       "title": "Retry budget per request",
+      "triage": [
+        {
+          "action": "triage",
+          "args": {
+            "issue": "is-4744",
+            "to": "blocked"
+          },
+          "label": "Block"
+        },
+        {
+          "action": "triage",
+          "args": {
+            "issue": "is-4744",
+            "to": "done"
+          },
+          "label": "Close"
+        }
+      ],
       "waits_on": []
     },
     {
@@ -66,6 +85,24 @@
       "runs": [],
       "tags": ["bugs", "done"],
       "title": "Log malformed headers once per run",
+      "triage": [
+        {
+          "action": "triage",
+          "args": {
+            "issue": "is-365c",
+            "to": "blocked"
+          },
+          "label": "Block"
+        },
+        {
+          "action": "triage",
+          "args": {
+            "issue": "is-365c",
+            "to": "done"
+          },
+          "label": "Close"
+        }
+      ],
       "waits_on": []
     },
     {
@@ -80,6 +117,32 @@
       "runs": ["retry", "fork"],
       "tags": ["done"],
       "title": "Honor Retry-After on 429 and 503",
+      "triage": [
+        {
+          "action": "triage",
+          "args": {
+            "issue": "is-9dc9",
+            "to": "ready"
+          },
+          "label": "Back to Ready"
+        },
+        {
+          "action": "triage",
+          "args": {
+            "issue": "is-9dc9",
+            "to": "blocked"
+          },
+          "label": "Block"
+        },
+        {
+          "action": "triage",
+          "args": {
+            "issue": "is-9dc9",
+            "to": "done"
+          },
+          "label": "Close"
+        }
+      ],
       "waits_on": []
     },
     {
@@ -94,6 +157,32 @@
       "runs": ["jitter"],
       "tags": ["done"],
       "title": "Spread out connection rotations with jitter",
+      "triage": [
+        {
+          "action": "triage",
+          "args": {
+            "issue": "is-c91f",
+            "to": "ready"
+          },
+          "label": "Back to Ready"
+        },
+        {
+          "action": "triage",
+          "args": {
+            "issue": "is-c91f",
+            "to": "blocked"
+          },
+          "label": "Block"
+        },
+        {
+          "action": "triage",
+          "args": {
+            "issue": "is-c91f",
+            "to": "done"
+          },
+          "label": "Close"
+        }
+      ],
       "waits_on": []
     },
     {
@@ -108,6 +197,24 @@
       "runs": [],
       "tags": ["done"],
       "title": "Document the header's log line",
+      "triage": [
+        {
+          "action": "triage",
+          "args": {
+            "issue": "is-0669",
+            "to": "blocked"
+          },
+          "label": "Block"
+        },
+        {
+          "action": "triage",
+          "args": {
+            "issue": "is-0669",
+            "to": "done"
+          },
+          "label": "Close"
+        }
+      ],
       "waits_on": [
         {
           "id": "is-365c",
@@ -128,6 +235,24 @@
       "runs": ["vendor"],
       "tags": ["done"],
       "title": "Ask the vendor for a higher rate limit",
+      "triage": [
+        {
+          "action": "triage",
+          "args": {
+            "issue": "is-9134",
+            "to": "ready"
+          },
+          "label": "Unblock"
+        },
+        {
+          "action": "triage",
+          "args": {
+            "issue": "is-9134",
+            "to": "done"
+          },
+          "label": "Close"
+        }
+      ],
       "waits_on": []
     },
     {
@@ -143,6 +268,16 @@
       "shown_by": "done",
       "tags": ["done"],
       "title": "Bump the pinned toolchain",
+      "triage": [
+        {
+          "action": "triage",
+          "args": {
+            "issue": "is-4396",
+            "to": "ready"
+          },
+          "label": "Reopen"
+        }
+      ],
       "waits_on": []
     }
   ],

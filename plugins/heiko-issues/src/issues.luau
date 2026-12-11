@@ -10,8 +10,9 @@
 -- An issue's column changes in `issues.started` (a run starts on a
 -- Ready issue), `issues.open` (a run's agent opens its issue, or joins
 -- a Ready one), `issues.confirm` (the person confirms a proposed move),
--- and `issues.landed` (shipping PRs moves to In review; merging PRs with
--- all criteria checked moves to Done).
+-- `issues.landed` (shipping PRs moves to In review; merging PRs with
+-- all criteria checked moves to Done), and `issues.triage` (the person
+-- moves it by hand, ADR 0079).
 
 local graph = require("graph")
 local heiko = require("heiko")
@@ -572,6 +573,66 @@ function issues.refuse(store, now, id)
 	return issue
 end
 
+-- The columns the person may move `id` to by hand, with no run (ADR
+-- 0079), in the order the issue's page offers them: Done from any
+-- column but Done (an epic once its children are), Ready from any
+-- column but Ready, and Blocked from Ready, In progress or In review.
+-- In progress and In review are a run's: a run starting, or one
+-- proposing, puts an issue there.
+function issues.triage_moves(all, id)
+	local issue = find(all, id)
+	local out = {}
+	if issue.column ~= "ready" then
+		table.insert(out, "ready")
+	end
+	if issue.column ~= "blocked" and issue.column ~= "done" then
+		table.insert(out, "blocked")
+	end
+	if issue.column ~= "done" and graph.may_close(all, id) then
+		table.insert(out, "done")
+	end
+	return out
+end
+
+-- The person moves `id` to `to` by hand (ADR 0079): `reason` is why it
+-- is Done or what it waits for. A move a run proposed for it is
+-- answered by this one, and goes. Refuses a move `triage_moves` does
+-- not offer. Gives the issue.
+function issues.triage(store, now, id, to, reason)
+	local all = issues.all(store)
+	local issue = find(all, id)
+	if not graph.TITLES[to] then
+		fail("there is no column `" .. tostring(to) .. "`")
+	end
+	if table.find(issues.triage_moves(all, id), to) == nil then
+		if to == "done" and issue.column ~= "done" then
+			local _, why = graph.may_close(all, id)
+			fail(why)
+		end
+		fail(id .. " cannot be moved to " .. graph.TITLES[to] .. " by hand from " .. graph.TITLES[issue.column])
+	end
+	reason = opt(reason)
+	if type(reason) == "string" then
+		reason = heiko.text.trim(reason)
+		if reason == "" then
+			reason = nil
+		end
+	else
+		reason = nil
+	end
+	place(issue, to)
+	if to == "done" then
+		issue.closed = now
+		issue.close_reason = reason or "Closed by the person"
+	elseif to == "blocked" then
+		issue.blocked = reason or "something outside heiko"
+	end
+	save(store, issue, now)
+	store.delete(MOVE .. issue.id)
+	issues.settle(store)
+	return issue
+end
+
 -- Checks, or unchecks, criterion `at` (from 1) of `id`.
 function issues.check(store, now, id, at, done)
 	local issue = find(issues.all(store), id)
@@ -958,6 +1019,25 @@ local function named(all, ids)
 	return out
 end
 
+-- What a button that moves an issue by hand says, by the column it
+-- moves it to.
+local TRIAGE_LABEL = {
+	ready = function(issue)
+		if issue.column == "done" then
+			return "Reopen"
+		elseif issue.column == "blocked" then
+			return "Unblock"
+		end
+		return "Back to Ready"
+	end,
+	blocked = function()
+		return "Block"
+	end,
+	done = function()
+		return "Close"
+	end,
+}
+
 -- The book (ADR 0075): every issue, by the column it shows in, and the
 -- moves that wait for the person, as data heiko draws the board, the
 -- list, an issue's page and a proposed move from, here and on a phone.
@@ -1006,6 +1086,15 @@ function issues.book(store, now)
 					})
 				end
 			end
+			-- What the person may do with it by hand, with no run.
+			local triage = array({})
+			for _, to in ipairs(issues.triage_moves(all, id)) do
+				table.insert(triage, {
+					label = TRIAGE_LABEL[to](issue),
+					action = "triage",
+					args = { issue = id, to = to },
+				})
+			end
 			table.insert(listed, {
 				id = id,
 				title = issue.title,
@@ -1022,6 +1111,7 @@ function issues.book(store, now)
 				tags = tags,
 				prs = prs,
 				github_issues = github_issues,
+				triage = triage,
 				-- A Done issue from before today shows only through "All done".
 				shown_by = (column.id == "done" and (issue.closed or 0) < today) and "done" or nil,
 			})
@@ -1064,6 +1154,7 @@ function issues.book(store, now)
 			{ label = "Beads", page = "board", params = { view = "beads" } },
 		}),
 		save = "save",
+		edit = "edit",
 		link_github = "link_github",
 	}
 end

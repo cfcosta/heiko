@@ -453,7 +453,17 @@
     "setup": false,
     "models": false
   },
-  "actions": ["confirm", "import", "link_github", "refuse", "save", "start", "undo"],
+  "actions": [
+    "confirm",
+    "edit",
+    "import",
+    "link_github",
+    "refuse",
+    "save",
+    "start",
+    "triage",
+    "undo"
+  ],
   "events": [],
   "fills": [],
   "compaction": null,

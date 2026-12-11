@@ -333,9 +333,10 @@ fn inbox_item(
 
 /// The issues of the project with the id `project` (ADR 0075), from the
 /// first active plugin whose `project_data` keeps an `issues` table
-/// there: `{ columns, issues, moves, filters, views, save }`, as
-/// [`IssueBook`] names them. An action it names (`save`, a move's
-/// `confirm.action` and `refuse.action`) is one of the plugin's own,
+/// there: `{ columns, issues, moves, filters, views, save, edit }`, as
+/// [`IssueBook`] names them. An action it names (`save`, `edit`, a move's
+/// `confirm.action` and `refuse.action`, an issue's `triage` answers) is
+/// one of the plugin's own,
 /// carried out in the project; a view is `{ label, page, params }`, one
 /// of its pages of the project. A table that does not read as a book
 /// gives none.
@@ -364,6 +365,7 @@ pub(super) fn issue_book(
                         "tags",
                         "prs",
                         "github_issues",
+                        "triage",
                     ],
                 );
             }
@@ -379,6 +381,14 @@ pub(super) fn issue_book(
             }
             if let Some(link_github) = &mut book.link_github {
                 own(link_github);
+            }
+            if let Some(edit) = &mut book.edit {
+                own(edit);
+            }
+            for issue in &mut book.issues {
+                for answer in &mut issue.triage {
+                    own(&mut answer.action);
+                }
             }
             for proposed in &mut book.moves {
                 own(&mut proposed.confirm.action);

@@ -55,7 +55,7 @@ end)
 -- The screens heiko draws of issues, in its demo, from this plugin's
 -- book (fixtures/demo.json). Each that the demo has is opened at both
 -- sizes; one it does not have yet is noted, and skipped.
-local SCREENS = { "issues-board", "issues-list", "issue", "issue-pr", "issue-empty", "new-run", "issue-move", "run-investigating" }
+local SCREENS = { "issues-board", "issues-list", "issue", "issue-pr", "issue-empty", "issue-edit", "new-run", "issue-move", "run-investigating" }
 
 t.screen("the demo's screens of issues lay out cleanly on the desktop and a phone", function(app)
 	local has = {}

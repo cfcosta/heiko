@@ -1,6 +1,7 @@
 //! Integration and property-based state-machine tests for `heiko-ui-rune`.
 
 mod draft_sync;
+mod issue_triage;
 
 use hegel::{TestCase, generators as gs};
 use heiko_ui_data::theme::{NARROW_MAX_PX, PHONE_MAX_PX};

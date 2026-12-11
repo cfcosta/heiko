@@ -487,6 +487,10 @@ pub struct IssueBook {
     /// `{ issue, ref?, repo?, number?, remove? }` (ADR 0077).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub link_github: Option<String>,
+    /// The plugin's action that edits an issue with no run (ADR 0079),
+    /// called with `{ issue, title?, description?, priority? }`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub edit: Option<String>,
 }
 
 impl IssueBook {
@@ -572,6 +576,10 @@ pub struct IssueHead {
     /// Optional external GitHub Issues linked to this issue (ADR 0077).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub github_issues: Vec<GithubIssueLink>,
+    /// The moves the person may make by hand, with no run (ADR 0079):
+    /// `Block`, `Close`, `Reopen`, in the order the page offers them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub triage: Vec<MoveAnswer>,
 }
 
 /// A pull request tracked on an [`IssueHead`] (ADR 0077).
