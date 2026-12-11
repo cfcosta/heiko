@@ -427,14 +427,30 @@ the public Responses endpoint completed requests with both
 `service_tier: "priority"` and `service_tier: "ultrafast"`, but reported
 `service_tier: "default"` in the completion on both WebSocket and HTTP.
 The WebSocket also rejected the `fast` alias. The Standard control,
-which omitted the field, reported `default` as expected. This is one
-account's result, not a claim that other accounts behave the same.
+which omitted the field, also reported `default`.
 
-Heiko leaves its composer unchanged until the plan route can be
-verified to serve the faster tiers. A catalog entry and a successful
-response are insufficient evidence that a request used the selected
-speed. The live probe exits nonzero if the requested tier is not
-confirmed in the completed response.
+The completion label is not a reliable speed check on this plan route.
+A first-party control with Codex CLI 0.175.0 also reported `default`
+after its app server accepted the `ultrafast` setting. With GPT-6.2 Sol
+and low effort, alternating the same counting prompt between Standard
+and Ultrafast in Codex yielded 19.5–19.6 ms versus 2.0–2.1 ms between
+output text deltas, for 182 sampled tokens each.
+
+The Heiko WebSocket showed the same separation. For the same prompt,
+compare runs with 123 sampled tokens and 119 output text deltas:
+
+| Requested speed | Requests | Mean interval per request, range |
+| --------------- | -------- | -------------------------------- |
+| Standard        | 4        | 19.27–19.85 ms                   |
+| Fast            | 2        | 13.47–13.48 ms                   |
+| Ultrafast       | 4        | 1.68–1.83 ms                     |
+
+Two other Standard runs generated 182 sampled tokens and were excluded
+from the matched comparison. A post-build smoke replay also completed
+at 3.12 ms with Ultrafast. All Heiko completions still said `default`.
+These results confirm a speed difference on the tested
+account and model, without establishing speeds or eligibility for
+other accounts. The composer does not yet expose the selector.
 
 ```sh
 cargo run -p heiko-ai --example chatgpt_probe -- speed-catalog
@@ -443,7 +459,12 @@ cargo run -p heiko-ai --example chatgpt_probe -- ws-speed --model gpt-6.2-sol --
 cargo run -p heiko-ai --example chatgpt_probe -- ws-speed --model gpt-6.2-sol --tier ultrafast
 ```
 
-Use `http-speed` instead of `ws-speed` to compare the HTTP stream.
+For the WebSocket timing comparison, pass
+`--prompt 'Reply with the numbers 1 through 60 separated by commas, without tools or any other text.'`
+and alternate tiers. Compare the probe's `server timing` lines on
+runs with the same sampled token and delta counts. Use `http-speed`
+to compare HTTP completions. `--require-reported-tier` checks the
+completion label only, so leave it off for a timing comparison.
 
 ## Not done yet
 

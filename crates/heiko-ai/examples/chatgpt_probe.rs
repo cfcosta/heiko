@@ -30,6 +30,8 @@
 //! `--model`, the first listed model is used. It prints HTTP statuses,
 //! request ids, error bodies and stream events verbatim, and never a
 //! token.
+//! Speed probes accept `--prompt TEXT` for comparing longer generations.
+//! `--require-reported-tier` checks the response label, not generation speed.
 
 #![allow(
     clippy::disallowed_methods,
@@ -327,9 +329,9 @@ async fn speed_probe(
     };
     let mut wire = Wire::of_settings(&settings);
     wire.service_tier = tier.map(str::to_owned);
-    let mut body = Value::Object(
-        body_on(&settings, &wire, vec![user("Reply only with OK.")]).to_map(),
-    );
+    let prompt = args.value("prompt").unwrap_or("Reply only with OK.");
+    let mut body =
+        Value::Object(body_on(&settings, &wire, vec![user(prompt)]).to_map());
     let account = account(chatgpt, args)?;
     let outcome = if http {
         body.as_object_mut().expect("an object").remove("type");
@@ -342,12 +344,27 @@ async fn speed_probe(
         let _ = socket.close(None).await;
         outcome
     };
+    outcome
+        .verify_completed()
+        .map_err(|error| -> Error { error.into() })?;
     let reported = outcome.service_tier.as_deref().unwrap_or("(absent)");
     println!(
         "requested {}: server reported {reported}",
         tier.unwrap_or("(omitted)")
     );
-    outcome.verify_speed(expected).map_err(Into::into)
+    if let Some(timing) = &outcome.speed_timing {
+        println!(
+            "server timing: sampled_tokens={} mean_delta_ms={} stream_deltas={} turn_seconds={}",
+            timing["num_sampled_tokens_total"],
+            timing["websocket_output_text_delta_tbt_ms"],
+            timing["websocket_output_text_delta_count"],
+            timing["total_turn_time_s"],
+        );
+    }
+    if args.has("require-reported-tier") {
+        outcome.verify_reported_tier(expected)?;
+    }
+    Ok(())
 }
 
 fn report(error: heiko_ai::chatgpt::ChatGptError) -> Result<(), Error> {
@@ -458,15 +475,21 @@ struct Outcome {
     terminal: Option<String>,
     response_id: Option<String>,
     service_tier: Option<String>,
+    speed_timing: Option<Value>,
     error: Option<Value>,
     function_calls: Vec<Value>,
 }
 
 impl Outcome {
-    fn verify_speed(&self, expected: &str) -> Result<(), String> {
+    fn verify_completed(&self) -> Result<(), String> {
         if self.terminal.as_deref() != Some("response.completed") {
             return Err(self.summary());
         }
+        Ok(())
+    }
+
+    fn verify_reported_tier(&self, expected: &str) -> Result<(), String> {
+        self.verify_completed()?;
         let reported = self.service_tier.as_deref().unwrap_or("(absent)");
         if reported != expected {
             return Err(format!(
@@ -478,6 +501,9 @@ impl Outcome {
 
     fn see(&mut self, event: &Value) {
         let kind = event["type"].as_str().unwrap_or_default();
+        if kind == "responsesapi.websocket_timing" {
+            self.speed_timing = event.get("timing_metrics").cloned();
+        }
         if kind == "response.output_item.done"
             && event["item"]["type"] == "function_call"
         {
@@ -525,36 +551,53 @@ mod speed_tests {
     use super::*;
 
     #[test]
-    fn only_a_completed_response_with_the_expected_tier_verifies_speed() {
+    fn only_a_completion_with_a_matching_label_passes_the_strict_tier_check() {
         let mut outcome = Outcome::default();
         outcome.see(&json!({
             "type": "response.created", "response": {"service_tier": "priority"},
         }));
-        assert!(outcome.verify_speed("priority").is_err());
+        assert!(outcome.verify_reported_tier("priority").is_err());
         outcome.see(&json!({
             "type": "response.completed", "response": {"service_tier": "default"},
         }));
-        assert!(outcome.verify_speed("default").is_ok());
-        assert!(outcome.verify_speed("priority").is_err());
-        assert!(outcome.verify_speed("ultrafast").is_err());
+        assert!(outcome.verify_completed().is_ok());
+        assert!(outcome.verify_reported_tier("default").is_ok());
+        assert!(outcome.verify_reported_tier("priority").is_err());
+        assert!(outcome.verify_reported_tier("ultrafast").is_err());
         for tier in ["priority", "ultrafast"] {
             outcome.see(&json!({
                 "type": "response.completed", "response": {"service_tier": tier},
             }));
-            assert!(outcome.verify_speed(tier).is_ok());
+            assert!(outcome.verify_reported_tier(tier).is_ok());
         }
     }
 
     #[test]
-    fn a_failed_response_or_missing_tier_does_not_verify_speed() {
+    fn a_failed_response_or_missing_label_fails_the_strict_tier_check() {
         for event in [
             json!({"type": "response.failed", "response": {"service_tier": "priority"}}),
             json!({"type": "response.completed", "response": {}}),
         ] {
             let mut outcome = Outcome::default();
             outcome.see(&event);
-            assert!(outcome.verify_speed("priority").is_err());
+            assert!(outcome.verify_reported_tier("priority").is_err());
         }
+    }
+
+    #[test]
+    fn timing_is_retained_independently_of_the_completion_label() {
+        let mut outcome = Outcome::default();
+        outcome.see(&json!({
+            "type": "responsesapi.websocket_timing",
+            "timing_metrics": {"websocket_output_text_delta_tbt_ms": 1.7},
+        }));
+        outcome.see(&json!({
+            "type": "response.completed", "response": {"service_tier": "default"},
+        }));
+        assert_eq!(
+            outcome.speed_timing.unwrap()["websocket_output_text_delta_tbt_ms"],
+            json!(1.7),
+        );
     }
 }
 
