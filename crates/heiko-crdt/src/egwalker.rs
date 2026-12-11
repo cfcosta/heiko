@@ -71,6 +71,19 @@ struct EgTextWireRef<'a> {
     context: &'a DotContext,
 }
 
+/// Ephemeral in-memory critical-version cache for [`EgText`].
+///
+/// Stores a known critical prefix frontier, its materialized text, and the set
+/// of suffix event dots after that frontier. Never serialized and never prunes
+/// `events`; invalidated automatically whenever a late concurrent event arrives
+/// that does not causally follow `frontier`.
+#[derive(Debug, Clone)]
+struct CriticalCache {
+    frontier: Vec<Dot>,
+    text: String,
+    suffix: BTreeSet<Dot>,
+}
+
 /// Collaborative plain-text CRDT backed by the Eg-walker event-graph walker.
 ///
 /// Implements [`JoinSemilattice`]. Structural equality and canonical CBOR
@@ -81,6 +94,7 @@ pub struct EgText {
     events: BTreeMap<Dot, TextEvent>,
     context: DotContext,
     text: String,
+    critical_cache: Option<CriticalCache>,
 }
 
 impl PartialEq for EgText {
@@ -116,6 +130,7 @@ impl<'de> Deserialize<'de> for EgText {
             events: wire.events,
             context: wire.context,
             text,
+            critical_cache: None,
         })
     }
 }
@@ -216,7 +231,8 @@ impl EgText {
         }
         let char_len = self.text.chars().count();
         let clamped = pos.min(char_len);
-        let parents = if self.all_events_ready() {
+        let all_ready = self.all_events_ready();
+        let parents = if all_ready {
             self.frontier()
         } else {
             self.ready_frontier()
@@ -232,6 +248,13 @@ impl EgText {
         };
         self.events.insert(id, ev.clone());
         apply_op_linear(&mut self.text, &ev.op);
+        if all_ready {
+            if let Some(cache) = &mut self.critical_cache {
+                cache.suffix.insert(id);
+            }
+        } else {
+            self.critical_cache = None;
+        }
         debug_assert_eq!(self.text, replay_events(&self.events, None));
         Self::single_event_delta(ev)
     }
@@ -251,7 +274,8 @@ impl EgText {
         if clamped_len == 0 {
             return EgText::new();
         }
-        let parents = if self.all_events_ready() {
+        let all_ready = self.all_events_ready();
+        let parents = if all_ready {
             self.frontier()
         } else {
             self.ready_frontier()
@@ -269,13 +293,31 @@ impl EgText {
         };
         self.events.insert(id, ev.clone());
         apply_op_linear(&mut self.text, &ev.op);
+        if all_ready {
+            if let Some(cache) = &mut self.critical_cache {
+                cache.suffix.insert(id);
+            }
+        } else {
+            self.critical_cache = None;
+        }
         debug_assert_eq!(self.text, replay_events(&self.events, None));
         Self::single_event_delta(ev)
     }
 
-    /// Computes a minimal common-prefix/common-suffix diff from `self.text()`
-    /// to `new_text`, applies it to `self`, and returns the minimal delta
-    /// (0, 1, or 2 events).
+    /// Computes a deterministic minimal Unicode-scalar (`char`) edit script
+    /// from `self.text()` to `new_text`, applies each disjoint delete/insert
+    /// hunk to `self` while preserving untouched middle runs and their
+    /// original character identities, and returns the combined delta.
+    ///
+    /// Fast path: strips common prefix and suffix in `O(n)` and emits 0, 1, or
+    /// 2 events for pure inserts, pure deletes, or single-range replacements.
+    /// When both middle slices are non-empty, runs forward Myers `O((n+m)D)`
+    /// diff (up to `MAX_MYERS_EDIT_DISTANCE`, falling back to a single
+    /// replacement only for massive rewrites).
+    ///
+    /// Tie-breaking for ambiguous repeated text: standard forward Myers
+    /// prefers deleting before inserting on equal-cost ties and extends
+    /// matching runs greedily from left to right.
     pub fn edit_to(&mut self, new_text: &str, replica: ReplicaId) -> EgText {
         if self.text == new_text {
             return EgText::new();
@@ -300,16 +342,37 @@ impl EgText {
             suffix += 1;
         }
 
-        let del_len = old_chars.len() - prefix - suffix;
-        let ins_slice = &new_chars[prefix..new_chars.len() - suffix];
+        let old_mid = &old_chars[prefix..old_chars.len() - suffix];
+        let new_mid = &new_chars[prefix..new_chars.len() - suffix];
 
         let mut delta = EgText::new();
-        if del_len > 0 {
-            delta.join(self.delete(prefix, del_len, replica));
-        }
-        if !ins_slice.is_empty() {
-            let inserted: String = ins_slice.iter().collect();
+        if old_mid.is_empty() {
+            let inserted: String = new_mid.iter().collect();
             delta.join(self.insert(prefix, &inserted, replica));
+        } else if new_mid.is_empty() {
+            delta.join(self.delete(prefix, old_mid.len(), replica));
+        } else {
+            let ops = myers_char_diff(old_mid, new_mid);
+            let mut cursor = prefix;
+            let mut new_idx = 0usize;
+            for op in ops {
+                match op {
+                    DiffOp::Equal(len) => {
+                        cursor += len;
+                        new_idx += len;
+                    }
+                    DiffOp::Delete(len) => {
+                        delta.join(self.delete(cursor, len, replica));
+                    }
+                    DiffOp::Insert(len) => {
+                        let inserted: String =
+                            new_mid[new_idx..new_idx + len].iter().collect();
+                        delta.join(self.insert(cursor, &inserted, replica));
+                        cursor += len;
+                        new_idx += len;
+                    }
+                }
+            }
         }
         debug_assert_eq!(self.text, new_text);
         delta
@@ -338,6 +401,7 @@ impl EgText {
             events,
             context,
             text,
+            critical_cache: None,
         }
     }
 
@@ -350,6 +414,16 @@ impl EgText {
 
 impl JoinSemilattice for EgText {
     fn join(&mut self, other: Self) {
+        self.join_with_stats(other, None);
+    }
+}
+
+impl EgText {
+    fn join_with_stats(
+        &mut self,
+        other: Self,
+        mut stats: Option<&mut ReplayStats>,
+    ) {
         if other.events.is_empty() && other.context.is_subset_of(&self.context)
         {
             return;
@@ -375,21 +449,246 @@ impl JoinSemilattice for EgText {
             return;
         }
 
-        // Fast path: if `self` was complete and the newly added events form a
+        // Fast path 1: if `self` was complete and the newly added events form a
         // single non-concurrent linear chain extending `old_frontier`, splice
         // directly onto `self.text` without allocating temporary CRDT items.
-        if let Some(mut expected_frontier) = old_frontier
-            && let Some(chain) =
+        if let Some(ref frontier) = old_frontier {
+            let mut expected_frontier = frontier.clone();
+            if let Some(chain) =
                 linear_chain(&self.events, &added, &mut expected_frontier)
-        {
-            for dot in chain {
-                apply_op_linear(&mut self.text, &self.events[&dot].op);
+            {
+                for &dot in &chain {
+                    apply_op_linear(&mut self.text, &self.events[&dot].op);
+                }
+                if let Some(cache) = &mut self.critical_cache {
+                    cache.suffix.extend(chain.iter().copied());
+                }
+                if let Some(s) = stats.as_deref_mut() {
+                    s.linear_events_applied += chain.len();
+                }
+                return;
             }
-            return;
         }
 
-        self.text = replay_events(&self.events, None);
+        // Fast path 2: critical-version suffix replay (Eg-walker §3.5–3.7).
+        // If every event in `self.events` is causally ready, check whether
+        // either `old_frontier` or a previously cached critical frontier still
+        // dominates the suffix. Never prunes `self.events`; a late concurrent
+        // event invalidates the cache and falls back cleanly.
+        if was_ready && self.all_events_ready() {
+            if let Some(frontier) = old_frontier
+                && !frontier.is_empty()
+            {
+                let suffix: BTreeSet<Dot> = added.iter().copied().collect();
+                if let Some(topo) =
+                    valid_critical_suffix(&self.events, &frontier, &suffix)
+                {
+                    let base_text = std::mem::take(&mut self.text);
+                    if let Some(s) = stats.as_deref_mut() {
+                        s.used_cached_cut = true;
+                        s.critical_cuts_used += 1;
+                    }
+                    self.text = replay_suffix_from_text(
+                        &self.events,
+                        &topo,
+                        &base_text,
+                        stats,
+                    );
+                    self.critical_cache = Some(CriticalCache {
+                        frontier,
+                        text: base_text,
+                        suffix,
+                    });
+                    return;
+                }
+            }
+
+            if let Some(mut cache) = self.critical_cache.take() {
+                cache.suffix.extend(added.iter().copied());
+                if let Some(topo) = valid_critical_suffix(
+                    &self.events,
+                    &cache.frontier,
+                    &cache.suffix,
+                ) {
+                    if let Some(s) = stats.as_deref_mut() {
+                        s.used_cached_cut = true;
+                        s.critical_cuts_used += 1;
+                    }
+                    self.text = replay_suffix_from_text(
+                        &self.events,
+                        &topo,
+                        &cache.text,
+                        stats,
+                    );
+                    self.critical_cache = Some(cache);
+                    return;
+                }
+            }
+        } else {
+            self.critical_cache = None;
+        }
+
+        self.text = replay_events_internal(&self.events, None, true, stats);
     }
+}
+
+/// Checks whether `suffix` forms an acyclic, causally valid suffix strictly
+/// dominated by `frontier` (every suffix-root has `frontier ⊆ ev.parents`),
+/// returning the canonical topological order of `suffix` if so.
+fn valid_critical_suffix(
+    events: &BTreeMap<Dot, TextEvent>,
+    frontier: &[Dot],
+    suffix: &BTreeSet<Dot>,
+) -> Option<Vec<Dot>> {
+    let mut children: BTreeMap<Dot, Vec<Dot>> = BTreeMap::new();
+    let mut in_degree: BTreeMap<Dot, usize> = BTreeMap::new();
+    let mut ready = BTreeSet::new();
+
+    for &dot in suffix {
+        let ev = events.get(&dot)?;
+        let mut internal_parents = 0usize;
+        for &p in &ev.parents {
+            if suffix.contains(&p) {
+                internal_parents += 1;
+                children.entry(p).or_default().push(dot);
+            }
+        }
+        if internal_parents == 0 {
+            if !frontier.iter().all(|f| ev.parents.contains(f)) {
+                return None;
+            }
+            ready.insert(dot);
+        }
+        in_degree.insert(dot, internal_parents);
+    }
+
+    let mut order = Vec::with_capacity(suffix.len());
+    while let Some(dot) = ready.pop_first() {
+        order.push(dot);
+        if let Some(kids) = children.get(&dot) {
+            for &kid in kids {
+                if let Some(deg) = in_degree.get_mut(&kid) {
+                    *deg -= 1;
+                    if *deg == 0 {
+                        ready.insert(kid);
+                    }
+                }
+            }
+        }
+    }
+    (order.len() == suffix.len()).then_some(order)
+}
+
+/// Maximum edit distance for Myers diff in [`EgText::edit_to`] before falling
+/// back to a single replacement hunk.
+const MAX_MYERS_EDIT_DISTANCE: usize = 512;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum DiffOp {
+    Equal(usize),
+    Delete(usize),
+    Insert(usize),
+}
+
+/// Deterministic forward Myers `O((n+m)D)` shortest edit script on `char`
+/// slices. Preserves disjoint unchanged runs so untouched character identities
+/// survive concurrent edits.
+///
+/// Tie-breaking: on equal-cost moves, prefers deleting before inserting and
+/// greedily extends matching runs left-to-right.
+fn myers_char_diff(old: &[char], new: &[char]) -> Vec<DiffOp> {
+    let n = old.len();
+    let m = new.len();
+    let max_d = (n + m).min(MAX_MYERS_EDIT_DISTANCE);
+    let offset = max_d as isize;
+    let mut v = vec![0usize; 2 * max_d + 1];
+    let mut trace: Vec<Vec<usize>> = Vec::new();
+
+    let mut found_d = None;
+    for d in 0..=max_d {
+        let d_i = d as isize;
+        let mut k = -d_i;
+        while k <= d_i {
+            let idx = (k + offset) as usize;
+            let mut x = if d == 0 {
+                0
+            } else if k == -d_i || (k != d_i && v[idx - 1] < v[idx + 1]) {
+                v[idx + 1]
+            } else {
+                v[idx - 1] + 1
+            };
+            let mut y = (x as isize - k) as usize;
+            while x < n && y < m && old[x] == new[y] {
+                x += 1;
+                y += 1;
+            }
+            v[idx] = x;
+            if x >= n && y >= m {
+                found_d = Some(d);
+                break;
+            }
+            k += 2;
+        }
+        trace.push(
+            v[(offset - d_i) as usize..=(offset + d_i) as usize].to_vec(),
+        );
+        if found_d.is_some() {
+            break;
+        }
+    }
+
+    let Some(end_d) = found_d else {
+        // Fallback for massive rewrites exceeding `MAX_MYERS_EDIT_DISTANCE`.
+        return vec![DiffOp::Delete(n), DiffOp::Insert(m)];
+    };
+
+    let mut rev_ops: Vec<DiffOp> = Vec::new();
+    let push_op = |ops: &mut Vec<DiffOp>, op: DiffOp| match (ops.last_mut(), op)
+    {
+        (Some(DiffOp::Equal(a)), DiffOp::Equal(b))
+        | (Some(DiffOp::Delete(a)), DiffOp::Delete(b))
+        | (Some(DiffOp::Insert(a)), DiffOp::Insert(b)) => *a += b,
+        _ => ops.push(op),
+    };
+
+    let mut x = n;
+    let mut y = m;
+    for d in (1..=end_d).rev() {
+        let d_i = d as isize;
+        let prev_d = (d - 1) as isize;
+        let prev_v = &trace[d - 1];
+        let k = x as isize - y as isize;
+        let prev_k = if k == -d_i
+            || (k != d_i
+                && prev_v[(k - 1 + prev_d) as usize]
+                    < prev_v[(k + 1 + prev_d) as usize])
+        {
+            k + 1
+        } else {
+            k - 1
+        };
+        let prev_x = prev_v[(prev_k + prev_d) as usize];
+        let prev_y = (prev_x as isize - prev_k) as usize;
+
+        while x > prev_x && y > prev_y {
+            push_op(&mut rev_ops, DiffOp::Equal(1));
+            x -= 1;
+            y -= 1;
+        }
+        if x == prev_x {
+            push_op(&mut rev_ops, DiffOp::Insert(1));
+            y -= 1;
+        } else {
+            push_op(&mut rev_ops, DiffOp::Delete(1));
+            x -= 1;
+        }
+    }
+    if x > 0 {
+        push_op(&mut rev_ops, DiffOp::Equal(x));
+    }
+
+    rev_ops.reverse();
+    rev_ops
 }
 
 /// Checks whether `added` forms a single linear chain starting directly from
@@ -452,6 +751,12 @@ struct ItemId {
     offset: u32,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+enum NodeId {
+    Placeholder(usize),
+    Event(ItemId),
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum PrepareState {
     NotYetInserted,
@@ -459,13 +764,23 @@ enum PrepareState {
     Deleted(u32),
 }
 
+#[derive(Debug, Clone)]
 struct Item {
-    id: ItemId,
+    id: NodeId,
     ch: char,
-    origin_left: Option<ItemId>,
-    origin_right: Option<ItemId>,
+    origin_left: Option<NodeId>,
+    origin_right: Option<NodeId>,
     prepare_state: PrepareState,
     effect_deleted: bool,
+}
+
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+struct ReplayStats {
+    crdt_events_visited: usize,
+    linear_events_applied: usize,
+    peak_anc_words: usize,
+    critical_cuts_used: usize,
+    used_cached_cut: bool,
 }
 
 /// Computes the causally ready subgraph of `events` (events whose transitive
@@ -506,6 +821,77 @@ fn canonical_topo_order(events: &BTreeMap<Dot, TextEvent>) -> Vec<Dot> {
     order
 }
 
+/// Finds all valid critical-version cut indices `c ∈ 1..topo.len()` in
+/// `O(n + E)` time (Eg-walker §3.5–3.7).
+///
+/// A cut `c` is critical iff every event in `topo[c..]` causally follows every
+/// event in `topo[..c]`.
+fn find_critical_cuts(
+    events: &BTreeMap<Dot, TextEvent>,
+    topo: &[Dot],
+    idx_of: &HashMap<Dot, usize>,
+) -> Vec<usize> {
+    let n = topo.len();
+    if n <= 1 {
+        return Vec::new();
+    }
+
+    let mut max_parent = vec![-1isize; n];
+    let mut by_max_parent: Vec<Vec<usize>> = vec![Vec::new(); n];
+    for (j, &dot) in topo.iter().enumerate() {
+        let mut mp = -1isize;
+        for &p in &events[&dot].parents {
+            if let Some(&p_idx) = idx_of.get(&p) {
+                mp = mp.max(p_idx as isize);
+            }
+        }
+        max_parent[j] = mp;
+        if mp >= 0 {
+            by_max_parent[mp as usize].push(j);
+        }
+    }
+
+    let mut suffix_min_mp = vec![0isize; n];
+    suffix_min_mp[n - 1] = max_parent[n - 1];
+    for j in (0..n - 1).rev() {
+        suffix_min_mp[j] = max_parent[j].min(suffix_min_mp[j + 1]);
+    }
+
+    let mut frontier: BTreeSet<usize> = BTreeSet::new();
+    let mut cuts = Vec::new();
+    for (c, &min_mp) in suffix_min_mp.iter().enumerate().take(n).skip(1) {
+        let prev = c - 1;
+        for &p in &events[&topo[prev]].parents {
+            if let Some(&p_idx) = idx_of.get(&p) {
+                frontier.remove(&p_idx);
+            }
+        }
+        frontier.insert(prev);
+
+        if min_mp < prev as isize {
+            continue;
+        }
+        if frontier.len() == 1 {
+            cuts.push(c);
+        } else {
+            // Multi-tip critical cut: every suffix-root `j >= c` (which must
+            // have `max_parent[j] == prev`) must directly depend on every tip
+            // in `frontier`.
+            let all_follow =
+                by_max_parent[prev].iter().copied().filter(|&j| j >= c).all(
+                    |j| {
+                        let parents = &events[&topo[j]].parents;
+                        frontier.iter().all(|&f| parents.contains(&topo[f]))
+                    },
+                );
+            if all_follow {
+                cuts.push(c);
+            }
+        }
+    }
+    cuts
+}
+
 /// Bitset helpers for fast causal ancestor sets (`Anc(e)`).
 fn set_bit(bits: &mut [u64], idx: usize) {
     bits[idx / 64] |= 1u64 << (idx % 64);
@@ -525,6 +911,15 @@ fn replay_events(
     events: &BTreeMap<Dot, TextEvent>,
     custom_order: Option<&[Dot]>,
 ) -> String {
+    replay_events_internal(events, custom_order, custom_order.is_none(), None)
+}
+
+fn replay_events_internal(
+    events: &BTreeMap<Dot, TextEvent>,
+    custom_order: Option<&[Dot]>,
+    use_critical_cuts: bool,
+    mut stats: Option<&mut ReplayStats>,
+) -> String {
     let owned_order;
     let topo: &[Dot] = match custom_order {
         Some(ord) => ord,
@@ -541,7 +936,7 @@ fn replay_events(
     // Zero-CRDT fast path: when there is no concurrency (every event's parents
     // are strictly the immediately preceding event in `topo`), splice directly
     // onto a plain `String` without allocating any CRDT items or bitsets.
-    if custom_order.is_none() {
+    if use_critical_cuts && custom_order.is_none() {
         let is_linear = events[&topo[0]].parents.is_empty()
             && topo
                 .windows(2)
@@ -551,8 +946,85 @@ fn replay_events(
             for dot in topo {
                 apply_op_linear(&mut text, &events[dot].op);
             }
+            if let Some(s) = stats.as_deref_mut() {
+                s.linear_events_applied += n;
+            }
             return text;
         }
+    }
+
+    if !use_critical_cuts {
+        let surviving = replay_segment(events, topo, &[], stats);
+        return surviving.into_iter().map(|(_, ch)| ch).collect();
+    }
+
+    let mut idx_of: HashMap<Dot, usize> = HashMap::with_capacity(n);
+    for (i, &dot) in topo.iter().enumerate() {
+        idx_of.insert(dot, i);
+    }
+
+    let cuts = find_critical_cuts(events, topo, &idx_of);
+    if cuts.is_empty() {
+        let surviving = replay_segment(events, topo, &[], stats);
+        return surviving.into_iter().map(|(_, ch)| ch).collect();
+    }
+
+    if let Some(s) = stats.as_deref_mut() {
+        s.critical_cuts_used += cuts.len();
+    }
+
+    let mut text = String::new();
+    let mut seg_start = 0usize;
+    for &cut in cuts.iter().chain(std::iter::once(&n)) {
+        let seg = &topo[seg_start..cut];
+        if seg.len() == 1 {
+            apply_op_linear(&mut text, &events[&seg[0]].op);
+            if let Some(s) = stats.as_deref_mut() {
+                s.linear_events_applied += 1;
+            }
+        } else {
+            text = replay_suffix_from_text(
+                events,
+                seg,
+                &text,
+                stats.as_deref_mut(),
+            );
+        }
+        seg_start = cut;
+    }
+    text
+}
+
+/// Replays a suffix `topo` (whose events all causally follow `base_text`) by
+/// seeding ephemeral placeholder items from `base_text` and running Eg-walker
+/// only on `topo`.
+fn replay_suffix_from_text(
+    events: &BTreeMap<Dot, TextEvent>,
+    topo: &[Dot],
+    base_text: &str,
+    stats: Option<&mut ReplayStats>,
+) -> String {
+    let placeholders: Vec<(NodeId, char)> = base_text
+        .chars()
+        .enumerate()
+        .map(|(i, ch)| (NodeId::Placeholder(i), ch))
+        .collect();
+    let surviving = replay_segment(events, topo, &placeholders, stats);
+    surviving.into_iter().map(|(_, ch)| ch).collect()
+}
+
+/// Runs the core Eg-walker prepare/effect replay on a single segment `topo`,
+/// seeded with surviving `placeholders` from a critical prefix (empty for full
+/// replay). Returns surviving `(NodeId, char)` pairs in document order.
+fn replay_segment(
+    events: &BTreeMap<Dot, TextEvent>,
+    topo: &[Dot],
+    placeholders: &[(NodeId, char)],
+    stats: Option<&mut ReplayStats>,
+) -> Vec<(NodeId, char)> {
+    let n = topo.len();
+    if n == 0 {
+        return placeholders.to_vec();
     }
 
     let mut idx_of: HashMap<Dot, usize> = HashMap::with_capacity(n);
@@ -561,9 +1033,13 @@ fn replay_events(
     }
 
     // Precompute exact transitive ancestor bitset `anc[i * words..(i+1)*words]`
-    // in one flat contiguous allocation.
+    // restricted to events inside this segment.
     let words = n.div_ceil(64);
     let mut anc = vec![0u64; n * words];
+    if let Some(s) = stats {
+        s.crdt_events_visited += n;
+        s.peak_anc_words = s.peak_anc_words.max(anc.len());
+    }
     for (i, &dot) in topo.iter().enumerate() {
         let ev = &events[&dot];
         let row_start = i * words;
@@ -582,9 +1058,23 @@ fn replay_events(
         }
     }
 
-    let mut items: Vec<Item> = Vec::new();
-    let mut item_pos: HashMap<ItemId, usize> = HashMap::new();
-    let mut event_items: Vec<Vec<ItemId>> = vec![Vec::new(); n];
+    let mut items: Vec<Item> = Vec::with_capacity(placeholders.len() + n);
+    let mut item_pos: HashMap<NodeId, usize> =
+        HashMap::with_capacity(placeholders.len() + n);
+    for &(id, ch) in placeholders {
+        let pos = items.len();
+        items.push(Item {
+            id,
+            ch,
+            origin_left: None,
+            origin_right: None,
+            prepare_state: PrepareState::Inserted,
+            effect_deleted: false,
+        });
+        item_pos.insert(id, pos);
+    }
+
+    let mut event_items: Vec<Vec<NodeId>> = vec![Vec::new(); n];
     let mut current_version = vec![0u64; words];
 
     for (i, &dot) in topo.iter().enumerate() {
@@ -633,11 +1123,11 @@ fn replay_events(
         match &ev.op {
             TextOpKind::Insert { pos, content } => {
                 for (offset, ch) in content.chars().enumerate() {
-                    let id = ItemId {
+                    let id = NodeId::Event(ItemId {
                         dot,
                         offset: u32::try_from(offset)
                             .expect("insert fits in u32"),
-                    };
+                    });
                     integrate_char(
                         &mut items,
                         &mut item_pos,
@@ -676,15 +1166,15 @@ fn replay_events(
     items
         .into_iter()
         .filter(|it| !it.effect_deleted)
-        .map(|it| it.ch)
+        .map(|it| (it.id, it.ch))
         .collect()
 }
 
 fn retreat_event(
     op: &TextOpKind,
-    ids: &[ItemId],
+    ids: &[NodeId],
     items: &mut [Item],
-    item_pos: &HashMap<ItemId, usize>,
+    item_pos: &HashMap<NodeId, usize>,
 ) {
     match op {
         TextOpKind::Insert { .. } => {
@@ -718,9 +1208,9 @@ fn retreat_event(
 
 fn advance_event(
     op: &TextOpKind,
-    ids: &[ItemId],
+    ids: &[NodeId],
     items: &mut [Item],
-    item_pos: &HashMap<ItemId, usize>,
+    item_pos: &HashMap<NodeId, usize>,
 ) {
     match op {
         TextOpKind::Insert { .. } => {
@@ -753,9 +1243,9 @@ fn advance_event(
 /// `prepare_state != NotYetInserted` at or after `left_idx`).
 fn integrate_char(
     items: &mut Vec<Item>,
-    item_pos: &mut HashMap<ItemId, usize>,
+    item_pos: &mut HashMap<NodeId, usize>,
     cur_pos: usize,
-    id: ItemId,
+    id: NodeId,
     ch: char,
 ) {
     // 1. Find `left_idx` and `origin_left`.
@@ -1091,3 +1581,7 @@ fn next_strictly_after(prev: Hlc, candidate: Hlc, replica: ReplicaId) -> Hlc {
         clock.receive(prev, candidate.millis)
     }
 }
+
+#[cfg(test)]
+#[path = "egwalker_tests.rs"]
+mod tests;
