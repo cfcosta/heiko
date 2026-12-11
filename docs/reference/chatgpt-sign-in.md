@@ -408,6 +408,43 @@ heiko offers no `ultra` until it has sub-agents to delegate to.
 An `error` frame from the server nests its `code` and `message` under
 `error`; pi's tests send them at the top. The stream reads either.
 
+## Standard, Fast, and Ultrafast
+
+Codex offers the selected model's advertised `service_tiers`, subject
+to its feature and workspace settings. Selecting Standard stores
+`default` as a preference to override any catalog default, but Codex
+omits `service_tier` from the inference request. Fast sends `priority`
+and Ultrafast sends `ultrafast`. This was checked in the
+[Codex picker](https://github.com/openai/codex/blob/9f8689b343f8bf242fea5ecf7db2bfd99672e9/codex-rs/tui/src/chatwidget/service_tiers.rs)
+and its [request filtering](https://github.com/openai/codex/blob/9f8689b343f8bf242fea5ecf7db2bfd99672e9/codex-rs/protocol/src/openai_models.rs#L1194-L1209).
+Codex's own ChatGPT sign-in uses a different backend from Heiko.
+[Sign in with ChatGPT](https://developers.openai.com/siwc/token-sharing-open-source/models-and-inference)
+specifies the public Responses endpoint for tokens issued to apps.
+
+On 2026-12-10, Heiko's signed-in `GET /v1/models` catalog listed Fast
+and Ultrafast for GPT-6.2 Sol, and only Fast for GPT-6.2 Astra. On Sol,
+the public Responses endpoint completed requests with both
+`service_tier: "priority"` and `service_tier: "ultrafast"`, but reported
+`service_tier: "default"` in the completion on both WebSocket and HTTP.
+The WebSocket also rejected the `fast` alias. The Standard control,
+which omitted the field, reported `default` as expected. This is one
+account's result, not a claim that other accounts behave the same.
+
+Heiko leaves its composer unchanged until the plan route can be
+verified to serve the faster tiers. A catalog entry and a successful
+response are insufficient evidence that a request used the selected
+speed. The live probe exits nonzero if the requested tier is not
+confirmed in the completed response.
+
+```sh
+cargo run -p heiko-ai --example chatgpt_probe -- speed-catalog
+cargo run -p heiko-ai --example chatgpt_probe -- ws-speed --model gpt-6.2-sol --tier standard
+cargo run -p heiko-ai --example chatgpt_probe -- ws-speed --model gpt-6.2-sol --tier priority
+cargo run -p heiko-ai --example chatgpt_probe -- ws-speed --model gpt-6.2-sol --tier ultrafast
+```
+
+Use `http-speed` instead of `ws-speed` to compare the HTTP stream.
+
 ## Not done yet
 
 - `stream_id` on the plan route: unchecked, so heiko keeps one run per

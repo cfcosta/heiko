@@ -6,6 +6,11 @@
 //! cargo run -p heiko-ai --example chatgpt_probe -- sign-in [--new] [--consent] [--port N]
 //! cargo run -p heiko-ai --example chatgpt_probe -- accounts
 //! cargo run -p heiko-ai --example chatgpt_probe -- models
+//! cargo run -p heiko-ai --example chatgpt_probe -- speed-catalog
+//! cargo run -p heiko-ai --example chatgpt_probe -- ws-speed --model M --tier standard
+//! cargo run -p heiko-ai --example chatgpt_probe -- ws-speed --model M --tier priority
+//! cargo run -p heiko-ai --example chatgpt_probe -- ws-speed --model M --tier ultrafast
+//! cargo run -p heiko-ai --example chatgpt_probe -- http-speed --model M --tier priority
 //! cargo run -p heiko-ai --example chatgpt_probe -- http        [--model M]
 //! cargo run -p heiko-ai --example chatgpt_probe -- http-tools  [--model M]
 //! cargo run -p heiko-ai --example chatgpt_probe -- ws          [--model M]
@@ -46,6 +51,7 @@ use heiko_ai::{
         Store,
     },
     http::{self, Request, Tls},
+    responses::request::{ReasoningEffort, Settings, Wire, body_on},
     time::rfc3339,
     ws::io::connection::Connector,
 };
@@ -105,9 +111,14 @@ async fn main() -> Result<(), Error> {
         "sign-in" => sign_in(&chatgpt, &args).await,
         "accounts" => accounts(&chatgpt).await,
         "models" => models(&chatgpt, &account(&chatgpt, &args)?).await,
+        "speed-catalog" => {
+            speed_catalog(&chatgpt, &account(&chatgpt, &args)?).await
+        }
         "http" => http_probe(&chatgpt, &args, false).await,
         "http-tools" => http_probe(&chatgpt, &args, true).await,
         "ws" => ws_probe(&chatgpt, &args, false).await,
+        "ws-speed" => speed_probe(&chatgpt, &args, false).await,
+        "http-speed" => speed_probe(&chatgpt, &args, true).await,
         "ws-tools" => ws_probe(&chatgpt, &args, true).await,
         "decisions" => decisions(&chatgpt, &args).await,
         "steer" => steer(&chatgpt, &args).await,
@@ -119,8 +130,8 @@ async fn main() -> Result<(), Error> {
         "sign-out" => sign_out(&chatgpt, &account(&chatgpt, &args)?).await,
         _ => {
             println!(
-                "commands: sign-in, accounts, models, http, http-tools, ws, \
-                 ws-tools, decisions, refresh, sign-out"
+                "commands: sign-in, accounts, models, speed-catalog, http, http-tools, ws, \
+                 ws-speed, http-speed, ws-tools, decisions, refresh, sign-out"
             );
             Ok(())
         }
@@ -263,6 +274,82 @@ async fn models(chatgpt: &ChatGpt, account: &AccountId) -> Result<(), Error> {
     }
 }
 
+async fn speed_catalog(
+    chatgpt: &ChatGpt,
+    account: &AccountId,
+) -> Result<(), Error> {
+    let url = chatgpt.config().api_base.join("models")?;
+    let token = chatgpt.access_token(account).await?;
+    let response = http::send(&Tls, &Request::get(url).bearer(&token)).await?;
+    if !response.is_success() {
+        let api = ApiError::from_response(&response);
+        print_api_error(&api);
+        return Err("the model catalog request failed".into());
+    }
+    let body: Value = serde_json::from_slice(&response.body)?;
+    let models = body["models"].as_array().ok_or("missing models array")?;
+    for model in models {
+        let Some(slug) = model["slug"].as_str() else {
+            continue;
+        };
+        println!(
+            "{slug}: visibility={} service_tiers={} default_service_tier={} additional_speed_tiers={}",
+            model["visibility"],
+            model["service_tiers"],
+            model["default_service_tier"],
+            model["additional_speed_tiers"],
+        );
+    }
+    Ok(())
+}
+
+async fn speed_probe(
+    chatgpt: &ChatGpt,
+    args: &Args,
+    http: bool,
+) -> Result<(), Error> {
+    let (tier, expected) =
+        match args.value("tier") {
+            Some("standard") => (None, "default"),
+            Some("fast") => (Some("fast"), "priority"),
+            Some(tier @ ("default" | "priority" | "ultrafast")) => {
+                (Some(tier), tier)
+            }
+            _ => return Err(
+                "pass --tier standard, default, priority, fast, or ultrafast"
+                    .into(),
+            ),
+        };
+    let settings = Settings {
+        model: args.value("model").ok_or("pass --model")?.into(),
+        reasoning: Some(ReasoningEffort::Low),
+        ..Settings::default()
+    };
+    let mut wire = Wire::of_settings(&settings);
+    wire.service_tier = tier.map(str::to_owned);
+    let mut body = Value::Object(
+        body_on(&settings, &wire, vec![user("Reply only with OK.")]).to_map(),
+    );
+    let account = account(chatgpt, args)?;
+    let outcome = if http {
+        body.as_object_mut().expect("an object").remove("type");
+        body["stream"] = true.into();
+        println!("request: {body}");
+        stream_http(chatgpt, &account, &body).await?
+    } else {
+        let mut socket = ws_connect(chatgpt, account).await?;
+        let outcome = ws_turn(&mut socket, body).await?;
+        let _ = socket.close(None).await;
+        outcome
+    };
+    let reported = outcome.service_tier.as_deref().unwrap_or("(absent)");
+    println!(
+        "requested {}: server reported {reported}",
+        tier.unwrap_or("(omitted)")
+    );
+    outcome.verify_speed(expected).map_err(Into::into)
+}
+
 fn report(error: heiko_ai::chatgpt::ChatGptError) -> Result<(), Error> {
     if let heiko_ai::chatgpt::ChatGptError::Api(api) = &error {
         print_api_error(api);
@@ -370,11 +457,25 @@ fn is_terminal(kind: &str) -> bool {
 struct Outcome {
     terminal: Option<String>,
     response_id: Option<String>,
+    service_tier: Option<String>,
     error: Option<Value>,
     function_calls: Vec<Value>,
 }
 
 impl Outcome {
+    fn verify_speed(&self, expected: &str) -> Result<(), String> {
+        if self.terminal.as_deref() != Some("response.completed") {
+            return Err(self.summary());
+        }
+        let reported = self.service_tier.as_deref().unwrap_or("(absent)");
+        if reported != expected {
+            return Err(format!(
+                "expected service tier {expected}, received {reported}"
+            ));
+        }
+        Ok(())
+    }
+
     fn see(&mut self, event: &Value) {
         let kind = event["type"].as_str().unwrap_or_default();
         if kind == "response.output_item.done"
@@ -386,6 +487,9 @@ impl Outcome {
             self.terminal = Some(kind.to_owned());
             self.response_id =
                 event["response"]["id"].as_str().map(str::to_owned);
+            self.service_tier = event["response"]["service_tier"]
+                .as_str()
+                .map(str::to_owned);
             let error = if kind == "error" {
                 event.get("error").cloned().or_else(|| Some(event.clone()))
             } else {
@@ -413,6 +517,44 @@ impl Outcome {
             ));
         }
         text
+    }
+}
+
+#[cfg(test)]
+mod speed_tests {
+    use super::*;
+
+    #[test]
+    fn only_a_completed_response_with_the_expected_tier_verifies_speed() {
+        let mut outcome = Outcome::default();
+        outcome.see(&json!({
+            "type": "response.created", "response": {"service_tier": "priority"},
+        }));
+        assert!(outcome.verify_speed("priority").is_err());
+        outcome.see(&json!({
+            "type": "response.completed", "response": {"service_tier": "default"},
+        }));
+        assert!(outcome.verify_speed("default").is_ok());
+        assert!(outcome.verify_speed("priority").is_err());
+        assert!(outcome.verify_speed("ultrafast").is_err());
+        for tier in ["priority", "ultrafast"] {
+            outcome.see(&json!({
+                "type": "response.completed", "response": {"service_tier": tier},
+            }));
+            assert!(outcome.verify_speed(tier).is_ok());
+        }
+    }
+
+    #[test]
+    fn a_failed_response_or_missing_tier_does_not_verify_speed() {
+        for event in [
+            json!({"type": "response.failed", "response": {"service_tier": "priority"}}),
+            json!({"type": "response.completed", "response": {}}),
+        ] {
+            let mut outcome = Outcome::default();
+            outcome.see(&event);
+            assert!(outcome.verify_speed("priority").is_err());
+        }
     }
 }
 
