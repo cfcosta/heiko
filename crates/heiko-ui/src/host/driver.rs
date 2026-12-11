@@ -1994,7 +1994,9 @@ fn handle_workspace_event(
             project,
             title,
             model,
+            request,
         } => {
+            let request = request.clone();
             let (project, title, model) =
                 (project.clone(), title.clone(), model.clone());
             spawn_host_job(
@@ -2007,7 +2009,8 @@ fn handle_workspace_event(
                     .await
                 },
                 move |(view, _snap), out| {
-                    if let Some(view) = view {
+                    if let Some(mut view) = view {
+                        view.fork_request = request;
                         send_update(out, HostUpdate::Run(Box::new(view)));
                     }
                 },
@@ -2061,15 +2064,18 @@ fn handle_workspace_event(
                 |_, _| {},
             );
         }
-        WorkspaceEvent::DiscardWorkspaceEdits { project } => {
-            let project = project.clone();
+        WorkspaceEvent::DiscardWorkspaceEdits { project, expected } => {
+            let (project, expected) = (project.clone(), expected.clone());
             spawn_host_job(
                 handler,
                 out,
                 async move |host| {
-                    host.discard_project_workspace_edits(&project)
-                        .await
-                        .map(drop)
+                    host.discard_project_workspace_edits(
+                        &project,
+                        expected.as_ref(),
+                    )
+                    .await
+                    .map(drop)
                 },
                 |(), _| {},
                 alert_handler("Could not discard Workspace changes"),
@@ -2153,12 +2159,18 @@ fn handle_workspace_event(
             project,
             repo,
             path,
-            diff_key: _,
+            diff_key,
         } => {
             let (job_project, job_repo, job_path) =
                 (project.clone(), repo.clone(), path.clone());
-            let (project, repo, path) =
+            let (ok_project, ok_repo, ok_path) =
                 (project.clone(), repo.clone(), path.clone());
+            let (err_project, err_repo, err_path, err_diff_key) = (
+                project.clone(),
+                repo.clone(),
+                path.clone(),
+                diff_key.clone(),
+            );
             spawn_host_job(
                 handler,
                 out,
@@ -2174,16 +2186,28 @@ fn handle_workspace_event(
                     send_update(
                         out,
                         HostUpdate::ProjectWorkspaceFileDiff {
-                            project,
-                            repo,
-                            path,
+                            project: ok_project,
+                            repo: ok_repo,
+                            path: ok_path,
                             diff_key,
                             diff,
+                            error: None,
                         },
                     );
                 },
-                |error, _| {
+                move |error, out| {
                     eprintln!("heiko-ui: cannot load Workspace diff: {error}");
+                    send_update(
+                        out,
+                        HostUpdate::ProjectWorkspaceFileDiff {
+                            project: err_project,
+                            repo: err_repo,
+                            path: err_path,
+                            diff_key: err_diff_key,
+                            diff: None,
+                            error: Some(error.to_string()),
+                        },
+                    );
                 },
             );
         }

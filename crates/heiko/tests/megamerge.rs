@@ -872,6 +872,7 @@ fn layer2_mid_turn_queued_route_drains_on_run_end_and_handles_collision_and_canc
     // Discard the conflicting edit so Workspace is clean for Case C.
     h.send(WorkspaceEvent::DiscardWorkspaceEdits {
         project: h.project.clone(),
+        expected: None,
     });
     h.settle();
     assert!(h.snapshot().dirty_files.is_empty());
@@ -1255,6 +1256,7 @@ fn golden_3_workspace_extracts_clean_edits_and_forks_dependent_edits() {
         project: h.project.clone(),
         title: "feat: standalone module".into(),
         model: ModelChoice::default(),
+        request: None,
     });
     h.settle();
 
@@ -1300,6 +1302,7 @@ fn golden_3_workspace_extracts_clean_edits_and_forks_dependent_edits() {
         project: h.project.clone(),
         title: "feat: extend v1 api".into(),
         model: ModelChoice::default(),
+        request: None,
     });
     h.settle();
 
@@ -1945,4 +1948,66 @@ fn update_from_main_reports_real_upstream_lag_when_active_run_is_skipped() {
     );
     assert_eq!(sync.behind_commits, 2);
     assert_eq!(sync.un_rebased_runs, vec![run_active]);
+}
+
+#[test]
+fn stale_discard_confirmation_preserves_new_disk_edits_under_lock() {
+    let mut h = DrivenHarness::single_repo();
+    h.send(WorkspaceEvent::RefreshProjectWorkspace {
+        project: h.project.clone(),
+    });
+    h.settle();
+
+    // 1. User writes `draft.rs` and reviews the snapshot before clicking Discard.
+    let draft_path = h.repo_workspace(REPO_A).join("draft.rs");
+    std::fs::write(&draft_path, "pub fn v1() {}\n").unwrap();
+    h.send(WorkspaceEvent::RefreshProjectWorkspace {
+        project: h.project.clone(),
+    });
+    h.settle();
+    let reviewed = h.snapshot();
+    assert_eq!(reviewed.dirty_files.len(), 1);
+    let expected = reviewed.discard_scope();
+    assert!(
+        expected.repo_identities.contains_key(REPO_A),
+        "snapshot must populate repo_edit_identities for discard binding"
+    );
+
+    // 2. Between confirmation and host execution, a new disk edit lands!
+    let extra_path = h.repo_workspace(REPO_A).join("extra.rs");
+    std::fs::write(&extra_path, "pub fn keep_me() {}\n").unwrap();
+
+    // 3. Stale confirmation must be rejected under op_lock, preserving both edits.
+    h.send(WorkspaceEvent::DiscardWorkspaceEdits {
+        project: h.project.clone(),
+        expected: Some(expected),
+    });
+    h.settle();
+
+    assert_eq!(
+        std::fs::read_to_string(&extra_path).unwrap(),
+        "pub fn keep_me() {}\n",
+        "stale discard confirmation must preserve new disk edits"
+    );
+    let updated = h.snapshot();
+    assert_eq!(updated.dirty_files.len(), 2);
+    assert!(
+        updated
+            .last_notice
+            .as_deref()
+            .unwrap_or_default()
+            .contains("review the latest changes"),
+        "expected stale discard notice, got {:?}",
+        updated.last_notice
+    );
+
+    // 4. Confirming with the fresh scope cleanly discards all edits.
+    let fresh_expected = updated.discard_scope();
+    h.send(WorkspaceEvent::DiscardWorkspaceEdits {
+        project: h.project.clone(),
+        expected: Some(fresh_expected),
+    });
+    h.settle();
+    assert!(h.snapshot().dirty_files.is_empty());
+    assert!(!extra_path.exists());
 }

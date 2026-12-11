@@ -22,13 +22,7 @@ use heiko_ui_data::diff::ChangeKind;
 use heiko_ui_kit_rune::{
     assets::{Icon, icon},
     components,
-    diff::{
-        DiffFileView,
-        file_diff_card,
-        path_label,
-        split_display_path,
-        unified_diff,
-    },
+    diff::{path_label, split_display_path, unified_diff},
     pieces::{self, BtnKind, BtnSize},
     theme::{
         IconSize,
@@ -45,10 +39,12 @@ use heiko_ui_kit_rune::{
 use heiko_ui_plugin::ProjectId;
 use heiko_ui_state::{
     project_workspace::{
+        CombinedDiffLoadState,
         ProjectWorkspaceCombinedFile,
         ProjectWorkspaceConflict,
         ProjectWorkspaceDirtyFile,
         ProjectWorkspaceIntent,
+        ProjectWorkspaceOmittedFile,
         ProjectWorkspaceRun,
         ProjectWorkspaceRunRow,
         ProjectWorkspaceSnapshot,
@@ -56,6 +52,8 @@ use heiko_ui_state::{
         ProjectWorkspaceViewModel,
         ProjectWorkspaceViewState,
         WorkspaceDependencyBlock,
+        WorkspaceExtractOutcome,
+        WorkspaceMoveFeedback,
         WorkspaceOriginSync,
         WorkspacePrimaryAction,
         WorkspaceRunStatus,
@@ -122,6 +120,25 @@ pub(crate) fn workspace_screen(
             vm.last_notice.as_deref().filter(|n| !n.is_empty())
         {
             stack = stack.child(render_notice_strip(notice, t));
+        }
+        if !vm.repo_errors.is_empty() {
+            stack = stack.child(render_repo_errors_banner(&vm.repo_errors, t));
+        }
+        if !vm.omitted_large_files.is_empty() {
+            let has_dirty = !vm.dirty_files.is_empty()
+                || vm.user_commits_above_megamerge > 0;
+            stack = stack.child(render_omitted_files_banner(
+                &vm.omitted_large_files,
+                has_dirty,
+                t,
+            ));
+        }
+        if let Some(feedback) = &vm.move_feedback {
+            stack =
+                stack.child(render_move_feedback_strip(feedback, &vm.runs, t));
+        }
+        if let Some(outcome) = &vm.extract_outcome {
+            stack = stack.child(render_extract_outcome_strip(outcome, t));
         }
 
         // On 390×844 phone screens, keep urgent action surfaces (`Conflicts`
@@ -214,6 +231,27 @@ pub(crate) fn workspace_screen(
     if let Some(notice) = vm.last_notice.as_deref().filter(|n| !n.is_empty()) {
         right_inner = right_inner.child(render_notice_strip(notice, t));
     }
+    if !vm.repo_errors.is_empty() {
+        right_inner =
+            right_inner.child(render_repo_errors_banner(&vm.repo_errors, t));
+    }
+    if !vm.omitted_large_files.is_empty() {
+        let has_dirty =
+            !vm.dirty_files.is_empty() || vm.user_commits_above_megamerge > 0;
+        right_inner = right_inner.child(render_omitted_files_banner(
+            &vm.omitted_large_files,
+            has_dirty,
+            t,
+        ));
+    }
+    if let Some(feedback) = &vm.move_feedback {
+        right_inner = right_inner
+            .child(render_move_feedback_strip(feedback, &vm.runs, t));
+    }
+    if let Some(outcome) = &vm.extract_outcome {
+        right_inner =
+            right_inner.child(render_extract_outcome_strip(outcome, t));
+    }
 
     let surface_el = match vm.surface {
         ProjectWorkspaceSurface::Conflicts => {
@@ -284,13 +322,9 @@ fn view_model_for(s: &RuneShellState) -> ProjectWorkspaceViewModel {
                 if repo_names.is_empty() {
                     ProjectWorkspaceViewState::default().view_model(None)
                 } else {
-                    let placeholder = ProjectWorkspaceSnapshot {
-                        project: proj_id,
-                        repo_names,
-                        ..Default::default()
-                    };
-                    ProjectWorkspaceViewState::default()
-                        .view_model(Some(&placeholder))
+                    ProjectWorkspaceViewState::loading_view_model(
+                        proj_id, repo_names,
+                    )
                 }
             }
         });
@@ -444,7 +478,8 @@ fn render_header(
 
     let mut actions = row().min_w(0.0).flex_wrap().center_y().gap(sp(2.5));
 
-    if vm.surface != ProjectWorkspaceSurface::EmptyNoRepos {
+    if vm.surface != ProjectWorkspaceSurface::EmptyNoRepos && vm.snapshot_loaded
+    {
         actions = actions.child(
             pieces::word("Update from main", t)
                 .key("ws-btn-update-main")
@@ -460,18 +495,25 @@ fn render_header(
 
         // On `Conflicts`, each conflicted file already carries its own
         // file-specific `Open in editor` action directly below.
+        // On `YourChanges`, each dirty file carries an exact-file `Open in editor`
+        // action, so the header action explicitly opens the project.
         if !is_phone && vm.surface != ProjectWorkspaceSurface::Conflicts {
-            let selected_file = vm.selected_file.clone();
+            let (open_label, editor_target) =
+                if vm.surface == ProjectWorkspaceSurface::YourChanges {
+                    ("Open project in editor", None)
+                } else {
+                    ("Open in editor", vm.selected_file.clone())
+                };
             actions = actions.child(
-                pieces::word("Open in editor", t)
+                pieces::word(open_label, t)
                     .key("ws-btn-open-editor")
                     .role("button")
-                    .label("Open in editor")
+                    .label(open_label)
                     .focusable(true)
                     .on_press(move |state: &mut RuneShellState| {
                         state.dispatch_project_workspace(
                             ProjectWorkspaceIntent::ClickOpenInEditor {
-                                file: selected_file.clone(),
+                                file: editor_target.clone(),
                             },
                         );
                     }),
@@ -685,6 +727,286 @@ fn render_notice_strip(notice: &str, t: &Theme) -> El {
     .key("ws-notice")
 }
 
+fn format_byte_size(bytes: u64) -> String {
+    const MIB: f64 = 1024.0 * 1024.0;
+    const KIB: f64 = 1024.0;
+    if bytes as f64 >= MIB {
+        format!("{:.1} MiB", bytes as f64 / MIB)
+    } else if bytes as f64 >= KIB {
+        format!("{:.1} KiB", bytes as f64 / KIB)
+    } else {
+        format!("{bytes} B")
+    }
+}
+
+fn render_repo_errors_banner(
+    repo_errors: &[(String, String)],
+    t: &Theme,
+) -> El {
+    let mut content = col().w_full().min_w(0.0).gap(sp(1.5)).child(
+        row()
+            .w_full()
+            .min_w(0.0)
+            .flex_wrap()
+            .center_y()
+            .justify_between()
+            .gap(sp(2.0))
+            .child(
+                text("Some repositories could not be refreshed")
+                    .font(text_style_weighted(Type::CONTROL, Weight::SEMIBOLD))
+                    .color(t.red)
+                    .wrap(),
+            )
+            .child(
+                pieces::word("Retry", t)
+                    .key("ws-btn-retry-refresh")
+                    .role("button")
+                    .label("Retry")
+                    .focusable(true)
+                    .on_press(|state: &mut RuneShellState| {
+                        state.dispatch_project_workspace(
+                            ProjectWorkspaceIntent::RetryRefresh,
+                        );
+                    }),
+            ),
+    );
+    for (repo, err) in repo_errors {
+        content = content.child(
+            text(format!("{repo}: {err}"))
+                .font(text_style(Type::CAPTION))
+                .color(t.text_soft)
+                .wrap(),
+        );
+    }
+    components::left_rule_strip(t.red, content, t).key("ws-repo-errors")
+}
+
+fn render_omitted_files_banner(
+    omitted: &[ProjectWorkspaceOmittedFile],
+    has_dirty_files: bool,
+    t: &Theme,
+) -> El {
+    let count = omitted.len();
+    let noun = if count == 1 { "file" } else { "files" };
+    let explanation = if has_dirty_files {
+        "Excluded from Workspace actions because they exceed the size limit. Moving or creating a run will only include the tracked changes below."
+    } else {
+        "Excluded from Workspace actions because they exceed the size limit."
+    };
+    let mut content = col()
+        .w_full()
+        .min_w(0.0)
+        .gap(sp(1.25))
+        .child(
+            text(format!("{count} oversized {noun} excluded"))
+                .font(text_style_weighted(Type::CONTROL, Weight::SEMIBOLD))
+                .color(t.text)
+                .wrap(),
+        )
+        .child(
+            text(explanation)
+                .font(text_style(Type::CAPTION))
+                .color(t.text_soft)
+                .wrap(),
+        );
+    for file in omitted {
+        let display = if file.repo.is_empty() {
+            file.path.clone()
+        } else {
+            format!("{}/{}", file.repo, file.path)
+        };
+        content = content.child(
+            text(format!(
+                "{display} ({} > {} limit)",
+                format_byte_size(file.size),
+                format_byte_size(file.max_size),
+            ))
+            .font(text_style(Type::CODE))
+            .color(t.dim)
+            .wrap_anywhere(),
+        );
+    }
+    components::left_rule_strip(t.accent_text, content, t)
+        .key("ws-omitted-files")
+}
+
+fn render_move_feedback_strip(
+    feedback: &WorkspaceMoveFeedback,
+    runs: &[ProjectWorkspaceRunRow],
+    t: &Theme,
+) -> El {
+    match feedback {
+        WorkspaceMoveFeedback::Pending { target_run } => {
+            let target_title = run_title_for(runs, target_run);
+            components::left_rule_strip(
+                t.accent_text,
+                text(format!("Moving changes to {target_title}\u{2026}"))
+                    .font(text_style(Type::CONTROL))
+                    .color(t.text_soft)
+                    .wrap(),
+                t,
+            )
+            .key("ws-move-feedback")
+        }
+        WorkspaceMoveFeedback::Queued {
+            target_run,
+            file_count,
+        } => {
+            let target_title = run_title_for(runs, target_run);
+            let noun = if *file_count == 1 { "file" } else { "files" };
+            components::left_rule_strip(
+                t.accent_text,
+                text(format!(
+                    "Scheduled to move {file_count} {noun} to {target_title} after this turn."
+                ))
+                .font(text_style(Type::CONTROL))
+                .color(t.text_soft)
+                .wrap(),
+                t,
+            )
+            .key("ws-move-feedback")
+        }
+        WorkspaceMoveFeedback::Applied { target_run } => {
+            let target_title = run_title_for(runs, target_run);
+            let open_id = target_run.clone();
+            components::left_rule_strip(
+                t.accent_text,
+                row()
+                    .w_full()
+                    .min_w(0.0)
+                    .flex_wrap()
+                    .center_y()
+                    .justify_between()
+                    .gap(sp(2.0))
+                    .child(
+                        text(format!("Moved changes to {target_title}."))
+                            .font(text_style(Type::CONTROL))
+                            .color(t.text)
+                            .wrap(),
+                    )
+                    .child(
+                        pieces::word("Open run", t)
+                            .key("ws-move-open-run")
+                            .role("button")
+                            .label("Open run")
+                            .focusable(true)
+                            .on_press(move |state: &mut RuneShellState| {
+                                if state.workspace_backed {
+                                    state.navigate_workspace(Route::Run(
+                                        open_id.clone(),
+                                    ));
+                                } else {
+                                    state.apply(ShellAction::Navigate(
+                                        ShellRoute::Run(open_id.0.to_string()),
+                                    ));
+                                }
+                            }),
+                    ),
+                t,
+            )
+            .key("ws-move-feedback")
+        }
+        WorkspaceMoveFeedback::Failed {
+            target_run,
+            message,
+        } => {
+            let target_title = run_title_for(runs, target_run);
+            components::left_rule_strip(
+                t.red,
+                text(format!(
+                    "Could not move changes to {target_title}: {message}"
+                ))
+                .font(text_style(Type::CONTROL))
+                .color(t.red)
+                .wrap(),
+                t,
+            )
+            .key("ws-move-feedback")
+        }
+    }
+}
+
+fn render_extract_outcome_strip(
+    outcome: &WorkspaceExtractOutcome,
+    t: &Theme,
+) -> El {
+    match outcome {
+        WorkspaceExtractOutcome::Pending => components::left_rule_strip(
+            t.accent_text,
+            text("Creating run from changes\u{2026}")
+                .font(text_style(Type::CONTROL))
+                .color(t.text_soft)
+                .wrap(),
+            t,
+        )
+        .key("ws-extract-handoff"),
+        WorkspaceExtractOutcome::Created {
+            run,
+            title,
+            file_count,
+        } => {
+            let open_id = run.clone();
+            let detail = if *file_count > 0 {
+                let noun = if *file_count == 1 { "file" } else { "files" };
+                format!(
+                    "Created run \"{title}\" with {file_count} {noun} (no agent turn started)."
+                )
+            } else {
+                format!(
+                    "Created run \"{title}\" from your changes (no agent turn started)."
+                )
+            };
+            components::left_rule_strip(
+                t.accent_text,
+                row()
+                    .w_full()
+                    .min_w(0.0)
+                    .flex_wrap()
+                    .center_y()
+                    .justify_between()
+                    .gap(sp(2.0))
+                    .child(
+                        text(detail)
+                            .font(text_style(Type::CONTROL))
+                            .color(t.text)
+                            .wrap(),
+                    )
+                    .child(
+                        pieces::word("Open run", t)
+                            .key("ws-extract-open-run")
+                            .role("button")
+                            .label("Open run")
+                            .focusable(true)
+                            .on_press(move |state: &mut RuneShellState| {
+                                if state.workspace_backed {
+                                    state.navigate_workspace(Route::Run(
+                                        open_id.clone(),
+                                    ));
+                                } else {
+                                    state.apply(ShellAction::Navigate(
+                                        ShellRoute::Run(open_id.0.to_string()),
+                                    ));
+                                }
+                            }),
+                    ),
+                t,
+            )
+            .key("ws-extract-handoff")
+        }
+        WorkspaceExtractOutcome::Failed { message } => {
+            components::left_rule_strip(
+                t.red,
+                text(format!("Could not create run: {message}"))
+                    .font(text_style(Type::CONTROL))
+                    .color(t.red)
+                    .wrap(),
+                t,
+            )
+            .key("ws-extract-handoff")
+        }
+    }
+}
+
 fn render_empty_no_repos(
     vm: &ProjectWorkspaceViewModel,
     pad_x: f32,
@@ -744,7 +1066,11 @@ fn render_run_rail(
 ) -> El {
     let is_dirty =
         !vm.dirty_files.is_empty() || vm.user_commits_above_megamerge > 0;
-    let dirty_receipt = if is_dirty {
+    let dirty_receipt = if !vm.snapshot_loaded {
+        text("loading\u{2026}")
+            .font(text_style(Type::CAPTION))
+            .color(t.dim)
+    } else if is_dirty {
         if vm.dirty_added > 0 || vm.dirty_removed > 0 {
             pieces::change_counts(vm.dirty_added, vm.dirty_removed, t)
         } else {
@@ -752,6 +1078,14 @@ fn render_run_rail(
                 .font(text_style(Type::CAPTION))
                 .color(t.accent_text)
         }
+    } else if !vm.repo_errors.is_empty() {
+        text("incomplete")
+            .font(text_style(Type::CAPTION))
+            .color(t.red)
+    } else if !vm.omitted_large_files.is_empty() {
+        text("excluded files")
+            .font(text_style(Type::CAPTION))
+            .color(t.accent_text)
     } else {
         text("clean").font(text_style(Type::CAPTION)).color(t.dim)
     };
@@ -1385,8 +1719,18 @@ fn render_your_changes_surface(
         let multi_repo = vm.repo_names.len() > 1;
         let mut diffs_col = col().w_full().min_w(0.0).gap(sp(3.0));
         for (idx, dirty) in vm.dirty_files.iter().enumerate() {
-            diffs_col = diffs_col
-                .child(render_dirty_file_block(idx, dirty, multi_repo, t));
+            let is_selected = vm
+                .selected_file
+                .as_ref()
+                .is_some_and(|(r, p)| r == &dirty.repo && p == &dirty.path);
+            diffs_col = diffs_col.child(render_dirty_file_block(
+                idx,
+                dirty,
+                multi_repo,
+                is_selected,
+                is_phone,
+                t,
+            ));
         }
         out = out.child(diffs_col);
     }
@@ -1564,7 +1908,15 @@ fn render_routing_controls(
     } else {
         BtnSize::Small
     };
+    let move_pending = matches!(
+        vm.move_feedback,
+        Some(WorkspaceMoveFeedback::Pending { .. })
+    );
     let move_label = match &vm.target_run {
+        Some(target) if move_pending => format!(
+            "Moving to {}\u{2026}",
+            truncate_label(run_title_for(&vm.runs, target), 18)
+        ),
         Some(target) => format!(
             "Move to {}",
             truncate_label(run_title_for(&vm.runs, target), 18)
@@ -1586,18 +1938,28 @@ fn render_routing_controls(
             .key("ws-btn-move-to-run")
     };
 
+    let extract_pending =
+        matches!(vm.extract_outcome, Some(WorkspaceExtractOutcome::Pending));
+    let start_label = if extract_pending {
+        "Creating run\u{2026}"
+    } else {
+        "Create run from changes"
+    };
     let start_btn = if vm.can_start_new_run {
-        pieces::btn("Start new run", BtnKind::Secondary, btn_sz, t)
+        pieces::btn(start_label, BtnKind::Secondary, btn_sz, t)
             .key("ws-btn-start-new-run")
             .focusable(true)
             .on_press(|state: &mut RuneShellState| {
                 let model = state.active_model_choice();
                 state.dispatch_project_workspace(
-                    ProjectWorkspaceIntent::ClickStartNewRun { model },
+                    ProjectWorkspaceIntent::ClickStartNewRun {
+                        model,
+                        request: None,
+                    },
                 );
             })
     } else {
-        pieces::btn_disabled("Start new run", BtnKind::Secondary, btn_sz, t)
+        pieces::btn_disabled(start_label, BtnKind::Secondary, btn_sz, t)
             .key("ws-btn-start-new-run")
     };
 
@@ -1749,32 +2111,69 @@ fn render_dirty_file_block(
     idx: usize,
     dirty: &ProjectWorkspaceDirtyFile,
     multi_repo: bool,
+    is_selected: bool,
+    is_phone: bool,
     t: &Theme,
 ) -> El {
-    if let Some(diff) = &dirty.diff {
-        let mut adjusted;
-        let diff_ref = if multi_repo
-            && !dirty.repo.is_empty()
-            && !diff.path.starts_with(&format!("{}/", dirty.repo))
-        {
-            adjusted = diff.clone();
-            adjusted.path = format!("{}/{}", dirty.repo, dirty.path);
-            &adjusted
-        } else {
-            diff
-        };
-        return file_diff_card(DiffFileView::new(diff_ref), t)
-            .key(format!("ws-dirty-file-{idx}"));
-    }
-
     let display_path = if multi_repo && !dirty.repo.is_empty() {
         format!("{}/{}", dirty.repo, dirty.path)
     } else {
         dirty.path.clone()
     };
 
-    row()
-        .key(format!("ws-dirty-file-{idx}"))
+    let select_target = if is_selected {
+        None
+    } else {
+        Some((dirty.repo.clone(), dirty.path.clone()))
+    };
+
+    let mut right_actions = row()
+        .shrink()
+        .center_y()
+        .gap(sp(2.5))
+        .child(pieces::change_counts(dirty.added, dirty.removed, t));
+    if !is_phone {
+        let open_target = (dirty.repo.clone(), dirty.path.clone());
+        right_actions = right_actions.child(
+            pieces::word("Open in editor", t)
+                .key(format!("ws-dirty-open-{idx}"))
+                .role("button")
+                .label(format!("Open {display_path} in editor"))
+                .focusable(true)
+                .on_press(move |state: &mut RuneShellState| {
+                    state.dispatch_project_workspace(
+                        ProjectWorkspaceIntent::ClickOpenInEditor {
+                            file: Some(open_target.clone()),
+                        },
+                    );
+                }),
+        );
+    }
+
+    let path_btn = row()
+        .key(format!("ws-dirty-select-{idx}"))
+        .role("button")
+        .label(display_path.clone())
+        .focusable(true)
+        .grow(1.0)
+        .min_w(0.0)
+        .center_y()
+        .gap(sp(2.0))
+        .cursor(Cursor::Pointer)
+        .on_press(move |state: &mut RuneShellState| {
+            state.dispatch_project_workspace(
+                ProjectWorkspaceIntent::SelectFile(select_target.clone()),
+            );
+        })
+        .child(
+            text(dirty.kind.letter().to_string())
+                .font(text_style(Type::CODE))
+                .color(change_kind_color(dirty.kind, t))
+                .shrink_by(0.0),
+        )
+        .child(path_label(&display_path, t.text, t));
+
+    let head = row()
         .w_full()
         .min_w(0.0)
         .min_h(size::FILE_HEAD)
@@ -1783,24 +2182,36 @@ fn render_dirty_file_block(
         .center_y()
         .justify_between()
         .gap(sp(2.0))
+        .child(path_btn)
+        .child(right_actions);
+
+    let mut card = col()
+        .key(format!("ws-dirty-file-{idx}"))
+        .w_full()
+        .min_w(0.0)
         .fill(t.card)
-        .border(size::LINE, t.border)
-        .radius(radius::BOX)
-        .child(
-            row()
-                .grow(1.0)
-                .min_w(0.0)
-                .center_y()
-                .gap(sp(2.0))
-                .child(
-                    text(dirty.kind.letter().to_string())
-                        .font(text_style(Type::CODE))
-                        .color(change_kind_color(dirty.kind, t))
-                        .shrink_by(0.0),
-                )
-                .child(path_label(&display_path, t.text, t)),
+        .border(
+            size::LINE,
+            if is_selected {
+                t.accent_border
+            } else {
+                t.border
+            },
         )
-        .child(pieces::change_counts(dirty.added, dirty.removed, t))
+        .radius(radius::BOX)
+        .child(head);
+
+    if let Some(diff) = &dirty.diff {
+        card = card.child(
+            col()
+                .w_full()
+                .min_w(0.0)
+                .border_sides([size::LINE, 0.0, 0.0, 0.0], t.hairline)
+                .child(unified_diff(&diff.unified(), Some(&dirty.path), t)),
+        );
+    }
+
+    card
 }
 
 // ── Right column Surface 3: Combined diff from main ───────────────────────────
@@ -1913,13 +2324,68 @@ fn render_combined_diff_surface(
     }
 
     if vm.visible_combined_files.is_empty() {
-        return out.child(
+        let empty_el = if !vm.snapshot_loaded {
+            row().key("ws-combined-loading").w_full().py(sp(4.0)).child(
+                text("Loading workspace\u{2026}")
+                    .font(text_style(Type::BODY))
+                    .color(t.dim),
+            )
+        } else if vm.total_combined_file_count > 0 {
+            row()
+                .key("ws-combined-no-matches")
+                .w_full()
+                .min_w(0.0)
+                .flex_wrap()
+                .center_y()
+                .gap(sp(2.5))
+                .py(sp(4.0))
+                .child(
+                    text("No files match the current filter.")
+                        .font(text_style(Type::BODY))
+                        .color(t.dim),
+                )
+                .child(
+                    pieces::word("Clear filters", t)
+                        .key("ws-btn-clear-filters")
+                        .role("button")
+                        .label("Clear filters")
+                        .focusable(true)
+                        .on_press(|state: &mut RuneShellState| {
+                            state.dispatch_project_workspace(
+                                ProjectWorkspaceIntent::ClearFilters,
+                            );
+                        }),
+                )
+        } else if !vm.repo_errors.is_empty() {
+            row()
+                .key("ws-combined-incomplete")
+                .w_full()
+                .py(sp(4.0))
+                .child(
+                    text("Workspace status is incomplete while a repository failed to refresh.")
+                        .font(text_style(Type::BODY))
+                        .color(t.dim)
+                        .wrap(),
+                )
+        } else if !vm.omitted_large_files.is_empty() {
+            row()
+                .key("ws-combined-omitted-only")
+                .w_full()
+                .py(sp(4.0))
+                .child(
+                    text("No tracked changes from main. Oversized files listed above are excluded.")
+                        .font(text_style(Type::BODY))
+                        .color(t.dim)
+                        .wrap(),
+                )
+        } else {
             row().w_full().py(sp(4.0)).child(
                 text("Matches main.")
                     .font(text_style(Type::BODY))
                     .color(t.dim),
-            ),
-        );
+            )
+        };
+        return out.child(empty_el);
     }
 
     let show_repo_prefix = vm.repo_names.len() > 1 && vm.repo_filter.is_none();
@@ -1940,7 +2406,7 @@ fn render_combined_diff_surface(
             show_repo_prefix,
             is_selected,
             if is_selected {
-                vm.selected_diff.as_ref()
+                vm.selected_diff_state.as_ref()
             } else {
                 None
             },
@@ -1959,7 +2425,7 @@ fn render_combined_file_entry(
     runs: &[ProjectWorkspaceRunRow],
     show_repo_prefix: bool,
     is_selected: bool,
-    selected_diff: Option<&heiko_ui_data::diff::FileDiff>,
+    selected_diff_state: Option<&CombinedDiffLoadState>,
     is_phone: bool,
     t: &Theme,
 ) -> El {
@@ -2068,9 +2534,88 @@ fn render_combined_file_entry(
         .child(clickable_row);
 
     if is_selected {
-        let diff_el = match selected_diff {
-            Some(diff) => unified_diff(&diff.unified(), Some(&file.path), t),
-            None => row()
+        let retry_repo = file.repo.clone();
+        let retry_path = file.path.clone();
+        let diff_el = match selected_diff_state {
+            Some(CombinedDiffLoadState::Loaded(diff)) => {
+                unified_diff(&diff.unified(), Some(&file.path), t)
+            }
+            Some(CombinedDiffLoadState::Unavailable { reason }) => {
+                let message = reason
+                    .as_deref()
+                    .unwrap_or("Diff preview is unavailable for this file.");
+                row()
+                    .key("ws-combined-diff-unavailable")
+                    .w_full()
+                    .min_w(0.0)
+                    .flex_wrap()
+                    .center_y()
+                    .justify_between()
+                    .gap(sp(2.0))
+                    .px(sp(3.0))
+                    .py(sp(2.0))
+                    .fill(t.well)
+                    .border(size::LINE, t.border)
+                    .radius(radius::BOX)
+                    .child(
+                        text(message.to_owned())
+                            .font(text_style(Type::CAPTION))
+                            .color(t.text_soft)
+                            .wrap(),
+                    )
+                    .child(
+                        pieces::word("Retry", t)
+                            .key("ws-combined-diff-retry")
+                            .role("button")
+                            .label("Retry")
+                            .focusable(true)
+                            .on_press(move |state: &mut RuneShellState| {
+                                state.dispatch_project_workspace(
+                                    ProjectWorkspaceIntent::RetryFileDiff {
+                                        repo: retry_repo.clone(),
+                                        path: retry_path.clone(),
+                                    },
+                                );
+                            }),
+                    )
+            }
+            Some(CombinedDiffLoadState::Failed { message }) => {
+                components::left_rule_strip(
+                    t.red,
+                    row()
+                        .w_full()
+                        .min_w(0.0)
+                        .flex_wrap()
+                        .center_y()
+                        .justify_between()
+                        .gap(sp(2.0))
+                        .child(
+                            text(format!("Could not load diff: {message}"))
+                                .font(text_style(Type::CAPTION))
+                                .color(t.red)
+                                .wrap(),
+                        )
+                        .child(
+                            pieces::word("Retry", t)
+                                .key("ws-combined-diff-retry")
+                                .role("button")
+                                .label("Retry")
+                                .focusable(true)
+                                .on_press(move |state: &mut RuneShellState| {
+                                    state.dispatch_project_workspace(
+                                        ProjectWorkspaceIntent::RetryFileDiff {
+                                            repo: retry_repo.clone(),
+                                            path: retry_path.clone(),
+                                        },
+                                    );
+                                }),
+                        ),
+                    t,
+                )
+                .key("ws-combined-diff-failed")
+            }
+            None | Some(CombinedDiffLoadState::Loading) => row()
+                .key("ws-combined-diff-loading")
                 .w_full()
                 .px(sp(3.0))
                 .py(sp(2.0))

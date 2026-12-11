@@ -893,6 +893,7 @@ impl HeadlessWorkspace {
                 path,
                 diff_key,
                 diff,
+                error,
             } => {
                 let current = self.synced.project_workspaces.get(project);
                 self.project_workspace_views
@@ -904,7 +905,35 @@ impl HeadlessWorkspace {
                         path.clone(),
                         diff_key.clone(),
                         diff.clone(),
+                        error.clone(),
                     );
+            }
+            HostUpdate::Run(view) => {
+                if let Some(req) = view.fork_request.as_deref() {
+                    for view_state in self.project_workspace_views.values_mut()
+                    {
+                        if view_state.on_extracted_run(
+                            &view.id,
+                            &view.title,
+                            Some(req),
+                        ) {
+                            break;
+                        }
+                    }
+                }
+            }
+            HostUpdate::Alert { title, message } => {
+                if title == "Could not move changes to the run" {
+                    for view_state in self.project_workspace_views.values_mut()
+                    {
+                        view_state.on_move_failed(message.clone());
+                    }
+                } else if title == "Could not start a new run from Workspace" {
+                    for view_state in self.project_workspace_views.values_mut()
+                    {
+                        view_state.on_extract_failed(message.clone());
+                    }
+                }
             }
             HostUpdate::Views { answers } => {
                 for (key, built) in answers {

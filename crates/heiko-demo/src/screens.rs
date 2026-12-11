@@ -1871,6 +1871,7 @@ fn open_workspace_clean(ws: &mut HeadlessWorkspace) {
             path: "crates/heiko-ai/src/retry.rs".into(),
             diff_key: (String::new(), String::new()),
             diff: Some(demo_retry_combined_diff()),
+            error: None,
         },
         0,
     );

@@ -456,6 +456,7 @@ mod tests {
                     project: "heiko".into(),
                     title: "feat: next".into(),
                     model: Default::default(),
+                    request: Some("extract-request".into()),
                 },
                 true,
             ),
@@ -478,6 +479,7 @@ mod tests {
             (
                 E::DiscardWorkspaceEdits {
                     project: "heiko".into(),
+                    expected: None,
                 },
                 true,
             ),

@@ -1377,6 +1377,7 @@ fn workspace_screen_renders_all_states_with_zero_overflow_zero_jargon_and_dispat
                 path: "crates/heiko-ai/src/retry.rs".into(),
                 diff_key: (String::new(), String::new()),
                 diff: Some(sample_diff.clone()),
+                error: None,
             },
             3,
         );
@@ -1515,7 +1516,7 @@ fn workspace_screen_renders_all_states_with_zero_overflow_zero_jargon_and_dispat
         }
         assert!(events.iter().any(|ev| matches!(
             ev,
-            WorkspaceEvent::DiscardWorkspaceEdits { project: p } if p == &project
+            WorkspaceEvent::DiscardWorkspaceEdits { project: p, expected: Some(_) } if p == &project
         )));
 
         runner.state_mut().workspace_commit_title.edit =
@@ -1538,6 +1539,17 @@ fn workspace_screen_renders_all_states_with_zero_overflow_zero_jargon_and_dispat
             )),
             "{vp_label}: expected MoveWorkspaceToRun with typed summary, got {events:?}"
         );
+
+        // Resolve the pending Move before exercising Fork from dependency.
+        runner.state_mut().apply_host_update(
+            &HostUpdate::Alert {
+                title: "Could not move changes to the run".into(),
+                message: "target busy".into(),
+            },
+            4,
+        );
+        runner.invalidate();
+        runner.settle();
 
         runner
             .click("ws-dep-fork")
@@ -2648,5 +2660,692 @@ fn cancel_reflects_run_state_prevents_duplicates_and_has_44px_phone_target() {
     assert!(
         phone_runner.state_mut().take_workspace_events().is_empty(),
         "stopped run must never emit Cancel"
+    );
+}
+
+#[test]
+fn workspace_screen_audit_issues_121_through_126() {
+    use heiko_agent::tool::RunId;
+    use heiko_ui_data::diff::{ChangeKind, DiffKind, FileDiff, Hunk, HunkLine};
+    use heiko_ui_plugin::ProjectId;
+    use heiko_ui_state::{
+        catalog::{Catalog, Project, Repo},
+        project_workspace::{
+            ProjectWorkspaceCombinedFile,
+            ProjectWorkspaceDirtyFile,
+            ProjectWorkspaceOmittedFile,
+            ProjectWorkspaceRun,
+            ProjectWorkspaceSnapshot,
+            QueuedWorkspaceRoute,
+            WorkspaceRepoEditIdentity,
+            WorkspaceRunStatus,
+        },
+        route::Route,
+        update::HostUpdate,
+        view::RunView,
+        workspace::WorkspaceEvent,
+    };
+
+    let project = ProjectId("proj-audit".into());
+    let run_a = RunId("run-alpha".into());
+    let run_b = RunId("run-beta".into());
+    let mut catalog = Catalog::default();
+    let mut repo_a = Repo::new("repo-a", "");
+    repo_a.project = project.clone();
+    let mut repo_b = Repo::new("repo-b", "");
+    repo_b.project = project.clone();
+    catalog.projects.push(Project::new(
+        "proj-audit",
+        "Heiko Audit",
+        vec![repo_a.id.clone(), repo_b.id.clone()],
+    ));
+    catalog.repos.push(repo_a);
+    catalog.repos.push(repo_b);
+
+    let runs = vec![
+        ProjectWorkspaceRun {
+            run: run_a.clone(),
+            title: "Alpha run".into(),
+            status: WorkspaceRunStatus::InProgress,
+            running: false,
+            excluded: false,
+            touched_repos: vec!["repo-a".into()],
+            conflicted: false,
+        },
+        ProjectWorkspaceRun {
+            run: run_b.clone(),
+            title: "Beta run".into(),
+            status: WorkspaceRunStatus::InReview,
+            running: false,
+            excluded: false,
+            touched_repos: vec!["repo-b".into()],
+            conflicted: false,
+        },
+    ];
+
+    let sample_diff = FileDiff {
+        path: "same-name.rs".into(),
+        kind: ChangeKind::Modified,
+        hunks: vec![Hunk {
+            header: "@@ -1,1 +1,1 @@".into(),
+            lines: vec![
+                HunkLine {
+                    kind: DiffKind::Removed,
+                    old: Some(1),
+                    new: None,
+                    text: "old".into(),
+                },
+                HunkLine {
+                    kind: DiffKind::Added,
+                    old: None,
+                    new: Some(1),
+                    text: "new".into(),
+                },
+            ],
+        }],
+        added: 1,
+        removed: 1,
+        binary: false,
+        old_mode: None,
+        new_mode: None,
+        truncated: false,
+    };
+
+    let assert_clean_ui = |runner: &RuneScreenRunner, label: &str| {
+        assert!(
+            runner.overflow_boxes().is_empty(),
+            "{label}: overflow {:?}",
+            runner.overflow_boxes()
+        );
+        for b in runner.probed_boxes() {
+            let lower = b.text.to_ascii_lowercase();
+            for banned in [
+                "megamerge",
+                "squash",
+                "rebase",
+                "commit",
+                "queued",
+                "up to date",
+                "in sync",
+            ] {
+                assert!(
+                    !lower.contains(banned),
+                    "{label}: leaked banned term {banned:?} in {:?}",
+                    b.text
+                );
+            }
+        }
+    };
+
+    // ── #122: Loading state before first snapshot ─────────────────────────────
+    let mut state = RuneShellState::new_workspace(1440.0);
+    state.apply_host_update(&HostUpdate::Catalog(Box::new(catalog.clone())), 1);
+    state.navigate_workspace(Route::Workspace);
+    let _ = state.take_workspace_events();
+
+    let mut runner = RuneScreenRunner::new(state, (1440.0, 900.0));
+    runner.settle();
+    assert_clean_ui(&runner, "122/loading");
+    let boxes = runner.probed_boxes();
+    assert!(
+        boxes.iter().any(|b| b.id == "ws-combined-loading"),
+        "expected loading state before first snapshot"
+    );
+    assert!(
+        !boxes.iter().any(|b| b.text.contains("Matches main.")),
+        "loading state must never claim Matches main."
+    );
+    assert!(
+        !boxes.iter().any(|b| b.id == "ws-btn-update-main"),
+        "loading state must not offer dead Update from main action"
+    );
+
+    // ── #122: Repo refresh error beside healthy repo + Retry ──────────────────
+    let error_snap = ProjectWorkspaceSnapshot {
+        project: project.clone(),
+        revision: 1,
+        repo_names: vec!["repo-a".into(), "repo-b".into()],
+        runs: runs.clone(),
+        repo_errors: vec![("repo-b".into(), "disk offline".into())],
+        ..Default::default()
+    };
+    runner.state_mut().apply_host_update(
+        &HostUpdate::ProjectWorkspace(Box::new(error_snap)),
+        2,
+    );
+    runner.invalidate();
+    runner.settle();
+    assert_clean_ui(&runner, "122/repo-error");
+    let boxes = runner.probed_boxes();
+    assert!(boxes.iter().any(|b| b.id == "ws-repo-errors"));
+    assert!(
+        boxes
+            .iter()
+            .any(|b| b.text.contains("repo-b: disk offline"))
+    );
+    assert!(!boxes.iter().any(|b| b.text.contains("Matches main.")));
+    runner
+        .click("ws-btn-retry-refresh")
+        .expect("click Retry refresh");
+    let events = runner.state_mut().take_workspace_events();
+    assert!(events.iter().any(|e| matches!(
+        e,
+        WorkspaceEvent::RefreshProjectWorkspace { project: p } if p == &project
+    )));
+
+    // ── #122: Omitted-only snapshot ───────────────────────────────────────────
+    let omitted_only = ProjectWorkspaceSnapshot {
+        project: project.clone(),
+        revision: 2,
+        repo_names: vec!["repo-a".into(), "repo-b".into()],
+        runs: runs.clone(),
+        omitted_large_files: vec![ProjectWorkspaceOmittedFile {
+            repo: "repo-a".into(),
+            path: "assets/model.bin".into(),
+            size: 2_500_000,
+            max_size: 1_048_576,
+        }],
+        ..Default::default()
+    };
+    runner.state_mut().apply_host_update(
+        &HostUpdate::ProjectWorkspace(Box::new(omitted_only)),
+        3,
+    );
+    runner.invalidate();
+    runner.settle();
+    assert_clean_ui(&runner, "122/omitted-only");
+    let boxes = runner.probed_boxes();
+    assert!(boxes.iter().any(|b| b.id == "ws-omitted-files"));
+    assert!(!boxes.iter().any(|b| b.text.contains("Matches main.")));
+
+    // ── #122: Zero-match filter + Clear filters, and #123: Diff recovery ──────
+    let combined_snap = ProjectWorkspaceSnapshot {
+        project: project.clone(),
+        revision: 3,
+        repo_names: vec!["repo-a".into(), "repo-b".into()],
+        runs: runs.clone(),
+        combined_files: vec![ProjectWorkspaceCombinedFile {
+            repo: "repo-a".into(),
+            path: "same-name.rs".into(),
+            kind: ChangeKind::Modified,
+            added: 1,
+            removed: 1,
+            touched_by: vec![run_a.clone()],
+        }],
+        repo_revisions: [(
+            "repo-a".to_owned(),
+            ("trunk-1".to_owned(), "m-a-3".to_owned()),
+        )]
+        .into_iter()
+        .collect(),
+        ..Default::default()
+    };
+    runner.state_mut().apply_host_update(
+        &HostUpdate::ProjectWorkspace(Box::new(combined_snap)),
+        4,
+    );
+    runner.invalidate();
+    runner.settle();
+
+    runner
+        .click("ws-filter-repo-repo-b")
+        .expect("filter to repo-b with 0 matching files");
+    let boxes = runner.probed_boxes();
+    assert!(boxes.iter().any(|b| b.id == "ws-combined-no-matches"));
+    assert!(!boxes.iter().any(|b| b.text.contains("Matches main.")));
+    runner.click("ws-btn-clear-filters").expect("clear filters");
+    assert!(
+        runner
+            .probed_boxes()
+            .iter()
+            .any(|b| b.id == "ws-combined-file-0")
+    );
+
+    // #123: Select combined file -> no-body reply -> Unavailable + Retry ->
+    // host error -> Failed + Retry -> success, and stale reply ignored.
+    runner
+        .click("ws-combined-file-0")
+        .expect("select combined file");
+    let _ = runner.state_mut().take_workspace_events();
+    assert!(
+        runner
+            .probed_boxes()
+            .iter()
+            .any(|b| b.id == "ws-combined-diff-loading")
+    );
+
+    runner.state_mut().apply_host_update(
+        &HostUpdate::ProjectWorkspaceFileDiff {
+            project: project.clone(),
+            repo: "repo-a".into(),
+            path: "same-name.rs".into(),
+            diff_key: ("trunk-1".into(), "m-a-3".into()),
+            diff: None,
+            error: None,
+        },
+        5,
+    );
+    runner.invalidate();
+    runner.settle();
+    assert_clean_ui(&runner, "123/unavailable");
+    assert!(
+        runner
+            .probed_boxes()
+            .iter()
+            .any(|b| b.id == "ws-combined-diff-unavailable")
+    );
+
+    runner
+        .click("ws-combined-diff-retry")
+        .expect("retry unavailable diff");
+    let retry_ev = runner.state_mut().take_workspace_events();
+    assert!(retry_ev.iter().any(|e| matches!(
+        e,
+        WorkspaceEvent::LoadProjectWorkspaceFileDiff { repo, path, .. }
+            if repo == "repo-a" && path == "same-name.rs"
+    )));
+
+    runner.state_mut().apply_host_update(
+        &HostUpdate::ProjectWorkspaceFileDiff {
+            project: project.clone(),
+            repo: "repo-a".into(),
+            path: "same-name.rs".into(),
+            diff_key: ("trunk-1".into(), "m-a-3".into()),
+            diff: None,
+            error: Some("backend timeout".into()),
+        },
+        6,
+    );
+    runner.invalidate();
+    runner.settle();
+    assert_clean_ui(&runner, "123/failed");
+    assert!(
+        runner
+            .probed_boxes()
+            .iter()
+            .any(|b| b.id == "ws-combined-diff-failed")
+    );
+
+    runner
+        .click("ws-combined-diff-retry")
+        .expect("retry failed diff");
+    let _ = runner.state_mut().take_workspace_events();
+    runner.state_mut().apply_host_update(
+        &HostUpdate::ProjectWorkspaceFileDiff {
+            project: project.clone(),
+            repo: "repo-a".into(),
+            path: "same-name.rs".into(),
+            diff_key: ("trunk-1".into(), "m-a-3".into()),
+            diff: Some(sample_diff.clone()),
+            error: None,
+        },
+        7,
+    );
+    // Late stale reply for old diff_key must not replace Loaded.
+    runner.state_mut().apply_host_update(
+        &HostUpdate::ProjectWorkspaceFileDiff {
+            project: project.clone(),
+            repo: "repo-a".into(),
+            path: "same-name.rs".into(),
+            diff_key: ("trunk-0".into(), "m-a-0".into()),
+            diff: None,
+            error: Some("stale error".into()),
+        },
+        8,
+    );
+    runner.invalidate();
+    runner.settle();
+    assert!(
+        !runner
+            .probed_boxes()
+            .iter()
+            .any(|b| b.id == "ws-combined-diff-failed")
+    );
+
+    // ── #124 + #122 mixed + #121 same-count replacement ───────────────────────
+    let dirty_two_same_name = ProjectWorkspaceSnapshot {
+        project: project.clone(),
+        revision: 4,
+        repo_names: vec!["repo-a".into(), "repo-b".into()],
+        runs: runs.clone(),
+        dirty_files: vec![
+            ProjectWorkspaceDirtyFile {
+                repo: "repo-a".into(),
+                path: "same-name.rs".into(),
+                kind: ChangeKind::Modified,
+                added: 1,
+                removed: 1,
+                diff: Some(sample_diff.clone()),
+            },
+            ProjectWorkspaceDirtyFile {
+                repo: "repo-b".into(),
+                path: "same-name.rs".into(),
+                kind: ChangeKind::Modified,
+                added: 3,
+                removed: 0,
+                diff: None,
+            },
+        ],
+        dirty_added: 4,
+        dirty_removed: 1,
+        omitted_large_files: vec![ProjectWorkspaceOmittedFile {
+            repo: "repo-a".into(),
+            path: "huge.bin".into(),
+            size: 3_000_000,
+            max_size: 1_048_576,
+        }],
+        repo_edit_identities: [
+            (
+                "repo-a".to_owned(),
+                WorkspaceRepoEditIdentity {
+                    megamerge_commit_id: "m-a-4".into(),
+                    wc_commit_id: "wc-a-4".into(),
+                    user_commits_above_megamerge: 0,
+                },
+            ),
+            (
+                "repo-b".to_owned(),
+                WorkspaceRepoEditIdentity {
+                    megamerge_commit_id: "m-b-4".into(),
+                    wc_commit_id: "wc-b-4".into(),
+                    user_commits_above_megamerge: 0,
+                },
+            ),
+        ]
+        .into_iter()
+        .collect(),
+        ..Default::default()
+    };
+    runner.state_mut().apply_host_update(
+        &HostUpdate::ProjectWorkspace(Box::new(dirty_two_same_name)),
+        9,
+    );
+    runner.invalidate();
+    runner.settle();
+    assert_clean_ui(&runner, "124/your-changes");
+    assert!(
+        runner
+            .probed_boxes()
+            .iter()
+            .any(|b| b.id == "ws-omitted-files"),
+        "mixed edits must warn about omitted files before action"
+    );
+
+    // #124: Opening second same-named file (metadata-only card) sends exact repo-b/same-name.rs.
+    runner
+        .click("ws-dirty-open-1")
+        .expect("open second same-name.rs in editor");
+    let open_ev = runner.state_mut().take_workspace_events();
+    assert!(
+        open_ev.iter().any(|e| matches!(
+            e,
+            WorkspaceEvent::OpenProjectInEditor {
+                project: p,
+                file: Some((r, path)),
+            } if p == &project && r == "repo-b" && path == "same-name.rs"
+        )),
+        "expected exact repo-b/same-name.rs target, got {open_ev:?}"
+    );
+
+    // Header editor action with no selected file opens project explicitly (file: None).
+    runner
+        .click("ws-btn-open-editor")
+        .expect("open project in editor");
+    let proj_open_ev = runner.state_mut().take_workspace_events();
+    assert!(proj_open_ev.iter().any(|e| matches!(
+        e,
+        WorkspaceEvent::OpenProjectInEditor { project: p, file: None } if p == &project
+    )));
+
+    // #121: Open discard confirm on 1-file repo-a snapshot, replace with 1-file repo-b snapshot.
+    let one_a = ProjectWorkspaceSnapshot {
+        project: project.clone(),
+        revision: 5,
+        repo_names: vec!["repo-a".into(), "repo-b".into()],
+        runs: runs.clone(),
+        dirty_files: vec![ProjectWorkspaceDirtyFile {
+            repo: "repo-a".into(),
+            path: "a.rs".into(),
+            kind: ChangeKind::Modified,
+            added: 1,
+            removed: 0,
+            diff: None,
+        }],
+        dirty_added: 1,
+        ..Default::default()
+    };
+    runner
+        .state_mut()
+        .apply_host_update(&HostUpdate::ProjectWorkspace(Box::new(one_a)), 10);
+    runner.invalidate();
+    runner.settle();
+    runner
+        .click("ws-btn-discard")
+        .expect("open discard confirm");
+    assert!(
+        runner
+            .probed_boxes()
+            .iter()
+            .any(|b| b.id == "ws-discard-confirm")
+    );
+
+    let one_b = ProjectWorkspaceSnapshot {
+        project: project.clone(),
+        revision: 6,
+        repo_names: vec!["repo-a".into(), "repo-b".into()],
+        runs: runs.clone(),
+        dirty_files: vec![ProjectWorkspaceDirtyFile {
+            repo: "repo-b".into(),
+            path: "b.rs".into(),
+            kind: ChangeKind::Modified,
+            added: 1,
+            removed: 0,
+            diff: None,
+        }],
+        dirty_added: 1,
+        ..Default::default()
+    };
+    runner.state_mut().apply_host_update(
+        &HostUpdate::ProjectWorkspace(Box::new(one_b.clone())),
+        11,
+    );
+    runner.invalidate();
+    runner.settle();
+    assert_clean_ui(&runner, "121/invalidated");
+    assert!(
+        !runner
+            .probed_boxes()
+            .iter()
+            .any(|b| b.id == "ws-discard-confirm"),
+        "same-count replacement must close stale discard confirmation"
+    );
+
+    // ── #125: Pending move blocks duplicate click, recovers from failure ──────
+    runner.state_mut().workspace_commit_title.edit =
+        rune::TextEdit::new("My move summary");
+    runner
+        .click("ws-btn-move-to-run")
+        .expect("first Move to run click");
+    let first_move = runner.state_mut().take_workspace_events();
+    assert_eq!(first_move.len(), 1);
+    assert_clean_ui(&runner, "125/pending-move");
+    assert!(
+        runner
+            .probed_boxes()
+            .iter()
+            .any(|b| b.id == "ws-move-feedback")
+    );
+    // Repeat click before host ack emits nothing.
+    let _ = runner.click("ws-btn-move-to-run");
+    assert!(
+        runner.state_mut().take_workspace_events().is_empty(),
+        "repeat click while move is pending must not emit a duplicate request"
+    );
+
+    // Host failure preserves summary and re-enables Move.
+    runner.state_mut().apply_host_update(
+        &HostUpdate::Alert {
+            title: "Could not move changes to the run".into(),
+            message: "lock timeout".into(),
+        },
+        12,
+    );
+    runner.invalidate();
+    runner.settle();
+    assert_clean_ui(&runner, "125/failed-move");
+    assert_eq!(
+        runner.state().workspace_commit_title.edit.text,
+        "My move summary"
+    );
+
+    // Retry -> host queues it.
+    runner
+        .click("ws-btn-move-to-run")
+        .expect("retry Move to run");
+    assert_eq!(runner.state_mut().take_workspace_events().len(), 1);
+    let mut queued_snap = one_b.clone();
+    queued_snap.revision = 7;
+    queued_snap.queued_route = Some(QueuedWorkspaceRoute {
+        target_run: run_a.clone(),
+        commit_title: "My move summary".into(),
+        file_count: 1,
+    });
+    runner.state_mut().apply_host_update(
+        &HostUpdate::ProjectWorkspace(Box::new(queued_snap)),
+        13,
+    );
+    runner.invalidate();
+    runner.settle();
+    assert_clean_ui(&runner, "125/queued-move");
+
+    // ── #126: Create run from changes handoff, ordering & unrelated run ───────
+    let mut dirty_extract = one_b.clone();
+    dirty_extract.revision = 8;
+    runner.state_mut().apply_host_update(
+        &HostUpdate::ProjectWorkspace(Box::new(dirty_extract)),
+        14,
+    );
+    runner.invalidate();
+    runner.settle();
+    assert!(
+        runner
+            .probed_boxes()
+            .iter()
+            .any(|b| b.text.contains("Create run from changes")),
+        "button must clearly state it creates a run from changes"
+    );
+    runner
+        .click("ws-btn-start-new-run")
+        .expect("click Create run from changes");
+    let extract_events = runner.state_mut().take_workspace_events();
+    let req_id = extract_events
+        .iter()
+        .find_map(|e| match e {
+            WorkspaceEvent::StartRunFromWorkspace { request, .. } => {
+                request.clone()
+            }
+            _ => None,
+        })
+        .expect("StartRunFromWorkspace must carry correlation request id");
+
+    // Concurrent unrelated run must NOT take over Workspace.
+    let unrelated = RunView::new(
+        RunId("run-unrelated".into()),
+        "Unrelated",
+        "coder",
+        "test",
+    );
+    runner
+        .state_mut()
+        .apply_host_update(&HostUpdate::Run(Box::new(unrelated)), 15);
+    assert_eq!(runner.state().route_debug(), "Workspace");
+
+    // Clean snapshot arrives BEFORE matching RunView.
+    let clean_after_extract = ProjectWorkspaceSnapshot {
+        project: project.clone(),
+        revision: 9,
+        repo_names: vec!["repo-a".into(), "repo-b".into()],
+        runs: runs.clone(),
+        ..Default::default()
+    };
+    runner.state_mut().apply_host_update(
+        &HostUpdate::ProjectWorkspace(Box::new(clean_after_extract)),
+        16,
+    );
+
+    // Matching RunView opens the exact created run while still on Workspace.
+    let mut created = RunView::new(
+        RunId("run-created-1".into()),
+        "Extracted work",
+        "coder",
+        "test",
+    );
+    created.fork_request = Some(req_id);
+    runner
+        .state_mut()
+        .apply_host_update(&HostUpdate::Run(Box::new(created)), 17);
+    assert_eq!(
+        runner.state().route_debug(),
+        "Run(RunId(\"run-created-1\"))"
+    );
+
+    // Returning to Workspace shows the direct handoff receipt with link.
+    runner.state_mut().navigate_workspace(Route::Workspace);
+    runner.invalidate();
+    runner.settle();
+    assert_clean_ui(&runner, "126/handoff-receipt");
+    assert!(
+        runner
+            .probed_boxes()
+            .iter()
+            .any(|b| b.id == "ws-extract-handoff")
+    );
+    assert!(
+        runner
+            .probed_boxes()
+            .iter()
+            .any(|b| b.id == "ws-extract-open-run")
+    );
+
+    // Navigating away before matching RunView arrives preserves navigation.
+    let mut dirty_extract2 = one_b;
+    dirty_extract2.revision = 10;
+    runner.state_mut().apply_host_update(
+        &HostUpdate::ProjectWorkspace(Box::new(dirty_extract2)),
+        18,
+    );
+    runner.invalidate();
+    runner.settle();
+    runner
+        .click("ws-btn-start-new-run")
+        .expect("second Create run from changes");
+    let extract_events2 = runner.state_mut().take_workspace_events();
+    let req_id2 = extract_events2
+        .iter()
+        .find_map(|e| match e {
+            WorkspaceEvent::StartRunFromWorkspace { request, .. } => {
+                request.clone()
+            }
+            _ => None,
+        })
+        .expect("second StartRunFromWorkspace request id");
+    runner.state_mut().navigate_workspace(Route::Inbox {
+        done: false,
+        item: None,
+    });
+    let mut created2 = RunView::new(
+        RunId("run-created-2".into()),
+        "Background extract",
+        "coder",
+        "test",
+    );
+    created2.fork_request = Some(req_id2);
+    runner
+        .state_mut()
+        .apply_host_update(&HostUpdate::Run(Box::new(created2)), 19);
+    assert!(
+        runner.state().route_debug().starts_with("Inbox"),
+        "navigating away must not be hijacked when created run arrives, got {}",
+        runner.state().route_debug()
     );
 }

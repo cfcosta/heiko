@@ -353,6 +353,8 @@ pub enum WorkspaceEvent {
         project: heiko_ui_plugin::ProjectId,
         title: String,
         model: ModelChoice,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        request: Option<String>,
     },
     /// Fork `parent_run` with the local edits from `project`'s workspace when
     /// those edits depend on `parent_run` (ADR 0078 §4.3).
@@ -370,9 +372,11 @@ pub enum WorkspaceEvent {
         project: heiko_ui_plugin::ProjectId,
     },
     /// Discard all uncommitted local edits above `project`'s workspace merge
-    /// (ADR 0078 §6).
+    /// (ADR 0078 §6), bound to `expected` when confirmed from the UI.
     DiscardWorkspaceEdits {
         project: heiko_ui_plugin::ProjectId,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        expected: Option<crate::project_workspace::WorkspaceDiscardScope>,
     },
     /// Fetch `origin` and rebase clean idle runs in `project`'s workspace onto
     /// the updated `main` (ADR 0078 §4.1).

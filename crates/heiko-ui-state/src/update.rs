@@ -273,6 +273,8 @@ pub enum HostUpdate {
         #[serde(default)]
         diff_key: (String, String),
         diff: Option<heiko_ui_data::diff::FileDiff>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        error: Option<String>,
     },
 }
 
@@ -871,6 +873,16 @@ mod tests {
             )]
             .into_iter()
             .collect(),
+            repo_edit_identities: [(
+                "api".to_owned(),
+                crate::project_workspace::WorkspaceRepoEditIdentity {
+                    megamerge_commit_id: "m-1".into(),
+                    wc_commit_id: "wc-1".into(),
+                    user_commits_above_megamerge: 1,
+                },
+            )]
+            .into_iter()
+            .collect(),
             omitted_large_files: Vec::new(),
             repo_errors: Vec::new(),
             queued_route: Some(QueuedWorkspaceRoute {
@@ -898,6 +910,15 @@ mod tests {
                 path: "src/lib.rs".into(),
                 diff_key: ("trunk-1".into(), "m-1".into()),
                 diff: Some(diff),
+                error: None,
+            },
+            HostUpdate::ProjectWorkspaceFileDiff {
+                project: ProjectId("proj-1".into()),
+                repo: "api".into(),
+                path: "src/lib.rs".into(),
+                diff_key: ("trunk-1".into(), "m-1".into()),
+                diff: None,
+                error: Some("repository temporarily locked".into()),
             },
         ];
         for update in updates {

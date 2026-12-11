@@ -949,6 +949,27 @@ impl RuneShellState {
                 cache.insert((plugin.clone(), key.clone()), Some(decoded));
             }
         }
+        if let HostUpdate::ProjectWorkspace(snap) = update
+            && snap.dependency_block.is_some()
+            && self.pending_open_fork.as_ref().is_some_and(
+                |(source, project, _)| {
+                    *source == Route::Workspace
+                        && project.as_ref() == Some(&snap.project)
+                },
+            )
+        {
+            self.pending_open_fork = None;
+        }
+        if let HostUpdate::Alert { title, .. } = update
+            && (title == "Could not start a new run from Workspace"
+                || title == "Could not fork from the sibling run")
+            && self
+                .pending_open_fork
+                .as_ref()
+                .is_some_and(|(source, _, _)| *source == Route::Workspace)
+        {
+            self.pending_open_fork = None;
+        }
         if let HostUpdate::Run(view) = update {
             if self.pending_open_fork.as_ref().is_some_and(
                 |(source, project, id)| {
@@ -1249,6 +1270,16 @@ impl RuneShellState {
         intent: ProjectWorkspaceIntent,
     ) {
         if self.workspace_backed {
+            let intent = match intent {
+                ProjectWorkspaceIntent::ClickStartNewRun {
+                    model,
+                    request: None,
+                } => ProjectWorkspaceIntent::ClickStartNewRun {
+                    model,
+                    request: Some(uuid::Uuid::new_v4().to_string()),
+                },
+                other => other,
+            };
             let start = self.pending_workspace_events.len();
             self.update_workspace(|ws| {
                 let Some(proj_id) = resolve_workspace_project_id(ws) else {
@@ -1265,6 +1296,18 @@ impl RuneShellState {
                 } = event
                 {
                     let id = uuid::Uuid::new_v4().to_string();
+                    *request = Some(id.clone());
+                    self.pending_open_fork =
+                        Some((Route::Workspace, Some(project.clone()), id));
+                } else if let WorkspaceEvent::StartRunFromWorkspace {
+                    project,
+                    request,
+                    ..
+                } = event
+                {
+                    let id = request
+                        .clone()
+                        .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
                     *request = Some(id.clone());
                     self.pending_open_fork =
                         Some((Route::Workspace, Some(project.clone()), id));

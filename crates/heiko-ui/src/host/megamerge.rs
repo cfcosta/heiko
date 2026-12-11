@@ -68,7 +68,9 @@ use heiko_ui_state::{
         ProjectWorkspaceSnapshot,
         QueuedWorkspaceRoute,
         WorkspaceDependencyBlock,
+        WorkspaceDiscardScope,
         WorkspaceOriginSync,
+        WorkspaceRepoEditIdentity,
         WorkspaceRunStatus,
     },
     view::{HEIKO_MESSAGE_RECORD, Origin, RunView},
@@ -1407,6 +1409,10 @@ impl Host {
         let mut combined_files = Vec::new();
         let mut repo_revisions: BTreeMap<String, (String, String)> =
             BTreeMap::new();
+        let mut repo_edit_identities: BTreeMap<
+            String,
+            WorkspaceRepoEditIdentity,
+        > = BTreeMap::new();
         let mut omitted_large_files: Vec<ProjectWorkspaceOmittedFile> =
             Vec::new();
         let mut tracked_ignored_by_repo: BTreeMap<String, Vec<String>> =
@@ -1429,6 +1435,14 @@ impl Host {
                     status.trunk_commit_id.clone(),
                     status.megamerge_commit_id.clone(),
                 ),
+            );
+            repo_edit_identities.insert(
+                entry.name.clone(),
+                WorkspaceRepoEditIdentity {
+                    megamerge_commit_id: status.megamerge_commit_id.clone(),
+                    wc_commit_id: status.wc_commit_id.clone(),
+                    user_commits_above_megamerge: status.user_commits_above_m,
+                },
             );
             if !status.tracked_ignored_paths.is_empty() {
                 tracked_ignored_by_repo.insert(
@@ -1664,6 +1678,7 @@ impl Host {
             user_commits_above_megamerge,
             combined_files,
             repo_revisions,
+            repo_edit_identities,
             omitted_large_files,
             repo_errors,
             queued_route,
@@ -1901,10 +1916,15 @@ impl Host {
     }
 
     /// Discards all uncommitted and stacked user edits above `M` (`M..=@`)
-    /// across `project`'s repositories.
+    /// across `project`'s repositories. When `expected` is provided, verifies
+    /// under `op_lock` that every repository's live working-copy and
+    /// saved-change identity still matches what the user confirmed before
+    /// discarding; if anything changed on disk, preserves the new edits and
+    /// publishes a fresh snapshot for review.
     pub async fn discard_project_workspace_edits(
         &self,
         project: &ProjectId,
+        expected: Option<&WorkspaceDiscardScope>,
     ) -> anyhow::Result<ProjectWorkspaceSnapshot> {
         let state = self.project_state(project);
         let _op = state.op_lock.lock().await;
@@ -1913,13 +1933,12 @@ impl Host {
             repos.iter().map(|r| r.id.clone()).collect();
         let _permits = self.lock_repos_sorted(&repo_ids).await;
 
-        state.clear_queued_route();
-        *state.dependency_block.lock().expect("not poisoned") = None;
-        *state.last_notice.lock().expect("not poisoned") = None;
-
         let (metas, included_runs) =
             self.open_project_root_runs_meta(project).await?;
         if repos.is_empty() {
+            state.clear_queued_route();
+            *state.dependency_block.lock().expect("not poisoned") = None;
+            *state.last_notice.lock().expect("not poisoned") = None;
             return Ok(self.publish_project_snapshot(
                 project,
                 &state,
@@ -1928,6 +1947,81 @@ impl Host {
                 &[],
             ));
         }
+
+        if let Some(expected) = expected {
+            let mut live_per_repo = Vec::with_capacity(repos.len());
+            let mut live_identities: BTreeMap<
+                String,
+                WorkspaceRepoEditIdentity,
+            > = BTreeMap::new();
+            let mut live_dirty_paths: Vec<(String, String)> = Vec::new();
+            let mut live_user_commits = 0usize;
+
+            for entry in &repos {
+                let repository = entry.slot.repository().await?;
+                let status = repository
+                    .snapshot_megamerge(
+                        project.clone(),
+                        entry.mm_dir.clone(),
+                        included_runs.clone(),
+                    )
+                    .await?;
+                live_user_commits += status.user_commits_above_m;
+                for change in &status.dirty_changes {
+                    live_dirty_paths
+                        .push((entry.name.clone(), change.path.clone()));
+                }
+                live_identities.insert(
+                    entry.name.clone(),
+                    WorkspaceRepoEditIdentity {
+                        megamerge_commit_id: status.megamerge_commit_id.clone(),
+                        wc_commit_id: status.wc_commit_id.clone(),
+                        user_commits_above_megamerge: status
+                            .user_commits_above_m,
+                    },
+                );
+                live_per_repo.push((entry.clone(), repository, status));
+            }
+
+            live_dirty_paths.sort();
+            let mut expected_dirty_paths: Vec<(String, String)> = expected
+                .dirty_files
+                .iter()
+                .map(|(repo, path, _, _, _)| (repo.clone(), path.clone()))
+                .collect();
+            expected_dirty_paths.sort();
+
+            let scope_matches = if !expected.repo_identities.is_empty() {
+                live_identities == expected.repo_identities
+                    && live_user_commits
+                        == expected.user_commits_above_megamerge
+            } else {
+                live_dirty_paths == expected_dirty_paths
+                    && live_user_commits
+                        == expected.user_commits_above_megamerge
+            };
+
+            if !scope_matches {
+                *state.last_notice.lock().expect("not poisoned") = Some(
+                    "Workspace changes updated after you clicked Discard — review the latest changes before discarding again."
+                        .to_owned(),
+                );
+                return self
+                    .build_and_publish_snapshot(
+                        project,
+                        &state,
+                        &repos,
+                        &metas,
+                        &live_per_repo,
+                        Vec::new(),
+                    )
+                    .await;
+            }
+        }
+
+        state.clear_queued_route();
+        *state.dependency_block.lock().expect("not poisoned") = None;
+        *state.last_notice.lock().expect("not poisoned") = None;
 
         let mut per_repo = Vec::with_capacity(repos.len());
         for entry in &repos {
