@@ -11,15 +11,47 @@ pub mod ui;
 use std::path::Path;
 
 #[cfg(feature = "host")]
-pub use half::{ChatGptHost, Over, not_eligible, plan_models};
+pub use half::{ChatGptHost, Over, not_eligible};
 #[cfg(feature = "host")]
 use heiko_ai::chatgpt::{AccountId, AccountStatus, PlanUsage, Store};
+use heiko_ui_plugin::provider::ModelOption;
 pub use ui::ChatGptUi;
 
 pub const NAME: &str = "heiko-chatgpt";
 
 /// What runs use, said in the picker's footer.
 pub const LABEL: &str = "ChatGPT plan";
+
+/// The ChatGPT plan's model options, for both the host half and UI/demo
+/// callers without the `host` feature.
+pub fn plan_models() -> Vec<ModelOption> {
+    heiko_ai::model::plan_models()
+        .into_iter()
+        .map(|model| {
+            let tier = match heiko_ai::model::family_version(&model.id)
+                .map(|(family, _)| family)
+            {
+                Some("luna") => {
+                    Some(heiko_ui_plugin::provider::ModelTier::Fast)
+                }
+                Some("astra") => {
+                    Some(heiko_ui_plugin::provider::ModelTier::Deep)
+                }
+                _ => Some(heiko_ui_plugin::provider::ModelTier::Balanced),
+            };
+            ModelOption {
+                id: model.id.clone(),
+                name: Some(model.name.clone()),
+                context: model.context_window,
+                reasoning: model.reasoning,
+                efforts: model.efforts.clone(),
+                provider: NAME.to_owned(),
+                provider_label: LABEL.to_owned(),
+                tier,
+            }
+        })
+        .collect()
+}
 
 /// The active ChatGPT account kept in `config` (heiko's config directory),
 /// when it is signed in with plan usage. Reading never makes the store.

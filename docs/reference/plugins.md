@@ -456,12 +456,13 @@ and keeps what the plugin needs on the host. `heiko-plugins` lists the
 plugins, the one place they are named; `heiko-ui` gives each its host
 half (`Registry::host`), installs them, and builds a run's plugins only
 through that registry
-([0030](../decisions/0030-host-halves-are-crates.md)). `heiko-ui-remote`,
-the kernel, names and links none: a process that installs nothing, a
-phone, has none ([0046](../decisions/0046-the-phone-draws-what-the-computer-builds.md)),
-and `tests/core_names_no_plugin.rs` checks that neither its sources
-outside their tests nor heiko-phone's name a plugin crate, a plugin's
-name or its tools, and that neither links one.
+([0030](../decisions/0030-host-halves-are-crates.md)). `heiko-ui-state`
+and `heiko-ui-rune`, the kernel and UI shell, name and link none: a process
+that installs nothing, a phone, has none
+([0046](../decisions/0046-the-phone-draws-what-the-computer-builds.md)),
+and `tests/core_names_no_plugin.rs` checks that neither core sources nor
+heiko-phone's name a plugin crate, a plugin's name or its tools, and that
+neither links one.
 
 A phone draws each plugin view from what the computer builds for it
 (`Workspace::build_view` of a `ViewKey`): it asks for the views it drew
@@ -556,8 +557,9 @@ heiko-luau-plugins the plugins repository.
   (jj-lib, gix), heiko-mcp (rmcp), heiko-tools (the tools). The plugin's crate keeps its records, their fold, its
   views and the shapes they read (`details` modules, heiko-mcp's
   `info`). heiko-direnv keeps its behind a default `host` feature; the rest,
-  which are light, beside their `UiPlugin`. `heiko-ui-remote` depends on
-  no plugin crate at all, so neither it nor a phone links one.
+  which are light, beside their `UiPlugin`. `heiko-ui-state` and
+  `heiko-ui-rune` depend on no plugin crate at all, so neither they nor a
+  phone link one.
 
 - **The fold.** `UiPlugin::State` implements `Fold`: its `Record` is
   the plugin's record enum, `apply(&mut self, record, run)` folds one,
@@ -670,7 +672,7 @@ heiko-luau-plugins the plugins repository.
   scope. What an action, a reply, a command or a key asks goes through
   `view.handle` (`act`, `navigate`, `record`, `set_ui`, `composer`,
   `open_url`, `reveal`, `open`, `copy`, …), and the interface carries
-  it out once the plugin returns. No plugin crate depends on gpui.
+  it out once the plugin returns. No plugin crate depends on Rune or a UI toolkit.
 - **Values.** The interface keeps a plugin's state, data and settings
   as `PluginValue`: its own type once read, JSON only on the wire.
 - **Agent commands' environment.** `HostHalf::launcher(host, repo,
@@ -800,7 +802,7 @@ heiko-luau-plugins the plugins repository.
   rows of the sidebar's Project section, under Repositories.
   Tests: `the_points_at_a_project_are_named_for_it`,
   `at_project_is_keyed_by_the_projects_id` (heiko-ui-plugin),
-  `project_actions` and `repositories` (heiko-ui-remote).
+  `project_actions` and `repositories` (heiko-ui-rune).
 - **Kinds of repository.** `points::REPO_KIND`
   (`Point<AtApp, RepoKind>`) gives the repositories of one kind a
   section of their own, where the Plugins screen lists them under its
@@ -866,12 +868,11 @@ heiko-luau-plugins the plugins repository.
   key in the workspace, as the keymap spells it. Pressing it runs the
   closure with `at.repo`, the repository the sidebar has selected, if
   any; it navigates to a page (`view.handle.navigate`) or asks the
-  host half (`view.handle.act`). heiko-ui-remote binds them in
-  `bind_keys`, after its own, as one `PluginKey { plugin, key }`
-  action each. A key heiko binds
+  host half (`view.handle.act`). `heiko-ui-rune` binds them after its own
+  shortcuts. A key heiko binds
   stays heiko's, and a key an earlier plugin in the registry declared
-  stays that plugin's; the later declaration is dropped, and a key gpui
-  cannot read too, each said on stderr. Memory's ctrl-2 opens the
+  stays that plugin's; the later declaration is dropped, and an unreadable
+  key too, each said on stderr. Memory's ctrl-2 opens the
   selected repository's notes.
 - **The person's model outside a run**
   ([0044](../decisions/0044-memory-imports-what-other-agents-learned.md)).

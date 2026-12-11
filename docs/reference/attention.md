@@ -3,7 +3,7 @@
 With several runs going, the inbox says which need the person, the
 sidebar shows each run's state as its mark, and heiko notifies the
 desktop while its window is not focused. Code:
-`heiko_ui_remote::attention`, `heiko-ui`'s `host/forecast.rs` and
+`heiko_ui_state::attention`, `heiko-ui`'s `host/forecast.rs` and
 `notify.rs`.
 
 ## A chat's state
@@ -61,7 +61,7 @@ confirm (`Waiting::needs_confirmation`); only then has it a mark.
 
 ## The inbox
 
-Each project has one inbox (ADR 0075, `heiko_ui_remote::inbox`), with
+Each project has one inbox (ADR 0075, `heiko_ui_state::inbox`), with
 two tabs. The app opens on it; on a desktop the list is at the left and
 what the selected item is about at the right, and a phone shows the
 list alone and opens an item to its answer.

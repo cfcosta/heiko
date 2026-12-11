@@ -1,17 +1,18 @@
 # heiko
 
-heiko on the computer: the desktop app. It opens `heiko-ui-remote`'s interface,
-starts `heiko-ui`'s host behind it, and links every plugin's host half. With a
-ChatGPT sign-in that allows plan use, it runs a real coding agent in the
-repositories cloned from GitHub. Without one, it opens onboarding to sign in.
+heiko on the computer: the desktop app. It opens `heiko-ui-rune`'s interface
+over `heiko-ui-state`, starts `heiko-ui`'s host behind it, and links every
+plugin's host half. With a ChatGPT sign-in that allows plan use, it runs a
+real coding agent in the repositories cloned from GitHub. Without one, it opens
+onboarding to sign in.
 
 ## What it provides
 
-| Item          | What it is                                                                   |
-| ------------- | ---------------------------------------------------------------------------- |
-| `heiko` (bin) | The app: parses its flags, starts a `Host` when signed in, opens a window    |
-| `plugins`     | Every plugin `heiko-ui-remote` lists, each with its host half, as a Registry |
-| `install`     | Installs `plugins` as the process's, once, before anything starts a host     |
+| Item          | What it is                                                                |
+| ------------- | ------------------------------------------------------------------------- |
+| `heiko` (bin) | The app: parses its flags, starts a `Host` when signed in, opens a window |
+| `plugins`     | Every plugin `heiko-plugins` lists, each with its host half, as a Registry |
+| `install`     | Installs `plugins` as the process's, once, before anything starts a host  |
 
 The binary's flags:
 
@@ -39,11 +40,12 @@ then `"reduce_motion": true` in `interface.json`, then the desktop's
 ## How it fits
 
 It is the top of the stack and nothing depends on it. It builds on
-`heiko-ui` (the host), `heiko-ui-remote` (the interface), `heiko-ui-plugin` (the
-registry) and Rune. `heiko_ui::hosted::halves` gives most plugins their host
-halves. This crate adds the two Luau ones, `heiko-codemode-host` and
-`heiko-luau-plugins-host`, which are linked here and nowhere above, so
-`heiko-ui` builds while Luau's C++ does (ADR 0030).
+`heiko-ui` (the host), `heiko-ui-state` (toolkit-free state), `heiko-ui-rune`
+(the Rune interface), `heiko-plugins` (built-in UI halves), `heiko-ui-plugin`
+(the registry), and Rune, and attaches every plugin's host half
+(`heiko-*-host` crates and `host` features, including Luau) so neither
+`heiko-ui` nor `heiko-ui-state` nor `heiko-ui-rune` depends on concrete
+plugin crates (ADR 0030).
 
 The phone build is a separate crate, `heiko-phone`. It brings its own
 platform, so the desktop windowing dependency is left out on Android.
@@ -68,16 +70,14 @@ plain `cargo run`, both must be on `PATH`.
 ## Testing
 
 The crate's own tests cover CLI parsing and plugin wiring; the host and
-interface suites live in `heiko-ui` and `heiko-ui-remote`:
+interface suites live in `heiko-ui`, `heiko-ui-state`, and `heiko-ui-rune`:
 
 ```sh
-cargo nextest run --release -p heiko -p heiko-ui -p heiko-ui-remote
+cargo nextest run --release -p heiko -p heiko-ui -p heiko-ui-state -p heiko-ui-rune
 ```
 
 ## Further reading
 
 - [crates/heiko-ui/README.md](../heiko-ui/README.md)
-- [crates/heiko-ui-remote/README.md](../heiko-ui-remote/README.md)
-- [docs/decisions/0007-gpui-interface.md](../../docs/decisions/0007-gpui-interface.md)
 - [docs/decisions/0023-main-pushes-with-git-chat-prs-replay-onto-origin.md](../../docs/decisions/0023-main-pushes-with-git-chat-prs-replay-onto-origin.md)
 - [docs/decisions/0030-host-halves-are-crates.md](../../docs/decisions/0030-host-halves-are-crates.md)

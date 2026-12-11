@@ -156,7 +156,7 @@ impl GitHub {
             ),
             SignIn::SignedIn => {
                 session.put("account", json!({ "user": USER }));
-                heiko_tools_host::secrets::SecretStore::new(&secrets)
+                heiko_net::secrets::SecretStore::new(&secrets)
                     .set("github", "demo")
                     .await?;
             }

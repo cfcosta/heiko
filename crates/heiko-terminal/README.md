@@ -28,9 +28,9 @@ does, phones and the web included.
 
 No heiko crate is below it. `heiko-terminal-pty` runs programs under a
 Unix pseudo-terminal on top of it, and `heiko-tools-host` runs
-`exec_command`'s commands through that. `heiko-ui-kit` draws a terminal
-with `TerminalView` and carries the terminal palette in its theme, and
-`heiko-ui-remote` draws command cards with the view.
+`exec_command`'s commands through that. `heiko-ui-kit-rune` and
+`heiko-ui-tree-rune` draw styled terminal snapshots and carry the terminal
+palette in the theme.
 
 `Scroller` is a two-state machine (`statig`): it follows the end, keeping
 its top at the last full page as rows come, or it is pinned at a top row

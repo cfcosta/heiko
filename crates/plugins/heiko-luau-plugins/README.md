@@ -44,10 +44,8 @@ the interface draws. It does not depend on `heiko-codemode` or `heiko-agent`.
 Used by:
 
 - `heiko-luau-plugins-host`, the host half;
-- `heiko-ui-remote`, which registers `LuauPluginsUi` after the
-  repository's rules and the goal, so theirs hold first;
-- `heiko-ui`, which lists the plugins repository (`REPO`) and creates it
-  under `repository::ROOT` with `repository::first_files`.
+- `heiko-plugins`, which registers `LuauPluginsUi` in the built-in plugin list;
+- `heiko-demo`, which loads built-in Luau views for demo screens.
 
 ## Usage
 

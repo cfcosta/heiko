@@ -60,7 +60,7 @@ messages and keeps it again.
   it emits `WorkspaceEvent::Picture { run, picture }` and draws a
   placeholder.
 - The host answers with `HostUpdate::Picture { picture, data, error }`.
-  The window decodes the data with gpui, or shows why it has none.
+  The window decodes the image bytes in Rune, or shows why it has none.
 - A picture still waiting after `pictures::RETRY` (10 seconds) is asked
   for again.
 - The window that sent an image puts it in its cache as it sends.

@@ -592,34 +592,7 @@ impl Provider for Over {
 /// The plan's models, from heiko-ai's model table, one per family, in its
 /// order and named as it names them. Not the account's `GET /v1/models`:
 /// that catalog leaves out models the plan runs.
-pub fn plan_models() -> Vec<ModelOption> {
-    heiko_ai::model::plan_models()
-        .into_iter()
-        .map(|model| {
-            let tier = match heiko_ai::model::family_version(&model.id)
-                .map(|(family, _)| family)
-            {
-                Some("luna") => {
-                    Some(heiko_ui_plugin::provider::ModelTier::Fast)
-                }
-                Some("astra") => {
-                    Some(heiko_ui_plugin::provider::ModelTier::Deep)
-                }
-                _ => Some(heiko_ui_plugin::provider::ModelTier::Balanced),
-            };
-            ModelOption {
-                id: model.id.clone(),
-                name: Some(model.name.clone()),
-                context: model.context_window,
-                reasoning: model.reasoning,
-                efforts: model.efforts.clone(),
-                provider: crate::NAME.to_owned(),
-                provider_label: LABEL.to_owned(),
-                tier,
-            }
-        })
-        .collect()
-}
+pub use crate::plan_models;
 
 #[cfg(test)]
 mod tests {

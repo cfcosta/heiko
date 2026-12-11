@@ -373,7 +373,7 @@ never a token.
   table, `newest_per_family` keeps at most one model per plan family,
   in family order, at its highest version; and today's four pinned.
 - heiko-chatgpt: `plan_usage` unit tests (what a plan refusal says, as the
-  `Stopped` the kernel shows); heiko-ui-remote: `models` unit tests, and
+  `Stopped` the kernel shows); heiko-ui-state: `models` unit tests, and
   workspace tests for
   the composer line, the alerts, the account picker, the
   plan's models in the picker and on the model step, and the not

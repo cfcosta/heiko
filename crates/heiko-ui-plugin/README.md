@@ -35,15 +35,15 @@ only through the registry.
 ## How it fits
 
 It builds on `heiko-agent` (the `Plugin` trait a host half returns),
-`heiko-ai`, `heiko-store` and `heiko-ui-kit`. Every plugin crate under
+`heiko-ai`, `heiko-store` and `heiko-ui-data`. Every plugin crate under
 `crates/plugins` implements its traits: the plugin's own crate holds the
 `UiPlugin` (and the `HostHalf` when it is light), and a `heiko-<plugin>-host`
 crate holds a heavy host half.
 
-`heiko-ui-remote` lists the plugins with `Registry::with`, UI halves only, so
-a phone builds without any host half. `heiko-ui` gives them their host halves
-with `Registry::host` (`heiko_ui::hosted::halves`), and the `heiko` app adds the
-Luau ones.
+`heiko-plugins` lists the plugins with `Registry::with`, UI halves only, so
+neither `heiko-ui-state` nor `heiko-ui-rune` nor `heiko-phone` links any
+plugin crate. The `heiko` binary gives them their host halves with
+`Registry::host` and installs the registry once at startup.
 
 ## Usage
 
@@ -136,9 +136,8 @@ cargo nextest run --release -p heiko-ui-plugin
 ```
 
 The tests are unit tests in `src/` (`registry.rs`, `value.rs`, `host.rs`,
-`services.rs`, `jobs.rs`). heiko-ui's `tests/plugin_services.rs` drives the
-model and jobs on a host, and heiko-ui-remote's `tests/plugin_keys.rs` a
-plugin's keys.
+`services.rs`, `jobs.rs`). `heiko-ui`'s `tests/plugin_services.rs` drives the
+model and jobs on a host.
 
 ## Further reading
 

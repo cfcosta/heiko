@@ -1,10 +1,11 @@
 # heiko-ui
 
 heiko on the computer: the host that runs coding agents in repositories
-cloned from the forge (heiko-github fills its slot), drives `heiko-ui-remote`'s interface, and mirrors it to
-the phones heiko-phones pairs with it. The interface itself (the workspace, its screens,
-the plugins' views) lives in `heiko-ui-remote`; this crate is everything
-behind it that runs agents, signs in, clones, lands, pushes and notifies.
+cloned from the forge (heiko-github fills its slot), drives `heiko-ui-state`'s
+workspace, and mirrors it to the phones heiko-phones pairs with it. The
+toolkit-free interface state lives in `heiko-ui-state` and the Rune shell lives
+in `heiko-ui-rune`; this crate is everything behind them that runs agents,
+signs in, clones, lands, pushes and notifies.
 It is a library: the `heiko` app (`crates/heiko`) is the binary.
 
 ## What it provides
@@ -13,7 +14,7 @@ It is a library: the `heiko` app (`crates/heiko`) is the binary.
 | ------------- | -------------------------------------------------------------------------------------------------------- |
 | `host`        | `Host`, the wiring for a real coding agent, and `HostConfig`; it starts signed out or in                 |
 | `host::queue` | A run's landing queue for its sub-agents: `Lane` decides, the host acts                                  |
-| `hosted`      | The plugins' host halves: `halves` gives them to `heiko-ui-remote`'s plugins, `install` once             |
+| `hosted`      | Helpers for initializing and driving the plugins installed in `heiko_ui_state::plugins::registry()`      |
 | `accounts`    | `Credentials`: where sign-ins are kept; heiko-chatgpt signs in                                           |
 | `mirror`      | The window as phones mirror it: what crosses, what a phone may ask, the `heiko.app` service              |
 | `notify`      | When to notify while the window is not focused (`Notifier`), through the `heiko.notify` slot (`Slotted`) |
@@ -49,19 +50,14 @@ is newly signed in.
 
 ## How it fits
 
-It builds on `heiko-agent`, `heiko-ai`, `heiko-store` and `heiko-store-sqlite`,
-`heiko-remote`, `heiko-ui-kit`, `heiko-ui-plugin`, `heiko-ui-remote`, and on every
-plugin. It is the host half's user: `hosted::halves` gives each plugin
-`heiko-ui-remote` lists its host half (`heiko-tools-host`, `heiko-vcs-host`,
-`heiko-mcp-host`, and the light
-ones in the plugins' own crates). The Luau plugins' halves
-(`heiko-codemode-host`, `heiko-luau-plugins-host`) are left out so this crate
-builds while Luau's C++ does; the `heiko` app adds them.
+It builds on `heiko-agent`, `heiko-ai`, `heiko-store`, `heiko-crdt`,
+`heiko-remote`, `heiko-sub-agents`, `heiko-ui-data`, `heiko-ui-plugin`, and
+`heiko-ui-state`. It depends on no concrete plugin crate and no UI toolkit:
+the composition root (`crates/heiko`) installs `heiko-plugins` with every
+plugin's host half into `heiko_ui_state::plugins`, and `heiko-ui` talks to
+them solely through `Registry` and slots.
 
-It turns on the `terminal` feature of `heiko-tools` and `heiko-tools-host`, so
-`bash` runs under a pseudo-terminal.
-
-Only `crates/heiko` depends on it.
+`crates/heiko` and `crates/heiko-demo` depend on it.
 
 ## Usage
 

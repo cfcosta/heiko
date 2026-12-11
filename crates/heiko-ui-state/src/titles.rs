@@ -49,6 +49,7 @@ mod tests {
     /// command.
     #[test]
     fn a_goal_is_titled_by_its_condition() {
+        crate::plugins::test_fixtures::install();
         let goal = "/goal --continuations 3 all tests pass";
         assert_eq!(task(goal), "all tests pass");
         assert_eq!(placeholder(goal), "all tests pass");

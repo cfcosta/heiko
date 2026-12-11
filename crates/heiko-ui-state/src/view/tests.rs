@@ -11,6 +11,13 @@ mod cases {
     use serde_json::json;
 
     use super::super::*;
+    use crate::plugins::test_fixtures::{
+        self,
+        FAKE_STORE,
+        FAKE_VIEW,
+        FakeStoreState,
+        FakeViewRecord,
+    };
 
     fn run() -> RunId {
         RunId(Arc::from("r1"))
@@ -31,9 +38,9 @@ mod cases {
         let steps = tc.draw(gs::vecs(hegel::tuples!(
             gs::booleans(),
             gs::sampled_from(vec![
-                heiko_luau_plugins::names::GOAL,
-                "heiko-constitution",
-                heiko_luau_plugins::names::REASONING,
+                "fake-goal",
+                "fake-constitution",
+                "fake-reasoning",
             ]),
             // Multiples of 1/1024, so sums are exact.
             gs::integers::<u32>()
@@ -64,34 +71,30 @@ mod cases {
         assert_eq!(view.usage.plugin_cost, charged);
     }
 
-    /// What fast-compaction's view says of a pruned `exec_command`
-    /// output: its card's cut.
-    fn output_cut() -> Value {
-        json!({ "calls": { "c1": { "cut": {
-            "kept": 212, "lines": 4810,
-            "archive": "/data/heiko/repos/app/archive/heiko-output-1.txt",
-            "tokens_before": 12000, "tokens_after": 900, "cost": 0.0
-        } } } })
+    fn sample_cut() -> OutputCut {
+        OutputCut {
+            kept: 212,
+            lines: 4810,
+            archive: "/data/heiko/repos/app/archive/heiko-output-1.txt".into(),
+            tokens_before: 12_000,
+            tokens_after: 900,
+            cost: 0.0,
+        }
     }
 
-    /// What a Luau plugin, `rules`, reports drawing `drawn` (ADR 0050):
-    /// heiko-luau-plugins' record of its view.
-    fn luau_view(drawn: Value) -> RunEvent {
-        let record = heiko_luau_plugins::Record::View {
-            plugin: "rules".into(),
-            view: drawn,
-        };
+    fn fake_view_report(record: FakeViewRecord) -> RunEvent {
         RunEvent::PluginReport {
             run: run(),
-            plugin: heiko_luau_plugins::NAME.into(),
+            plugin: FAKE_VIEW.into(),
             body: serde_json::to_value(record).unwrap(),
         }
     }
 
-    /// An output a plugin's view says it cut shows so on its card; one
+    /// An output a plugin's fold says it cut shows so on its card; one
     /// it does not name stays as it was.
     #[test]
     fn a_pruned_output_shows_on_its_card() {
+        test_fixtures::install();
         let mut view = view();
         view.apply(&RunEvent::ToolStart {
             run: run(),
@@ -100,7 +103,10 @@ mod cases {
             args: json!({"cmd": "cargo build"}),
             parent: None,
         });
-        view.apply(&luau_view(output_cut()));
+        view.apply(&fake_view_report(FakeViewRecord::Cut {
+            call: "c1".into(),
+            cut: sample_cut(),
+        }));
         view.apply(&RunEvent::ToolEnd {
             run: run(),
             call_id: "c1".into(),
@@ -128,7 +134,7 @@ mod cases {
             args: json!({"cmd": "cargo build"}),
             parent: None,
         });
-        view.apply(&luau_view(json!({ "calls": {} })));
+        view.apply(&fake_view_report(FakeViewRecord::Noop));
         let Some(Item::Tool(card)) = view.items.last() else {
             panic!("a card")
         };
@@ -137,6 +143,7 @@ mod cases {
 
     #[test]
     fn a_pruned_output_shows_on_its_card_from_history() {
+        test_fixtures::install();
         let message = |value: Value| -> Message {
             serde_json::from_value(value).unwrap()
         };
@@ -163,13 +170,11 @@ mod cases {
                     "role": "user", "content": "fix the build", "timestamp": 0
                 }))),
                 Stored::Record {
-                    plugin: heiko_luau_plugins::NAME.into(),
-                    body: serde_json::to_value(
-                        heiko_luau_plugins::Record::View {
-                            plugin: "heiko-fast-compaction".into(),
-                            view: output_cut(),
-                        },
-                    )
+                    plugin: FAKE_VIEW.into(),
+                    body: serde_json::to_value(FakeViewRecord::Cut {
+                        call: "c1".into(),
+                        cut: sample_cut(),
+                    })
                     .unwrap(),
                 },
                 Stored::Message(assistant(
@@ -204,6 +209,7 @@ mod cases {
     /// is out of the context, a kept call is not.
     #[test]
     fn a_pruning_pass_marks_its_calls() {
+        test_fixtures::install();
         let mut view = view();
         for (call, turn) in [("c1", 1), ("c2", 2)] {
             view.apply(&RunEvent::ToolStart {
@@ -226,12 +232,13 @@ mod cases {
                 usage: Usage::default(),
             });
         }
-        view.apply(&luau_view(json!({
-            "calls": { "c1": { "dropped": "result" } }
-        })));
+        view.apply(&fake_view_report(FakeViewRecord::Dropped {
+            call: "c1".into(),
+            dropped: Dropped::Result,
+        }));
         view.apply(&RunEvent::ContextRewritten {
             run: run(),
-            plugin: heiko_luau_plugins::NAME.into(),
+            plugin: FAKE_VIEW.into(),
             tokens_before: 2000,
             tokens_after: 1100,
             trigger: Trigger::TurnEnd,
@@ -251,10 +258,11 @@ mod cases {
         assert_eq!(*tokens, Some((2000, 1100)));
     }
 
-    /// A Luau plugin's view marks the calls it decided on, and the mark
+    /// A plugin's fold marks the calls it decided on, and the mark
     /// outlasts the call's end; a stop it held is its one note, not two.
     #[test]
     fn a_luau_plugins_verdicts_mark_their_calls_and_answers() {
+        test_fixtures::install();
         let mut view = view();
         view.apply(&RunEvent::ToolStart {
             run: run(),
@@ -263,9 +271,10 @@ mod cases {
             args: serde_json::json!({"path": "a", "content": "maybe"}),
             parent: None,
         });
-        view.apply(&luau_view(serde_json::json!({
-            "calls": { "c1": { "mark": "flagged" } }
-        })));
+        view.apply(&fake_view_report(FakeViewRecord::Mark {
+            call: "c1".into(),
+            mark: CardMark::Flagged,
+        }));
         view.apply(&RunEvent::ToolEnd {
             run: run(),
             call_id: "c1".into(),
@@ -280,17 +289,16 @@ mod cases {
         assert_eq!(
             card.state,
             ToolState::Flagged {
-                plugin: heiko_luau_plugins::NAME.into(),
+                plugin: FAKE_VIEW.into(),
             }
         );
         // A held answer is one note, not two.
-        view.apply(&luau_view(serde_json::json!({
-            "calls": { "c1": { "mark": "flagged" } },
-            "notes": { "c0": { "piece": "text", "text": "held the stop" } },
-        })));
+        view.apply(&fake_view_report(FakeViewRecord::Note {
+            key: "c0".into(),
+        }));
         view.apply(&RunEvent::Continued {
             run: run(),
-            plugin: heiko_luau_plugins::NAME.into(),
+            plugin: FAKE_VIEW.into(),
             message: "Your answer breaks rule R6".into(),
         });
         let notes = view
@@ -438,17 +446,18 @@ mod cases {
         assert_eq!((tool_starts, nested_starts), (3, calls.len()));
     }
 
-    /// Codemode's store writes fold into its state alike live and from
-    /// a stored run's records.
+    /// A plugin's state writes fold alike live and from a stored run's
+    /// records.
     #[test]
     fn codemode_store_folds_live_and_from_history() {
-        let record = json!({ "kind": "store", "set": { "a": 1, "b": [2] }, "delete": [] });
-        let deleted = json!({ "kind": "store", "set": {}, "delete": ["a"] });
+        test_fixtures::install();
+        let record = json!({ "set": { "a": 1, "b": [2] }, "delete": [] });
+        let deleted = json!({ "set": {}, "delete": ["a"] });
         let mut live = view();
         for body in [&record, &deleted] {
             live.apply(&RunEvent::PluginReport {
                 run: run(),
-                plugin: heiko_codemode::PLUGIN.into(),
+                plugin: FAKE_STORE.into(),
                 body: body.clone(),
             });
         }
@@ -458,13 +467,13 @@ mod cases {
             "coder",
             "gpt-5.5",
             &[record, deleted].map(|body| Stored::Record {
-                plugin: heiko_codemode::PLUGIN.into(),
+                plugin: FAKE_STORE.into(),
                 body,
             }),
         );
-        let state = |view: &RunView| -> heiko_codemode::ui::State {
+        let state = |view: &RunView| -> FakeStoreState {
             serde_json::from_value(
-                view.plugin_states[heiko_codemode::PLUGIN].json().clone(),
+                view.plugin_states[FAKE_STORE].json().clone(),
             )
             .unwrap()
         };
@@ -479,6 +488,7 @@ mod cases {
     /// package that blocked the call, and places no anchor.
     #[test]
     fn a_restated_verdict_names_its_plugin() {
+        test_fixtures::install();
         let mut view = view();
         view.apply(&RunEvent::ToolStart {
             run: run(),
@@ -488,12 +498,15 @@ mod cases {
             parent: None,
         });
         let anchors = view.items.len();
-        let RunEvent::PluginReport { body, .. } = luau_view(json!({
-            "calls": { "c1": { "mark": "blocked", "reason": "rule R1" } }
-        })) else {
-            unreachable!()
-        };
-        view.restate(heiko_luau_plugins::NAME, &[body]);
+        let body = serde_json::to_value(FakeViewRecord::Mark {
+            call: "c1".into(),
+            mark: CardMark::Blocked {
+                reason: "rule R1".into(),
+                by: Some("rules".into()),
+            },
+        })
+        .unwrap();
+        view.restate(FAKE_VIEW, &[body]);
         let card = view.tool("c1").unwrap();
         assert!(matches!(
             &card.state,
@@ -509,6 +522,7 @@ mod cases {
     /// context rewrite cannot drop it.
     #[test]
     fn a_nested_calls_verdict_marks_its_row() {
+        test_fixtures::install();
         let mut view = view();
         view.apply(&RunEvent::ToolStart {
             run: run(),
@@ -524,20 +538,24 @@ mod cases {
             args: json!({"cmd": "rm -rf /"}),
             parent: Some("c1".into()),
         });
-        view.apply(&luau_view(json!({
-            "calls": { "c1/1": { "mark": "blocked", "reason": "rule R1" } }
-        })));
+        view.apply(&fake_view_report(FakeViewRecord::Mark {
+            call: "c1/1".into(),
+            mark: CardMark::Blocked {
+                reason: "rule R1".into(),
+                by: Some("rules".into()),
+            },
+        }));
         let card = view.tool("c1").unwrap();
         assert_eq!(card.state, ToolState::Running);
         let marks: Vec<_> = card.data.marks_of("c1/1").collect();
         assert_eq!(marks.len(), 1);
-        assert_eq!(marks[0].plugin, heiko_luau_plugins::NAME);
+        assert_eq!(marks[0].plugin, FAKE_VIEW);
         assert!(matches!(marks[0].mark, CardMark::Blocked { .. }));
         {
             use heiko_ui_plugin::RunCx as _;
             let mut folding = Folding {
                 view: &mut view,
-                plugin: heiko_luau_plugins::NAME,
+                plugin: FAKE_VIEW,
                 anchors: true,
                 effects: Vec::new(),
             };
@@ -648,8 +666,16 @@ mod cases {
         let card = view.tool("c1").expect("card");
         assert_eq!(card.summary, "retry.rs");
         assert!(matches!(card.state, ToolState::Done { .. }));
-        // heiko-tools draws the diff the result carries.
-        let lines = heiko_tools::ui::diff_of(&card.data).expect("a diff");
+        // The diff the tool result carried is preserved on the card's details.
+        let diff = card
+            .data
+            .result
+            .as_ref()
+            .and_then(|result| result.details.as_ref())
+            .and_then(|details| details.get("diff"))
+            .and_then(Value::as_str)
+            .expect("a diff");
+        let lines = heiko_ui_data::diff::parse(diff);
         assert_eq!(heiko_ui_data::diff::stat(&lines), "+2 −1");
         assert_eq!(lines.len(), 3);
         assert_eq!(lines[0].kind, DiffKind::Removed);
@@ -874,7 +900,7 @@ mod cases {
         // A summary replaced what came before it; an estimate over the
         // count is scaled down to it.
         view.items.push(Item::Rewrite {
-            plugin: heiko_luau_plugins::names::COMPACTION.into(),
+            plugin: "fake-compaction".into(),
             tokens: Some((5_000, 100)),
             key: None,
             idle: false,

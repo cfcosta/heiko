@@ -47,11 +47,11 @@ Used by:
 - `heiko-codemode-host`, the host half;
 - `heiko-luau-plugins-host`, which loads a Luau plugin's files as codemode
   module definitions;
-- `heiko-ui-remote`, which registers `CodemodeUi` in the plugin list;
-- `heiko-ui`, whose demo draws codemode cards;
+- `heiko-plugins`, which registers `CodemodeUi` in the plugin list;
+- `heiko-demo`, whose demo draws codemode cards;
 - `heiko-codemode-eval` (`crates/evals`).
 
-`CodemodeUi` is registered last in `heiko_ui_remote::plugins`. Codemode's
+`CodemodeUi` is registered last in `heiko_plugins::plugins`. Codemode's
 `start` lists the signatures of the tools in the run's plan, so a plugin
 that adds tools in its own `start`, such as heiko-mcp, must come before it.
 

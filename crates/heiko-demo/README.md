@@ -1,7 +1,7 @@
 # heiko-demo
 
-heiko's demo: a scripted session over the real interface (heiko-ui-remote)
-and the plugins' real host halves, with no agent and no network. The
+heiko's demo: a scripted session over the real interface (`heiko-ui-state` and
+`heiko-ui-rune`) and the plugins' demo/host data, with no agent and no network. The
 `heiko` app opens it with `--demo` (and `--open <screen>` for one of
 `SCREENS`); heiko-ui's tests drive the interface with it, and the README's
 screenshots are taken from it.

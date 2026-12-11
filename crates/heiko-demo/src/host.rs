@@ -188,7 +188,18 @@ impl DemoHost {
         let built_in = runtime
             .block_on(heiko_luau_plugins_host::built_in::loaded())
             .map_err(anyhow::Error::msg)?;
-        let hosted = runtime.block_on(hosted::host_all(&cx));
+        let hosted = runtime.block_on(async {
+            let mut hosted = Vec::new();
+            for plugin in heiko_ui_state::plugins::registry().plugins() {
+                if let Ok(state) = plugin.host(&cx).await {
+                    hosted.push(Hosted {
+                        plugin: plugin.clone(),
+                        state: Arc::new(state),
+                    });
+                }
+            }
+            hosted
+        });
         Ok(Self {
             cx,
             hosted,
@@ -248,7 +259,7 @@ impl DemoHost {
         );
         plugins.extend(registered);
         for plugin in &mut plugins {
-            if plugin.name == heiko_mcp_host::NAME {
+            if plugin.name == heiko_mcp::NAME {
                 let servers = heiko_mcp::demo::servers();
                 let connected = servers
                     .servers
@@ -405,7 +416,7 @@ impl DemoHost {
             // that started them would see them.
             if repo.name == "heiko-agent" {
                 repo.plugins.insert(
-                    heiko_mcp_host::NAME.to_owned(),
+                    heiko_mcp::NAME.to_owned(),
                     PluginValue::typed(heiko_mcp::demo::servers()),
                 );
                 // It has an `.envrc`, as the real one does, and direnv

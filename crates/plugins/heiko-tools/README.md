@@ -35,10 +35,9 @@ This is the interface half (decisions 0006, 0017, 0030). Its partner is
 workspace and re-exports `details` and `artifact_grant`.
 
 - Builds on `heiko-agent`, `heiko-ai`, `heiko-ui-plugin` (the `UiPlugin` and
-  `Fold` traits), `heiko-ui-kit` (theme, diffs, syntax) and, with the
-  `terminal` feature, `heiko-terminal`.
-- Used by `heiko-ui-remote`, which lists `heiko_tools::ui::ToolsUi` among
-  the plugins a phone runs, by `heiko-ui`, and by `heiko-tools-host`.
+  `Fold` traits), and `heiko-ui-data` (theme, diffs, syntax).
+- Used by `heiko-plugins` (which lists `heiko_tools::ui::ToolsUi`), by
+  `heiko-demo`, and by `heiko-tools-host`.
 
 ## Usage
 
@@ -60,7 +59,7 @@ A host then gives it its half, in its place, with
 | `terminal` | off     | Draws command output as a terminal through `heiko-terminal` (libghostty-vt): `ui::term_card` |
 
 Without `terminal`, command cards show the last lines of the output and
-`heiko-terminal` is not built. `heiko-ui` and `heiko-ui-remote` turn it on.
+`heiko-terminal` is not built.
 
 ## Testing
 

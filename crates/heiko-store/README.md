@@ -49,7 +49,7 @@ The main `Backend` methods:
 
 `heiko-store` depends on no other heiko crate. `heiko-store-sqlite` implements
 `Backend`. `heiko-agent` writes every run through a `Store`, and `heiko-ui`,
-`heiko-ui-plugin`, `heiko-ui-remote` and the evals read from one. Most plugin
+`heiko-ui-plugin`, `heiko-ui-state` and the evals read from one. Most plugin
 crates use it in their tests.
 
 ## Usage

@@ -51,9 +51,9 @@ has no heiko-agent or rmcp dependency.
 Used by:
 
 - `heiko-mcp-host`, the host half;
-- `heiko-ui-remote`, which registers `McpUi` before `CodemodeUi`, so the
+- `heiko-plugins`, which registers `McpUi` before `CodemodeUi`, so the
   direct tools heiko-mcp adds in `start` get Luau signatures;
-- `heiko-ui`, with the `demo` feature.
+- `heiko-demo`, with the `demo` feature.
 
 ## Usage
 

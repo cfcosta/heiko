@@ -53,7 +53,7 @@ SQLite; pass it any `Store`, usually from `heiko_store_sqlite::open`.
 Every plugin crate builds on it, the interface halves (such as
 `heiko-tools`, `heiko-vcs`, `heiko-codemode`) for its types and the host halves
 (such as `heiko-tools-host`, `heiko-vcs-host`, `heiko-mcp-host`) for the
-`Plugin` trait they implement. `heiko-ui`, `heiko-ui-plugin`, `heiko-ui-remote`
+`Plugin` trait they implement. `heiko-ui`, `heiko-ui-plugin`, `heiko-ui-state`
 and the evals run agents with it.
 
 ## Usage
@@ -120,7 +120,7 @@ and parses it. `Agent::as_tool` makes an agent a tool for another one.
 | ------- | ---------------------------------------------------------------------------------- |
 | `serde` | Serializes run events and tool outputs, for interfaces that carry them over a wire |
 
-`heiko-ui`, `heiko-ui-plugin`, `heiko-ui-remote`, `heiko-codemode` and
+`heiko-ui`, `heiko-ui-plugin`, `heiko-ui-state`, `heiko-codemode` and
 `heiko-codemode-host` turn it on.
 
 ## Testing

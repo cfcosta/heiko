@@ -509,6 +509,7 @@ mod tests {
 
     /// The plugins only the computer may reach, and one a phone may.
     fn plugins() -> (Vec<String>, String) {
+        crate::plugins::test_fixtures::install();
         let names = || {
             crate::plugins::registry()
                 .plugins()
@@ -725,13 +726,14 @@ mod tests {
         String::from_utf8_lossy(&bytes).into_owned()
     }
 
-    /// A snapshot's runs carry no state of heiko-chatgpt's, a plugin
-    /// only the computer may reach: the property found its sign-in in
-    /// a run's plugin states.
+    /// A snapshot's runs carry no state of a computer-only plugin: the
+    /// property found its sign-in in a run's plugin states.
     #[test]
     fn a_snapshot_s_runs_carry_no_computer_only_state() {
-        let update = carrying(2, "heiko-chatgpt", "secret-0");
-        assert!(computer_only("heiko-chatgpt"));
+        crate::plugins::test_fixtures::install();
+        let plugin = crate::plugins::test_fixtures::FAKE_COMPUTER_ONLY;
+        let update = carrying(2, plugin, "secret-0");
+        assert!(computer_only(plugin));
         assert!(!sent(update).contains("secret-0"));
     }
 

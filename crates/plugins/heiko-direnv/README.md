@@ -30,13 +30,13 @@ whitelists the repositories the person allowed.
 
 heiko-direnv is a single crate holding both halves. The interface half
 (records, their fold, the views) always builds. The host half sits
-behind the default `host` feature, so `heiko-ui-remote` and a phone build
+behind the default `host` feature, so `heiko-plugins` and `heiko-demo` build
 it with `default-features = false` (decisions 0017, 0030).
 
 - Builds on `heiko-agent` (`launch::Launch`, `Launcher`, `Plugin`),
-  `heiko-ui-plugin` and `heiko-ui-kit`.
-- Used by `heiko-ui`, which registers `heiko_direnv::DirenvHost`, and
-  `heiko-ui-remote`, which lists `heiko_direnv::DirenvUi`.
+  `heiko-ui-plugin`, and `heiko-ui-data`.
+- Used by `heiko` (which attaches `heiko_direnv::DirenvHost`) and
+  `heiko-plugins` (which lists `heiko_direnv::DirenvUi`).
 
 The host half gives a repository a `heiko_agent::launch::Launcher` through
 `HostHalf::launcher`. The host hands it to heiko-tools' `exec_command`

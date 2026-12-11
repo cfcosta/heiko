@@ -27,8 +27,9 @@ still builds and tests on the desktop.
 
 ## How it fits
 
-It builds on `heiko-ui-remote` (the interface, and its phone-side `remote`)
-and `heiko-remote` (`PairingCode`). It draws plugins' views as the computer
+It builds on `heiko-ui-rune` (the Rune interface), `heiko-ui-state` (the
+toolkit-free workspace and phone-side `remote`), and `heiko-remote`
+(`PairingCode`). It draws plugins' views as the computer
 builds them, and sends their clicks, commands and keys to the computer,
 which carries them out
 ([0046](../../docs/decisions/0046-the-phone-draws-what-the-computer-builds.md)).

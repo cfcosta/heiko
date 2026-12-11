@@ -21,7 +21,7 @@ heiko/
 │   ├── heiko-net/           # shared HTTP/TLS client utilities
 │   ├── heiko-perf/          # where the time goes: timings, and stalls of the
 │   │                        # interface's thread (docs/reference/performance.md)
-│   ├── heiko-phone/         # heiko-ui-remote on Android
+│   ├── heiko-phone/         # Rune phone client (heiko-ui-rune + heiko-ui-state on Android)
 │   ├── heiko-plugin/        # `heiko-plugin` CLI (`new`, `install`, `check`, `test`, `types`)
 │   ├── heiko-plugins/       # built-in plugin registry helper
 │   ├── heiko-remote/        # pairing, TLS identity, CBOR v4 wire protocol, durable outbox
@@ -30,17 +30,20 @@ heiko/
 │   │                        # Backend a Store is, with no database driver
 │   ├── heiko-store-sqlite/  # the Backend on SQLite via sqlx, with migrations
 │   ├── heiko-sub-agents/    # sub-agent spawning and coordination
-│   ├── heiko-terminal/      # libghostty-vt terminal, PTY command runner,
-│   │                        # plain text, styled snapshots, GPUI TerminalView; no heiko deps
+│   ├── heiko-terminal/      # libghostty-vt terminal parser, plain text, styled snapshots;
+│   │                        # no heiko deps
+│   ├── heiko-terminal-pty/  # PTY command runner built on heiko-terminal
 │   ├── heiko-testing/       # ScriptedModel, recorded-stream replay
-│   ├── heiko-ui-data/       # pure UI data types shared across plugins and remote
-│   ├── heiko-ui-kit/        # the design language: theme tokens, icons, fonts, components,
-│   │                        # text field, marked-up text (ADR 0017, 0057)
+│   ├── heiko-ui-data/       # pure UI data types shared across plugins and frontends
+│   ├── heiko-ui-kit-rune/   # the design language on Rune: theme tokens, icons, fonts,
+│   │                        # components, text field, marked-up text (ADR 0017, 0057)
 │   ├── heiko-ui-plugin/     # UiPlugin, HostHalf, its Fold, the registry, extension
 │   │                        # points (ADR 0017, 0030)
-│   ├── heiko-ui-remote/     # the interface: workspace, screens, plugins' views, and the
-│   │                        # phone's remote that drives it from a computer (ADR 0013)
-│   ├── heiko-ui-tree/       # declarative plugin UI tree renderer
+│   ├── heiko-ui-rune/       # the Rune interface shell: screens, plugins' views, desktop
+│   │                        # and phone rendering, headless screen runner
+│   ├── heiko-ui-state/      # toolkit-free UI state, view models, CRDTs, headless
+│   │                        # workspace, and phone remote state machine (ADR 0013, 0046)
+│   ├── heiko-ui-tree-rune/  # declarative plugin UI tree renderer on Rune
 │   ├── heiko-ui/            # the computer's side: the host that runs agents, the
 │   │                        # phone server, onboarding's sign-ins
 │   └── plugins/             # Rust plugins: interface half (`heiko-<name>`) and host half
@@ -86,22 +89,25 @@ Dependency direction:
   on `heiko-store-sqlite`: the heiko-sqlite plugin, which fills `heiko.store`
   for the host, the evaluations and tests.
 - `heiko-testing` depends on `heiko-ai`.
-- `heiko-ui-kit` depends on GPUI and `heiko-terminal` (the theme's terminal
-  palette), and on no other heiko crate.
-- `heiko-terminal` depends on no heiko crate. `heiko-tools-host` uses it to
-  run commands under a pseudo-terminal, and `heiko-tools` to draw their
-  cards, the latter only with its `terminal` feature, which `heiko-ui`
-  turns on ([0010](decisions/0010-terminal-rendering.md),
+- `heiko-ui-kit-rune` depends on Rune, `heiko-ui-data`, and `heiko-terminal`
+  (the theme's terminal palette).
+- `heiko-terminal` depends on no heiko crate. `heiko-terminal-pty` adds the
+  PTY command runner (`heiko-tools-host` uses it to run commands under a
+  pseudo-terminal), while `heiko-ui-kit-rune` and `heiko-ui-tree-rune` render
+  styled terminal snapshots ([0010](decisions/0010-terminal-rendering.md),
   [0038](decisions/0038-commands-run-in-the-background.md)).
-- `heiko-ui-remote` draws runs and starts none: it depends on the
-  plugins' crates, not on their host halves, and lists the plugins
-  without them. `heiko-ui` brings the host halves (the `heiko-*-host`
-  crates, and the `host` feature of the plugins that keep theirs),
-  gives each plugin its own, and drives it; `heiko-phone` depends on
-  `heiko-ui-remote` alone ([0030](decisions/0030-host-halves-are-crates.md)).
-- `heiko`, the app, is `heiko-ui` with the Luau plugins' host halves
-  (heiko-codemode's and heiko-luau-plugins'), which only it links: `heiko-ui`
-  builds while Luau's C++ does.
+- `heiko-ui-state` holds toolkit-free workspace state, view models, CRDTs,
+  and the phone remote driver without depending on Rune or any concrete
+  plugin crate. `heiko-ui-rune` renders `heiko-ui-state` on Rune (for both
+  desktop and `heiko-phone`). `heiko-plugins` lists the built-in plugins' UI
+  halves without their host halves ([0030](decisions/0030-host-halves-are-crates.md)).
+- `heiko-ui` is the computer host (running agents, phone server, onboarding)
+  driving `heiko-ui-state` through the plugin registry without naming concrete
+  plugin crates.
+- `heiko`, the desktop binary, is the composition root: it wires `heiko-ui`,
+  `heiko-ui-rune`, and `heiko-plugins` with every plugin's host half
+  (`heiko-*-host` crates and `host` features, including Luau). `heiko-phone`
+  depends on `heiko-ui-rune` and `heiko-ui-state` without host halves.
 - Plugins, under `crates/plugins/`, depend on `heiko-agent` (and
   `heiko-ai` for message types). Core crates never depend on a plugin
   ([0006](decisions/0006-plugin-crates.md)). Each plugin brings its own
@@ -145,7 +151,7 @@ first its home. Every repository belongs to exactly one project.
   read-only local `main` and surfacing conflicts, drive-by local edits
   (*Move to run* / *Start new run*), and the combined diff on the
   top-level **Workspace** screen.
-- The catalog (`heiko-ui-remote/src/catalog.rs`) carries the projects
+- The catalog (`heiko-ui-state/src/catalog.rs`) carries the projects
   and the repositories to every interface, the phone's too. A removed
   project or repository stays in it, marked hidden: its runs leave the
   sidebar and search, and History still names them.
@@ -189,7 +195,7 @@ Agent::start(input, &store)
     `docs/reference/openai-websocket.md`, "Connection pool").
 - **Nothing blocks outside `spawn_blocking`**
   ([0028](decisions/0028-async-all-the-way-blocking-only-in-spawn-blocking.md)).
-  GPUI's thread only draws and sends requests; the host answers on its
+  The Rune UI thread only draws and sends requests; the host answers on its
   tokio runtime and pushes what changed. jj-lib runs in
   `spawn_blocking`, one job at a time per workspace or repository,
   under an async lock.

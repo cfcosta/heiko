@@ -538,8 +538,9 @@ the CRDT sync of ADR 0047 fixes them.
 | `plugins_model.rs` (state machine): heiko's plugins and three probes, a computer and one or two phones over the real feed and outbox. Clicks, sections, drafts, a goal, pages, the repository menu, picking who fills a slot two plugins can fill, phones dropping and coming back, and restarts. Each click reaches the plugin that drew it; each slot is filled by the person's pick, else the first in its declared order, in any registration order, on the host and on every device, and after a restart; views are built only for phones connected now; a restart from the stored records and saved UI state changes nothing; each plugin's part of a point is the same alone; the computer builds what it draws, and once everything arrives every phone shows what the computer shows and draws the trees it builds; the probes' buttons lie inside the window at their own width | Model  |
 
 It runs in about 6 s; its nightly twin (`nightly_slow`, 40 steps) in
-about 17 minutes. The layout check reads gpui's debug bounds in the test
-window, so it needs no GPU; the window draws a frame before each read.
+about 17 minutes. The layout check reads Rune's element bounds in the
+headless runner, so it needs no GPU; the runner renders a frame before
+each read.
 
 ### Projects (ADR 0075)
 
@@ -549,7 +550,7 @@ moving, on the computer and on a phone, across reconnects and restarts:
 
 | Property                                                                                                                                                                  | Where                                                                                                                                                                                                                                                                                                                                                                  |
 | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Every repository is in exactly one project                                                                                                                                | `heiko-ui` `host.rs` tests, `every_repository_is_in_exactly_one_project` (the list alone, state machine); `tests/projects_model.rs` (the real `Host`: clones from a fake forge and local folders into a project of their own, a new one, one there, one that is not; restarts change no id); `heiko-ui-remote` `tests/project_laws.rs` (the catalog and the workspace) |
+| Every repository is in exactly one project                                                                                                                                | `heiko-ui` `host.rs` tests, `every_repository_is_in_exactly_one_project` (the list alone, state machine); `tests/projects_model.rs` (the real `Host`: clones from a fake forge and local folders into a project of their own, a new one, one there, one that is not; restarts change no id); `heiko-ui-state` `project_workspace` and `heiko-ui-rune` workspace tests |
 | A project's runs are exactly the runs of its repositories, so a repository that moves takes its runs along                                                                | `project_laws.rs`; `common/projects.rs` `assert_projects_hold`, an invariant of `host_phone_parity_model`, `plugins_model`, `sync_model`, `offline_model`, `phone_model`                                                                                                                                                                                               |
 | Hiding a project, or removing a repository from one, takes its runs out of the sidebar, search and the need-you counts; History still lists them under the project's name | `project_laws.rs`; `assert_hidden_out_of_sight` in the models                                                                                                                                                                                                                                                                                                          |
 | A project with no repository left, each removed or moved away, stays listed with none (ADR 0076)                                                                          | `project_laws.rs` (`a_project_with_no_repository_left_stays_listed`); `host.rs` `a_project_with_zero_active_repositories_stays_listed` and `an_open_project_is_listed`, an invariant of the list's machine                                                                                                                                                             |
@@ -588,11 +589,11 @@ certificate is said so.
 There is no pixel test. What the interface draws is held four ways:
 
 - **Layout laws.** Pieces the kit marks with a probe
-  (`heiko_ui_kit::probe`: buttons, segments, `Mono` text, sideways
-  scrollers, …) are read back with their bounds from a headless gpui
-  window. Each has a size, and none runs past the screen's sides,
+  (`heiko_ui_data::probe`: buttons, segments, `Mono` text, sideways
+  scrollers, …) are read back with their bounds from a headless Rune
+  runner. Each has a size, and none runs past the screen's sides,
   unless it is inside a sideways scroller, which is held to the law
-  itself (`probe::runs_out`). `heiko-ui-tree`'s `tests/laws.rs` draws
+  itself (`probe::runs_out_rect`). `heiko-ui-tree-rune`'s `tests/laws.rs` draws
   any `Node` tree Hegel makes at widths from 320 to 1440 under them,
   with properties for single pieces (a phone's segments stay on one
   line, words after a mark stay beside it, a modal lies over its own
@@ -824,7 +825,7 @@ revert:
 A crate's integration tests build as one binary: `tests/main.rs` names
 each `tests/*.rs` as a module, and the crate's `Cargo.toml` turns
 `autotests` off and declares that one `[[test]]`. Each test binary links
-the whole dependency graph, GPUI or jj-lib among it, so linking one per
+the whole dependency graph, Rune or jj-lib among it, so linking one per
 file was most of what building the tests cost: rebuilding them all
 after a change to heiko-ai went from 205 s to 115 s on one machine.
 
@@ -858,7 +859,7 @@ file, or both filters gain it; so does a new parity test. Locally, a plain
 `cargo nextest run --release` still runs everything.
 
 Tests run optimized in CI, as they do locally: the debug test binaries,
-each linking GPUI or jj-lib, come to over 40 GB, more than a hosted
+each linking Rune or jj-lib, come to over 40 GB, more than a hosted
 runner's disk holds. CI builds them with the `release-tests` profile
 (`Cargo.toml`): release with heiko's own crates at opt-level 1, which
 halves their compile time on a 4-core runner while the tests run as

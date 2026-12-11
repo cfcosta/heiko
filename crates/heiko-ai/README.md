@@ -49,7 +49,7 @@ the catalog.
 `heiko-ai` depends on no other heiko crate. `heiko-agent` runs its loop against
 `Llm`, and `OpenAi` is the implementation it gets in production;
 `heiko_testing::ScriptedModel` is the one it gets in tests. `heiko-ui`,
-`heiko-ui-plugin`, `heiko-ui-remote`, `heiko-remote`, the evals and most plugin
+`heiko-ui-plugin`, `heiko-ui-state`, `heiko-remote`, the evals and most plugin
 crates use its message and model types.
 
 ## Usage

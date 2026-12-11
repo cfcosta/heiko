@@ -1,11 +1,11 @@
-# heiko-terminal: the terminal view
+# heiko-terminal: terminal emulation and rendering
 
-`heiko-terminal` (`crates/heiko-terminal`) draws a terminal in any GPUI app. It
-depends on no other heiko crate
-([0010](../decisions/0010-terminal-rendering.md)). This page covers the
-view and its pure parts. The emulator (`Terminal`) and the runner
-(`Command`) are covered in the crate docs and in
-[tools.md](tools.md), "exec_command and write_stdin".
+`heiko-terminal` (`crates/heiko-terminal`) wraps libghostty-vt to produce plain
+text and styled terminal snapshots with no other heiko dependencies
+([0010](../decisions/0010-terminal-rendering.md)). `heiko-terminal-pty` adds
+the PTY command runner (`Command`, covered in [tools.md](tools.md),
+"exec_command and write_stdin"), and `heiko-ui-kit-rune` / `heiko-ui-tree-rune`
+render styled rows in Rune.
 
 Try it with the example, which runs a command under a pseudo-terminal
 and shows it:

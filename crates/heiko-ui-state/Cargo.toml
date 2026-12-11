@@ -26,7 +26,3 @@ heiko-ui-plugin.workspace = true
 [dev-dependencies]
 hegeltest.workspace = true
 tempfile.workspace = true
-heiko-plugins.workspace = true
-heiko-codemode.workspace = true
-heiko-luau-plugins.workspace = true
-heiko-tools.workspace = true

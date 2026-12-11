@@ -11,12 +11,9 @@ use serde_json::Value;
 
 /// The plugins this process has: the ones it [`install`]ed, or none, as
 /// a phone has (ADR 0046). The kernel names no plugin: heiko-plugins lists
-/// them, and the computer installs them. Its own tests have them all.
+/// them, and the computer installs them.
 pub fn registry() -> &'static Registry {
-    #[cfg(not(test))]
     static NONE: LazyLock<Registry> = LazyLock::new(Registry::new);
-    #[cfg(test)]
-    static NONE: LazyLock<Registry> = LazyLock::new(heiko_plugins::plugins);
     INSTALLED.get().unwrap_or(&NONE)
 }
 
@@ -190,4 +187,178 @@ pub enum PluginCall {
         key: String,
         project: Option<String>,
     },
+}
+
+/// Self-contained fake [`heiko_ui_plugin::UiPlugin`] fixtures for unit tests in
+/// `heiko-ui-state`, so tests exercise the plugin registry, folding, and prompt
+/// hooks without depending on concrete workspace plugin crates.
+#[cfg(test)]
+pub(crate) mod test_fixtures {
+    use std::collections::BTreeMap;
+
+    use heiko_ui_plugin::{
+        CardMark,
+        Declaration,
+        Dropped,
+        Fold,
+        OutputCut,
+        Registry,
+        RunCx,
+        UiPlugin,
+        manifest::Manifest,
+    };
+    use serde::{Deserialize, Serialize};
+    use serde_json::Value;
+
+    pub const FAKE_VIEW: &str = "fake-view";
+    pub const FAKE_STORE: &str = "fake-store";
+    pub const FAKE_COMPUTER_ONLY: &str = "fake-computer-only";
+
+    /// Installs the fake test plugins once per process.
+    pub fn install() {
+        super::install_if_unset(|| {
+            Registry::new()
+                .with(FakeViewPlugin)
+                .with(FakeStorePlugin)
+                .with(FakeComputerOnlyPlugin)
+        });
+    }
+
+    #[derive(Debug, Clone, Serialize, Deserialize)]
+    #[serde(tag = "kind", rename_all = "snake_case")]
+    pub enum FakeViewRecord {
+        Cut { call: String, cut: OutputCut },
+        Dropped { call: String, dropped: Dropped },
+        Mark { call: String, mark: CardMark },
+        Note { key: String },
+        Noop,
+    }
+
+    #[derive(Debug, Clone, Default, Serialize, Deserialize)]
+    pub struct FakeViewState;
+
+    impl Fold for FakeViewState {
+        type Record = FakeViewRecord;
+
+        fn apply(&mut self, record: Self::Record, run: &mut dyn RunCx) {
+            match record {
+                FakeViewRecord::Cut { call, cut } => {
+                    run.cut(&call, cut);
+                }
+                FakeViewRecord::Dropped { call, dropped } => {
+                    run.dropped(&call, dropped);
+                }
+                FakeViewRecord::Mark { call, mark } => {
+                    run.mark(&call, mark);
+                }
+                FakeViewRecord::Note { key } => {
+                    run.transcript(&key);
+                }
+                FakeViewRecord::Noop => {}
+            }
+        }
+    }
+
+    pub struct FakeViewPlugin;
+
+    impl UiPlugin for FakeViewPlugin {
+        type State = FakeViewState;
+        type Data = ();
+        type ProjectData = ();
+        type Settings = ();
+
+        fn name(&self) -> &'static str {
+            FAKE_VIEW
+        }
+
+        fn read_prompt(&self, prompt: &str) -> Option<String> {
+            let rest = prompt.strip_prefix("/goal")?.trim();
+            let rest = if let Some(after) = rest.strip_prefix("--continuations")
+            {
+                after
+                    .trim_start()
+                    .split_once(char::is_whitespace)
+                    .map_or("", |(_, tail)| tail.trim())
+            } else {
+                rest
+            };
+            (!rest.is_empty()).then(|| rest.to_owned())
+        }
+
+        fn declaration(&self) -> Declaration {
+            Declaration::new()
+        }
+
+        fn manifest(&self) -> Manifest<Self> {
+            Manifest::new()
+        }
+    }
+
+    #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+    pub struct FakeStoreState {
+        pub store: BTreeMap<String, Value>,
+    }
+
+    #[derive(Debug, Clone, Serialize, Deserialize)]
+    pub struct FakeStoreRecord {
+        #[serde(default)]
+        pub set: BTreeMap<String, Value>,
+        #[serde(default)]
+        pub delete: Vec<String>,
+    }
+
+    impl Fold for FakeStoreState {
+        type Record = FakeStoreRecord;
+
+        fn apply(&mut self, record: Self::Record, _run: &mut dyn RunCx) {
+            for (key, value) in record.set {
+                self.store.insert(key, value);
+            }
+            for key in record.delete {
+                self.store.remove(&key);
+            }
+        }
+    }
+
+    pub struct FakeStorePlugin;
+
+    impl UiPlugin for FakeStorePlugin {
+        type State = FakeStoreState;
+        type Data = ();
+        type ProjectData = ();
+        type Settings = ();
+
+        fn name(&self) -> &'static str {
+            FAKE_STORE
+        }
+
+        fn declaration(&self) -> Declaration {
+            Declaration::new()
+        }
+
+        fn manifest(&self) -> Manifest<Self> {
+            Manifest::new()
+        }
+    }
+
+    pub struct FakeComputerOnlyPlugin;
+
+    impl UiPlugin for FakeComputerOnlyPlugin {
+        type State = ();
+        type Data = ();
+        type ProjectData = ();
+        type Settings = ();
+
+        fn name(&self) -> &'static str {
+            FAKE_COMPUTER_ONLY
+        }
+
+        fn declaration(&self) -> Declaration {
+            Declaration::new().computer_only()
+        }
+
+        fn manifest(&self) -> Manifest<Self> {
+            Manifest::new()
+        }
+    }
 }

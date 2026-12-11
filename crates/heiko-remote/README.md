@@ -38,9 +38,9 @@ does not look into them.
 ## How it fits
 
 It builds on `heiko-ai` (for files only the user can read, and timestamps),
-tokio, rustls and tungstenite. `heiko-ui` runs the server
-(`heiko_ui::phone_server`); `heiko-ui-remote` runs the client on the phone
-(`heiko_ui_remote::remote`); `heiko-phone` reads pairing codes with it.
+tokio, rustls and tungstenite. `heiko-ui` runs the server; `heiko-ui-state`
+runs the client state machine on the phone (`heiko_ui_state::remote`);
+`heiko-phone` reads pairing codes with it.
 
 ## Usage
 
