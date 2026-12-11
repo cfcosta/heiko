@@ -671,6 +671,10 @@ impl RuneSession {
                                 name,
                                 context,
                                 reasoning: false,
+                                speeds: serde_json::from_value(
+                                    m["speeds"].clone(),
+                                )
+                                .unwrap_or_default(),
                                 efforts: Vec::new(),
                                 provider: provider.clone(),
                                 provider_label: provider,

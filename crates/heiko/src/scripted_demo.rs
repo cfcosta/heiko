@@ -322,6 +322,7 @@ fn catalog_from_spec(spec: &Value) -> Catalog {
                 name,
                 context,
                 reasoning: false,
+                speeds: Vec::new(),
                 efforts: Vec::new(),
                 provider: provider.clone(),
                 provider_label: provider,

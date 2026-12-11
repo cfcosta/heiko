@@ -25,7 +25,13 @@ use heiko_ai::{
         Usage,
         UserContent,
     },
-    responses::request::{Lineage, ReasoningEffort, Settings, ToolDefinition},
+    responses::request::{
+        Lineage,
+        ReasoningEffort,
+        Settings,
+        Speed,
+        ToolDefinition,
+    },
     retry::RetryPolicy,
 };
 use heiko_store::{Entry, NewRun, RunKind, Status, Store, StoreError};
@@ -302,6 +308,7 @@ struct AgentInner {
     context_window: Option<u64>,
     instructions: Option<String>,
     reasoning: Option<ReasoningEffort>,
+    speed: Speed,
     /// Each tool, with the index of the plugin that added it.
     tools: Vec<(Arc<dyn AgentTool>, Option<usize>)>,
     /// Plugins, in registration order.
@@ -347,6 +354,7 @@ impl Agent {
             context_window: None,
             instructions: None,
             reasoning: None,
+            speed: Speed::Standard,
             tools: Vec::new(),
             plugins: Vec::new(),
             sources: Vec::new(),
@@ -379,6 +387,10 @@ impl Agent {
 
     pub fn reasoning(self, effort: ReasoningEffort) -> Self {
         self.with(|a| a.reasoning = Some(effort))
+    }
+
+    pub fn speed(self, speed: Speed) -> Self {
+        self.with(|a| a.speed = speed)
     }
 
     /// Sets the model's context window (in tokens) when the provider supplies
@@ -483,6 +495,7 @@ impl Agent {
             instructions: plan.instructions.clone(),
             tools,
             reasoning: plan.reasoning,
+            speed: self.0.speed,
             text_format,
             lineage: Some(lineage),
             ..Settings::default()

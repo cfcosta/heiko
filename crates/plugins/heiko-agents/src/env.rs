@@ -436,6 +436,7 @@ mod tests {
             name: Some("Test Model".to_owned()),
             context: 128_000,
             reasoning: false,
+            speeds: Vec::new(),
             efforts: Vec::new(),
             provider: "test-provider".to_owned(),
             provider_label: "Test".to_owned(),

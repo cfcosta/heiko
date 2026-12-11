@@ -117,13 +117,8 @@ fn status_display_label(status: RunStatus) -> &'static str {
     }
 }
 
-fn active_model_name(s: &RuneShellState) -> &str {
-    if let ShellRoute::Run(id) = &s.route
-        && let Some(run) = s.runs.iter().find(|r| &r.id == id)
-        && !run.model.is_empty()
-    {
-        return run.model.as_str();
-    }
+fn composer_model_name(s: &RuneShellState) -> &str {
+    // This is the model for the next turn, not the model of the last reply.
     s.models
         .iter()
         .find(|m| m.active)
@@ -1181,7 +1176,8 @@ fn composer_bar(
 ) -> El {
     let suggestions = s.slash_suggestions();
     let is_new = look == ComposerLook::New;
-    let model = active_model_name(s).to_owned();
+    let model = composer_model_name(s).to_owned();
+    let has_speed_picker = s.composer_speeds().count() > 1;
 
     let mut container = col().w_full().min_w(0.0).gap(sp(2.0));
 
@@ -1351,6 +1347,65 @@ fn composer_bar(
                         text(label)
                             .font(text_style(Type::CONTROL))
                             .color(if active { t.accent_text } else { t.text }),
+                    ),
+            );
+        }
+        container = container.child(picker);
+    }
+
+    if has_speed_picker
+        && s.composer_popover
+            .is(crate::machines::ComposerPopover::Speed)
+    {
+        let mut picker = col()
+            .key("speed-picker-popover")
+            .w_full()
+            .min_w(0.0)
+            .padding(sp(1.5))
+            .gap(sp(0.5))
+            .radius(radius::BOX)
+            .fill(t.raised)
+            .border(size::LINE, t.border_strong);
+        for speed in s.composer_speeds() {
+            let active = s.selected_speed == speed;
+            let label = speed.label();
+            picker = picker.child(
+                row()
+                    .key(format!("pick-speed-{}", label.to_ascii_lowercase()))
+                    .role("button")
+                    .label(label)
+                    .focusable(true)
+                    .w_full()
+                    .min_w(0.0)
+                    .min_h(size::ROW)
+                    .px(sp(2.5))
+                    .py(sp(1.5))
+                    .center_y()
+                    .justify_between()
+                    .radius(radius::CONTROL)
+                    .fill(if active {
+                        t.card
+                    } else {
+                        rune::Color::TRANSPARENT
+                    })
+                    .hover_fill(t.card)
+                    .cursor(Cursor::Pointer)
+                    .on_press(move |state: &mut RuneShellState| {
+                        state.apply(ShellAction::SetSpeed(speed));
+                    })
+                    .child(
+                        text(label)
+                            .font(text_style(Type::CONTROL))
+                            .color(if active { t.accent_text } else { t.text }),
+                    )
+                    .child(
+                        text(if speed.is_standard() {
+                            "Default speed"
+                        } else {
+                            "Increased usage"
+                        })
+                        .font(text_style(Type::CAPTION))
+                        .color(t.muted),
                     ),
             );
         }
@@ -1645,27 +1700,39 @@ fn composer_bar(
             ));
         });
 
-    let sentence = if is_new {
-        pieces::with_sentence(
-            [
-                Phrase::Said("for".to_owned()),
-                Phrase::Word(issue_btn),
-                Phrase::Said("with".to_owned()),
-                Phrase::Word(model_btn),
-                Phrase::Word(effort_btn),
-            ],
-            t,
-        )
+    let mut sentence = if is_new {
+        vec![
+            Phrase::Said("for".to_owned()),
+            Phrase::Word(issue_btn),
+            Phrase::Said("with".to_owned()),
+            Phrase::Word(model_btn),
+            Phrase::Word(effort_btn),
+        ]
     } else {
-        pieces::with_sentence(
-            [
-                Phrase::Said("with".to_owned()),
-                Phrase::Word(model_btn),
-                Phrase::Word(effort_btn),
-            ],
-            t,
-        )
+        vec![
+            Phrase::Said("with".to_owned()),
+            Phrase::Word(model_btn),
+            Phrase::Word(effort_btn),
+        ]
     };
+    if has_speed_picker {
+        let speed_label = s.selected_speed.label();
+        sentence.push(Phrase::Word(
+            pieces::word(speed_label, t)
+                .key("composer-speed-picker")
+                .role("button")
+                .label(format!("Speed: {speed_label}"))
+                .focusable(true)
+                .cursor(Cursor::Pointer)
+                .hover_fill(t.card)
+                .on_press(|state: &mut RuneShellState| {
+                    state.apply(ShellAction::ToggleComposerPopover(
+                        crate::machines::ComposerPopover::Speed,
+                    ));
+                }),
+        ));
+    }
+    let sentence = pieces::with_sentence(sentence, t);
 
     let hints = vec![
         pieces::kbd("@", t)

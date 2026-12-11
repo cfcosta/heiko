@@ -168,14 +168,14 @@ impl RuneAppBridge {
             ShellAction::SetEffort(effort) => Some(*effort),
             _ => None,
         };
+        let set_speed = matches!(&action, ShellAction::SetSpeed(_));
         self.shell.apply(action);
         if let Some(model_id) = activated_model {
             let agent = self.default_agent_name();
-            let choice =
-                self.workspace.synced.catalog.models.fit(ModelChoice::new(
-                    model_id,
-                    self.shell.selected_effort,
-                ));
+            let choice = self.workspace.synced.catalog.models.fit(
+                ModelChoice::new(model_id, self.shell.selected_effort)
+                    .with_speed(self.shell.selected_speed),
+            );
             self.workspace
                 .synced
                 .catalog
@@ -188,11 +188,16 @@ impl RuneAppBridge {
                 class_a: None,
             });
         }
-        if let Some(effort) = set_effort {
+        if set_effort.is_some() || set_speed {
             let agent = self.default_agent_name();
             let mut choice =
                 self.workspace.synced.catalog.models.default_for(&agent);
-            choice.effort = effort;
+            if let Some(effort) = set_effort {
+                choice.effort = effort;
+            }
+            if set_speed {
+                choice.speed = self.shell.selected_speed;
+            }
             self.workspace
                 .synced
                 .catalog
@@ -537,10 +542,10 @@ impl RuneAppBridge {
     fn active_model_choice(&self) -> ModelChoice {
         let models = &self.workspace.synced.catalog.models;
         if let Some(active) = self.shell.models.iter().find(|m| m.active) {
-            return models.fit(ModelChoice::new(
-                active.id.clone(),
-                self.shell.selected_effort,
-            ));
+            return models.fit(
+                ModelChoice::new(active.id.clone(), self.shell.selected_effort)
+                    .with_speed(self.shell.selected_speed),
+            );
         }
         models.default_for(&self.default_agent_name())
     }
@@ -620,6 +625,7 @@ pub(crate) fn project_workspace_into_shell(
         Effort::Auto => Effort::Medium,
         effort => effort,
     };
+    shell.selected_speed = default_choice.speed;
     shell.models = catalog
         .models
         .options
@@ -637,6 +643,7 @@ pub(crate) fn project_workspace_into_shell(
                 provider,
                 context_tokens: option.context,
                 active: option.id == active_model,
+                speeds: option.speeds.clone(),
             }
         })
         .collect();
@@ -1106,6 +1113,7 @@ mod tests {
                 name: Some("GPT-5.4".to_owned()),
                 context: 256_000,
                 reasoning: true,
+                speeds: Vec::new(),
                 efforts: Vec::new(),
                 provider: "openai".to_owned(),
                 provider_label: "OpenAI".to_owned(),
@@ -1116,6 +1124,7 @@ mod tests {
                 name: Some("Claude Sonnet 4".to_owned()),
                 context: 200_000,
                 reasoning: true,
+                speeds: Vec::new(),
                 efforts: Vec::new(),
                 provider: "anthropic".to_owned(),
                 provider_label: "Anthropic".to_owned(),
@@ -1514,6 +1523,7 @@ mod tests {
                 name: Some("GPT-5.4".to_owned()),
                 context: 256_000,
                 reasoning: true,
+                speeds: Vec::new(),
                 efforts: Vec::new(),
                 provider: "openai".to_owned(),
                 provider_label: "OpenAI".to_owned(),

@@ -231,6 +231,7 @@ mod tests {
             context,
             reasoning: true,
             efforts: vec![ReasoningEffort::Low, ReasoningEffort::High],
+            speeds: Vec::new(),
             provider: "heiko-chatgpt".into(),
             provider_label: "ChatGPT plan".into(),
             tier: None,

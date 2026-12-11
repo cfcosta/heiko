@@ -12,7 +12,7 @@ use heiko_crdt::dot::ReplicaId;
 use heiko_ui_data::theme::{Accent, NARROW_MAX_PX, PHONE_MAX_PX, ToolKind};
 use heiko_ui_plugin::ProjectId;
 use heiko_ui_state::{
-    models::ModelChoice,
+    models::{ModelChoice, Speed},
     project_workspace::{ProjectWorkspaceIntent, WorkspaceSidebarIndicator},
     route::Route,
     update::HostUpdate,
@@ -365,6 +365,8 @@ pub struct ModelEntry {
     pub provider: String,
     pub context_tokens: u64,
     pub active: bool,
+    #[serde(default)]
+    pub speeds: Vec<Speed>,
 }
 
 /// Plugin entry shown on the Plugins screen.
@@ -577,6 +579,7 @@ pub enum ShellAction {
     ForkActiveRun,
     ActivateModel(String),
     SetEffort(heiko_ui_state::models::Effort),
+    SetSpeed(Speed),
     SelectIssue(Option<String>),
     TogglePlugin(String),
     ToggleInspectorEvents,
@@ -649,6 +652,7 @@ pub struct RuneShellState {
     pub composer_popover: ComposerPopover,
     /// Selected reasoning effort for new/steered/forked runs.
     pub selected_effort: heiko_ui_state::models::Effort,
+    pub selected_speed: Speed,
     /// Selected issue ID attached to a new run (`None` = no issue).
     pub selected_issue: Option<String>,
     /// Whether the Inspector's Events section is expanded.
@@ -722,6 +726,7 @@ impl RuneShellState {
             repos_expanded: false,
             composer_popover: ComposerPopover::Closed,
             selected_effort: heiko_ui_state::models::Effort::Medium,
+            selected_speed: Speed::Standard,
             selected_issue: None,
             inspector_events_open: false,
             expanded_cards: HashSet::new(),
@@ -1159,8 +1164,16 @@ impl RuneShellState {
         })
     }
 
-    /// Active [`ModelChoice`] combining the selected/default model with
-    /// `selected_effort`.
+    /// Speeds for the composer's model, in picker order.
+    pub fn composer_speeds(&self) -> impl Iterator<Item = Speed> + '_ {
+        let active = self.models.iter().find(|model| model.active);
+        Speed::ALL.into_iter().filter(move |speed| {
+            speed.is_standard()
+                || active.is_some_and(|model| model.speeds.contains(speed))
+        })
+    }
+
+    /// Active model, reasoning effort, and generation speed for a turn.
     pub fn active_model_choice(&self) -> ModelChoice {
         if self.workspace_backed {
             let mut choice = self.with_workspace(|ws| {
@@ -1172,6 +1185,7 @@ impl RuneShellState {
                 ws.synced.catalog.models.default_for(agent)
             });
             choice.effort = self.selected_effort;
+            choice.speed = self.selected_speed;
             choice
         } else {
             let model = self
@@ -1182,6 +1196,7 @@ impl RuneShellState {
                 .map(|m| m.id.clone())
                 .unwrap_or_else(|| "gpt-6.2-sol".to_owned());
             ModelChoice::new(model, self.selected_effort)
+                .with_speed(self.selected_speed)
         }
     }
 
@@ -1369,6 +1384,7 @@ impl RuneShellState {
                 provider: "Anthropic".to_owned(),
                 context_tokens: 200_000,
                 active: true,
+                speeds: Vec::new(),
             },
             ModelEntry {
                 id: "gpt-5.4".to_owned(),
@@ -1376,6 +1392,7 @@ impl RuneShellState {
                 provider: "OpenAI".to_owned(),
                 context_tokens: 256_000,
                 active: false,
+                speeds: Vec::new(),
             },
             ModelEntry {
                 id: "gemini-2.5-pro".to_owned(),
@@ -1383,6 +1400,7 @@ impl RuneShellState {
                 provider: "Google".to_owned(),
                 context_tokens: 1_000_000,
                 active: false,
+                speeds: Vec::new(),
             },
         ];
         state.plugins = vec![
@@ -1646,15 +1664,7 @@ impl RuneShellState {
                     self.clear_composer_draft_in_workspace();
                     let attached_images =
                         std::mem::take(&mut self.composer_images);
-                    let mut model_choice = self.with_workspace(|ws| {
-                        let agent = if ws.synced.catalog.agent.is_empty() {
-                            "coder"
-                        } else {
-                            ws.synced.catalog.agent.as_str()
-                        };
-                        ws.synced.catalog.models.default_for(agent)
-                    });
-                    model_choice.effort = self.selected_effort;
+                    let model_choice = self.active_model_choice();
                     let wire_images = attached_images
                         .into_iter()
                         .map(ComposerImage::into_image_content)
@@ -1929,15 +1939,7 @@ impl RuneShellState {
                         if !prompt.is_empty() {
                             self.clear_composer_draft_in_workspace();
                         }
-                        let mut model = self.with_workspace(|ws| {
-                            let agent = if ws.synced.catalog.agent.is_empty() {
-                                "coder"
-                            } else {
-                                ws.synced.catalog.agent.as_str()
-                            };
-                            ws.synced.catalog.models.default_for(agent)
-                        });
-                        model.effort = self.selected_effort;
+                        let model = self.active_model_choice();
                         let wire_images =
                             std::mem::take(&mut self.composer_images)
                                 .into_iter()
@@ -1968,6 +1970,7 @@ impl RuneShellState {
                 self.composer_popover.close();
                 if self.workspace_backed {
                     let effort = self.selected_effort;
+                    let speed = self.selected_speed;
                     self.update_workspace(|ws| {
                         let agent = if ws.synced.catalog.agent.is_empty() {
                             "coder".to_owned()
@@ -1978,7 +1981,8 @@ impl RuneShellState {
                             heiko_ui_state::models::ModelChoice::new(
                                 model_id.clone(),
                                 effort,
-                            ),
+                            )
+                            .with_speed(speed),
                         );
                         ws.synced
                             .catalog
@@ -1999,6 +2003,12 @@ impl RuneShellState {
                 for model in &mut self.models {
                     model.active = model.id == model_id;
                 }
+                if !self
+                    .composer_speeds()
+                    .any(|speed| speed == self.selected_speed)
+                {
+                    self.selected_speed = Speed::Standard;
+                }
             }
             ShellAction::SetEffort(effort) => {
                 self.selected_effort = effort;
@@ -2013,6 +2023,41 @@ impl RuneShellState {
                         let mut choice =
                             ws.synced.catalog.models.default_for(&agent);
                         choice.effort = effort;
+                        ws.synced
+                            .catalog
+                            .models
+                            .settings
+                            .set_default(&agent, choice.clone());
+                        (
+                            (),
+                            vec![WorkspaceEvent::SetDefaultModel {
+                                agent,
+                                choice,
+                                class_a: None,
+                            }],
+                        )
+                    });
+                }
+            }
+            ShellAction::SetSpeed(speed) => {
+                self.composer_popover.close();
+                if !self.composer_speeds().any(|offered| offered == speed) {
+                    return;
+                }
+                self.selected_speed = speed;
+                if self.workspace_backed {
+                    self.update_workspace(|ws| {
+                        let agent = if ws.synced.catalog.agent.is_empty() {
+                            "coder".to_owned()
+                        } else {
+                            ws.synced.catalog.agent.clone()
+                        };
+                        let choice = ws
+                            .synced
+                            .catalog
+                            .models
+                            .default_for(&agent)
+                            .with_speed(speed);
                         ws.synced
                             .catalog
                             .models

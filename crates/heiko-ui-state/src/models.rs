@@ -8,6 +8,7 @@
 //! takes it from there.
 
 use heiko_ai::responses::request::ReasoningEffort;
+pub use heiko_ai::responses::request::Speed;
 use serde::{Deserialize, Serialize};
 
 /// The reasoning effort a run asks for.
@@ -93,12 +94,14 @@ where
     }
 }
 
-/// A model and the effort to run it at.
+/// A model, reasoning effort, and generation speed.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct ModelChoice {
     pub model: String,
     #[serde(default, deserialize_with = "deserialize_effort_compat")]
     pub effort: Effort,
+    #[serde(default, skip_serializing_if = "Speed::is_standard")]
+    pub speed: Speed,
 }
 
 impl ModelChoice {
@@ -106,7 +109,13 @@ impl ModelChoice {
         Self {
             model: model.into(),
             effort,
+            speed: Speed::Standard,
         }
+    }
+
+    pub fn with_speed(mut self, speed: Speed) -> Self {
+        self.speed = speed;
+        self
     }
 
     /// The same choice, at auto when the model, which takes `efforts`,
@@ -116,7 +125,10 @@ impl ModelChoice {
         if Effort::offered(efforts).contains(&self.effort) {
             self
         } else {
-            Self::new(self.model, Effort::Auto)
+            Self {
+                effort: Effort::Auto,
+                ..self
+            }
         }
     }
 
@@ -234,6 +246,20 @@ impl Models {
         self.options.iter().find(|option| option.id == id)
     }
 
+    pub fn supports_speed(&self, model: &str, speed: Speed) -> bool {
+        speed.is_standard()
+            || self
+                .find(model)
+                .is_some_and(|option| option.speeds.contains(&speed))
+    }
+
+    fn fit_speed(&self, mut choice: ModelChoice) -> ModelChoice {
+        if !self.supports_speed(&choice.model, choice.speed) {
+            choice.speed = Speed::Standard;
+        }
+        choice
+    }
+
     /// Human-readable plan label for `model_id`, falling back to `access.label`.
     pub fn provider_label_for(&self, model_id: &str) -> &str {
         self.find(model_id)
@@ -279,22 +305,25 @@ impl Models {
 
     /// `choice` as it can run: no model named takes the coder's default,
     /// and an effort the model does not take goes to auto. A model the
-    /// provider does not list keeps its effort.
+    /// provider does not list keeps its effort. An unadvertised speed falls
+    /// back to Standard.
     pub fn fit(&self, choice: ModelChoice) -> ModelChoice {
         let choice = if choice.model.is_empty() {
             ModelChoice {
                 effort: choice.effort,
+                speed: choice.speed,
                 ..self.default_for("coder")
             }
         } else {
             choice
         };
         let efforts = self.efforts_of(&choice.model).to_vec();
-        choice.fitted(&efforts)
+        self.fit_speed(choice.fitted(&efforts))
     }
 
     /// `agent`'s default, or [`ModelChoice::default`]. A saved model the
-    /// provider no longer offers falls back to the first it does.
+    /// provider no longer offers falls back to the first it does. The saved
+    /// speed is only effective while the model advertises it.
     pub fn default_for(&self, agent: &str) -> ModelChoice {
         let saved = self
             .settings
@@ -303,15 +332,17 @@ impl Models {
             .find(|(name, _)| name == agent)
             .map_or_else(ModelChoice::default, |(_, choice)| choice.clone());
         if self.find(&saved.model).is_some() {
-            return saved;
+            return self.fit_speed(saved);
         }
         match self.options.first() {
-            Some(first) => ModelChoice {
-                model: first.id.clone(),
-                ..saved
-            }
-            .fitted(&first.efforts),
-            None => saved,
+            Some(first) => self.fit_speed(
+                ModelChoice {
+                    model: first.id.clone(),
+                    ..saved
+                }
+                .fitted(&first.efforts),
+            ),
+            None => self.fit_speed(saved),
         }
     }
 
@@ -425,6 +456,7 @@ mod tests {
             tc.draw(gs::subsequences(table()).print_as_debug());
         for n in 0..tc.draw(gs::integers::<usize>().max_value(2)) {
             options.push(ModelOption {
+                speeds: Vec::new(),
                 efforts: tc.draw(
                     gs::subsequences(ReasoningEffort::ALL.to_vec())
                         .print_as_debug(),
@@ -470,6 +502,7 @@ mod tests {
             name: None,
             context: 1_050_000,
             reasoning: true,
+            speeds: Vec::new(),
             efforts: vec![ReasoningEffort::Low, ReasoningEffort::High],
             provider: String::new(),
             provider_label: String::new(),
@@ -487,6 +520,7 @@ mod tests {
                 name: Some(model.name.clone()),
                 context: model.context_window,
                 reasoning: model.reasoning,
+                speeds: Vec::new(),
                 efforts: model.efforts.clone(),
                 provider: String::new(),
                 provider_label: String::new(),
@@ -604,6 +638,37 @@ mod tests {
             ModelChoice::new("gpt-6-luna", Effort::Medium),
         );
         assert_eq!(models.default_for("coder").model, "gpt-6-luna");
+    }
+
+    #[test]
+    fn saved_speed_round_trips_and_is_only_effective_when_advertised() {
+        let choice =
+            ModelChoice::new("sol", Effort::Low).with_speed(Speed::Ultrafast);
+        let mut settings = ModelSettings::default();
+        settings.set_default("coder", choice.clone());
+        let saved = serde_json::to_string(&settings).unwrap();
+        let mut models = Models {
+            options: vec![ModelOption {
+                speeds: vec![Speed::Ultrafast],
+                ..option("sol")
+            }],
+            settings: serde_json::from_str(&saved).unwrap(),
+            ..Models::default()
+        };
+        assert_eq!(models.default_for("coder"), choice);
+        models.options[0].speeds = vec![Speed::Fast];
+        assert_eq!(
+            models.default_for("coder"),
+            choice.clone().with_speed(Speed::Standard)
+        );
+        assert_eq!(
+            models.settings, settings,
+            "a catalog refresh doesn't overwrite the preference"
+        );
+        assert_eq!(models.fit(choice).speed, Speed::Standard);
+        let legacy: ModelChoice =
+            serde_json::from_str(r#"{"model":"sol","effort":"low"}"#).unwrap();
+        assert_eq!(legacy.speed, Speed::Standard);
     }
 
     #[test]

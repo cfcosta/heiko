@@ -31,16 +31,7 @@ use crate::{
 };
 
 fn active_model_choice(state: &RuneShellState) -> ModelChoice {
-    let mut choice = state.with_workspace(|ws| {
-        let agent = if ws.synced.catalog.agent.is_empty() {
-            "coder"
-        } else {
-            ws.synced.catalog.agent.as_str()
-        };
-        ws.synced.catalog.models.default_for(agent)
-    });
-    choice.effort = state.selected_effort;
-    choice
+    state.active_model_choice()
 }
 
 fn button_size(layout: ShellLayout) -> BtnSize {

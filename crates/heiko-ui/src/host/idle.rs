@@ -526,6 +526,7 @@ mod tests {
 
     fn sample_settings(model: &str) -> Settings {
         Settings {
+            speed: Default::default(),
             model: model.to_owned(),
             instructions: None,
             tools: Vec::new(),

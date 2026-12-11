@@ -643,6 +643,7 @@ fn default_model_choice(state: &RuneShellState) -> ModelChoice {
         .map(|m| m.id.clone())
         .unwrap_or_default();
     ModelChoice::new(model, state.selected_effort)
+        .with_speed(state.selected_speed)
 }
 
 fn forward_shell_commands(

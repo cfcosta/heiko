@@ -140,7 +140,10 @@ fn for_model(
     start: HostRecord,
     finding: Option<issues::Finding>,
 ) -> Agent {
-    let mut agent = base.model(&choice.model).context_window(window);
+    let mut agent = base
+        .model(&choice.model)
+        .context_window(window)
+        .speed(choice.speed);
     if let Some(effort) = choice.effort.reasoning() {
         agent = agent.reasoning(effort);
     }
@@ -3420,6 +3423,7 @@ mod tests {
                     name: Some("Full".into()),
                     context: 200_000,
                     reasoning: true,
+                    speeds: Vec::new(),
                     efforts: vec![
                         ReasoningEffort::Low,
                         ReasoningEffort::Medium,
@@ -3435,6 +3439,7 @@ mod tests {
                     name: Some("Mid".into()),
                     context: 128_000,
                     reasoning: true,
+                    speeds: Vec::new(),
                     efforts: vec![
                         ReasoningEffort::Low,
                         ReasoningEffort::Medium,
@@ -3449,6 +3454,7 @@ mod tests {
                     name: Some("Flat".into()),
                     context: 128_000,
                     reasoning: false,
+                    speeds: Vec::new(),
                     efforts: Vec::new(),
                     provider: String::new(),
                     provider_label: String::new(),

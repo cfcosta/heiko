@@ -16,6 +16,7 @@ use heiko_ai::{
     model::PlanModel,
     oauth::SignInMachine,
     refusal::Refusal,
+    responses::request::Speed,
     retry::Recovery,
 };
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
@@ -86,6 +87,9 @@ pub struct ModelOption {
     /// The efforts it takes, lowest first: none when it does not reason.
     #[serde(default)]
     pub efforts: Vec<ReasoningEffort>,
+    /// Faster generation speeds advertised by this provider for the model.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub speeds: Vec<Speed>,
     /// Plugin id of the provider offering this model (e.g. `heiko-chatgpt`).
     #[serde(default)]
     pub provider: String,
@@ -116,6 +120,7 @@ impl ModelOption {
                 Vec::new()
             },
             provider: provider.to_owned(),
+            speeds: Vec::new(),
             provider_label: provider_label.to_owned(),
             tier,
         }
@@ -759,19 +764,25 @@ impl ProviderLlm {
             .collect()
     }
 
-    fn for_model(&self, model: &str) -> Option<Arc<dyn Llm>> {
+    fn for_model(
+        &self,
+        model: &str,
+    ) -> Option<(Arc<dyn Provider>, Arc<dyn Llm>)> {
         let providers = self.providers();
         // Prefer a signed-in provider that explicitly owns `model`.
         if !model.is_empty()
-            && let Some(llm) = providers.iter().find_map(|provider| {
+            && let Some(route) = providers.iter().find_map(|provider| {
                 let llm = provider.llm()?;
-                provider.owns_model(model).then_some(llm)
+                provider.owns_model(model).then(|| (provider.clone(), llm))
             })
         {
-            return Some(llm);
+            return Some(route);
         }
         // Fallback: first signed-in provider in slot priority order.
-        providers.into_iter().find_map(|provider| provider.llm())
+        providers.into_iter().find_map(|provider| {
+            let llm = provider.llm()?;
+            Some((provider, llm))
+        })
     }
 }
 
@@ -785,10 +796,22 @@ impl Llm for ProviderLlm {
 
     fn open(
         &self,
-        settings: Settings,
+        mut settings: Settings,
     ) -> BoxFuture<'static, Result<Box<dyn LlmSession>, LlmError>> {
         match self.for_model(&settings.model) {
-            Some(llm) => llm.open(settings),
+            Some((provider, llm)) => {
+                // The active account or provider may have changed since the host built
+                // the run. Never ask the selected route for an unadvertised faster tier.
+                if !settings.speed.is_standard()
+                    && !provider.models().iter().any(|model| {
+                        model.id == settings.model
+                            && model.speeds.contains(&settings.speed)
+                    })
+                {
+                    settings.speed = Speed::Standard;
+                }
+                llm.open(settings)
+            }
             None => Box::pin(std::future::ready(Err(LlmError {
                 message: "heiko has no model to run on: sign in on the Models \
                           screen"
@@ -816,7 +839,10 @@ mod tests {
             let tag = self.tag;
             let model = settings.model;
             Box::pin(std::future::ready(Err(LlmError {
-                message: format!("routed:{tag}:{model}"),
+                message: format!(
+                    "routed:{tag}:{model}:{}",
+                    settings.speed.label()
+                ),
             })))
         }
     }
@@ -849,6 +875,11 @@ mod tests {
                 name: None,
                 context: 128_000,
                 reasoning: false,
+                speeds: if self.tag == "chatgpt" {
+                    vec![Speed::Ultrafast]
+                } else {
+                    Vec::new()
+                },
                 efforts: Vec::new(),
                 provider: self.tag.to_owned(),
                 provider_label: self.tag.to_owned(),
@@ -893,9 +924,10 @@ mod tests {
         );
 
         let llm = ProviderLlm::new(Arc::new(Mutex::new(fills)));
-        let open = |model: &str| {
+        let open = |model: &str, speed| {
             llm.open(Settings {
                 model: model.to_owned(),
+                speed,
                 ..Settings::default()
             })
             .now_or_never()
@@ -905,17 +937,40 @@ mod tests {
             .message
         };
 
-        assert_eq!(open("gpt-6-sol"), "routed:chatgpt:gpt-6-sol");
-        assert_eq!(open("gemini-2.5-pro"), "routed:google:gemini-2.5-pro");
+        assert_eq!(
+            open("gpt-6-sol", Speed::Ultrafast),
+            "routed:chatgpt:gpt-6-sol:Ultrafast"
+        );
+        assert_eq!(
+            open("gpt-6-sol", Speed::Fast),
+            "routed:chatgpt:gpt-6-sol:Standard"
+        );
+        assert_eq!(
+            open("gemini-2.5-pro", Speed::Standard),
+            "routed:google:gemini-2.5-pro:Standard"
+        );
 
         // ChatGPT signs out: Google still handles its models and serves as fallback.
         gpt_in.store(false, Ordering::SeqCst);
-        assert_eq!(open("gemini-2.5-pro"), "routed:google:gemini-2.5-pro");
-        assert_eq!(open("unknown-model"), "routed:google:unknown-model");
+        assert_eq!(
+            open("gemini-2.5-pro", Speed::Standard),
+            "routed:google:gemini-2.5-pro:Standard"
+        );
+        assert_eq!(
+            open("gpt-6-sol", Speed::Ultrafast),
+            "routed:google:gpt-6-sol:Standard"
+        );
+        assert_eq!(
+            open("unknown-model", Speed::Standard),
+            "routed:google:unknown-model:Standard"
+        );
 
         // Both signed out: clear error.
         google_in.store(false, Ordering::SeqCst);
-        assert!(open("gemini-2.5-pro").contains("no model to run on"));
+        assert!(
+            open("gemini-2.5-pro", Speed::Standard)
+                .contains("no model to run on")
+        );
     }
 
     #[test]

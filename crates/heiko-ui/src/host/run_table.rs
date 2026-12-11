@@ -701,6 +701,7 @@ mod tests {
 
     fn idle_request() -> heiko_ai::responses::request::Settings {
         heiko_ai::responses::request::Settings {
+            speed: Default::default(),
             model: "gpt".into(),
             instructions: None,
             tools: Vec::new(),

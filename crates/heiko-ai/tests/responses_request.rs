@@ -11,6 +11,7 @@ use heiko_ai::responses::request::{
     PROMPT_CACHE_KEY_MAX_CHARS,
     ReasoningEffort,
     Settings,
+    Speed,
     ToolDefinition,
     Wire,
 };
@@ -43,6 +44,7 @@ fn settings_unprinted(tc: &TestCase) -> (Settings, Wire) {
         ]))),
     };
     let settings = Settings {
+        speed: Speed::Standard,
         model: tc.draw(gs::sampled_from(vec!["gpt-5.5".to_owned(), "gpt-5.4-mini".to_owned()])),
         instructions: tc.draw(gs::optional(generators::text(40))),
         tools: (0..tool_count)
@@ -70,6 +72,26 @@ fn settings_unprinted(tc: &TestCase) -> (Settings, Wire) {
         }),
     };
     (settings, wire)
+}
+
+#[test]
+fn generation_speed_maps_to_codex_service_tiers_without_changing_effort() {
+    for (speed, tier) in [
+        (Speed::Standard, None),
+        (Speed::Fast, Some("priority")),
+        (Speed::Ultrafast, Some("ultrafast")),
+    ] {
+        let settings = Settings {
+            model: "gpt-6.2-sol".into(),
+            reasoning: Some(ReasoningEffort::Low),
+            speed,
+            ..Settings::default()
+        };
+        let body =
+            heiko_ai::responses::request::body(&settings, vec![]).to_map();
+        assert_eq!(body.get("service_tier").and_then(Value::as_str), tier);
+        assert_eq!(body["reasoning"]["effort"], "low");
+    }
 }
 
 fn input(tc: &TestCase) -> Vec<Value> {

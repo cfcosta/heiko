@@ -672,6 +672,7 @@ pub(crate) fn issue_screen(
                     choice
                 });
                 model.effort = state.selected_effort;
+                model.speed = state.selected_speed;
                 let project = state
                     .selected_project
                     .clone()

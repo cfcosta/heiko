@@ -189,9 +189,11 @@ its client id and the host id stay for the next sign-in.
 
 `ChatGpt::models` sends `GET /v1/models` with the access token and keeps
 the `models` entries with `visibility: "list"`, in the server's order,
-as `ModelInfo { slug, display_name }`. heiko-chatgpt calls it once per sign-in
-as the eligibility check only, and does not show what it lists: the
-account's catalog leaves out models the plan route runs (`gpt-6-sol`,
+as `ModelInfo { slug, display_name, speeds }`. Heiko uses it for the
+sign-in eligibility check and caches the advertised speeds by account
+when refreshing the host catalog. It does not use the response as
+the complete model list because the account's catalog can leave out
+models the plan route runs (`gpt-6-sol`,
 `gpt-6.1-sol` and `gpt-6-luna` completed on 2026-09-29 without being
 listed).
 
@@ -200,7 +202,7 @@ What a plan offers comes from heiko's own model table instead:
 `PLAN_FAMILIES` (`sol`, `luna`, `astra`, `terra`, in that order), the
 model `gpt-<version>-<family>` with the highest version, compared number
 by number (`6.1` > `6` > `5.6`). Excluded ids and models without tool
-calling are not in the table. Today that is `gpt-6.1-sol` (GPT-6.1 Sol),
+calling are not in the table. At the initial rollout that was `gpt-6.1-sol` (GPT-6.1 Sol),
 `gpt-6-luna` (GPT-6 Luna), `gpt-6-astra` (GPT-6 Astra) and
 `gpt-5.6-terra` (GPT-5.6 Terra). An account that cannot run one of them
 finds out when a run asks for it (see below).
@@ -450,7 +452,13 @@ from the matched comparison. A post-build smoke replay also completed
 at 3.12 ms with Ultrafast. All Heiko completions still said `default`.
 These results confirm a speed difference on the tested
 account and model, without establishing speeds or eligibility for
-other accounts. The composer does not yet expose the selector.
+other accounts.
+
+The composer shows Speed beside Model and Effort when the selected
+model has a faster tier in the signed-in account's catalog. The choice
+is saved with the model and effort and applies to new turns. Steering
+an already-running turn does not change its speed. If a model or
+account does not advertise the saved tier, Heiko uses Standard.
 
 ```sh
 cargo run -p heiko-ai --example chatgpt_probe -- speed-catalog

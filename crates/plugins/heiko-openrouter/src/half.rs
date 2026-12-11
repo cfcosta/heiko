@@ -492,6 +492,7 @@ pub fn filter_live_openrouter_models(
             } else {
                 Vec::new()
             },
+            speeds: Vec::new(),
             provider: crate::NAME.to_owned(),
             provider_label: LABEL.to_owned(),
             tier,
@@ -518,6 +519,7 @@ pub fn filter_live_openrouter_models(
             } else {
                 Vec::new()
             },
+            speeds: Vec::new(),
             provider: crate::NAME.to_owned(),
             provider_label: LABEL.to_owned(),
             tier: None,

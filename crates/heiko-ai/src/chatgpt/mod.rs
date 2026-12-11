@@ -212,6 +212,8 @@ pub struct ModelInfo {
     pub supported_reasoning_levels: Vec<ReasoningEffort>,
     /// Default reasoning effort when reported by the API.
     pub default_reasoning_level: Option<ReasoningEffort>,
+    /// Faster tiers advertised for this account and model.
+    pub speeds: Vec<crate::responses::request::Speed>,
 }
 
 /// The models a `GET /v1/models` body lists for display: those with
@@ -259,12 +261,25 @@ pub fn listed_models(body: &Value) -> Vec<ModelInfo> {
                     .into_iter()
                     .find_map(|key| model.get(key).and_then(Value::as_str))
                     .and_then(ReasoningEffort::parse);
+            let speeds = crate::responses::request::Speed::ALL
+                .into_iter()
+                .filter(|speed| {
+                    model["service_tiers"].as_array().is_some_and(|tiers| {
+                        tiers.iter().any(|tier| {
+                            tier["id"].as_str().and_then(
+                                crate::responses::request::Speed::from_catalog,
+                            ) == Some(*speed)
+                        })
+                    })
+                })
+                .collect();
             Some(ModelInfo {
                 slug,
                 display_name,
                 context_window,
                 supported_reasoning_levels,
                 default_reasoning_level,
+                speeds,
             })
         })
         .collect()
@@ -831,6 +846,12 @@ mod tests {
                     {"effort": "low", "description": "Duplicate"},
                 ],
                 "default_reasoning_level": "medium",
+                "service_tiers": [
+                    {"id": "ultrafast"},
+                    {"id": "priority"},
+                    {"id": "priority"},
+                    {"id": "flex"},
+                ],
             },
             {"slug": "hidden", "display_name": "H", "visibility": "hide"},
             {
@@ -852,6 +873,10 @@ mod tests {
                         ReasoningEffort::High,
                     ],
                     default_reasoning_level: Some(ReasoningEffort::Medium),
+                    speeds: vec![
+                        crate::responses::request::Speed::Fast,
+                        crate::responses::request::Speed::Ultrafast,
+                    ],
                 },
                 ModelInfo {
                     slug: "a".into(),
@@ -862,6 +887,7 @@ mod tests {
                         ReasoningEffort::Xhigh,
                     ],
                     default_reasoning_level: None,
+                    speeds: Vec::new(),
                 },
             ]
         );

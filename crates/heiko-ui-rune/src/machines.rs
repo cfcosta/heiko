@@ -17,6 +17,7 @@ pub enum ComposerPopover {
     Closed,
     Model,
     Effort,
+    Speed,
     Issue,
     Mention,
 }
@@ -32,6 +33,7 @@ impl ComposerPopover {
             (Self::Closed, Self::Closed)
                 | (Self::Model, Self::Model)
                 | (Self::Effort, Self::Effort)
+                | (Self::Speed, Self::Speed)
                 | (Self::Issue, Self::Issue)
                 | (Self::Mention, Self::Mention)
         )
@@ -301,6 +303,7 @@ mod tests {
             let target = tc.draw(gs::sampled_from(vec![
                 ComposerPopover::Model,
                 ComposerPopover::Effort,
+                ComposerPopover::Speed,
                 ComposerPopover::Issue,
                 ComposerPopover::Mention,
             ]));

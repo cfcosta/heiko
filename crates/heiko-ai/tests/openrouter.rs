@@ -59,6 +59,7 @@ fn user_msg(text: &str, timestamp: Timestamp) -> Message {
 
 fn sample_settings(model: &str) -> Settings {
     Settings {
+        speed: Default::default(),
         model: model.to_owned(),
         instructions: Some("be concise".into()),
         tools: Vec::new(),

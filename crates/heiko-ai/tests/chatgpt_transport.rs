@@ -196,6 +196,7 @@ fn any_settings(tc: &TestCase) -> (Settings, Wire) {
         ]))),
     };
     let settings = Settings {
+        speed: Default::default(),
         model: tc.draw(gs::sampled_from(vec![
             "gpt-5.5".to_owned(),
             "gpt-6-sol".to_owned(),

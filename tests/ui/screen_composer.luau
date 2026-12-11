@@ -1,4 +1,4 @@
--- New run submission, model and effort, and composer pickers and commands.
+-- New run submission, model, effort, speed, and composer pickers and commands.
 local heiko = require("heiko")
 local t = heiko.test
 
@@ -253,6 +253,118 @@ t.screen("model selection on New run opens picker and changes default model", fu
 	end
 	t.equal(updated, true, "picking a model emits SetDefaultModel")
 	app:assert_text(picked.text)
+end)
+
+t.screen("composer speed follows the model catalog and is independent of effort", function(app)
+	local function absent(id)
+		for _, el in ipairs(app:elements()) do
+			t.equal(el.id == id, false, id .. " is absent")
+		end
+	end
+
+	app:fresh()
+	app:seed_catalog({
+		signed_in = true,
+		chatgpt_connected = true,
+		pull_requests = true,
+		default_model = "gpt-6.2-sol",
+		models = {
+			{ id = "gpt-6.2-sol", provider = "ChatGPT", speeds = { "fast", "ultrafast" } },
+			{ id = "gpt-6.2-astra", provider = "ChatGPT", speeds = { "fast" } },
+			{ id = "gpt-6.2-luna", provider = "ChatGPT" },
+		},
+		projects = {
+			{ id = "acme", name = "acme", repos = { { name = "acme/api", branch = "main" } } },
+		},
+	})
+	app:click("Get started")
+	app:click("Continue")
+	app:click("Skip for now")
+	app:assert_route("NewRun")
+	app:click("composer-speed-picker")
+	app:assert_visible("speed-picker-popover")
+	app:assert_visible("pick-speed-standard")
+	app:assert_visible("pick-speed-fast")
+	app:assert_visible("pick-speed-ultrafast")
+	app:assert_layout_clean()
+
+	app:take_events()
+	app:click("pick-speed-ultrafast")
+	local selected = nil
+	for _, ev in ipairs(app:take_events()) do
+		if type(ev) == "table" and ev.SetDefaultModel ~= nil then
+			selected = ev.SetDefaultModel.choice
+		end
+	end
+	t.equal(selected ~= nil, true, "changing speed persists the choice")
+	t.equal(selected.model, "gpt-6.2-sol")
+	t.equal(selected.effort, "medium")
+	t.equal(selected.speed, "ultrafast")
+
+	app:click("composer-model-picker")
+	app:click("pick-model-gpt-6.2-astra")
+	app:assert_text("Standard")
+	app:click("composer-speed-picker")
+	absent("pick-speed-ultrafast")
+	app:click("pick-speed-fast")
+	app:click("composer-model-picker")
+	app:click("pick-model-gpt-6.2-luna")
+	absent("composer-speed-picker")
+	app:click("composer-model-picker")
+	app:click("pick-model-gpt-6.2-sol")
+	app:click("composer-speed-picker")
+	app:click("pick-speed-ultrafast")
+	app:phone()
+	app:assert_hittable("composer-speed-picker")
+	app:assert_layout_clean()
+	app:click("composer-effort-picker")
+	app:click("pick-effort-high")
+	app:click("composer-input")
+	app:type("Check the architecture")
+	app:take_events()
+	app:click("composer-submit")
+	local started = nil
+	for _, ev in ipairs(app:take_events()) do
+		if type(ev) == "table" and ev.NewRun ~= nil then
+			started = ev.NewRun
+		end
+	end
+	t.equal(started ~= nil, true, "submitting starts the run")
+	t.equal(started.model.model, "gpt-6.2-sol")
+	t.equal(started.model.effort, "high")
+	t.equal(started.model.speed, "ultrafast")
+
+	app:seed_run({
+		id = "speed-previous-turn",
+		project = "acme",
+		title = "A previous turn",
+		model = "gpt-6.2-luna",
+		phase = "Done",
+	})
+	app:desktop()
+	app:open("inbox")
+	app:click("nav-run-speed-previous-turn")
+	app:assert_visible("composer-speed-picker")
+	local model_label = nil
+	for _, el in ipairs(app:elements()) do
+		if el.id == "composer-model-picker" then
+			model_label = el.text
+		end
+	end
+	t.equal(model_label, "gpt-6.2-sol", "the composer names the model for the next turn")
+	app:click("composer-input")
+	app:type("Continue the review")
+	app:take_events()
+	app:click("composer-submit")
+	local followup = nil
+	for _, ev in ipairs(app:take_events()) do
+		if type(ev) == "table" and ev.Say ~= nil then
+			followup = ev.Say
+		end
+	end
+	t.equal(followup ~= nil, true, "submitting a follow-up emits Say")
+	t.equal(followup.model.model, "gpt-6.2-sol")
+	t.equal(followup.model.speed, "ultrafast")
 end)
 
 t.screen("creating a run from NewRun auto-navigates to the created run on HostUpdate::Run", function(app)

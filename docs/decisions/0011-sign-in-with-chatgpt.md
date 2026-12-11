@@ -84,9 +84,9 @@ The probe (`cargo run -p heiko-ai --example chatgpt_probe`) ran on
   to: [0012](0012-chatgpt-sign-in-only.md) removed API keys.
 - The plan's models come from heiko's model table, the newest of each
   plan family (`heiko_ai::model::plan_models`), not from `/v1/models`,
-  which leaves out models the plan runs; `/v1/models` is called once
-  per sign-in only to learn whether the account is eligible. The static
-  Codex list is gone.
+  which can leave out models the plan runs. Heiko uses `/v1/models`
+  to check sign-in eligibility and to read the supported speeds for
+  the selected account. The static Codex list is gone.
 - Signing in needs a browser on the same machine (the callback is on
   `127.0.0.1`). A remote host signs in locally and copies its record,
   keeping its own host id. There is no device-code flow.

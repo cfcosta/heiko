@@ -37,6 +37,59 @@ pub const PROMPT_CACHE_KEY_MAX_CHARS: usize = 64;
 pub const LITE_MARKER: &str =
     "ws_request_header_x_openai_internal_codex_responses_lite";
 
+/// Generation speed, independent of model and reasoning effort.
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    Default,
+    PartialEq,
+    Eq,
+    Hash,
+    serde::Serialize,
+    serde::Deserialize,
+)]
+#[serde(rename_all = "lowercase")]
+pub enum Speed {
+    #[default]
+    Standard,
+    Fast,
+    Ultrafast,
+}
+
+impl Speed {
+    pub const ALL: [Self; 3] = [Self::Standard, Self::Fast, Self::Ultrafast];
+
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Standard => "Standard",
+            Self::Fast => "Fast",
+            Self::Ultrafast => "Ultrafast",
+        }
+    }
+
+    pub const fn is_standard(&self) -> bool {
+        matches!(self, Self::Standard)
+    }
+
+    /// Match Codex's request behavior: Standard omits the field.
+    pub const fn request_value(self) -> Option<&'static str> {
+        match self {
+            Self::Standard => None,
+            Self::Fast => Some("priority"),
+            Self::Ultrafast => Some("ultrafast"),
+        }
+    }
+
+    pub fn from_catalog(id: &str) -> Option<Self> {
+        match id {
+            "priority" => Some(Self::Fast),
+            "ultrafast" => Some(Self::Ultrafast),
+            _ => None,
+        }
+    }
+}
+
 /// A function tool offered to the model.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ToolDefinition {
@@ -124,6 +177,7 @@ pub struct Settings {
     pub tools: Vec<ToolDefinition>,
     /// The effort to ask for. `None` leaves it to the server.
     pub reasoning: Option<ReasoningEffort>,
+    pub speed: Speed,
     /// The `text.format` of a typed run.
     pub text_format: Option<Value>,
     /// Optional provider output ceiling. The provider decides how to enforce it.
@@ -148,7 +202,10 @@ pub struct Wire {
 impl Wire {
     /// What the model table says of the settings' model.
     pub fn of_settings(settings: &Settings) -> Self {
-        Self::of(&settings.model)
+        Self {
+            service_tier: settings.speed.request_value().map(str::to_owned),
+            ..Self::of(&settings.model)
+        }
     }
 
     /// What the model table says of `model`; nothing for a model it

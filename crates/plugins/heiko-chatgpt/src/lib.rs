@@ -45,6 +45,7 @@ pub fn plan_models() -> Vec<ModelOption> {
                 context: model.context_window,
                 reasoning: model.reasoning,
                 efforts: model.efforts.clone(),
+                speeds: Vec::new(),
                 provider: NAME.to_owned(),
                 provider_label: LABEL.to_owned(),
                 tier,

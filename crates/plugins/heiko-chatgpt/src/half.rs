@@ -300,8 +300,9 @@ impl HostHalf for ChatGptHost {
     }
 
     async fn catalog(&self, host: &Host, _: &HostCx, _: &()) -> PluginInfo {
+        let account = host.provider.account_async().await;
         PluginInfo {
-            description: if host.provider.account_async().await.is_some() {
+            description: if account.is_some() {
                 "Runs agents using your ChatGPT subscription."
             } else {
                 "Runs agents using your ChatGPT subscription — sign in on the \
@@ -530,6 +531,7 @@ pub fn model_option_from_info(info: ModelInfo) -> ModelOption {
         context,
         reasoning,
         efforts,
+        speeds: info.speeds,
         provider: crate::NAME.to_owned(),
         provider_label: LABEL.to_owned(),
         tier: Some(tier),
@@ -665,6 +667,7 @@ mod tests {
                 ReasoningEffort::High,
             ],
             default_reasoning_level: Some(ReasoningEffort::Medium),
+            speeds: Vec::new(),
         };
         let opt = super::model_option_from_info(info);
         assert_eq!(opt.id, "gpt-7-pro-preview");
