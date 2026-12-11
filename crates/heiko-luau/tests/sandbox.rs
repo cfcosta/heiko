@@ -315,22 +315,135 @@ fn eval_text(code: &str) -> String {
     }
 }
 
-/// Pin: Turn-1 JS/JSON object syntax (`{ cmd: '...', "call_0|fc_0": '...' }`)
-/// and `!=` comparisons execute cleanly via fallback repair when valid after
-/// rewrite, while preserving Luau type annotations, tight method calls, and
-/// string/comment contents verbatim.
+struct CountingHost {
+    calls: std::sync::atomic::AtomicUsize,
+}
+
+impl CountingHost {
+    fn new() -> Self {
+        Self {
+            calls: std::sync::atomic::AtomicUsize::new(0),
+        }
+    }
+
+    fn count(&self) -> usize {
+        self.calls.load(std::sync::atomic::Ordering::SeqCst)
+    }
+}
+
+#[async_trait]
+impl Host for CountingHost {
+    fn tools(&self) -> Vec<ToolEntry> {
+        vec![ToolEntry {
+            name: "ping".into(),
+            description: "test ping tool".into(),
+            input_schema: serde_json::json!({ "type": "object" }),
+            output_schema: None,
+            namespace: None,
+            sequential: false,
+        }]
+    }
+
+    async fn call_tool(&self, _call: ToolCall) -> Result<ToolReply, String> {
+        self.calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        Ok(ToolReply::success(serde_json::json!("pong")))
+    }
+}
+
+/// Pin (#90): invalid Luau source (such as `!=`) must fail to compile with an
+/// actionable diagnostic and make zero tool calls rather than silently
+/// rewriting the script and altering earlier valid method calls like
+/// `obj :method()`. With only the explicit `!=` -> `~=` fix, it evaluates to
+/// `"7/nil"`.
 #[test]
-fn fallback_js_syntax_repair_executes_object_literals_and_bang_eq_cleanly() {
+fn invalid_luau_never_silently_rewrites_method_calls_or_invokes_tools() {
+    let invalid = r#"
+local obj = { method = function(self) return 7 end }
+local method = function() return 99 end
+local t = { obj :method() }
+tools.ping({})
+if 1 != 2 then
+    return tostring(t[1]) .. "/" .. tostring(t.obj)
+end
+"#;
+    let host = Arc::new(CountingHost::new());
+    let outcome = block_on(run(
+        host.clone(),
+        Request {
+            call_id: "issue90-invalid".into(),
+            source: Source {
+                code: invalid.to_owned(),
+                options: Options::default(),
+            },
+            store: Snapshot::default(),
+            cancel: CancellationToken::new(),
+            inputs: Vec::new(),
+        },
+    ));
+    let message = match outcome.failure {
+        Some(Failure::Error(message)) => message,
+        other => panic!("expected syntax Failure::Error, got {other:?}"),
+    };
+    assert!(
+        message.contains("Luau inequality is `~=`, not `!=`."),
+        "expected actionable inequality hint, got: {message}"
+    );
+    assert_eq!(
+        host.count(),
+        0,
+        "invalid Luau must never execute or invoke tools"
+    );
+    assert!(outcome.items.is_empty());
+
+    let valid = invalid.replace("!=", "~=");
+    let valid_host = Arc::new(CountingHost::new());
+    let valid_outcome = block_on(run(
+        valid_host.clone(),
+        Request {
+            call_id: "issue90-valid".into(),
+            source: Source {
+                code: valid,
+                options: Options::default(),
+            },
+            store: Snapshot::default(),
+            cancel: CancellationToken::new(),
+            inputs: Vec::new(),
+        },
+    ));
+    assert!(
+        valid_outcome.failure.is_none(),
+        "expected explicit fix to succeed, got {:?}",
+        valid_outcome.failure
+    );
+    assert_eq!(valid_host.count(), 1);
+    assert_eq!(
+        valid_outcome.items,
+        vec![heiko_luau::Item::Text("7/nil".into())]
+    );
+}
+
+/// Pin (#90): valid Luau method-call variants (tight, spaced, string/table
+/// shorthand), raw long-bracket strings, comments, and type annotations run
+/// cleanly as submitted, while JS-isms (`{ key: val }`, `!=`) are rejected
+/// with hints instead of silently rewritten.
+#[test]
+fn valid_luau_method_variants_raw_strings_and_comments_execute_verbatim() {
     let parsed: serde_json::Value = serde_json::from_str(&eval_text(
         r#"
+        -- comment containing { key: val } and 1 != 2
+        --[[ multiline comment with { a: 1 } != 2 ]]
         type Spec = { cmd: string, count: number }
-        local spec: Spec = { cmd: 'head -60 a.txt', count: 3 }
-        local calls = { "call_0|fc_0": "condensed", plain: [=[a: b != c]=] }
-        local multiline = { cmd: `line1
-line2 ]=] still raw` }
-        local method = { ("ok"):upper() }
-        if spec.count != 0 then
-            return { spec: spec, call: calls["call_0|fc_0"], raw: calls.plain, ml: multiline.cmd, m: method[1] }
+        local obj = {
+            tight = function(self) return 1 end,
+            spaced = function(self) return 2 end,
+            str_arg = function(self, s) return s end,
+            tbl_arg = function(self, t) return t[1] end,
+        }
+        local spec: Spec = { cmd = "head -60 a.txt", count = 3 }
+        local raw = [=[a: b != c]=]
+        local t = { obj:tight(), obj :spaced(), obj:str_arg "ok", obj:tbl_arg { 4 } }
+        if spec.count ~= 0 then
+            return { spec = spec, raw = raw, m = t }
         end
         "#,
     ))
@@ -339,18 +452,26 @@ line2 ]=] still raw` }
         parsed,
         serde_json::json!({
             "spec": { "cmd": "head -60 a.txt", "count": 3 },
-            "call": "condensed",
             "raw": "a: b != c",
-            "ml": "line1\nline2 ]=] still raw",
-            "m": "OK",
+            "m": [1, 2, "ok", 4],
         })
+    );
+
+    let js_obj = syntax_error(r#"return { cmd: "ls", count: 1 }"#);
+    assert!(
+        js_obj.contains("Luau table value literals use '='"),
+        "expected table literal hint, got: {js_obj}"
+    );
+    let js_neq = syntax_error("if 1 != 2 then return 1 end");
+    assert!(
+        js_neq.contains("Luau inequality is `~=`, not `!=`."),
+        "expected inequality hint, got: {js_neq}"
     );
 }
 
-/// Pin: when a script still fails to parse (e.g. malformed backtick template,
-/// missing expression after `{ cmd: }`, or incomplete `!=` branch), fallback
-/// repair steps aside and `with_syntax_hints` surfaces actionable hints, while
-/// ordinary Luau syntax errors carry no spurious hint.
+/// Pin: when a script fails to parse (e.g. malformed backtick template,
+/// JS object `{ cmd: ... }`, or `!=`), `with_syntax_hints` surfaces actionable
+/// hints, while ordinary Luau syntax errors carry no spurious hint.
 #[test]
 fn syntax_errors_surface_targeted_luau_hints_without_false_positives() {
     let colon = syntax_error("return tools.exec_command({ cmd: })");
@@ -388,39 +509,60 @@ fn syntax_errors_surface_targeted_luau_hints_without_false_positives() {
     );
 }
 
-/// Property: any JS-style `{ key: value, "id|fc": num }` and `!=` comparison
-/// evaluates identically to canonical Luau `{ key = value, ["id|fc"] = num }`
-/// and `~=`, including when values contain `:` and `!=` inside strings.
+/// Property (#90): an invalid Luau submission (JS-style `{ key: value }`,
+/// `{ "key": value }`, `!=`, or unclosed backtick/interpolation) NEVER
+/// succeeds via a silent rewrite and NEVER invokes any host tool, even when
+/// surrounded by valid Luau method calls, raw strings, and comments.
 #[hegel::test(test_cases = 80)]
-fn js_object_and_bang_eq_forms_match_canonical_luau(tc: TestCase) {
+fn invalid_luau_never_executes_or_invokes_tools(tc: TestCase) {
     let key = tc.draw(gs::sampled_from(vec!["cmd", "path", "pattern", "type"]));
     let n = tc.draw(gs::integers::<i64>().min_value(-100).max_value(100));
     let other = tc.draw(gs::integers::<i64>().min_value(-100).max_value(100));
-    let payload = tc.draw(gs::sampled_from(vec![
-        "plain",
-        "has:colon",
-        "a != b",
-        "{ nested: 1 } != 2",
+    let method_form = tc.draw(gs::sampled_from(vec![
+        "obj:m()",
+        "obj :m()",
+        "obj:m \"x\"",
+        "obj:m { 1 }",
     ]));
+    let invalid_tail =
+        match tc.draw(gs::integers::<u8>().min_value(0).max_value(2)) {
+            0 => format!("return {{ {key}: {n} }}"),
+            1 => format!("return {{ \"call_1|fc_1\": {n} }}"),
+            _ => format!("if {n} != {other} then return 1 end"),
+        };
 
-    let js_code = format!(
-        "local t: {{ {key}: string }} = {{ {key}: [=[{payload}]=] }}\n\
-         local m = {{ \"call_1|fc_1\": {n} }}\n\
-         return {{ v: t.{key}, n: m[\"call_1|fc_1\"], diff: ({n} != {other}) }}"
+    let code = format!(
+        "-- comment with {key}: {n} != {other}\n\
+         local raw = [=[{key}: {n} != {other}]=]\n\
+         local obj = {{ m = function(self) return 7 end }}\n\
+         local t = {{ {method_form} }}\n\
+         tools.ping({{}})\n\
+         {invalid_tail}\n"
     );
-    let luau_code = format!(
-        "local t: {{ {key}: string }} = {{ {key} = [=[{payload}]=] }}\n\
-         local m = {{ [\"call_1|fc_1\"] = {n} }}\n\
-         return {{ v = t.{key}, n = m[\"call_1|fc_1\"], diff = ({n} ~= {other}) }}"
+    let host = Arc::new(CountingHost::new());
+    let outcome = block_on(run(
+        host.clone(),
+        Request {
+            call_id: "prop-invalid".into(),
+            source: Source {
+                code,
+                options: Options::default(),
+            },
+            store: Snapshot::default(),
+            cancel: CancellationToken::new(),
+            inputs: Vec::new(),
+        },
+    ));
+    assert!(
+        matches!(outcome.failure, Some(Failure::Error(_))),
+        "expected syntax Failure::Error, got {:?}",
+        outcome.failure
     );
-    let js_val: serde_json::Value =
-        serde_json::from_str(&eval_text(&js_code)).unwrap();
-    let luau_val: serde_json::Value =
-        serde_json::from_str(&eval_text(&luau_code)).unwrap();
-    assert_eq!(js_val, luau_val);
+    assert_eq!(host.count(), 0, "invalid Luau must never invoke tools");
+    assert!(outcome.items.is_empty());
 }
 
-/// Property: across unrepairable JS/Python-isms, `with_syntax_hints` preserves
+/// Property: across JS/Python-isms, `with_syntax_hints` preserves
 /// the `codemode:<line>:` prefix and attaches the matching hint.
 #[hegel::test(test_cases = 60)]
 fn syntax_hints_cover_js_colon_backtick_and_bang_eq_forms(tc: TestCase) {
@@ -434,7 +576,7 @@ fn syntax_hints_cover_js_colon_backtick_and_bang_eq_forms(tc: TestCase) {
     let form = tc.draw(gs::integers::<u8>().min_value(0).max_value(2));
     match form {
         0 => {
-            let msg = syntax_error(&format!("{pad}return {{ {key}: }}"));
+            let msg = syntax_error(&format!("{pad}return {{ {key}: 1 }}"));
             assert!(msg.starts_with(&expected_prefix), "{msg}");
             assert!(msg.contains("Luau table value literals use '='"), "{msg}");
         }
@@ -445,7 +587,7 @@ fn syntax_hints_cover_js_colon_backtick_and_bang_eq_forms(tc: TestCase) {
         }
         _ => {
             let msg = syntax_error(&format!(
-                "{pad}if {key} != nil then return 1 + end"
+                "{pad}if {key} != nil then return 1 end"
             ));
             assert!(msg.starts_with(&expected_prefix), "{msg}");
             assert!(msg.contains("Luau inequality is `~=`"), "{msg}");
