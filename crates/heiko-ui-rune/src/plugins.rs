@@ -232,13 +232,24 @@ pub fn plugin_tree(
     let t = Theme::heiko();
     let input_hook = |spec: InputSpec<RuneShellState>| -> El {
         let field_key = format!("{plugin}:{}", spec.key);
-        let fallback_edit = TextEdit::new(spec.draft.clone());
+        let secret = spec.secret;
+        let fallback_edit = if secret {
+            TextEdit::new("").secure()
+        } else {
+            TextEdit::new(spec.draft.clone())
+        };
         let edit_ref = state
             .plugin_inputs
             .get(&field_key)
             .unwrap_or(&fallback_edit);
-        let seed = spec.draft.clone();
+        let seed = if secret {
+            String::new()
+        } else {
+            spec.draft.clone()
+        };
         let edit_key = field_key.clone();
+        let plugin_for_edit = plugin.to_owned();
+        let draft_key_for_edit = spec.key.clone();
         let on_submit = spec.on_submit.clone();
         let mut ti = text_input(edit_ref, text_style(Type::BODY))
             .key(format!("plugin-input-{plugin}-{}", spec.key))
@@ -247,23 +258,63 @@ pub fn plugin_tree(
             .w_full()
             .min_w(0.0)
             .on_edit(edit_access(move |s: &mut RuneShellState| {
-                s.plugin_inputs
-                    .entry(edit_key.clone())
-                    .or_insert_with(|| TextEdit::new(seed.clone()))
+                if !secret {
+                    s.synced_plugin_inputs
+                        .entry(edit_key.clone())
+                        .or_insert_with(|| {
+                            (
+                                plugin_for_edit.clone(),
+                                draft_key_for_edit.clone(),
+                            )
+                        });
+                }
+                s.plugin_inputs.entry(edit_key.clone()).or_insert_with(|| {
+                    if secret {
+                        TextEdit::new("").secure()
+                    } else {
+                        TextEdit::new(seed.clone())
+                    }
+                })
             }));
+
+        if !secret {
+            let plugin_for_change = plugin.to_owned();
+            let draft_key_for_change = spec.key.clone();
+            ti = ti.on_input_change(move |s: &mut RuneShellState, _tx| {
+                s.sync_plugin_input_to_workspace(
+                    &plugin_for_change,
+                    &draft_key_for_change,
+                );
+            });
+        }
 
         if let Some(submit_fn) = on_submit {
             let key = field_key.clone();
+            let fallback_draft = if secret {
+                String::new()
+            } else {
+                spec.draft.clone()
+            };
+            let plugin_for_submit = plugin.to_owned();
+            let draft_key_for_submit = spec.key.clone();
             let keep = spec.keep;
             ti = ti.on_submit(move |s: &mut RuneShellState, _tx| {
                 let submitted = s
                     .plugin_inputs
                     .get(&key)
                     .map(|e| e.text.trim().to_owned())
-                    .unwrap_or_default();
+                    .unwrap_or_else(|| fallback_draft.trim().to_owned());
                 if !submitted.is_empty() {
-                    if !keep && let Some(ed) = s.plugin_inputs.get_mut(&key) {
-                        ed.clear();
+                    if !keep {
+                        if let Some(ed) = s.plugin_inputs.get_mut(&key) {
+                            ed.clear();
+                        }
+                        if !secret {
+                            s.clear_plugin_input_draft_in_workspace(
+                                &plugin_for_submit,
+                                &draft_key_for_submit,
+                            );
+                        }
                     }
                     submit_fn(s, submitted);
                 }

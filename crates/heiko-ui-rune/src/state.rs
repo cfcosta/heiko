@@ -481,20 +481,7 @@ fn image_mime_for_path(path: &Path) -> Option<&'static str> {
 pub(crate) fn resolve_workspace_project_id(
     ws: &HeadlessWorkspace,
 ) -> Option<ProjectId> {
-    ws.project
-        .clone()
-        .filter(|id| {
-            ws.synced.catalog.projects.is_empty()
-                || ws.synced.catalog.is_listed_project(id)
-        })
-        .or_else(|| {
-            ws.synced
-                .catalog
-                .listed_projects()
-                .next()
-                .map(|p| p.id.clone())
-        })
-        .or_else(|| ws.synced.project_workspaces.keys().next().cloned())
+    ws.active_project_id()
 }
 
 /// Outgoing commands queued by the shell for `Host::drive` / `remote::drive`.
@@ -650,6 +637,14 @@ pub struct RuneShellState {
     pub pair_code: SyncedEdit,
     pub phone_name: TextEdit,
     pub plugin_inputs: HashMap<String, TextEdit>,
+    /// Non-secret plugin inputs mapped from `"{plugin}:{key}"` to
+    /// `(plugin, key)` so remote CRDT merges update already-mounted fields
+    /// while secret inputs remain strictly local.
+    pub(crate) synced_plugin_inputs: HashMap<String, (String, String)>,
+    /// Last composer draft key projected from `HeadlessWorkspace`, used to
+    /// distinguish route/project/preview switches (`replace_text`) from
+    /// in-place remote merges (`amend_text`, preserving caret position).
+    composer_draft_key: Option<String>,
     pub route: ShellRoute,
     pub layout: ShellLayout,
     pub viewport_width: f32,
@@ -710,6 +705,8 @@ impl RuneShellState {
             pair_code: SyncedEdit::default(),
             phone_name: TextEdit::default(),
             plugin_inputs: HashMap::new(),
+            synced_plugin_inputs: HashMap::new(),
+            composer_draft_key: None,
             route: ShellRoute::Inbox,
             layout: ShellLayout::from_width(viewport_width),
             viewport_width,
@@ -929,6 +926,20 @@ impl RuneShellState {
             .unwrap_or_default();
         self.workspace_commit_title
             .pull_from_workspace(commit_title);
+        for (field_key, (plugin, key)) in &self.synced_plugin_inputs {
+            if let Some(edit) = self.plugin_inputs.get_mut(field_key) {
+                let projected = ws
+                    .synced
+                    .ui_state
+                    .of(plugin)
+                    .get(key)
+                    .and_then(serde_json::Value::as_str)
+                    .unwrap_or("");
+                if edit.text != projected {
+                    edit.amend_text(projected.to_owned());
+                }
+            }
+        }
     }
 
     /// Returns the debug representation of the active workspace [`Route`],
@@ -1487,12 +1498,12 @@ impl RuneShellState {
                 if prompt.is_empty() && self.composer_images.is_empty() {
                     return;
                 }
-                self.composer.clear();
                 if let Some(rest) = prompt.strip_prefix('/') {
                     let mut parts = rest.splitn(2, char::is_whitespace);
                     let name = format!("/{}", parts.next().unwrap_or_default());
                     let args =
                         parts.next().unwrap_or_default().trim().to_owned();
+                    self.clear_composer_draft_in_workspace();
                     if name == "/clear" {
                         self.composer_images.clear();
                         return;
@@ -1509,9 +1520,18 @@ impl RuneShellState {
                     });
                     return;
                 }
-                let attached_images = std::mem::take(&mut self.composer_images);
                 if self.workspace_backed {
-                    let ws_route = self.with_workspace(|ws| ws.route().clone());
+                    let (ws_route, target_run) = self.with_workspace(|ws| {
+                        (ws.route().clone(), ws.composer_target_run())
+                    });
+                    if matches!(ws_route, Route::Inbox { .. })
+                        && target_run.is_none()
+                    {
+                        return;
+                    }
+                    self.clear_composer_draft_in_workspace();
+                    let attached_images =
+                        std::mem::take(&mut self.composer_images);
                     let mut model_choice = self.with_workspace(|ws| {
                         let agent = if ws.synced.catalog.agent.is_empty() {
                             "coder"
@@ -1525,76 +1545,73 @@ impl RuneShellState {
                         .into_iter()
                         .map(ComposerImage::into_image_content)
                         .collect();
-                    match ws_route {
-                        Route::Run(run) => {
-                            let answer_target = self
-                                .with_workspace(|ws| {
-                                    ws.synced
-                                        .runs
-                                        .iter()
-                                        .find(|r| r.id == run)
-                                        .map(|r| r.info())
-                                })
-                                .and_then(|info| {
-                                    let at = heiko_ui_plugin::points::AtRun {
-                                        run: info,
-                                    };
-                                    crate::plugins::contributions_by(
-                                        self,
-                                        heiko_ui_plugin::points::COMPOSER_ANSWER,
-                                        &at,
-                                    )
-                                    .into_iter()
-                                    .next()
-                                });
-                            if let Some((plugin, answer)) = answer_target {
-                                let mut args = match answer.args {
-                                    serde_json::Value::Object(map) => map,
-                                    _ => serde_json::Map::new(),
+                    if let Some(run) = target_run {
+                        let answer_target = self
+                            .with_workspace(|ws| {
+                                ws.synced
+                                    .runs
+                                    .iter()
+                                    .find(|r| r.id == run)
+                                    .map(|r| r.info())
+                            })
+                            .and_then(|info| {
+                                let at = heiko_ui_plugin::points::AtRun {
+                                    run: info,
                                 };
-                                args.insert(
-                                    "text".to_owned(),
-                                    serde_json::Value::String(prompt.clone()),
-                                );
-                                let origin = heiko_ui_state::plugins::Origin {
-                                    run: Some(run),
-                                    params: Default::default(),
-                                };
-                                crate::plugins::dispatch_plugin_action(
+                                crate::plugins::contributions_by(
                                     self,
-                                    plugin,
-                                    &answer.action,
-                                    &serde_json::Value::Object(args),
-                                    &origin,
-                                );
-                            } else {
-                                self.pending_workspace_events.push(
-                                    WorkspaceEvent::Say {
-                                        run,
-                                        text: prompt.clone(),
-                                        model: model_choice,
-                                        images: wire_images,
-                                        class_a: None,
-                                    },
-                                );
-                            }
-                        }
-                        _ => {
-                            let project = self
-                                .with_workspace(resolve_workspace_project_id)
-                                .unwrap_or_default();
-                            let issue = self.selected_issue.take();
-                            self.pending_open_new_run = true;
+                                    heiko_ui_plugin::points::COMPOSER_ANSWER,
+                                    &at,
+                                )
+                                .into_iter()
+                                .next()
+                            });
+                        if let Some((plugin, answer)) = answer_target {
+                            let mut args = match answer.args {
+                                serde_json::Value::Object(map) => map,
+                                _ => serde_json::Map::new(),
+                            };
+                            args.insert(
+                                "text".to_owned(),
+                                serde_json::Value::String(prompt.clone()),
+                            );
+                            let origin = heiko_ui_state::plugins::Origin {
+                                run: Some(run),
+                                params: Default::default(),
+                            };
+                            crate::plugins::dispatch_plugin_action(
+                                self,
+                                plugin,
+                                &answer.action,
+                                &serde_json::Value::Object(args),
+                                &origin,
+                            );
+                        } else {
                             self.pending_workspace_events.push(
-                                WorkspaceEvent::NewRun {
-                                    prompt: prompt.clone(),
+                                WorkspaceEvent::Say {
+                                    run,
+                                    text: prompt.clone(),
                                     model: model_choice,
-                                    project,
                                     images: wire_images,
-                                    issue,
+                                    class_a: None,
                                 },
                             );
                         }
+                    } else {
+                        let project = self
+                            .with_workspace(resolve_workspace_project_id)
+                            .unwrap_or_default();
+                        let issue = self.selected_issue.take();
+                        self.pending_open_new_run = true;
+                        self.pending_workspace_events.push(
+                            WorkspaceEvent::NewRun {
+                                prompt: prompt.clone(),
+                                model: model_choice,
+                                project,
+                                images: wire_images,
+                                issue,
+                            },
+                        );
                     }
                     self.composer_popover.close();
                     self.events.push(ShellEvent::PromptSubmitted {
@@ -1603,63 +1620,22 @@ impl RuneShellState {
                     });
                     return;
                 }
-                match self.route.clone() {
-                    ShellRoute::Run(run_id) => {
-                        if let Some(run) =
-                            self.runs.iter_mut().find(|r| r.id == run_id)
-                        {
-                            let msg_id =
-                                format!("m-user-{}", run.transcript.len() + 1);
-                            let body = if prompt.is_empty() {
-                                format!(
-                                    "[{} image{}]",
-                                    attached_images.len(),
-                                    if attached_images.len() == 1 {
-                                        ""
-                                    } else {
-                                        "s"
-                                    }
-                                )
-                            } else {
-                                prompt.clone()
-                            };
-                            run.transcript.push(TranscriptItem::User {
-                                id: msg_id,
-                                author: "you".to_owned(),
-                                body,
-                            });
-                            run.status = RunStatus::Running;
-                        }
-                        self.commands.push(ShellCommand::SendMessage {
-                            run_id,
-                            prompt: prompt.clone(),
-                            images: attached_images,
-                        });
-                        self.events.push(ShellEvent::PromptSubmitted {
-                            route: self.route.clone(),
-                            prompt,
-                        });
-                    }
-                    _ => {
-                        let new_id = format!("run-{}", self.runs.len() + 1);
-                        let project_id = self
-                            .selected_project
-                            .clone()
-                            .unwrap_or_else(|| "heiko".to_owned());
-                        let title = prompt
-                            .lines()
-                            .next()
-                            .filter(|line| !line.is_empty())
-                            .unwrap_or("New run")
-                            .chars()
-                            .take(48)
-                            .collect::<String>();
-                        let model = self
-                            .models
-                            .iter()
-                            .find(|m| m.active)
-                            .map(|m| m.id.clone())
-                            .unwrap_or_else(|| "claude-sonnet-4".to_owned());
+                let target_run_id = match &self.route {
+                    ShellRoute::Run(run_id) => Some(run_id.clone()),
+                    ShellRoute::Inbox => match self.inbox_preview_item() {
+                        Some(item) => Some(item.run_id.clone()),
+                        None => return,
+                    },
+                    _ => None,
+                };
+                self.composer.clear();
+                let attached_images = std::mem::take(&mut self.composer_images);
+                if let Some(run_id) = target_run_id {
+                    if let Some(run) =
+                        self.runs.iter_mut().find(|r| r.id == run_id)
+                    {
+                        let msg_id =
+                            format!("m-user-{}", run.transcript.len() + 1);
                         let body = if prompt.is_empty() {
                             format!(
                                 "[{} image{}]",
@@ -1673,40 +1649,82 @@ impl RuneShellState {
                         } else {
                             prompt.clone()
                         };
-                        self.runs.insert(
-                            0,
-                            RunSummary {
-                                id: new_id.clone(),
-                                parent_id: None,
-                                project_id: project_id.clone(),
-                                title,
-                                status: RunStatus::Running,
-                                needs_attention: false,
-                                model,
-                                repository: project_id,
-                                branch: "main".to_owned(),
-                                tokens_used: 0,
-                                token_budget: 1_000_000,
-                                transcript: vec![TranscriptItem::User {
-                                    id: "m-1".to_owned(),
-                                    author: "you".to_owned(),
-                                    body,
-                                }],
-                            },
-                        );
-                        self.commands.push(ShellCommand::NewRun {
-                            project_id: self.selected_project.clone(),
-                            prompt: prompt.clone(),
-                            images: attached_images,
+                        run.transcript.push(TranscriptItem::User {
+                            id: msg_id,
+                            author: "you".to_owned(),
+                            body,
                         });
-                        self.events.push(ShellEvent::PromptSubmitted {
-                            route: self.route.clone(),
-                            prompt,
-                        });
-                        self.apply(ShellAction::Navigate(ShellRoute::Run(
-                            new_id,
-                        )));
+                        run.status = RunStatus::Running;
                     }
+                    self.commands.push(ShellCommand::SendMessage {
+                        run_id,
+                        prompt: prompt.clone(),
+                        images: attached_images,
+                    });
+                    self.events.push(ShellEvent::PromptSubmitted {
+                        route: self.route.clone(),
+                        prompt,
+                    });
+                } else {
+                    let new_id = format!("run-{}", self.runs.len() + 1);
+                    let project_id = self
+                        .selected_project
+                        .clone()
+                        .unwrap_or_else(|| "heiko".to_owned());
+                    let title = prompt
+                        .lines()
+                        .next()
+                        .filter(|line| !line.is_empty())
+                        .unwrap_or("New run")
+                        .chars()
+                        .take(48)
+                        .collect::<String>();
+                    let model = self
+                        .models
+                        .iter()
+                        .find(|m| m.active)
+                        .map(|m| m.id.clone())
+                        .unwrap_or_else(|| "claude-sonnet-4".to_owned());
+                    let body = if prompt.is_empty() {
+                        format!(
+                            "[{} image{}]",
+                            attached_images.len(),
+                            if attached_images.len() == 1 { "" } else { "s" }
+                        )
+                    } else {
+                        prompt.clone()
+                    };
+                    self.runs.insert(
+                        0,
+                        RunSummary {
+                            id: new_id.clone(),
+                            parent_id: None,
+                            project_id: project_id.clone(),
+                            title,
+                            status: RunStatus::Running,
+                            needs_attention: false,
+                            model,
+                            repository: project_id,
+                            branch: "main".to_owned(),
+                            tokens_used: 0,
+                            token_budget: 1_000_000,
+                            transcript: vec![TranscriptItem::User {
+                                id: "m-1".to_owned(),
+                                author: "you".to_owned(),
+                                body,
+                            }],
+                        },
+                    );
+                    self.commands.push(ShellCommand::NewRun {
+                        project_id: self.selected_project.clone(),
+                        prompt: prompt.clone(),
+                        images: attached_images,
+                    });
+                    self.events.push(ShellEvent::PromptSubmitted {
+                        route: self.route.clone(),
+                        prompt,
+                    });
+                    self.apply(ShellAction::Navigate(ShellRoute::Run(new_id)));
                 }
             }
             ShellAction::SaveForLater => {
@@ -1714,7 +1732,7 @@ impl RuneShellState {
                 if text.is_empty() {
                     return;
                 }
-                self.composer.clear();
+                self.clear_composer_draft_in_workspace();
                 self.composer_popover.close();
                 if self.workspace_backed
                     && let Some(proj_id) = self.selected_project.clone()
@@ -1790,33 +1808,39 @@ impl RuneShellState {
             }
             ShellAction::ForkActiveRun => {
                 let prompt = self.composer.text.trim().to_owned();
-                if !prompt.is_empty() {
+                if self.workspace_backed {
+                    if let Some(run) =
+                        self.with_workspace(|ws| ws.composer_target_run())
+                    {
+                        if !prompt.is_empty() {
+                            self.clear_composer_draft_in_workspace();
+                        }
+                        let mut model = self.with_workspace(|ws| {
+                            let agent = if ws.synced.catalog.agent.is_empty() {
+                                "coder"
+                            } else {
+                                ws.synced.catalog.agent.as_str()
+                            };
+                            ws.synced.catalog.models.default_for(agent)
+                        });
+                        model.effort = self.selected_effort;
+                        let wire_images =
+                            std::mem::take(&mut self.composer_images)
+                                .into_iter()
+                                .map(ComposerImage::into_image_content)
+                                .collect();
+                        self.pending_workspace_events.push(
+                            WorkspaceEvent::Fork {
+                                run,
+                                turn: None,
+                                prompt,
+                                model,
+                                images: wire_images,
+                            },
+                        );
+                    }
+                } else if !prompt.is_empty() {
                     self.composer.clear();
-                }
-                if self.workspace_backed
-                    && let Route::Run(run) =
-                        self.with_workspace(|ws| ws.route().clone())
-                {
-                    let mut model = self.with_workspace(|ws| {
-                        let agent = if ws.synced.catalog.agent.is_empty() {
-                            "coder"
-                        } else {
-                            ws.synced.catalog.agent.as_str()
-                        };
-                        ws.synced.catalog.models.default_for(agent)
-                    });
-                    model.effort = self.selected_effort;
-                    let wire_images = std::mem::take(&mut self.composer_images)
-                        .into_iter()
-                        .map(ComposerImage::into_image_content)
-                        .collect();
-                    self.pending_workspace_events.push(WorkspaceEvent::Fork {
-                        run,
-                        turn: None,
-                        prompt,
-                        model,
-                        images: wire_images,
-                    });
                 }
             }
             ShellAction::ActivateModel(model_id) => {
@@ -1966,9 +1990,168 @@ impl RuneShellState {
         }
     }
 
-    /// Sets the composer text directly (used by slash commands and headless tests).
+    /// The inbox item currently shown in the desktop preview pane, resolved
+    /// from [`HeadlessWorkspace::inbox_preview_run`] when workspace-backed.
+    pub fn inbox_preview_item(&self) -> Option<&InboxItem> {
+        if self.workspace_backed {
+            let run_id = self.with_workspace(|ws| ws.inbox_preview_run())?;
+            return self
+                .inbox
+                .iter()
+                .find(|item| item.run_id == run_id.0.as_ref());
+        }
+        self.inbox.first()
+    }
+
+    /// Sets the composer text directly (used by slash commands, plugin actions,
+    /// and headless tests) and records the edit in the shared draft CRDT when
+    /// workspace-backed.
     pub fn set_composer_text(&mut self, text: impl Into<String>) {
-        self.composer = TextEdit::new(text);
+        self.composer.replace_text(text);
+        self.sync_composer_edit_to_workspace();
+    }
+
+    /// Mirrors a live Rune composer edit into `HeadlessWorkspace`'s
+    /// collaborative draft CRDT and queues any causal delta for the host.
+    pub fn sync_composer_edit_to_workspace(&mut self) {
+        self.sync_composer_edit_to_workspace_at(
+            heiko_ui_state::class_a::now_nanos(),
+        );
+    }
+
+    /// Deterministic-clock variant of [`Self::sync_composer_edit_to_workspace`].
+    pub fn sync_composer_edit_to_workspace_at(&mut self, now_nanos: u64) {
+        if !self.workspace_backed {
+            return;
+        }
+        let text = self.composer.text.clone();
+        let event = {
+            let mut ws = self
+                .workspace
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            ws.fields.composer.set_text(text);
+            ws.composer_changed(now_nanos)
+        };
+        if let Some(ev) = event {
+            self.pending_workspace_events.push(ev);
+        }
+    }
+
+    /// Clears the live Rune composer and emits a causal Class A clear for the
+    /// active draft key when workspace-backed.
+    ///
+    /// Consumption is independent of asynchronous send delivery: if the host
+    /// later rejects the send (`HostUpdate::Alert`), the consumed draft does
+    /// not resurrect; any genuinely newer edit (at a higher HLC on this or
+    /// another device) starts a new draft epoch and wins over this clear in
+    /// `DraftSlot::join`.
+    pub fn clear_composer_draft_in_workspace(&mut self) {
+        self.clear_composer_draft_in_workspace_at(
+            heiko_ui_state::class_a::now_nanos(),
+        );
+    }
+
+    /// Deterministic-clock variant of [`Self::clear_composer_draft_in_workspace`].
+    pub fn clear_composer_draft_in_workspace_at(&mut self, now_nanos: u64) {
+        self.composer.clear();
+        if !self.workspace_backed {
+            return;
+        }
+        let event = {
+            let mut ws = self
+                .workspace
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            ws.clear_composer_draft(now_nanos)
+        };
+        if let Some(ev) = event {
+            self.pending_workspace_events.push(ev);
+        }
+    }
+
+    /// Mirrors a live non-secret plugin input edit into `HeadlessWorkspace`'s
+    /// collaborative draft CRDT and queues any causal delta for the host.
+    pub fn sync_plugin_input_to_workspace(&mut self, plugin: &str, key: &str) {
+        self.sync_plugin_input_to_workspace_at(
+            plugin,
+            key,
+            heiko_ui_state::class_a::now_nanos(),
+        );
+    }
+
+    /// Deterministic-clock variant of [`Self::sync_plugin_input_to_workspace`].
+    pub fn sync_plugin_input_to_workspace_at(
+        &mut self,
+        plugin: &str,
+        key: &str,
+        now_nanos: u64,
+    ) {
+        if !self.workspace_backed {
+            return;
+        }
+        let field_key = format!("{plugin}:{key}");
+        self.synced_plugin_inputs
+            .entry(field_key.clone())
+            .or_insert_with(|| (plugin.to_owned(), key.to_owned()));
+        let Some(text) =
+            self.plugin_inputs.get(&field_key).map(|e| e.text.clone())
+        else {
+            return;
+        };
+        let event = {
+            let mut ws = self
+                .workspace
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            ws.set_plugin_draft(plugin, key, text, now_nanos)
+        };
+        if let Some(ev) = event {
+            self.pending_workspace_events.push(ev);
+        }
+    }
+
+    /// Clears a non-secret plugin input's collaborative draft in
+    /// `HeadlessWorkspace` (e.g. on submit when `keep == false`).
+    pub fn clear_plugin_input_draft_in_workspace(
+        &mut self,
+        plugin: &str,
+        key: &str,
+    ) {
+        if !self.workspace_backed {
+            return;
+        }
+        let now_nanos = heiko_ui_state::class_a::now_nanos();
+        let event = {
+            let mut ws = self
+                .workspace
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            ws.set_plugin_draft(plugin, key, String::new(), now_nanos)
+        };
+        if let Some(ev) = event {
+            self.pending_workspace_events.push(ev);
+        }
+    }
+
+    /// Projects workspace composer text into `self.composer` without echoing:
+    /// uses `replace_text` when switching draft keys (route/project/preview
+    /// change) and `amend_text` for in-place remote merges so the caret is
+    /// remapped rather than jumped to the end.
+    pub(crate) fn project_composer_from_workspace(
+        &mut self,
+        key: Option<String>,
+        workspace_text: &str,
+    ) {
+        let key_changed = self.composer_draft_key != key;
+        self.composer_draft_key = key;
+        if self.composer.text != workspace_text {
+            if key_changed {
+                self.composer.replace_text(workspace_text.to_owned());
+            } else {
+                self.composer.amend_text(workspace_text.to_owned());
+            }
+        }
     }
 
     /// Current composer text.
@@ -1983,14 +2166,7 @@ impl RuneShellState {
             return false;
         }
         if self.workspace_backed {
-            self.with_workspace(|ws| {
-                matches!(
-                    ws.route(),
-                    Route::NewRun
-                        | Route::Run(_)
-                        | Route::Inbox { item: Some(_), .. }
-                )
-            })
+            self.with_workspace(|ws| ws.composer_draft_key().is_some())
         } else {
             matches!(
                 self.route,

@@ -30,6 +30,7 @@ use super::{
     run_ui::RunUiTable,
 };
 use crate::{
+    attention::{Attention, Facts, Status as AttentionStatus},
     class_a::COMPOSER_DRAFT_PLUGIN,
     pairing::{PairRequest, PairStep, Pairing},
     project_workspace::{
@@ -43,6 +44,23 @@ use crate::{
     update::HostUpdate,
     view::RunView,
 };
+
+/// Computes the [`Attention`] state for `run` from its [`RunView`] facts.
+pub fn run_attention(run: &RunView) -> Attention {
+    let facts = Facts {
+        status: AttentionStatus::of(&run.status),
+        turn: run.turn,
+        asks: None,
+        forecast: run.landing_forecast(),
+        ending: run.ending.clone(),
+        queued: None,
+        main_conflicts: run
+            .main_conflicts
+            .as_ref()
+            .map(|conflicts| conflicts.files.clone()),
+    };
+    Attention::of(&facts)
+}
 
 /// How many screens the way back remembers; older ones are forgotten.
 pub const BACK_STACK_DEPTH: usize = 64;
@@ -500,6 +518,76 @@ impl HeadlessWorkspace {
         self.run_ui.seen(run)
     }
 
+    /// The active project id for project-scoped surfaces (New Run drafts,
+    /// Workspace, etc.): the explicitly selected project if listed (or before
+    /// the catalog loads), else the first listed project, else the first
+    /// known project workspace.
+    pub fn active_project_id(&self) -> Option<ProjectId> {
+        self.project
+            .clone()
+            .filter(|id| {
+                !id.0.is_empty()
+                    && (self.synced.catalog.projects.is_empty()
+                        || self.synced.catalog.is_listed_project(id))
+            })
+            .or_else(|| {
+                self.synced
+                    .catalog
+                    .listed_projects()
+                    .next()
+                    .map(|project| project.id.clone())
+            })
+            .or_else(|| self.synced.project_workspaces.keys().next().cloned())
+    }
+
+    /// Whether `run` currently appears in the waiting inbox.
+    pub fn run_in_inbox(&self, run: &RunView) -> bool {
+        if self.synced.closed.contains(&run.id) {
+            return false;
+        }
+        run_attention(run).needs_you() || self.unread(run) > 0
+    }
+
+    /// Resolves the run currently previewed by [`Route::Inbox`], if any.
+    ///
+    /// Matches an explicit `item` id (`"inbox-<run_id>"` or `"<run_id>"`)
+    /// against waiting inbox runs, falling back to the first waiting inbox
+    /// run when `item` is `None` or no longer waiting.
+    pub fn inbox_preview_run(&self) -> Option<RunId> {
+        let Route::Inbox { done, item } = &self.route else {
+            return None;
+        };
+        if *done {
+            return None;
+        }
+        if let Some(selected) = item {
+            let target = selected.strip_prefix("inbox-").unwrap_or(selected);
+            if let Some(run) = self
+                .synced
+                .runs
+                .iter()
+                .find(|r| r.id.0.as_ref() == target && self.run_in_inbox(r))
+            {
+                return Some(run.id.clone());
+            }
+        }
+        self.synced
+            .runs
+            .iter()
+            .find(|r| self.run_in_inbox(r))
+            .map(|r| r.id.clone())
+    }
+
+    /// The existing run targeted by the active composer (`Route::Run` or the
+    /// previewed run on `Route::Inbox`), if any.
+    pub fn composer_target_run(&self) -> Option<RunId> {
+        match &self.route {
+            Route::Run(run) => Some(run.clone()),
+            Route::Inbox { .. } => self.inbox_preview_run(),
+            _ => None,
+        }
+    }
+
     fn run(&self, id: &RunId) -> Option<&RunView> {
         self.synced.runs.iter().find(|run| &run.id == id)
     }
@@ -593,6 +681,7 @@ impl HeadlessWorkspace {
             events.extend(self.settle_replaced_runs());
         }
         self.mark_open_seen();
+        self.sync_composer_draft();
         Applied {
             mirror_updates: out.mirror_updates,
             events,
@@ -822,6 +911,8 @@ impl HeadlessWorkspace {
         }
         if self.screen_project().as_ref() != Some(id) {
             events.extend(self.navigate(Route::inbox()));
+        } else {
+            self.sync_composer_draft();
         }
         events
     }
@@ -832,6 +923,7 @@ impl HeadlessWorkspace {
             self.open_projects.insert(id.clone());
         }
         self.project = Some(id.clone());
+        self.sync_composer_draft();
         self.open_projects_event()
     }
 
@@ -1280,10 +1372,26 @@ impl HeadlessWorkspace {
     /// The key of the draft the composer writes on this screen
     /// ([`crate::class_a::ClassAState::drafts`]); `None` where the
     /// composer does not show.
+    ///
+    /// - `Route::Run(run)` and `Route::Inbox` (for its previewed run) share
+    ///   `draft.run.<run>`.
+    /// - `Route::NewRun` scopes drafts per active project as
+    ///   `draft.new.<project>`, falling back to unscoped `draft.new` only
+    ///   when no project is selected or listed (legacy `draft.new` is never
+    ///   copied into project-scoped slots).
+    /// - `Route::Issue { issue }` uses `draft.issue.<issue>`.
     pub fn composer_draft_key(&self) -> Option<String> {
         match &self.route {
             Route::Run(run) => Some(format!("draft.run.{run}")),
-            Route::NewRun => Some("draft.new".to_owned()),
+            Route::Inbox { .. } => self
+                .inbox_preview_run()
+                .map(|run| format!("draft.run.{run}")),
+            Route::NewRun => match self.active_project_id() {
+                Some(project) if !project.0.is_empty() => {
+                    Some(format!("draft.new.{}", project.0))
+                }
+                _ => Some("draft.new".to_owned()),
+            },
             Route::Issue { issue } => Some(format!("draft.issue.{issue}")),
             _ => None,
         }
@@ -1348,22 +1456,67 @@ impl HeadlessWorkspace {
     /// Clears the screen's draft and composer field, as before a
     /// submission, so every device clears the draft without echoing.
     pub fn clear_composer_draft(&mut self, now: u64) -> Option<WorkspaceEvent> {
+        let had_shown = !self.composer_draft_shown.is_empty();
+        self.composer_draft_shown.clear();
+        self.fields.composer.clear();
         let key = self.composer_draft_key()?;
         self.composer_draft_key_loaded = Some(key.clone());
-        let had_text = !self.composer_draft_shown.is_empty()
+        let had_text = had_shown
             || self
                 .synced
                 .crdt
                 .draft_value(COMPOSER_DRAFT_PLUGIN, &key)
                 .flatten()
                 .is_some();
-        self.composer_draft_shown.clear();
-        self.fields.composer.clear();
         if had_text {
             self.set_composer_draft(key, String::new(), now)
         } else {
             None
         }
+    }
+
+    /// Writes `text` as the collaborative draft `(plugin, key)` at `now`,
+    /// an empty string clearing it, and returns the causal Class A
+    /// [`WorkspaceEvent::Ui`] delta; returns `None` when the draft already
+    /// holds `text` so remote merges never echo.
+    pub fn set_plugin_draft(
+        &mut self,
+        plugin: impl Into<String>,
+        key: impl Into<String>,
+        text: String,
+        now: u64,
+    ) -> Option<WorkspaceEvent> {
+        let plugin = plugin.into();
+        let key = key.into();
+        let current = self
+            .synced
+            .crdt
+            .draft_value(&plugin, &key)
+            .flatten()
+            .unwrap_or("");
+        if current == text {
+            return None;
+        }
+        let value =
+            (!text.is_empty()).then_some(serde_json::Value::String(text));
+        let event = UiEvent {
+            plugin: plugin.clone(),
+            key: key.clone(),
+            value: value.clone(),
+        };
+        let stamp = self.hlc.tick(now);
+        let delta = self.synced.crdt.set_ui(
+            plugin,
+            key,
+            value,
+            self.hlc.replica(),
+            stamp,
+        );
+        self.synced.crdt.project_ui(&mut self.synced.ui_state);
+        (!delta.is_empty()).then(|| WorkspaceEvent::Ui {
+            event,
+            class_a: Some(ClassAStamp::new(stamp, Some(delta))),
+        })
     }
 
     /// Writes `text` as the draft `key`, an empty text clearing it, and

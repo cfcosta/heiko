@@ -10,7 +10,7 @@ use heiko_crdt::dot::ReplicaId;
 use heiko_ui_data::theme::{Accent, Palette, ToolKind};
 use heiko_ui_plugin::{ProjectId, tree::Node};
 use heiko_ui_state::{
-    attention::{Attention, Facts, Status as AttentionStatus},
+    attention::Attention,
     catalog::Catalog,
     models::{Effort, ModelChoice},
     pairing::PairStep,
@@ -22,7 +22,7 @@ use heiko_ui_state::{
     workspace::{
         AppliedEvent,
         WorkspaceEvent,
-        headless::{HeadlessWorkspace, TextFieldState},
+        headless::{HeadlessWorkspace, TextFieldState, run_attention},
     },
 };
 use heiko_ui_tree_rune::{Draw, OnAct};
@@ -295,15 +295,18 @@ impl RuneAppBridge {
                         format!("{name} {args}")
                     };
                     let model = self.active_model_choice();
-                    if let Route::Run(run) = self.workspace.route() {
+                    if let Some(run) = self.workspace.composer_target_run() {
                         events.push(WorkspaceEvent::Say {
-                            run: run.clone(),
+                            run,
                             text: prompt,
                             model,
                             images: Vec::new(),
                             class_a: None,
                         });
-                    } else {
+                    } else if !matches!(
+                        self.workspace.route(),
+                        Route::Inbox { .. }
+                    ) {
                         let project = self.resolve_project_id(None);
                         events.push(WorkspaceEvent::NewRun {
                             prompt,
@@ -475,10 +478,10 @@ impl RuneAppBridge {
     }
 
     fn sync_composer_into_shell(&mut self) {
-        let workspace_text = self.workspace.fields.composer.text();
-        if self.shell.composer_text() != workspace_text {
-            self.shell.set_composer_text(workspace_text.to_owned());
-        }
+        self.shell.project_composer_from_workspace(
+            self.workspace.composer_draft_key(),
+            self.workspace.fields.composer.text(),
+        );
     }
 
     fn sync_composer_from_shell(
@@ -640,7 +643,7 @@ pub(crate) fn project_workspace_into_shell(
         .runs
         .iter()
         .map(|run| {
-            let attention = attention_of(run);
+            let attention = run_attention(run);
             let unread = workspace.unread(run);
             let needs_attention = attention.needs_you() || unread > 0;
             let status = project_run_status(&run.status, &attention);
@@ -699,10 +702,10 @@ pub(crate) fn project_workspace_into_shell(
         })
         .collect();
     shell.inbox = inbox;
-    let workspace_text = workspace.fields.composer.text();
-    if shell.composer_text() != workspace_text {
-        shell.set_composer_text(workspace_text.to_owned());
-    }
+    shell.project_composer_from_workspace(
+        workspace.composer_draft_key(),
+        workspace.fields.composer.text(),
+    );
 }
 
 /// Projects a toolkit-free [`Route`] into a [`ShellRoute`].
@@ -858,22 +861,6 @@ fn resolve_run_project(catalog: &Catalog, run: &RunView) -> ProjectId {
         return first.id.clone();
     }
     run.project.clone()
-}
-
-fn attention_of(run: &RunView) -> Attention {
-    let facts = Facts {
-        status: AttentionStatus::of(&run.status),
-        turn: run.turn,
-        asks: None,
-        forecast: run.landing_forecast(),
-        ending: run.ending.clone(),
-        queued: None,
-        main_conflicts: run
-            .main_conflicts
-            .as_ref()
-            .map(|conflicts| conflicts.files.clone()),
-    };
-    Attention::of(&facts)
 }
 
 fn project_run_status(
@@ -1646,18 +1633,57 @@ mod tests {
                 self.all_translated_events.push(ev);
             }
             if tc.draw(gs::booleans()) {
+                let on_empty_inbox = self.bridge.shell.route
+                    == ShellRoute::Inbox
+                    && self.bridge.shell.inbox_preview_item().is_none();
+                let preview_run_id =
+                    if self.bridge.shell.route == ShellRoute::Inbox {
+                        self.bridge
+                            .shell
+                            .inbox_preview_item()
+                            .map(|item| item.run_id.clone())
+                    } else {
+                        None
+                    };
                 let now2 = self.tick();
                 let events = self
                     .bridge
                     .apply_shell_action(ShellAction::SubmitPrompt, now2);
-                assert!(
-                    events.iter().any(|ev| matches!(
-                        ev,
-                        WorkspaceEvent::NewRun { .. }
-                            | WorkspaceEvent::Say { .. }
-                    )),
-                    "submitting non-empty prompt must emit NewRun or Say, got {events:?}"
-                );
+                if on_empty_inbox {
+                    assert!(
+                        !events.iter().any(|ev| matches!(
+                            ev,
+                            WorkspaceEvent::NewRun { .. }
+                                | WorkspaceEvent::Say { .. }
+                        )),
+                        "empty Inbox must never emit NewRun or Say, got {events:?}"
+                    );
+                } else if let Some(target_run) = preview_run_id {
+                    assert!(
+                        events.iter().any(|ev| matches!(
+                            ev,
+                            WorkspaceEvent::Say { run, .. }
+                                if run.0.as_ref() == target_run
+                        )),
+                        "Inbox preview submit must target {target_run} via Say, got {events:?}"
+                    );
+                    assert!(
+                        !events.iter().any(|ev| matches!(
+                            ev,
+                            WorkspaceEvent::NewRun { .. }
+                        )),
+                        "Inbox preview submit must never emit NewRun, got {events:?}"
+                    );
+                } else {
+                    assert!(
+                        events.iter().any(|ev| matches!(
+                            ev,
+                            WorkspaceEvent::NewRun { .. }
+                                | WorkspaceEvent::Say { .. }
+                        )),
+                        "submitting non-empty prompt must emit NewRun or Say, got {events:?}"
+                    );
+                }
                 self.all_translated_events.extend(events);
             }
         }

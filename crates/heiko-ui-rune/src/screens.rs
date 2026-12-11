@@ -532,8 +532,9 @@ fn render_inbox_list(s: &RuneShellState, is_phone: bool, t: &Theme) -> El {
         );
     }
 
-    for (idx, item) in s.inbox.iter().enumerate() {
-        let selected = !is_phone && idx == 0;
+    let preview_id = s.inbox_preview_item().map(|p| p.id.as_str());
+    for item in &s.inbox {
+        let selected = !is_phone && preview_id == Some(item.id.as_str());
         list = list.child(inbox_row(item, selected, is_phone, t));
     }
 
@@ -684,7 +685,7 @@ fn render_inbox_preview(
     layout: ShellLayout,
     t: &Theme,
 ) -> El {
-    let Some(item) = s.inbox.first() else {
+    let Some(item) = s.inbox_preview_item() else {
         return col().grow(1.0).h_full().min_w(0.0).center().child(
             text("Select an item to preview.")
                 .font(text_style(Type::BODY))
@@ -1516,6 +1517,9 @@ fn composer_bar(
         .on_edit(edit_access(|state: &mut RuneShellState| {
             &mut state.composer
         }))
+        .on_input_change(|state: &mut RuneShellState, _tx| {
+            state.sync_composer_edit_to_workspace();
+        })
         .on_input_paste(|state: &mut RuneShellState, content, _tx| {
             state.attach_clipboard_content(content)
         })
