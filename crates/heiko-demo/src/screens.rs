@@ -526,7 +526,11 @@ pub static SCREENS: &[(&str, Screen)] = &[
         let _ = ws.navigate(Route::Run(run_id()));
     }),
     ("uploads", |ws, _| open_uploads(ws)),
-    ("scheduled", |ws, _| open_scheduled(ws)),
+    ("scheduled", |ws, _| open_scheduled(ws, "scheduled")),
+    ("scheduled-composing", |ws, _| open_scheduled(ws, "composing")),
+    ("scheduled-rescheduling", |ws, _| {
+        open_scheduled(ws, "rescheduling");
+    }),
     ("codemode", |ws, _| open_codemode(ws)),
     ("envrc-consent", |ws, _| open_envrc_consent(ws)),
     ("skill", |ws, _| open_skill(ws, true)),
@@ -1169,7 +1173,10 @@ fn open_uploads(ws: &mut HeadlessWorkspace) {
     let _ = ws.navigate(Route::Run(run));
 }
 
-fn open_scheduled(ws: &mut HeadlessWorkspace) {
+/// The chat that schedules its own follow-ups (heiko-schedule), as its
+/// fixture `name` leaves it: `scheduled`, the person's form open
+/// (`composing`), or one of its follow-ups being moved (`rescheduling`).
+fn open_scheduled(ws: &mut HeadlessWorkspace, name: &str) {
     use heiko_ai::message::{
         AssistantBlock,
         AssistantMessage,
@@ -1183,7 +1190,7 @@ fn open_scheduled(ws: &mut HeadlessWorkspace) {
 
     let run = RunId("scheduled-review".into());
     let mut fixture =
-        crate::luau_fixture(heiko_luau_plugins::names::SCHEDULE, "scheduled");
+        crate::luau_fixture(heiko_luau_plugins::names::SCHEDULE, name);
     let shift =
         heiko_agents::shown::now() - fixture["now"].as_i64().unwrap_or(0);
     for wake in fixture["state"]["waiting"]

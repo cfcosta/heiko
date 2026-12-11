@@ -1,0 +1,283 @@
+{
+  "now": 1791806400,
+  "state": {
+    "cards": {
+      "[scheduled · look-at-415 · 2026-10-12 14:00]\nRead #415's review. Answer what you can; if a change is asked for, make it and push.": [
+        {
+          "due": "2026-10-12 14:00",
+          "name": "look-at-415",
+          "note": "Read #415's review. Answer what you can; if a change is asked for, make it and push."
+        }
+      ]
+    },
+    "composing": true,
+    "waiting": [
+      {
+        "at": 1791813600,
+        "by": "agent",
+        "made": 1791806400,
+        "name": "recheck-415",
+        "note": "If #415 has its second approval, land it; if CI is red, read the failing job before touching anything.",
+        "run": "scheduled-review"
+      },
+      {
+        "at": 1791900000,
+        "by": "agent",
+        "made": 1791806400,
+        "name": "release-notes",
+        "note": "Tomorrow's release: check the notes mention the plugins tree change from #412.",
+        "run": "scheduled-review"
+      }
+    ]
+  },
+  "view": {
+    "inspector": {
+      "children": [
+        {
+          "actions": [],
+          "meta": [
+            {
+              "piece": "num",
+              "text": "2"
+            }
+          ],
+          "piece": "header",
+          "title": "Follow-ups"
+        },
+        {
+          "children": [
+            {
+              "id": "heiko-schedule-note",
+              "keep": false,
+              "multiline": true,
+              "piece": "input",
+              "placeholder": "What should this chat look at then?",
+              "submit": null
+            },
+            {
+              "children": [
+                {
+                  "action": "create",
+                  "args": {
+                    "seconds": 3600
+                  },
+                  "kind": "plain",
+                  "label": "In 1 hour",
+                  "piece": "button",
+                  "size": "small"
+                },
+                {
+                  "action": "create",
+                  "args": {
+                    "seconds": 10800
+                  },
+                  "kind": "plain",
+                  "label": "In 3 hours",
+                  "piece": "button",
+                  "size": "small"
+                },
+                {
+                  "action": "create",
+                  "args": {
+                    "seconds": 86400
+                  },
+                  "kind": "plain",
+                  "label": "Tomorrow",
+                  "piece": "button",
+                  "size": "small"
+                }
+              ],
+              "piece": "row"
+            },
+            {
+              "id": "heiko-schedule-when",
+              "keep": false,
+              "multiline": false,
+              "piece": "input",
+              "placeholder": "or 2h, or 2026-10-13 09:00",
+              "submit": null
+            },
+            {
+              "children": [
+                {
+                  "action": "create",
+                  "args": {},
+                  "kind": "primary",
+                  "label": "Schedule",
+                  "piece": "button",
+                  "size": "small"
+                },
+                {
+                  "action": "close_form",
+                  "args": {},
+                  "kind": "ghost",
+                  "label": "Cancel",
+                  "piece": "button",
+                  "size": "small"
+                }
+              ],
+              "piece": "row"
+            }
+          ],
+          "piece": "stack"
+        },
+        {
+          "piece": "rule"
+        },
+        {
+          "children": [
+            {
+              "children": [
+                {
+                  "piece": "mono",
+                  "text": "recheck-415"
+                },
+                {
+                  "piece": "spacer"
+                },
+                {
+                  "at": 1791813600000,
+                  "id": "scheduled-review-recheck-415",
+                  "piece": "due"
+                }
+              ],
+              "piece": "row"
+            },
+            {
+              "mono": false,
+              "piece": "toned",
+              "text": "If #415 has its second approval, land it; if CI is red, read the failing job before touching anything.",
+              "tone": "neutral"
+            },
+            {
+              "children": [
+                {
+                  "action": "reschedule_open",
+                  "args": {
+                    "name": "recheck-415"
+                  },
+                  "kind": "ghost",
+                  "label": "Reschedule",
+                  "piece": "button",
+                  "size": "small"
+                },
+                {
+                  "action": "cancel",
+                  "args": {
+                    "name": "recheck-415"
+                  },
+                  "kind": "ghost",
+                  "label": "Cancel",
+                  "piece": "button",
+                  "size": "small"
+                }
+              ],
+              "piece": "row"
+            }
+          ],
+          "piece": "stack"
+        },
+        {
+          "piece": "rule"
+        },
+        {
+          "children": [
+            {
+              "children": [
+                {
+                  "piece": "mono",
+                  "text": "release-notes"
+                },
+                {
+                  "piece": "spacer"
+                },
+                {
+                  "at": 1791900000000,
+                  "id": "scheduled-review-release-notes",
+                  "piece": "due"
+                }
+              ],
+              "piece": "row"
+            },
+            {
+              "mono": false,
+              "piece": "toned",
+              "text": "Tomorrow's release: check the notes mention the plugins tree change from #412.",
+              "tone": "neutral"
+            },
+            {
+              "children": [
+                {
+                  "action": "reschedule_open",
+                  "args": {
+                    "name": "release-notes"
+                  },
+                  "kind": "ghost",
+                  "label": "Reschedule",
+                  "piece": "button",
+                  "size": "small"
+                },
+                {
+                  "action": "cancel",
+                  "args": {
+                    "name": "release-notes"
+                  },
+                  "kind": "ghost",
+                  "label": "Cancel",
+                  "piece": "button",
+                  "size": "small"
+                }
+              ],
+              "piece": "row"
+            }
+          ],
+          "piece": "stack"
+        }
+      ],
+      "piece": "stack"
+    },
+    "messages": {
+      "[scheduled · look-at-415 · 2026-10-12 14:00]\nRead #415's review. Answer what you can; if a change is asked for, make it and push.": {
+        "children": [
+          {
+            "children": [
+              {
+                "piece": "num",
+                "text": "14:00"
+              },
+              {
+                "children": [
+                  {
+                    "children": [
+                      {
+                        "piece": "rich",
+                        "text": "**look-at-415**"
+                      },
+                      {
+                        "piece": "spacer"
+                      },
+                      {
+                        "mono": true,
+                        "piece": "toned",
+                        "text": "scheduled · 2026-10-12",
+                        "tone": "neutral"
+                      }
+                    ],
+                    "piece": "row"
+                  },
+                  {
+                    "piece": "text",
+                    "text": "Read #415's review. Answer what you can; if a change is asked for, make it and push."
+                  }
+                ],
+                "piece": "stack"
+              }
+            ],
+            "piece": "row"
+          }
+        ],
+        "piece": "stack"
+      }
+    }
+  }
+}

@@ -112,7 +112,7 @@ local function schedule(args, model, env)
 	if not replaced and #waiting(heiko.store, run) >= wake.MAX_WAITING then
 		error("This chat has " .. wake.MAX_WAITING .. " waiting, the most it may: cancel some first", 0)
 	end
-	heiko.store.put(key, { run = run, name = name, note = note, at = at, made = now })
+	heiko.store.put(key, { run = run, name = name, note = note, at = at, made = now, by = "agent" })
 	refresh(model, env)
 	local due_text = local_time(at)
 	return heiko.reply(
@@ -145,6 +145,124 @@ local function cancel(name, model, env)
 	heiko.store.delete(key)
 	refresh(model, env)
 	return had
+end
+
+-- When the person's `text` says: a while (`2h`) or a local date and
+-- time; or nil and why.
+local function when_said(text, env)
+	local said = heiko.text.trim(tostring(text or ""))
+	if said == "" then
+		return nil, "Say when: a while, like 2h, or a local date and time"
+	end
+	local now = heiko.now(env)
+	local seconds = heiko.time.duration(said)
+	local at = seconds ~= nil and now + seconds or heiko.time.parse(said)
+	if at == nil then
+		return nil, "`" .. said .. '` is neither a while, like "2h", nor a local date and time, like "' .. local_time(now + 86400) .. '"'
+	end
+	local horizon_err = heiko.time.check_horizon(at, env.now.unix, local_time)
+	if horizon_err ~= nil then
+		return nil, horizon_err
+	end
+	return at
+end
+
+local function alert(title, message)
+	heiko.give(heiko.cmd.interface("alert", { title = title, message = message }))
+end
+
+local function clear_inputs()
+	heiko.give(heiko.cmd.interface("draft", { id = wake.NOTE_INPUT, text = "" }))
+	heiko.give(heiko.cmd.interface("draft", { id = wake.WHEN_INPUT, text = "" }))
+end
+
+-- When the form's quick choice `seconds`, or else its typed time, says.
+local function form_time(args, env)
+	local seconds = tonumber(args.seconds)
+	if seconds ~= nil then
+		return heiko.now(env) + seconds
+	end
+	local drafts = args.drafts or env.drafts or {}
+	return when_said(drafts[wake.WHEN_INPUT], env)
+end
+
+-- The person schedules a follow-up of their own on this chat: the form's
+-- note, at the form's time.
+local function create(args, model, env)
+	local drafts = args.drafts or env.drafts or {}
+	local note = heiko.text.trim(tostring(drafts[wake.NOTE_INPUT] or ""))
+	if note == "" then
+		alert("What should the chat do then?", "Write the follow-up's note: what to look at when it wakes.")
+		return nil
+	end
+	local at, why = form_time(args, env)
+	if at == nil then
+		alert("When?", why)
+		return nil
+	end
+	local run = env.run.id
+	local list = waiting(heiko.store, run)
+	if #list >= wake.MAX_WAITING then
+		alert("Too many follow-ups", "This chat has " .. wake.MAX_WAITING .. " waiting, the most it may: cancel some first.")
+		return nil
+	end
+	local taken = {}
+	for _, one in ipairs(list) do
+		taken[one.name] = true
+	end
+	local name = wake.next_name(taken)
+	local state = wake.machine:step(wake.machine.initial, {
+		event = "schedule",
+		run = run,
+		name = name,
+		note = note,
+		at = at,
+		made = env.now.unix,
+		by = "you",
+	})
+	local key = wake.key(run, name)
+	-- Only if the name is still free: the model may have taken it meanwhile.
+	if not heiko.store.commit({ expect = { [key] = json.null }, put = { [key] = wake.record_of(state) } }) then
+		alert("Try again", "This chat's follow-ups changed meanwhile.")
+		return nil
+	end
+	model.composing = nil
+	clear_inputs()
+	refresh(model, env)
+	return nil
+end
+
+-- The person moves the follow-up `name` to another time: only its time
+-- changes, and only while it still waits.
+local function reschedule(args, model, env)
+	local run = env.run.id
+	local name = heiko.text.trim(tostring(args.name or ""))
+	local key = wake.key(run, name)
+	local stored = heiko.store.get(key)
+	if stored == nil then
+		model.rescheduling = nil
+		refresh(model, env)
+		alert("Nothing to move", "`" .. name .. "` already woke the chat, or was cancelled.")
+		return nil
+	end
+	local at, why = form_time(args, env)
+	if at == nil then
+		alert("When?", why)
+		return nil
+	end
+	local state = wake.machine:step(wake.state_of(stored), { event = "reschedule", at = at })
+	-- Against what was read: the job may wake it, or the model replace
+	-- it, between the read and this write.
+	if not heiko.store.commit({ expect = { [key] = stored }, put = { [key] = wake.record_of(state) } }) then
+		model.rescheduling = nil
+		refresh(model, env)
+		alert("It changed meanwhile", "`" .. name .. "` woke the chat or was replaced as you moved it.")
+		return nil
+	end
+	model.rescheduling = nil
+	clear_inputs()
+	refresh(model, env)
+	return nil
 end
 
 local function unschedule(args, model, env)
@@ -184,18 +302,60 @@ function steps.unschedule(input)
 	}
 end
 
--- One wake-up: its name, when it comes due and the way to cancel it;
--- under them its note, dimmed.
-local function row(run, one)
-	return ui.stack({
+-- The quick times and the typed one, then the form's own buttons.
+local function times(action, args, label)
+	local quick = {}
+	for _, choice in ipairs(wake.QUICK) do
+		local with = table.clone(args or {})
+		with.seconds = choice.seconds
+		table.insert(quick, ui.button(choice.label, action, with, "plain", nil, "small"))
+	end
+	return {
+		ui.row(quick),
+		ui.input(wake.WHEN_INPUT, { placeholder = "or 2h, or 2026-10-13 09:00" }),
 		ui.row({
-			ui.mono(one.name),
-			ui.spacer(),
-			ui.due(run .. "-" .. one.name, one.at * 1000),
-			ui.button("Cancel", "cancel", { name = one.name }, "ghost", nil, "small"),
+			ui.button(label, action, args, "primary", nil, "small"),
+			ui.button("Cancel", "close_form", nil, "ghost", nil, "small"),
 		}),
-		ui.toned(one.note, "neutral"),
-	})
+	}
+end
+
+-- One wake-up: its name, who made it, when it comes due, and the ways to
+-- move or cancel it; under them its note, dimmed; while the person moves
+-- it, the times to move it to.
+local function row(run, one, moving)
+	local head = { ui.mono(one.name) }
+	if one.by == "you" then
+		table.insert(head, ui.toned("by you", "neutral"))
+	end
+	table.insert(head, ui.spacer())
+	table.insert(head, ui.due(run .. "-" .. one.name, one.at * 1000))
+	local children = { ui.row(head), ui.toned(one.note, "neutral") }
+	if not moving then
+		table.insert(
+			children,
+			ui.row({
+				ui.button("Reschedule", "reschedule_open", { name = one.name }, "ghost", nil, "small"),
+				ui.button("Cancel", "cancel", { name = one.name }, "ghost", nil, "small"),
+			})
+		)
+	else
+		for _, piece in ipairs(times("reschedule", { name = one.name }, "Move")) do
+			table.insert(children, piece)
+		end
+	end
+	return ui.stack(children)
+end
+
+-- The person's form for a new follow-up: its note, then when.
+local function form()
+	local children = {
+		ui.input(wake.NOTE_INPUT, { multiline = true, placeholder = "What should this chat look at then?" }),
+	}
+	for _, piece in ipairs(times("create", nil, "Schedule")) do
+		table.insert(children, piece)
+	end
+	return ui.stack(children)
 end
 
 -- The message a chat woke on: each wake-up that came due, the time it
@@ -275,6 +435,8 @@ end
 
 return heiko.plugin({
 	uses = { store = true, chats = true },
+	-- The person's form's inputs reach its actions as `args.drafts`.
+	drafts = { wake.NOTE_INPUT, wake.WHEN_INPUT },
 
 	tools = {
 		schedule = {
@@ -335,12 +497,42 @@ return heiko.plugin({
 		return nil
 	end,
 
-	-- The person cancelled a wake-up.
+	-- The person's own follow-ups: a new one from the form, one moved to
+	-- another time, one cancelled.
 	actions = {
 		cancel = function(args, model, env)
+			if model.rescheduling == args.name then
+				model.rescheduling = nil
+			end
 			if not cancel(args.name, model, env) then
 				error("Nothing is scheduled as " .. tostring(args.name) .. " in this chat", 0)
 			end
+		end,
+		compose = function(_, model, env)
+			if env.run.kind == "sub_agent" then
+				return nil
+			end
+			model.composing = true
+			model.rescheduling = nil
+			return nil
+		end,
+		create = create,
+		reschedule_open = function(args, model, env)
+			local one = heiko.store.get(wake.key(env.run.id, tostring(args.name)))
+			if one == nil then
+				return nil
+			end
+			model.rescheduling = one.name
+			model.composing = nil
+			heiko.give(heiko.cmd.interface("draft", { id = wake.WHEN_INPUT, text = local_time(one.at) }))
+			return nil
+		end,
+		reschedule = reschedule,
+		close_form = function(_, model)
+			model.composing = nil
+			model.rescheduling = nil
+			clear_inputs()
+			return nil
 		end,
 	},
 
@@ -372,16 +564,31 @@ return heiko.plugin({
 	view = function(state, env)
 		local view = {}
 		local list = state.waiting or {}
-		if #list > 0 then
-			-- Its section's head, with how many wait, over a ruled row each.
-			local rows = { ui.header("Scheduled", { meta = #list }) }
+		local own = env.run.kind ~= "sub_agent"
+		if #list > 0 or state.composing then
+			-- Its section's head, with how many wait and a way to add one,
+			-- over the form while it is open, then a ruled row each.
+			local actions = {}
+			if own and not state.composing then
+				table.insert(actions, ui.button("Schedule", "compose", nil, "ghost", nil, "small"))
+			end
+			local rows = { ui.header("Follow-ups", { meta = #list, actions = actions }) }
+			if state.composing then
+				table.insert(rows, form())
+			end
 			for index, one in ipairs(list) do
-				if index > 1 then
+				if index > 1 or state.composing then
 					table.insert(rows, ui.rule())
 				end
-				table.insert(rows, row(env.run.id, one))
+				table.insert(rows, row(env.run.id, one, state.rescheduling == one.name))
 			end
 			view.inspector = ui.stack(rows)
+		elseif own then
+			view.inspector = ui.row({
+				ui.toned("No follow-ups", "neutral"),
+				ui.spacer(),
+				ui.button("Schedule a follow-up", "compose", nil, "ghost", nil, "small"),
+			})
 		end
 		if state.cards ~= nil and next(state.cards) ~= nil then
 			view.messages = {}

@@ -57,8 +57,19 @@ make one safe to leave running.
   Waking is at least once: a wake-up leaves the file once its turn
   started, so heiko closing between the two wakes the chat once more on
   the same note, and none is ever missed.
-- **Shown in the chat's inspector**, under Scheduled: each with its
+- **Shown in the chat's inspector**, under Follow-ups: each with its
   name, when, and note, and a way for the person to cancel it.
+- **The person schedules and reschedules too** (2026-12-11, issue
+  #133). The inspector's Schedule opens a form: a note, then a quick
+  time (in 1 hour, in 3 hours, tomorrow) or a typed one, a while or a
+  local date and time, in the same horizon as the tool's. The person's
+  follow-ups are named `follow-up`, `follow-up-2`, … and marked "by
+  you". Reschedule on any follow-up, the model's or the person's, moves
+  only its time: its name, note and maker stay. A move writes against
+  the record it read, so one that woke its chat or was replaced
+  meanwhile is not brought back; the person is told and schedules
+  anew. The lifecycle (none, waiting, woken, cancelled) is a machine
+  (`wake.machine`), tested on hegel.
 
 ## Alternatives considered
 

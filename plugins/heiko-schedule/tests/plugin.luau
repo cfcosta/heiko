@@ -45,6 +45,7 @@ t.case("a wake-up is scheduled in a while or on a local time, and listed", funct
 			.. "- release · 2026-01-06 09:30 · Ship it."
 	)
 	t.equal(run.store["wake/r1/release"].at, 1767681000)
+	t.equal(run.store["wake/r1/release"].by, "agent")
 	t.equal(
 		run:tool("schedule", { name = "recheck", note = "Again.", ["in"] = "3d" }),
 		"Replaced `recheck` for 2026-01-08 12:00. This chat wakes then with your note."
@@ -276,17 +277,20 @@ t.case("the inspector lists what waits, each with a way to cancel it", function(
 	local view = run:view()
 	local rows = view.inspector.children
 	t.equal(rows[1].piece, "header")
-	t.equal(rows[1].title, "Scheduled")
+	t.equal(rows[1].title, "Follow-ups")
 	t.equal(rows[1].meta, { heiko.ui.num("1") })
+	t.equal(rows[1].actions[1].action, "compose")
 	local head = rows[2].children[1].children
 	t.equal(head[1], { piece = "mono", text = "recheck" })
 	t.equal(rows[2].children[2].text, "Did #412 merge?")
 	t.equal(head[3], { piece = "due", id = "r1-recheck", at = 1767610800000 })
-	t.equal(head[4].action, "cancel")
-	t.equal(head[4].label, "Cancel")
-	run:action("cancel", head[4].args)
+	local actions = rows[2].children[3].children
+	t.equal(actions[1].action, "reschedule_open")
+	t.equal(actions[2].action, "cancel")
+	t.equal(actions[2].label, "Cancel")
+	run:action("cancel", actions[2].args)
 	t.equal(run.store, {})
-	t.equal(run:view().inspector, nil)
+	t.equal(t.ui.has_text(run:view().inspector, "No follow-ups"), true)
 	local ok = pcall(run.action, run, "cancel", { name = "recheck" })
 	t.equal(ok, false)
 end)

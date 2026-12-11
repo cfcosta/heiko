@@ -89,4 +89,104 @@ function wake.parse(text)
 	return woken
 end
 
+-- A wake-up's lifecycle as a machine (ADR 0054): none yet, waiting for
+-- its time, or gone, as it woke its chat or was cancelled. `waiting`
+-- holds the record the store keeps; who made it is `by`, the model's
+-- `schedule` (`agent`) or the person's form (`you`). A reschedule moves
+-- only its time: its name, note and maker stay, so a note the model left
+-- itself is never rewritten by moving it. One that woke or was cancelled
+-- takes no reschedule: the person schedules anew.
+local function waiting(_, e)
+	return { state = "waiting", run = e.run, name = e.name, note = e.note, at = e.at, made = e.made, by = e.by }
+end
+
+local function unchanged(s)
+	return s
+end
+
+wake.machine = heiko.machine({
+	states = {
+		none = {},
+		waiting = { "run", "name", "note", "at", "made", "by" },
+		woken = { "name" },
+		cancelled = { "name" },
+	},
+	initial = { state = "none" },
+	strict = true,
+	on = {
+		-- Scheduling a name again replaces what it had.
+		schedule = { ["*"] = waiting },
+		reschedule = {
+			waiting = function(s, e)
+				return { state = "waiting", run = s.run, name = s.name, note = s.note, at = e.at, made = s.made, by = s.by }
+			end,
+			["none|woken|cancelled"] = unchanged,
+		},
+		cancel = {
+			waiting = function(s)
+				return { state = "cancelled", name = s.name }
+			end,
+			["none|woken|cancelled"] = unchanged,
+		},
+		-- Its time came and its chat's turn started.
+		wake = {
+			waiting = function(s, e)
+				if s.at > e.now then
+					return s
+				end
+				return { state = "woken", name = s.name }
+			end,
+			["none|woken|cancelled"] = unchanged,
+		},
+	},
+})
+
+-- The machine's state of the record `one` the store holds, or of none.
+function wake.state_of(one)
+	if one == nil then
+		return wake.machine.initial
+	end
+	return {
+		state = "waiting",
+		run = one.run,
+		name = one.name,
+		note = one.note,
+		at = one.at,
+		made = one.made,
+		by = one.by or "agent",
+	}
+end
+
+-- The record the store keeps of `state`: nil unless it waits.
+function wake.record_of(state)
+	if state.state ~= "waiting" then
+		return nil
+	end
+	return { run = state.run, name = state.name, note = state.note, at = state.at, made = state.made, by = state.by }
+end
+
+-- The name the person's next follow-up gets in the chat whose wake-ups
+-- are `taken` (by name): `follow-up`, then `follow-up-2` and on.
+function wake.next_name(taken)
+	if not taken["follow-up"] then
+		return "follow-up"
+	end
+	local n = 2
+	while taken["follow-up-" .. n] do
+		n += 1
+	end
+	return "follow-up-" .. n
+end
+
+-- The ids of the person's form's inputs.
+wake.NOTE_INPUT = "heiko-schedule-note"
+wake.WHEN_INPUT = "heiko-schedule-when"
+
+-- The quick times the form offers, in seconds from now.
+wake.QUICK = {
+	{ label = "In 1 hour", seconds = 3600 },
+	{ label = "In 3 hours", seconds = 3 * 3600 },
+	{ label = "Tomorrow", seconds = 86400 },
+}
+
 return wake

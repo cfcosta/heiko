@@ -1,0 +1,326 @@
+{
+  "now": 1791806400,
+  "state": {
+    "cards": {
+      "[scheduled · look-at-415 · 2026-10-12 14:00]\nRead #415's review. Answer what you can; if a change is asked for, make it and push.": [
+        {
+          "due": "2026-10-12 14:00",
+          "name": "look-at-415",
+          "note": "Read #415's review. Answer what you can; if a change is asked for, make it and push."
+        }
+      ]
+    },
+    "rescheduling": "release-notes",
+    "waiting": [
+      {
+        "at": 1791813600,
+        "by": "agent",
+        "made": 1791806400,
+        "name": "recheck-415",
+        "note": "If #415 has its second approval, land it; if CI is red, read the failing job before touching anything.",
+        "run": "scheduled-review"
+      },
+      {
+        "at": 1791820800,
+        "by": "you",
+        "made": 1791806400,
+        "name": "follow-up",
+        "note": "If CI on #415 is still red, read the failing job and tell me what broke.",
+        "run": "scheduled-review"
+      },
+      {
+        "at": 1791900000,
+        "by": "agent",
+        "made": 1791806400,
+        "name": "release-notes",
+        "note": "Tomorrow's release: check the notes mention the plugins tree change from #412.",
+        "run": "scheduled-review"
+      }
+    ]
+  },
+  "view": {
+    "inspector": {
+      "children": [
+        {
+          "actions": [
+            {
+              "action": "compose",
+              "args": {},
+              "kind": "ghost",
+              "label": "Schedule",
+              "piece": "button",
+              "size": "small"
+            }
+          ],
+          "meta": [
+            {
+              "piece": "num",
+              "text": "3"
+            }
+          ],
+          "piece": "header",
+          "title": "Follow-ups"
+        },
+        {
+          "children": [
+            {
+              "children": [
+                {
+                  "piece": "mono",
+                  "text": "recheck-415"
+                },
+                {
+                  "piece": "spacer"
+                },
+                {
+                  "at": 1791813600000,
+                  "id": "scheduled-review-recheck-415",
+                  "piece": "due"
+                }
+              ],
+              "piece": "row"
+            },
+            {
+              "mono": false,
+              "piece": "toned",
+              "text": "If #415 has its second approval, land it; if CI is red, read the failing job before touching anything.",
+              "tone": "neutral"
+            },
+            {
+              "children": [
+                {
+                  "action": "reschedule_open",
+                  "args": {
+                    "name": "recheck-415"
+                  },
+                  "kind": "ghost",
+                  "label": "Reschedule",
+                  "piece": "button",
+                  "size": "small"
+                },
+                {
+                  "action": "cancel",
+                  "args": {
+                    "name": "recheck-415"
+                  },
+                  "kind": "ghost",
+                  "label": "Cancel",
+                  "piece": "button",
+                  "size": "small"
+                }
+              ],
+              "piece": "row"
+            }
+          ],
+          "piece": "stack"
+        },
+        {
+          "piece": "rule"
+        },
+        {
+          "children": [
+            {
+              "children": [
+                {
+                  "piece": "mono",
+                  "text": "follow-up"
+                },
+                {
+                  "mono": false,
+                  "piece": "toned",
+                  "text": "by you",
+                  "tone": "neutral"
+                },
+                {
+                  "piece": "spacer"
+                },
+                {
+                  "at": 1791820800000,
+                  "id": "scheduled-review-follow-up",
+                  "piece": "due"
+                }
+              ],
+              "piece": "row"
+            },
+            {
+              "mono": false,
+              "piece": "toned",
+              "text": "If CI on #415 is still red, read the failing job and tell me what broke.",
+              "tone": "neutral"
+            },
+            {
+              "children": [
+                {
+                  "action": "reschedule_open",
+                  "args": {
+                    "name": "follow-up"
+                  },
+                  "kind": "ghost",
+                  "label": "Reschedule",
+                  "piece": "button",
+                  "size": "small"
+                },
+                {
+                  "action": "cancel",
+                  "args": {
+                    "name": "follow-up"
+                  },
+                  "kind": "ghost",
+                  "label": "Cancel",
+                  "piece": "button",
+                  "size": "small"
+                }
+              ],
+              "piece": "row"
+            }
+          ],
+          "piece": "stack"
+        },
+        {
+          "piece": "rule"
+        },
+        {
+          "children": [
+            {
+              "children": [
+                {
+                  "piece": "mono",
+                  "text": "release-notes"
+                },
+                {
+                  "piece": "spacer"
+                },
+                {
+                  "at": 1791900000000,
+                  "id": "scheduled-review-release-notes",
+                  "piece": "due"
+                }
+              ],
+              "piece": "row"
+            },
+            {
+              "mono": false,
+              "piece": "toned",
+              "text": "Tomorrow's release: check the notes mention the plugins tree change from #412.",
+              "tone": "neutral"
+            },
+            {
+              "children": [
+                {
+                  "action": "reschedule",
+                  "args": {
+                    "name": "release-notes",
+                    "seconds": 3600
+                  },
+                  "kind": "plain",
+                  "label": "In 1 hour",
+                  "piece": "button",
+                  "size": "small"
+                },
+                {
+                  "action": "reschedule",
+                  "args": {
+                    "name": "release-notes",
+                    "seconds": 10800
+                  },
+                  "kind": "plain",
+                  "label": "In 3 hours",
+                  "piece": "button",
+                  "size": "small"
+                },
+                {
+                  "action": "reschedule",
+                  "args": {
+                    "name": "release-notes",
+                    "seconds": 86400
+                  },
+                  "kind": "plain",
+                  "label": "Tomorrow",
+                  "piece": "button",
+                  "size": "small"
+                }
+              ],
+              "piece": "row"
+            },
+            {
+              "id": "heiko-schedule-when",
+              "keep": false,
+              "multiline": false,
+              "piece": "input",
+              "placeholder": "or 2h, or 2026-10-13 09:00",
+              "submit": null
+            },
+            {
+              "children": [
+                {
+                  "action": "reschedule",
+                  "args": {
+                    "name": "release-notes"
+                  },
+                  "kind": "primary",
+                  "label": "Move",
+                  "piece": "button",
+                  "size": "small"
+                },
+                {
+                  "action": "close_form",
+                  "args": {},
+                  "kind": "ghost",
+                  "label": "Cancel",
+                  "piece": "button",
+                  "size": "small"
+                }
+              ],
+              "piece": "row"
+            }
+          ],
+          "piece": "stack"
+        }
+      ],
+      "piece": "stack"
+    },
+    "messages": {
+      "[scheduled · look-at-415 · 2026-10-12 14:00]\nRead #415's review. Answer what you can; if a change is asked for, make it and push.": {
+        "children": [
+          {
+            "children": [
+              {
+                "piece": "num",
+                "text": "14:00"
+              },
+              {
+                "children": [
+                  {
+                    "children": [
+                      {
+                        "piece": "rich",
+                        "text": "**look-at-415**"
+                      },
+                      {
+                        "piece": "spacer"
+                      },
+                      {
+                        "mono": true,
+                        "piece": "toned",
+                        "text": "scheduled · 2026-10-12",
+                        "tone": "neutral"
+                      }
+                    ],
+                    "piece": "row"
+                  },
+                  {
+                    "piece": "text",
+                    "text": "Read #415's review. Answer what you can; if a change is asked for, make it and push."
+                  }
+                ],
+                "piece": "stack"
+              }
+            ],
+            "piece": "row"
+          }
+        ],
+        "piece": "stack"
+      }
+    }
+  }
+}

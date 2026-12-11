@@ -5,7 +5,9 @@ model calls `schedule` with a name, a note and when: `in` a while
 (`90m`, `2h`, `3d`) or `on` a local date and time. When it comes, the
 chat takes a turn of heiko's whose message is the note, after any turn
 going ends. `scheduled` lists what waits, `unschedule` cancels one, and
-the person sees each in the chat's inspector and may cancel it there.
+the person sees each in the chat's inspector, under Follow-ups, and may
+move it to another time or cancel it there. The person schedules their
+own follow-ups there too: a note, and a quick time or a typed one.
 It is a Luau plugin heiko comes with (ADR 0050): this folder is its
 package, with the tests and the fixtures the demo shows of it.
 
@@ -13,8 +15,10 @@ package, with the tests and the fixtures the demo shows of it.
 
 | File                  | What it is                                                                |
 | --------------------- | ------------------------------------------------------------------------- |
-| `src/plugin.luau`     | The tools, `start`, the cancel action, the `wake` job and the view        |
-| `src/wake.luau`       | The limits, names, the message a chat wakes on and that message read back |
+| `src/plugin.luau`     | The tools, `start`, the person's actions, the `wake` job and the view     |
+| `src/wake.luau`       | The limits, names, the lifecycle machine, and the message a chat wakes on |
+| `tests/follow_ups.luau` | The person's follow-ups, and the lifecycle machine on hegel            |
+| `tests/ui.luau`       | The demo's follow-up screens, rendered, on the desktop and a phone        |
 | `tests/plugin.luau`   | The tools, the job, `start` and the view, as cases                        |
 | `tests/wake.luau`     | Names and the message, as properties                                      |
 | `tests/wakes.luau`    | Waking against a model, with heiko closing as it wakes chats              |

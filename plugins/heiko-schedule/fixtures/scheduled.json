@@ -13,6 +13,7 @@
     "waiting": [
       {
         "at": 1791813600,
+        "by": "agent",
         "made": 1791806400,
         "name": "recheck-415",
         "note": "If #415 has its second approval, land it; if CI is red, read the failing job before touching anything.",
@@ -20,6 +21,7 @@
       },
       {
         "at": 1791900000,
+        "by": "agent",
         "made": 1791806400,
         "name": "release-notes",
         "note": "Tomorrow's release: check the notes mention the plugins tree change from #412.",
@@ -31,7 +33,16 @@
     "inspector": {
       "children": [
         {
-          "actions": [],
+          "actions": [
+            {
+              "action": "compose",
+              "args": {},
+              "kind": "ghost",
+              "label": "Schedule",
+              "piece": "button",
+              "size": "small"
+            }
+          ],
           "meta": [
             {
               "piece": "num",
@@ -39,7 +50,7 @@
             }
           ],
           "piece": "header",
-          "title": "Scheduled"
+          "title": "Follow-ups"
         },
         {
           "children": [
@@ -56,6 +67,27 @@
                   "at": 1791813600000,
                   "id": "scheduled-review-recheck-415",
                   "piece": "due"
+                }
+              ],
+              "piece": "row"
+            },
+            {
+              "mono": false,
+              "piece": "toned",
+              "text": "If #415 has its second approval, land it; if CI is red, read the failing job before touching anything.",
+              "tone": "neutral"
+            },
+            {
+              "children": [
+                {
+                  "action": "reschedule_open",
+                  "args": {
+                    "name": "recheck-415"
+                  },
+                  "kind": "ghost",
+                  "label": "Reschedule",
+                  "piece": "button",
+                  "size": "small"
                 },
                 {
                   "action": "cancel",
@@ -69,12 +101,6 @@
                 }
               ],
               "piece": "row"
-            },
-            {
-              "mono": false,
-              "piece": "toned",
-              "text": "If #415 has its second approval, land it; if CI is red, read the failing job before touching anything.",
-              "tone": "neutral"
             }
           ],
           "piece": "stack"
@@ -97,6 +123,27 @@
                   "at": 1791900000000,
                   "id": "scheduled-review-release-notes",
                   "piece": "due"
+                }
+              ],
+              "piece": "row"
+            },
+            {
+              "mono": false,
+              "piece": "toned",
+              "text": "Tomorrow's release: check the notes mention the plugins tree change from #412.",
+              "tone": "neutral"
+            },
+            {
+              "children": [
+                {
+                  "action": "reschedule_open",
+                  "args": {
+                    "name": "release-notes"
+                  },
+                  "kind": "ghost",
+                  "label": "Reschedule",
+                  "piece": "button",
+                  "size": "small"
                 },
                 {
                   "action": "cancel",
@@ -110,12 +157,6 @@
                 }
               ],
               "piece": "row"
-            },
-            {
-              "mono": false,
-              "piece": "toned",
-              "text": "Tomorrow's release: check the notes mention the plugins tree change from #412.",
-              "tone": "neutral"
             }
           ],
           "piece": "stack"
