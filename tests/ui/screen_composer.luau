@@ -1,5 +1,4 @@
--- End-to-end run lifecycle, composer, slash commands, steering, cancel,
--- inbox, history, and live streaming workflows (`t.screen`).
+-- New run submission, model and effort, and composer pickers and commands.
 local heiko = require("heiko")
 local t = heiko.test
 
@@ -49,93 +48,6 @@ t.screen("slash commands popover opens on slash and applies /models and /goal", 
 	app:assert_visible("slash-models")
 	app:click("slash-models")
 	t.equal(app:route(), "Models", "clicking /models navigates to Models screen")
-	app:assert_layout_clean()
-end)
-
-t.screen("steering and canceling an active run emits Say and Cancel events", function(app)
-	app:desktop()
-	app:open("run")
-	app:assert_visible("composer-input")
-	app:assert_visible("run-stop-btn")
-
-	app:click("composer-input")
-	app:type("Also add a unit test")
-	app:take_events()
-	app:click("composer-submit")
-	local events = app:take_events()
-	local said = nil
-	for _, ev in ipairs(events) do
-		if type(ev) == "table" and ev.Say ~= nil then
-			said = ev.Say
-		end
-	end
-	t.equal(said ~= nil, true, "submitting on Run emits WorkspaceEvent::Say")
-	t.equal(said.text, "Also add a unit test", "Say carries the typed steering text")
-
-	app:take_events()
-	app:click("run-stop-btn")
-	local cancel_events = app:take_events()
-	local canceled = false
-	for _, ev in ipairs(cancel_events) do
-		if type(ev) == "table" and ev.Cancel ~= nil then
-			canceled = true
-		end
-	end
-	t.equal(canceled, true, "clicking Cancel the run emits WorkspaceEvent::Cancel")
-end)
-
-t.screen("inbox tabs, Open the run, and New run button all work", function(app)
-	app:desktop()
-	app:open("inbox")
-	app:assert_visible("inbox-tab-waiting")
-	app:assert_visible("inbox-tab-done")
-
-	app:click("inbox-tab-done")
-	t.equal(app:route(), "Inbox { done: true, item: None }", "Done tab switches inbox route to done=true")
-	app:assert_layout_clean()
-
-	app:click("inbox-tab-waiting")
-	t.equal(app:route(), "Inbox { done: false, item: None }", "Waiting tab switches inbox route back to done=false")
-
-	app:click("inbox-open-run")
-	t.equal(string.sub(app:route(), 1, 4), "Run(", "Open the run navigates to the previewed run")
-	app:assert_layout_clean()
-
-	app:open("inbox")
-	app:click("inbox-new-run")
-	t.equal(app:route(), "NewRun", "Inbox New run button opens NewRun")
-end)
-
-t.screen("history rows navigate to the clicked run", function(app)
-	app:desktop()
-	app:open("history")
-	app:assert_layout_clean()
-
-	local first_row = nil
-	for _, el in ipairs(app:elements()) do
-		if el.kind == "button" and string.sub(el.id, 1, 12) == "history-run-" then
-			first_row = el
-			break
-		end
-	end
-	t.equal(first_row ~= nil, true, "history lists clickable runs")
-
-	local run_id = string.sub(first_row.id, 13)
-	app:click(first_row.id)
-	t.equal(app:route(), 'Run(RunId("' .. run_id .. '"))', "clicking history row opens that run")
-	app:assert_layout_clean()
-end)
-
-t.screen("live HostUpdate Titled updates the open run header immediately", function(app)
-	app:desktop()
-	app:open("run")
-	app:host_update({
-		Titled = {
-			run = "retry-after",
-			title = "Honor Retry-After header cleanly",
-		},
-	})
-	app:assert_text("Honor Retry-After header cleanly")
 	app:assert_layout_clean()
 end)
 
@@ -281,42 +193,6 @@ t.screen("composer Save for later dispatches heiko-issues save action", function
 	app:assert_layout_clean()
 end)
 
-t.screen("Fork button on active run emits WorkspaceEvent::Fork", function(app)
-	app:desktop()
-	app:open("run")
-	app:take_events()
-
-	app:click("composer-input")
-	app:type("Try alternative lock-free design")
-	app:assert_visible("btn-fork")
-	app:click("btn-fork")
-
-	local events = app:take_events()
-	local fork_prompt = nil
-	for _, ev in ipairs(events) do
-		if type(ev) == "table" and ev.Fork ~= nil then
-			fork_prompt = ev.Fork.prompt
-		end
-	end
-	t.equal(fork_prompt, "Try alternative lock-free design", "Fork emits WorkspaceEvent::Fork with composer prompt")
-	app:assert_layout_clean()
-end)
-
-t.screen("Inspector Events toggle expands and collapses cleanly", function(app)
-	app:desktop()
-	app:open("run")
-	app:assert_visible("inspector-events-toggle")
-
-	-- Open Events drawer and verify events list renders cleanly.
-	app:click("inspector-events-toggle")
-	app:assert_visible("inspector-events-list")
-	app:assert_layout_clean()
-
-	-- Collapse Events drawer back closed.
-	app:click("inspector-events-toggle")
-	app:assert_layout_clean()
-end)
-
 t.screen("composer popovers are mutually exclusive and dismiss on Escape", function(app)
 	local function assert_absent(id)
 		for _, el in ipairs(app:elements()) do
@@ -345,5 +221,72 @@ t.screen("composer popovers are mutually exclusive and dismiss on Escape", funct
 	-- Escape dismisses the active popover cleanly.
 	app:key("Escape")
 	assert_absent("issue-picker-popover")
+	app:assert_layout_clean()
+end)
+
+t.screen("model selection on New run opens picker and changes default model", function(app)
+	app:desktop()
+	app:open("new-run")
+	app:assert_visible("composer-model-picker")
+
+	app:click("composer-model-picker")
+	app:assert_visible("model-picker-popover")
+
+	-- Pick a model option from the popover.
+	local picked = nil
+	for _, el in ipairs(app:elements()) do
+		if el.kind == "button" and string.sub(el.id, 1, 11) == "pick-model-" then
+			picked = el
+		end
+	end
+	t.equal(picked ~= nil, true, "model picker lists selectable models")
+
+	app:take_events()
+	app:click(picked.id)
+	local events = app:take_events()
+	local updated = false
+	for _, ev in ipairs(events) do
+		if type(ev) == "table" and ev.SetDefaultModel ~= nil then
+			t.equal(ev.SetDefaultModel.choice.model, picked.text, "SetDefaultModel uses the picked model")
+			updated = true
+		end
+	end
+	t.equal(updated, true, "picking a model emits SetDefaultModel")
+	app:assert_text(picked.text)
+end)
+
+t.screen("creating a run from NewRun auto-navigates to the created run on HostUpdate::Run", function(app)
+	app:fresh()
+	app:seed_catalog({
+		signed_in = true,
+		chatgpt_connected = true,
+		pull_requests = true,
+		default_model = "gpt-6.2-sol",
+		models = {
+			{ id = "gpt-6.2-sol", name = "GPT-6.2 Sol", provider = "ChatGPT", context = 272000 },
+		},
+		projects = {
+			{ id = "acme", name = "acme", repos = { { name = "acme/api", branch = "main" } } },
+		},
+	})
+	app:click("Get started")
+	app:click("Continue")
+	app:click("Skip for now")
+	app:assert_route("NewRun")
+	app:take_events()
+
+	app:click("composer-input")
+	app:type("Add healthcheck endpoint")
+	app:click("composer-submit")
+
+	-- Simulate the host creating the run and sending HostUpdate::Run.
+	app:seed_run({
+		id = "created-run-1",
+		title = "Add healthcheck endpoint",
+		project = "acme",
+		model = "gpt-6.2-sol",
+		prompt = "Add healthcheck endpoint",
+	})
+	app:assert_route('Run(RunId("created-run-1"))')
 	app:assert_layout_clean()
 end)

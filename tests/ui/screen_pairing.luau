@@ -1,5 +1,4 @@
--- Interactive Pairing screen workflows (Welcome, Scan, Address, Paired,
--- Unreachable) across desktop and phone viewports (`t.screen`).
+-- Pairing states, the manual connection flow, and the Phones page.
 local heiko = require("heiko")
 local t = heiko.test
 
@@ -99,4 +98,44 @@ t.screen("pairing flow works end-to-end on phone", function(app)
 	app:phone()
 	run_pairing_flow(app, "phone")
 	run_paired_and_unreachable_actions(app, "phone")
+end)
+
+t.screen("all pairing steps and the Phones page fit on desktop and phone", function(app)
+	local steps = {
+		{ screen = "pair", text = "Pair with your computer" },
+		{ screen = "pair-scan", text = "Scan pairing code" },
+		{ screen = "pair-address", text = "Enter computer address" },
+		{ screen = "pair-paired", text = "Paired" },
+		{ screen = "pair-unreachable", text = "Computer unreachable" },
+	}
+
+	app:desktop()
+	app:open("phones")
+	app:assert_layout_clean()
+	for _, s in ipairs(steps) do
+		app:open(s.screen)
+		app:assert_text(s.text)
+		app:assert_layout_clean()
+	end
+
+	app:phone()
+	app:open("phones")
+	app:assert_layout_clean()
+	for _, s in ipairs(steps) do
+		app:open(s.screen)
+		app:assert_text(s.text)
+		app:assert_layout_clean()
+	end
+end)
+
+t.screen("Pairing and Phones render their expected states on desktop and phone", function(app)
+	app:desktop()
+	app:open("phones")
+	app:assert_layout_clean()
+
+	app:phone()
+	for _, screen in ipairs({ "pair", "pair-scan", "pair-address", "pair-paired" }) do
+		app:open(screen)
+		app:assert_layout_clean()
+	end
 end)

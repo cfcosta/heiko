@@ -1,8 +1,10 @@
--- Layout invariant sweep across every demo screen on desktop and phone.
+-- Cross-screen rendering and responsive layout laws, including generated click walks.
 local heiko = require("heiko")
 local t = heiko.test
 
-t.screen("every demo screen renders without zero-size or horizontal overflow", function(app)
+local g = t.gen
+
+t.screen("demo screens stay within viewport width on desktop, phone, and phone preview", function(app)
 	local screens = app.screens()
 	t.equal(#screens > 20, true, "demo exposes its full screen list")
 
@@ -35,5 +37,133 @@ t.screen("every demo screen renders without zero-size or horizontal overflow", f
 	end
 	if #failures > 0 then
 		error(table.concat(failures, "\n\n"))
+	end
+end)
+
+t.screen_property("demo screens stay within viewport width before and after resize", function(draw, app)
+	local screens = app.screens()
+	local screen = draw(g.sampled_from(screens))
+	local width = draw(g.integers({ min = 360, max = 1920 }))
+	local height = draw(g.integers({ min = 600, max = 1200 }))
+
+	app:resize(width, height)
+	app:open(screen)
+	app:assert_layout_clean()
+
+	-- Resizing across the phone/desktop breakpoint and back keeps layout clean.
+	local other_width = width <= 500 and 1440 or 390
+	app:resize(other_width, height)
+	app:assert_layout_clean()
+end, { cases = 25 })
+
+t.screen_property("generated click, Escape, and resize sequences preserve the layout", function(draw, app)
+	local screens = app.screens()
+	local start = draw(g.sampled_from(screens))
+	local start_phone = draw(g.booleans())
+	local width = start_phone and 390 or 1440
+	local height = start_phone and 844 or 900
+
+	app:resize(width, height)
+	app:open(start)
+	app:assert_layout_clean()
+
+	local steps = draw(g.integers({ min = 1, max = 6 }))
+	for _ = 1, steps do
+		local action = draw(g.sampled_from({ "click", "click", "click", "escape", "resize" }))
+		if action == "escape" then
+			app:key("escape")
+		elseif action == "resize" then
+			width = width <= 500 and 1440 or 390
+			height = width <= 500 and 844 or 900
+			app:resize(width, height)
+		else
+			-- Only click interactive controls currently inside the viewport.
+			local clickable = {}
+			for _, el in ipairs(app:elements()) do
+				if
+					(el.kind == "button" or el.kind == "link" or el.kind == "segment")
+					and el.w > 0
+					and el.h > 0
+					and el.x >= 0
+					and el.y >= 0
+					and el.x + el.w <= width
+					and el.y + el.h <= height
+				then
+					table.insert(clickable, el)
+				end
+			end
+			if #clickable > 0 then
+				local idx = draw(g.integers({ min = 1, max = #clickable }))
+				local target = clickable[idx]
+				app:click_xy(target.x + target.w / 2, target.y + target.h / 2)
+			end
+		end
+		app:assert_layout_clean()
+	end
+end, { cases = 20 })
+
+t.screen("inbox, chat, review, and history render their expected controls", function(app)
+	app:desktop()
+	for _, screen in ipairs({
+		"inbox",
+		"inbox-ask",
+		"inbox-land",
+		"run",
+		"ask",
+		"land",
+		"compare",
+		"plan",
+		"pr",
+		"pr-opened",
+		"history",
+	}) do
+		app:open(screen)
+		app:assert_layout_clean()
+	end
+end)
+
+t.screen("ask, goal, landing, compare, and plan fit on desktop and phone", function(app)
+	app:desktop()
+	local screens = {
+		"ask",
+		"ask-note",
+		"ask-review",
+		"goal",
+		"goal-met",
+		"goal-stopped",
+		"land",
+		"land-repositories",
+		"compare",
+		"plan",
+	}
+	for _, name in ipairs(screens) do
+		app:open(name)
+		app:assert_layout_clean()
+	end
+
+	-- Verify Compare shows Main and Fork sections clearly.
+	app:open("compare")
+	app:assert_text("Main")
+	app:assert_text("Fork")
+	app:assert_layout_clean()
+
+	-- Verify Plan screen header and clean layout.
+	app:open("plan")
+	app:assert_text("Plan")
+	app:assert_layout_clean()
+end)
+
+t.screen("phone issue detail opens and neighboring screens render without overflow", function(app)
+	app:phone()
+	app:open("issues")
+	app:assert_visible("issue-is-14cd")
+	app:assert_layout_clean()
+	app:click("issue-is-14cd")
+	app:assert_route('Issue { issue: "is-14cd" }')
+	app:assert_layout_clean()
+
+	for _, name in ipairs({ "inbox", "runs", "ask", "land", "compare", "plan", "models", "plugins" }) do
+		app:open(name)
+		app:assert_layout_clean()
 	end
 end)

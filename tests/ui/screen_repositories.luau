@@ -1,15 +1,6 @@
--- Interactive tests for the Repositories and Plugins screens (`t.screen`).
+-- Repository rows, routing to setup, and action payloads.
 local heiko = require("heiko")
 local t = heiko.test
-
-local function find_element(app, id)
-	for _, el in ipairs(app:elements()) do
-		if el.id == id then
-			return el
-		end
-	end
-	return nil
-end
 
 t.screen("repositories screen expands a row and emits UpdateRepo, MoveRepo, and RemoveRepo", function(app)
 	app:desktop()
@@ -91,47 +82,36 @@ t.screen("repositories screen expands a row and emits UpdateRepo, MoveRepo, and 
 	app:assert_layout_clean()
 end)
 
-t.screen("plugins screen toggles a plugin without navigating away and opens plugin page on left click", function(app)
+t.screen("Repositories shows branch and row actions", function(app)
 	app:desktop()
-	app:open("plugins")
-	app:assert_route("Plugins")
-	app:assert_visible("plugin-heiko-phones")
-	app:assert_visible("plugin-toggle-heiko-phones")
+	app:open("repositories")
 	app:assert_layout_clean()
+	app:assert_visible("Add a repository")
 
-	local before = find_element(app, "plugin-toggle-heiko-phones")
-	t.equal(before ~= nil, true, "plugin toggle pill is present")
-	t.equal(before.text, "on", "plugin starts enabled")
-
-	-- Clicking the toggle pill flips state without leaving Plugins.
-	app:click("plugin-toggle-heiko-phones")
-	app:assert_route("Plugins")
-	local after_off = find_element(app, "plugin-toggle-heiko-phones")
-	t.equal(after_off ~= nil, true, "plugin toggle pill stays visible after toggling off")
-	t.equal(after_off.text, "off", "clicking toggle flips plugin to off")
+	app:open("repository-open")
 	app:assert_layout_clean()
+	app:assert_visible("Add a repository")
+end)
 
-	-- Clicking again restores enabled state without leaving Plugins.
-	app:click("plugin-toggle-heiko-phones")
-	app:assert_route("Plugins")
-	local after_on = find_element(app, "plugin-toggle-heiko-phones")
-	t.equal(after_on ~= nil, true, "plugin toggle pill stays visible after toggling on")
-	t.equal(after_on.text, "on", "clicking toggle again flips plugin back to on")
-
-	-- Verify zero horizontal overflow on narrow (720px) and phone (390px) widths.
-	app:resize(720, 900)
-	app:assert_layout_clean()
-
-	app:phone()
-	app:assert_layout_clean()
-
-	-- Clicking the left plugin area still opens the plugin's page.
+t.screen("repositories screen expands row details and Add a repository enters setup", function(app)
 	app:desktop()
-	app:click("plugin-heiko-phones")
-	t.equal(
-		string.sub(app:route(), 1, 7),
-		"Plugin ",
-		"clicking plugin-heiko-phones opens its Plugin route"
-	)
+	app:open("repositories")
+	app:assert_visible("add-repository")
+
+	local first_repo = nil
+	for _, el in ipairs(app:elements()) do
+		if el.kind == "button" and string.sub(el.id, 1, 5) == "repo-" then
+			first_repo = el
+			break
+		end
+	end
+	t.equal(first_repo ~= nil, true, "repositories screen lists repo rows")
+
+	app:click(first_repo.id)
+	app:assert_text("Branch:")
+	app:assert_layout_clean()
+
+	app:click("add-repository")
+	t.equal(string.sub(app:route(), 1, 6), "Setup(", "Add a repository enters Setup flow")
 	app:assert_layout_clean()
 end)

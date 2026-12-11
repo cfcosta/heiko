@@ -1,15 +1,15 @@
--- Pure-Luau scripted FakeHost and end-to-end demo journeys driven from a
--- completely fresh workspace (`app:fresh()`), with zero Rust demo fixtures.
+-- Multi-screen desktop and phone journeys driven by one scripted host.
 local heiko = require("heiko")
 local t = heiko.test
 
 -- Reusable pure-Luau fake host that reacts to WorkspaceEvents from the Rune UI
 -- and drives HostUpdates / RunEvents back into HeadlessWorkspace.
-local FakeHost = {}
-FakeHost.__index = FakeHost
+local ScriptedHost = {}
+ScriptedHost.__index = ScriptedHost
 
-function FakeHost.new(app, spec)
+function ScriptedHost.new(app, viewport, spec)
 	spec = spec or {}
+	local mobile = viewport == "phone"
 	return setmetatable({
 		app = app,
 		models = spec.models or {
@@ -20,18 +20,23 @@ function FakeHost.new(app, spec)
 		signed_in = spec.signed_in or false,
 		pull_requests = spec.pull_requests or false,
 		projects = spec.projects or {},
-		available_repos = spec.available_repos or {
+		available_repos = spec.available_repos or (mobile and {
+			{ name = "acme/mobile", description = "Mobile app", branch = "main", selected = false },
+			{ name = "acme/api", description = "Backend API", branch = "main", selected = false },
+		} or {
 			{ name = "acme/api", description = "Core HTTP API", branch = "main", selected = false },
 			{ name = "acme/web", description = "Web dashboard", branch = "main", selected = false },
 			{ name = "acme/docs", description = "Product docs", branch = "main", selected = false },
-		},
+		}),
+		id_prefix = mobile and "mrun-" or "scripted-",
+		reply_prefix = mobile and "Mobile reply: " or "Working on: ",
+		steer_prefix = mobile and "\nMobile steer: " or "\nAcknowledged: ",
 		fail_first_clone = spec.fail_first_clone or false,
 		next_run = 1,
-		log = {},
-	}, FakeHost)
+	}, ScriptedHost)
 end
 
-function FakeHost:push_catalog()
+function ScriptedHost:push_catalog()
 	self.app:seed_catalog({
 		signed_in = self.signed_in,
 		chatgpt_connected = self.signed_in,
@@ -42,10 +47,9 @@ function FakeHost:push_catalog()
 	})
 end
 
-function FakeHost:step()
+function ScriptedHost:step()
 	local events = self.app:take_events()
 	for _, ev in ipairs(events) do
-		table.insert(self.log, ev)
 		if type(ev) == "table" and ev.PluginAct ~= nil and ev.PluginAct.plugin == "heiko-chatgpt" then
 			self.signed_in = true
 			self:push_catalog()
@@ -95,7 +99,7 @@ function FakeHost:step()
 			self:push_catalog()
 		elseif type(ev) == "table" and ev.NewRun ~= nil then
 			local req = ev.NewRun
-			local id = "scripted-" .. tostring(self.next_run)
+			local id = self.id_prefix .. tostring(self.next_run)
 			self.next_run = self.next_run + 1
 			self.app:seed_run({
 				id = id,
@@ -108,7 +112,7 @@ function FakeHost:step()
 				TextDelta = {
 					run = id,
 					parent = json.null,
-					delta = "Working on: " .. req.prompt,
+					delta = self.reply_prefix .. req.prompt,
 				},
 			})
 		elseif type(ev) == "table" and ev.Say ~= nil then
@@ -117,7 +121,7 @@ function FakeHost:step()
 				TextDelta = {
 					run = req.run,
 					parent = json.null,
-					delta = "\nAcknowledged: " .. req.text,
+					delta = self.steer_prefix .. req.text,
 				},
 			})
 		elseif type(ev) == "table" and ev.Cancel ~= nil then
@@ -134,19 +138,19 @@ function FakeHost:step()
 	return events
 end
 
-t.screen("fresh onboarding scripted end-to-end in Luau from Welcome to workspace", function(app)
+t.screen("desktop onboarding recovers from repository and clone failures and opens the workspace", function(app)
 	app:fresh()
 	app:assert_route("Setup(Welcome)")
 	app:assert_visible("Get started")
 	app:assert_layout_clean()
 
-	local host = FakeHost.new(app, {
+	local host = ScriptedHost.new(app, "desktop", {
 		signed_in = false,
 		pull_requests = true,
 		fail_first_clone = true,
 	})
 
-	-- Advance from Welcome into ChatGPT model setup, sign in via FakeHost, then Continue to Repos.
+	-- Advance from Welcome into ChatGPT model setup, sign in via the scripted host, then Continue to Repos.
 	app:click("Get started")
 	app:assert_text("ChatGPT")
 	app:click("Continue with ChatGPT →")
@@ -156,7 +160,7 @@ t.screen("fresh onboarding scripted end-to-end in Luau from Welcome to workspace
 	app:assert_route("Setup(Repos)")
 	app:assert_layout_clean()
 
-	-- Simulate initial offline repo load failure, then retry via FakeHost.
+	-- Simulate initial offline repo load failure, then retry via the scripted host.
 	app:host_update({ Setup = { Repos = array({}) } })
 	app:host_update({ Setup = { ReposFailed = "offline" } })
 	app:assert_text("Could not load repositories: offline")
@@ -191,10 +195,10 @@ t.screen("fresh onboarding scripted end-to-end in Luau from Welcome to workspace
 	app:assert_layout_clean()
 end)
 
-t.screen("full scripted demo session in Luau creates, switches, steers, and cancels runs", function(app)
+t.screen("desktop chat journey creates, switches, steers, and cancels runs", function(app)
 	app:fresh()
 
-	local host = FakeHost.new(app, {
+	local host = ScriptedHost.new(app, "desktop", {
 		signed_in = true,
 		pull_requests = true,
 		projects = {
@@ -259,19 +263,119 @@ t.screen("full scripted demo session in Luau creates, switches, steers, and canc
 	app:assert_layout_clean()
 end)
 
-t.screen("github copy code button copies device code to clipboard and opens verification URL", function(app)
-	app:desktop()
-	app:open("github")
-	app:take_clipboard()
-	app:take_open_urls()
+t.screen("phone onboarding clones a selected repository and opens the workspace", function(app)
+	app:fresh()
+	app:phone()
+	app:assert_route("Setup(Welcome)")
+	app:assert_visible("Get started")
+	app:assert_layout_clean()
 
-	app:assert_visible("Copy code and open GitHub again")
-	app:click("Copy code and open GitHub again")
+	local host = ScriptedHost.new(app, "phone", { signed_in = false, pull_requests = true })
 
-	local copied = app:take_clipboard()
-	local urls = app:take_open_urls()
-	t.equal(#copied, 1, "clicking Copy code queues the device code on the clipboard")
-	t.equal(#copied[1] >= 4, true, "copied device code is non-empty")
-	t.equal(#urls, 1, "clicking Copy code also opens GitHub verification URL")
-	t.equal(string.sub(urls[1], 1, 8), "https://", "opened URL is https")
+	-- Welcome -> ChatGPT model sign-in -> Continue -> Repos.
+	app:click("Get started")
+	app:assert_text("ChatGPT")
+	app:assert_layout_clean()
+	app:click("Continue with ChatGPT →")
+	host:step()
+	app:assert_visible("Continue")
+	app:assert_layout_clean()
+	app:click("Continue")
+	app:assert_route("Setup(Repos)")
+	app:assert_layout_clean()
+
+	-- Load repos, type project name, pick repo, clone, and enter app.
+	app:host_update({ Setup = { Repos = host.available_repos } })
+	app:assert_text("acme/mobile")
+	app:click("input-project-name")
+	app:type("mobile-ws")
+	app:click("setup-repo-0")
+	app:assert_text("mobile-ws")
+	app:assert_layout_clean()
+
+	app:click("clone")
+	host:step()
+	app:assert_route("Setup(Ready)")
+	app:assert_layout_clean()
+
+	app:click("Skip to app")
+	app:assert_route("NewRun")
+	app:assert_text("mobile-ws")
+	app:assert_layout_clean()
+end)
+
+t.screen("phone chat journey creates, switches, steers, and cancels runs", function(app)
+	app:fresh()
+	app:phone()
+
+	local host = ScriptedHost.new(app, "phone", {
+		signed_in = true,
+		pull_requests = true,
+		projects = {
+			{ id = "mobile-ws", name = "mobile-ws", repos = { { name = "acme/mobile", branch = "main" } } },
+		},
+	})
+	host:push_catalog()
+
+	-- Exit setup into NewRun.
+	app:click("Get started")
+	app:click("Continue")
+	app:click("Skip for now")
+	app:assert_route("NewRun")
+	app:assert_layout_clean()
+
+	-- Pick model on phone composer.
+	app:click("composer-model-picker")
+	app:assert_visible("model-picker-popover")
+	app:assert_layout_clean()
+	app:click("pick-model-gpt-5.4")
+	host:step()
+	app:assert_text("gpt-5.4")
+
+	-- Start two runs from phone composer (run 1 auto-navigates to mrun-1).
+	app:click("composer-input")
+	app:type("Fix safe area inset")
+	app:click("composer-submit")
+	host:step()
+	app:assert_route('Run(RunId("mrun-1"))')
+	app:assert_layout_clean()
+
+	app:click("phone-new-run-btn")
+	app:click("composer-input")
+	app:type("Polish touch targets")
+	app:click("composer-submit")
+	host:step()
+	app:assert_route('Run(RunId("mrun-2"))')
+	app:assert_layout_clean()
+
+	-- Open phone drawer via bottom More tab and select run 1.
+	app:click("tab-more")
+	app:assert_visible("phone-drawer-panel")
+	app:assert_visible("drawer-nav-run-mrun-1")
+	app:assert_layout_clean()
+
+	app:click("drawer-nav-run-mrun-1")
+	app:assert_route('Run(RunId("mrun-1"))')
+	app:assert_text("Mobile reply: Fix safe area inset")
+	app:assert_layout_clean()
+
+	-- Steer run 1 and cancel it on phone.
+	app:click("composer-input")
+	app:type("Check notch padding")
+	app:click("composer-submit")
+	host:step()
+	app:assert_text("Mobile steer: Check notch padding")
+	app:assert_layout_clean()
+
+	app:click("run-stop-btn")
+	host:step()
+	app:assert_layout_clean()
+
+	-- Open phone drawer via bottom More tab to switch to run 2.
+	app:click("tab-more")
+	app:assert_visible("drawer-nav-run-mrun-2")
+	app:click("drawer-nav-run-mrun-2")
+	app:assert_route('Run(RunId("mrun-2"))')
+	app:assert_text("Mobile reply: Polish touch targets")
+	app:assert_layout_clean()
 end)

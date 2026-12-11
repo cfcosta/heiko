@@ -14,6 +14,21 @@ heiko-plugin test tests/ui --filter onboarding --verbose
 heiko-plugin test tests/ui --watch
 ```
 
+## Where tests belong
+
+- `screen_<feature>.luau` owns its selectors, viewport cases, and regressions.
+  Put shell navigation and search in `screen_navigation.luau` and
+  `screen_search.luau`. Keep new-run pickers and submit in
+  `screen_composer.luau`, and transcript and run actions in `screen_chat.luau`.
+- `journeys.luau` runs scenarios that start from a fresh workspace and cross
+  screen boundaries. Desktop and phone use the same scripted host.
+- `layout_sweep.luau` holds cross-screen rendering and generated layout checks.
+  `screen_harness.luau` tests the screen assertions themselves.
+
+Name tests for an action and an observable result. Open the smallest fixture
+that fits the test, or start fresh for an onboarding journey. Scope setup
+helpers to the suite that owns them.
+
 ## Writing a test
 
 Register tests with `t.screen(name, function(app) ... end)` (available both
@@ -36,8 +51,8 @@ end)
 `app:phone()` is a 390 × 844 window; `app:preview()` is the phone as
 `--demo --phone` draws it, in the middle of a 1440 × 900 window, with the
 layout laws held inside the phone. `layout_sweep.luau` opens every demo
-screen at all three under the laws, and `phone.luau` checks what the laws
-alone let slip on a phone.
+screen on desktop, phone, and phone preview. Feature suites own focused
+phone checks that require more than the shared width law.
 
 `heiko-plugin types` includes the full `ScreenApp` and `ProbedElement` Luau
 type definitions.

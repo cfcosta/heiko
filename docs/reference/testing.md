@@ -588,26 +588,22 @@ certificate is said so.
 
 There is no pixel test. What the interface draws is held four ways:
 
-- **Layout laws.** Pieces the kit marks with a probe
-  (`heiko_ui_data::probe`: buttons, segments, `Mono` text, sideways
-  scrollers, …) are read back with their bounds from a headless Rune
-  runner. Each has a size, and none runs past the screen's sides,
-  unless it is inside a sideways scroller, which is held to the law
-  itself (`probe::runs_out_rect`). `heiko-ui-tree-rune`'s `tests/laws.rs` draws
-  any `Node` tree Hegel makes at widths from 320 to 1440 under them,
-  with properties for single pieces (a phone's segments stay on one
-  line, words after a mark stay beside it, a modal lies over its own
-  screen) and a plain test for each case a property found.
-- **`t.screen` tests** in Luau drive the real `Workspace` over the
-  demo (`heiko-demo`'s `screen_harness`): open a demo screen, resize,
-  click, read the probed elements, `app:assert_layout_clean()`.
+- **Layout laws.** The headless Rune screen runner reads presented boxes
+  and checks horizontal overflow with `heiko_ui_data::probe::runs_out_rect`.
+  Deliberate horizontal scrolling is allowed within its own viewport.
+  The shared law does not check vertical clipping, containment, or whether a
+  control receives a click. Use the focused assertions in
+  `tests/ui/README.md` for those checks.
+- **`t.screen` tests** in Luau drive the Rune shell and `HeadlessWorkspace`
+  through `heiko-demo`'s `screen_harness`. They can open a fixture, resize,
+  click, type, inspect events, and apply host replies.
   `app:phone()` is a 390 × 844 window; `app:preview()` is the phone as
   `--demo --phone` draws it, in the middle of a 1440 × 900 window, with
   the laws held inside the phone. `t.screen_property` draws sizes and
   screens with Hegel. `tests/ui/layout_sweep.luau` opens every demo
   screen on the desktop, the phone and the phone preview under the
-  laws; `tests/ui/phone.luau` holds what the laws alone let slip on a
-  phone. Run them with `heiko-plugin test tests/ui`, and a package's
+  laws. Focused phone cases live in the relevant `tests/ui/screen_*.luau`
+  feature suites. Run them with `heiko-plugin test tests/ui`, and a package's
   with `heiko-plugin test plugins/<name>`.
 - **Fixtures.** A Luau package's `t.fixture` writes the tree its view
   draws for a state to `fixtures/*.json` with `--bless`; the test

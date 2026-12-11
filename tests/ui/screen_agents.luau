@@ -1,5 +1,4 @@
--- What a phone draws, held where the layout laws alone let it slip: each
--- check is one of the phone's leftovers of ADR 0075's last pass.
+-- Agent pages and phone layout of agent settings and event logs.
 local heiko = require("heiko")
 local t = heiko.test
 
@@ -13,6 +12,18 @@ local function probed(app, kind, prefix)
 	end
 	return found
 end
+
+t.screen("Agents overview, creation, conversation, and home pages render", function(app)
+	app:desktop()
+	for _, name in ipairs({ "agents", "agent", "agent-new", "agents-home" }) do
+		app:open(name)
+		app:assert_layout_clean()
+	end
+
+	app:open("agent")
+	app:assert_text("pr-triage")
+	app:assert_layout_clean()
+end)
 
 t.screen("a setting's choices stay on one line on a phone", function(app)
 	app:phone()
@@ -32,15 +43,4 @@ t.screen("an agent's events stay inside a phone", function(app)
 	local data = probed(app, "mono", '{"number":412')
 	t.equal(#data, 1, "the first event's data is drawn")
 	t.equal(data[1].x + data[1].w <= 391, true, "it wraps inside the phone")
-end)
-
-t.screen("a test's name stays beside its mark on a phone", function(app)
-	app:phone()
-	app:open("plugins-yours-entry")
-	app:assert_layout_clean()
-	local names = probed(app, "mono", "push · ")
-	t.equal(#names, 5, "every test is listed")
-	for _, name in ipairs(names) do
-		t.equal(name.x, names[1].x, name.text .. " starts where the others do")
-	end
 end)

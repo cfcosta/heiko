@@ -1,4 +1,4 @@
--- Interactive UI tests for the Pull request, Plan, and Compare screens (`t.screen`).
+-- Plan approval, pull requests, landing, and branch comparison.
 local heiko = require("heiko")
 local t = heiko.test
 
@@ -152,5 +152,29 @@ t.screen("compare screen renders Main and Fork cards and emits branch decision e
 	app:assert_visible("compare-keep-main")
 	app:assert_visible("compare-keep-fork")
 	app:assert_visible("compare-drop-fork")
+	app:assert_layout_clean()
+end)
+
+t.screen("pull request screens show branch context on desktop and phone", function(app)
+	app:desktop()
+	app:open("pr")
+	app:assert_text("Pull request")
+	app:assert_layout_clean()
+
+	app:open("pr-opened")
+	app:assert_text("Pull request")
+	app:assert_layout_clean()
+
+	app:open("inbox-pr")
+	app:assert_layout_clean()
+
+	-- Verify PR screens at phone width too.
+	app:phone()
+	app:open("pr")
+	app:assert_text("Pull request")
+	app:assert_layout_clean()
+
+	app:open("pr-opened")
+	app:assert_text("Pull request")
 	app:assert_layout_clean()
 end)

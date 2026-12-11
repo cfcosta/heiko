@@ -1,4 +1,4 @@
--- Interactive screen tests for Issues board/list, proposed moves, and Issue detail.
+-- Issue board, list, detail, and proposed moves.
 local heiko = require("heiko")
 local t = heiko.test
 
@@ -141,4 +141,106 @@ t.screen("issues list and board open an issue detail screen on click", function(
 		)
 		app:assert_layout_clean()
 	end
+end)
+
+t.screen("issues sidebar, board, list, and detail navigation work cleanly", function(app)
+	app:desktop()
+	app:open("inbox")
+
+	-- Open Issues from the sidebar.
+	app:click("nav-issues")
+	app:assert_route("Issues { view: Board, column: None, filters: {} }")
+	app:assert_visible("issue-is-14cd")
+	app:assert_layout_clean()
+
+	-- Click an issue to open its detail view and verify its content.
+	app:click("issue-is-14cd")
+	app:assert_route('Issue { issue: "is-14cd" }')
+	app:assert_text("is-14cd")
+	app:assert_layout_clean()
+
+	-- Return to Issues list view and open another issue.
+	app:open("issues-list")
+	app:assert_visible("issue-is-6414")
+	app:assert_layout_clean()
+
+	app:click("issue-is-6414")
+	app:assert_route('Issue { issue: "is-6414" }')
+	app:assert_text("is-6414")
+	app:assert_layout_clean()
+
+	-- Navigate back to Issues via sidebar and verify clean state.
+	app:click("nav-issues")
+	app:assert_visible("issue-is-14cd")
+	app:assert_layout_clean()
+end)
+
+t.screen("issue board, list, and detail render their expected content", function(app)
+	app:desktop()
+	for _, screen in ipairs({ "issues-board", "issues-list", "issue" }) do
+		app:open(screen)
+		app:assert_layout_clean()
+	end
+end)
+
+t.screen("issues board renders horizontal side-by-side kanban columns on desktop", function(app)
+	app:desktop()
+	app:open("issues-board")
+	app:assert_visible("issues-kanban-board")
+	app:assert_layout_clean()
+
+	-- Verify Ready and In progress headers sit side-by-side (different x coordinates).
+	local ready_x, progress_x = nil, nil
+	for _, el in ipairs(app:elements()) do
+		if el.text == "Ready" and ready_x == nil then
+			ready_x = el.x
+		elseif el.text == "In progress" and progress_x == nil then
+			progress_x = el.x
+		end
+	end
+	t.equal(ready_x ~= nil and progress_x ~= nil and progress_x > ready_x, true, "kanban columns sit side-by-side on desktop")
+end)
+
+t.screen("kanban board wraps columns cleanly at narrow desktop width with readable wrapped titles", function(app)
+	app:resize(720, 600)
+	app:open("issues")
+	app:assert_visible("issues-kanban-board")
+	app:assert_layout_clean()
+
+	-- Verify issue cards have comfortable width (> 150px) and titles are never crushed to 0px.
+	local saw_card = false
+	for _, el in ipairs(app:elements()) do
+		if el.kind == "button" and string.sub(el.id, 1, 6) == "issue-" and el.id ~= "issue-start-run" and el.id ~= "issue-back-btn" then
+			saw_card = true
+			t.equal(el.w >= 150, true, "kanban card keeps readable width at 720x600: " .. el.id .. " w=" .. tostring(el.w))
+		end
+	end
+	t.equal(saw_card, true, "at least one kanban issue card rendered at 720x600")
+end)
+
+t.screen("issue detail renders polished card layout and accurate breadcrumb across desktop and phone", function(app)
+	app:desktop()
+	app:open("issues")
+	local first_issue = nil
+	for _, el in ipairs(app:elements()) do
+		if el.kind == "button" and string.sub(el.id, 1, 6) == "issue-" and el.id ~= "issue-start-run" and el.id ~= "issue-back-btn" then
+			first_issue = el.id
+			break
+		end
+	end
+	t.equal(first_issue ~= nil, true, "found an issue card to open")
+	app:click(first_issue)
+	app:assert_visible("issue-description-card")
+	app:assert_visible("issue-start-run")
+	app:assert_visible("issue-back-btn")
+	app:assert_text("Issues /")
+	app:assert_layout_clean()
+
+	app:resize(720, 600)
+	app:assert_visible("issue-description-card")
+	app:assert_layout_clean()
+
+	app:phone()
+	app:assert_visible("issue-description-card")
+	app:assert_layout_clean()
 end)
