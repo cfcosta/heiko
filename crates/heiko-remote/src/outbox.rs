@@ -165,6 +165,21 @@ impl Outbox {
         })
     }
 
+    /// The requests the computer has not taken, oldest first, with
+    /// their numbers: what the phone's Outbox lists (ADR 0081).
+    pub fn entries(&self) -> impl Iterator<Item = (u64, &Payload)> + '_ {
+        self.pending.iter().map(|(id, body)| (*id, body))
+    }
+
+    /// Gives up request `id`: it is never sent again. Its number is not
+    /// used again either, so a later request never takes its place.
+    /// Whether it was waiting.
+    pub fn discard(&mut self, id: u64) -> bool {
+        let before = self.pending.len();
+        self.pending.retain(|(waiting, _)| *waiting != id);
+        self.pending.len() != before
+    }
+
     pub fn len(&self) -> usize {
         self.pending.len()
     }
@@ -180,6 +195,30 @@ mod tests {
 
     fn p(s: &str) -> Payload {
         Payload::encode_wire(s).unwrap()
+    }
+
+    #[test]
+    fn discard_drops_one_request_and_keeps_its_number_used() {
+        let mut outbox = Outbox::with_replica(ReplicaId::from_bytes([1; 16]));
+        outbox.push(p("one"));
+        outbox.push(p("two"));
+        outbox.push(p("three"));
+        assert!(outbox.discard(2));
+        assert!(!outbox.discard(2), "already gone");
+        assert!(!outbox.discard(9), "never made");
+        let left: Vec<u64> = outbox.entries().map(|(id, _)| id).collect();
+        assert_eq!(left, [1, 3]);
+        assert_eq!(
+            outbox.push(p("four")),
+            Up::Up {
+                id: 4,
+                body: p("four")
+            }
+        );
+        // The computer taking a later request takes the ones before it.
+        outbox.taken(3);
+        let left: Vec<u64> = outbox.entries().map(|(id, _)| id).collect();
+        assert_eq!(left, [4]);
     }
 
     #[test]

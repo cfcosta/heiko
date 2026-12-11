@@ -46,7 +46,7 @@ pub use self::{
 use crate::{
     class_a::PersistedClassA,
     class_b::PersistedReplica,
-    pairing::{Computer, PairRequest, PairStep, PairingUpdate},
+    pairing::{Computer, PairRequest, PairStep, PairingUpdate, Waiting},
     phones::PhoneUp,
     update::HostUpdate,
     workspace::WorkspaceEvent,
@@ -55,6 +55,28 @@ use crate::{
 /// Consecutive unreachable session attempts before surfacing connection
 /// trouble to the person; background retries continue afterward.
 pub const TRIES: u32 = 3;
+
+/// The outbox changed: [`RemoteMachine::handle`] fills in what waits, as
+/// the step leaves it, before the step goes out (ADR 0081).
+fn unsent_changed() -> RemoteOut {
+    RemoteOut::Pairing(PairingUpdate::Unsent(Vec::new()))
+}
+
+/// The alert for `dropped` requests made for a computer the phone no
+/// longer pairs with.
+fn dropped_alert(dropped: usize) -> RemoteOut {
+    let requests = if dropped == 1 {
+        "1 request was".to_owned()
+    } else {
+        format!("{dropped} requests were")
+    };
+    RemoteOut::Alert {
+        title: format!("{requests} not sent"),
+        message: "They were made for the computer this phone was paired \
+                  with before, so heiko dropped them."
+            .into(),
+    }
+}
 
 /// Exponential reconnect backoff (`2^min(failures, 5)` seconds, up to 32s).
 pub fn retry_backoff(failures: u32) -> Duration {
@@ -769,8 +791,10 @@ mod session_flow {
         TRIES,
         computer_of,
         decode_down,
+        dropped_alert,
         persists_replica,
         retry_backoff,
+        unsent_changed,
     };
     use crate::{
         pairing::{PairStep, PairingUpdate},
@@ -831,7 +855,11 @@ mod session_flow {
 
         fn activate_paired(&mut self, from: From, paired: &PairedSession) {
             let computer = computer_of(&paired.credentials);
+            let waiting = self.outbox.len();
             let switched = self.outbox.bind_host(paired.credentials.host_id);
+            if switched && waiting > 0 {
+                self.outs.push(dropped_alert(waiting));
+            }
             if switched {
                 self.commands.push(DriverCommand::DeleteReplica);
                 self.outs.push(RemoteOut::ResetCrdt);
@@ -839,7 +867,6 @@ mod session_flow {
             }
             self.outbox.acknowledge(&paired.executed);
             let pending: Vec<Up> = self.outbox.pending().collect();
-            let unsent = self.outbox.len();
             let then_send =
                 (!pending.is_empty()).then_some((paired.conn_id, pending));
             self.commands.push(DriverCommand::ActivatePairedConnection {
@@ -853,8 +880,7 @@ mod session_flow {
             self.outs.push(RemoteOut::Pairing(PairingUpdate::Paired(
                 computer.clone(),
             )));
-            self.outs
-                .push(RemoteOut::Pairing(PairingUpdate::Unsent(unsent)));
+            self.outs.push(unsent_changed());
             if let Some(error) = &paired.store_error {
                 self.outs.push(RemoteOut::Alert {
                     title: "Paired, but heiko could not save it".into(),
@@ -865,8 +891,7 @@ mod session_flow {
             }
             self.outs
                 .push(RemoteOut::Pairing(PairingUpdate::Connected(computer)));
-            self.outs
-                .push(RemoteOut::Pairing(PairingUpdate::Unsent(unsent)));
+            self.outs.push(unsent_changed());
         }
 
         fn on_connected(
@@ -878,7 +903,6 @@ mod session_flow {
             let computer = computer_of(credentials);
             self.outbox.acknowledge(executed);
             let pending: Vec<Up> = self.outbox.pending().collect();
-            let unsent = self.outbox.len();
             let then_send = (!pending.is_empty()).then_some((conn_id, pending));
             self.commands.push(DriverCommand::SaveOutbox {
                 snapshot: self.outbox.clone(),
@@ -886,14 +910,13 @@ mod session_flow {
             });
             self.outs
                 .push(RemoteOut::Pairing(PairingUpdate::Connected(computer)));
-            self.outs
-                .push(RemoteOut::Pairing(PairingUpdate::Unsent(unsent)));
+            self.outs.push(unsent_changed());
         }
 
         fn on_revoked(&mut self, host: &str) {
             self.commands.push(DriverCommand::AbortSession);
             self.commands.push(DriverCommand::DeleteCredentials);
-            self.outs.push(RemoteOut::Pairing(PairingUpdate::Unsent(0)));
+            self.outs.push(unsent_changed());
             self.outs.push(RemoteOut::StartPairing(PairStep::Welcome));
             self.outs.push(RemoteOut::Alert {
                 title: format!("{host} no longer knows this phone"),
@@ -953,9 +976,7 @@ mod session_flow {
                     snapshot: self.outbox.clone(),
                     then_send: None,
                 });
-                self.outs.push(RemoteOut::Pairing(PairingUpdate::Unsent(
-                    self.outbox.len(),
-                )));
+                self.outs.push(unsent_changed());
                 return Ok(());
             }
             let is_snapshot = matches!(down, Down::Snapshot { .. });
@@ -1365,6 +1386,9 @@ use self::{
 pub struct RemoteMachine {
     phone_name: String,
     outbox: Outbox,
+    /// Times this session sent each waiting request, by number: what
+    /// tells the person which request the computer keeps refusing.
+    sends: std::collections::BTreeMap<u64, u32>,
     pairing: StateMachine<PairingFlow>,
     session: StateMachine<SessionFlow>,
 }
@@ -1388,6 +1412,7 @@ impl RemoteMachine {
         Self {
             phone_name: phone_name.into(),
             outbox,
+            sends: std::collections::BTreeMap::new(),
             pairing: PairingFlow::default().state_machine(),
             session: SessionFlow::default().state_machine(),
         }
@@ -1407,9 +1432,13 @@ impl RemoteMachine {
         // If the app closed between writing new credentials and processing
         // `Paired`, the persisted outbox and replica belong to the previous
         // computer and must not merge into the new one.
+        let waiting = outbox.len();
         let switched = credentials
             .as_ref()
             .is_some_and(|creds| outbox.bind_host(creds.host_id));
+        if switched && waiting > 0 {
+            step.outs.push(dropped_alert(waiting));
+        }
         let replica_to_restore =
             (!switched).then_some(persisted_replica).flatten();
         if let Some(replica) = replica_to_restore {
@@ -1439,9 +1468,7 @@ impl RemoteMachine {
                     address: credentials.address.clone(),
                 }));
                 if unsent > 0 {
-                    step.outs.push(RemoteOut::Pairing(PairingUpdate::Unsent(
-                        unsent,
-                    )));
+                    step.outs.push(unsent_changed());
                 }
                 machine.run_session(
                     &SessionInput::Boot { credentials },
@@ -1452,6 +1479,7 @@ impl RemoteMachine {
                 step.outs.push(RemoteOut::StartPairing(PairStep::Welcome));
             }
         }
+        machine.settle(&mut step);
 
         (machine, step)
     }
@@ -1525,9 +1553,72 @@ impl RemoteMachine {
         }
     }
 
+    /// What waits for the computer, oldest first, as the phone's Outbox
+    /// lists it (ADR 0081).
+    pub fn waiting(&self) -> Vec<Waiting> {
+        self.outbox
+            .entries()
+            .map(|(id, body)| {
+                let (what, run) =
+                    heiko_remote::wire::decode::<PhoneUp>(body.as_slice())
+                        .map_or_else(
+                            |_| {
+                                ("A request heiko cannot read".to_owned(), None)
+                            },
+                            |up| up.what(),
+                        );
+                Waiting {
+                    id,
+                    what,
+                    run,
+                    sends: self.sends.get(&id).copied().unwrap_or(0),
+                }
+            })
+            .collect()
+    }
+
+    /// Counts the requests `step` sends, forgets those no longer
+    /// waiting, and fills in its outbox updates with what waits now.
+    fn settle(&mut self, step: &mut MachineStep) {
+        for command in &step.commands {
+            if let DriverCommand::SaveOutbox {
+                then_send: Some((_, frames)),
+                ..
+            } = command
+            {
+                for frame in frames {
+                    if let Up::Up { id, .. } = frame {
+                        *self.sends.entry(*id).or_default() += 1;
+                    }
+                }
+            }
+        }
+        let outbox = &self.outbox;
+        self.sends.retain(|id, _| {
+            outbox.entries().any(|(waiting, _)| waiting == *id)
+        });
+        let changed = step.outs.iter().any(|out| {
+            matches!(out, RemoteOut::Pairing(PairingUpdate::Unsent(_)))
+        });
+        if changed {
+            let waiting = self.waiting();
+            for out in &mut step.outs {
+                if let RemoteOut::Pairing(PairingUpdate::Unsent(list)) = out {
+                    list.clone_from(&waiting);
+                }
+            }
+        }
+    }
+
     /// Advances the state machine synchronously by one [`MachineEvent`],
     /// returning ordered [`RemoteOut`]s and [`DriverCommand`]s.
     pub fn handle(&mut self, event: MachineEvent) -> MachineStep {
+        let mut step = self.step(event);
+        self.settle(&mut step);
+        step
+    }
+
+    fn step(&mut self, event: MachineEvent) -> MachineStep {
         let mut step = MachineStep::default();
         match event {
             MachineEvent::Workspace(WorkspaceEvent::Pair(request)) => {
@@ -1552,6 +1643,15 @@ impl RemoteMachine {
                     }
                     PairRequest::Retry => {
                         self.run_session(&SessionInput::Retry, &mut step);
+                    }
+                    PairRequest::Discard(id) => {
+                        if self.outbox.discard(id) {
+                            step.commands.push(DriverCommand::SaveOutbox {
+                                snapshot: self.outbox.clone(),
+                                then_send: None,
+                            });
+                        }
+                        step.outs.push(unsent_changed());
                     }
                     PairRequest::Cancel => {
                         self.run_pairing(&PairingInput::Cancel, &mut step);
@@ -1583,7 +1683,7 @@ impl RemoteMachine {
                 });
                 step.outs.push(RemoteOut::ResetCrdt);
                 step.outs.push(RemoteOut::PersistReplica);
-                step.outs.push(RemoteOut::Pairing(PairingUpdate::Unsent(0)));
+                step.outs.push(unsent_changed());
                 step.outs.push(RemoteOut::StartPairing(PairStep::Welcome));
             }
             MachineEvent::ScanFinished { from, result } => {
@@ -1690,9 +1790,7 @@ impl RemoteMachine {
     ) {
         let Some(body) = to_computer(&up) else {
             if emit_unsent {
-                step.outs.push(RemoteOut::Pairing(PairingUpdate::Unsent(
-                    self.outbox.len(),
-                )));
+                step.outs.push(unsent_changed());
             }
             return;
         };
@@ -1704,9 +1802,7 @@ impl RemoteMachine {
                 });
             }
             if emit_unsent {
-                step.outs.push(RemoteOut::Pairing(PairingUpdate::Unsent(
-                    self.outbox.len(),
-                )));
+                step.outs.push(unsent_changed());
             }
             return;
         }
@@ -1719,9 +1815,7 @@ impl RemoteMachine {
             then_send,
         });
         if emit_unsent {
-            step.outs.push(RemoteOut::Pairing(PairingUpdate::Unsent(
-                self.outbox.len(),
-            )));
+            step.outs.push(unsent_changed());
         }
     }
 }

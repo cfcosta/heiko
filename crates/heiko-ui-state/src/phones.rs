@@ -2,6 +2,7 @@
 //! phone may ask. The computer's side of phones is the heiko-phones
 //! plugin's.
 
+use heiko_agent::tool::RunId;
 use heiko_crdt::{Hash, merkle::NibblePrefix, sync::Domain};
 use serde::{Deserialize, Serialize};
 
@@ -62,7 +63,99 @@ impl PhoneUp {
     }
 }
 
+impl PhoneUp {
+    /// What this asks, in words, and the run it is for: how the phone's
+    /// Outbox lists it while it waits (ADR 0081).
+    pub fn what(&self) -> (String, Option<RunId>) {
+        match self {
+            Self::Event(event) => event.what(),
+            Self::Name(name) => (format!("Name this phone “{name}”"), None),
+            Self::MerkleProbe { .. }
+            | Self::MerkleFetch { .. }
+            | Self::SyncClassA(_) => ("Sync".to_owned(), None),
+        }
+    }
+}
+
+/// `text` cut to a line's worth, for a request's description.
+fn quoted(text: &str) -> String {
+    const MAX: usize = 48;
+    let line = text.lines().next().unwrap_or_default().trim();
+    if line.chars().count() > MAX || text.trim().lines().nth(1).is_some() {
+        let cut: String = line.chars().take(MAX).collect();
+        format!("“{}…”", cut.trim_end())
+    } else {
+        format!("“{line}”")
+    }
+}
+
 impl WorkspaceEvent {
+    /// What this asks, in words, and the run it is for (ADR 0081).
+    pub fn what(&self) -> (String, Option<RunId>) {
+        let on = |what: &str, run: &RunId| (what.to_owned(), Some(run.clone()));
+        match self {
+            Self::Say { run, text, .. } => {
+                (format!("Message {}", quoted(text)), Some(run.clone()))
+            }
+            Self::NewRun { prompt, .. } => {
+                (format!("New run {}", quoted(prompt)), None)
+            }
+            Self::Fork { run, prompt, .. } => {
+                (format!("Fork {}", quoted(prompt)), Some(run.clone()))
+            }
+            Self::CloseRun { run, .. } => on("Close the run", run),
+            Self::Cancel { run } => on("Stop the run", run),
+            Self::Land { run } => on("Land the run", run),
+            Self::DropChild { run } => on("Drop the run", run),
+            Self::KeepBranch { run } => on("Keep this branch", run),
+            Self::Unqueue { run } => on("Leave the landing queue", run),
+            Self::ResumeCutOff { run } => on("Resume the run", run),
+            Self::ResolveAgain { main } => {
+                on("Resolve the conflicts again", main)
+            }
+            Self::DismissConflicts { main } => {
+                on("Resolve the conflicts by hand", main)
+            }
+            Self::MergePullRequest { run } => {
+                on("Merge the pull requests", run)
+            }
+            Self::CreatePullRequest { run, title, .. } => (
+                format!("Open pull request {}", quoted(title)),
+                Some(run.clone()),
+            ),
+            Self::PluginRecord { run, plugin, .. } => {
+                (format!("Record for {plugin}"), Some(run.clone()))
+            }
+            Self::PluginAct { plugin, .. }
+            | Self::PluginCall { plugin, .. } => {
+                (format!("Action of {plugin}"), None)
+            }
+            Self::PluginSettings { plugin, .. } => {
+                (format!("Settings of {plugin}"), None)
+            }
+            Self::Ui { event, .. } => {
+                (format!("Screen of {}", event.plugin), None)
+            }
+            Self::CreateProject { name } => {
+                (format!("New project {}", quoted(name)), None)
+            }
+            Self::RenameProject { name, .. } => {
+                (format!("Rename a project to {}", quoted(name)), None)
+            }
+            Self::HideProject { .. } => ("Hide a project".to_owned(), None),
+            Self::SetDefaultModel { agent, .. } => {
+                (format!("Default model of {agent}"), None)
+            }
+            Self::HideModel { hidden: true, .. } => {
+                ("Hide a model".to_owned(), None)
+            }
+            Self::HideModel { hidden: false, .. } => {
+                ("Show a model".to_owned(), None)
+            }
+            _ => ("A change made on this phone".to_owned(), None),
+        }
+    }
+
     /// The plugin this asks something of, if it asks one: what decides
     /// whether a phone may ask it (`Declaration::computer_only`).
     pub fn plugin(&self) -> Option<&str> {

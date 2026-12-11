@@ -2,7 +2,16 @@
 
 use heiko_ui_kit_rune::{
     pieces::{self, BtnKind, BtnSize},
-    theme::{Theme, Type, radius, size, sp, text_style},
+    theme::{
+        Theme,
+        Type,
+        Weight,
+        radius,
+        size,
+        sp,
+        text_style,
+        text_style_weighted,
+    },
 };
 use heiko_ui_state::{
     pairing::{PairRequest, PairStep, PairingUpdate, Progress},
@@ -121,7 +130,7 @@ pub(crate) fn pairing_screen(
         (
             ws.pairing.computer.clone(),
             ws.pairing.tries,
-            ws.pairing.unsent,
+            ws.pairing.unsent.len(),
             ws.pairing.progress(),
         )
     });
@@ -520,13 +529,6 @@ pub(crate) fn pairing_screen(
                     t,
                 ));
             }
-            if unsent > 0 {
-                summary = summary.child(summary_row(
-                    "Pending sync",
-                    format!("{unsent} waiting"),
-                    t,
-                ));
-            }
 
             let done_btn = pieces::btn("Done", BtnKind::Primary, sz, t)
                 .key("pair-done-btn")
@@ -543,7 +545,7 @@ pub(crate) fn pairing_screen(
                     state.update_workspace(|ws| {
                         ws.pairing.computer = None;
                         ws.pairing.tries = 0;
-                        ws.pairing.unsent = 0;
+                        ws.pairing.unsent.clear();
                         ws.pairing.leave();
                         ws.fields.pair_address.set_text(String::new());
                         ws.fields.pair_code.set_text(String::new());
@@ -648,8 +650,106 @@ pub(crate) fn pairing_screen(
         }
     }
 
-    let body = col().w_full().min_w(0.0).gap(sp(3.0)).child(card);
+    let mut body = col().w_full().min_w(0.0).gap(sp(3.0)).child(card);
+    if unsent > 0 && matches!(step, PairStep::Paired | PairStep::Unreachable) {
+        body = body.child(outbox_section(s, layout, t));
+    }
     page_shell(layout, "Phones", body, t)
+}
+
+/// What waits to be sent to the computer, oldest first, with Send now
+/// and a Discard for each (ADR 0081).
+fn outbox_section(s: &RuneShellState, layout: ShellLayout, t: &Theme) -> El {
+    let waiting = s.with_workspace(|ws| {
+        ws.pairing
+            .unsent
+            .iter()
+            .map(|entry| {
+                let run = entry.run.as_ref().and_then(|run| {
+                    ws.synced
+                        .runs
+                        .iter()
+                        .find(|view| &view.id == run)
+                        .map(|view| view.title.clone())
+                });
+                (entry.clone(), run)
+            })
+            .collect::<Vec<_>>()
+    });
+    let send_now =
+        pieces::btn("Send now", BtnKind::Secondary, BtnSize::Small, t)
+            .key("outbox-send-now")
+            .focusable(true)
+            .on_press(|state: &mut RuneShellState| {
+                state.workspace_backed = true;
+                state.update_workspace(|_| {
+                    ((), vec![WorkspaceEvent::Pair(PairRequest::Retry)])
+                });
+            });
+    let mut section = col().key("outbox").w_full().min_w(0.0).child(
+        row()
+            .w_full()
+            .min_w(0.0)
+            .center_y()
+            .gap(sp(2.0))
+            .pb(sp(2.0))
+            .child(
+                text("Waiting to send")
+                    .font(text_style_weighted(Type::CONTROL, Weight::SEMIBOLD))
+                    .color(t.muted),
+            )
+            .child(pieces::badge(waiting.len().to_string(), false, t))
+            .child(row().grow(1.0))
+            .child(send_now),
+    );
+    for (entry, run) in waiting {
+        let id = entry.id;
+        let mut line = col().grow(1.0).min_w(0.0).gap(sp(0.5)).child(
+            text(&entry.what)
+                .font(text_style(Type::ENTRY))
+                .color(t.text)
+                .truncate(),
+        );
+        let mut under = Vec::new();
+        if let Some(run) = run {
+            under.push(run);
+        }
+        if entry.sends > 1 {
+            under.push(format!("sent {} times", entry.sends));
+        }
+        if !under.is_empty() {
+            line = line.child(
+                text(under.join(" · "))
+                    .font(text_style(Type::CAPTION))
+                    .color(if entry.sends > 1 { t.red } else { t.dim })
+                    .truncate(),
+            );
+        }
+        let discard = pieces::btn("Discard", BtnKind::Ghost, BtnSize::Small, t)
+            .key(format!("outbox-discard-{id}"))
+            .focusable(true)
+            .on_press(move |state: &mut RuneShellState| {
+                state.workspace_backed = true;
+                state.update_workspace(|_| {
+                    ((), vec![WorkspaceEvent::Pair(PairRequest::Discard(id))])
+                });
+            });
+        section = section.child(
+            row()
+                .key(format!("outbox-entry-{id}"))
+                .w_full()
+                .min_w(0.0)
+                .min_h(size::TABLE_ROW)
+                .px(sp(if layout.is_phone() { 0.0 } else { 3.0 }))
+                .py(sp(2.5))
+                .center_y()
+                .gap(sp(2.5))
+                .border_sides([0.0, 0.0, size::LINE, 0.0], t.hairline)
+                .child(line)
+                .child(discard),
+        );
+    }
+    section
 }
 
 #[cfg(test)]

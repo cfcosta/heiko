@@ -479,6 +479,13 @@ pub static SCREENS: &[(&str, Screen)] = &[
     ("pair-unreachable", |ws, _| {
         pair_at(ws, PairStep::Unreachable)
     }),
+    // What waits for an unreachable computer (ADR 0081).
+    ("outbox", |ws, _| {
+        ensure_retry_after(ws);
+        pair_at(ws, PairStep::Unreachable);
+        ws.pairing
+            .update(heiko_ui_state::pairing::PairingUpdate::Unsent(outbox()));
+    }),
     ("phones", |ws, host| {
         let data = PluginValue::typed(phones());
         ws.synced
@@ -778,6 +785,31 @@ fn github_step(
 ) {
     github_sign_in(ws, host, state);
     setup_at(ws, GITHUB_STEP);
+}
+
+/// Three requests made offline, the first refused twice.
+fn outbox() -> Vec<heiko_ui_state::pairing::Waiting> {
+    use heiko_ui_state::pairing::Waiting;
+    vec![
+        Waiting {
+            id: 41,
+            what: "Message “Cap the hint at max_delay too”".into(),
+            run: Some(run_id()),
+            sends: 2,
+        },
+        Waiting {
+            id: 42,
+            what: "Close the run".into(),
+            run: Some(run_id()),
+            sends: 0,
+        },
+        Waiting {
+            id: 43,
+            what: "New run “Retry jitter on 503”".into(),
+            run: None,
+            sends: 0,
+        },
+    ]
 }
 
 fn pair_at(ws: &mut HeadlessWorkspace, step: PairStep) {

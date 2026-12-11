@@ -1274,3 +1274,299 @@ mod tests {
         }
     }
 }
+
+/// The phone's Outbox (ADR 0081): what waits for the computer, as the
+/// interface is told it, against a model of the outbox.
+#[cfg(test)]
+mod outbox_view_tests {
+    use std::collections::BTreeMap;
+
+    use hegel::{TestCase, generators as gs};
+    use heiko_agent::tool::RunId;
+    use heiko_remote::{
+        Credentials,
+        DotContext,
+        Down,
+        Fingerprint,
+        ReplicaId,
+        outbox::Outbox,
+    };
+
+    use super::*;
+    use crate::{
+        WorkspaceEvent,
+        pairing::{PairRequest, PairingUpdate, Waiting},
+    };
+
+    fn credentials(host: u8) -> Credentials {
+        Credentials {
+            version: 1,
+            host_id: ReplicaId::from_bytes([host; 16]),
+            host: "desk".into(),
+            address: "127.0.0.1:7443".parse().unwrap(),
+            fingerprint: Fingerprint([2; 32]),
+            device: "d".repeat(22),
+            token: "t".repeat(43),
+        }
+    }
+
+    fn boot(outbox: Outbox) -> RemoteMachine {
+        RemoteMachine::boot("phone".into(), Some(credentials(1)), outbox, None)
+            .0
+    }
+
+    fn stop(run: &str) -> MachineEvent {
+        MachineEvent::Workspace(WorkspaceEvent::Cancel {
+            run: RunId(run.into()),
+        })
+    }
+
+    fn connect(machine: &mut RemoteMachine, conn_id: u64) -> MachineStep {
+        machine.handle(MachineEvent::SessionConnected {
+            from: From::Session(machine.session_gen()),
+            conn_id,
+            executed: DotContext::new(),
+        })
+    }
+
+    fn disconnect(machine: &mut RemoteMachine) -> MachineStep {
+        machine.handle(MachineEvent::SessionDisconnected {
+            from: From::Session(machine.session_gen()),
+        })
+    }
+
+    fn ack(machine: &mut RemoteMachine, up: u64) -> MachineStep {
+        machine.handle(MachineEvent::SessionDown {
+            from: From::Session(machine.session_gen()),
+            cursor: None,
+            down: Down::Ack { up },
+        })
+    }
+
+    /// The last list of waiting requests `step` tells the interface.
+    fn told(step: &MachineStep) -> Option<Vec<Waiting>> {
+        step.outs.iter().rev().find_map(|out| match out {
+            RemoteOut::Pairing(PairingUpdate::Unsent(list)) => {
+                Some(list.clone())
+            }
+            _ => None,
+        })
+    }
+
+    struct Model {
+        machine: RemoteMachine,
+        /// Waiting request numbers, oldest first, with their sends.
+        waiting: Vec<(u64, u32)>,
+        last: u64,
+        conn: u64,
+    }
+
+    impl Model {
+        fn check(&self, step: &MachineStep) {
+            let view: Vec<(u64, u32)> = self
+                .machine
+                .waiting()
+                .iter()
+                .map(|w| (w.id, w.sends))
+                .collect();
+            assert_eq!(view, self.waiting);
+            if let Some(list) = told(step) {
+                assert_eq!(list, self.machine.waiting(), "told what waits now");
+            }
+            for waiting in self.machine.waiting() {
+                assert_eq!(waiting.what, "Stop the run");
+                assert!(waiting.run.is_some());
+            }
+        }
+
+        fn connected(&self) -> bool {
+            self.machine.active_connection().is_some()
+        }
+    }
+
+    #[hegel::state_machine]
+    impl Model {
+        #[rule(weight = 4)]
+        fn act(&mut self, tc: TestCase) {
+            let run = tc.draw(gs::integers::<u8>().max_value(3));
+            let step = self.machine.handle(stop(&format!("run-{run}")));
+            self.last += 1;
+            let sent = u32::from(self.connected());
+            self.waiting.push((self.last, sent));
+            assert!(told(&step).is_some(), "a new request is told");
+            self.check(&step);
+        }
+
+        #[rule(weight = 2)]
+        fn connect(&mut self, _tc: TestCase) {
+            if !matches!(
+                self.machine.session_state(),
+                SessionState::Connecting { .. }
+            ) {
+                return;
+            }
+            self.conn += 1;
+            let step = connect(&mut self.machine, self.conn);
+            for (_, sends) in &mut self.waiting {
+                *sends += 1;
+            }
+            self.check(&step);
+        }
+
+        #[rule(weight = 2)]
+        fn disconnect(&mut self, _tc: TestCase) {
+            if !self.connected() {
+                return;
+            }
+            let step = disconnect(&mut self.machine);
+            self.check(&step);
+        }
+
+        #[rule(weight = 2)]
+        fn retry(&mut self, tc: TestCase) {
+            let step = if tc.draw(gs::booleans()) {
+                self.machine.handle(MachineEvent::SessionRetryReady {
+                    from: From::Session(self.machine.session_gen()),
+                })
+            } else {
+                self.machine.handle(MachineEvent::Workspace(
+                    WorkspaceEvent::Pair(PairRequest::Retry),
+                ))
+            };
+            self.check(&step);
+        }
+
+        #[rule(weight = 3)]
+        fn take(&mut self, tc: TestCase) {
+            if !self.connected() || self.waiting.is_empty() {
+                return;
+            }
+            let at = tc.draw(
+                gs::integers::<usize>().max_value(self.waiting.len() - 1),
+            );
+            let up = self.waiting[at].0;
+            let step = ack(&mut self.machine, up);
+            self.waiting.retain(|(id, _)| *id > up);
+            self.check(&step);
+        }
+
+        #[rule(weight = 2)]
+        fn discard(&mut self, tc: TestCase) {
+            let id = tc.draw(gs::integers::<u64>().max_value(self.last + 1));
+            let was = self.waiting.iter().any(|(waiting, _)| *waiting == id);
+            let step = self.machine.handle(MachineEvent::Workspace(
+                WorkspaceEvent::Pair(PairRequest::Discard(id)),
+            ));
+            let saved = step
+                .commands
+                .iter()
+                .any(|c| matches!(c, DriverCommand::SaveOutbox { .. }));
+            assert_eq!(saved, was, "only a waiting request is saved away");
+            self.waiting.retain(|(waiting, _)| *waiting != id);
+            assert!(told(&step).is_some());
+            self.check(&step);
+        }
+    }
+
+    #[hegel::test(test_cases = 150)]
+    fn the_outbox_view_matches_what_waits_and_how_often_it_was_sent(
+        tc: TestCase,
+    ) {
+        let machine =
+            boot(Outbox::with_replica(ReplicaId::from_bytes([9; 16])));
+        hegel::stateful::machine(Model {
+            machine,
+            waiting: Vec::new(),
+            last: 0,
+            conn: 0,
+        })
+        .steps(30)
+        .run(tc);
+    }
+
+    /// A request the computer keeps refusing shows how often it went, and
+    /// discarding it lets the ones behind it through.
+    #[test]
+    fn a_refused_request_is_counted_and_discarding_it_frees_the_rest() {
+        let mut machine =
+            boot(Outbox::with_replica(ReplicaId::from_bytes([9; 16])));
+        machine.handle(stop("a"));
+        machine.handle(stop("b"));
+        for conn in 1..=3 {
+            connect(&mut machine, conn);
+            disconnect(&mut machine);
+            machine.handle(MachineEvent::SessionRetryReady {
+                from: From::Session(machine.session_gen()),
+            });
+        }
+        let sends: Vec<(u64, u32)> =
+            machine.waiting().iter().map(|w| (w.id, w.sends)).collect();
+        assert_eq!(sends, [(1, 3), (2, 3)]);
+
+        let step = machine.handle(MachineEvent::Workspace(
+            WorkspaceEvent::Pair(PairRequest::Discard(1)),
+        ));
+        assert_eq!(told(&step).unwrap().len(), 1);
+        let step = connect(&mut machine, 4);
+        let sent: Vec<u64> = step
+            .commands
+            .iter()
+            .filter_map(|c| match c {
+                DriverCommand::SaveOutbox {
+                    then_send: Some((_, frames)),
+                    ..
+                } => Some(frames.iter().map(|f| match f {
+                    heiko_remote::Up::Up { id, .. } => *id,
+                    heiko_remote::Up::Ephemeral { .. } => 0,
+                })),
+                _ => None,
+            })
+            .flatten()
+            .collect();
+        assert_eq!(sent, [2], "the discarded request is never sent again");
+        ack(&mut machine, 2);
+        assert!(machine.waiting().is_empty());
+    }
+
+    /// Requests made for another computer are dropped when the phone
+    /// pairs with a new one, and the person is told how many.
+    #[test]
+    fn requests_for_another_computer_are_dropped_with_an_alert() {
+        let mut outbox = Outbox::with_replica(ReplicaId::from_bytes([9; 16]));
+        outbox.bind_host(ReplicaId::from_bytes([5; 16]));
+        outbox.push(heiko_remote::Payload::encode_wire(&"x").unwrap());
+        outbox.push(heiko_remote::Payload::encode_wire(&"y").unwrap());
+        let (machine, step) = RemoteMachine::boot(
+            "phone".into(),
+            Some(credentials(1)),
+            outbox,
+            None,
+        );
+        assert!(machine.waiting().is_empty());
+        assert!(step.outs.iter().any(|out| matches!(
+            out,
+            RemoteOut::Alert { title, .. } if title == "2 requests were not sent"
+        )));
+    }
+
+    /// What a request asks, in words.
+    #[test]
+    fn waiting_requests_say_what_they_ask() {
+        let mut machine =
+            boot(Outbox::with_replica(ReplicaId::from_bytes([9; 16])));
+        machine.handle(MachineEvent::Workspace(WorkspaceEvent::CloseRun {
+            run: RunId("r".into()),
+            class_a: None,
+        }));
+        machine.handle(MachineEvent::Workspace(WorkspaceEvent::Pair(
+            PairRequest::Name("Pixel".into()),
+        )));
+        let what: BTreeMap<u64, String> = machine
+            .waiting()
+            .into_iter()
+            .map(|w| (w.id, w.what))
+            .collect();
+        assert_eq!(what[&1], "Close the run");
+        assert_eq!(what[&2], "Name this phone “Pixel”");
+    }
+}

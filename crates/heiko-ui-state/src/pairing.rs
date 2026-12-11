@@ -4,6 +4,7 @@
 //! The phone's remote fills it in as it connects, through
 //! [`Workspace::update_pairing`](crate::Workspace::update_pairing).
 
+use heiko_agent::tool::RunId;
 use heiko_remote::{Address, Fingerprint, PairingSecret};
 use statig::{
     Outcome::{self, Handled, Super, Transition},
@@ -85,8 +86,23 @@ pub struct Pairing {
     pub computer: Option<Computer>,
     /// Times in a row the paired computer did not answer.
     pub tries: u32,
-    /// Requests made here the computer has not taken yet.
-    pub unsent: usize,
+    /// Requests made here the computer has not taken yet, oldest
+    /// first: the phone's Outbox (ADR 0081).
+    pub unsent: Vec<Waiting>,
+}
+
+/// A request made on this phone that the computer has not taken yet, as
+/// the phone's Outbox lists it (ADR 0081).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Waiting {
+    /// Its number in the outbox: what Discard names.
+    pub id: u64,
+    /// What it asks, in words.
+    pub what: String,
+    /// The run it is for, when it is for one.
+    pub run: Option<RunId>,
+    /// Times this session sent it without the computer taking it.
+    pub sends: u32,
 }
 
 /// What the phone's remote learned while pairing or connecting.
@@ -113,8 +129,9 @@ pub enum PairingUpdate {
         tries: u32,
         reason: String,
     },
-    /// This many requests wait for the computer to take them.
-    Unsent(usize),
+    /// These requests wait for the computer to take them, oldest
+    /// first.
+    Unsent(Vec<Waiting>),
 }
 
 impl Pairing {
@@ -434,6 +451,9 @@ pub enum PairRequest {
     Name(String),
     /// Connect to the paired computer again.
     Retry,
+    /// Give up the waiting request with this number: it is never sent
+    /// (ADR 0081).
+    Discard(u64),
     /// Stop pairing.
     Cancel,
 }

@@ -634,8 +634,9 @@ fn apply_pairing_update(state: &mut PhoneRuneState, update: PairingUpdate) {
             state.paired_computer = Some(computer.name.clone());
             state.connection_status = format!("Rejected: {reason}");
         }
-        PairingUpdate::Unsent(count) => {
-            if *count > 0 {
+        PairingUpdate::Unsent(waiting) => {
+            let count = waiting.len();
+            if count > 0 {
                 state.connection_status = format!("{count} unsent");
             }
         }

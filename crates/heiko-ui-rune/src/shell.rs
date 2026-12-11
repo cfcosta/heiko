@@ -1204,6 +1204,40 @@ fn phone_header(s: &RuneShellState, titlebar_inset: f32, t: &Theme) -> El {
             right = right.child(cancel);
         }
     }
+    // What waits for the computer (ADR 0081): opens the outbox.
+    let unsent = s.with_workspace(|ws| ws.pairing.unsent.len());
+    if s.workspace_backed && unsent > 0 {
+        let label = format!("{unsent} unsent");
+        right = right.child(
+            row()
+                .key("phone-unsent")
+                .role("button")
+                .label(label.clone())
+                .focusable(true)
+                .center()
+                .h(size::TOUCH)
+                .px(sp(2.0))
+                .shrink_by(0.0)
+                .radius(radius::CONTROL)
+                .cursor(Cursor::Pointer)
+                .hover_fill(t.card)
+                .on_press(|state: &mut RuneShellState| {
+                    let step = state.with_workspace(|ws| {
+                        if ws.pairing.tries > 0 {
+                            heiko_ui_state::pairing::PairStep::Unreachable
+                        } else {
+                            heiko_ui_state::pairing::PairStep::Paired
+                        }
+                    });
+                    state.navigate_workspace(Route::Pair(step));
+                })
+                .child(
+                    text(label)
+                        .font(text_style(Type::CONTROL))
+                        .color(t.accent_text),
+                ),
+        );
+    }
     right = right
         .child(
             row()
