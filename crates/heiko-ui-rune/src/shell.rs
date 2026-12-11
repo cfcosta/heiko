@@ -648,6 +648,39 @@ fn sidebar(
                 state.apply(ShellAction::Navigate(ShellRoute::Inbox));
             }),
         );
+    // Active work (ADR 0080): every project's open runs. Its count is
+    // what needs the person across them, in the action color; with
+    // none, how many are open.
+    let quick_rows = if s.workspace_backed {
+        let (needs_you, open) = s.with_workspace(|ws| {
+            let work = ws.active_work();
+            (work.needs_you(), work.len())
+        });
+        let trailing = if needs_you > 0 {
+            Some(pieces::badge(needs_you.to_string(), true, t))
+        } else {
+            (open > 0).then(|| pieces::row_meta(open.to_string(), t))
+        };
+        quick_rows.child(
+            pieces::side_row(
+                None,
+                "Active work",
+                trailing,
+                s.route == ShellRoute::Active,
+                t,
+            )
+            .key(format!("{key_prefix}nav-active"))
+            .role("button")
+            .label("Active work")
+            .focusable(true)
+            .motion(tok::motion::SNAPPY)
+            .on_press(|state: &mut RuneShellState| {
+                state.apply(ShellAction::Navigate(ShellRoute::Active));
+            }),
+        )
+    } else {
+        quick_rows
+    };
 
     // 4. `Runs` rail-and-tree section with colored SVG status marks.
     let runs_section = render_runs_tree(s, key_prefix, t);
@@ -1430,6 +1463,7 @@ fn phone_tab_bar(s: &RuneShellState, t: &Theme) -> El {
                             | ShellRoute::Models
                             | ShellRoute::Repositories
                             | ShellRoute::Workspace
+                            | ShellRoute::Active
                     ),
                 PhoneTabTarget::Shell(ShellAction::TogglePhoneDrawer),
             ),
@@ -1680,6 +1714,11 @@ fn search_palette_overlay(
             "Workspace",
             "workspace",
             SearchTarget::Shell(ShellRoute::Workspace),
+        ),
+        (
+            "Active work",
+            "active",
+            SearchTarget::Shell(ShellRoute::Active),
         ),
         (
             "Repositories",

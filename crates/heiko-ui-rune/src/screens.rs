@@ -167,6 +167,9 @@ pub fn render_screen(
             Route::Workspace => {
                 crate::workspace_screen::workspace_screen(s, layout, &t)
             }
+            Route::Active => {
+                crate::active_screen::active_screen(s, layout, &t)
+            }
             Route::Setup(step) => {
                 render_setup_shell(s, step, layout.is_phone(), 0.0, &t)
             }
@@ -268,6 +271,7 @@ pub fn render_screen(
         ShellRoute::Workspace => {
             crate::workspace_screen::workspace_screen(s, layout, &t)
         }
+        ShellRoute::Active => crate::active_screen::active_screen(s, layout, &t),
         ShellRoute::Setup => render_setup_shell(
             s,
             heiko_ui_state::setup::SetupStep::Welcome,
@@ -3833,7 +3837,8 @@ fn more_phone_screen(
     layout: ShellLayout,
     t: &Theme,
 ) -> El {
-    let nav_items: [(&str, &str, Route, ShellRoute); 5] = [
+    let nav_items: [(&str, &str, Route, ShellRoute); 6] = [
+        ("more-active", "Active work", Route::Active, ShellRoute::Active),
         (
             "more-workspace",
             "Workspace",

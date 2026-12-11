@@ -108,6 +108,11 @@ pub static SCREENS: &[(&str, Screen)] = &[
         ws.project = Some("heiko-agent".into());
         let _ = ws.navigate(Route::Repositories);
     }),
+    // Every project's open runs (ADR 0080).
+    ("active", |ws, _| {
+        ensure_retry_after(ws);
+        let _ = ws.navigate(Route::Active);
+    }),
     ("workspace", |ws, _| open_workspace_clean(ws)),
     ("workspace-clean", |ws, _| open_workspace_clean(ws)),
     ("workspace-dirty", |ws, _| open_workspace_dirty(ws)),

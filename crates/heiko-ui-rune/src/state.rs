@@ -110,6 +110,7 @@ pub enum ShellRoute {
     Plugins,
     Repositories,
     Workspace,
+    Active,
     Setup,
     Pairing,
 }
@@ -166,6 +167,7 @@ impl ShellRoute {
             "plugins" => Some(Self::Plugins),
             "repositories" | "repos" => Some(Self::Repositories),
             "workspace" => Some(Self::Workspace),
+            "active" => Some(Self::Active),
             "setup" => Some(Self::Setup),
             "pairing" => Some(Self::Pairing),
             _ => None,
@@ -197,6 +199,7 @@ impl ShellRoute {
             Self::Plugins => "plugins".to_owned(),
             Self::Repositories => "repositories".to_owned(),
             Self::Workspace => "workspace".to_owned(),
+            Self::Active => "active".to_owned(),
             Self::Setup => "setup".to_owned(),
             Self::Pairing => "pairing".to_owned(),
         }
@@ -221,6 +224,7 @@ impl ShellRoute {
             Self::Plugins => "Plugins",
             Self::Repositories => "Repositories",
             Self::Workspace => "Workspace",
+            Self::Active => "Active work",
             Self::Setup => "Setup",
             Self::Pairing => "Pairing",
         }
@@ -3097,6 +3101,7 @@ mod tests {
             ShellRoute::Plugins,
             ShellRoute::Repositories,
             ShellRoute::Workspace,
+            ShellRoute::Active,
             ShellRoute::Setup,
             ShellRoute::Pairing,
         ];

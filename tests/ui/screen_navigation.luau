@@ -43,6 +43,9 @@ end)
 
 t.screen("sidebar plugin project entries open their plugin pages", function(app)
 	app:desktop()
+	-- Tall enough that the scrolling sidebar shows every plugin entry
+	-- above its footer: a click lands where a person would see the row.
+	app:resize(1440, 1400)
 	app:open("inbox")
 
 	local plugin_buttons = {}

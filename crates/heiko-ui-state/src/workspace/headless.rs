@@ -1388,6 +1388,51 @@ impl HeadlessWorkspace {
         )
     }
 
+    /// Active work (ADR 0080): every open run of every listed project,
+    /// by lane, the same whichever project is open.
+    pub fn active_work(&self) -> crate::active::ActiveWork {
+        crate::active::ActiveWork::of(
+            &self.synced,
+            |run| self.unread(run),
+            |run| self.project_of(run),
+        )
+    }
+
+    /// Opens `run` from Active work: its project becomes the open one,
+    /// and the run's page opens, so its sidebar is the run's project's.
+    pub fn open_active(&mut self, run: &RunId) -> Vec<WorkspaceEvent> {
+        let Some(project) = self.run(run).map(|view| self.project_of(view))
+        else {
+            return Vec::new();
+        };
+        self.project = Some(project.clone());
+        self.switcher_open = false;
+        let mut events = Vec::new();
+        if self.open_projects.insert(project) {
+            events.push(self.open_projects_event());
+        }
+        events.extend(self.navigate(Route::Run(run.clone())));
+        events
+    }
+
+    /// Closes `run`: it leaves the sidebar and Active work (History keeps
+    /// it), and stops if it is going. The event carries the close's
+    /// Class A delta, so every device closes it.
+    pub fn close_run(&mut self, run: &RunId, now: u64) -> WorkspaceEvent {
+        let stamp = self.hlc.tick(now);
+        let delta = self.synced.crdt.set_closed(
+            run,
+            true,
+            self.hlc.replica(),
+            stamp,
+        );
+        self.synced.crdt.project_closed(&mut self.synced.closed);
+        WorkspaceEvent::CloseRun {
+            run: run.clone(),
+            class_a: Some(ClassAStamp::new(stamp, Some(delta))),
+        }
+    }
+
     /// Selects the project and opens it; a screen of another project
     /// leaves for the inbox, and an in-progress inbox preview is cleared so
     /// the composer never silently targets another project's run.
