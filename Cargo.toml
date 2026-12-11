@@ -199,7 +199,6 @@ heiko-vcs = { path = "crates/plugins/heiko-vcs", version = "0.1.0" }
 heiko-vcs-host = { path = "crates/plugins/heiko-vcs-host", version = "0.1.0" }
 heiko-crdt = { path = "crates/heiko-crdt", version = "0.1.0" }
 heiko-remote = { path = "crates/heiko-remote", version = "0.1.0" }
-heiko = { path = "crates/heiko", version = "0.1.0" }
 heiko-ui = { path = "crates/heiko-ui", version = "0.1.0" }
 heiko-ui-data = { path = "crates/heiko-ui-data", version = "0.1.0" }
 heiko-ui-kit-rune = { path = "crates/heiko-ui-kit-rune", version = "0.1.0" }

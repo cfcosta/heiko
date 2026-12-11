@@ -1130,7 +1130,7 @@ mod tests {
                 atomic::{AtomicU64, Ordering},
             };
 
-            heiko::install();
+            crate::test_plugins::install();
             let host_replica = ReplicaId::from_bytes([7; 16]);
             let shared_now = Arc::new(AtomicU64::new(10_000));
             let ws = HeadlessWorkspace::new(host_replica);

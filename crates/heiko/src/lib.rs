@@ -77,16 +77,23 @@ mod tests {
             .to_path_buf()
     }
 
-    fn dependency_names(manifest: &Path) -> BTreeSet<String> {
+    fn section_dependency_names(
+        manifest: &Path,
+        section: &str,
+    ) -> BTreeSet<String> {
         let text = std::fs::read_to_string(manifest)
             .unwrap_or_else(|e| panic!("read {}: {e}", manifest.display()));
         let parsed: toml::Value = toml::from_str(&text)
             .unwrap_or_else(|e| panic!("parse {}: {e}", manifest.display()));
         parsed
-            .get("dependencies")
+            .get(section)
             .and_then(toml::Value::as_table)
             .map(|table| table.keys().cloned().collect())
             .unwrap_or_default()
+    }
+
+    fn dependency_names(manifest: &Path) -> BTreeSet<String> {
+        section_dependency_names(manifest, "dependencies")
     }
 
     fn plugin_crates(root: &Path) -> BTreeSet<String> {
@@ -123,6 +130,32 @@ mod tests {
             leaked.is_empty(),
             "heiko-ui [dependencies] must not depend on plugin crates: \
              {leaked:?}"
+        );
+    }
+
+    /// Pin: `heiko-ui` `[dev-dependencies]` must never re-introduce the
+    /// inverted cycle on `heiko` or pull in concrete plugin crates / desktop
+    /// composition crates. Full-stack integration tests belong in `crates/heiko/tests/`.
+    #[test]
+    fn heiko_ui_dev_depends_on_no_heiko_or_plugin_crates() {
+        let root = workspace_root();
+        let mut forbidden = plugin_crates(&root);
+        forbidden.extend([
+            "heiko".to_owned(),
+            "heiko-demo".to_owned(),
+            "heiko-plugins".to_owned(),
+            "heiko-ui-rune".to_owned(),
+            "rune".to_owned(),
+        ]);
+        let dev_deps = section_dependency_names(
+            &root.join("crates/heiko-ui/Cargo.toml"),
+            "dev-dependencies",
+        );
+        let leaked: Vec<&String> = dev_deps.intersection(&forbidden).collect();
+        assert!(
+            leaked.is_empty(),
+            "heiko-ui [dev-dependencies] must not depend on heiko or plugin \
+             crates: {leaked:?}"
         );
     }
 

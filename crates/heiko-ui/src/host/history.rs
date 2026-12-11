@@ -596,7 +596,7 @@ mod tests {
         let record = LandingRecord {
             from: "run-1".into(),
             title: "t".into(),
-            landing: heiko_vcs::Landing {
+            landing: heiko_ui_plugin::vcs::Landing {
                 changes: Vec::new(),
                 conflicts: Vec::new(),
                 head: "h".into(),

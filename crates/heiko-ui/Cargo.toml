@@ -9,37 +9,10 @@ license.workspace = true
 publish.workspace = true
 
 [dev-dependencies]
-# The demo's session, which tests drive the interface with.
-heiko-demo.workspace = true
-image = { workspace = true, features = ["png"] }
-# The app's plugins, every host half included, for the demo's tests.
-heiko.workspace = true
 hegeltest.workspace = true
-# Stores for tests; the host opens its own through heiko-sqlite.
+# Stores for unit tests; the host opens its own through heiko-sqlite.
 heiko-store-sqlite.workspace = true
 heiko-testing.workspace = true
-# The phone model's network: a proxy on the loopback.
-tokio = { workspace = true, features = ["io-util", "net"] }
-tokio-util.workspace = true
-# The plugins whose data and records the tests read.
-heiko-agents.workspace = true
-heiko-chatgpt.workspace = true
-heiko-codemode.workspace = true
-heiko-decide.workspace = true
-heiko-direnv.workspace = true
-heiko-luau-plugins.workspace = true
-heiko-remote.workspace = true
-heiko-mcp.workspace = true
-heiko-mcp-host.workspace = true
-heiko-phones.workspace = true
-heiko-plugins.workspace = true
-heiko-sqlite.workspace = true
-heiko-tools.workspace = true
-heiko-tools-host.workspace = true
-heiko-vcs.workspace = true
-heiko-vcs-host.workspace = true
-# Luau plugins' files and heiko-todo's store, which its tests read.
-heiko-luau-plugins-host.workspace = true
 
 [dependencies]
 base64.workspace = true

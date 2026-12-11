@@ -552,8 +552,15 @@ impl Machine {
 fn the_queue_lands_in_order_and_only_when_it_may(tc: TestCase) {
     // Several projects of one to three repositories each: a main chat,
     // and a queue, for each repository.
-    let world = crate::common::projects::world(&tc, 3, 0);
-    let machine = Machine::over(world.repos());
+    let projects = tc.draw(gs::integers::<usize>().min_value(1).max_value(3));
+    let mut repos = Vec::new();
+    for p in 0..projects {
+        let count = tc.draw(gs::integers::<usize>().min_value(1).max_value(3));
+        for r in 0..count {
+            repos.push(format!("p{p}-r{r}"));
+        }
+    }
+    let machine = Machine::over(repos);
     hegel::stateful::machine(machine).steps(40).run(tc);
 }
 

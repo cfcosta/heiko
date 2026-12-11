@@ -3066,7 +3066,7 @@ mod tests {
             path,
             hidden: tc.draw(gs::booleans()),
             forge: (kind == 0).then(|| format!("o/{n}")),
-            kind: (kind == 1).then(|| heiko_agents::KIND.to_owned()),
+            kind: (kind == 1).then(|| "agent".to_owned()),
             local,
         }
     }
@@ -3527,7 +3527,7 @@ mod tests {
     #[hegel::test(test_cases = 300)]
     fn branch_slugs_are_the_first_four_words(tc: hegel::TestCase) {
         use hegel::generators as gs;
-        heiko::install();
+        crate::test_plugins::install();
         let words: Vec<String> = tc.draw(
             gs::vecs(gs::text().alphabet("aZq09éÅ").min_size(1).max_size(6))
                 .max_size(7),
@@ -3575,7 +3575,7 @@ mod tests {
     #[hegel::test(test_cases = 300)]
     fn a_branch_slug_is_its_own_slug(tc: hegel::TestCase) {
         use hegel::generators as gs;
-        heiko::install();
+        crate::test_plugins::install();
         let prompt: String = tc
             .draw(
                 gs::vecs(gs::sampled_from(vec![
@@ -3597,7 +3597,7 @@ mod tests {
     /// and the dot, no letter, was kept, so the slug's slug was `i`.
     #[test]
     fn a_dotted_capital_i_slugs_to_i() {
-        heiko::install();
+        crate::test_plugins::install();
         assert_eq!(branch_slug("İ"), "i");
         assert_eq!(branch_slug("İstanbul trip"), "i-stanbul-trip");
     }
