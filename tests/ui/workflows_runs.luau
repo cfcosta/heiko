@@ -40,9 +40,11 @@ t.screen("slash commands popover opens on slash and applies /models and /goal", 
 	app:click("slash-goal")
 	app:assert_text("/goal ")
 
-	-- Clear and test /models navigation.
-	app:open("new-run")
+	-- Clear the persisted composer draft and test /models navigation.
 	app:click("composer-input")
+	for _ = 1, #"/goal " do
+		app:key("backspace")
+	end
 	app:type("/")
 	app:assert_visible("slash-models")
 	app:click("slash-models")
