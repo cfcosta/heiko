@@ -1279,6 +1279,7 @@ fn failed_response_runs_no_tools() {
                     id: "call_1|fc_1".into(),
                     name: "probe".into(),
                     arguments: json!({"ms": 1}).as_object().unwrap().clone(),
+                    arguments_error: None,
                 },
             )],
             model: "gpt-5.5".into(),
@@ -1461,6 +1462,7 @@ fn last_tool_result_carries_resource_meter_without_polluting_content() {
                             .as_object()
                             .unwrap()
                             .clone(),
+                        arguments_error: None,
                     }),
                     AssistantBlock::ToolCall(heiko_ai::message::ToolCall {
                         id: "c2|fc_2".into(),
@@ -1469,6 +1471,7 @@ fn last_tool_result_carries_resource_meter_without_polluting_content() {
                             .as_object()
                             .unwrap()
                             .clone(),
+                        arguments_error: None,
                     }),
                 ],
                 model: "gpt-6.2-sol".into(),
@@ -1499,6 +1502,7 @@ fn last_tool_result_carries_resource_meter_without_polluting_content() {
                             .as_object()
                             .unwrap()
                             .clone(),
+                        arguments_error: None,
                     },
                 )],
                 model: "gpt-6.2-sol".into(),
@@ -1563,5 +1567,163 @@ fn last_tool_result_carries_resource_meter_without_polluting_content() {
         let wire_json = serde_json::to_string(&wire).unwrap();
         assert!(wire_json.contains(meter1), "{wire_json}");
         assert!(wire_json.contains(meter2), "{wire_json}");
+    });
+}
+
+/// Pin (#91): a truncated or malformed final tool-call argument payload from
+/// `StreamProcessor` must NOT be substituted with `{}` and must NEVER invoke a
+/// tool whose schema accepts an empty object, whereas an explicit `{}` call
+/// invokes it normally.
+#[test]
+fn malformed_final_tool_arguments_never_invoke_optional_arg_tool() {
+    struct OptionalScopeTool {
+        calls: Arc<Mutex<Vec<Value>>>,
+    }
+
+    #[async_trait]
+    impl AgentTool for OptionalScopeTool {
+        fn name(&self) -> &str {
+            "scoped"
+        }
+
+        fn description(&self) -> &str {
+            "Tool with an optional scope parameter."
+        }
+
+        fn parameters(&self) -> &Value {
+            static SCHEMA: std::sync::OnceLock<Value> =
+                std::sync::OnceLock::new();
+            SCHEMA.get_or_init(|| {
+                json!({
+                    "type": "object",
+                    "properties": {
+                        "scope": { "type": "string" }
+                    },
+                    "additionalProperties": false
+                })
+            })
+        }
+
+        async fn call(
+            &self,
+            args: Value,
+            _ctx: ToolCtx,
+        ) -> Result<ToolOutput, ToolError> {
+            self.calls.lock().unwrap().push(args);
+            Ok(ToolOutput::text("ok"))
+        }
+    }
+
+    let drive_call = |final_args: &str| -> heiko_ai::message::ToolCall {
+        let mut proc = heiko_ai::responses::stream::StreamProcessor::new(
+            "gpt-5.5".into(),
+            0,
+        );
+        proc.push(&json!({
+            "type": "response.output_item.added",
+            "output_index": 0,
+            "item": {
+                "type": "function_call",
+                "id": "fc_1",
+                "call_id": "call_1",
+                "name": "scoped",
+                "arguments": ""
+            }
+        }));
+        proc.push(&json!({
+            "type": "response.function_call_arguments.delta",
+            "output_index": 0,
+            "delta": final_args
+        }));
+        let events = proc.push(&json!({
+            "type": "response.output_item.done",
+            "output_index": 0,
+            "item": {
+                "type": "function_call",
+                "id": "fc_1",
+                "call_id": "call_1",
+                "name": "scoped",
+                "arguments": final_args
+            }
+        }));
+        events
+            .into_iter()
+            .find_map(|ev| match ev {
+                heiko_ai::event::AssistantEvent::ToolCallEnd {
+                    tool_call,
+                    ..
+                } => Some(tool_call),
+                _ => None,
+            })
+            .expect("ToolCallEnd emitted")
+    };
+
+    heiko_testing::block_on(async {
+        // 1. Truncated JSON object `{"scope":"project"` -> zero tool calls!
+        let malformed = drive_call(r#"{"scope":"project""#);
+        assert!(
+            malformed.arguments_error.is_some(),
+            "truncated args must carry arguments_error"
+        );
+        let calls = Arc::new(Mutex::new(Vec::new()));
+        let llm = ScriptedModel::new()
+            .turn_with(move |_| heiko_ai::message::AssistantMessage {
+                content: vec![AssistantBlock::ToolCall(malformed.clone())],
+                model: "gpt-5.5".into(),
+                response_id: Some("resp_1".into()),
+                usage: Default::default(),
+                stop_reason: MessageStop::ToolUse,
+                error_message: None,
+                timestamp: 0,
+            })
+            .turn(|t| t.text("recovered"));
+        let store = heiko_store_sqlite::memory().await.unwrap();
+        let outcome = Agent::new(llm)
+            .tool(OptionalScopeTool {
+                calls: calls.clone(),
+            })
+            .run("go", &store)
+            .await
+            .unwrap();
+        assert_eq!(outcome.text, "recovered");
+        assert!(
+            calls.lock().unwrap().is_empty(),
+            "malformed final arguments must never invoke optional-arg tool"
+        );
+        let transcript = stored(&store, &outcome.run.0).await;
+        let Message::ToolResult(result) = &transcript[2] else {
+            panic!("expected ToolResult message");
+        };
+        assert!(result.is_error, "malformed args must yield an error result");
+        let text = serde_json::to_string(&result.content).unwrap();
+        assert!(
+            text.contains("Invalid tool call arguments JSON"),
+            "expected specific JSON diagnostic, got: {text}"
+        );
+
+        // 2. Positive explicit-empty control `{}` -> invokes tool once with `{}`.
+        let explicit_empty = drive_call("{}");
+        assert_eq!(explicit_empty.arguments_error, None);
+        let ok_calls = Arc::new(Mutex::new(Vec::new()));
+        let llm_ok = ScriptedModel::new()
+            .turn_with(move |_| heiko_ai::message::AssistantMessage {
+                content: vec![AssistantBlock::ToolCall(explicit_empty.clone())],
+                model: "gpt-5.5".into(),
+                response_id: Some("resp_2".into()),
+                usage: Default::default(),
+                stop_reason: MessageStop::ToolUse,
+                error_message: None,
+                timestamp: 0,
+            })
+            .turn(|t| t.text("done"));
+        let store_ok = heiko_store_sqlite::memory().await.unwrap();
+        Agent::new(llm_ok)
+            .tool(OptionalScopeTool {
+                calls: ok_calls.clone(),
+            })
+            .run("go", &store_ok)
+            .await
+            .unwrap();
+        assert_eq!(*ok_calls.lock().unwrap(), vec![json!({})]);
     });
 }

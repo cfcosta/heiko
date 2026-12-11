@@ -379,6 +379,7 @@ fn request_body_preserves_messages_and_drops_error_turns(tc: TestCase) {
                 id: "call_1".into(),
                 name: "shell".into(),
                 arguments: args,
+                arguments_error: None,
             }),
         ],
         model: "gemini-4-neon".into(),

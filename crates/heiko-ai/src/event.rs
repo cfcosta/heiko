@@ -332,6 +332,7 @@ impl Accumulator {
                     id,
                     name,
                     arguments: Default::default(),
+                    arguments_error: None,
                 }));
                 self.arguments.clear();
                 self.open = Some(OpenBlock::ToolCall(index));

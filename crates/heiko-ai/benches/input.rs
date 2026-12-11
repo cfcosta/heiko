@@ -60,6 +60,7 @@ fn turn(n: usize, payload: usize) -> [Message; 2] {
                 id: id.clone(),
                 name: "bash".into(),
                 arguments,
+                arguments_error: None,
             }),
         ],
         model: "gpt-6-sol".into(),

@@ -84,6 +84,7 @@ fn call(id: &str) -> Message {
         id: id.into(),
         name: "probe".into(),
         arguments: serde_json::Map::new(),
+        arguments_error: None,
     })])
 }
 

@@ -931,6 +931,7 @@ mod tests {
                         id: (*id).into(),
                         name: "t".into(),
                         arguments: Default::default(),
+                        arguments_error: None,
                     })
                 })
                 .collect(),

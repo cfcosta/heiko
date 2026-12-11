@@ -248,6 +248,7 @@ fn counted_tool_call(
                 id: "call|fc".to_owned(),
                 name,
                 arguments,
+                arguments_error: None,
             })],
         )),
     }

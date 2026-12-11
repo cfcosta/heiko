@@ -272,6 +272,12 @@ impl Runner {
             let args = Value::Object(call.arguments.clone());
             self.emit_start(&call.id, &call.name, args.clone(), None)
                 .await;
+            if let Some(error) = &call.arguments_error {
+                let output = ToolOutput::text(error.clone());
+                self.emit_end(&call.id, &output, true, None).await;
+                outcomes[index] = Some((output, true));
+                continue;
+            }
             let tool = self.tools.for_model(&call.name);
             match self.prepare(tool, &call.id, &call.name, args, None).await {
                 Prepared::Immediate(output) => {

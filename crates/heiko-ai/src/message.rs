@@ -131,6 +131,12 @@ pub struct ToolCall {
     pub id: String,
     pub name: String,
     pub arguments: Map<String, Value>,
+    /// Present when the provider's final arguments payload was missing,
+    /// truncated, malformed JSON, or not a JSON object. Preserved through
+    /// tool dispatch so invalid calls fail with a specific diagnostic instead
+    /// of invoking tools with a synthetic `{}` fallback.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub arguments_error: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

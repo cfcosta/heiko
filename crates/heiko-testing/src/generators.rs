@@ -212,6 +212,7 @@ fn tool_call_unprinted(tc: &TestCase) -> ToolCall {
         id: format!("{call_id}|{item_id}"),
         name: tc.draw(id("tool_")),
         arguments: tc.draw(json_object(2)),
+        arguments_error: None,
     }
 }
 

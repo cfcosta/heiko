@@ -227,6 +227,7 @@ fn error_mid_block_keeps_partial_content(tc: TestCase) {
                     id: call.id.clone(),
                     name: call.name.clone(),
                     arguments: Default::default(),
+                    arguments_error: None,
                 })
             }
         });

@@ -344,6 +344,7 @@ fn assistant_tool_call_item_shape() {
         id: "call_1|fc_1".into(),
         name: "search".into(),
         arguments,
+        arguments_error: None,
     };
     let messages = vec![
         Message::Assistant(assistant_with(
@@ -500,6 +501,7 @@ fn tool_call_with_no_result_is_dropped() {
         id: "call_1|fc_1".into(),
         name: "calculate".into(),
         arguments: Map::new(),
+        arguments_error: None,
     };
     let messages = vec![
         Message::User(UserMessage {
@@ -840,6 +842,7 @@ fn with_call_and_result(content: Vec<InputBlock>) -> Vec<Message> {
         id: "call_1|fc_1".into(),
         name: "search".into(),
         arguments: Map::new(),
+        arguments_error: None,
     };
     vec![
         Message::Assistant(assistant_with(

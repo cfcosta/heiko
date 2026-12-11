@@ -649,17 +649,24 @@ impl StreamProcessor {
                     raw_args,
                 },
             ) => {
-                let final_text = item
-                    .get("arguments")
-                    .and_then(Value::as_str)
-                    .map(str::to_owned)
-                    .unwrap_or(raw_args);
+                let (arguments, arguments_error) = match item.get("arguments") {
+                    Some(Value::String(text)) => parse_final_arguments(text),
+                    Some(_) => (
+                        Map::new(),
+                        Some(
+                            "Tool call arguments must be a JSON string."
+                                .to_owned(),
+                        ),
+                    ),
+                    None => parse_final_arguments(&raw_args),
+                };
                 events.push(AssistantEvent::ToolCallEnd {
                     index,
                     tool_call: ToolCall {
                         id,
                         name,
-                        arguments: parse_final_arguments(&final_text),
+                        arguments,
+                        arguments_error,
                     },
                 });
             }
@@ -913,15 +920,24 @@ pub fn encode_text_signature_v1(item_id: &str, phase: Option<&str>) -> String {
         .expect("a JSON object always serializes")
 }
 
-/// Parses the complete tool-call arguments text leniently, falling back
-/// to `{}` exactly when pi's `parseStreamingJson` would: see the "Tool
-/// call arguments" section of the [module documentation](self).
-fn parse_final_arguments(text: &str) -> Map<String, Value> {
+/// Parses the complete tool-call arguments text with [`PartialJson`].
+/// Returns `(map, None)` only when the input decodes as a complete JSON
+/// object (including explicit `{}`); missing, truncated, malformed, or
+/// non-object payloads return `(Map::new(), Some(diagnostic))` so dispatch
+/// rejects the call instead of invoking tools with synthetic defaults.
+fn parse_final_arguments(text: &str) -> (Map<String, Value>, Option<String>) {
     let mut parser = PartialJson::new();
     parser.push(text);
     match parser.finish() {
-        Ok(Value::Object(map)) => map,
-        _ => Map::new(),
+        Ok(Value::Object(map)) => (map, None),
+        Ok(_) => (
+            Map::new(),
+            Some("Tool call arguments must be a JSON object.".to_owned()),
+        ),
+        Err(error) => (
+            Map::new(),
+            Some(format!("Invalid tool call arguments JSON: {error}")),
+        ),
     }
 }
 

@@ -718,6 +718,7 @@ impl TurnBuilder {
             id: format!("call_{n}|fc_{n}"),
             name: name.into(),
             arguments,
+            arguments_error: None,
         }));
         self
     }

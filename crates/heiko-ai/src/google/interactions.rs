@@ -491,21 +491,34 @@ impl InteractionsParser {
                 initial_args,
                 partial_json,
             } => {
-                let arguments = if !partial_json.trim().is_empty() {
-                    serde_json::from_str::<Value>(&partial_json)
-                        .ok()
-                        .and_then(|v| v.as_object().cloned())
-                        .or(initial_args)
-                        .unwrap_or_default()
-                } else {
-                    initial_args.unwrap_or_default()
-                };
+                let (arguments, arguments_error) =
+                    if !partial_json.trim().is_empty() {
+                        match serde_json::from_str::<Value>(&partial_json) {
+                            Ok(Value::Object(map)) => (map, None),
+                            Ok(_) => (
+                                Map::new(),
+                                Some(
+                                    "Tool call arguments must be a JSON object."
+                                        .to_owned(),
+                                ),
+                            ),
+                            Err(error) => (
+                                Map::new(),
+                                Some(format!(
+                                    "Invalid tool call arguments JSON: {error}"
+                                )),
+                            ),
+                        }
+                    } else {
+                        (initial_args.unwrap_or_default(), None)
+                    };
                 out.push(AssistantEvent::ToolCallEnd {
                     index,
                     tool_call: ToolCall {
                         id,
                         name,
                         arguments,
+                        arguments_error,
                     },
                 });
             }

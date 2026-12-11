@@ -1554,6 +1554,7 @@ impl Machine {
                     id: format!("call_{n}|fc_{n}"),
                     name: tool.into(),
                     arguments,
+                    arguments_error: None,
                 };
                 events.extend([
                     AssistantEvent::ToolCallStart {

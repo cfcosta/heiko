@@ -1143,3 +1143,139 @@ fn the_stream_phase_follows_any_frames(tc: TestCase) {
     .steps(20)
     .run(tc);
 }
+
+/// Property (#91): fragmented, truncated, empty, malformed, and non-object
+/// final tool arguments under arbitrary delta boundaries always produce
+/// `arguments_error: Some(_)` (never masquerading as a valid empty `{}`),
+/// while explicit `{}` and complete valid JSON objects succeed cleanly both
+/// when `output_item.done` supplies `arguments` and when it omits `arguments`.
+#[hegel::test(test_cases = 200)]
+fn final_tool_arguments_distinguish_valid_empty_from_malformed_under_any_deltas(
+    tc: TestCase,
+) {
+    let kind = tc.draw(gs::integers::<u8>().min_value(0).max_value(5));
+    let omit_done_args = tc.draw(gs::booleans());
+    let (raw_text, expect_valid, expected_scope) = match kind {
+        // Explicit valid empty object control
+        0 => ("{}".to_owned(), true, None),
+        // Complete valid JSON object
+        1 => (r#"{"scope":"project"}"#.to_owned(), true, Some("project")),
+        // Truncated JSON object (issue #91 witness)
+        2 => (r#"{"scope":"project""#.to_owned(), false, None),
+        // Missing / empty arguments text
+        3 => (String::new(), false, None),
+        // Non-object JSON values
+        4 => {
+            let v = tc.draw(gs::sampled_from(vec![
+                "[]",
+                "[1, 2]",
+                "42",
+                "\"project\"",
+                "true",
+                "null",
+            ]));
+            (v.to_owned(), false, None)
+        }
+        // Syntax error inside object
+        _ => {
+            let v = tc.draw(gs::sampled_from(vec![
+                "{scope:\"project\"}",
+                "{\"scope\":}",
+                "{\"scope\":\"project\",}",
+                "{",
+            ]));
+            (v.to_owned(), false, None)
+        }
+    };
+
+    // Split `raw_text` into arbitrary delta boundaries.
+    let mut chunks = Vec::new();
+    let mut pos = 0usize;
+    while pos < raw_text.len() {
+        let remaining = raw_text.len() - pos;
+        let step =
+            tc.draw(gs::integers::<usize>().min_value(1).max_value(remaining));
+        let mut end = pos + step;
+        while !raw_text.is_char_boundary(end) {
+            end += 1;
+        }
+        chunks.push(&raw_text[pos..end]);
+        pos = end;
+    }
+
+    let mut processor = StreamProcessor::new("gpt-5.5".to_owned(), 0);
+    processor.push(&json!({
+        "type": "response.output_item.added",
+        "output_index": 0,
+        "item": {
+            "type": "function_call",
+            "id": "fc_1",
+            "call_id": "call_1",
+            "name": "scoped",
+            "arguments": ""
+        }
+    }));
+
+    let mut preview = String::new();
+    for chunk in chunks {
+        let evs = processor.push(&json!({
+            "type": "response.function_call_arguments.delta",
+            "output_index": 0,
+            "delta": chunk
+        }));
+        for ev in evs {
+            if let AssistantEvent::ToolCallDelta { delta, .. } = ev {
+                preview.push_str(&delta);
+            }
+        }
+    }
+    assert_eq!(
+        preview, raw_text,
+        "streaming preview deltas must be preserved"
+    );
+
+    let done_item = if omit_done_args {
+        json!({
+            "type": "function_call",
+            "id": "fc_1",
+            "call_id": "call_1",
+            "name": "scoped"
+        })
+    } else {
+        json!({
+            "type": "function_call",
+            "id": "fc_1",
+            "call_id": "call_1",
+            "name": "scoped",
+            "arguments": raw_text
+        })
+    };
+    let end_events = processor.push(&json!({
+        "type": "response.output_item.done",
+        "output_index": 0,
+        "item": done_item
+    }));
+    let tool_call = end_events
+        .into_iter()
+        .find_map(|ev| match ev {
+            AssistantEvent::ToolCallEnd { tool_call, .. } => Some(tool_call),
+            _ => None,
+        })
+        .expect("ToolCallEnd emitted");
+
+    if expect_valid {
+        assert_eq!(tool_call.arguments_error, None);
+        assert_eq!(
+            tool_call
+                .arguments
+                .get("scope")
+                .and_then(serde_json::Value::as_str),
+            expected_scope
+        );
+    } else {
+        assert!(
+            tool_call.arguments_error.is_some(),
+            "malformed final args `{raw_text}` (omit_done={omit_done_args}) must set arguments_error"
+        );
+    }
+}

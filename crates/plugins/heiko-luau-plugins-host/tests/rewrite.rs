@@ -36,6 +36,7 @@ fn assistant(text: &str, calls: &[String]) -> Message {
             id: id.clone(),
             name: "exec_command".into(),
             arguments: Map::new(),
+            arguments_error: None,
         })
     }));
     Message::Assistant(AssistantMessage {
