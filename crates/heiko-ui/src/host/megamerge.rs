@@ -74,7 +74,17 @@ use heiko_ui_state::{
     view::{HEIKO_MESSAGE_RECORD, Origin, RunView},
 };
 
-use super::*;
+use super::{
+    megamerge_coordinator::{
+        PendingWorkspaceOp,
+        PendingWorkspaceOpKind,
+        PendingWorkspaceRepoStep,
+        QueuedRouteState,
+        RefreshBackoff,
+        RefreshEligibility,
+    },
+    *,
+};
 
 /// Maximum number of hunk lines included in an inline conflict or dirty
 /// [`UiFileDiff`] carried inside [`ProjectWorkspaceSnapshot`] so CBOR wire
@@ -93,16 +103,6 @@ const MAX_ON_DEMAND_FILE_DIFF_BYTES: usize = 512 * 1024;
 /// Aggregate inline diff byte budget across all conflicts and dirty files in
 /// one [`ProjectWorkspaceSnapshot`] (well under the 16 MiB WebSocket cap).
 const MAX_SNAPSHOT_INLINE_DIFF_BYTES: usize = 2 * 1024 * 1024;
-
-/// Maximum automatic retries for a persistently failing dirty-project refresh
-/// before pausing until `wanted_seq` advances or an explicit retry arrives.
-const MAX_REFRESH_RETRIES: u32 = 4;
-
-/// Base exponential backoff delay for retrying a failing project refresh.
-const REFRESH_BACKOFF_BASE: Duration = Duration::from_millis(250);
-
-/// Maximum exponential backoff delay between automatic refresh retries.
-const REFRESH_BACKOFF_CAP: Duration = Duration::from_secs(5);
 
 /// Durable atomic journal file name written under `<project_dir>/` before
 /// multi-repository Workspace move/extract/fork mutations.
@@ -126,69 +126,6 @@ const IGNORED_WATCH_DIRS: &[&str] = &[
     "__pycache__",
 ];
 
-/// Per-project retry/backoff state for the dirty-project refresh worker.
-#[derive(Default, Debug, Clone)]
-pub(crate) struct RefreshBackoff {
-    pub(crate) consecutive_failures: u32,
-    pub(crate) next_retry_at: Option<tokio::time::Instant>,
-    pub(crate) paused_at_seq: Option<u64>,
-}
-
-/// Durable journal for multi-repository Workspace move, extract, and fork
-/// operations so a crash or partial failure after repo 0 completes idempotently
-/// on recovery without losing edits or transcript links.
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
-struct PendingWorkspaceOp {
-    op_id: String,
-    project: ProjectId,
-    kind: PendingWorkspaceOpKind,
-    target_run: RunId,
-    commit_title: String,
-    repos: Vec<PendingWorkspaceRepoStep>,
-}
-
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
-#[serde(tag = "type", rename_all = "snake_case")]
-enum PendingWorkspaceOpKind {
-    Move {
-        latest_turn: u32,
-        target_ws_name: Option<String>,
-        home_repo_id: Option<RepoId>,
-    },
-    Extract {
-        ws_name: String,
-        run_root_dir: PathBuf,
-        model: String,
-        effort: String,
-    },
-    Fork {
-        parent_run: RunId,
-        ws_name: String,
-        run_root_dir: PathBuf,
-        model: String,
-        effort: String,
-        fork_turn: u32,
-    },
-}
-
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
-struct PendingWorkspaceRepoStep {
-    repo_id: RepoId,
-    repo_name: String,
-    pinned: Option<PinnedPatch>,
-    prior_run_head: Option<String>,
-    #[serde(default)]
-    done: bool,
-    #[serde(default)]
-    link_written: bool,
-    #[serde(default)]
-    commit_id: Option<String>,
-    #[serde(default)]
-    change_id: Option<String>,
-    #[serde(default)]
-    paths: Vec<String>,
-}
-
 /// Per-project in-memory orchestration state owned by [`Host`].
 ///
 /// Lock hierarchy: `ProjectState::op_lock` -> `Host::lock_repos_sorted` ->
@@ -206,11 +143,8 @@ pub(crate) struct ProjectState {
     /// Strictly monotonic snapshot revision emitted to UI reducers.
     pub(crate) revision: AtomicU64,
     /// Cancellable `Move to run` request waiting for an active target run's
-    /// turn to settle.
-    pub(crate) queued_route: Mutex<Option<QueuedWorkspaceRoute>>,
-    /// Exact `(m_commit_id, wc_commit_id)` patches pinned when `queued_route`
-    /// was confirmed, keyed by repository id.
-    pub(crate) queued_patches: Mutex<BTreeMap<RepoId, PinnedPatch>>,
+    /// turn to settle, coupled atomically with its pinned per-repo patches.
+    pub(crate) queued_route: Mutex<QueuedRouteState>,
     /// Active sibling-dependency prompt surfaced by `Start new run`.
     pub(crate) dependency_block: Mutex<Option<WorkspaceDependencyBlock>>,
     /// Idle included runs that conflicted with `main` on the latest
@@ -240,37 +174,22 @@ pub(crate) struct ProjectState {
 impl ProjectState {
     pub(crate) fn mark_dirty(&self) {
         self.wanted_seq.fetch_add(1, Ordering::SeqCst);
-        let mut backoff = self.backoff.lock().expect("not poisoned");
-        backoff.paused_at_seq = None;
-        backoff.next_retry_at = None;
+        self.backoff.lock().expect("not poisoned").mark_dirty();
     }
 
     pub(crate) fn reset_backoff(&self) {
-        let mut backoff = self.backoff.lock().expect("not poisoned");
-        backoff.consecutive_failures = 0;
-        backoff.next_retry_at = None;
-        backoff.paused_at_seq = None;
+        self.backoff.lock().expect("not poisoned").reset();
     }
 
     pub(crate) fn record_refresh_failure(&self, attempted_seq: u64) {
-        let mut backoff = self.backoff.lock().expect("not poisoned");
-        backoff.consecutive_failures =
-            backoff.consecutive_failures.saturating_add(1);
-        if backoff.consecutive_failures >= MAX_REFRESH_RETRIES {
-            backoff.paused_at_seq = Some(attempted_seq);
-            backoff.next_retry_at = None;
-        } else {
-            let exp = backoff.consecutive_failures.saturating_sub(1).min(6);
-            let delay = REFRESH_BACKOFF_BASE
-                .saturating_mul(1u32 << exp)
-                .min(REFRESH_BACKOFF_CAP);
-            backoff.next_retry_at = Some(tokio::time::Instant::now() + delay);
-        }
+        self.backoff
+            .lock()
+            .expect("not poisoned")
+            .record_failure(attempted_seq, tokio::time::Instant::now());
     }
 
     fn clear_queued_route(&self) {
-        *self.queued_route.lock().expect("not poisoned") = None;
-        self.queued_patches.lock().expect("not poisoned").clear();
+        self.queued_route.lock().expect("not poisoned").clear();
     }
 
     fn next_revision(&self) -> u64 {
@@ -968,23 +887,20 @@ pub(super) fn spawn_megamerge_workers(
                         for (id, st) in states.iter() {
                             let w_seq = st.wanted_seq.load(Ordering::SeqCst);
                             let d_seq = st.done_seq.load(Ordering::SeqCst);
-                            if w_seq == d_seq {
-                                continue;
-                            }
                             let bo = st.backoff.lock().expect("not poisoned");
-                            if bo.paused_at_seq == Some(w_seq) {
-                                continue;
+                            match bo.poll_eligibility(w_seq, d_seq, now) {
+                                RefreshEligibility::Clean
+                                | RefreshEligibility::Paused => {}
+                                RefreshEligibility::WaitingUntil(retry_at) => {
+                                    earliest = Some(match earliest {
+                                        Some(prev) => prev.min(retry_at),
+                                        None => retry_at,
+                                    });
+                                }
+                                RefreshEligibility::Due(seq) => {
+                                    due.push((id.clone(), seq));
+                                }
                             }
-                            if let Some(retry_at) = bo.next_retry_at
-                                && retry_at > now
-                            {
-                                earliest = Some(match earliest {
-                                    Some(prev) => prev.min(retry_at),
-                                    None => retry_at,
-                                });
-                                continue;
-                            }
-                            due.push((id.clone(), w_seq));
                         }
                         (due, earliest)
                     };
@@ -1724,8 +1640,11 @@ impl Host {
             fetch_errors,
         };
 
-        let queued_route =
-            state.queued_route.lock().expect("not poisoned").clone();
+        let queued_route = state
+            .queued_route
+            .lock()
+            .expect("not poisoned")
+            .route_cloned();
         let dependency_block =
             state.dependency_block.lock().expect("not poisoned").clone();
         let last_notice =
@@ -1755,12 +1674,11 @@ impl Host {
         }
         .sanitized();
 
-        if snapshot.queued_route.is_none() {
-            state.clear_queued_route();
-        } else {
-            *state.queued_route.lock().expect("not poisoned") =
-                snapshot.queued_route.clone();
-        }
+        state
+            .queued_route
+            .lock()
+            .expect("not poisoned")
+            .sync_from_snapshot(snapshot.queued_route.clone());
         *state.dependency_block.lock().expect("not poisoned") =
             snapshot.dependency_block.clone();
         *state.last_snapshot.lock().expect("not poisoned") =
@@ -1834,14 +1752,12 @@ impl Host {
         let state = self.project_state(&project);
         // Cancel any queued route targeting the dropping run while preserving `@`.
         {
-            let matches = state
+            let cleared = state
                 .queued_route
                 .lock()
                 .expect("not poisoned")
-                .as_ref()
-                .is_some_and(|q| &q.target_run == dropping_run);
-            if matches {
-                state.clear_queued_route();
+                .clear_if_target(dropping_run);
+            if cleared {
                 *state.last_notice.lock().expect("not poisoned") = Some(
                     "Target run closed before your changes could move."
                         .to_owned(),
@@ -1964,14 +1880,12 @@ impl Host {
             .unwrap_or(excluded);
         self.store.set_megamerge_excluded(&run.0, effective).await?;
         if effective {
-            let matches = state
+            let cleared = state
                 .queued_route
                 .lock()
                 .expect("not poisoned")
-                .as_ref()
-                .is_some_and(|q| &q.target_run == run);
-            if matches {
-                state.clear_queued_route();
+                .clear_if_target(run);
+            if cleared {
                 *state.last_notice.lock().expect("not poisoned") = Some(
                     "Target run was excluded before your changes could move."
                         .to_owned(),
@@ -2182,22 +2096,17 @@ impl Host {
     ) -> anyhow::Result<Option<String>> {
         let multi_repo = repos.len() > 1;
         let mut routed_files: Vec<String> = Vec::new();
-        let mut with_new = included_runs.to_vec();
-        if matches!(op.kind, PendingWorkspaceOpKind::Extract { .. })
-            && !with_new.contains(&op.target_run)
-        {
-            with_new.push(op.target_run.clone());
-        }
+        let with_new = op.effective_included_runs(included_runs);
 
         for idx in 0..op.repos.len() {
             let step = &op.repos[idx];
             if step.done {
                 for p in &step.paths {
-                    routed_files.push(if multi_repo {
-                        format!("{}/{p}", step.repo_name)
-                    } else {
-                        p.clone()
-                    });
+                    routed_files.push(PendingWorkspaceOp::format_routed_path(
+                        &step.repo_name,
+                        p,
+                        multi_repo,
+                    ));
                 }
                 continue;
             }
@@ -2215,16 +2124,15 @@ impl Host {
                 } => {
                     let current_head =
                         repository.run_head(&op.target_run).await?;
-                    let already_committed = current_head.is_some()
-                        && current_head != step.prior_run_head
-                        && match current_head.as_deref() {
-                            Some(cid) => repository
-                                .description_of(cid)
-                                .await
-                                .map(|d| d.trim() == op.commit_title.trim())
-                                .unwrap_or(false),
-                            None => false,
-                        };
+                    let current_desc = match current_head.as_deref() {
+                        Some(cid) => repository.description_of(cid).await.ok(),
+                        None => None,
+                    };
+                    let already_committed = step.is_move_already_committed(
+                        current_head.as_deref(),
+                        current_desc.as_deref(),
+                        &op.commit_title,
+                    );
 
                     let (commit_id, change_id, paths) = if already_committed {
                         let cid = current_head.expect("checked Some");
@@ -2779,14 +2687,14 @@ impl Host {
         // If target_run is actively executing a turn, queue the EXACT pinned
         // patch until RunEnd + settle() so later edits never join it.
         if target_meta.running || self.is_running(target_run) {
-            *state.queued_route.lock().expect("not poisoned") =
-                Some(QueuedWorkspaceRoute {
+            state.queued_route.lock().expect("not poisoned").enqueue(
+                QueuedWorkspaceRoute {
                     target_run: target_run.clone(),
                     commit_title: commit_message,
                     file_count: touched_paths.len(),
-                });
-            *state.queued_patches.lock().expect("not poisoned") =
-                pinned_by_repo;
+                },
+                pinned_by_repo,
+            );
             *state.dependency_block.lock().expect("not poisoned") = None;
             *state.last_notice.lock().expect("not poisoned") =
                 (!omitted_large.is_empty()).then(|| {
@@ -2970,8 +2878,7 @@ impl Host {
                     st.queued_route
                         .lock()
                         .expect("not poisoned")
-                        .as_ref()
-                        .is_some_and(|q| &q.target_run == finished_run)
+                        .is_targeting(finished_run)
                 })
                 .map(|(id, _)| id.clone())
                 .collect()
@@ -2996,9 +2903,11 @@ impl Host {
                 repos.iter().map(|r| r.id.clone()).collect();
             let _permits = self.lock_repos_sorted(&repo_ids).await;
 
-            let Some(queued) =
-                state.queued_route.lock().expect("not poisoned").clone()
-            else {
+            let (queued_opt, pinned_patches) = {
+                let qr = state.queued_route.lock().expect("not poisoned");
+                (qr.route_cloned(), qr.patches_cloned())
+            };
+            let Some(queued) = queued_opt else {
                 continue;
             };
             if &queued.target_run != finished_run {
@@ -3024,9 +2933,6 @@ impl Host {
                 );
                 continue;
             };
-
-            let pinned_patches =
-                state.queued_patches.lock().expect("not poisoned").clone();
 
             // Refresh `M` first so `finished_run`'s newly committed turn heads
             // are integrated into `M` (rebasing `M..=@` via per-path rules).

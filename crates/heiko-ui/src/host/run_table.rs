@@ -894,13 +894,13 @@ mod tests {
             draft: false,
             keep_pushing: true,
             state: if pushed {
-                super::super::pull_request::RepoShipState::Pushed {
+                super::super::shipping_coordinator::RepoShipState::Pushed {
                     head: "sha-pushed".into(),
                     change: "chg-1".into(),
                     published_commits: vec!["src-1".into()],
                 }
             } else {
-                super::super::pull_request::RepoShipState::Pending
+                super::super::shipping_coordinator::RepoShipState::Pending
             },
         }]
     }

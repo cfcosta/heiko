@@ -381,11 +381,13 @@ mod issues;
 mod landing;
 mod lanes;
 mod megamerge;
+pub mod megamerge_coordinator;
 mod onboarding;
 mod pull_request;
 pub mod queue;
 mod repos;
 mod run_table;
+pub mod shipping_coordinator;
 mod startup;
 mod sub_agents;
 mod ui_state;
@@ -914,8 +916,7 @@ impl Host {
             let states = self.project_states.lock().expect("not poisoned");
             for st in states.values() {
                 let mut qr = st.queued_route.lock().expect("not poisoned");
-                if qr.as_ref().is_some_and(|q| &q.target_run == run) {
-                    *qr = None;
+                if qr.clear_if_target(run) {
                     *st.last_notice.lock().expect("not poisoned") = Some(
                         "Target run closed before queued changes applied; your changes remain in Workspace."
                             .to_owned(),

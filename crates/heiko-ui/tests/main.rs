@@ -24,5 +24,6 @@ mod push;
 mod queue_model;
 mod reasoning;
 mod restart;
+mod shipping_coordinator_model;
 mod sync_seam_model;
 mod update;

@@ -251,4 +251,3 @@ pub fn assert_one_project_each(catalog: &Catalog) {
         assert_eq!(once.len(), project.repos.len(), "{}", project.name);
     }
 }
-
