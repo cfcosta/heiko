@@ -247,6 +247,20 @@ impl<S: UpSink> Default for OutboxWriter<S> {
 
 impl<S: UpSink> OutboxWriter<S> {
     pub(crate) fn start(runtime: &Runtime, dir: PathBuf) -> Self {
+        Self::start_with_store(runtime, move |latest| {
+            let dir = dir.clone();
+            async move { latest.store_async(&dir).await }
+        })
+    }
+
+    pub(crate) fn start_with_store<F, Fut>(
+        runtime: &Runtime,
+        mut store: F,
+    ) -> Self
+    where
+        F: FnMut(Outbox) -> Fut + Send + 'static,
+        Fut: std::future::Future<Output = std::io::Result<()>> + Send,
+    {
         let (tx, mut rx) = mpsc::unbounded_channel::<OutboxWrite<S>>();
         let (done_tx, done_rx) = std::sync::mpsc::channel();
         runtime.spawn(async move {
@@ -262,7 +276,7 @@ impl<S: UpSink> OutboxWriter<S> {
                         to_send.push(batch);
                     }
                 }
-                match latest.store_async(&dir).await {
+                match store(latest).await {
                     Ok(()) => {
                         for (sender, frames) in to_send {
                             for frame in frames {
