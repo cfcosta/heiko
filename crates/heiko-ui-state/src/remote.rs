@@ -969,9 +969,10 @@ mod tests {
                     title: "info".into(),
                     message: "ephemeral".into(),
                 },
-                _ => crate::update::HostUpdate::RootHeartbeat(
-                    heiko_crdt::merkle::RootDigest::default(),
-                ),
+                _ => crate::update::HostUpdate::RootHeartbeat {
+                    generation: 1,
+                    root: heiko_crdt::merkle::RootDigest::default(),
+                },
             };
             let before = synced.clone();
             synced.apply_update(

@@ -921,7 +921,7 @@ impl Replica<'_> {
             | HostUpdate::Setup(_)
             | HostUpdate::MerkleReply { .. }
             | HostUpdate::MerklePut { .. }
-            | HostUpdate::RootHeartbeat(..) => {}
+            | HostUpdate::RootHeartbeat { .. } => {}
         }
         out
     }

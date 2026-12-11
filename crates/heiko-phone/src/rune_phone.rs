@@ -328,17 +328,28 @@ impl PhoneRuneState {
                 });
                 true
             }
-            RemoteOut::RootHeartbeat(root) => {
-                let ups = self
-                    .shell
-                    .with_workspace(|ws| ws.reconcile_heartbeat(&root));
+            RemoteOut::RootHeartbeat { generation, root } => {
+                let ups = self.shell.update_workspace(|ws| {
+                    (ws.reconcile_heartbeat(generation, &root), Vec::new())
+                });
                 let any = !ups.is_empty();
                 self.emit_ups(ups);
                 any
             }
-            RemoteOut::MerkleReply { domain, answers } => {
+            RemoteOut::MerkleReply {
+                generation,
+                domain,
+                target_root,
+                answers,
+            } => {
                 let (ups, mutated) = self.shell.update_workspace(|ws| {
-                    let applied = ws.apply_merkle_reply(domain, &answers, now);
+                    let applied = ws.apply_merkle_reply(
+                        generation,
+                        domain,
+                        target_root,
+                        &answers,
+                        now,
+                    );
                     ((applied.ups, applied.mutated), applied.events)
                 });
                 if mutated {
@@ -349,16 +360,29 @@ impl PhoneRuneState {
                 mutated || any_ups
             }
             RemoteOut::MerklePut {
+                generation,
                 domain,
+                target_root,
                 entries,
+                chunks,
                 deleted,
             } => {
-                self.shell.update_workspace(|ws| {
-                    let events =
-                        ws.apply_merkle_put(domain, entries, &deleted, now);
-                    ((), events)
+                let mutated = self.shell.update_workspace(|ws| {
+                    let applied = ws.apply_merkle_put(
+                        generation,
+                        domain,
+                        target_root,
+                        entries,
+                        &chunks,
+                        &deleted,
+                        now,
+                    );
+                    (applied.mutated, applied.events)
                 });
-                true
+                if mutated {
+                    self.persist_replica();
+                }
+                mutated
             }
             RemoteOut::PersistReplica => {
                 self.persist_replica();
@@ -1051,64 +1075,91 @@ mod tests {
         use heiko_crdt::{dot::DotContext, store::JoinSemilattice as _};
         use heiko_ui_state::class_b::ClassBMerkle;
 
-        let host_merkle = ClassBMerkle::from_synced(host_synced, host_views);
-        let host_root =
-            host_merkle.root_digest(&host_synced.crdt, &DotContext::new());
-        phone.apply_remote_out(RemoteOut::RootHeartbeat(host_root));
-
+        let base_gen =
+            phone.shell.with_workspace(|ws| ws.confirmed_generation()) + 1;
         let mut rounds = 0usize;
-        loop {
-            let ups = phone.take_pending_ups();
-            if ups.is_empty() {
-                break;
-            }
-            rounds += 1;
-            assert!(
-                rounds <= 32,
-                "Merkle/ClassA reconciliation did not converge within 32 rounds"
-            );
-            for up in ups {
-                match up {
-                    PhoneUp::SyncClassA(phone_crdt) => {
-                        host_synced.crdt.join(*phone_crdt);
-                        host_synced.crdt.project_ui(&mut host_synced.ui_state);
-                        host_synced
-                            .crdt
-                            .project_closed(&mut host_synced.closed);
-                        host_synced
-                            .crdt
-                            .project_hidden(&mut host_synced.catalog);
-                        host_synced.crdt.project_model_settings(
-                            &mut host_synced.catalog.models.settings,
-                        );
-                        phone.apply_remote_out(RemoteOut::Host(
-                            HostUpdate::ClassADelta(Box::new(
-                                host_synced.crdt.clone(),
-                            )),
-                        ));
-                    }
-                    PhoneUp::MerkleProbe { domain, prefixes } => {
-                        let merkle =
-                            ClassBMerkle::from_synced(host_synced, host_views);
-                        let answers = merkle.answer_probe(domain, &prefixes);
-                        phone.apply_remote_out(RemoteOut::MerkleReply {
-                            domain,
-                            answers,
-                        });
-                    }
-                    PhoneUp::MerkleFetch { domain, keys } => {
-                        let merkle =
-                            ClassBMerkle::from_synced(host_synced, host_views);
-                        let (entries, deleted) =
-                            merkle.answer_fetch(domain, &keys);
-                        phone.apply_remote_out(RemoteOut::MerklePut {
-                            domain,
-                            entries,
-                            deleted,
-                        });
-                    }
-                    PhoneUp::Event(_) | PhoneUp::Name(_) => {}
+        for generation in base_gen..=(base_gen + 1) {
+            let host_merkle =
+                ClassBMerkle::from_synced(host_synced, host_views);
+            let host_root =
+                host_merkle.root_digest(&host_synced.crdt, &DotContext::new());
+            phone.apply_remote_out(RemoteOut::RootHeartbeat {
+                generation,
+                root: host_root,
+            });
+            let mut crdt_mutated = false;
+
+            loop {
+                let ups = phone.take_pending_ups();
+                if ups.is_empty() {
+                    break;
                 }
+                rounds += 1;
+                assert!(
+                    rounds <= 32,
+                    "Merkle/ClassA reconciliation did not converge within 32 rounds"
+                );
+                for up in ups {
+                    match up {
+                        PhoneUp::SyncClassA(phone_crdt) => {
+                            host_synced.crdt.join(*phone_crdt);
+                            host_synced
+                                .crdt
+                                .project_ui(&mut host_synced.ui_state);
+                            host_synced
+                                .crdt
+                                .project_closed(&mut host_synced.closed);
+                            host_synced
+                                .crdt
+                                .project_hidden(&mut host_synced.catalog);
+                            host_synced.crdt.project_model_settings(
+                                &mut host_synced.catalog.models.settings,
+                            );
+                            crdt_mutated = true;
+                            phone.apply_remote_out(RemoteOut::Host(
+                                HostUpdate::ClassADelta(Box::new(
+                                    host_synced.crdt.clone(),
+                                )),
+                            ));
+                        }
+                        PhoneUp::MerkleProbe {
+                            generation: req_gen,
+                            domain,
+                            target_root,
+                            prefixes,
+                        } => {
+                            let answers =
+                                host_merkle.answer_probe(domain, &prefixes);
+                            phone.apply_remote_out(RemoteOut::MerkleReply {
+                                generation: req_gen,
+                                domain,
+                                target_root,
+                                answers,
+                            });
+                        }
+                        PhoneUp::MerkleFetch {
+                            generation: req_gen,
+                            domain,
+                            target_root,
+                            keys,
+                        } => {
+                            let (entries, deleted) =
+                                host_merkle.answer_fetch(domain, &keys);
+                            phone.apply_remote_out(RemoteOut::MerklePut {
+                                generation: req_gen,
+                                domain,
+                                target_root,
+                                entries,
+                                chunks: Vec::new(),
+                                deleted,
+                            });
+                        }
+                        PhoneUp::Event(_) | PhoneUp::Name(_) => {}
+                    }
+                }
+            }
+            if !crdt_mutated {
+                break;
             }
         }
         rounds
@@ -1441,7 +1492,10 @@ mod tests {
             &DotContext::new(),
         );
         empty_b_root.crdt_state = [0u8; 32]; // force crdt mismatch
-        phone.apply_remote_out(RemoteOut::RootHeartbeat(empty_b_root));
+        phone.apply_remote_out(RemoteOut::RootHeartbeat {
+            generation: 1,
+            root: empty_b_root,
+        });
         let ups = phone.take_pending_ups();
         let sync_crdt = ups
             .into_iter()
@@ -1567,7 +1621,10 @@ mod tests {
         // Confirm matching heartbeat emits ZERO anti-entropy requests.
         let initial_root = ClassBMerkle::from_synced(&host_synced, &host_views)
             .root_digest(&host_synced.crdt, &DotContext::new());
-        phone.apply_remote_out(RemoteOut::RootHeartbeat(initial_root));
+        phone.apply_remote_out(RemoteOut::RootHeartbeat {
+            generation: 1,
+            root: initial_root,
+        });
         assert!(phone.take_pending_ups().is_empty());
 
         // Inject drift across ALL 4 domains without sending live updates or reconnecting:
@@ -1653,7 +1710,10 @@ mod tests {
         });
 
         // A follow-up heartbeat now emits ZERO anti-entropy requests.
-        phone.apply_remote_out(RemoteOut::RootHeartbeat(final_host_root));
+        phone.apply_remote_out(RemoteOut::RootHeartbeat {
+            generation: 10,
+            root: final_host_root,
+        });
         assert!(phone.take_pending_ups().is_empty());
     }
 

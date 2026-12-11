@@ -244,24 +244,41 @@ pub enum HostUpdate {
     /// consistency if delivered out-of-order across a gap) or a covering full
     /// `ClassAState` reply to `PhoneUp::SyncClassA` (restoring causal closure).
     ClassADelta(Box<crate::class_a::ClassAState>),
-    /// Host answer to a phone's interactive BLAKE3 `MerkleProbe` (ADR 0072 §6).
+    /// Host answer to a phone's interactive BLAKE3 `MerkleProbe` pinned to an
+    /// immutable host generation and domain root (ADR 0072 §6).
     MerkleReply {
+        #[serde(default)]
+        generation: u64,
         domain: heiko_crdt::sync::Domain,
+        #[serde(default, with = "heiko_crdt::canonical::bytes::hash")]
+        target_root: heiko_crdt::Hash,
         answers: Vec<(
             heiko_crdt::merkle::NibblePrefix,
             heiko_crdt::merkle::NodeSummary,
         )>,
     },
-    /// Host authoritative leaf entries answering a phone's `MerkleFetch`.
+    /// Host authoritative leaf entries (and/or oversize byte chunks) answering
+    /// a phone's `MerkleFetch` for a pinned host generation and domain root.
     MerklePut {
+        #[serde(default)]
+        generation: u64,
         domain: heiko_crdt::sync::Domain,
+        #[serde(default, with = "heiko_crdt::canonical::bytes::hash")]
+        target_root: heiko_crdt::Hash,
         #[serde(with = "heiko_crdt::canonical::bytes::vec_of_pairs")]
         entries: Vec<(Vec<u8>, Vec<u8>)>,
+        #[serde(default)]
+        chunks: Vec<heiko_crdt::sync::MerkleChunk>,
         #[serde(default, with = "heiko_crdt::canonical::bytes::vec_of_vecs")]
         deleted: Vec<Vec<u8>>,
     },
-    /// Periodic 32-byte 5-domain BLAKE3 root commitment for drift detection.
-    RootHeartbeat(heiko_crdt::merkle::RootDigest),
+    /// Periodic 32-byte 5-domain BLAKE3 root commitment for drift detection,
+    /// tagged with the host's monotonic Class B snapshot `generation`.
+    RootHeartbeat {
+        #[serde(default)]
+        generation: u64,
+        root: heiko_crdt::merkle::RootDigest,
+    },
     /// Authoritative snapshot of a project's always-on workspace (ADR 0078).
     ProjectWorkspace(Box<crate::project_workspace::ProjectWorkspaceSnapshot>),
     /// On-demand unified diff for one file in a project's combined workspace
@@ -327,7 +344,7 @@ impl HostUpdate {
             Self::ClassADelta(..) => "class a delta",
             Self::MerkleReply { .. } => "merkle reply",
             Self::MerklePut { .. } => "merkle put",
-            Self::RootHeartbeat(..) => "root heartbeat",
+            Self::RootHeartbeat { .. } => "root heartbeat",
             Self::ProjectWorkspace(..) => "project workspace",
             Self::ProjectWorkspaceFileDiff { .. } => {
                 "project workspace file diff"
@@ -404,7 +421,7 @@ impl HostUpdate {
 }
 
 /// Forgets the UI state of plugins only the computer may reach.
-fn strip_ui_state(state: &mut heiko_ui_plugin::UiState) {
+pub(crate) fn strip_ui_state(state: &mut heiko_ui_plugin::UiState) {
     let plugins = crate::plugins::registry()
         .plugins()
         .map(|plugin| plugin.name().to_owned())

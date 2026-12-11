@@ -180,7 +180,9 @@ impl HeadlessState {
     }
 
     #[cfg(test)]
-    fn root_digests(&self) -> Vec<(String, heiko_crdt::merkle::RootDigest)> {
+    fn root_digests(
+        &mut self,
+    ) -> Vec<(String, u64, heiko_crdt::merkle::RootDigest)> {
         self.reactor.root_digests(&self.synced)
     }
 
@@ -1029,12 +1031,23 @@ mod tests {
         // convergence against HeadlessState::root_digests().
         headless.handle_ask(Ask::Seen("phone-a".into()), &events_tx);
         headless.handle_ask(Ask::Seen("phone-b".into()), &events_tx);
-        let digests: HashMap<String, heiko_crdt::merkle::RootDigest> =
-            headless.root_digests().into_iter().collect();
+        let digests: HashMap<String, (u64, heiko_crdt::merkle::RootDigest)> =
+            headless
+                .root_digests()
+                .into_iter()
+                .map(|(dev, gen_id, root)| (dev, (gen_id, root)))
+                .collect();
 
         for device in ["phone-a", "phone-b"] {
+            let &(gen_id, expected) =
+                digests.get(device).expect("device present in root_digests");
             let mut phone = ClassBMerkle::default();
             for domain in [Domain::Catalog, Domain::Runs, Domain::Views] {
+                let target_root = match domain {
+                    Domain::Catalog => expected.catalog,
+                    Domain::Runs => expected.runs,
+                    Domain::Views => expected.views,
+                };
                 let mut probes = vec![NibblePrefix::root()];
                 let mut rounds = 0usize;
                 while !probes.is_empty() {
@@ -1047,7 +1060,9 @@ mod tests {
                     headless.handle_ask(
                         Ask::MerkleProbe {
                             device: device.to_owned(),
+                            generation: gen_id,
                             domain,
+                            target_root,
                             prefixes: probes,
                         },
                         &events_tx,
@@ -1063,8 +1078,11 @@ mod tests {
                         );
                         let update: HostUpdate =
                             heiko_crdt::canonical::decode(&feed.body).unwrap();
-                        if let HostUpdate::MerkleReply { domain: d, answers } =
-                            update
+                        if let HostUpdate::MerkleReply {
+                            domain: d,
+                            answers,
+                            ..
+                        } = update
                         {
                             assert_eq!(d, domain);
                             let step = reconcile_merkle_reply(
@@ -1080,7 +1098,9 @@ mod tests {
                         headless.handle_ask(
                             Ask::MerkleFetch {
                                 device: device.to_owned(),
+                                generation: gen_id,
                                 domain,
+                                target_root,
                                 keys: fetch_keys,
                             },
                             &events_tx,
@@ -1100,6 +1120,7 @@ mod tests {
                                 domain: d,
                                 entries,
                                 deleted,
+                                ..
                             } = update
                             {
                                 assert_eq!(d, domain);
@@ -1111,8 +1132,6 @@ mod tests {
                 }
             }
 
-            let expected =
-                digests.get(device).expect("device present in root_digests");
             assert_eq!(phone.catalog.root(), expected.catalog);
             assert_eq!(phone.runs.root(), expected.runs);
             assert_eq!(phone.views.root(), expected.views);
@@ -1216,7 +1235,11 @@ mod tests {
             self.assert_parity(label, hl_close);
         }
 
-        fn assert_parity(&self, label: &str, hl_close: Option<WorkspaceEvent>) {
+        fn assert_parity(
+            &mut self,
+            label: &str,
+            hl_close: Option<WorkspaceEvent>,
+        ) {
             assert_eq!(
                 self.headless.synced(),
                 &self.ws.synced,
@@ -1227,7 +1250,12 @@ mod tests {
                 hl_closes, self.ws_closes,
                 "{label}: CloseRun events diverged"
             );
-            let hl_roots = self.headless.root_digests();
+            let hl_roots: Vec<(String, heiko_crdt::merkle::RootDigest)> = self
+                .headless
+                .root_digests()
+                .into_iter()
+                .map(|(dev, _, root)| (dev, root))
+                .collect();
             let ws_roots = ClassBMerkle::root_digests_for_devices(
                 self.ws.synced.clone(),
                 &self.ws.synced.crdt,

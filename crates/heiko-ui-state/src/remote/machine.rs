@@ -214,7 +214,7 @@ pub fn persists_replica(update: &HostUpdate) -> bool {
         | HostUpdate::PluginFetched { .. }
         | HostUpdate::Setup(_)
         | HostUpdate::MerkleReply { .. }
-        | HostUpdate::RootHeartbeat(_)
+        | HostUpdate::RootHeartbeat { .. }
         | HostUpdate::ProjectWorkspaceFileDiff { .. } => false,
     }
 }
@@ -335,19 +335,27 @@ pub enum RemoteOut {
     Host(HostUpdate),
     /// Host root digest heartbeat trigger for Class A CRDT + Class B BLAKE3
     /// Merkle anti-entropy reconciliation.
-    RootHeartbeat(heiko_crdt::merkle::RootDigest),
+    RootHeartbeat {
+        generation: u64,
+        root: heiko_crdt::merkle::RootDigest,
+    },
     /// Class B BLAKE3 Merkle node summary reply for `domain`.
     MerkleReply {
+        generation: u64,
         domain: heiko_crdt::sync::Domain,
+        target_root: heiko_crdt::Hash,
         answers: Vec<(
             heiko_crdt::merkle::NibblePrefix,
             heiko_crdt::merkle::NodeSummary,
         )>,
     },
-    /// Class B BLAKE3 Merkle leaf payloads and tombstones for `domain`.
+    /// Class B BLAKE3 Merkle leaf payloads/chunks and tombstones for `domain`.
     MerklePut {
+        generation: u64,
         domain: heiko_crdt::sync::Domain,
+        target_root: heiko_crdt::Hash,
         entries: Vec<(Vec<u8>, Vec<u8>)>,
+        chunks: Vec<heiko_crdt::sync::MerkleChunk>,
         deleted: Vec<Vec<u8>>,
     },
     /// Request that the frontend snapshot its [`PersistedReplica`] for
@@ -985,24 +993,41 @@ mod session_flow {
             }
             for update in decoded {
                 match update {
-                    HostUpdate::RootHeartbeat(root) => {
-                        self.outs.push(RemoteOut::RootHeartbeat(root));
+                    HostUpdate::RootHeartbeat { generation, root } => {
+                        self.outs.push(RemoteOut::RootHeartbeat {
+                            generation,
+                            root,
+                        });
                     }
-                    HostUpdate::MerkleReply { domain, answers } => {
-                        self.outs
-                            .push(RemoteOut::MerkleReply { domain, answers });
+                    HostUpdate::MerkleReply {
+                        generation,
+                        domain,
+                        target_root,
+                        answers,
+                    } => {
+                        self.outs.push(RemoteOut::MerkleReply {
+                            generation,
+                            domain,
+                            target_root,
+                            answers,
+                        });
                     }
                     HostUpdate::MerklePut {
+                        generation,
                         domain,
+                        target_root,
                         entries,
+                        chunks,
                         deleted,
                     } => {
                         self.outs.push(RemoteOut::MerklePut {
+                            generation,
                             domain,
+                            target_root,
                             entries,
+                            chunks,
                             deleted,
                         });
-                        self.outs.push(RemoteOut::PersistReplica);
                     }
                     other => {
                         let persist = persists_replica(&other);

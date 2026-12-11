@@ -207,7 +207,7 @@ fn class_a_x_then_y_causal_visibility_and_partial_delivery_recovery() {
     // 3. Reconnect / RootHeartbeat detects drift and triggers full-state
     //    `PhoneUp::SyncClassA`, whose covering `ClassADelta` reply restores `x`.
     let host_root = host_ws.root_digest();
-    let ups = gapped_phone.reconcile_heartbeat(&host_root);
+    let ups = gapped_phone.reconcile_heartbeat(1, &host_root);
     let phone_sync = ups
         .into_iter()
         .find_map(|up| match up {
@@ -335,7 +335,7 @@ fn class_a_causal_visibility_and_sec_recovery_against_history_oracle(
     // via `HostUpdate::Snapshot` (both are covering states).
     if tc.draw(gs::booleans()) {
         let host_root = host_ws.root_digest();
-        let ups = gapped_phone.reconcile_heartbeat(&host_root);
+        let ups = gapped_phone.reconcile_heartbeat(1, &host_root);
         if let Some(phone_sync) = ups.into_iter().find_map(|up| match up {
             PhoneUp::SyncClassA(state) => Some(state),
             _ => None,

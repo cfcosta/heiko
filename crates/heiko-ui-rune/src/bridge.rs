@@ -468,14 +468,24 @@ impl RuneAppBridge {
                     let applied = self.workspace.apply(&update, now_nanos);
                     outgoing.extend(applied.events);
                 }
-                RemoteOut::RootHeartbeat(root) => {
-                    outgoing_ups
-                        .extend(self.workspace.reconcile_heartbeat(&root));
+                RemoteOut::RootHeartbeat { generation, root } => {
+                    outgoing_ups.extend(
+                        self.workspace.reconcile_heartbeat(generation, &root),
+                    );
                 }
-                RemoteOut::MerkleReply { domain, answers } => {
-                    let applied = self
-                        .workspace
-                        .apply_merkle_reply(domain, &answers, now_nanos);
+                RemoteOut::MerkleReply {
+                    generation,
+                    domain,
+                    target_root,
+                    answers,
+                } => {
+                    let applied = self.workspace.apply_merkle_reply(
+                        generation,
+                        domain,
+                        target_root,
+                        &answers,
+                        now_nanos,
+                    );
                     outgoing.extend(applied.events);
                     outgoing_ups.extend(applied.ups);
                     if applied.mutated {
@@ -486,13 +496,29 @@ impl RuneAppBridge {
                     }
                 }
                 RemoteOut::MerklePut {
+                    generation,
                     domain,
+                    target_root,
                     entries,
+                    chunks,
                     deleted,
                 } => {
-                    outgoing.extend(self.workspace.apply_merkle_put(
-                        domain, entries, &deleted, now_nanos,
-                    ));
+                    let applied = self.workspace.apply_merkle_put(
+                        generation,
+                        domain,
+                        target_root,
+                        entries,
+                        &chunks,
+                        &deleted,
+                        now_nanos,
+                    );
+                    outgoing.extend(applied.events);
+                    if applied.mutated {
+                        self.needs_replica_persist = true;
+                        channels
+                            .events_tx
+                            .save_replica(self.workspace.persisted_replica());
+                    }
                 }
                 RemoteOut::PersistReplica => {
                     self.needs_replica_persist = true;

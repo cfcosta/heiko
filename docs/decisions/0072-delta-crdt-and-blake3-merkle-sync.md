@@ -116,31 +116,35 @@ State-based CRDTs_, ICDE 2019):
   so concurrent multi-device draft edits merge character-by-character
   without losing keystrokes.
 
-### 3. Dual-Mode BLAKE3 Merkle Trees
+### 3. BLAKE3 Merkle Trees & Bounded Sub-Run Reconciliation
 
-BLAKE3 (`blake3` 1.8+) is used in two complementary, cryptographically
-domain-separated constructions (`blake3::derive_key`):
+BLAKE3 (`blake3` 1.8+) is used with cryptographically domain-separated
+constructions (`blake3::derive_key`):
 
-1. **Native BLAKE3 Binary Tree (`blake3::hazmat`):**
-   - Used for **append-only `RunView.items` chunk trees** and **large
-     blobs (`Picture`, artifacts)** via `HasherExt::set_input_offset`,
-     `finalize_non_root`, `merge_subtrees_non_root`, and
-     `merge_subtrees_root`.
-   - The tree root matches `blake3::hash(concatenated_chunks)` bit for
-     bit, updates in $O(\log N)$ on append or in-place card update, and
-     enables chunk-level range diffing and verified streaming.
-2. **Domain-Separated BLAKE3 Radix-16 Merkle Search Tree (`MerkleMap`):**
-   - Used for dynamic key-value maps (`runs`, `catalog`, `ui_state`,
-     `views`) where mid-map insertion would shift byte offsets in a
-     linear chunk tree.
+1. **Domain-Separated BLAKE3 Radix-16 Merkle Search Tree (`MerkleMap`):**
+   - Used for dynamic key-value maps (`catalog`, `runs`, `views`) where
+     mid-map insertion would shift byte offsets in a linear chunk tree.
    - Keys are hashed with BLAKE3 and indexed by nibble prefixes into a
      canonical, insertion-order-independent radix-16 Merkle tree. Two
      replicas holding the same entries always produce the exact same
      32-byte root regardless of edit history, and reconcile $k$ changed
      keys out of $N$ in $O(k \log_{16} N)$ bandwidth.
-3. **Unified 5-Domain Root Commitment (`RootTree`):**
+   - **`Domain::Runs` sub-run logical leaves:** Each `RunView` is
+     decomposed into one metadata leaf (`run_meta_key(run_id)`) plus one
+     stable logical leaf per transcript item (`run_item_key(run_id, idx)`),
+     so editing or appending one item in a long run transfers only that
+     item rather than the entire run.
+   - **Bounded fetch & BLAKE3-verified byte chunking:** `MerklePut`
+     responses are packed strictly within `DEFAULT_MERKLE_PUT_BUDGET`
+     (including CBOR envelope overhead); any single oversize leaf is
+     streamed as `MerkleChunk` byte ranges reassembled in any order and
+     verified against the leaf's BLAKE3 `value_hash` before entering
+     staged state.
+2. **Unified 5-Domain Root Commitment (`RootDigest`):**
    Combines `crdt_state`, `intents_ack`, `catalog`, `runs`, and `views`
-   into a single 32-byte BLAKE3 root hash.
+   into a single 32-byte BLAKE3 root hash, tagged on the wire with a
+   monotonic host snapshot `generation` so phones pin each reconciliation
+   round to an immutable host generation and publish atomically.
 
 ### 4. Canonical Binary CBOR (RFC 8949 §4.2.1)
 

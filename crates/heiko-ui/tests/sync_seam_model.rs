@@ -399,25 +399,45 @@ impl SyncSeamHarness {
                     let now = self.tick_hlc();
                     let _ = self.phone_ws.apply(&update, now);
                 }
-                RemoteOut::RootHeartbeat(root) => {
-                    follow_up_ups
-                        .extend(self.phone_ws.reconcile_heartbeat(&root));
+                RemoteOut::RootHeartbeat { generation, root } => {
+                    follow_up_ups.extend(
+                        self.phone_ws.reconcile_heartbeat(generation, &root),
+                    );
                 }
-                RemoteOut::MerkleReply { domain, answers } => {
+                RemoteOut::MerkleReply {
+                    generation,
+                    domain,
+                    target_root,
+                    answers,
+                } => {
                     let now = self.tick_hlc();
-                    let applied =
-                        self.phone_ws.apply_merkle_reply(domain, &answers, now);
+                    let applied = self.phone_ws.apply_merkle_reply(
+                        generation,
+                        domain,
+                        target_root,
+                        &answers,
+                        now,
+                    );
                     follow_up_ups.extend(applied.ups);
                 }
                 RemoteOut::MerklePut {
+                    generation,
                     domain,
+                    target_root,
                     entries,
+                    chunks,
                     deleted,
                 } => {
                     let now = self.tick_hlc();
-                    let _ = self
-                        .phone_ws
-                        .apply_merkle_put(domain, entries, &deleted, now);
+                    let _ = self.phone_ws.apply_merkle_put(
+                        generation,
+                        domain,
+                        target_root,
+                        entries,
+                        &chunks,
+                        &deleted,
+                        now,
+                    );
                 }
                 RemoteOut::ResetCrdt => {
                     self.phone_ws.reset_replica();
@@ -1142,6 +1162,7 @@ impl SyncSeamHarness {
             .mirror
             .root_digests(&self.host_synced)
             .into_iter()
+            .map(|(dev, _, root)| (dev, root))
             .collect();
         let device_id = self.device_id.as_deref().expect("device paired");
         let host_root = host_roots

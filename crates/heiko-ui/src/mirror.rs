@@ -13,6 +13,8 @@ use std::{
 
 use heiko_agent::event::RunEvent;
 use heiko_crdt::{
+    DEFAULT_MERKLE_PUT_BUDGET,
+    Hash,
     canonical,
     dot::{DotContext, HlcClock},
     merkle::RootDigest,
@@ -23,7 +25,7 @@ use heiko_ui_plugin::{
 };
 use heiko_ui_state::{
     class_a::ClassAState,
-    class_b::ClassBMerkle,
+    class_b::{ClassBMerkle, ClassBMerkleIndex, ClassBMerkleMetrics},
     workspace::RunFlows,
 };
 use tokio::sync::mpsc;
@@ -61,12 +63,16 @@ pub(crate) enum Ask {
     },
     MerkleProbe {
         device: String,
+        generation: u64,
         domain: heiko_crdt::sync::Domain,
+        target_root: Hash,
         prefixes: Vec<heiko_crdt::merkle::NibblePrefix>,
     },
     MerkleFetch {
         device: String,
+        generation: u64,
         domain: heiko_crdt::sync::Domain,
+        target_root: Hash,
         keys: Vec<Vec<u8>>,
     },
     SyncClassA {
@@ -127,18 +133,32 @@ impl App for Mirror {
                 event,
                 commit: Some(commit),
             }),
-            Some(PhoneUp::MerkleProbe { domain, prefixes }) => {
+            Some(PhoneUp::MerkleProbe {
+                generation,
+                domain,
+                target_root,
+                prefixes,
+            }) => {
                 self.ask(Ask::MerkleProbe {
                     device,
+                    generation,
                     domain,
+                    target_root,
                     prefixes,
                 });
                 commit.confirm();
             }
-            Some(PhoneUp::MerkleFetch { domain, keys }) => {
+            Some(PhoneUp::MerkleFetch {
+                generation,
+                domain,
+                target_root,
+                keys,
+            }) => {
                 self.ask(Ask::MerkleFetch {
                     device,
+                    generation,
                     domain,
+                    target_root,
                     keys,
                 });
                 commit.confirm();
@@ -323,11 +343,12 @@ pub struct MirrorStep {
 /// probes/fetches/heartbeats, and encodes [`Synced`] updates into
 /// [`heiko_ui_plugin::app::Feed`]s without touching sockets, channels, or
 /// timers.
-#[derive(Clone, Default)]
+#[derive(Default)]
 pub struct MirrorReactor {
     phones: PhoneViewSubscriptions,
     mirrored: bool,
     executed_lookup: Option<ExecutedLookup>,
+    merkle_index: ClassBMerkleIndex,
 }
 
 impl std::fmt::Debug for MirrorReactor {
@@ -336,6 +357,7 @@ impl std::fmt::Debug for MirrorReactor {
             .field("phones", &self.phones)
             .field("mirrored", &self.mirrored)
             .field("has_executed_lookup", &self.executed_lookup.is_some())
+            .field("merkle_index", &self.merkle_index)
             .finish()
     }
 }
@@ -343,6 +365,14 @@ impl std::fmt::Debug for MirrorReactor {
 impl MirrorReactor {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    pub fn merkle_metrics(&self) -> &ClassBMerkleMetrics {
+        self.merkle_index.metrics()
+    }
+
+    pub fn reset_merkle_metrics(&mut self) {
+        self.merkle_index.reset_metrics();
     }
 
     pub fn is_mirrored(&self) -> bool {
@@ -356,6 +386,7 @@ impl MirrorReactor {
         if !mirrored {
             self.phones.forget_all();
             self.executed_lookup = None;
+            self.merkle_index = ClassBMerkleIndex::new();
         }
     }
 
@@ -453,24 +484,28 @@ impl MirrorReactor {
     }
 
     /// Builds `device`'s Class B BLAKE3 Merkle view of `synced` scoped to the
-    /// plugin views `device` is subscribed to.
+    /// plugin views `device` is subscribed to, reusing the incremental index.
     pub fn class_b_merkle_for(
-        &self,
+        &mut self,
         synced: &Synced,
         device: &str,
     ) -> ClassBMerkle {
         let views = self.phones.views_for(device);
-        ClassBMerkle::from_synced(synced, &views)
+        self.merkle_index.class_b_merkle_for(synced, device, &views)
     }
 
-    /// Computes per-device 5-domain BLAKE3 root digests for all connected
-    /// heartbeat targets, advertising each device's own durably executed
-    /// intent frontier.
-    pub fn root_digests(&self, synced: &Synced) -> Vec<(String, RootDigest)> {
-        self.root_digests_with_executed(synced, |device| {
-            self.executed_lookup
+    /// Computes per-device `(device, generation, RootDigest)` triples for all
+    /// connected heartbeat targets using the incremental Class B Merkle index,
+    /// advertising each device's own durably executed intent frontier.
+    pub fn root_digests(
+        &mut self,
+        synced: &Synced,
+    ) -> Vec<(String, u64, RootDigest)> {
+        let lookup = self.executed_lookup.clone();
+        self.root_digests_with_executed(synced, move |device| {
+            lookup
                 .as_ref()
-                .and_then(|lookup| lookup(device))
+                .and_then(|f| f(device))
                 .and_then(|bytes| canonical::decode::<DotContext>(&bytes).ok())
                 .unwrap_or_default()
         })
@@ -479,10 +514,10 @@ impl MirrorReactor {
     /// Pure counterpart to [`Self::root_digests`] accepting an explicit
     /// per-device executed-intent frontier resolver.
     pub fn root_digests_with_executed(
-        &self,
+        &mut self,
         synced: &Synced,
         mut executed_for: impl FnMut(&str) -> DotContext,
-    ) -> Vec<(String, RootDigest)> {
+    ) -> Vec<(String, u64, RootDigest)> {
         let per_device = self
             .phones
             .heartbeat_targets()
@@ -493,8 +528,8 @@ impl MirrorReactor {
                 (device, executed, views)
             })
             .collect();
-        ClassBMerkle::root_digests_for_devices(
-            synced.clone(),
+        self.merkle_index.root_digests_for_devices(
+            synced,
             &synced.crdt,
             per_device,
         )
@@ -503,7 +538,7 @@ impl MirrorReactor {
     /// Encodes periodic `RootHeartbeat` feeds for all heartbeat targets when
     /// mirroring is active.
     pub fn heartbeat_feeds(
-        &self,
+        &mut self,
         synced: &Synced,
     ) -> Vec<heiko_ui_plugin::app::Feed> {
         if !self.mirrored {
@@ -511,8 +546,11 @@ impl MirrorReactor {
         }
         self.root_digests(synced)
             .into_iter()
-            .filter_map(|(device, root)| {
-                let body = to_phones_owned(HostUpdate::RootHeartbeat(root))?;
+            .filter_map(|(device, generation, root)| {
+                let body = to_phones_owned(HostUpdate::RootHeartbeat {
+                    generation,
+                    root,
+                })?;
                 Some(heiko_ui_plugin::app::Feed {
                     body,
                     transient: true,
@@ -530,6 +568,7 @@ impl MirrorReactor {
     /// Removes `device` and its view subscriptions.
     pub fn leave(&mut self, device: &str) {
         self.phones.leave(device);
+        self.merkle_index.invalidate_device(device);
     }
 
     /// Pure dispatch for a decoded [`PhoneUp`] from `device`, returning feeds
@@ -559,10 +598,17 @@ impl MirrorReactor {
                 self.phones.see(device);
                 step.events.push((event, commit));
             }
-            PhoneUp::MerkleProbe { domain, prefixes } => {
+            PhoneUp::MerkleProbe {
+                generation,
+                domain,
+                target_root,
+                prefixes,
+            } => {
                 self.push_merkle_probe_reply(
                     device,
+                    generation,
                     domain,
+                    target_root,
                     &prefixes,
                     target.synced(),
                     &mut step,
@@ -571,10 +617,17 @@ impl MirrorReactor {
                     commit.confirm();
                 }
             }
-            PhoneUp::MerkleFetch { domain, keys } => {
+            PhoneUp::MerkleFetch {
+                generation,
+                domain,
+                target_root,
+                keys,
+            } => {
                 self.push_merkle_fetch_reply(
                     device,
+                    generation,
                     domain,
+                    target_root,
                     &keys,
                     target.synced(),
                     &mut step,
@@ -635,12 +688,16 @@ impl MirrorReactor {
             }
             Ask::MerkleProbe {
                 device,
+                generation,
                 domain,
+                target_root,
                 prefixes,
             } => {
                 self.push_merkle_probe_reply(
                     &device,
+                    generation,
                     domain,
+                    target_root,
                     &prefixes,
                     target.synced(),
                     &mut step,
@@ -648,12 +705,16 @@ impl MirrorReactor {
             }
             Ask::MerkleFetch {
                 device,
+                generation,
                 domain,
+                target_root,
                 keys,
             } => {
                 self.push_merkle_fetch_reply(
                     &device,
+                    generation,
                     domain,
+                    target_root,
                     &keys,
                     target.synced(),
                     &mut step,
@@ -668,7 +729,7 @@ impl MirrorReactor {
                     &device, state, commit, target, &mut step,
                 );
             }
-            Ask::Left(device) => self.phones.leave(&device),
+            Ask::Left(device) => self.leave(&device),
         }
         (None, step)
     }
@@ -689,20 +750,27 @@ impl MirrorReactor {
         }
     }
 
-    fn push_merkle_probe_reply(
+    fn push_fresh_heartbeat(
         &mut self,
         device: &str,
-        domain: heiko_crdt::sync::Domain,
-        prefixes: &[heiko_crdt::merkle::NibblePrefix],
         synced: &Synced,
         step: &mut MirrorStep,
     ) {
-        self.phones.see(device);
-        let answers = self
-            .class_b_merkle_for(synced, device)
-            .answer_probe(domain, prefixes);
-        if let Some(body) =
-            to_phones_owned(HostUpdate::MerkleReply { domain, answers })
+        let executed = self
+            .executed_lookup
+            .as_ref()
+            .and_then(|lookup| lookup(device))
+            .and_then(|bytes| canonical::decode::<DotContext>(&bytes).ok())
+            .unwrap_or_default();
+        let views = self.phones.views_for(device);
+        let digests = self.merkle_index.root_digests_for_devices(
+            synced,
+            &synced.crdt,
+            vec![(device.to_owned(), executed, views)],
+        );
+        if let Some((_, generation, root)) = digests.into_iter().next()
+            && let Some(body) =
+                to_phones_owned(HostUpdate::RootHeartbeat { generation, root })
         {
             step.feeds.push(heiko_ui_plugin::app::Feed {
                 body,
@@ -712,28 +780,101 @@ impl MirrorReactor {
         }
     }
 
-    fn push_merkle_fetch_reply(
+    #[allow(clippy::too_many_arguments)]
+    fn push_merkle_probe_reply(
         &mut self,
         device: &str,
+        generation: u64,
         domain: heiko_crdt::sync::Domain,
-        keys: &[Vec<u8>],
+        target_root: Hash,
+        prefixes: &[heiko_crdt::merkle::NibblePrefix],
         synced: &Synced,
         step: &mut MirrorStep,
     ) {
         self.phones.see(device);
-        let (entries, deleted) = self
-            .class_b_merkle_for(synced, device)
-            .answer_fetch(domain, keys);
-        if let Some(body) = to_phones_owned(HostUpdate::MerklePut {
+        let Some(answers) = self.merkle_index.answer_probe_pinned(
+            device,
+            generation,
             domain,
-            entries,
-            deleted,
+            target_root,
+            prefixes,
+        ) else {
+            // Requested generation was evicted or mismatched: restart cleanly
+            // with a fresh RootHeartbeat for the current generation.
+            self.push_fresh_heartbeat(device, synced, step);
+            return;
+        };
+        if let Some(body) = to_phones_owned(HostUpdate::MerkleReply {
+            generation,
+            domain,
+            target_root,
+            answers,
         }) {
             step.feeds.push(heiko_ui_plugin::app::Feed {
                 body,
                 transient: true,
                 target: Some(device.to_owned()),
             });
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn push_merkle_fetch_reply(
+        &mut self,
+        device: &str,
+        generation: u64,
+        domain: heiko_crdt::sync::Domain,
+        target_root: Hash,
+        keys: &[Vec<u8>],
+        synced: &Synced,
+        step: &mut MirrorStep,
+    ) {
+        self.phones.see(device);
+        let Some((batches, deleted)) = self.merkle_index.answer_fetch_pinned(
+            device,
+            generation,
+            domain,
+            target_root,
+            keys,
+            DEFAULT_MERKLE_PUT_BUDGET,
+        ) else {
+            self.push_fresh_heartbeat(device, synced, step);
+            return;
+        };
+        if batches.is_empty() {
+            if !deleted.is_empty()
+                && let Some(body) = to_phones_owned(HostUpdate::MerklePut {
+                    generation,
+                    domain,
+                    target_root,
+                    entries: Vec::new(),
+                    chunks: Vec::new(),
+                    deleted,
+                })
+            {
+                step.feeds.push(heiko_ui_plugin::app::Feed {
+                    body,
+                    transient: true,
+                    target: Some(device.to_owned()),
+                });
+            }
+            return;
+        }
+        for batch in batches {
+            if let Some(body) = to_phones_owned(HostUpdate::MerklePut {
+                generation,
+                domain,
+                target_root,
+                entries: batch.entries,
+                chunks: batch.chunks,
+                deleted: Vec::new(),
+            }) {
+                step.feeds.push(heiko_ui_plugin::app::Feed {
+                    body,
+                    transient: true,
+                    target: Some(device.to_owned()),
+                });
+            }
         }
     }
 
@@ -797,7 +938,7 @@ pub fn transient(update: &HostUpdate) -> bool {
             | HostUpdate::Called { .. }
             | HostUpdate::MerkleReply { .. }
             | HostUpdate::MerklePut { .. }
-            | HostUpdate::RootHeartbeat(..)
+            | HostUpdate::RootHeartbeat { .. }
             | HostUpdate::ProjectWorkspaceFileDiff { .. }
     )
 }
@@ -879,7 +1020,7 @@ mod tests {
         for feed in feeds {
             assert!(feed.transient);
             let target = feed.target.expect("targeted heartbeat");
-            let HostUpdate::RootHeartbeat(root) =
+            let HostUpdate::RootHeartbeat { root, .. } =
                 canonical::decode::<HostUpdate>(&feed.body).unwrap()
             else {
                 panic!("expected RootHeartbeat");
@@ -943,7 +1084,10 @@ mod tests {
                 "phone-b" => ctx_b.clone(),
                 _ => DotContext::new(),
             });
-        let map: BTreeMap<String, RootDigest> = digests.into_iter().collect();
+        let map: BTreeMap<String, RootDigest> = digests
+            .into_iter()
+            .map(|(dev, _, root)| (dev, root))
+            .collect();
         assert_eq!(
             map["phone-a"].intents_ack,
             canonical::hash_value(&ctx_a).unwrap()

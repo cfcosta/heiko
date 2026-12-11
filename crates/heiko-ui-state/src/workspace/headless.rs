@@ -15,9 +15,10 @@ use std::{
 
 use heiko_agent::{event::RunEvent, tool::RunId};
 use heiko_crdt::{
+    Hash,
     dot::{DotContext, HlcClock, ReplicaId},
     merkle::{NibblePrefix, NodeSummary, RootDigest},
-    sync::Domain,
+    sync::{Domain, MerkleChunk, VerifiedReconciler},
 };
 use heiko_ui_plugin::{
     ProjectId,
@@ -430,15 +431,97 @@ pub struct Applied {
     pub events: Vec<WorkspaceEvent>,
 }
 
-/// Output of applying a host [`HostUpdate::MerkleReply`] on a phone workspace.
+/// Staged, generation-pinned Class B Merkle reconciliation session (issues
+/// #78 and #79).
+///
+/// Keeps all in-flight deletions, verified summaries, and fetched leaf bytes
+/// isolated from [`HeadlessWorkspace::synced`] and [`HeadlessWorkspace::views`]
+/// until all three Class B domains (`Catalog`, `Runs`, `Views`) converge to
+/// the advertised `target` roots and decode cleanly.
+struct ClassBReconcileSession {
+    generation: u64,
+    target: RootDigest,
+    catalog: VerifiedReconciler,
+    runs: VerifiedReconciler,
+    views: VerifiedReconciler,
+    /// True if live streamed Class B `HostUpdate`s mutated local state while
+    /// this pinned round was in flight (prevents rolling back newer updates).
+    live_stream_mutated: bool,
+}
+
+impl ClassBReconcileSession {
+    fn new(local: ClassBMerkle, generation: u64, target: RootDigest) -> Self {
+        Self {
+            generation,
+            target,
+            catalog: VerifiedReconciler::new(local.catalog, target.catalog),
+            runs: VerifiedReconciler::new(local.runs, target.runs),
+            views: VerifiedReconciler::new(local.views, target.views),
+            live_stream_mutated: false,
+        }
+    }
+
+    fn target_root(&self, domain: Domain) -> Hash {
+        match domain {
+            Domain::Catalog => self.target.catalog,
+            Domain::Runs => self.target.runs,
+            Domain::Views => self.target.views,
+        }
+    }
+
+    fn reconciler_mut(&mut self, domain: Domain) -> &mut VerifiedReconciler {
+        match domain {
+            Domain::Catalog => &mut self.catalog,
+            Domain::Runs => &mut self.runs,
+            Domain::Views => &mut self.views,
+        }
+    }
+
+    fn initial_probes(&self) -> Vec<PhoneUp> {
+        let mut ups = Vec::new();
+        for (domain, rec) in [
+            (Domain::Catalog, &self.catalog),
+            (Domain::Runs, &self.runs),
+            (Domain::Views, &self.views),
+        ] {
+            let prefixes = rec.initial_probes();
+            if !prefixes.is_empty() {
+                ups.push(PhoneUp::MerkleProbe {
+                    generation: self.generation,
+                    domain,
+                    target_root: self.target_root(domain),
+                    prefixes,
+                });
+            }
+        }
+        ups
+    }
+
+    fn is_converged(&self) -> bool {
+        self.catalog.is_converged()
+            && self.runs.is_converged()
+            && self.views.is_converged()
+    }
+
+    fn finish(self) -> Result<ClassBMerkle, heiko_crdt::MerkleVerifyError> {
+        Ok(ClassBMerkle {
+            catalog: self.catalog.finish()?,
+            runs: self.runs.finish()?,
+            views: self.views.finish()?,
+        })
+    }
+}
+
+/// Output of applying a host [`HostUpdate::MerkleReply`] or
+/// [`HostUpdate::MerklePut`] on a phone workspace.
 #[derive(Debug, Default)]
 pub struct MerkleReplyApplied {
     /// Follow-up [`PhoneUp::MerkleProbe`] / [`PhoneUp::MerkleFetch`] messages
     /// to send back to the host.
     pub ups: Vec<PhoneUp>,
-    /// Derived [`WorkspaceEvent`]s produced when stale local keys were pruned.
+    /// Derived [`WorkspaceEvent`]s produced when an atomic generation published.
     pub events: Vec<WorkspaceEvent>,
-    /// Whether pruning stale keys mutated local replica state.
+    /// Whether an atomic coherent generation was published to local state.
     pub mutated: bool,
 }
 
@@ -481,6 +564,10 @@ pub struct HeadlessWorkspace {
     composer_draft_shown: String,
     /// The collaborative draft key the composer holds.
     composer_draft_key_loaded: Option<String>,
+    /// Active staged Class B Merkle reconciliation session, if any.
+    merkle_session: Option<ClassBReconcileSession>,
+    /// Highest host Class B generation confirmed/published on this replica.
+    confirmed_generation: u64,
 }
 
 impl HeadlessWorkspace {
@@ -507,6 +594,8 @@ impl HeadlessWorkspace {
             fields: WorkspaceFields::default(),
             composer_draft_shown: String::new(),
             composer_draft_key_loaded: None,
+            merkle_session: None,
+            confirmed_generation: 0,
         };
         workspace.composer_draft_key_loaded = workspace.composer_draft_key();
         workspace
@@ -567,6 +656,8 @@ impl HeadlessWorkspace {
         self.fields.composer.clear();
         self.composer_draft_shown.clear();
         self.composer_draft_key_loaded = None;
+        self.merkle_session = None;
+        self.confirmed_generation = 0;
         self.apply(&HostUpdate::Snapshot(Box::new(synced)), now)
             .events
     }
@@ -602,7 +693,15 @@ impl HeadlessWorkspace {
         self.fields.composer.clear();
         self.composer_draft_shown.clear();
         self.composer_draft_key_loaded = None;
+        self.merkle_session = None;
+        self.confirmed_generation = 0;
         self.sync_composer_draft();
+    }
+
+    /// Highest host Class B generation confirmed or atomically published on
+    /// this workspace.
+    pub fn confirmed_generation(&self) -> u64 {
+        self.confirmed_generation
     }
 
     /// Computes this phone workspace's BLAKE3 [`RootDigest`] over Class A CRDT
@@ -613,109 +712,170 @@ impl HeadlessWorkspace {
     }
 
     /// Compares this workspace's local [`RootDigest`] against a host
-    /// `RootHeartbeat` and returns any [`PhoneUp`] anti-entropy requests
-    /// needed to repair drifted Class A or Class B domains.
-    pub fn reconcile_heartbeat(&self, host_root: &RootDigest) -> Vec<PhoneUp> {
-        let local_root = self.root_digest();
+    /// `RootHeartbeat` pinned to `generation` and returns any [`PhoneUp`]
+    /// anti-entropy requests needed to repair drifted Class A or Class B
+    /// domains.
+    pub fn reconcile_heartbeat(
+        &mut self,
+        generation: u64,
+        host_root: &RootDigest,
+    ) -> Vec<PhoneUp> {
+        if generation < self.confirmed_generation {
+            return Vec::new();
+        }
+        let local_merkle = ClassBMerkle::from_synced(&self.synced, &self.views);
+        let local_root =
+            local_merkle.root_digest(&self.synced.crdt, &DotContext::new());
         let mut ups = Vec::new();
         if local_root.crdt_state != host_root.crdt_state {
             ups.push(PhoneUp::SyncClassA(Box::new(self.synced.crdt.clone())));
         }
-        if local_root.catalog != host_root.catalog {
-            ups.push(PhoneUp::MerkleProbe {
-                domain: Domain::Catalog,
-                prefixes: vec![NibblePrefix::root()],
-            });
+        if local_root.catalog == host_root.catalog
+            && local_root.runs == host_root.runs
+            && local_root.views == host_root.views
+        {
+            self.confirmed_generation =
+                self.confirmed_generation.max(generation);
+            self.merkle_session = None;
+            return ups;
         }
-        if local_root.runs != host_root.runs {
-            ups.push(PhoneUp::MerkleProbe {
-                domain: Domain::Runs,
-                prefixes: vec![NibblePrefix::root()],
-            });
+        if let Some(existing) = &self.merkle_session
+            && existing.generation == generation
+            && existing.target == *host_root
+            && !existing.live_stream_mutated
+        {
+            // Keep the in-flight session for this exact generation/root
+            // intact so pending deeper probes/fetches can complete.
+            return ups;
         }
-        if local_root.views != host_root.views {
-            ups.push(PhoneUp::MerkleProbe {
-                domain: Domain::Views,
-                prefixes: vec![NibblePrefix::root()],
-            });
-        }
+        let session =
+            ClassBReconcileSession::new(local_merkle, generation, *host_root);
+        ups.extend(session.initial_probes());
+        self.merkle_session = Some(session);
         ups
     }
 
-    /// Processes a host `MerkleReply` batch against this workspace's local
-    /// `ClassBMerkle`, pruning deleted keys immediately and returning follow-up
-    /// `MerkleProbe` / `MerkleFetch` requests.
+    /// Processes a host `MerkleReply` batch against the active generation-pinned
+    /// staged reconciler. Replies from superseded generations or failing
+    /// root-to-bytes verification are rejected without mutating visible state.
     pub fn apply_merkle_reply(
         &mut self,
+        generation: u64,
         domain: Domain,
+        target_root: Hash,
         answers: &[(NibblePrefix, NodeSummary)],
         now: u64,
     ) -> MerkleReplyApplied {
-        let mut merkle = ClassBMerkle::from_synced(&self.synced, &self.views);
-        let step = heiko_crdt::sync::reconcile_merkle_reply(
-            merkle.map_mut(domain),
-            answers,
-        );
-        let mut out = MerkleReplyApplied::default();
-        if !step.deleted_keys.is_empty() {
-            out.mutated = true;
-            out.events = self.apply_merkle_domain(domain, &merkle, now);
+        let Some(session) = &mut self.merkle_session else {
+            return MerkleReplyApplied::default();
+        };
+        if session.generation != generation
+            || session.target_root(domain) != target_root
+        {
+            return MerkleReplyApplied::default();
         }
+        let step = match session.reconciler_mut(domain).apply_reply(answers) {
+            Ok(step) => step,
+            Err(_) => {
+                self.merkle_session = None;
+                return MerkleReplyApplied::default();
+            }
+        };
+        let mut out = MerkleReplyApplied::default();
         if !step.next_probes.is_empty() {
             out.ups.push(PhoneUp::MerkleProbe {
+                generation,
                 domain,
+                target_root,
                 prefixes: step.next_probes,
             });
         }
         if !step.fetch_keys.is_empty() {
             out.ups.push(PhoneUp::MerkleFetch {
+                generation,
                 domain,
+                target_root,
                 keys: step.fetch_keys,
             });
         }
+        let (mutated, events) = self.try_publish_merkle_session(now);
+        out.mutated = mutated;
+        out.events = events;
         out
     }
 
-    /// Applies authoritative host leaf entries and deletions from `MerklePut`
-    /// to this workspace's Class B state.
+    /// Applies verified host leaf entries and/or oversize byte chunks from
+    /// `MerklePut` to the active generation-pinned staged reconciler, publishing
+    /// atomically once all Class B domains converge and decode cleanly.
+    #[allow(clippy::too_many_arguments)]
     pub fn apply_merkle_put(
         &mut self,
+        generation: u64,
         domain: Domain,
+        target_root: Hash,
         entries: Vec<(Vec<u8>, Vec<u8>)>,
+        chunks: &[MerkleChunk],
         deleted: &[Vec<u8>],
         now: u64,
-    ) -> Vec<WorkspaceEvent> {
-        let mut merkle = ClassBMerkle::from_synced(&self.synced, &self.views);
-        merkle.apply_put(domain, entries, deleted);
-        self.apply_merkle_domain(domain, &merkle, now)
+    ) -> MerkleReplyApplied {
+        let Some(session) = &mut self.merkle_session else {
+            return MerkleReplyApplied::default();
+        };
+        if session.generation != generation
+            || session.target_root(domain) != target_root
+        {
+            return MerkleReplyApplied::default();
+        }
+        if session
+            .reconciler_mut(domain)
+            .apply_put(&entries, chunks, deleted)
+            .is_err()
+        {
+            self.merkle_session = None;
+            return MerkleReplyApplied::default();
+        }
+        let (mutated, events) = self.try_publish_merkle_session(now);
+        MerkleReplyApplied {
+            ups: Vec::new(),
+            events,
+            mutated,
+        }
     }
 
-    fn apply_merkle_domain(
+    fn try_publish_merkle_session(
         &mut self,
-        domain: Domain,
-        merkle: &ClassBMerkle,
         now: u64,
-    ) -> Vec<WorkspaceEvent> {
-        match domain {
-            Domain::Views => {
-                if let Ok(views) = merkle.views_map() {
-                    self.views = views;
-                }
-                Vec::new()
-            }
-            Domain::Catalog | Domain::Runs => {
-                match merkle.to_synced(self.synced.crdt.clone()) {
-                    Ok(rebuilt) => {
-                        self.apply(
-                            &HostUpdate::Snapshot(Box::new(rebuilt)),
-                            now,
-                        )
-                        .events
-                    }
-                    Err(_) => Vec::new(),
-                }
-            }
+    ) -> (bool, Vec<WorkspaceEvent>) {
+        if !self
+            .merkle_session
+            .as_ref()
+            .is_some_and(ClassBReconcileSession::is_converged)
+        {
+            return (false, Vec::new());
         }
+        let session = self.merkle_session.take().expect("checked is_some");
+        let session_generation = session.generation;
+        if session_generation < self.confirmed_generation
+            || session.live_stream_mutated
+        {
+            return (false, Vec::new());
+        }
+        let Ok(merkle) = session.finish() else {
+            return (false, Vec::new());
+        };
+        let Ok(rebuilt_synced) = merkle.to_synced(self.synced.crdt.clone())
+        else {
+            return (false, Vec::new());
+        };
+        let Ok(rebuilt_views) = merkle.views_map() else {
+            return (false, Vec::new());
+        };
+        self.views = rebuilt_views;
+        let events = self
+            .apply(&HostUpdate::Snapshot(Box::new(rebuilt_synced)), now)
+            .events;
+        self.confirmed_generation = session_generation;
+        (true, events)
     }
 
     /// The replies of `run` the person has not seen: the run's pill.
@@ -827,6 +987,24 @@ impl HeadlessWorkspace {
 
     /// Applies what the host sent, at `now` on this device's clock.
     pub fn apply(&mut self, update: &HostUpdate, now: u64) -> Applied {
+        if let Some(session) = &mut self.merkle_session
+            && !matches!(
+                update,
+                HostUpdate::ClassADelta(_)
+                    | HostUpdate::RootHeartbeat { .. }
+                    | HostUpdate::MerkleReply { .. }
+                    | HostUpdate::MerklePut { .. }
+                    | HostUpdate::Alert { .. }
+                    | HostUpdate::Picture { .. }
+                    | HostUpdate::Pictures { .. }
+                    | HostUpdate::PluginReply { .. }
+                    | HostUpdate::Called { .. }
+                    | HostUpdate::PluginFetched { .. }
+                    | HostUpdate::ProjectWorkspaceFileDiff { .. }
+            )
+        {
+            session.live_stream_mutated = true;
+        }
         let known_runs = self.synced.runs.len();
         let sample_query = self.synced.catalog.store.sample_query.clone();
         let out = self.synced.apply_update(

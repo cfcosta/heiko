@@ -2,7 +2,7 @@
 //! phone may ask. The computer's side of phones is the heiko-phones
 //! plugin's.
 
-use heiko_crdt::{merkle::NibblePrefix, sync::Domain};
+use heiko_crdt::{Hash, merkle::NibblePrefix, sync::Domain};
 use serde::{Deserialize, Serialize};
 
 use crate::workspace::WorkspaceEvent;
@@ -12,14 +12,24 @@ use crate::workspace::WorkspaceEvent;
 pub enum PhoneUp {
     /// Something the person did on the phone, for the host.
     Event(WorkspaceEvent),
-    /// Interactive BLAKE3 Merkle probe over one Class B domain (ADR 0072 §6).
+    /// Interactive BLAKE3 Merkle probe over one Class B domain pinned to an
+    /// advertised host generation and root (ADR 0072 §6).
     MerkleProbe {
+        #[serde(default)]
+        generation: u64,
         domain: Domain,
+        #[serde(default, with = "heiko_crdt::canonical::bytes::hash")]
+        target_root: Hash,
         prefixes: Vec<NibblePrefix>,
     },
-    /// Fetch specific canonical leaf entries identified by Merkle diffing.
+    /// Fetch specific canonical leaf entries identified by Merkle diffing
+    /// against an advertised host generation and root.
     MerkleFetch {
+        #[serde(default)]
+        generation: u64,
         domain: Domain,
+        #[serde(default, with = "heiko_crdt::canonical::bytes::hash")]
+        target_root: Hash,
         #[serde(with = "heiko_crdt::canonical::bytes::vec_of_vecs")]
         keys: Vec<Vec<u8>>,
     },

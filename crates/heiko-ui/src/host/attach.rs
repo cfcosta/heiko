@@ -503,7 +503,7 @@ impl Mirrored {
                                     let ws = ws_hb
                                         .lock()
                                         .expect("headless workspace lock");
-                                    let reactor_guard = reactor_hb
+                                    let mut reactor_guard = reactor_hb
                                         .lock()
                                         .expect("mirror reactor");
                                     reactor_guard.heartbeat_feeds(&ws.synced)
@@ -556,20 +556,38 @@ pub fn answer_phone(
     emit: impl FnOnce(WorkspaceEvent),
 ) -> Option<HostUpdate> {
     match up {
-        PhoneUp::MerkleProbe { domain, prefixes } => {
+        PhoneUp::MerkleProbe {
+            generation,
+            domain,
+            target_root,
+            prefixes,
+        } => {
             let views = phones.views_for(device);
-            let answers = ClassBMerkle::from_synced(&ws.synced, &views)
-                .answer_probe(domain, &prefixes);
-            Some(HostUpdate::MerkleReply { domain, answers })
+            let merkle = ClassBMerkle::from_synced(&ws.synced, &views);
+            let answers = merkle.answer_probe(domain, &prefixes);
+            Some(HostUpdate::MerkleReply {
+                generation,
+                domain,
+                target_root,
+                answers,
+            })
         }
-        PhoneUp::MerkleFetch { domain, keys } => {
+        PhoneUp::MerkleFetch {
+            generation,
+            domain,
+            target_root,
+            keys,
+        } => {
             let views = phones.views_for(device);
             let (entries, deleted) =
                 ClassBMerkle::from_synced(&ws.synced, &views)
                     .answer_fetch(domain, &keys);
             Some(HostUpdate::MerklePut {
+                generation,
                 domain,
+                target_root,
                 entries,
+                chunks: Vec::new(),
                 deleted,
             })
         }
