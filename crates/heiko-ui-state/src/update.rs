@@ -59,6 +59,18 @@ pub enum HostUpdate {
         run: RunId,
         prs: usize,
     },
+    /// Shipping `run` failed after it was asked for, leaving its pull
+    /// request set as it was (ADR 0082): a merge the forge refused.
+    ShipFailed {
+        run: RunId,
+        error: String,
+    },
+    /// `run`'s newest commit in each repository it works in, by the
+    /// repository's name, after it committed (ADR 0082).
+    RunHeads {
+        run: RunId,
+        heads: std::collections::BTreeMap<String, String>,
+    },
     /// What landing a child run would do.
     LandingPreview {
         run: RunId,
@@ -311,6 +323,8 @@ impl HostUpdate {
             Self::PullRequest { .. } => "pull request",
             Self::PullRequestState { .. } => "pull request state",
             Self::PullRequestMerged { .. } => "pull request merged",
+            Self::ShipFailed { .. } => "ship failed",
+            Self::RunHeads { .. } => "run heads",
             Self::LandingPreview { .. } => "landing preview",
             Self::Forecast { .. } => "forecast",
             Self::Landed { .. } => "landed",

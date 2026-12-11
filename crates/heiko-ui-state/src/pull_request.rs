@@ -120,6 +120,27 @@ impl PrState {
     }
 }
 
+/// The revisions one repository's entry in a pull request set is bound to
+/// (ADR 0082): what it carries, where its branch is, and what its tests and
+/// checks ran on. Validation reads as current only while the revision it
+/// ran on is still the one it vouches for.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Revisions {
+    /// The run's commit this entry carries, in hex: the run's head when the
+    /// draft was written, then the last of the run's commits pushed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub revision: Option<String>,
+    /// The branch's head on the forge, once pushed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pushed: Option<String>,
+    /// The run's commit the tests in the description passed on.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tests_on: Option<String>,
+    /// The branch head the forge last reported checks for.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub checks_on: Option<String>,
+}
+
 /// An additional repository's pull request in a multi-repo run (ADR 0077).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RepoPullRequest {
@@ -141,6 +162,8 @@ pub struct RepoPullRequest {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub push_error: Option<String>,
     pub state: PrState,
+    #[serde(default)]
+    pub revisions: Revisions,
 }
 
 /// A local bookmark (`ship/<issue-or-slug>`) kept for a touched repository
@@ -190,6 +213,9 @@ pub struct PullRequest {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub push_error: Option<String>,
     pub state: PrState,
+    /// What the primary repository's entry is bound to (ADR 0082).
+    #[serde(default)]
+    pub revisions: Revisions,
     /// Additional GitHub repositories touched by this run (ADR 0077).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub siblings: Vec<RepoPullRequest>,

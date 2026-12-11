@@ -34,6 +34,7 @@ use crate::pull_request::{
     PullRequest,
     RepoPullRequest,
     Review,
+    Revisions,
 };
 
 /// Snapshot of `(repo_name -> run_head commit_id)` taken when a PR draft is
@@ -69,6 +70,26 @@ pub struct OpenPr {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub push_error: Option<String>,
     pub state: PrState,
+    /// The run's commit the tests in the description passed on (ADR 0082).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tests_on: Option<String>,
+    /// The branch head the forge last reported checks for (ADR 0082).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub checks_on: Option<String>,
+}
+
+impl OpenPr {
+    /// The revisions this pull request is bound to (ADR 0082): the last
+    /// of the run's commits pushed, the branch head, and what its tests
+    /// and checks ran on.
+    pub fn revisions(&self) -> Revisions {
+        Revisions {
+            revision: self.published_commits.last().cloned(),
+            pushed: (!self.head.is_empty()).then(|| self.head.clone()),
+            tests_on: self.tests_on.clone(),
+            checks_on: self.checks_on.clone(),
+        }
+    }
 }
 
 /// Per-repository shipping state persisted during a multi-repo ship so
@@ -100,6 +121,10 @@ pub struct RepoShipProgress {
     pub draft: bool,
     pub keep_pushing: bool,
     pub state: RepoShipState,
+    /// The run's commit the draft was written on, which its tests passed
+    /// on (ADR 0082).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tests_on: Option<String>,
 }
 
 impl RepoShipProgress {
@@ -119,6 +144,7 @@ impl RepoShipProgress {
                 draft: pr.draft,
                 push_error: pr.push_error.clone(),
                 state: pr.state.clone(),
+                revisions: pr.revisions(),
             },
             RepoShipState::Pending | RepoShipState::Pushed { .. } => {
                 RepoPullRequest {
@@ -135,6 +161,11 @@ impl RepoShipProgress {
                     draft: self.draft,
                     push_error: None,
                     state: PrState::Draft,
+                    revisions: Revisions {
+                        revision: self.tests_on.clone(),
+                        tests_on: self.tests_on.clone(),
+                        ..Revisions::default()
+                    },
                 }
             }
         }
@@ -197,6 +228,7 @@ impl ShippedRecord {
                 keep_pushing: first.keep_pushing,
                 push_error: first_view.push_error,
                 state: first_view.state,
+                revisions: first_view.revisions,
                 siblings: rest
                     .iter()
                     .map(RepoShipProgress::to_repo_pull_request)
@@ -236,6 +268,7 @@ impl ShippedRecord {
                     first.push_error.clone()
                 },
                 state: first_state,
+                revisions: first.revisions(),
                 siblings: rest
                     .iter()
                     .map(|pr| {
@@ -259,6 +292,7 @@ impl ShippedRecord {
                                 pr.push_error.clone()
                             },
                             state: st,
+                            revisions: pr.revisions(),
                         }
                     })
                     .collect(),
@@ -448,6 +482,7 @@ pub fn build_initial_progress(
             draft: as_draft,
             push_error: None,
             state: PrState::Creating,
+            revisions: draft.revisions.clone(),
         });
     }
     for sib in &draft.siblings {
@@ -477,6 +512,7 @@ pub fn build_initial_progress(
             draft: as_draft,
             keep_pushing,
             state: RepoShipState::Pending,
+            tests_on: target.revisions.tests_on,
         })
         .collect()
 }
@@ -1018,6 +1054,8 @@ impl<'a> ShippingCoordinator<'a> {
                     change,
                     published_commits,
                     push_error: None,
+                    tests_on: item.tests_on.clone(),
+                    checks_on: None,
                     state: PrState::Opened {
                         number: opened.number,
                         url: opened.url,
@@ -1323,6 +1361,7 @@ impl<'a> ShippingCoordinator<'a> {
                             if !status.head_sha.is_empty() {
                                 pr.head = status.head_sha;
                             }
+                            pr.checks_on = Some(pr.head.clone());
                             PrState::Opened {
                                 number: pr.number,
                                 url: pr.url.clone(),
@@ -1335,6 +1374,7 @@ impl<'a> ShippingCoordinator<'a> {
                     Err(_) => {
                         let checks =
                             forge.checks(&pr.forge_repo, &pr.head).await?;
+                        pr.checks_on = Some(pr.head.clone());
                         PrState::Opened {
                             number: pr.number,
                             url: pr.url.clone(),

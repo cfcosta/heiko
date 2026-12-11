@@ -18,6 +18,7 @@ pub mod queue;
 pub mod remote;
 pub mod route;
 pub mod setup;
+pub mod ship;
 pub mod stretch;
 pub mod titles;
 pub mod update;

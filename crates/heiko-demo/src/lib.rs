@@ -19,6 +19,7 @@ use heiko_ui_state::{
         PullRequest,
         RepoPullRequest,
         Review,
+        Revisions,
     },
     setup::{CloneState, RepoChoice, RepoClone, Setup, SetupStep},
     update::HostUpdate,
@@ -1087,12 +1088,43 @@ pub fn pull_request() -> PullRequest {
             draft: true,
             push_error: None,
             state: PrState::Draft,
+            revisions: Revisions {
+                revision: Some(PLUGINS_HEAD.into()),
+                tests_on: Some(PLUGINS_HEAD.into()),
+                ..Revisions::default()
+            },
         }],
         draft: true,
         keep_pushing: true,
         state: PrState::Draft,
+        revisions: Revisions {
+            revision: Some(AGENT_HEAD.into()),
+            tests_on: Some(AGENT_HEAD.into()),
+            ..Revisions::default()
+        },
         ..PullRequest::default()
     }
+}
+
+/// `retry-after`'s head in heiko-agent when its pull request was written.
+pub const AGENT_HEAD: &str = "3f2a91c0d4e18b7a6c55e0f3b2d19a8c7e6f5041";
+/// Its head in heiko-agent after a later turn.
+pub const AGENT_NEXT: &str = "9e1d47b2a0c3f6e58d7b4a1c2e9f0d3b6a5c8e71";
+/// Its head in heiko-plugins.
+pub const PLUGINS_HEAD: &str = "c41b8e2d9f7a0365b1e4d8c2a7f9e0b3d6c5a412";
+/// The pushed branch heads on GitHub: heiko-agent's first and second
+/// push, and heiko-plugins'.
+pub const AGENT_PUSHED: &str = "5b7c1d9e3f2a4b6c8d0e1f2a3b4c5d6e7f8a9b0c";
+pub const AGENT_REPUSHED: &str = "a8d3e6f1b4c7d0e2f5a8b1c4d7e0f3a6b9c2d5e8";
+pub const PLUGINS_PUSHED: &str = "e2f4a6b8c0d1e3f5a7b9c1d3e5f7a9b1c3d5e7f9";
+
+/// `retry-after`'s heads, by repository, with heiko-agent at `agent`.
+pub fn run_heads(agent: &str) -> std::collections::BTreeMap<String, String> {
+    [
+        ("heiko-agent".to_owned(), agent.to_owned()),
+        ("heiko-plugins".to_owned(), PLUGINS_HEAD.to_owned()),
+    ]
+    .into()
 }
 
 /// The opened pull request's state.
@@ -1119,7 +1151,21 @@ pub fn opened_pull_request() -> PullRequest {
             review: Review::Approved,
             mergeable: true,
         };
+        sibling.draft = false;
+        sibling.revisions.pushed = Some(PLUGINS_PUSHED.into());
+        sibling.revisions.checks_on = Some(PLUGINS_PUSHED.into());
     }
+    pr.revisions.pushed = Some(AGENT_PUSHED.into());
+    pr.revisions.checks_on = Some(AGENT_PUSHED.into());
+    pr
+}
+
+/// The set after a later turn pushed again to heiko-agent: its checks
+/// still speak for the first push, and its tests for the first head.
+pub fn repushed_pull_request() -> PullRequest {
+    let mut pr = opened_pull_request();
+    pr.revisions.revision = Some(AGENT_NEXT.into());
+    pr.revisions.pushed = Some(AGENT_REPUSHED.into());
     pr
 }
 

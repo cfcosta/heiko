@@ -303,7 +303,7 @@ fn active_route_title(s: &RuneShellState) -> String {
             Route::Issues { .. } => "Issues".to_owned(),
             Route::Issue { issue } => format!("Issues / {issue}"),
             Route::Plan(_) => "Plan".to_owned(),
-            Route::PullRequest(_) => "Pull request".to_owned(),
+            Route::PullRequest(_) => "Review & ship".to_owned(),
             Route::Compare { .. } => "Compare forks".to_owned(),
             Route::Plugin { plugin, page, .. } => {
                 format_plugin_route_title(plugin, page)

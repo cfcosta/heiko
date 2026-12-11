@@ -1233,7 +1233,8 @@ fn handle_workspace_event(
             });
         }
         WorkspaceEvent::MergePullRequest { run } => {
-            let (job_run, done_run) = (run.clone(), run.clone());
+            let (job_run, done_run, failed_run) =
+                (run.clone(), run.clone(), run.clone());
             spawn_host_job(
                 handler,
                 out,
@@ -1250,7 +1251,16 @@ fn handle_workspace_event(
                         HostUpdate::PullRequestMerged { run: done_run, prs },
                     );
                 },
-                alert_handler("Could not merge the pull requests"),
+                move |error, out| {
+                    send_update(
+                        out,
+                        HostUpdate::ShipFailed {
+                            run: failed_run,
+                            error: error.clone(),
+                        },
+                    );
+                    send_alert(out, "Could not merge the pull requests", error);
+                },
             );
         }
         WorkspaceEvent::Query { sql } => {
@@ -2362,6 +2372,17 @@ impl Host {
                         }
                     }
                     for run in targets {
+                        // The run committed: say where it is now, so its
+                        // validation is read against it (ADR 0082).
+                        if let Ok(heads) = host.run_heads(&run).await {
+                            send_update(
+                                &out,
+                                HostUpdate::RunHeads {
+                                    run: run.clone(),
+                                    heads,
+                                },
+                            );
+                        }
                         if !host.keeps_pushing(&run) {
                             continue;
                         }
@@ -2398,6 +2419,18 @@ impl Host {
                         for (run, pr) in shipped {
                             let should_watch =
                                 !pr.all_merged() && pr.total_prs() > 0;
+                            if should_watch
+                                && let Ok(heads) =
+                                    host_watch.run_heads(&run).await
+                            {
+                                send_update(
+                                    &out,
+                                    HostUpdate::RunHeads {
+                                        run: run.clone(),
+                                        heads,
+                                    },
+                                );
+                            }
                             send_update(
                                 &out,
                                 HostUpdate::PullRequest {

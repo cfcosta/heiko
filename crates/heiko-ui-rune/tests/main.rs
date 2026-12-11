@@ -4805,3 +4805,164 @@ fn turn_checkpoints_expose_per_turn_fork_and_surface_unavailable_errors() {
             .any(|t| t == "Forked from turn 1")
     );
 }
+
+/// Review & ship (ADR 0082), rendered: a finished run's link opens the
+/// screen, each step's one action is sent once, checks from an earlier
+/// push read stale and hold Merge back, and fresh checks offer Merge, on
+/// a desktop and a phone without overflow.
+#[test]
+fn review_and_ship_walks_a_finished_run_to_merge_with_bound_validation() {
+    use heiko_agent::{event::StopReason, tool::RunId};
+    use heiko_ui_state::{
+        pull_request::{Checks, PrState, PullRequest, Review, Revisions},
+        route::Route,
+        update::HostUpdate,
+        view::{RunStatus, RunView},
+        workspace::{WorkspaceEvent, headless::HeadlessWorkspace},
+    };
+
+    const HEAD: &str = "3f2a91c0d4e18b7a6c55e0f3b2d19a8c7e6f5041";
+    const FIRST_PUSH: &str = "5b7c1d9e3f2a4b6c8d0e1f2a3b4c5d6e7f8a9b0c";
+    const SECOND_PUSH: &str = "a8d3e6f1b4c7d0e2f5a8b1c4d7e0f3a6b9c2d5e8";
+
+    fn text_of(runner: &RuneScreenRunner, key: &str) -> Option<String> {
+        runner
+            .elements()
+            .into_iter()
+            .find(|el| el.key.as_deref() == Some(key))
+            .and_then(|el| el.text)
+    }
+
+    fn has(runner: &RuneScreenRunner, key: &str) -> bool {
+        runner
+            .elements()
+            .iter()
+            .any(|el| el.key.as_deref() == Some(key))
+    }
+
+    let id = RunId("retry-after".into());
+    let draft = PullRequest {
+        repo: "cfcosta/heiko".into(),
+        repo_name: "heiko".into(),
+        head: "heiko/retry-after".into(),
+        base: "main".into(),
+        mergeable: true,
+        title: "Honor retry-after".into(),
+        tests: Some("14 tests passed".into()),
+        keep_pushing: true,
+        state: PrState::Draft,
+        revisions: Revisions {
+            revision: Some(HEAD.into()),
+            tests_on: Some(HEAD.into()),
+            ..Revisions::default()
+        },
+        ..PullRequest::default()
+    };
+    let opened = |pushed: &str, checks_on: &str| {
+        let mut pr = draft.clone();
+        pr.state = PrState::Opened {
+            number: 142,
+            url: "https://github.com/cfcosta/heiko/pull/142".into(),
+            checks: Checks::Passed,
+            review: Review::Approved,
+            mergeable: true,
+        };
+        pr.revisions.pushed = Some(pushed.into());
+        pr.revisions.checks_on = Some(checks_on.into());
+        pr
+    };
+
+    for (width, height) in [(1440.0, 900.0), (390.0, 844.0)] {
+        let mut ws = HeadlessWorkspace::new(
+            heiko_crdt::dot::ReplicaId::from_bytes([9; 16]),
+        );
+        let mut run = RunView::new(id.clone(), "Retry after", "coder", "m");
+        run.status = RunStatus::Finished(StopReason::Stop);
+        ws.apply(&HostUpdate::Run(Box::new(run)), 1);
+        ws.apply(
+            &HostUpdate::RunHeads {
+                run: id.clone(),
+                heads: [("heiko".to_owned(), HEAD.to_owned())].into(),
+            },
+            2,
+        );
+        ws.navigate(Route::Run(id.clone()));
+        let mut runner = RuneScreenRunner::new(
+            RuneShellState::from_workspace(ws, width),
+            (width, height),
+        );
+        let push = |runner: &mut RuneScreenRunner, pr: PullRequest| {
+            runner.state_mut().apply_host_update(
+                &HostUpdate::PullRequest {
+                    run: id.clone(),
+                    pr: Box::new(pr),
+                },
+                3,
+            );
+            runner.invalidate();
+            runner.settle();
+        };
+
+        assert_eq!(
+            text_of(&runner, "run-review-stage").as_deref(),
+            Some("Ready for review")
+        );
+        runner.click("run-review-ship").expect("Review & ship link");
+        assert_eq!(
+            runner.state().route,
+            ShellRoute::PullRequest("retry-after".into())
+        );
+        assert!(runner.overflow_boxes().is_empty(), "{width}: review");
+
+        runner.click("ship-write").expect("Write pull request");
+        assert_eq!(
+            runner.state_mut().take_workspace_events(),
+            vec![WorkspaceEvent::PreparePullRequest { run: id.clone() }]
+        );
+        runner.invalidate();
+        runner.settle();
+        assert_eq!(text_of(&runner, "ship-stage").as_deref(), Some("Writing"));
+        assert!(!has(&runner, "ship-write"), "sent once");
+
+        push(&mut runner, draft.clone());
+        assert_eq!(text_of(&runner, "ship-stage").as_deref(), Some("Draft"));
+        assert_eq!(
+            text_of(&runner, "ship-freshness-0").as_deref(),
+            Some("current")
+        );
+        runner.click("ship-open").expect("Open pull request");
+        assert!(matches!(
+            runner.state_mut().take_workspace_events().as_slice(),
+            [WorkspaceEvent::CreatePullRequest { run, .. }] if *run == id
+        ));
+
+        // A later push: the checks still speak for the first head.
+        push(&mut runner, opened(SECOND_PUSH, FIRST_PUSH));
+        assert_eq!(
+            text_of(&runner, "ship-stage").as_deref(),
+            Some("In review")
+        );
+        assert_eq!(
+            text_of(&runner, "ship-freshness-1").as_deref(),
+            Some("stale, now a8d3e6f1")
+        );
+        assert!(has(&runner, "ship-blocker-0"));
+        assert!(!has(&runner, "ship-merge"));
+        assert!(runner.overflow_boxes().is_empty(), "{width}: stale");
+
+        push(&mut runner, opened(SECOND_PUSH, SECOND_PUSH));
+        assert_eq!(
+            text_of(&runner, "ship-stage").as_deref(),
+            Some("Ready to merge")
+        );
+        runner.click("ship-merge").expect("Merge");
+        assert_eq!(
+            runner.state_mut().take_workspace_events(),
+            vec![WorkspaceEvent::MergePullRequest { run: id.clone() }]
+        );
+        runner.invalidate();
+        runner.settle();
+        assert!(!has(&runner, "ship-merge"), "merge is sent once");
+        assert!(runner.overflow_boxes().is_empty(), "{width}: merging");
+    }
+}

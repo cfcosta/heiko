@@ -1,4 +1,4 @@
-//! Pull request, Plan, and Compare screens.
+//! Review & ship, Plan, and Compare screens.
 
 use heiko_agent::tool::RunId;
 use heiko_ui_kit_rune::{
@@ -11,6 +11,15 @@ use heiko_ui_state::{
     models::ModelChoice,
     pull_request::{Checks, PrCommit, PrState, Review},
     route::Route,
+    ship::{
+        Freshness,
+        STEPS,
+        ShipIntent,
+        Stage,
+        Validation,
+        ValidationKind,
+        short,
+    },
     view::{
         CodeState,
         DiffKind,
@@ -23,7 +32,7 @@ use heiko_ui_state::{
     },
     workspace::{WorkspaceEvent, replies},
 };
-use rune::{Color, El, col, hairline, row, text};
+use rune::{Color, El, col, row, text};
 
 use crate::{
     screens::page_shell,
@@ -688,153 +697,310 @@ pub(crate) fn plan_screen(
     page_shell(layout, "Plan", body, t)
 }
 
+fn card(t: &Theme) -> El {
+    col()
+        .w_full()
+        .min_w(0.0)
+        .padding(sp(3.5))
+        .gap(sp(2.0))
+        .radius(radius::CARD)
+        .fill(t.card)
+        .border(size::LINE, t.border)
+}
+
+/// The four steps, the one the stage is at bright, those behind it green.
+fn ship_steps(stage: Stage, t: &Theme) -> El {
+    let at = stage.step();
+    let mut steps = row()
+        .key("ship-steps")
+        .role("list")
+        .label(format!(
+            "{} of {}",
+            at.min(STEPS.len() - 1) + 1,
+            STEPS.len()
+        ))
+        .min_w(0.0)
+        .center_y()
+        .gap(sp(2.0));
+    for (n, name) in STEPS.iter().enumerate() {
+        if n > 0 {
+            steps = steps
+                .child(text("/").font(text_style(Type::LABEL)).color(t.dim));
+        }
+        let color = match n.cmp(&at) {
+            std::cmp::Ordering::Less => t.green,
+            std::cmp::Ordering::Equal => t.bright,
+            std::cmp::Ordering::Greater => t.dim,
+        };
+        steps = steps.child(
+            text(format!("{} {name}", n + 1))
+                .key(format!("ship-step-{n}"))
+                .font(text_style(Type::LABEL))
+                .color(color),
+        );
+    }
+    steps
+}
+
+fn freshness_display(freshness: &Freshness, t: &Theme) -> (String, Color) {
+    match freshness {
+        Freshness::Current => ("current".to_owned(), t.green),
+        Freshness::Stale { now } => {
+            (format!("stale, now {}", short(now)), t.change)
+        }
+        Freshness::Unknown => ("revision unknown".to_owned(), t.dim),
+    }
+}
+
+fn validation_row(n: usize, validation: &Validation, t: &Theme) -> El {
+    let (outcome, outcome_color) = match validation.kind {
+        ValidationKind::Tests => {
+            (validation.summary.clone().unwrap_or_default(), t.text_soft)
+        }
+        ValidationKind::Checks => {
+            let (label, color) = checks_display(validation.outcome, t);
+            (label.trim_start_matches("Checks: ").to_owned(), color)
+        }
+    };
+    let (fresh, fresh_color) = freshness_display(&validation.freshness, t);
+    let on = validation
+        .on
+        .as_deref()
+        .map_or_else(|| "-".to_owned(), |on| short(on).to_owned());
+    row()
+        .key(format!("ship-validation-{n}"))
+        .role("row")
+        .label(format!(
+            "{} {} {outcome} on {on}, {fresh}",
+            validation.repo,
+            validation.kind.label()
+        ))
+        .w_full()
+        .min_w(0.0)
+        .center_y()
+        .gap(sp(3.0))
+        .py(sp(1.0))
+        .border_sides([0.0, 0.0, size::LINE, 0.0], t.hairline)
+        .child(
+            text(&validation.repo)
+                .font(text_style(Type::PATH))
+                .color(t.accent_text)
+                .w(140.0)
+                .truncate(),
+        )
+        .child(
+            text(validation.kind.label())
+                .font(text_style(Type::LABEL))
+                .color(t.dim)
+                .w(64.0),
+        )
+        .child(
+            text(outcome)
+                .font(text_style(Type::BODY))
+                .color(outcome_color)
+                .truncate()
+                .grow(1.0)
+                .min_w(0.0),
+        )
+        .child(
+            text(format!("on {on}"))
+                .font(text_style(Type::COUNT))
+                .color(t.text_soft),
+        )
+        .child(
+            text(fresh)
+                .key(format!("ship-freshness-{n}"))
+                .font(text_style(Type::CAPTION))
+                .color(fresh_color),
+        )
+}
+
+fn ship_button(
+    run_id: &RunId,
+    intent: ShipIntent,
+    stage: Stage,
+    primary: bool,
+    sz: BtnSize,
+    t: &Theme,
+) -> El {
+    let key = match intent {
+        ShipIntent::Write => "ship-write",
+        ShipIntent::Open => "ship-open",
+        ShipIntent::Merge => "ship-merge",
+    };
+    let kind = if primary {
+        BtnKind::Primary
+    } else {
+        BtnKind::Secondary
+    };
+    let run = run_id.clone();
+    pieces::btn(intent.label(stage), kind, sz, t)
+        .key(key)
+        .focusable(true)
+        .on_press(move |state: &mut RuneShellState| {
+            state.update_workspace(|ws| ((), ws.ship(&run, intent)));
+        })
+}
+
+/// A run's Review & ship screen (ADR 0082): where its work stands from
+/// review to merge, the validation bound to the revision it ran on, and
+/// the one next step.
 pub(crate) fn pull_request_screen(
     s: &RuneShellState,
     run_id: &RunId,
     layout: ShellLayout,
     t: &Theme,
 ) -> El {
-    let (run_title, pr_opt) = s.with_workspace(|ws| {
+    let (run_title, pr_opt, view) = s.with_workspace(|ws| {
         let title = ws
             .synced
             .runs
             .iter()
             .find(|r| &r.id == run_id)
             .map(|r| r.title.clone())
-            .unwrap_or_else(|| "Pull request".to_owned());
+            .unwrap_or_else(|| "Run".to_owned());
         let pr = ws.synced.pull_requests.get(run_id).cloned();
-        (title, pr)
+        (title, pr, ws.review_ship(run_id))
     });
 
-    let mut body = col().w_full().min_w(0.0).gap(sp(3.0));
     let sz = button_size(layout);
-    let mut buttons: Vec<El> = Vec::new();
+    let mut body = col().w_full().min_w(0.0).gap(sp(3.0));
 
-    if let Some(pr) = pr_opt {
-        let display_title = if pr.title.is_empty() {
-            run_title.clone()
-        } else {
-            pr.title.clone()
-        };
+    let display_title = pr_opt
+        .as_ref()
+        .map(|pr| pr.title.clone())
+        .filter(|title| !title.is_empty())
+        .unwrap_or_else(|| run_title.clone());
+    let mut header = col()
+        .key("ship-header")
+        .w_full()
+        .min_w(0.0)
+        .gap(sp(2.0))
+        .child(
+            text(&display_title)
+                .font(text_style(Type::SECTION))
+                .color(t.bright)
+                .wrap(),
+        );
+    if let Some(pr) = &pr_opt {
         let repo_display = if pr.repo_name.is_empty() {
             pr.repo.as_str()
         } else {
             pr.repo_name.as_str()
         };
-        let branch_line =
-            format!("{repo_display} ({} -> {})", pr.head, pr.base);
-        let (state_text, state_color) = pr_state_badge(&pr.state, t);
-
-        let mut header_card = col()
-            .w_full()
-            .min_w(0.0)
-            .padding(sp(4.0))
-            .gap(sp(2.0))
-            .radius(radius::CARD)
-            .fill(t.card)
-            .border(size::LINE, t.border)
-            .child(
-                text(&display_title)
-                    .font(text_style(Type::SECTION))
-                    .color(t.bright)
-                    .wrap(),
-            )
-            .child(
-                text(branch_line)
-                    .font(text_style(Type::PATH))
-                    .color(t.accent_text)
-                    .wrap(),
-            );
-
-        let mut status_row = row().w_full().min_w(0.0).center_y().gap(sp(2.0));
-        status_row = status_row.child(
-            text(state_text)
-                .font(text_style(Type::LABEL))
-                .color(state_color),
+        header = header.child(
+            text(format!("{repo_display} ({} -> {})", pr.head, pr.base))
+                .font(text_style(Type::PATH))
+                .color(t.accent_text)
+                .wrap(),
         );
-        if let PrState::Opened { checks, review, .. } = &pr.state {
-            let (checks_text, checks_color) = checks_display(*checks, t);
-            status_row = status_row
-                .child(
-                    text(checks_text)
-                        .font(text_style(Type::LABEL))
-                        .color(checks_color),
-                )
-                .child(
-                    text(review_display(*review))
-                        .font(text_style(Type::CAPTION))
-                        .color(t.muted)
-                        .truncate()
-                        .grow(1.0)
-                        .min_w(0.0),
-                );
-        }
-        header_card = header_card.child(status_row);
+    }
+    let mut stage_row = row()
+        .w_full()
+        .min_w(0.0)
+        .center_y()
+        .gap(sp(3.0))
+        .child(ship_steps(view.stage, t))
+        .child(
+            text(view.stage.label())
+                .key("ship-stage")
+                .font(text_style(Type::LABEL))
+                .color(match view.stage {
+                    Stage::Ready | Stage::Merged => t.green,
+                    Stage::Failed | Stage::Closed => t.red,
+                    _ => t.text_soft,
+                }),
+        );
+    if let Some(pr) = &pr_opt
+        && let PrState::Opened { review, .. } = &pr.state
+    {
+        stage_row = stage_row.child(
+            text(review_display(*review))
+                .font(text_style(Type::CAPTION))
+                .color(t.muted)
+                .truncate()
+                .min_w(0.0),
+        );
+    }
+    header = header.child(stage_row);
+    if let Some(pr) = &pr_opt
+        && !pr.summary.is_empty()
+    {
+        header = header.child(
+            text(&pr.summary)
+                .font(text_style(Type::BODY))
+                .color(t.text_soft)
+                .wrap(),
+        );
+    }
+    body = body.child(header);
 
-        if !pr.summary.is_empty() {
-            header_card = header_card.child(
-                text(&pr.summary)
+    if let Some(error) = &view.error {
+        body = body.child(left_rule_strip(
+            t.red,
+            text(error)
+                .key("ship-error")
+                .font(text_style(Type::BODY))
+                .color(t.red)
+                .wrap(),
+            t,
+        ));
+    }
+    if !view.blockers.is_empty() {
+        let mut list =
+            col().key("ship-blockers").w_full().min_w(0.0).gap(sp(1.0));
+        for (n, blocker) in view.blockers.iter().enumerate() {
+            list = list.child(
+                text(blocker)
+                    .key(format!("ship-blocker-{n}"))
                     .font(text_style(Type::BODY))
                     .color(t.text_soft)
                     .wrap(),
             );
         }
-        if let Some(tests) = &pr.tests
-            && !tests.is_empty()
-        {
-            header_card = header_card.child(
-                text(tests)
-                    .font(text_style(Type::CAPTION))
-                    .color(t.green)
+        body = body.child(left_rule_strip(t.change, list, t));
+    }
+
+    if !view.validations.is_empty() {
+        let mut validation = col()
+            .key("ship-validation")
+            .w_full()
+            .min_w(0.0)
+            .gap(sp(1.0))
+            .child(pieces::sub_heading("Validation", t));
+        for (n, item) in view.validations.iter().enumerate() {
+            validation = validation.child(validation_row(n, item, t));
+        }
+        body = body.child(validation);
+    }
+
+    if let Some(pr) = &pr_opt {
+        let short_body = pr.short_body();
+        if !short_body.is_empty() {
+            body = body.child(
+                text(short_body)
+                    .font(text_style(Type::BODY))
+                    .color(t.text)
                     .wrap(),
             );
         }
-        let short = pr.short_body();
-        if !short.is_empty() {
-            header_card =
-                header_card.child(hairline(t.hairline).w_full()).child(
-                    text(short)
-                        .font(text_style(Type::BODY))
-                        .color(t.text)
-                        .wrap(),
-                );
-        }
-        body = body.child(header_card);
-
         if !pr.commits.is_empty() {
-            let mut commits_card = col()
-                .w_full()
-                .min_w(0.0)
-                .padding(sp(3.5))
-                .gap(sp(2.0))
-                .radius(radius::CARD)
-                .fill(t.card)
-                .border(size::LINE, t.border)
-                .child(
-                    text(format!("Commits ({})", pr.commits.len()))
-                        .font(text_style(Type::CAPTION))
-                        .color(t.dim),
-                );
+            let mut commits_card = card(t).child(
+                text(format!("Commits ({})", pr.commits.len()))
+                    .font(text_style(Type::CAPTION))
+                    .color(t.dim),
+            );
             for commit in &pr.commits {
                 commits_card = commits_card.child(commit_row(commit, t));
             }
             body = body.child(commits_card);
         }
-
         if !pr.siblings.is_empty() {
-            let mut siblings_card = col()
-                .w_full()
-                .min_w(0.0)
-                .padding(sp(3.5))
-                .gap(sp(2.0))
-                .radius(radius::CARD)
-                .fill(t.card)
-                .border(size::LINE, t.border)
-                .child(
-                    text("Additional repositories")
-                        .font(text_style(Type::CAPTION))
-                        .color(t.dim),
-                );
+            let mut siblings_card = card(t).child(
+                text("Additional repositories")
+                    .font(text_style(Type::CAPTION))
+                    .color(t.dim),
+            );
             for sib in &pr.siblings {
                 let sib_repo = if sib.repo_name.is_empty() {
                     sib.repo.as_str()
@@ -881,89 +1047,32 @@ pub(crate) fn pull_request_screen(
             }
             body = body.child(siblings_card);
         }
+    }
 
-        if let Some((_, url)) = pr.state.number_and_url() {
-            let gh_url = url.to_owned();
-            buttons.push(
-                pieces::btn("Open on GitHub", BtnKind::Primary, sz, t)
-                    .key("pr-github-btn")
-                    .focusable(true)
-                    .on_press(move |state: &mut RuneShellState| {
-                        state.push_desktop_action(DesktopAction::OpenUrl(
-                            gh_url.clone(),
-                        ));
-                    }),
-            );
-        } else {
-            let open_run_id = run_id.clone();
-            let pr_title = display_title;
-            let pr_body = pr.body.clone();
-            let pr_draft = pr.draft;
-            let pr_keep_pushing = pr.keep_pushing;
-            buttons.push(
-                pieces::btn("Open pull request", BtnKind::Primary, sz, t)
-                    .key("pr-open-btn")
-                    .focusable(true)
-                    .on_press(move |state: &mut RuneShellState| {
-                        state.pending_workspace_events.push(
-                            WorkspaceEvent::CreatePullRequest {
-                                run: open_run_id.clone(),
-                                title: pr_title.clone(),
-                                body: pr_body.clone(),
-                                draft: pr_draft,
-                                keep_pushing: pr_keep_pushing,
-                                reviewers: Vec::new(),
-                                sibling_edits: Vec::new(),
-                            },
-                        );
-                    }),
-            );
-        }
-    } else {
-        body = body.child(
-            col()
-                .w_full()
-                .min_w(0.0)
-                .padding(sp(4.0))
-                .gap(sp(2.0))
-                .radius(radius::CARD)
-                .fill(t.card)
-                .border(size::LINE, t.border)
-                .child(
-                    text(&run_title)
-                        .font(text_style(Type::SECTION))
-                        .color(t.bright)
-                        .wrap(),
-                )
-                .child(
-                    text("Ready to open a pull request for this run.")
-                        .font(text_style(Type::BODY))
-                        .color(t.text_soft)
-                        .wrap(),
-                ),
-        );
-        let open_run_id = run_id.clone();
-        let pr_title = run_title;
+    let mut buttons: Vec<El> = view
+        .actions
+        .iter()
+        .enumerate()
+        .map(|(n, intent)| {
+            ship_button(run_id, *intent, view.stage, n == 0, sz, t)
+        })
+        .collect();
+    if let Some((_, url)) =
+        pr_opt.as_ref().and_then(|pr| pr.state.number_and_url())
+        && !url.is_empty()
+    {
+        let gh_url = url.to_owned();
         buttons.push(
-            pieces::btn("Open pull request", BtnKind::Primary, sz, t)
-                .key("pr-open-btn")
+            pieces::btn("Open on GitHub", BtnKind::Secondary, sz, t)
+                .key("pr-github-btn")
                 .focusable(true)
                 .on_press(move |state: &mut RuneShellState| {
-                    state.pending_workspace_events.push(
-                        WorkspaceEvent::CreatePullRequest {
-                            run: open_run_id.clone(),
-                            title: pr_title.clone(),
-                            body: String::new(),
-                            draft: true,
-                            keep_pushing: true,
-                            reviewers: Vec::new(),
-                            sibling_edits: Vec::new(),
-                        },
-                    );
+                    state.push_desktop_action(DesktopAction::OpenUrl(
+                        gh_url.clone(),
+                    ));
                 }),
         );
     }
-
     let back_run_id = run_id.clone();
     buttons.push(
         pieces::btn("Back to run", BtnKind::Secondary, sz, t)
@@ -975,5 +1084,5 @@ pub(crate) fn pull_request_screen(
     );
 
     body = body.child(action_bar(layout, buttons));
-    page_shell(layout, "Pull request", body, t)
+    page_shell(layout, "Review & ship", body, t)
 }

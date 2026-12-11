@@ -2289,6 +2289,14 @@ fn workspace_run_screen(
                 .color(t.dim),
         );
     }
+    let review = s.with_workspace(|ws| {
+        let pr = ws.synced.pull_requests.get(&run.id);
+        heiko_ui_state::ship::offers_review(&run, pr)
+            .then(|| ws.review_ship(&run.id))
+    });
+    if let Some(review) = review {
+        run_head = run_head.child(review_ship_link(&run.id, &review, t));
+    }
 
     let mut feed_items: Vec<El> = Vec::new();
     for (idx, item) in run.items.iter().enumerate() {
@@ -3054,6 +3062,39 @@ fn render_fallback_tool_body(fb: &FallbackToolBody, t: &Theme) -> El {
         );
     }
     sections
+}
+
+/// The run's way to its Review & ship screen (ADR 0082), with where its
+/// work stands.
+fn review_ship_link(
+    run: &heiko_agent::tool::RunId,
+    review: &heiko_ui_state::ship::ReviewShip,
+    t: &Theme,
+) -> El {
+    let to = run.clone();
+    row()
+        .w_full()
+        .min_w(0.0)
+        .center_y()
+        .gap(sp(3.0))
+        .child(
+            pieces::rule_link("Review & ship", t)
+                .key("run-review-ship")
+                .role("link")
+                .label("Review & ship")
+                .focusable(true)
+                .on_press(move |state: &mut RuneShellState| {
+                    state.navigate_workspace(
+                        heiko_ui_state::route::Route::PullRequest(to.clone()),
+                    );
+                }),
+        )
+        .child(
+            text(review.stage.label())
+                .key("run-review-stage")
+                .font(text_style(Type::LABEL))
+                .color(t.dim),
+        )
 }
 
 fn render_live_tool_card(

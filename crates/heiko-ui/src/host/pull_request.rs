@@ -46,7 +46,19 @@ use crate::pull_request::{
     PrState,
     PullRequest,
     RepoPullRequest,
+    Revisions,
 };
+
+/// What a draft written for `repo` is bound to (ADR 0082): the run's head
+/// there when it was written, which the tests it reports passed on.
+fn draft_revisions(snapshot: &DraftSnapshot, repo: &str) -> Revisions {
+    let head = snapshot.get(repo).cloned().flatten();
+    Revisions {
+        revision: head.clone(),
+        tests_on: head,
+        ..Revisions::default()
+    }
+}
 
 /// SQLite plugin entry tag under which shipped PR sets and local
 /// bookmarks are persisted across restarts (ADR 0077).
@@ -502,6 +514,7 @@ impl Host {
                     body: answer,
                     keep_pushing: true,
                     state: PrState::Draft,
+                    revisions: draft_revisions(&draft_snapshot, &first.repo),
                     local_bookmarks,
                     ..PullRequest::default()
                 };
@@ -590,6 +603,7 @@ impl Host {
                 first_draft_flag = composed.draft;
                 first_keep_pushing = composed.keep_pushing;
             }
+            let revisions = draft_revisions(&draft_snapshot, &item.repo_name);
             drafted_repos.push(RepoPullRequest {
                 repo: item.forge_repo,
                 repo_name: item.repo_name,
@@ -604,6 +618,7 @@ impl Host {
                 draft: composed.draft,
                 push_error: None,
                 state: PrState::Draft,
+                revisions,
             });
         }
 
@@ -625,6 +640,7 @@ impl Host {
             keep_pushing: first_keep_pushing,
             push_error: None,
             state: PrState::Draft,
+            revisions: first.revisions,
             siblings,
             local_bookmarks,
         };
@@ -633,6 +649,23 @@ impl Host {
             .shipping
             .save_draft(draft.clone(), draft_snapshot);
         Ok(draft)
+    }
+
+    /// `run`'s newest commit in each repository it works in, by the
+    /// repository's name (ADR 0082). A repository where it has no head
+    /// is left out.
+    pub async fn run_heads(
+        &self,
+        run: &RunId,
+    ) -> anyhow::Result<std::collections::BTreeMap<String, String>> {
+        let (_, mounted) = self.mounted_slots_of(run).await?;
+        let mut heads = std::collections::BTreeMap::new();
+        for slot in &mounted {
+            if let Some(head) = slot.repository().await?.run_head(run).await? {
+                heads.insert(slot.name.clone(), head);
+            }
+        }
+        Ok(heads)
     }
 
     /// The draft written for `run`, if any.

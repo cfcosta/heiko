@@ -64,6 +64,7 @@ impl RunView {
             main_conflicts: None,
             forecast: None,
             landings: Vec::new(),
+            heads: Default::default(),
             unread_ends: Vec::new(),
         }
     }

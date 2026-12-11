@@ -150,6 +150,14 @@ pub struct RunView {
     /// Empty for a run of one repository.
     #[serde(default)]
     pub landings: Vec<RepoLanding>,
+    /// The run's newest commit in each repository it works in, by the
+    /// repository's name, in hex, as the host last said (ADR 0082): what a
+    /// pull request's validation is checked against.
+    #[serde(
+        default,
+        skip_serializing_if = "std::collections::BTreeMap::is_empty"
+    )]
+    pub heads: std::collections::BTreeMap<String, String>,
     /// What heiko steered the run with to tell it of a call's later end,
     /// until the run reads it: the steer it reads with these words draws
     /// nothing, as the call's row says the end ([`Self::call_ended`]).

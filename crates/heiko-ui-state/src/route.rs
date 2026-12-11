@@ -42,7 +42,8 @@ pub enum Route {
     /// A phone pairing with the heiko on a computer, or failing to reach
     /// it.
     Pair(PairStep),
-    /// A pull request from a run: the draft, then the opened one.
+    /// A run's Review & ship screen (ADR 0082): from review through its
+    /// pull request set to merge.
     PullRequest(RunId),
     /// Model settings: defaults, what the picker shows, what to ask about.
     Models,
@@ -202,7 +203,7 @@ impl Route {
             Self::Plan(_) => "Run plan",
             Self::Setup(step) => step.title(),
             Self::Pair(step) => step.title(),
-            Self::PullRequest(_) => "Pull request",
+            Self::PullRequest(_) => "Review & ship",
             Self::Models => "Models",
             Self::Repositories => "Repositories",
             Self::Workspace => "Workspace",

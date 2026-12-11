@@ -733,6 +733,13 @@ impl Replica<'_> {
             HostUpdate::PullRequestState { run, state } => {
                 self.set_pull_request_state(run, state.clone());
             }
+            HostUpdate::RunHeads { run, heads } => {
+                if let Some(view) =
+                    self.runs.iter_mut().find(|view| &view.id == run)
+                {
+                    view.heads = heads.clone();
+                }
+            }
             HostUpdate::PullRequestMerged { run, prs } => {
                 self.set_pull_request_merged(run, *prs);
             }
@@ -910,6 +917,7 @@ impl Replica<'_> {
             }
             HostUpdate::ProjectWorkspaceFileDiff { .. }
             | HostUpdate::Alert { .. }
+            | HostUpdate::ShipFailed { .. }
             | HostUpdate::Stopped(_)
             | HostUpdate::LandingPreview { .. }
             | HostUpdate::Dropped { result: Err(_), .. }

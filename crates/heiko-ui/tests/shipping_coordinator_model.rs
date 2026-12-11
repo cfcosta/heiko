@@ -971,6 +971,7 @@ async fn prepare_draft(
             draft: as_draft,
             push_error: None,
             state: PrState::Draft,
+            revisions: Default::default(),
         });
     }
 
@@ -1394,6 +1395,21 @@ fn multi_repo_shipping_coordinator_model(tc: TestCase) {
                             .unwrap_or_default();
                         let polled =
                             coord.poll_pull_requests(open_list).await.unwrap();
+                        // ADR 0082: checks the forge reported are bound to
+                        // the branch head they were reported for.
+                        for pr in &polled.open_list {
+                            if let PrState::Opened { .. } = pr.state {
+                                assert_eq!(
+                                    pr.checks_on.as_deref(),
+                                    Some(pr.head.as_str()),
+                                    "polled checks are bound to the head"
+                                );
+                                assert_eq!(
+                                    pr.revisions().checks_on,
+                                    pr.revisions().pushed,
+                                );
+                            }
+                        }
                         if polled.all_merged {
                             let had_unshipped = coord
                                 .unshipped_work(
@@ -1867,6 +1883,73 @@ fn rewriting_an_unpublished_tip_pushes_and_a_published_one_is_refused() {
             .find(|p| p.repo_name == "api")
             .unwrap();
         assert!(api.push_error.is_some());
+    });
+}
+
+/// Pin (ADR 0082): the checks the forge reported for a branch head stop
+/// vouching once a later turn pushes a new head, until the forge reports
+/// for the new one.
+#[test]
+fn checks_stay_bound_to_the_head_they_ran_on_across_a_push() {
+    let run = RunId("run-bound-checks".into());
+    let port = FakeShippingPort::new();
+    let coord = ShippingCoordinator::new(&port);
+
+    heiko_testing::block_on(async {
+        port.vcs("api").add_commit(1);
+        let draft = prepare_draft(&port, &run, false, true).await.unwrap();
+        let snap = coord.capture_draft_snapshot(&run).await.unwrap();
+        let ShipOutcome::Opened { record, .. } = coord
+            .ship_pull_requests(
+                &run,
+                ShipRequest {
+                    draft: &draft,
+                    title: &draft.title,
+                    body: &draft.body,
+                    as_draft: false,
+                    keep_pushing: true,
+                    reviewers: &[],
+                    sibling_edits: &[],
+                },
+                ShipResumeState {
+                    resuming: false,
+                    progress: Vec::new(),
+                    local_bookmarks: Vec::new(),
+                    saved_snapshot: snap,
+                },
+            )
+            .await
+            .unwrap()
+        else {
+            panic!("expected Opened");
+        };
+        assert_eq!(record.prs[0].checks_on, None, "nothing reported yet");
+
+        let polled = coord.poll_pull_requests(record.prs).await.unwrap();
+        let checked = polled.open_list[0].head.clone();
+        assert_eq!(
+            polled.open_list[0].checks_on.as_deref(),
+            Some(checked.as_str())
+        );
+
+        port.vcs("api").add_commit(2);
+        let pushed = coord
+            .push_later_commits(&run, polled.open_list, Vec::new())
+            .await
+            .unwrap();
+        assert!(pushed.any_pushed);
+        let after = pushed.open_list[0].revisions();
+        assert_ne!(after.pushed.as_deref(), Some(checked.as_str()));
+        assert_eq!(after.checks_on.as_deref(), Some(checked.as_str()));
+        assert_eq!(
+            after.revision,
+            pushed.open_list[0].published_commits.last().cloned()
+        );
+
+        let repolled =
+            coord.poll_pull_requests(pushed.open_list).await.unwrap();
+        let after = repolled.open_list[0].revisions();
+        assert_eq!(after.checks_on, after.pushed);
     });
 }
 

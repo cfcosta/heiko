@@ -869,6 +869,8 @@ mod tests {
             change: format!("chg-{number}"),
             published_commits: vec![format!("src-{number}")],
             push_error: None,
+            tests_on: None,
+            checks_on: None,
             state: heiko_ui_state::pull_request::PrState::Opened {
                 number,
                 url: format!("https://github.com/acme/api/pull/{number}"),
@@ -894,6 +896,7 @@ mod tests {
             commits: Vec::new(),
             draft: false,
             keep_pushing: true,
+            tests_on: None,
             state: if pushed {
                 super::super::shipping_coordinator::RepoShipState::Pushed {
                     head: "sha-pushed".into(),

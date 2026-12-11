@@ -346,6 +346,20 @@ pub static SCREENS: &[(&str, Screen)] = &[
         );
         let _ = ws.navigate(Route::PullRequest(run));
     }),
+    // Review & ship (ADR 0082)
+    ("ship-review", |ws, _| ship_at(ws, None, AGENT_HEAD)),
+    ("ship-draft", |ws, _| {
+        ship_at(ws, Some(pull_request()), AGENT_HEAD)
+    }),
+    ("ship-outdated", |ws, _| {
+        ship_at(ws, Some(pull_request()), AGENT_NEXT)
+    }),
+    ("ship-stale", |ws, _| {
+        ship_at(ws, Some(repushed_pull_request()), AGENT_NEXT)
+    }),
+    ("ship-ready", |ws, _| {
+        ship_at(ws, Some(opened_pull_request()), AGENT_HEAD)
+    }),
     // Issues
     ("issues", |ws, _| {
         let _ = ws.navigate(Route::Issues {
@@ -529,6 +543,35 @@ pub static SCREENS: &[(&str, Screen)] = &[
         });
     }),
 ];
+
+/// `retry-after` finished, with its heads at `agent` in heiko-agent, and
+/// `pr` as its pull request set, on its Review & ship screen.
+fn ship_at(ws: &mut HeadlessWorkspace, pr: Option<PullRequest>, agent: &str) {
+    ensure_retry_after(ws);
+    let run = run_id();
+    if let Some(view) = ws.synced.runs.iter_mut().find(|v| v.id == run) {
+        view.status = heiko_ui_state::view::RunStatus::Finished(
+            heiko_agent::event::StopReason::Stop,
+        );
+    }
+    let _ = ws.apply(
+        &HostUpdate::RunHeads {
+            run: run.clone(),
+            heads: run_heads(agent),
+        },
+        0,
+    );
+    if let Some(pr) = pr {
+        let _ = ws.apply(
+            &HostUpdate::PullRequest {
+                run: run.clone(),
+                pr: Box::new(pr),
+            },
+            0,
+        );
+    }
+    let _ = ws.navigate(Route::PullRequest(run));
+}
 
 fn ensure_retry_after(ws: &mut HeadlessWorkspace) {
     let id = run_id();

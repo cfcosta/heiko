@@ -213,7 +213,7 @@ impl ShellRoute {
             Self::NewRun => "New run",
             Self::Run(_) => "Run",
             Self::Plan(_) => "Run plan",
-            Self::PullRequest(_) => "Pull request",
+            Self::PullRequest(_) => "Review & ship",
             Self::Compare { .. } => "Compare forks",
             Self::Plugin { .. } => "Plugin",
             Self::History => "History",

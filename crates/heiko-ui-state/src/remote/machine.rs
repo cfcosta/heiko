@@ -174,6 +174,7 @@ pub fn persists_replica(update: &HostUpdate) -> bool {
         | HostUpdate::PullRequest { .. }
         | HostUpdate::PullRequestState { .. }
         | HostUpdate::PullRequestMerged { .. }
+        | HostUpdate::RunHeads { .. }
         | HostUpdate::Forecast { .. }
         | HostUpdate::Landed { .. }
         | HostUpdate::RepoForecast { .. }
@@ -205,6 +206,7 @@ pub fn persists_replica(update: &HostUpdate) -> bool {
         // Ephemeral UI notifications, transient RPC answers, or host-only
         // updates that do not mutate `PersistedReplica`:
         HostUpdate::Alert { .. }
+        | HostUpdate::ShipFailed { .. }
         | HostUpdate::Stopped(_)
         | HostUpdate::LandingPreview { .. }
         | HostUpdate::Dropped { result: Err(_), .. }
