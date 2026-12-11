@@ -1772,9 +1772,21 @@ impl RuneShellState {
                     return;
                 }
                 if self.workspace_backed {
-                    let (ws_route, target_run) = self.with_workspace(|ws| {
-                        (ws.route().clone(), ws.composer_target_run())
-                    });
+                    let (ws_route, target_run, target_ended) = self
+                        .with_workspace(|ws| {
+                            let target = ws.composer_target_run();
+                            let ended = target.as_ref().is_some_and(|id| {
+                                ws.synced
+                                    .runs
+                                    .iter()
+                                    .find(|r| &r.id == id)
+                                    .is_some_and(|r| r.ending.is_some())
+                            });
+                            (ws.route().clone(), target, ended)
+                        });
+                    if target_ended {
+                        return;
+                    }
                     if matches!(ws_route, Route::Inbox { .. })
                         && target_run.is_none()
                     {

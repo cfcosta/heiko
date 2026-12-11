@@ -3762,6 +3762,199 @@ fn run_transcript_and_inspector_surface_retries_and_terminal_errors_on_desktop_a
 }
 
 #[test]
+fn terminal_endings_property_refuse_submit_without_clearing_draft() {
+    use hegel::{TestCase, generators as gs};
+    use heiko_agent::{event::StopReason, tool::RunId as AgentRunId};
+    use heiko_ui_state::{
+        route::Route,
+        update::HostUpdate,
+        view::{Ending, RunStatus as ViewRunStatus, RunView},
+        workspace::WorkspaceEvent,
+    };
+
+    hegel::hegel(|tc: TestCase| {
+        let draft = tc.draw(
+            gs::text()
+                .alphabet("abcdefghijklmnopqrstuvwxyz0123456789 ")
+                .min_size(1)
+                .max_size(32),
+        );
+        if draft.trim().is_empty() {
+            return;
+        }
+        let ending = match tc.draw(gs::integers::<u8>().max_value(2)) {
+            0 => Ending::Merged { prs: 1 },
+            1 => Ending::Landed {
+                on: AgentRunId("parent-1".into()),
+                changes: 2,
+            },
+            _ => Ending::Dropped,
+        };
+
+        let run_id = AgentRunId("run-ended-prop".into());
+        let mut run = RunView::new(run_id.clone(), "Ended", "coder", "gpt-5.4");
+        run.status = ViewRunStatus::Finished(StopReason::Stop);
+        run.ending = Some(ending);
+
+        let mut state = RuneShellState::new_workspace(1440.0);
+        state.apply_host_update(&HostUpdate::Run(Box::new(run)), 1);
+        state.navigate_workspace(Route::Run(run_id));
+        state.take_workspace_events();
+        state.set_composer_text(draft.clone());
+
+        state.apply(ShellAction::SubmitPrompt);
+        let events = state.take_workspace_events();
+        assert!(
+            !events
+                .iter()
+                .any(|ev| matches!(ev, WorkspaceEvent::Say { .. })),
+            "terminal run must never emit WorkspaceEvent::Say"
+        );
+        assert_eq!(
+            state.composer.text, draft,
+            "terminal run must preserve draft text"
+        );
+    });
+}
+
+#[test]
+fn terminal_runs_replace_composer_with_next_action_while_normal_finished_run_keeps_it()
+{
+    use heiko_agent::{event::StopReason, tool::RunId as AgentRunId};
+    use heiko_ui_state::{
+        route::Route,
+        update::HostUpdate,
+        view::{Ending, RunStatus as ViewRunStatus, RunView},
+        workspace::WorkspaceEvent,
+    };
+
+    // 1. Merged via PullRequestMerged while a draft is open: composer replaced, draft preserved.
+    let merged_id = AgentRunId("run-merged-1".into());
+    let mut merged_run =
+        RunView::new(merged_id.clone(), "Merged PR", "coder", "gpt-5.4");
+    merged_run.status = ViewRunStatus::Finished(StopReason::Stop);
+    let mut state = RuneShellState::new_workspace(1440.0);
+    state.apply_host_update(&HostUpdate::Run(Box::new(merged_run)), 1);
+    state.navigate_workspace(Route::Run(merged_id.clone()));
+    state.set_composer_text("still typing follow-up");
+    state.take_workspace_events();
+
+    state.apply_host_update(
+        &HostUpdate::PullRequestMerged {
+            run: merged_id,
+            prs: 1,
+        },
+        2,
+    );
+    state.apply(ShellAction::SubmitPrompt);
+    assert!(
+        !state
+            .take_workspace_events()
+            .iter()
+            .any(|ev| matches!(ev, WorkspaceEvent::Say { .. }))
+    );
+    assert_eq!(state.composer.text, "still typing follow-up");
+
+    let mut runner = RuneScreenRunner::new(state, (1440.0, 900.0));
+    runner.settle();
+    assert!(
+        runner
+            .elements()
+            .iter()
+            .any(|el| el.key.as_deref() == Some("run-ended-bar"))
+    );
+    assert!(
+        !runner
+            .elements()
+            .iter()
+            .any(|el| el.key.as_deref() == Some("composer-input"))
+    );
+    runner
+        .click("run-ended-new-run-btn")
+        .expect("click New run on merged run");
+    assert_eq!(runner.state().route, ShellRoute::NewRun);
+
+    // 2. Landed run offers Open parent run and navigates to parent.
+    let parent_id = AgentRunId("run-parent-1".into());
+    let child_id = AgentRunId("run-landed-1".into());
+    let parent_run =
+        RunView::new(parent_id.clone(), "Parent", "coder", "gpt-5.4");
+    let mut child_run =
+        RunView::new(child_id.clone(), "Child", "coder", "gpt-5.4");
+    child_run.status = ViewRunStatus::Finished(StopReason::Stop);
+    child_run.ending = Some(Ending::Landed {
+        on: parent_id.clone(),
+        changes: 1,
+    });
+    let mut landed_state = RuneShellState::new_workspace(1440.0);
+    landed_state.apply_host_update(&HostUpdate::Run(Box::new(parent_run)), 1);
+    landed_state.apply_host_update(&HostUpdate::Run(Box::new(child_run)), 2);
+    landed_state.navigate_workspace(Route::Run(child_id));
+    let mut landed_runner =
+        RuneScreenRunner::new(landed_state, (1440.0, 900.0));
+    landed_runner.settle();
+    landed_runner
+        .click("run-ended-open-parent-btn")
+        .expect("click Open parent run on landed run");
+    assert_eq!(
+        landed_runner.state().route,
+        ShellRoute::Run("run-parent-1".into())
+    );
+
+    // 3. Dropped run replaces composer.
+    let dropped_id = AgentRunId("run-dropped-1".into());
+    let mut dropped_run =
+        RunView::new(dropped_id.clone(), "Dropped", "coder", "gpt-5.4");
+    dropped_run.status = ViewRunStatus::Finished(StopReason::Cancelled);
+    dropped_run.ending = Some(Ending::Dropped);
+    let mut dropped_state = RuneShellState::new_workspace(1440.0);
+    dropped_state.apply_host_update(&HostUpdate::Run(Box::new(dropped_run)), 1);
+    dropped_state.navigate_workspace(Route::Run(dropped_id));
+    let mut dropped_runner =
+        RuneScreenRunner::new(dropped_state, (1440.0, 900.0));
+    dropped_runner.settle();
+    assert!(
+        dropped_runner
+            .elements()
+            .iter()
+            .any(|el| el.key.as_deref() == Some("run-ended-bar"))
+    );
+    assert!(
+        !dropped_runner
+            .elements()
+            .iter()
+            .any(|el| el.key.as_deref() == Some("composer-input"))
+    );
+
+    // 4. Normal finished run (ending: None) keeps composer and sends follow-up.
+    let normal_id = AgentRunId("run-normal-1".into());
+    let mut normal_run =
+        RunView::new(normal_id.clone(), "Normal done", "coder", "gpt-5.4");
+    normal_run.status = ViewRunStatus::Finished(StopReason::Stop);
+    let mut normal_state = RuneShellState::new_workspace(1440.0);
+    normal_state.apply_host_update(&HostUpdate::Run(Box::new(normal_run)), 1);
+    normal_state.navigate_workspace(Route::Run(normal_id.clone()));
+    normal_state.set_composer_text("continue please");
+    normal_state.take_workspace_events();
+    let mut normal_runner =
+        RuneScreenRunner::new(normal_state, (1440.0, 900.0));
+    normal_runner.settle();
+    assert!(
+        normal_runner
+            .elements()
+            .iter()
+            .any(|el| el.key.as_deref() == Some("composer-input"))
+    );
+    normal_runner.state_mut().apply(ShellAction::SubmitPrompt);
+    let events = normal_runner.state_mut().take_workspace_events();
+    assert!(events.iter().any(|ev| matches!(
+        ev,
+        WorkspaceEvent::Say { run, text, .. }
+            if run == &normal_id && text == "continue please"
+    )));
+}
+
+#[test]
 fn tool_card_expand_toggle_property() {
     use hegel::{TestCase, generators as gs};
 

@@ -28,6 +28,7 @@ use heiko_ui_state::{
     plugins::{Origin, registry},
     route::Route,
     view::{
+        Ending,
         Item,
         RunStatus as ViewRunStatus,
         RunView,
@@ -1369,6 +1370,83 @@ fn render_transcript_notice(
     out
 }
 
+fn render_ended_run_bar(
+    ending: &Ending,
+    parent: Option<&heiko_agent::tool::RunId>,
+    is_phone: bool,
+    t: &Theme,
+) -> El {
+    let (headline, parent_target) = match ending {
+        Ending::Merged { .. } => (
+            "Merged. This run takes no more messages.",
+            None,
+        ),
+        Ending::Landed { on, .. } => (
+            "Landed on its parent. This run takes no more messages.",
+            Some(on.clone()),
+        ),
+        Ending::Dropped => (
+            "Dropped. This run takes no more messages.",
+            parent.cloned(),
+        ),
+    };
+
+    let mut actions = row().center_y().flex_wrap().gap(sp(2.0));
+    if let Some(parent_id) = parent_target {
+        actions = actions.child(
+            pieces::btn(
+                "Open parent run",
+                BtnKind::Secondary,
+                BtnSize::Small,
+                t,
+            )
+            .key("run-ended-open-parent-btn")
+            .on_press(move |state: &mut RuneShellState| {
+                state.navigate_workspace(Route::Run(parent_id.clone()));
+            }),
+        );
+    }
+    actions = actions.child(
+        pieces::btn("New run", BtnKind::Primary, BtnSize::Small, t)
+            .key("run-ended-new-run-btn")
+            .on_press(|state: &mut RuneShellState| {
+                state.navigate_workspace(Route::NewRun);
+            }),
+    );
+
+    let msg = text(headline)
+        .font(text_style(Type::CONTROL))
+        .color(t.text_soft)
+        .wrap_anywhere()
+        .shrink();
+
+    let inner = if is_phone {
+        col()
+            .w_full()
+            .min_w(0.0)
+            .gap(sp(2.5))
+            .child(msg)
+            .child(actions)
+    } else {
+        row()
+            .w_full()
+            .min_w(0.0)
+            .center_y()
+            .justify_between()
+            .gap(sp(3.0))
+            .child(el().grow(1.0).min_w(0.0).child(msg))
+            .child(actions)
+    };
+
+    col()
+        .key("run-ended-bar")
+        .w_full()
+        .min_w(0.0)
+        .pt(sp(3.0))
+        .border_sides([size::LINE, 0.0, 0.0, 0.0], t.hairline)
+        .child(inner)
+}
+
 /// Renders one ADR 0060 / ADR 0075 spine step directly on the continuous 1px vertical spine.
 fn render_spine_step(step: &SpineStep, is_phone: bool, t: &Theme) -> El {
     let hang = if is_phone { Hang::Phone } else { Hang::Feed };
@@ -2323,6 +2401,10 @@ fn workspace_run_screen(
                 if let Some((label, detail, is_error)) =
                     format_stop_notice(stop)
                 {
+                    // An ended run takes no more messages: keep the
+                    // reason, drop the hint to send one.
+                    let detail =
+                        detail.filter(|_| is_error || run.ending.is_none());
                     feed_items.push(render_transcript_notice(
                         &format!("transcript-stop-{idx}"),
                         &label,
@@ -2421,7 +2503,9 @@ fn workspace_run_screen(
             .next()
             .map(|(_, ans)| ans.placeholder);
     let replaced = drawn_point(s, points::COMPOSER, &at_run, thread_w);
-    let composer_inner = if !replaced.is_empty() {
+    let composer_inner = if let Some(ending) = &run.ending {
+        render_ended_run_bar(ending, run.origin.parent(), is_phone, t)
+    } else if !replaced.is_empty() {
         col().w_full().min_w(0.0).gap(sp(2.0)).children(replaced)
     } else {
         let placeholder =
