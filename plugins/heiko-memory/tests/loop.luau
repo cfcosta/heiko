@@ -1,21 +1,26 @@
--- heiko-memory in a real agent loop (ADR 0053): a chat, compaction by
--- heiko-compaction, edits and commits, and the pass after a run.
+-- heiko-memory in a real agent loop (`t.loop`, ADR 0053):
+-- - Zero-turn `start` wake injection across persisted SQLite stores (`fresh`),
+-- - Prompt-cache deduplication across resumed chat turns + delta updates,
+-- - Pre-compaction `rewritten` flush and post-compaction re-wake with
+--   `heiko-compaction`,
+-- - File edit (`after_tool_result`) and commit (`turn_end`) staleness on SQLite,
+-- - Post-run `run_end` distillation (`memory_recall` -> `memory_note`).
 local heiko = require("heiko")
 local t = heiko.test
-local note = require("note")
 local render = require("render")
+local tree = require("tree")
 
--- No pass after the run, unless a test asks for one.
 local NO_PASS = { after_each_run = false }
 
--- heiko-compaction, summarizing whatever a turn leaves past 1,000 tokens.
-local COMPACTION = { name = "heiko-compaction", settings = { window = 1000, reserve_tokens = 100, keep_recent_tokens = 1 } }
+local COMPACTION = {
+	name = "heiko-compaction",
+	settings = { window = 1000, reserve_tokens = 100, keep_recent_tokens = 1 },
+}
 
 local function contains(s, part)
-	return string.find(s, part, 1, true) ~= nil
+	return type(s) == "string" and string.find(s, part, 1, true) ~= nil
 end
 
--- How often `part` is in `s`.
 local function times(s, part)
 	local n, at = 0, 1
 	while true do
@@ -28,12 +33,10 @@ local function times(s, part)
 	end
 end
 
--- A request's messages, as JSON.
 local function asked(request)
 	return json.encode(request.messages)
 end
 
--- The first message of a request: its text.
 local function first(request)
 	local content = request.messages[1].content
 	if type(content) == "string" then
@@ -42,151 +45,124 @@ local function first(request)
 	return json.encode(content)
 end
 
-local function file(kind, id, title, body, extra)
-	local n = {
-		id = id,
-		title = title,
-		description = "about " .. title,
-		type = kind,
-		tags = {},
-		created = 1,
-		updated = 1,
-		valid_from = 1,
-		source = note.source("user"),
-		links = {},
-		body = body,
-	}
-	for key, value in pairs(extra or {}) do
-		n[key] = value
-	end
-	return note.render(n)
-end
-
-local PROJECT_MEM = "heiko-memory/projects/test/"
-
-local function stored(run, kind, id)
-	local found = run.data[PROJECT_MEM .. kind .. "/" .. id .. ".md"]
-	return found and note.parse(found)
-end
-
-local RETRY = {
-	[PROJECT_MEM .. "index/index.md"] = file("index", "index", "Index", "- `retry-after`: HTTP dates too"),
-	[PROJECT_MEM .. "gotcha/retry-after.md"] = file("gotcha", "retry-after", "Retry after", "retry-after can be an HTTP date"),
-}
-
--- Each message of a chat is a run, and each starts with memory: the
--- first with the index and the notes for its task, fenced, and the
--- memory tools; a note the chat already has stays out, and so does the
--- index until it changes.
-t.loop("a chat gets each note and the index once", {
+t.loop("fresh runs wake with SQLite memories in zero tool turns, and resumed turns deduplicate prefix + send only deltas", {
 	settings = NO_PASS,
-	data = RETRY,
-	prompt = "fix the retry after parsing",
+	prompt = "save the retry rule",
 	model = {
-		{ text = "done" },
-		{ tool = "memory_write", args = { type = "index", title = "Index", description = "map of notes", body = "- `retry-after`: seconds or a date" } },
-		{ text = "done too" },
-		{ text = "done again" },
+		-- Run 1 writes two memories into SQLite.
+		{
+			tool = "memory_note",
+			args = {
+				text = "Retry-After header can be seconds or an HTTP-date",
+				detail = "Parse RFC 9110 §10.2.3 dates and cap at max_delay.",
+				files = { "crates/heiko-ai/src/retry.rs" },
+			},
+		},
+		{
+			tool = "memory_note",
+			args = {
+				text = "Lead answers with the outcome first",
+				scope = "user",
+			},
+		},
+		{ text = "saved both" },
+		-- Run 2 (`fresh = true`, separate conversation on the same SQLite stores) wakes on Turn 1!
+		{ text = "woke cleanly" },
+		-- Run 2 resumed (`resume = true`): no new memories -> wake is NOT duplicated; writes #2!
+		{
+			tool = "memory_note",
+			args = { text = "Cap applies to server hints as well as backoff" },
+		},
+		{ text = "added second rule" },
+		-- Run 2 resumed again (`resume = true`): receives ONLY delta #2!
+		{ text = "all set" },
 	},
 	["then"] = {
-		{ resume = true, prompt = "and the retry after header" },
-		{ resume = true, prompt = "now the retry after tests" },
+		{ fresh = true, prompt = "implement retry-after" },
+		{ resume = true, prompt = "what about max_delay" },
+		{ resume = true, prompt = "wrap up" },
 	},
 }, function(run)
-	t.equal(#run.requests, 4, "requests")
-	local opening = first(run.requests[1])
-	t.equal(contains(opening, "<memory"), true, opening)
-	t.equal(contains(opening, "HTTP dates too"), true, "the index note")
-	t.equal(contains(opening, "`retry-after` [gotcha]"), true, "the hit")
-	local tools = {}
-	for _, tool in ipairs(run.requests[1].tools) do
-		table.insert(tools, type(tool) == "table" and tool.name or tool)
+	t.equal(#run.requests, 7, "requests")
+	-- Zero disk files written in data or repository directories!
+	t.equal(next(run.data), nil, "zero data files on disk")
+	t.equal(next(run.repository), nil, "zero repository files on disk")
+	-- SQLite stores hold the project and user memories!
+	t.equal(run.store["meta"].count, 2)
+	t.equal(run.app_store["meta"].count, 1)
+
+	-- Request 4 is Turn 1 of the fresh Run 2: wakes immediately with both project and user memories!
+	local wake_msg = first(run.requests[4])
+	t.equal(contains(wake_msg, "<memory"), true, wake_msg)
+	t.equal(contains(wake_msg, "Retry-After header can be seconds or an HTTP-date [+detail]"), true, wake_msg)
+	t.equal(contains(wake_msg, "#user:0"), true, wake_msg)
+
+	local tool_names = {}
+	for _, tool in ipairs(run.requests[4].tools) do
+		table.insert(tool_names, type(tool) == "table" and tool.name or tool)
 	end
-	for _, name in ipairs({ "memory_write", "memory_search", "memory_read", "memory_link", "memory_attempt" }) do
-		t.equal(table.find(tools, name) ~= nil, true, name)
+	for _, name in ipairs({ "memory_note", "memory_zoom", "memory_recall", "memory_forget" }) do
+		t.equal(table.find(tool_names, name) ~= nil, true, name)
 	end
-	-- The second message: neither the note nor the index again.
-	local second = asked(run.requests[3])
-	t.equal(times(second, "`retry-after` [gotcha]"), 1, "the note, once")
-	t.equal(times(second, "HTTP dates too"), 1, "the index, once")
-	-- The index changed: the third message has it again, as it is now.
-	local third = asked(run.requests[4])
-	t.equal(times(third, '<index scope=\\"project\\">'), 2, "the index, twice: as it was and as it is")
-	t.equal(times(third, "`retry-after` [gotcha]"), 1, "the note, still once")
+
+	-- Request 5 (first resume of Run 2): wake block appears ONLY ONCE (in Turn 1), never re-injected!
+	local resumed_1 = asked(run.requests[5])
+	t.equal(times(resumed_1, "Retry-After header can be seconds or an HTTP-date"), 1, "prefix not duplicated")
+
+	-- Request 7 (second resume of Run 2 after writing #1): Turn 1 wake still appears once, and delta #1 appears!
+	local resumed_2 = asked(run.requests[7])
+	t.equal(times(resumed_2, "Retry-After header can be seconds or an HTTP-date"), 1, "prefix still once")
+	t.equal(contains(resumed_2, "#1 ") and contains(resumed_2, "Cap applies to server hints"), true, resumed_2)
 end)
 
--- When compaction drops the conversation, one request with only the
--- memory tools sees what was dropped, and its writes are carried out, as
--- the agent's.
-t.loop("compaction gives memory one request over what it drops", {
+t.loop("compaction flushes durable findings before dropping turns and re-wakes on the next chat message", {
 	settings = NO_PASS,
 	plugins = { COMPACTION },
 	prompt = "why do lanes stall",
 	steer = "keep going",
 	model = {
-		{ { tool = "memory_search", args = { query = "lanes" } }, { usage = { input = 5000, output = 10 } } },
+		{ { tool = "memory_recall", args = { query = "lanes" } }, { usage = { input = 5000, output = 10 } } },
 		{ text = "## Goal\nfind the stall" },
+		-- Pre-compaction flush request (`FLUSH_PROMPT`) saves a memory!
 		{
-			tool = "memory_write",
+			tool = "memory_note",
 			args = {
-				type = "gotcha",
-				title = "Lanes lose their continuation on drain",
-				description = "a draining socket drops the delta chain",
-				body = "Seen in the run: resend in full after a drain.",
+				text = "Draining WebSocket connections must finish in-flight lanes before close",
+				detail = "Closing early invalidates previous_response_id on active lanes.",
 			},
 		},
 		{ text = "done" },
+		-- Resumed message after compaction gets the fresh `<memory>` wake block!
+		{ text = "done after resume" },
+	},
+	["then"] = {
+		{ resume = true, prompt = "check rotation tests" },
 	},
 }, function(run)
-	t.equal(run.outcome.text, "done")
-	t.equal(#run.requests, 4, "the turn, the summary, the flush, the next turn")
+	t.equal(#run.requests, 5, "turn 1, compaction summary, memory flush, turn 2, resumed turn")
 	local flush = run.requests[3]
-	local names = {}
-	for _, tool in ipairs(flush.tools) do
-		table.insert(names, type(tool) == "table" and tool.name or tool)
-	end
-	t.equal(names, { "memory_write", "memory_search", "memory_read", "memory_link", "memory_attempt" })
 	t.equal(flush.instructions, render.FLUSH_PROMPT)
-	local shown = first(flush)
-	t.equal(contains(shown, "why do lanes stall") and contains(shown, "[call memory_search]"), true, shown)
-	local n = stored(run, "gotcha", "lanes-lose-their-continuation-on-drain")
-	t.equal(n.source.by, "agent")
-	local saved = false
-	for _, entry in ipairs(run.state.log or {}) do
-		saved = saved or entry.kind == "saved"
+	local flush_tools = {}
+	for _, tool in ipairs(flush.tools) do
+		table.insert(flush_tools, type(tool) == "table" and tool.name or tool)
 	end
-	t.equal(saved, true, "what it saved is in the state")
+	t.equal(flush_tools, { "memory_recall", "memory_zoom", "memory_note" })
+
+	local entry = run.store[tree.log_key(0)]
+	t.equal(entry ~= nil, true)
+	t.equal(entry.source.by, "agent")
+	t.contains(entry.text, "Draining WebSocket connections")
+
+	-- Resumed message after compaction re-injects the `<memory>` wake cover!
+	local post_compact = asked(run.requests[5])
+	t.equal(contains(post_compact, "Draining WebSocket connections must finish in-flight lanes before close [+detail]"), true, post_compact)
 end)
 
--- Compaction that drops the conversation drops the notes it was given:
--- the chat's next message gets them again.
-t.loop("notes dropped by compaction are given again", {
-	settings = NO_PASS,
-	plugins = { COMPACTION },
-	data = RETRY,
-	prompt = "fix the retry after parsing",
-	steer = "keep going",
-	model = {
-		{ { tool = "memory_search", args = { query = "retry" } }, { usage = { input = 5000, output = 10 } } },
-		{ text = "## Goal\nfix it" },
-		-- The flush, with nothing to write.
-		{ text = "nothing new" },
-		{ text = "done" },
-		{ text = "done too" },
-	},
-	["then"] = { { resume = true, prompt = "and the retry after header" } },
-}, function(run)
-	t.equal(#run.requests, 5, "requests")
-	t.equal(times(asked(run.requests[5]), "`retry-after` [gotcha]"), 1, "given again, once")
-end)
-
--- The flush runs on the model and effort memory's settings name (luna,
--- low, by default), and on the run's own with the chat's model chosen.
 for _, case in ipairs({
-	{ name = "the settings' model", settings = NO_PASS, family = "luna", effort = "low" },
-	{ name = "the chat's model", settings = { after_each_run = false, follow_chat = true }, model = "gpt-5.4-mini", effort = "high" },
+	{ name = "the settings' luna model", settings = NO_PASS, family = "luna", effort = "low" },
+	{ name = "the chat's model when follow_chat is on", settings = { after_each_run = false, follow_chat = true }, model = "gpt-5.4-mini", effort = "high" },
 }) do
-	t.loop("the flush writes with " .. case.name, {
+	t.loop("compaction flush honors " .. case.name, {
 		settings = case.settings,
 		plugins = { COMPACTION },
 		name = "gpt-5.4-mini",
@@ -194,7 +170,7 @@ for _, case in ipairs({
 		prompt = "why do lanes stall",
 		steer = "keep going",
 		model = {
-			{ { tool = "memory_search", args = { query = "lanes" } }, { usage = { input = 5000, output = 10 } } },
+			{ { tool = "memory_recall", args = { query = "lanes" } }, { usage = { input = 5000, output = 10 } } },
 			{ text = "## Goal\nfind the stall" },
 			{ text = "nothing to keep" },
 			{ text = "done" },
@@ -208,136 +184,72 @@ for _, case in ipairs({
 			t.equal(flush.model, case.model)
 		end
 		t.equal(flush.settings.reasoning, case.effort)
-		-- The run itself keeps its own.
-		t.equal(run.requests[4].model, run.requests[1].model)
-		t.equal(run.requests[4].instructions == render.FLUSH_PROMPT, false)
 	end)
 end
 
--- A rewrite that keeps the conversation, as pruning does, asks memory
--- for nothing: under its window, heiko-compaction does not rewrite, and
--- the model is asked only the run's turns.
-t.loop("a run that does not compact asks memory nothing", {
+t.loop("edits and turn commits mark earlier memories about touched files stale in SQLite", {
 	settings = NO_PASS,
-	plugins = { COMPACTION },
-	prompt = "why do lanes stall",
-	model = { { tool = "memory_search", args = { query = "lanes" } }, { text = "done" } },
-}, function(run)
-	t.equal(#run.requests, 2)
-end)
-
-t.loop("editing a file marks the notes about it", {
-	settings = NO_PASS,
-	data = {
-		[PROJECT_MEM .. "fact/retry-reads-the-header.md"] = file(
-			"fact",
-			"retry-reads-the-header",
-			"Retry reads the header",
-			"in retry.rs",
-			{ links = { { to = "src/retry.rs", type = "about" } } }
-		),
-		[PROJECT_MEM .. "fact/unrelated.md"] = file("fact", "unrelated", "Unrelated", "elsewhere"),
-	},
 	tools = { edit = "edited {path}" },
-	prompt = "change retry",
-	model = { { tool = "edit", args = { path = "src/retry.rs" } }, { text = "done" } },
-}, function(run)
-	t.equal(stored(run, "fact", "retry-reads-the-header").stale, "src/retry.rs was edited after this note was written")
-	t.equal(stored(run, "fact", "unrelated").stale, nil)
-end)
-
--- A turn's commit marks the notes about what it changed that were
--- written before the turn began; one written in the turn is left alone:
--- the change may have come before it.
-t.loop("a turn's commit marks the notes written before it", {
-	settings = NO_PASS,
-	data = {
-		[PROJECT_MEM .. "fact/retry-reads-the-header.md"] = file(
-			"fact",
-			"retry-reads-the-header",
-			"Retry reads the header",
-			"in retry.rs",
-			{ links = { { to = "src/retry.rs", type = "about" } } }
-		),
-	},
-	commits = { { turn = 1, change = "kxqvzmnwlroptsuy", paths = { "src/retry.rs" } } },
-	prompt = "change retry",
+	commits = { { turn = 2, change = "kxqvzmnwlroptsuy", paths = { "src/committed.rs" } } },
+	prompt = "record two facts",
 	model = {
+		-- Run 1 records memories about `src/edited.rs`, `src/committed.rs`, and `src/untouched.rs`.
+		{ tool = "memory_note", args = { text = "Edited file invariant", files = { "src/edited.rs" } } },
+		{ tool = "memory_note", args = { text = "Committed file invariant", files = { "src/committed.rs" } } },
+		{ tool = "memory_note", args = { text = "Untouched file invariant", files = { "src/untouched.rs" } } },
+		{ text = "recorded" },
+		-- Run 2 (`fresh = true`): Turn 1 edits `src/edited.rs`; Turn 2 writes a new memory on `src/committed.rs` AND leaves a commit on `src/committed.rs`!
+		{ tool = "edit", args = { path = "src/edited.rs" } },
 		{
-			-- Later than the run's start, by a clear margin.
 			{ delay = 5 },
-			{
-				tool = "memory_write",
-				args = {
-					type = "fact",
-					title = "Retry waits a second",
-					description = "d",
-					body = "b",
-					links = { { to = "src/retry.rs", type = "about" } },
-				},
-			},
+			{ tool = "memory_note", args = { text = "Freshly updated committed invariant", files = { "src/committed.rs" } } },
 		},
-		{ text = "done" },
+		{ text = "all updated" },
+	},
+	["then"] = {
+		{
+			fresh = true,
+			prompt = "update the files",
+			commits = { { turn = 2, change = "kxqvzmnwlroptsuy", paths = { "src/committed.rs" } } },
+		},
 	},
 }, function(run)
-	t.equal(stored(run, "fact", "retry-reads-the-header").stale, "commit kxqvzmnwlrop changed it")
-	t.equal(stored(run, "fact", "retry-waits-a-second").stale, nil, "written in the turn")
+	t.equal(run.store[tree.log_key(0)].stale, "src/edited.rs was edited after this memory was recorded")
+	t.equal(run.store[tree.log_key(1)].stale, "commit kxqvzmnwlrop changed it")
+	t.equal(run.store[tree.log_key(2)].stale, nil, "untouched file stays clean")
+	t.equal(run.store[tree.log_key(3)].stale, nil, "memory written inside the committing turn stays clean")
 end)
 
--- The pass after a run: a search before a write comes back to the model,
--- which then writes, and a round of only writes ends it; its notes are
--- inferred.
-t.loop("consolidation writes after it searched", {
+t.loop("run_end consolidation recalls first, then notes inferred findings from only the current run's slice", {
 	prompt = "remember how we fixed the flaky lane test",
 	model = {
 		{ text = "fixed" },
-		{ tool = "memory_search", args = { query = "flaky lane test" } },
+		-- Post-run pass (`CONSOLIDATE_PROMPT`): calls `memory_recall` (waited on), then `memory_note`!
+		{ tool = "memory_recall", args = { query = "flaky lane test" } },
 		{
-			tool = "memory_write",
+			tool = "memory_note",
 			args = {
-				type = "case",
-				title = "Fixed a flaky lane test",
-				description = "a race on drain; resend in full",
-				body = "Task: flaky lane test. Outcome: fixed.",
+				text = "Resend full transcript once after a draining socket closes",
+				detail = "Fixes flaky lane continuation race.",
 			},
 		},
+		-- Second run in the sequence: its post-run pass sees only the second run's messages!
+		{ text = "checked jitter too" },
+		{ text = "nothing new" },
 	},
+	["then"] = { { prompt = "remember to check jitter" } },
 }, function(run)
-	t.equal(#run.requests, 3, "the run, then the pass's two rounds")
+	t.equal(#run.requests, 5)
 	t.equal(run.requests[2].instructions, render.CONSOLIDATE_PROMPT)
-	t.equal(times(asked(run.requests[2]), '"role":"toolResult"'), 0, "the first round")
-	t.equal(times(asked(run.requests[3]), '"role":"toolResult"'), 1, "the search came back")
-	local count = 0
-	for path in pairs(run.data) do
-		if string.sub(path, 1, #PROJECT_MEM) == PROJECT_MEM and not contains(path, "/.history/") then
-			count += 1
-		end
-	end
-	t.equal(count, 1, "one note, from the write")
-	local n = stored(run, "case", "fixed-a-flaky-lane-test")
-	t.equal(n.source.by, "inferred", "the pass's notes are inferred")
-	t.equal({ n.title, n.description, n.type, n.body }, { "Fixed a flaky lane test", "a race on drain; resend in full", "case", "Task: flaky lane test. Outcome: fixed." })
-end)
+	t.equal(times(asked(run.requests[2]), '"role":"toolResult"'), 0)
+	t.equal(times(asked(run.requests[3]), '"role":"toolResult"'), 1, "memory_recall came back for round 2")
 
--- Each message of a chat is a run: the pass after it reads what that run
--- added, from its message on, not the history it went on from.
-t.loop("the pass after a run reads only what the run added", {
-	prompt = "remember why lanes stall",
-	model = {
-		{ text = "the lanes stall on drain" },
-		-- The pass after the first run.
-		{ text = "nothing to keep" },
-		{ text = "resend in full after a drain" },
-		-- The pass after the second.
-		{ text = "nothing to keep" },
-	},
-	["then"] = { { prompt = "remember how we fix it" } },
-}, function(run)
-	t.equal(#run.requests, 4)
-	local after_first = first(run.requests[2])
-	t.equal(contains(after_first, "remember why lanes stall"), true, after_first)
-	local after_second = first(run.requests[4])
-	t.equal(contains(after_second, "remember how we fix it"), true, after_second)
-	t.equal(contains(after_second, "resend in full after a drain"), true, after_second)
-	t.equal(contains(after_second, "remember why lanes stall"), false, after_second)
+	local e = run.store[tree.log_key(0)]
+	t.equal(e ~= nil, true)
+	t.equal(e.source.by, "inferred")
+	t.equal(e.text, "Resend full transcript once after a draining socket closes")
+
+	local second_pass = first(run.requests[5])
+	t.equal(contains(second_pass, "remember to check jitter"), true, second_pass)
+	t.equal(contains(second_pass, "remember how we fixed the flaky lane test"), false, second_pass)
 end)

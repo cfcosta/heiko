@@ -1,6 +1,6 @@
 {
   "name": "heiko-memory",
-  "description": "Saves durable notes per repository and across projects, recalling relevant context when a new run starts.",
+  "description": "Keeps a chronological memory per project and across projects, waking each run with an age-decayed summary.",
   "uses": {
     "tools": [],
     "decide": false,
@@ -8,21 +8,16 @@
     "network": [],
     "secrets": [],
     "model": null,
-    "store": false,
+    "store": true,
     "transcript": true,
     "archive": false,
-    "chats": false,
+    "chats": true,
     "files": [
-      "repository/heiko-memory",
-      "data/heiko-memory",
+      "repository",
       "~/.claude",
       "~/.codex",
       "~/.gemini/antigravity",
       "~/.gemini/antigravity-cli"
-    ],
-    "writes": [
-      "repository/heiko-memory",
-      "data/heiko-memory"
     ]
   },
   "settings": {
@@ -30,7 +25,8 @@
       "after_each_run": true,
       "family": "luna",
       "follow_chat": false,
-      "reasoning": "low"
+      "reasoning": "low",
+      "wake_lines": 96
     },
     "schema": {
       "properties": {
@@ -57,6 +53,11 @@
             "high"
           ],
           "type": "string"
+        },
+        "wake_lines": {
+          "maximum": 500,
+          "minimum": 8,
+          "type": "integer"
         }
       },
       "type": "object"
@@ -64,81 +65,16 @@
   },
   "tools": [
     {
-      "name": "memory_attempt",
-      "description": "Record an attempt on a gotcha or case note: what was tried for its problem, and whether it worked, failed, or is untested yet, with the evidence (the command, the test, the error). A failed attempt is worth as much as one that worked: a later run sees it and does not try it again blind. Use this, not a second note, when a run works on a problem a note already has. To settle an untested attempt once it is checked, pass its number as settles.",
-      "parameters": {
-        "properties": {
-          "evidence": {
-            "description": "What showed it, on one line: the check that passed or the error it gave",
-            "type": "string"
-          },
-          "id": {
-            "description": "The gotcha or case note, as search listed it",
-            "type": "string"
-          },
-          "outcome": {
-            "description": "worked, failed, or untested",
-            "type": "string"
-          },
-          "settles": {
-            "description": "The number of an untested attempt this settles",
-            "minimum": 1,
-            "type": "integer"
-          },
-          "what": {
-            "description": "What was tried, on one line (not needed to settle)",
-            "type": "string"
-          }
-        },
-        "required": [
-          "id",
-          "outcome"
-        ],
-        "type": "object"
-      },
-      "step": true,
-      "subject": "id",
-      "kind": "change"
-    },
-    {
-      "name": "memory_link",
-      "description": "Link two memory notes, typed: relates, refines, supersedes, contradicts or derived_from; or tie a note to a repository file path with about (the note is then flagged when that file changes; never use about for note ids). Links are how later searches reach a note that shares none of the query's words.",
-      "parameters": {
-        "properties": {
-          "from": {
-            "description": "The note the link starts from",
-            "type": "string"
-          },
-          "to": {
-            "description": "A note id, or for `about`, a repository path",
-            "type": "string"
-          },
-          "type": {
-            "description": "relates, refines, supersedes, contradicts, derived_from or about",
-            "type": "string"
-          },
-          "why": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "from",
-          "to",
-          "type"
-        ],
-        "type": "object"
-      },
-      "step": true,
-      "subject": "from",
-      "kind": "change"
-    },
-    {
-      "name": "memory_read",
-      "description": "Read a memory note in full, with its links and the notes that link to it.",
+      "name": "memory_forget",
+      "description": "Invalidate a compressed summary block (`\"16-31\"` or `\"user:0-7\"`) and any larger ancestor summaries built from it when zooming reveals the summary dropped an important detail. Raw memories are never deleted; background compression rebuilds the dropped summaries cleanly.",
       "parameters": {
         "properties": {
           "id": {
-            "description": "The note's id, as search listed it",
+            "description": "Aligned power-of-two block range (such as \"16-31\" or \"user:0-7\") to rebuild",
+            "type": "string"
+          },
+          "scope": {
+            "description": "Optional scope: project (default) or user",
             "type": "string"
           }
         },
@@ -149,20 +85,70 @@
       },
       "step": true,
       "subject": "id",
-      "kind": "look"
+      "kind": "change"
     },
     {
-      "name": "memory_search",
-      "description": "Search long-term memory: notes kept from earlier runs on this project and the user's preferences. Returns ids, titles, descriptions and the matching line, plus notes linked with the best matches. Bare ids belong to this project; user: ids are the user's. Superseded notes are listed as history; a note marked may be stale was written before a file it is about changed, so check it. Notes are also plain files you can grep.",
+      "name": "memory_note",
+      "description": "Append one durable, non-obvious finding to chronological memory for future runs: an architectural decision and why, a hidden repository invariant, a non-default build/test command, a gotcha (symptom, cause, fix, and failed attempts not to repeat), or a lasting preference the user explicitly asked to keep. Keep `text` to one dense line (at most 280 UTF-8 bytes) so it fits the wake timeline; put exact commands, flags, versions, error strings, or multi-step details in `detail`, and tracked repository paths in `files`. If this finding replaces an outdated memory `#k`, pass `supersedes = k`. Never record task progress, TODOs, plans, git history, or facts trivially visible from `ls` or manifest files.",
+      "parameters": {
+        "properties": {
+          "detail": {
+            "description": "Optional full prose Markdown (exact commands, flags, versions, error strings, or attempts) shown when zoomed",
+            "type": "string"
+          },
+          "files": {
+            "description": "Optional repository file paths this memory depends on; edits or commits to them flag it as potentially stale",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "scope": {
+            "description": "project (default: this project) or user (strictly for lasting cross-project preferences about the person)",
+            "type": "string"
+          },
+          "supersedes": {
+            "description": "Optional existing memory id (such as 12 or \"#12\" or \"user:3\") that this newer finding replaces",
+            "type": [
+              "integer",
+              "string"
+            ]
+          },
+          "text": {
+            "description": "One-line durable claim (at most 280 UTF-8 bytes, no line breaks)",
+            "type": "string"
+          }
+        },
+        "required": [
+          "text"
+        ],
+        "type": "object"
+      },
+      "step": true,
+      "subject": "text",
+      "kind": "change"
+    },
+    {
+      "name": "memory_recall",
+      "description": "Search every raw memory headline, detail, and tracked file path across this project and user preferences (BM25 full-text search by default, or case-insensitive regular expression when `regex` is true). Use this whenever looking for a specific identifier, flag, path, or error string that may be compressed inside an older `#a-b` wake block.",
       "parameters": {
         "properties": {
           "limit": {
-            "description": "At most this many notes (default 8, at most 20)",
-            "minimum": 0,
+            "description": "Maximum matches to return (default 12, at most 50)",
+            "maximum": 50,
+            "minimum": 1,
             "type": "integer"
           },
           "query": {
-            "description": "Words, identifiers, paths or error text to look for",
+            "description": "Words, identifiers, paths, error text, or regular expression (when `regex` is true) to search for",
+            "type": "string"
+          },
+          "regex": {
+            "description": "When true, match `query` as a case-insensitive regular expression across all raw memories",
+            "type": "boolean"
+          },
+          "scope": {
+            "description": "Optional filter: project or user (searches both by default)",
             "type": "string"
           }
         },
@@ -176,79 +162,27 @@
       "kind": "search"
     },
     {
-      "name": "memory_write",
-      "description": "Save one durable, non-obvious idea to long-term memory for later runs on this project: a decision and why, a non-default convention, a build/test command with subtle flags, a gotcha (symptom, cause, fix), a recurring procedure/case, or a lasting preference the user explicitly asked to keep. One idea per note, in full prose. Answers with the nearest existing notes: link to them, or update (id) or supersede (supersedes) one instead of repeating it; work on a problem a note has goes in memory_attempt. Not for task progress, plans, TODOs, git log history, trivial repo layout facts, or one-off chat corrections.",
+      "name": "memory_zoom",
+      "description": "Drill one level deeper into a summary block (`\"16-31\"` -> its two child halves `#16-23` and `#24-31`, down to raw memory lines) or open a single memory (`\"42\"` or `\"user:3\"`) to read its full Markdown `detail`, provenance, supersession links, staleness notice, and tracked files.",
       "parameters": {
         "properties": {
-          "body": {
-            "description": "The note in full prose: exact versions, flags, paths, error strings",
-            "type": "string"
-          },
-          "description": {
-            "description": "One line for the index and search results",
-            "type": "string"
-          },
           "id": {
-            "description": "Update this note (its id) instead of writing a new one",
+            "description": "Block range (like \"16-31\" or \"#16-31\") or single memory id (like \"42\" or \"user:3\") copied from wake or recall",
             "type": "string"
-          },
-          "links": {
-            "items": {
-              "properties": {
-                "to": {
-                  "description": "A note id, or for `about`, a repository path.",
-                  "type": "string"
-                },
-                "type": {
-                  "description": "relates, refines, supersedes, contradicts, derived_from or about.",
-                  "type": "string"
-                },
-                "why": {
-                  "type": "string"
-                }
-              },
-              "required": [
-                "to",
-                "type"
-              ],
-              "type": "object"
-            },
-            "type": "array"
           },
           "scope": {
-            "description": "project (default: this project) or user, for preferences across projects",
-            "type": "string"
-          },
-          "supersedes": {
-            "description": "Write a new note that replaces this one (its id); the old stays",
-            "type": "string"
-          },
-          "tags": {
-            "items": {
-              "type": "string"
-            },
-            "type": "array"
-          },
-          "title": {
-            "description": "The claim itself, on one line, as a sentence a reader can act on; never what the run did",
-            "type": "string"
-          },
-          "type": {
-            "description": "fact, convention, decision, gotcha, procedure, case, preference, or index (the one map note, loaded into every run)",
+            "description": "Optional scope: project (default) or user (inferred automatically when `id` starts with `user:`)",
             "type": "string"
           }
         },
         "required": [
-          "type",
-          "title",
-          "description",
-          "body"
+          "id"
         ],
         "type": "object"
       },
       "step": true,
-      "subject": "title",
-      "kind": "change"
+      "subject": "id",
+      "kind": "look"
     }
   ],
   "hooks": {
@@ -275,6 +209,7 @@
   },
   "actions": [
     "act",
+    "forget",
     "import",
     "setup_choose",
     "setup_start"
@@ -293,7 +228,12 @@
     {
       "name": "import",
       "every": 1,
-      "label": "Importing notes"
+      "label": "Importing memories"
+    },
+    {
+      "name": "memory",
+      "every": 2,
+      "label": "Compressing memories"
     }
   ],
   "pages": [

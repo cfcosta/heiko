@@ -47,7 +47,7 @@ Route each kept row by its target:
 
 - **A skill in this repository** (its own skills folder, for example a `verify-<app>` skill): edit its `SKILL.md` or its references. A `tune description` row rewrites the `description` line so it states when to load the skill first. A `new skill` row writes a new folder with a `SKILL.md` whose frontmatter has only `name` and `description`, in the same place as the repository's other skills.
 - **The repository's instructions file**: add or tighten the rule in the section it belongs to. Keep its rule table current.
-- **Memory**: a durable fact that holds across repositories (a preference of the person's, a tool quirk) goes to `memory_write`. Search with `memory_search` first and update the existing note instead of adding a duplicate. Memory is not for task progress or TODOs.
+- **Memory**: a durable fact that holds across repositories (a preference of the person's, a tool quirk) goes to `memory_note`. Search with `memory_recall` first and supersede an outdated entry (`supersedes`) instead of adding a duplicate. Memory is not for task progress or TODOs.
 - **A skill outside the repository** (one of heiko's built-in skills, or one in the person's own skills folder): do not edit it. Give the exact proposed text in your summary so the person can apply it.
 
 Commit each applied repository edit with `vcs_commit`, one commit per row, with a message such as `docs(agents): say that migrations run before seeding`. On a chat, finish with `vcs_land`.

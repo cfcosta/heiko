@@ -10,7 +10,6 @@
               "remote": "git@github.com:cfcosta/docbert.git"
             }
           ],
-          "ready": 2,
           "saved": [
             [
               "claude_code",
@@ -25,9 +24,7 @@
           "unread_saved": 0
         }
       },
-      "failed": [
-        "~/.codex/sessions/2026/09/30/rollout-cut-short.jsonl"
-      ],
+      "failed": {},
       "found": [
         {
           "about_you": 18,
@@ -1004,120 +1001,9 @@
         }
       ],
       "held": 0,
-      "pending": [
-        {
-          "description": "The outcome first, then the detail that backs it.",
-          "flags": {
-            "secret": false
-          },
-          "id": "p-1",
-          "in_both": false,
-          "keep": true,
-          "origins": [
-            "Claude Code · memory/result-first.md"
-          ],
-          "repo": null,
-          "title": "Answers lead with the result",
-          "type": "preference"
-        },
-        {
-          "description": "One change per commit; every commit passes the tests.",
-          "flags": {
-            "secret": false
-          },
-          "id": "p-2",
-          "in_both": true,
-          "keep": true,
-          "origins": [
-            "Claude Code · memory/small-commits.md",
-            "Codex · task summary, 2026-10-09"
-          ],
-          "repo": null,
-          "title": "Commits are small, and each one builds",
-          "type": "preference"
-        },
-        {
-          "description": "Says the suite needs the staging database; heiko has tests-use-the-fake-openai-server saying it runs offline.",
-          "flags": {
-            "disagrees": "tests-use-the-fake-openai-server",
-            "secret": false
-          },
-          "id": "p-3",
-          "in_both": false,
-          "keep": false,
-          "origins": [
-            "Codex · task summary, 2026-10-09"
-          ],
-          "repo": "heiko-agent",
-          "title": "Run the integration suite with --features live",
-          "type": "procedure"
-        },
-        {
-          "description": "Bind port 0 and read it back; a fixed port collides in CI.",
-          "flags": {
-            "secret": false
-          },
-          "id": "p-4",
-          "in_both": false,
-          "keep": true,
-          "origins": [
-            "Claude Code · chat on 2026-10-04"
-          ],
-          "repo": "heiko-agent",
-          "title": "The fixture server needs a free port",
-          "type": "gotcha"
-        },
-        {
-          "description": "The chat pasted a secret; heiko kept it out of the note.",
-          "flags": {
-            "secret": true
-          },
-          "id": "p-5",
-          "in_both": false,
-          "keep": false,
-          "origins": [
-            "Codex · chat on 2026-09-22"
-          ],
-          "repo": "heiko-agent",
-          "title": "[redacted] token for the staging API",
-          "type": "fact"
-        },
-        {
-          "description": "Candidates come from BM25 before ColBERT reranks them.",
-          "flags": {
-            "secret": false
-          },
-          "id": "p-6",
-          "in_both": false,
-          "keep": true,
-          "origins": [
-            "Claude Code · memory/bm25-first.md"
-          ],
-          "repo": "docbert",
-          "title": "Searches go through the BM25 index first",
-          "type": "fact"
-        },
-        {
-          "description": "The cache is keyed by model, so a new model re-encodes.",
-          "flags": {
-            "secret": false
-          },
-          "id": "p-7",
-          "in_both": false,
-          "keep": true,
-          "origins": [
-            "Codex · task summary, 2026-10-02"
-          ],
-          "repo": "docbert",
-          "title": "Embeddings are rebuilt when the model changes",
-          "type": "decision"
-        }
-      ],
-      "progress": {
-        "fraction": 0.36,
-        "line": "Reading Claude Code chats · 64 of 180"
-      },
+      "progress": null,
       "tally": {
+        "kept": 14,
         "known": 0,
         "left_out": 380,
         "merged": 15,
@@ -1139,9 +1025,10 @@
       "piece": "button"
     },
     "nav": {
-      "detail": "2 notes"
+      "detail": "2 memories"
     },
     "you": {
+      "edited": 1789740800000,
       "notes": 2
     }
   },
@@ -1149,10 +1036,73 @@
     "docbert": {
       "children": [
         {
-          "actions": [],
+          "actions": [
+            {
+              "action": "import",
+              "args": {
+                "request": {}
+              },
+              "kind": "plain",
+              "label": "Import",
+              "piece": "button"
+            }
+          ],
           "meta": [],
           "piece": "header",
           "title": "Memory"
+        },
+        {
+          "children": [
+            {
+              "piece": "heading",
+              "text": "Other agents know this repository"
+            },
+            {
+              "piece": "text",
+              "text": "Claude Code kept 9 notes for ~/Code/cfcosta/docbert, and Codex 4 task summaries."
+            },
+            {
+              "children": [
+                {
+                  "action": "import",
+                  "args": {
+                    "request": {
+                      "only": [
+                        {
+                          "folder": "/home/demo/Code/cfcosta/docbert",
+                          "remote": "git@github.com:cfcosta/docbert.git"
+                        }
+                      ]
+                    }
+                  },
+                  "kind": "primary",
+                  "label": "Import",
+                  "piece": "button"
+                },
+                {
+                  "action": "act",
+                  "args": {
+                    "act": {
+                      "act": "not_now",
+                      "repo": "docbert"
+                    }
+                  },
+                  "kind": "plain",
+                  "label": "Not now",
+                  "piece": "button"
+                }
+              ],
+              "piece": "row"
+            },
+            {
+              "piece": "rule"
+            }
+          ],
+          "piece": "stack"
+        },
+        {
+          "piece": "gap",
+          "size": "small"
         },
         {
           "before": [
@@ -1160,11 +1110,11 @@
               "focus": null,
               "id": "search",
               "piece": "search",
-              "placeholder": "Search notes",
+              "placeholder": "Search memories",
               "submit": null
             }
           ],
-          "id": "kinds",
+          "id": "view",
           "piece": "tabs",
           "tabs": [
             {
@@ -1174,45 +1124,45 @@
                   "children": [
                     {
                       "age": "2 days ago",
-                      "links": "1 link",
+                      "links": "1 file",
                       "piece": "note",
-                      "pill": "fact",
-                      "text": "snake_case and CamelCase stay one token, and are also split into their parts, so both searches hit.",
-                      "title": "The BM25 tokenizer keeps identifiers whole",
+                      "pill": null,
+                      "text": "src/search/bm25.rs",
+                      "title": "#2 · BM25 tokenizer indexes snake_case and CamelCase both whole and split into sub-tokens",
                       "to": {
                         "page": "notes",
                         "params": {
-                          "note": "the-bm25-tokenizer-keeps-identifiers-whole"
+                          "note": "2"
                         },
                         "plugin": null
                       }
                     },
                     {
                       "age": "3 days ago",
-                      "links": null,
+                      "links": "1 file",
                       "piece": "note",
-                      "pill": "gotcha",
-                      "text": "PDFs made from scans come in with empty pages.",
-                      "title": "Scanned pages have no text layer",
+                      "pill": null,
+                      "text": "src/ingest/pdf.rs",
+                      "title": "#1 · Run OCR only on PDF pages lacking an embedded text layer so born-digital PDFs stay fast",
                       "to": {
                         "page": "notes",
                         "params": {
-                          "note": "scanned-pages-have-no-text-layer"
+                          "note": "1"
                         },
                         "plugin": null
                       }
                     },
                     {
                       "age": "4 days ago",
-                      "links": "1 link",
+                      "links": "1 file",
                       "piece": "note",
-                      "pill": "decision",
-                      "text": "ColBERT reranking costs grow with the candidate list.",
-                      "title": "Rerank only the top 50",
+                      "pill": null,
+                      "text": "ColBERT late-interaction scoring scales linearly with candidate count; capping at 50 keeps p99 latency under 25 ms.",
+                      "title": "#0 · BM25 recalls top 200 candidates and ColBERT reranks only the top 50",
                       "to": {
                         "page": "notes",
                         "params": {
-                          "note": "rerank-only-the-top-50"
+                          "note": "0"
                         },
                         "plugin": null
                       }
@@ -1221,76 +1171,54 @@
                   "piece": "stack"
                 }
               ],
-              "label": "All"
+              "label": "Wake view"
             },
             {
-              "badge": "1",
+              "badge": "3",
               "children": [
                 {
                   "children": [
                     {
                       "age": "2 days ago",
-                      "links": "1 link",
+                      "links": "1 file",
                       "piece": "note",
-                      "pill": "fact",
-                      "text": "snake_case and CamelCase stay one token, and are also split into their parts, so both searches hit.",
-                      "title": "The BM25 tokenizer keeps identifiers whole",
+                      "pill": null,
+                      "text": "src/search/bm25.rs",
+                      "title": "#2 · BM25 tokenizer indexes snake_case and CamelCase both whole and split into sub-tokens",
                       "to": {
                         "page": "notes",
                         "params": {
-                          "note": "the-bm25-tokenizer-keeps-identifiers-whole"
+                          "note": "2"
                         },
                         "plugin": null
                       }
-                    }
-                  ],
-                  "piece": "stack"
-                }
-              ],
-              "label": "Facts"
-            },
-            {
-              "badge": "1",
-              "children": [
-                {
-                  "children": [
-                    {
-                      "age": "4 days ago",
-                      "links": "1 link",
-                      "piece": "note",
-                      "pill": "decision",
-                      "text": "ColBERT reranking costs grow with the candidate list.",
-                      "title": "Rerank only the top 50",
-                      "to": {
-                        "page": "notes",
-                        "params": {
-                          "note": "rerank-only-the-top-50"
-                        },
-                        "plugin": null
-                      }
-                    }
-                  ],
-                  "piece": "stack"
-                }
-              ],
-              "label": "Decisions"
-            },
-            {
-              "badge": "1",
-              "children": [
-                {
-                  "children": [
+                    },
                     {
                       "age": "3 days ago",
-                      "links": null,
+                      "links": "1 file",
                       "piece": "note",
-                      "pill": "gotcha",
-                      "text": "PDFs made from scans come in with empty pages.",
-                      "title": "Scanned pages have no text layer",
+                      "pill": null,
+                      "text": "src/ingest/pdf.rs",
+                      "title": "#1 · Run OCR only on PDF pages lacking an embedded text layer so born-digital PDFs stay fast",
                       "to": {
                         "page": "notes",
                         "params": {
-                          "note": "scanned-pages-have-no-text-layer"
+                          "note": "1"
+                        },
+                        "plugin": null
+                      }
+                    },
+                    {
+                      "age": "4 days ago",
+                      "links": "1 file",
+                      "piece": "note",
+                      "pill": null,
+                      "text": "ColBERT late-interaction scoring scales linearly with candidate count; capping at 50 keeps p99 latency under 25 ms.",
+                      "title": "#0 · BM25 recalls top 200 candidates and ColBERT reranks only the top 50",
+                      "to": {
+                        "page": "notes",
+                        "params": {
+                          "note": "0"
                         },
                         "plugin": null
                       }
@@ -1299,7 +1227,7 @@
                   "piece": "stack"
                 }
               ],
-              "label": "Gotchas"
+              "label": "All memories"
             }
           ]
         }
@@ -1309,7 +1237,17 @@
     "heiko-agent": {
       "children": [
         {
-          "actions": [],
+          "actions": [
+            {
+              "action": "import",
+              "args": {
+                "request": {}
+              },
+              "kind": "plain",
+              "label": "Import",
+              "piece": "button"
+            }
+          ],
           "meta": [],
           "piece": "header",
           "title": "Memory"
@@ -1320,13 +1258,99 @@
               "focus": null,
               "id": "search",
               "piece": "search",
-              "placeholder": "Search notes",
+              "placeholder": "Search memories",
               "submit": null
             }
           ],
-          "id": "kinds",
+          "id": "view",
           "piece": "tabs",
           "tabs": [
+            {
+              "badge": "5",
+              "children": [
+                {
+                  "children": [
+                    {
+                      "age": "2 days ago",
+                      "links": "1 file",
+                      "piece": "note",
+                      "pill": null,
+                      "text": "429 indicates caller quota pressure while 503 indicates upstream load; retry policy handles both uniformly.",
+                      "title": "#7 · Both 429 rate-limit and 503 overload responses retry and honor retry-after hints",
+                      "to": {
+                        "page": "notes",
+                        "params": {
+                          "note": "7"
+                        },
+                        "plugin": null
+                      }
+                    },
+                    {
+                      "age": "4 days ago",
+                      "links": "1 file",
+                      "piece": "note",
+                      "pill": null,
+                      "text": "Honors RFC 9110 §10.2.3 delays and HTTP-dates; unparseable headers fall back to exponential backoff.",
+                      "title": "#6 · Server retry-after headers override local backoff up to max_delay (seconds or HTTP-date)",
+                      "to": {
+                        "page": "notes",
+                        "params": {
+                          "note": "6"
+                        },
+                        "plugin": null
+                      }
+                    },
+                    {
+                      "age": "5 days ago",
+                      "links": "1 file",
+                      "piece": "note",
+                      "pill": null,
+                      "text": "Pool backpressure counts per socket so draining sockets never exceed upstream stream limits.",
+                      "title": "#5 · Each WebSocket connection caps concurrency at 16 in-flight lanes including draining sockets",
+                      "to": {
+                        "page": "notes",
+                        "params": {
+                          "note": "5"
+                        },
+                        "plugin": null
+                      }
+                    },
+                    {
+                      "age": "7 days ago",
+                      "links": "1 file",
+                      "piece": "note",
+                      "pill": null,
+                      "text": "Compaction or pruning edits the message prefix; the next request sends the full transcript and resumes deltas afterward.",
+                      "title": "#4 · Transcript rewrites break the delta chain once and force a single full resend",
+                      "to": {
+                        "page": "notes",
+                        "params": {
+                          "note": "4"
+                        },
+                        "plugin": null
+                      }
+                    },
+                    {
+                      "age": "1 day ago",
+                      "links": "4 memories",
+                      "piece": "note",
+                      "pill": null,
+                      "text": "WS pool drains lanes before close with jittered deadlines, call_id|item_id continuations, and offline fake_openai tests",
+                      "title": "#0-3",
+                      "to": {
+                        "page": "notes",
+                        "params": {
+                          "note": "0-3"
+                        },
+                        "plugin": null
+                      }
+                    }
+                  ],
+                  "piece": "stack"
+                }
+              ],
+              "label": "Wake view"
+            },
             {
               "badge": "8",
               "children": [
@@ -1334,120 +1358,120 @@
                   "children": [
                     {
                       "age": "2 days ago",
-                      "links": "1 link",
+                      "links": "1 file",
                       "piece": "note",
-                      "pill": "fact",
-                      "text": "429 means we sent too much; 503 means they are overloaded.",
-                      "title": "429 vs 503 in the Responses API",
+                      "pill": null,
+                      "text": "429 indicates caller quota pressure while 503 indicates upstream load; retry policy handles both uniformly.",
+                      "title": "#7 · Both 429 rate-limit and 503 overload responses retry and honor retry-after hints",
                       "to": {
                         "page": "notes",
                         "params": {
-                          "note": "429-vs-503-in-the-responses-api"
-                        },
-                        "plugin": null
-                      }
-                    },
-                    {
-                      "age": "2 days ago",
-                      "links": "2 links",
-                      "piece": "note",
-                      "pill": "decision",
-                      "text": "Connections opened together expire together unless the deadline moves.",
-                      "title": "Spread reconnects with jitter",
-                      "to": {
-                        "page": "notes",
-                        "params": {
-                          "note": "spread-reconnects-with-jitter"
-                        },
-                        "plugin": null
-                      }
-                    },
-                    {
-                      "age": "3 days ago",
-                      "links": "1 link",
-                      "piece": "note",
-                      "pill": "fact",
-                      "text": "The pool enforces the limit per socket, not per client.",
-                      "title": "16 in flight per connection",
-                      "to": {
-                        "page": "notes",
-                        "params": {
-                          "note": "16-in-flight-per-connection"
+                          "note": "7"
                         },
                         "plugin": null
                       }
                     },
                     {
                       "age": "4 days ago",
-                      "links": "2 links",
+                      "links": "1 file",
                       "piece": "note",
-                      "pill": "decision",
-                      "text": "When the server sends retry-after, it wins over our backoff, capped at max_delay.",
-                      "title": "Retry policy honors server hints",
+                      "pill": null,
+                      "text": "Honors RFC 9110 §10.2.3 delays and HTTP-dates; unparseable headers fall back to exponential backoff.",
+                      "title": "#6 · Server retry-after headers override local backoff up to max_delay (seconds or HTTP-date)",
                       "to": {
                         "page": "notes",
                         "params": {
-                          "note": "retry-policy-honors-server-hints"
+                          "note": "6"
                         },
                         "plugin": null
                       }
                     },
                     {
                       "age": "5 days ago",
-                      "links": "1 link",
+                      "links": "1 file",
                       "piece": "note",
-                      "pill": "gotcha",
-                      "text": "Any edit to the transcript breaks the delta chain once.",
-                      "title": "Rewrites force one full resend",
+                      "pill": null,
+                      "text": "Pool backpressure counts per socket so draining sockets never exceed upstream stream limits.",
+                      "title": "#5 · Each WebSocket connection caps concurrency at 16 in-flight lanes including draining sockets",
                       "to": {
                         "page": "notes",
                         "params": {
-                          "note": "rewrites-force-one-full-resend"
+                          "note": "5"
                         },
                         "plugin": null
                       }
                     },
                     {
                       "age": "7 days ago",
-                      "links": "5 links",
+                      "links": "1 file",
                       "piece": "note",
-                      "pill": "gotcha",
-                      "text": "A connection that is past its deadline can still carry lanes with a response in flight.",
-                      "title": "Rotation must drain lanes first",
+                      "pill": null,
+                      "text": "Compaction or pruning edits the message prefix; the next request sends the full transcript and resumes deltas afterward.",
+                      "title": "#4 · Transcript rewrites break the delta chain once and force a single full resend",
                       "to": {
                         "page": "notes",
                         "params": {
-                          "note": "rotation-must-drain-lanes-first"
+                          "note": "4"
                         },
                         "plugin": null
                       }
                     },
                     {
                       "age": "9 days ago",
-                      "links": "2 links",
+                      "links": "1 file",
                       "piece": "note",
-                      "pill": "fact",
-                      "text": "The Responses API needs both halves to resume a tool call.",
-                      "title": "Continuation ids are call_id|item_id",
+                      "pill": null,
+                      "text": "Connections opened in a burst expire staggered rather than draining simultaneously.",
+                      "title": "#3 · Open-time jitter spreads WebSocket rotation deadlines across concurrent lanes",
                       "to": {
                         "page": "notes",
                         "params": {
-                          "note": "continuation-ids-are-call-id-item-id"
+                          "note": "3"
                         },
                         "plugin": null
                       }
                     },
                     {
-                      "age": "11 days ago",
-                      "links": null,
+                      "age": "10 days ago",
+                      "links": "1 file",
                       "piece": "note",
-                      "pill": "convention",
-                      "text": "heiko-testing runs a fake Responses server over WebSocket.",
-                      "title": "Tests use the fake OpenAI server",
+                      "pill": null,
+                      "text": "heiko-ai encodes both identifiers separated by | inside the tool call id.",
+                      "title": "#2 · Responses API continuation ids join call_id|item_id so tool results resume both halves",
                       "to": {
                         "page": "notes",
                         "params": {
-                          "note": "tests-use-the-fake-openai-server"
+                          "note": "2"
+                        },
+                        "plugin": null
+                      }
+                    },
+                    {
+                      "age": "12 days ago",
+                      "links": "1 file",
+                      "piece": "note",
+                      "pill": null,
+                      "text": "heiko-testing binds port 0 on localhost and speaks the Responses WebSocket protocol deterministically.",
+                      "title": "#1 · Tests use heiko-testing's local fake OpenAI WebSocket server and never hit the network",
+                      "to": {
+                        "page": "notes",
+                        "params": {
+                          "note": "1"
+                        },
+                        "plugin": null
+                      }
+                    },
+                    {
+                      "age": "14 days ago",
+                      "links": "2 files",
+                      "piece": "note",
+                      "pill": null,
+                      "text": "A connection past its deadline can still carry lanes with an active response stream.",
+                      "title": "#0 · Rotation must drain in-flight lanes before closing expired WebSocket connections",
+                      "to": {
+                        "page": "notes",
+                        "params": {
+                          "note": "0"
                         },
                         "plugin": null
                       }
@@ -1456,199 +1480,31 @@
                   "piece": "stack"
                 }
               ],
-              "label": "All"
-            },
-            {
-              "badge": "3",
-              "children": [
-                {
-                  "children": [
-                    {
-                      "age": "2 days ago",
-                      "links": "1 link",
-                      "piece": "note",
-                      "pill": "fact",
-                      "text": "429 means we sent too much; 503 means they are overloaded.",
-                      "title": "429 vs 503 in the Responses API",
-                      "to": {
-                        "page": "notes",
-                        "params": {
-                          "note": "429-vs-503-in-the-responses-api"
-                        },
-                        "plugin": null
-                      }
-                    },
-                    {
-                      "age": "3 days ago",
-                      "links": "1 link",
-                      "piece": "note",
-                      "pill": "fact",
-                      "text": "The pool enforces the limit per socket, not per client.",
-                      "title": "16 in flight per connection",
-                      "to": {
-                        "page": "notes",
-                        "params": {
-                          "note": "16-in-flight-per-connection"
-                        },
-                        "plugin": null
-                      }
-                    },
-                    {
-                      "age": "9 days ago",
-                      "links": "2 links",
-                      "piece": "note",
-                      "pill": "fact",
-                      "text": "The Responses API needs both halves to resume a tool call.",
-                      "title": "Continuation ids are call_id|item_id",
-                      "to": {
-                        "page": "notes",
-                        "params": {
-                          "note": "continuation-ids-are-call-id-item-id"
-                        },
-                        "plugin": null
-                      }
-                    }
-                  ],
-                  "piece": "stack"
-                }
-              ],
-              "label": "Facts"
-            },
-            {
-              "badge": "1",
-              "children": [
-                {
-                  "children": [
-                    {
-                      "age": "11 days ago",
-                      "links": null,
-                      "piece": "note",
-                      "pill": "convention",
-                      "text": "heiko-testing runs a fake Responses server over WebSocket.",
-                      "title": "Tests use the fake OpenAI server",
-                      "to": {
-                        "page": "notes",
-                        "params": {
-                          "note": "tests-use-the-fake-openai-server"
-                        },
-                        "plugin": null
-                      }
-                    }
-                  ],
-                  "piece": "stack"
-                }
-              ],
-              "label": "Conventions"
-            },
-            {
-              "badge": "2",
-              "children": [
-                {
-                  "children": [
-                    {
-                      "age": "2 days ago",
-                      "links": "2 links",
-                      "piece": "note",
-                      "pill": "decision",
-                      "text": "Connections opened together expire together unless the deadline moves.",
-                      "title": "Spread reconnects with jitter",
-                      "to": {
-                        "page": "notes",
-                        "params": {
-                          "note": "spread-reconnects-with-jitter"
-                        },
-                        "plugin": null
-                      }
-                    },
-                    {
-                      "age": "4 days ago",
-                      "links": "2 links",
-                      "piece": "note",
-                      "pill": "decision",
-                      "text": "When the server sends retry-after, it wins over our backoff, capped at max_delay.",
-                      "title": "Retry policy honors server hints",
-                      "to": {
-                        "page": "notes",
-                        "params": {
-                          "note": "retry-policy-honors-server-hints"
-                        },
-                        "plugin": null
-                      }
-                    }
-                  ],
-                  "piece": "stack"
-                }
-              ],
-              "label": "Decisions"
-            },
-            {
-              "badge": "2",
-              "children": [
-                {
-                  "children": [
-                    {
-                      "age": "5 days ago",
-                      "links": "1 link",
-                      "piece": "note",
-                      "pill": "gotcha",
-                      "text": "Any edit to the transcript breaks the delta chain once.",
-                      "title": "Rewrites force one full resend",
-                      "to": {
-                        "page": "notes",
-                        "params": {
-                          "note": "rewrites-force-one-full-resend"
-                        },
-                        "plugin": null
-                      }
-                    },
-                    {
-                      "age": "7 days ago",
-                      "links": "5 links",
-                      "piece": "note",
-                      "pill": "gotcha",
-                      "text": "A connection that is past its deadline can still carry lanes with a response in flight.",
-                      "title": "Rotation must drain lanes first",
-                      "to": {
-                        "page": "notes",
-                        "params": {
-                          "note": "rotation-must-drain-lanes-first"
-                        },
-                        "plugin": null
-                      }
-                    }
-                  ],
-                  "piece": "stack"
-                }
-              ],
-              "label": "Gotchas"
+              "label": "All memories"
             }
           ]
         }
       ],
       "piece": "stack"
     },
-    "heiko-agent/rotation-must-drain-lanes-first": {
+    "heiko-agent/0": {
       "children": [
         {
           "children": [
             {
               "action": "heiko.open",
               "args": {
-                "page": "notes"
+                "page": "notes",
+                "project": "heiko-agent"
               },
               "icon": "back",
               "kind": "plain",
-              "label": "All notes",
+              "label": "All memories",
               "piece": "button",
               "size": "small"
             },
             {
               "piece": "spacer"
-            },
-            {
-              "mono": false,
-              "piece": "pill",
-              "text": "gotcha"
             },
             {
               "mono": false,
@@ -1662,7 +1518,7 @@
             },
             {
               "piece": "num",
-              "text": "edited 7 days ago"
+              "text": "14 days ago"
             }
           ],
           "piece": "row"
@@ -1671,15 +1527,15 @@
           "children": [
             {
               "piece": "title",
-              "subtitle": "A connection that is past its deadline can still carry lanes with a response in flight. Retiring it right away breaks their continuation: the next request would name a `previous_response_id` that the new socket has never seen.",
-              "text": "Rotation must drain lanes first"
+              "subtitle": null,
+              "text": "Rotation must drain in-flight lanes before closing expired WebSocket connections"
             },
             {
               "piece": "rule"
             },
             {
               "piece": "markdown",
-              "text": "So the pool marks the connection as draining, sends no new lanes to it, and closes it when its last lane finishes.\n\nJitter on the deadline only moves when draining starts. It does not replace it.\n\n- **Failed:** Close the socket as soon as its deadline passes and retry in-flight lanes (`continuation::tests::survives_rotation failed with unknown previous_response_id`)\n- **Worked:** Mark expired sockets draining and close only after the last lane finishes (`cargo nextest run -p heiko-ai ws:: (52 passed)`)"
+              "text": "A connection past its deadline can still carry lanes with an active response stream. Closing it immediately invalidates `previous_response_id` on the next request because the replacement socket has never seen that lane's state.\n\nThe pool marks expired sockets `draining`, routes no new lanes to them, and closes each socket only after its last lane completes.\n\n**Attempts recorded:**\n- `failed` (`gpt-6-luna`): Close socket on deadline and retry in-flight lanes — `continuation::tests::survives_rotation` failed with `unknown previous_response_id`.\n- `worked` (`gpt-6.2-sol`): Mark expired sockets draining until last lane finishes — `cargo nextest run --release -p heiko-ai ws::` (52 passed)."
             },
             {
               "piece": "rule"
@@ -1702,7 +1558,7 @@
                 {
                   "mono": true,
                   "piece": "toned",
-                  "text": "rotation-must-drain-lanes-first",
+                  "text": "#0 · 2026-09-07",
                   "tone": "neutral"
                 }
               ],
@@ -1710,128 +1566,62 @@
             }
           ],
           "piece": "card"
-        },
+        }
+      ],
+      "piece": "stack"
+    },
+    "heiko-agent/0-3": {
+      "children": [
         {
-          "piece": "gap",
-          "size": "small"
-        },
-        {
-          "piece": "heading",
-          "text": "Neighborhood"
+          "children": [
+            {
+              "action": "heiko.open",
+              "args": {
+                "page": "notes",
+                "project": "heiko-agent"
+              },
+              "icon": "back",
+              "kind": "plain",
+              "label": "Wake view",
+              "piece": "button",
+              "size": "small"
+            },
+            {
+              "piece": "spacer"
+            },
+            {
+              "mono": false,
+              "piece": "toned",
+              "text": "4 memories",
+              "tone": "neutral"
+            },
+            {
+              "piece": "num",
+              "text": "gpt-6-luna"
+            },
+            {
+              "piece": "num",
+              "text": "1 day ago"
+            },
+            {
+              "action": "forget",
+              "args": {
+                "id": "0-3"
+              },
+              "kind": "plain",
+              "label": "Rebuild summary",
+              "piece": "button",
+              "size": "small"
+            }
+          ],
+          "piece": "row"
         },
         {
           "children": [
             {
-              "edges": [
-                [
-                  "note",
-                  "out-0"
-                ],
-                [
-                  "note",
-                  "out-1"
-                ],
-                [
-                  "note",
-                  "back-2"
-                ],
-                [
-                  "note",
-                  "back-3"
-                ],
-                [
-                  "note",
-                  "back-4"
-                ]
-              ],
-              "height": 11,
-              "nodes": [
-                {
-                  "focus": true,
-                  "id": "note",
-                  "label": null,
-                  "to": null,
-                  "tone": "neutral",
-                  "x": 0.5,
-                  "y": 0.5
-                },
-                {
-                  "focus": false,
-                  "id": "out-0",
-                  "label": "Continuation ids are call_id|item_id",
-                  "to": {
-                    "page": "notes",
-                    "params": {
-                      "note": "continuation-ids-are-call-id-item-id"
-                    },
-                    "plugin": null
-                  },
-                  "tone": "info",
-                  "x": 0.22,
-                  "y": 0.2
-                },
-                {
-                  "focus": false,
-                  "id": "out-1",
-                  "label": "Spread reconnects with jitter",
-                  "to": {
-                    "page": "notes",
-                    "params": {
-                      "note": "spread-reconnects-with-jitter"
-                    },
-                    "plugin": null
-                  },
-                  "tone": "info",
-                  "x": 0.78,
-                  "y": 0.26
-                },
-                {
-                  "focus": false,
-                  "id": "back-2",
-                  "label": "Spread reconnects with jitter",
-                  "to": {
-                    "page": "notes",
-                    "params": {
-                      "note": "spread-reconnects-with-jitter"
-                    },
-                    "plugin": null
-                  },
-                  "tone": "neutral",
-                  "x": 0.22,
-                  "y": 0.7
-                },
-                {
-                  "focus": false,
-                  "id": "back-3",
-                  "label": "16 in flight per connection",
-                  "to": {
-                    "page": "notes",
-                    "params": {
-                      "note": "16-in-flight-per-connection"
-                    },
-                    "plugin": null
-                  },
-                  "tone": "neutral",
-                  "x": 0.5,
-                  "y": 0.82
-                },
-                {
-                  "focus": false,
-                  "id": "back-4",
-                  "label": "Rewrites force one full resend",
-                  "to": {
-                    "page": "notes",
-                    "params": {
-                      "note": "rewrites-force-one-full-resend"
-                    },
-                    "plugin": null
-                  },
-                  "tone": "neutral",
-                  "x": 0.78,
-                  "y": 0.66
-                }
-              ],
-              "piece": "graph"
+              "piece": "title",
+              "subtitle": "WS pool drains lanes before close with jittered deadlines, call_id|item_id continuations, and offline fake_openai tests",
+              "text": "#0-3"
             }
           ],
           "piece": "card"
@@ -1842,57 +1632,33 @@
         },
         {
           "piece": "heading",
-          "text": "Links out · 2"
+          "text": "Halves"
         },
         {
           "children": [
             {
               "piece": "change",
-              "title": "Continuation ids are call_id|item_id",
+              "title": "#0-1 · Drain in-flight WS lanes before closing expired sockets; tests use local fake_openai WS server offline",
               "to": {
                 "page": "notes",
                 "params": {
-                  "note": "continuation-ids-are-call-id-item-id"
+                  "note": "0-1"
                 },
                 "plugin": null
               },
-              "trailing": [
-                {
-                  "mono": false,
-                  "piece": "pill",
-                  "text": "fact"
-                },
-                {
-                  "mono": false,
-                  "piece": "toned",
-                  "text": "how a lane knows what it continues",
-                  "tone": "neutral"
-                }
-              ]
+              "trailing": []
             },
             {
               "piece": "change",
-              "title": "Spread reconnects with jitter",
+              "title": "#2-3 · Continuation ids join call_id|item_id; open-time jitter staggers WS rotation deadlines",
               "to": {
                 "page": "notes",
                 "params": {
-                  "note": "spread-reconnects-with-jitter"
+                  "note": "2-3"
                 },
                 "plugin": null
               },
-              "trailing": [
-                {
-                  "mono": false,
-                  "piece": "pill",
-                  "text": "decision"
-                },
-                {
-                  "mono": false,
-                  "piece": "toned",
-                  "text": "jitter moves the deadline",
-                  "tone": "neutral"
-                }
-              ]
+              "trailing": []
             }
           ],
           "piece": "card"
@@ -1903,84 +1669,72 @@
         },
         {
           "piece": "heading",
-          "text": "Backlinks · 3"
+          "text": "Memories in #0-3"
         },
         {
           "children": [
             {
-              "piece": "change",
-              "title": "Spread reconnects with jitter",
+              "age": "9 days ago",
+              "links": "1 file",
+              "piece": "note",
+              "pill": null,
+              "text": "Connections opened in a burst expire staggered rather than draining simultaneously.",
+              "title": "#3 · Open-time jitter spreads WebSocket rotation deadlines across concurrent lanes",
               "to": {
                 "page": "notes",
                 "params": {
-                  "note": "spread-reconnects-with-jitter"
+                  "note": "3"
                 },
                 "plugin": null
-              },
-              "trailing": [
-                {
-                  "mono": false,
-                  "piece": "pill",
-                  "text": "decision"
-                },
-                {
-                  "mono": false,
-                  "piece": "toned",
-                  "text": "draining still applies",
-                  "tone": "neutral"
-                }
-              ]
+              }
             },
             {
-              "piece": "change",
-              "title": "16 in flight per connection",
+              "age": "10 days ago",
+              "links": "1 file",
+              "piece": "note",
+              "pill": null,
+              "text": "heiko-ai encodes both identifiers separated by | inside the tool call id.",
+              "title": "#2 · Responses API continuation ids join call_id|item_id so tool results resume both halves",
               "to": {
                 "page": "notes",
                 "params": {
-                  "note": "16-in-flight-per-connection"
+                  "note": "2"
                 },
                 "plugin": null
-              },
-              "trailing": [
-                {
-                  "mono": false,
-                  "piece": "pill",
-                  "text": "fact"
-                },
-                {
-                  "mono": false,
-                  "piece": "toned",
-                  "text": "draining sockets still count",
-                  "tone": "neutral"
-                }
-              ]
+              }
             },
             {
-              "piece": "change",
-              "title": "Rewrites force one full resend",
+              "age": "12 days ago",
+              "links": "1 file",
+              "piece": "note",
+              "pill": null,
+              "text": "heiko-testing binds port 0 on localhost and speaks the Responses WebSocket protocol deterministically.",
+              "title": "#1 · Tests use heiko-testing's local fake OpenAI WebSocket server and never hit the network",
               "to": {
                 "page": "notes",
                 "params": {
-                  "note": "rewrites-force-one-full-resend"
+                  "note": "1"
                 },
                 "plugin": null
-              },
-              "trailing": [
-                {
-                  "mono": false,
-                  "piece": "pill",
-                  "text": "gotcha"
+              }
+            },
+            {
+              "age": "14 days ago",
+              "links": "2 files",
+              "piece": "note",
+              "pill": null,
+              "text": "A connection past its deadline can still carry lanes with an active response stream.",
+              "title": "#0 · Rotation must drain in-flight lanes before closing expired WebSocket connections",
+              "to": {
+                "page": "notes",
+                "params": {
+                  "note": "0"
                 },
-                {
-                  "mono": false,
-                  "piece": "toned",
-                  "text": "a resend can land on a draining socket",
-                  "tone": "neutral"
-                }
-              ]
+                "plugin": null
+              }
             }
           ],
-          "piece": "card"
+          "piece": "stack"
         }
       ],
       "piece": "stack"
@@ -1988,7 +1742,17 @@
     "homelab": {
       "children": [
         {
-          "actions": [],
+          "actions": [
+            {
+              "action": "import",
+              "args": {
+                "request": {}
+              },
+              "kind": "plain",
+              "label": "Import",
+              "piece": "button"
+            }
+          ],
           "meta": [],
           "piece": "header",
           "title": "Memory"
@@ -1999,11 +1763,11 @@
               "focus": null,
               "id": "search",
               "piece": "search",
-              "placeholder": "Search notes",
+              "placeholder": "Search memories",
               "submit": null
             }
           ],
-          "id": "kinds",
+          "id": "view",
           "piece": "tabs",
           "tabs": [
             {
@@ -2013,15 +1777,15 @@
                   "children": [
                     {
                       "age": "1 day ago",
-                      "links": null,
+                      "links": "1 file",
                       "piece": "note",
-                      "pill": "procedure",
-                      "text": "restic runs from backup.timer at 03:00, never from cron, so a missed run catches up on boot.",
-                      "title": "Backups run from a systemd timer",
+                      "pill": null,
+                      "text": "hosts/nas/backup.nix",
+                      "title": "#0 · Restic backups run from systemd backup.timer at 03:00 with Persistent=true so reboots catch up",
                       "to": {
                         "page": "notes",
                         "params": {
-                          "note": "backups-run-from-a-systemd-timer"
+                          "note": "0"
                         },
                         "plugin": null
                       }
@@ -2030,7 +1794,7 @@
                   "piece": "stack"
                 }
               ],
-              "label": "All"
+              "label": "Wake view"
             },
             {
               "badge": "1",
@@ -2039,15 +1803,15 @@
                   "children": [
                     {
                       "age": "1 day ago",
-                      "links": null,
+                      "links": "1 file",
                       "piece": "note",
-                      "pill": "procedure",
-                      "text": "restic runs from backup.timer at 03:00, never from cron, so a missed run catches up on boot.",
-                      "title": "Backups run from a systemd timer",
+                      "pill": null,
+                      "text": "hosts/nas/backup.nix",
+                      "title": "#0 · Restic backups run from systemd backup.timer at 03:00 with Persistent=true so reboots catch up",
                       "to": {
                         "page": "notes",
                         "params": {
-                          "note": "backups-run-from-a-systemd-timer"
+                          "note": "0"
                         },
                         "plugin": null
                       }
@@ -2056,7 +1820,7 @@
                   "piece": "stack"
                 }
               ],
-              "label": "Procedures"
+              "label": "All memories"
             }
           ]
         }
@@ -2066,7 +1830,17 @@
     "you": {
       "children": [
         {
-          "actions": [],
+          "actions": [
+            {
+              "action": "import",
+              "args": {
+                "request": {}
+              },
+              "kind": "plain",
+              "label": "Import",
+              "piece": "button"
+            }
+          ],
           "meta": [],
           "piece": "header",
           "title": "Your notes"
@@ -2077,11 +1851,11 @@
               "focus": null,
               "id": "search",
               "piece": "search",
-              "placeholder": "Search notes",
+              "placeholder": "Search memories",
               "submit": null
             }
           ],
-          "id": "kinds",
+          "id": "view",
           "piece": "tabs",
           "tabs": [
             {
@@ -2093,13 +1867,13 @@
                       "age": "3 days ago",
                       "links": null,
                       "piece": "note",
-                      "pill": "preference",
-                      "text": "One logical change per commit, and verify tests pass before committing.",
-                      "title": "Keep commits small and green",
+                      "pill": null,
+                      "text": "",
+                      "title": "#1 · Keep commits small, logical, and verified green before landing",
                       "to": {
                         "page": "notes",
                         "params": {
-                          "note": "keep-commits-small-and-green"
+                          "note": "1"
                         },
                         "plugin": null
                       }
@@ -2108,13 +1882,13 @@
                       "age": "6 days ago",
                       "links": null,
                       "piece": "note",
-                      "pill": "preference",
-                      "text": "Give the outcome first, then the detail that backs it.",
-                      "title": "Lead with the result",
+                      "pill": null,
+                      "text": "",
+                      "title": "#0 · Lead with the result before backing detail; skip filler and prompt restatements",
                       "to": {
                         "page": "notes",
                         "params": {
-                          "note": "lead-with-the-result"
+                          "note": "0"
                         },
                         "plugin": null
                       }
@@ -2123,7 +1897,7 @@
                   "piece": "stack"
                 }
               ],
-              "label": "All"
+              "label": "Wake view"
             },
             {
               "badge": "2",
@@ -2134,13 +1908,13 @@
                       "age": "3 days ago",
                       "links": null,
                       "piece": "note",
-                      "pill": "preference",
-                      "text": "One logical change per commit, and verify tests pass before committing.",
-                      "title": "Keep commits small and green",
+                      "pill": null,
+                      "text": "",
+                      "title": "#1 · Keep commits small, logical, and verified green before landing",
                       "to": {
                         "page": "notes",
                         "params": {
-                          "note": "keep-commits-small-and-green"
+                          "note": "1"
                         },
                         "plugin": null
                       }
@@ -2149,13 +1923,13 @@
                       "age": "6 days ago",
                       "links": null,
                       "piece": "note",
-                      "pill": "preference",
-                      "text": "Give the outcome first, then the detail that backs it.",
-                      "title": "Lead with the result",
+                      "pill": null,
+                      "text": "",
+                      "title": "#0 · Lead with the result before backing detail; skip filler and prompt restatements",
                       "to": {
                         "page": "notes",
                         "params": {
-                          "note": "lead-with-the-result"
+                          "note": "0"
                         },
                         "plugin": null
                       }
@@ -2164,14 +1938,14 @@
                   "piece": "stack"
                 }
               ],
-              "label": "Preferences"
+              "label": "All memories"
             }
           ]
         }
       ],
       "piece": "stack"
     },
-    "you/lead-with-the-result": {
+    "you/0": {
       "children": [
         {
           "children": [
@@ -2182,17 +1956,12 @@
               },
               "icon": "back",
               "kind": "plain",
-              "label": "All notes",
+              "label": "All memories",
               "piece": "button",
               "size": "small"
             },
             {
               "piece": "spacer"
-            },
-            {
-              "mono": false,
-              "piece": "pill",
-              "text": "preference"
             },
             {
               "mono": false,
@@ -2202,11 +1971,7 @@
             },
             {
               "piece": "num",
-              "text": "gpt-6.2-sol"
-            },
-            {
-              "piece": "num",
-              "text": "edited 6 days ago"
+              "text": "6 days ago"
             }
           ],
           "piece": "row"
@@ -2215,8 +1980,8 @@
           "children": [
             {
               "piece": "title",
-              "subtitle": "Give the outcome first, then the detail that backs it. Skip filler and restating the prompt.",
-              "text": "Lead with the result"
+              "subtitle": null,
+              "text": "Lead with the result before backing detail; skip filler and prompt restatements"
             },
             {
               "piece": "rule"
@@ -2226,7 +1991,7 @@
                 {
                   "mono": true,
                   "piece": "toned",
-                  "text": "lead-with-the-result",
+                  "text": "#0 · 2026-09-15",
                   "tone": "neutral"
                 }
               ],
@@ -2234,16 +1999,6 @@
             }
           ],
           "piece": "card"
-        },
-        {
-          "piece": "gap",
-          "size": "small"
-        },
-        {
-          "mono": false,
-          "piece": "toned",
-          "text": "No linked notes yet.",
-          "tone": "neutral"
         }
       ],
       "piece": "stack"
@@ -2261,7 +2016,6 @@
                 "remote": "git@github.com:cfcosta/docbert.git"
               }
             ],
-            "ready": 2,
             "saved": [
               [
                 "claude_code",
@@ -2278,23 +2032,23 @@
           "repository": "docbert"
         }
       ],
-      "edited": "2 days ago",
+      "edited": 1789827200000,
       "nav": {
-        "detail": "3 notes"
+        "detail": "3 memories"
       },
       "notes": 3
     },
     "heiko-agent": {
-      "edited": "2 days ago",
+      "edited": 1789827200000,
       "nav": {
-        "detail": "8 notes"
+        "detail": "8 memories"
       },
       "notes": 8
     },
     "homelab": {
-      "edited": "1 day ago",
+      "edited": 1789913600000,
       "nav": {
-        "detail": "1 notes"
+        "detail": "1 memory"
       },
       "notes": 1
     }
@@ -2305,20 +2059,7 @@
         "log": [
           {
             "kind": "recalled",
-            "notes": [
-              {
-                "id": "retry-policy-honors-server-hints",
-                "title": "Retry policy honors server hints"
-              },
-              {
-                "id": "429-vs-503-in-the-responses-api",
-                "title": "429 vs 503 in the Responses API"
-              },
-              {
-                "id": "tests-use-the-fake-openai-server",
-                "title": "Tests use the fake OpenAI server"
-              }
-            ]
+            "memories": 8
           }
         ],
         "notes": 8
@@ -2326,53 +2067,12 @@
       "view": {
         "notes": {
           "m0": {
-            "body": {
-              "children": [
-                {
-                  "label": "Retry policy honors server hints",
-                  "piece": "link",
-                  "to": {
-                    "page": "notes",
-                    "params": {
-                      "note": "retry-policy-honors-server-hints",
-                      "project": "heiko-agent"
-                    },
-                    "plugin": null
-                  }
-                },
-                {
-                  "label": "429 vs 503 in the Responses API",
-                  "piece": "link",
-                  "to": {
-                    "page": "notes",
-                    "params": {
-                      "note": "429-vs-503-in-the-responses-api",
-                      "project": "heiko-agent"
-                    },
-                    "plugin": null
-                  }
-                },
-                {
-                  "label": "Tests use the fake OpenAI server",
-                  "piece": "link",
-                  "to": {
-                    "page": "notes",
-                    "params": {
-                      "note": "tests-use-the-fake-openai-server",
-                      "project": "heiko-agent"
-                    },
-                    "plugin": null
-                  }
-                }
-              ],
-              "piece": "stack"
-            },
-            "text": "Recalled 3 notes"
+            "text": "Woke with 8 memories"
           }
         },
         "status": {
           "detail": null,
-          "text": "8 notes"
+          "text": "8 memories"
         }
       }
     },
@@ -2381,36 +2081,23 @@
         "log": [
           {
             "kind": "recalled",
-            "notes": [
-              {
-                "id": "retry-policy-honors-server-hints",
-                "title": "Retry policy honors server hints"
-              },
-              {
-                "id": "429-vs-503-in-the-responses-api",
-                "title": "429 vs 503 in the Responses API"
-              },
-              {
-                "id": "tests-use-the-fake-openai-server",
-                "title": "Tests use the fake OpenAI server"
-              }
-            ]
+            "memories": 8
           },
           {
             "calls": [
               {
                 "details": {
-                  "id": "malformed-retry-after-falls-back-to-backoff",
-                  "title": "Malformed retry-after falls back to backoff"
+                  "id": "8",
+                  "text": "Malformed retry-after headers fall back to policy backoff"
                 },
-                "tool": "memory_write"
+                "tool": "memory_note"
               },
               {
                 "details": {
-                  "id": "cap-applies-to-server-hints-too",
-                  "title": "Cap applies to server hints too"
+                  "id": "9",
+                  "text": "max_delay cap applies to server retry-after hints too"
                 },
-                "tool": "memory_write"
+                "tool": "memory_note"
               }
             ],
             "kind": "saved"
@@ -2421,71 +2108,30 @@
       "view": {
         "notes": {
           "m0": {
-            "body": {
-              "children": [
-                {
-                  "label": "Retry policy honors server hints",
-                  "piece": "link",
-                  "to": {
-                    "page": "notes",
-                    "params": {
-                      "note": "retry-policy-honors-server-hints",
-                      "project": "heiko-agent"
-                    },
-                    "plugin": null
-                  }
-                },
-                {
-                  "label": "429 vs 503 in the Responses API",
-                  "piece": "link",
-                  "to": {
-                    "page": "notes",
-                    "params": {
-                      "note": "429-vs-503-in-the-responses-api",
-                      "project": "heiko-agent"
-                    },
-                    "plugin": null
-                  }
-                },
-                {
-                  "label": "Tests use the fake OpenAI server",
-                  "piece": "link",
-                  "to": {
-                    "page": "notes",
-                    "params": {
-                      "note": "tests-use-the-fake-openai-server",
-                      "project": "heiko-agent"
-                    },
-                    "plugin": null
-                  }
-                }
-              ],
-              "piece": "stack"
-            },
-            "text": "Recalled 3 notes"
+            "text": "Woke with 8 memories"
           },
           "m1": {
             "body": {
               "children": [
                 {
-                  "label": "Malformed retry-after falls back to backoff",
+                  "label": "#8 · Malformed retry-after headers fall back to policy backoff",
                   "piece": "link",
                   "to": {
                     "page": "notes",
                     "params": {
-                      "note": "malformed-retry-after-falls-back-to-backoff",
+                      "note": "8",
                       "project": "heiko-agent"
                     },
                     "plugin": null
                   }
                 },
                 {
-                  "label": "Cap applies to server hints too",
+                  "label": "#9 · max_delay cap applies to server retry-after hints too",
                   "piece": "link",
                   "to": {
                     "page": "notes",
                     "params": {
-                      "note": "cap-applies-to-server-hints-too",
+                      "note": "9",
                       "project": "heiko-agent"
                     },
                     "plugin": null
@@ -2494,12 +2140,12 @@
               ],
               "piece": "stack"
             },
-            "text": "Saved 2 notes"
+            "text": "Saved 2 memories"
           }
         },
         "status": {
           "detail": null,
-          "text": "8 notes"
+          "text": "8 memories"
         }
       }
     }
@@ -2510,6 +2156,19 @@
         "key": "after_each_run",
         "label": "Save after each run",
         "piece": "toggle"
+      },
+      {
+        "piece": "rule"
+      },
+      {
+        "piece": "heading",
+        "text": "Wake lines"
+      },
+      {
+        "key": "wake_lines",
+        "kind": "number",
+        "piece": "field",
+        "placeholder": "96"
       },
       {
         "piece": "rule"

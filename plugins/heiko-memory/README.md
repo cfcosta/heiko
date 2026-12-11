@@ -1,50 +1,38 @@
 # heiko-memory
 
-A zettelkasten for heiko's runs (`docs/reference/plugins.md`, `heiko-memory`):
-one idea per Markdown note, with TOML front matter, linked and typed, in
-`heiko-memory/` in heiko's folder for each repository, and in heiko's data
-folder for the person's notes across projects. A project's notes are
-those of all its repositories and the person's: a run searches them all
-and writes a new note to its home repository, and the project's page
-lists them together. It also imports what
-Claude Code and Codex learned on this computer (ADR 0044), as proposals
-the person keeps or drops.
+SQLite-backed hierarchical chronological memory (OptMem) for heiko's runs
+(`docs/reference/plugins.md`, `heiko-memory`).
 
-It was the Rust crates `heiko-memory` and `heiko-memory-host` until
-2026-11-10 (ADR 0050, gap L).
+Every project keeps an append-only chronological log (`log:<id>`) and a
+power-of-two binary summary tree (`tree:<size>:<k>`) in its own SQLite
+plugin store (`heiko.store`), while lasting cross-project user preferences
+and external agent import state live in the app-level SQLite store
+(`heiko.store.app`). No text, Markdown, or JSON memory files are written
+to disk.
 
-- `src/plugin.luau`: the five tools (`memory_write`, `memory_search`,
-  `memory_read`, `memory_link`, `memory_attempt`), what a run starts with, the request
-  before compaction drops a conversation, the pass after a run, stale
-  marks from each turn's commit, its pages, `app`, setup step, settings,
-  the import job and the actions its pages carry out.
-- `src/memory.luau`: one scope's notes and their index; every write is
-  checked, redacted and indexed here. The scopes of a hook: its
-  project's repositories', the home first, and the person's.
-- `src/note.luau`: a note and its file (with host `toml` front matter).
-- `src/store.luau`: the files, with every replaced version kept.
-- `src/bm25.luau` and `src/recall.luau`: search, and one hop along links.
-- `src/safety.luau`: secrets redacted, instructions refused.
-- `src/render.luau`: what the model reads, and the rules the memory
-  requests keep notes by (`WORTH`, ADR 0062).
-- `src/text.luau`: words and white space via host `unicode` and `heiko.text`.
-- `src/import_read.luau` and `src/import.luau`: what Claude Code and
-  Codex kept, read, and the proposals, checkpoint and job of an import.
-- `src/ui_notes.luau`, `src/ui_import.luau` and `src/ui_settings.luau`:
-  the notes pages, the review page, banner, menu entry and setup step,
-  and the settings pane.
-- `src/drawn.luau`: what the tests draw; only tests use it.
-- `tests/demo.luau`: the fixture `demo`, what heiko's demo shows of
-  memory, made by the plugin's own functions.
-- `tests/inbox.luau`: the inbox item's lifecycle, as a state machine on
-  fake files, and its detail on the desktop and a phone.
+- `src/plugin.luau`: the four tools (`memory_note`, `memory_zoom`,
+  `memory_recall`, `memory_forget`), zero-turn `start` wake injection with
+  follow-up prompt-cache deduplication, sub-agent read-only gating,
+  pre-compaction (`rewritten`) and post-run (`run_end`) distillation,
+  VCS commit and edit staleness marks, background parallel tree compression
+  (`jobs.memory`), external agent imports (`jobs.import`), and UI pages.
+- `src/tree.luau`: pure OptMem block math (`ENTRY_BYTES = 280`,
+  `RAW_MAX = 16`, `cover`, non-blocking `resolved_cover`, `pending`,
+  `pending_level`, and padded SQLite B-tree keys).
+- `src/memory.luau`: SQLite `Scope` operations (`note`, `wake`, `zoom`,
+  `recall` over SQLite FTS5 BM25 and streaming regex, `forget`,
+  `mark_stale`, and parallel `nap_batch` via `heiko.infer_all`).
+- `src/render.luau`: Turn-1 `<memory>` wake context, 280-byte scale
+  reference (`SCALE_280`), compression and distillation prompts (`WORTH`),
+  and tool replies.
+- `src/safety.luau`: secret redaction and prompt-injection refusal.
+- `src/import_read.luau`, `src/import.luau`, and `src/bm25.luau`: read-only
+  scanning of Claude Code, Codex, and Antigravity folders and SQLite-backed
+  import checkpoints, chunk buffers, and held entries.
+- `src/ui_notes.luau`, `src/ui_import.luau`, and `src/ui_settings.luau`:
+  the two-tab Memory page (`Wake view` and `All memories`), summary block
+  inspection with `Rebuild summary`, external import setup/banners, and
+  settings (`wake_lines`, `after_each_run`, writer model/reasoning).
 
-The notes an import has ready for one of a project's repositories are
-an item in the project's inbox (ADR 0075; `ui_import.inbox`), under the
-repository's name: Keep N notes (`import_keep`) keeps the ticked ones
-and leaves the rest to the review page, Not now leaves them all there,
-and Review opens that page. The sidebar's row counts the notes and
-carries no mark.
-
-`heiko-plugin test plugins/heiko-memory` runs its tests; `--bless` writes
-its fixtures again.
+`heiko-plugin test plugins/heiko-memory` runs its unit, property, and loop
+tests; `--bless` updates its fixtures.

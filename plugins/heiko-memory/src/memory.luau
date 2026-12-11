@@ -1,537 +1,974 @@
--- One scope's memory: its notes and the index that finds them, kept in
--- step. Every write goes through here, so every write is checked
--- (`safety`), indexed, and answered with the notes nearest to it, for
--- the agent to link or supersede instead of repeating.
+-- SQLite-backed OptMem store (`heiko.store` per project and `heiko.store.app`
+-- for cross-project user memories).
 --
--- What the rest of the plugin, its imports too, use:
---
---   memory.open(files, dir)            a scope: the notes in `dir`, read
---                                      through `files` (`host.files`)
---   memory.scopes(env, files?)         the hook's scopes: its project's
---                                      repositories', the home first,
---                                      and the user's
---   memory.locate(scopes, id)          the repository an id names
---   memory.search(scopes, query, limit)
---                                      hits across the scopes: another
---                                      repository's ids `@<name>:<id>`,
---                                      the user's `user:<id>`
---   scope:write(draft, now)            writes `draft` to the scope:
---                                      `written`, or nil, why and `kind`
---                                      ("refused" or "store")
---   scope:attempt(id, attempt, now)    records an attempt on a gotcha or
---                                      a case: appends it, or settles
---                                      the untested one `attempt.settles`
---                                      numbers
---   scope:link(from, to, type, why, now), scope:search(query, budget),
---   scope:read(id), scope:mark_stale(paths, why, written_by, now),
---   scope:index_note(), scope.notes (the store)
---   memory.note                        the note module: parse, render,
---                                      validate, slug, is_id, all_links
---
--- A draft is `{ type, title, description, body, tags, links, id?,
--- supersedes?, source }`, `links` each `{ to, type, why? }` and
--- `source` `{ by, run?, turn?, commit?, model?, files, imported? }`. A
--- write keeps the attempts of the note it updates, and of the one it
--- supersedes when both keep attempts, so a rewrite never loses what was
--- tried; attempts are added with `scope:attempt`. What a write
--- answers is `{ id, action ("created", "updated" or "superseded"),
--- superseded (the id it replaced), redacted (how many secrets went),
--- nearest (up to three hits, itself left out) }`.
-local bm25 = require("bm25")
-local note = require("note")
-local recall = require("recall")
+-- Key layout inside each SQLite store:
+--   `"meta"`                    -> `{ count = T, levels = { ["2"] = n2, ... }, updated = ms }`
+--   `"log:<10-digit id>"`       -> `{ id, date, at, text, detail?, files?, stale?, supersedes?, superseded_by?, source, search }`
+--   `"tree:<10-digit size>:<k>"`-> `{ lo, hi, text, at, model? }`
+--   `"about:<repo path>"`       -> `{ id1, id2, ... }`
+local heiko = require("heiko")
+local render = require("render")
 local safety = require("safety")
-local store = require("store")
-local text = require("text")
+local tree = require("tree")
 
 local M = {}
 
-M.note = note
-
--- The id of a scope's index note: the map loaded into every run.
-M.INDEX_ID = "index"
-
--- The index note's size limit, in characters: about 2,000 tokens.
-M.INDEX_BUDGET = 8000
-
--- How many near notes a write reports.
-M.NEAREST = 3
-
--- The prefix of ids from the user's scope.
 M.USER = "user:"
+M.SUPERSEDED_WEIGHT = 0.5
 
--- Where the plugin keeps notes, in its own folders: each repository's,
--- and the user's across projects.
-M.FOLDER = "heiko-memory"
+local Scope = {}
+Scope.__index = Scope
 
-local Memory = {}
-Memory.__index = Memory
-
--- Per-(files, dir) cache keyed by directory fingerprint so repeated hook
--- invocations (start, tool calls, edit stale checks) do not re-read every
--- note and rebuild BM25 when nothing on disk changed.
-local open_cache = setmetatable({}, { __mode = "k" })
-
-local function collect_about_paths(notes)
-	local paths = {}
-	for _, n in ipairs(notes:list()) do
-		for _, path in ipairs(n.source and n.source.files or {}) do
-			paths[path] = true
-		end
-		for _, link in ipairs(note.all_links(n)) do
-			if link.type == "about" then
-				paths[link.to] = true
+local function clean_meta(raw)
+	if type(raw) ~= "table" or raw == json.null then
+		return { count = 0, levels = {}, updated = nil }
+	end
+	local levels = {}
+	if type(raw.levels) == "table" and raw.levels ~= json.null then
+		for k, v in pairs(raw.levels) do
+			local n = tonumber(v)
+			if n and n > 0 then
+				levels[tostring(k)] = math.floor(n)
 			end
-		end
-	end
-	return paths
-end
-
-local function invalidate_cache(self)
-	local by_dir = open_cache[self.files]
-	if by_dir then
-		by_dir[self.dir] = nil
-	end
-end
-
--- Reads the notes in `dir` and indexes them all: the index is derived,
--- and cached by directory fingerprint while files are unchanged.
-function M.open(files, dir)
-	local fp = store.fingerprint(files, dir)
-	if fp ~= nil then
-		local by_dir = open_cache[files]
-		local cached = by_dir and by_dir[dir]
-		if cached and cached.fingerprint == fp then
-			return cached.scope
-		end
-	end
-	local notes = store.open(files, dir)
-	local index = bm25.new()
-	for _, n in ipairs(notes:list()) do
-		index:upsert(n.id, bm25.index_text(n))
-	end
-	local scope = setmetatable({
-		notes = notes,
-		index = index,
-		dir = dir,
-		files = files,
-		about_paths = collect_about_paths(notes),
-	}, Memory)
-	if fp ~= nil then
-		local by_dir = open_cache[files]
-		if by_dir == nil then
-			by_dir = {}
-			open_cache[files] = by_dir
-		end
-		by_dir[dir] = { fingerprint = fp, scope = scope }
-	end
-	return scope
-end
-
--- The scope's index note, when one was written.
-function Memory:index_note()
-	return self.notes:get(M.INDEX_ID)
-end
-
-local function refused(why)
-	return nil, why, "refused"
-end
-
--- What a failed store operation answers.
-local function failed(err)
-	if err.kind == "note" then
-		return nil, err.message, "refused"
-	end
-	return nil, err.message, "store"
-end
-
--- Checks, redacts and stores `draft`, then indexes it.
-function Memory:write(draft, now)
-	local tags = draft.tags or {}
-	local links = draft.links or {}
-	local checked = { draft.title, draft.description, draft.body }
-	for _, tag in ipairs(tags) do
-		table.insert(checked, tag)
-	end
-	for _, link in ipairs(links) do
-		if link.why ~= nil then
-			table.insert(checked, link.why)
-		end
-	end
-	for _, s in ipairs(checked) do
-		local why = safety.refusal(s)
-		if why then
-			return refused("not stored: " .. why)
-		end
-	end
-	local redacted = 0
-	local function clean(s)
-		local out, count = safety.redact(s)
-		redacted += count
-		return out
-	end
-	local title, description, body = clean(draft.title), clean(draft.description), clean(draft.body)
-	local clean_tags = {}
-	for _, tag in ipairs(tags) do
-		table.insert(clean_tags, clean(tag))
-	end
-	local clean_links = {}
-	for _, link in ipairs(links) do
-		table.insert(clean_links, { to = link.to, type = link.type, why = link.why ~= nil and clean(link.why) or nil })
-	end
-
-	local kind = draft.type
-	local named = draft.id ~= nil
-	local target = draft.id
-	if target == nil then
-		target = kind == "index" and M.INDEX_ID or note.slug(title)
-	end
-	-- A replacement often keeps the old title; it takes the next free id.
-	if draft.supersedes ~= nil and not named then
-		local base = target
-		local n = 2
-		while self.notes:get(target) do
-			target = string.sub(base, 1, math.min(#base, 60)) .. "-" .. n
-			n += 1
-		end
-	end
-	if not note.is_id(target) then
-		return refused(store.quoted(target) .. " is not a note id: use a-z, 0-9 and -")
-	end
-	if (kind == "index") ~= (target == M.INDEX_ID) then
-		return refused('the index note is the only note of type index, and is called "' .. M.INDEX_ID .. '"')
-	end
-	if kind == "index" and text.length(body) > M.INDEX_BUDGET then
-		return refused(
-			"the index note would be "
-				.. text.length(body)
-				.. " characters, over its "
-				.. M.INDEX_BUDGET
-				.. "; rewrite it shorter: one line per note or group"
-		)
-	end
-
-	local existing = self.notes:get(target)
-	local replaced = draft.supersedes ~= nil and self.notes:get(draft.supersedes) or nil
-	-- A title that lands on another note's id never overwrites it: the
-	-- agent names the note it means to change. The index note has one
-	-- id, so it is always meant.
-	if existing and not named and draft.supersedes == nil and kind ~= "index" then
-		local q = store.quoted(target)
-		return refused(
-			"a note called " .. q .. " exists; pass id " .. q .. " to update it, supersedes " .. q .. " to replace it, or a different title"
-		)
-	end
-	local written = {
-		id = target,
-		title = title,
-		description = description,
-		type = kind,
-		tags = clean_tags,
-		created = existing and existing.created or now,
-		updated = now,
-		valid_from = existing and existing.valid_from or now,
-		source = draft.source or note.source("agent"),
-		links = clean_links,
-		body = body,
-	}
-	if note.keeps_attempts(kind) then
-		local before = existing or replaced
-		if before and before.attempts and note.keeps_attempts(before.type) then
-			written.attempts = note.copy(before).attempts
-		end
-	end
-	written.source.files = written.source.files or {}
-	local action, ok, err
-	if draft.supersedes ~= nil then
-		ok, err = self.notes:supersede(draft.supersedes, note.copy(written), now)
-		action = "superseded"
-	elseif existing then
-		ok, err = self.notes:update(note.copy(written))
-		action = "updated"
-	else
-		ok, err = self.notes:create(note.copy(written))
-		action = "created"
-	end
-	if not ok then
-		return failed(err)
-	end
-	local stored = self.notes:get(target)
-	self.index:upsert(target, bm25.index_text(stored))
-	if draft.supersedes ~= nil then
-		local old = self.notes:get(draft.supersedes)
-		if old then
-			self.index:upsert(old.id, bm25.index_text(old))
-		end
-	end
-	self.about_paths = collect_about_paths(self.notes)
-	invalidate_cache(self)
-	local nearest = {}
-	for _, hit in ipairs(recall.recall(self.notes, self.index, stored.title .. " " .. stored.description, M.NEAREST + 1)) do
-		if hit.id ~= target and #nearest < M.NEAREST then
-			table.insert(nearest, hit)
 		end
 	end
 	return {
-		id = target,
-		action = action,
-		superseded = draft.supersedes,
-		redacted = redacted,
-		nearest = nearest,
+		count = math.max(0, math.floor(tonumber(raw.count) or 0)),
+		levels = levels,
+		updated = tonumber(raw.updated),
 	}
 end
 
--- Links `from` to `to`, typed. The target may be a note not written
--- yet; for `about`, it is a path.
-function Memory:link(from, to, kind, why, now)
-	local n = self.notes:get(from)
-	if n == nil then
-		return refused("no note is called " .. store.quoted(from))
+local function build_search(id, date, headline, detail, files)
+	local parts = { string.format("#%d %s %s", id, date or "", headline or "") }
+	if detail ~= nil and detail ~= "" then
+		table.insert(parts, detail)
 	end
-	if why ~= nil then
-		local refusal = safety.refusal(why)
-		if refusal then
-			return refused("not stored: " .. refusal)
-		end
-		why = (safety.redact(why))
+	if files ~= nil and #files > 0 then
+		table.insert(parts, table.concat(files, " "))
 	end
-	if kind ~= "about" and not note.is_id(to) then
-		return refused(store.quoted(to) .. " is not a note id")
-	end
-	n = note.copy(n)
-	local kept = {}
-	for _, link in ipairs(n.links) do
-		if link.to ~= to then
-			table.insert(kept, link)
-		end
-	end
-	table.insert(kept, { to = to, type = kind, why = why })
-	n.links = kept
-	n.updated = now
-	local ok, err = self.notes:update(n)
-	if not ok then
-		return failed(err)
-	end
-	if kind == "about" then
-		self.about_paths[to] = true
-	end
-	invalidate_cache(self)
-	return true
+	return table.concat(parts, "\n")
 end
 
--- Records `attempt`, `{ what, outcome, evidence?, run?, model?,
--- settles? }`, on the gotcha or case `id`: appended, or, with `settles`,
--- the outcome and evidence given to that untested attempt (1 is the
--- first). Answers the attempt's number.
-function Memory:attempt(id, attempt, now)
-	local n = self.notes:get(id)
-	if n == nil then
-		return refused("no note is called " .. store.quoted(id))
+local function normalize_files(raw_files)
+	if raw_files == nil or raw_files == json.null then
+		return nil, nil
 	end
-	if not note.keeps_attempts(n.type) then
-		return refused("only a gotcha or a case keeps attempts; " .. store.quoted(id) .. " is a " .. n.type)
+	if type(raw_files) ~= "table" then
+		return nil, "`files` must be a list of repository file paths"
 	end
-	if not note.is_outcome(attempt.outcome) then
-		return refused(string.format("%q is not an outcome: worked, failed or untested", tostring(attempt.outcome)))
-	end
-	for _, s in ipairs({ attempt.what or "", attempt.evidence or "" }) do
-		local why = safety.refusal(s)
+	local seen, out = {}, array({})
+	for _, item in ipairs(raw_files) do
+		if type(item) ~= "string" then
+			return nil, "`files` entries must be strings"
+		end
+		local why = safety.refusal(item)
 		if why then
-			return refused("not stored: " .. why)
+			return nil, "not stored: " .. why
+		end
+		local trimmed = heiko.text.trim(item)
+		if trimmed ~= "" then
+			if string.find(trimmed, "[\n\r]") ~= nil then
+				return nil, "each file path in `files` must be a single line"
+			end
+			if not seen[trimmed] then
+				seen[trimmed] = true
+				table.insert(out, trimmed)
+			end
 		end
 	end
-	local what = attempt.what and (safety.redact(attempt.what)) or nil
-	local evidence = attempt.evidence and (safety.redact(attempt.evidence)) or nil
-	n = note.copy(n)
-	n.attempts = n.attempts or {}
-	local number
-	if attempt.settles ~= nil then
-		local earlier = n.attempts[attempt.settles]
-		if earlier == nil then
-			return refused(store.quoted(id) .. " has no attempt " .. tostring(attempt.settles))
-		end
-		if earlier.outcome ~= "untested" then
-			return refused("attempt " .. attempt.settles .. " already " .. earlier.outcome .. "; record a new attempt instead")
-		end
-		earlier.outcome = attempt.outcome
-		earlier.evidence = evidence or earlier.evidence
-		number = attempt.settles
-	else
-		table.insert(n.attempts, {
-			at = now,
-			what = what,
-			outcome = attempt.outcome,
-			evidence = evidence,
-			run = attempt.run,
-			model = attempt.model,
-		})
-		number = #n.attempts
+	table.sort(out)
+	if #out == 0 then
+		return nil, nil
 	end
-	n.updated = now
-	local ok, err = self.notes:update(n)
-	if not ok then
-		return failed(err)
-	end
-	self.index:upsert(id, bm25.index_text(self.notes:get(id)))
-	invalidate_cache(self)
-	return number
+	return out, nil
 end
 
--- Up to `budget` hits for `query` (optionally dropping seeds below `min_score`).
-function Memory:search(query, budget, min_score)
-	return recall.recall(self.notes, self.index, query, budget, min_score)
+function M.date_of(env, now_ms)
+	local now = env and env.now or nil
+	if type(now) == "table" then
+		local loc = now["local"]
+		if type(loc) == "string" and #loc >= 10 then
+			return string.sub(loc, 1, 10)
+		end
+		if type(now.iso) == "string" and #now.iso >= 10 then
+			return string.sub(now.iso, 1, 10)
+		end
+	end
+	local sec = math.floor((tonumber(now_ms) or 0) / 1000)
+	return string.sub(rfc3339.format(sec), 1, 10)
 end
 
--- A note, with the links into it: `{ note, backlinks }`, or nil.
-function Memory:read(id)
-	local n = self.notes:get(id)
-	if n == nil then
+-- Wraps a `StoreHandle` (`heiko.store`, `heiko.store.app`, or
+-- `heiko.store.of(project)`) as a memory `Scope`.
+function M.wrap(store_handle, prefix)
+	if store_handle == nil then
 		return nil
 	end
-	return { note = n, backlinks = self.notes:backlinks(id) }
+	return setmetatable({
+		store = store_handle,
+		prefix = prefix or "",
+	}, Scope)
 end
 
--- Marks the notes about any of `paths`, last written at or before
--- `written_by`, as possibly stale.
-function Memory:mark_stale(paths, why, written_by, now)
-	local any_match = false
-	for _, path in ipairs(paths) do
-		if self.about_paths[path] then
-			any_match = true
-			break
+function Scope:meta()
+	return clean_meta(self.store.get("meta"))
+end
+
+function Scope:count()
+	return self:meta().count
+end
+
+function Scope:get(id)
+	if type(id) ~= "number" or id < 0 or id ~= math.floor(id) then
+		return nil
+	end
+	return heiko.values.opt(self.store.get(tree.log_key(id)))
+end
+
+function Scope:tree_get(lo, hi)
+	local row = heiko.values.opt(self.store.get(tree.tree_key(lo, hi)))
+	if type(row) == "table" and type(row.text) == "string" and row.text ~= "" then
+		return row.text, row
+	end
+	return nil, nil
+end
+
+-- Lists up to `limit` raw entries, newest first when `reverse ~= false`.
+function Scope:entries(opts)
+	opts = opts or {}
+	local rows = self.store.list("log:", {
+		from = opts.lo ~= nil and tree.log_key(opts.lo) or nil,
+		to = opts.hi ~= nil and tree.log_key(opts.hi) or nil,
+		limit = opts.limit or 500,
+		reverse = opts.reverse ~= false,
+	}) or {}
+	local out = {}
+	for _, row in ipairs(rows) do
+		if type(row.value) == "table" then
+			table.insert(out, row.value)
 		end
 	end
-	if not any_match then
-		return {}
-	end
-	local marked, err = self.notes:mark_stale(paths, why, written_by, now)
-	if marked == nil then
-		return nil, err.message
-	end
-	-- What a mark changed is searched as written now.
-	for _, id in ipairs(marked) do
-		self.index:upsert(id, bm25.index_text(self.notes:get(id)))
-	end
-	if #marked > 0 then
-		invalidate_cache(self)
-	end
-	return marked
+	return out
 end
 
--- The folders `uses.files` names the scopes by: the home repository's,
--- and the user's.
-M.REPOSITORY = "repository/" .. M.FOLDER
-M.DATA = "data/" .. M.FOLDER
-
--- What an id of a note of another repository of the project starts
--- with: `@<repository>:<id>`. A bare id is the home repository's, and
--- `user:<id>` the user's, so no repository's name reads as either.
-function M.qualifier(name)
-	return "@" .. name .. ":"
-end
-
--- The repositories a hook's notes are in, by name: the home first (a
--- run's own, or in a project's hook the project's first), then the
--- project's others in its order. None outside a project.
-function M.repositories(env)
-	local run = env and env.run or {}
-	local home = (run.repos or {})[1]
-	if home == nil then
-		return {}
+-- Appends one memory to the chronological log in an atomic SQLite CAS
+-- transaction. Returns `written, nil` or `nil, why, kind`.
+function Scope:note(draft, now_ms, date_str)
+	local headline, bad_head = tree.check_headline(draft.text)
+	if headline == nil then
+		return nil, bad_head, "refused"
 	end
-	local names, seen = { home.name }, { [home.name] = true }
-	for _, repo in ipairs(env.project and env.project.repos or run.repos) do
-		if not seen[repo.name] then
-			seen[repo.name] = true
-			table.insert(names, repo.name)
+	local head_refusal = safety.refusal(headline)
+	if head_refusal then
+		return nil, "not stored: " .. head_refusal, "refused"
+	end
+
+	local detail = nil
+	if draft.detail ~= nil and draft.detail ~= json.null then
+		if type(draft.detail) ~= "string" then
+			return nil, "`detail` must be a string", "refused"
+		end
+		local trimmed_detail = heiko.text.trim(draft.detail)
+		if trimmed_detail ~= "" then
+			local detail_refusal = safety.refusal(trimmed_detail)
+			if detail_refusal then
+				return nil, "not stored: " .. detail_refusal, "refused"
+			end
+			detail = trimmed_detail
 		end
 	end
-	return names
-end
 
--- The scopes of the hook `env` is of, opened: `{ repositories, home,
--- user }` (ADR 0076: one shared project store per Project plus User
--- scope, supporting 0, 1, or N repositories with no `@<repo>:` prefixes).
-function M.scopes(env, files)
-	files = files or require("host").files
-	local roots = files.roots()
-	local scopes = { repositories = {} }
-	local project = env and env.project or nil
-	local project_dir
-	if project and project.id and roots[M.DATA] then
-		project_dir = roots[M.DATA] .. "/projects/" .. project.id
-	elseif roots[M.REPOSITORY] then
-		project_dir = roots[M.REPOSITORY]
+	local files, bad_files = normalize_files(draft.files)
+	if bad_files then
+		return nil, bad_files, "refused"
 	end
-	if project_dir then
-		local name = (project and project.name) or "project"
-		local entry = { name = name, prefix = "", scope = M.open(files, project_dir) }
-		table.insert(scopes.repositories, entry)
-		scopes.home = entry.scope
-	end
-	if roots[M.DATA] then
-		scopes.user = M.open(files, roots[M.DATA])
-	end
-	return scopes
-end
 
--- The repository of `scopes` the id `id` names, and the id within it:
--- the one its `@<repository>:` names, or the home for a bare id. Nil
--- and why when the project has no such repository.
-function M.locate(scopes, id)
-	if string.sub(id, 1, 1) == "@" then
-		-- The longest name first: a name may hold a colon.
-		local found
-		for _, entry in ipairs(scopes.repositories) do
-			local qualifier = M.qualifier(entry.name)
-			if string.sub(id, 1, #qualifier) == qualifier and (found == nil or #entry.name > #found.name) then
-				found = entry
+	local supersedes = nil
+	if draft.supersedes ~= nil and draft.supersedes ~= json.null then
+		local s = tonumber(draft.supersedes)
+		if s == nil or s ~= math.floor(s) or s < 0 then
+			return nil, "`supersedes` must be a non-negative integer memory id", "refused"
+		end
+		supersedes = s
+	end
+
+	local redacted = 0
+	local clean_head, head_redacted = safety.redact(headline)
+	redacted += head_redacted
+	if #clean_head > tree.ENTRY_BYTES then
+		clean_head = (heiko.text.cut_bytes(clean_head, tree.ENTRY_BYTES))
+	end
+	local clean_detail = nil
+	if detail ~= nil then
+		local cd, det_redacted = safety.redact(detail)
+		redacted += det_redacted
+		clean_detail = cd
+	end
+
+	local date = date_str or string.sub(rfc3339.format(math.floor((now_ms or 0) / 1000)), 1, 10)
+	local src_in = draft.source or { by = "agent" }
+	local source = {
+		by = src_in.by or "agent",
+		run = src_in.run,
+		model = src_in.model,
+		imported = src_in.imported,
+	}
+
+	local ok, result_or_err = pcall(self.store.transact, function(tx)
+		local meta = clean_meta(tx.get("meta"))
+		if supersedes ~= nil and supersedes >= meta.count then
+			error({
+				refused = string.format(
+					"cannot supersede #%s%d: scope holds %s",
+					self.prefix,
+					supersedes,
+					heiko.count.plural(meta.count, "memory", "memories")
+				),
+			}, 0)
+		end
+		local id = meta.count
+		meta.count = id + 1
+		meta.updated = now_ms
+
+		if supersedes ~= nil then
+			local old_key = tree.log_key(supersedes)
+			local old = tx.get(old_key)
+			if type(old) == "table" then
+				old.superseded_by = id
+				tx.put(old_key, old)
 			end
 		end
-		if found == nil then
-			return nil, "`" .. id .. "` names no repository of this project"
+
+		local entry = {
+			id = id,
+			date = date,
+			at = now_ms,
+			text = clean_head,
+			detail = clean_detail,
+			files = files,
+			supersedes = supersedes,
+			source = source,
+			search = build_search(id, date, clean_head, clean_detail, files),
+		}
+		tx.put(tree.log_key(id), entry)
+
+		if files ~= nil then
+			for _, path in ipairs(files) do
+				local about_key = "about:" .. path
+				local ids = tx.get(about_key)
+				local next_ids = array({})
+				if type(ids) == "table" then
+					for _, existing_id in ipairs(ids) do
+						if existing_id ~= id then
+							table.insert(next_ids, existing_id)
+						end
+					end
+				end
+				table.insert(next_ids, id)
+				tx.put(about_key, next_ids)
+			end
 		end
-		return found, string.sub(id, #M.qualifier(found.name) + 1)
-	end
-	for _, entry in ipairs(scopes.repositories) do
-		if entry.prefix == "" then
-			return entry, id
+
+		tx.put("meta", meta)
+		return entry
+	end)
+
+	if not ok then
+		if type(result_or_err) == "table" and result_or_err.refused then
+			return nil, result_or_err.refused, "refused"
 		end
+		return nil, tostring(result_or_err), "store"
 	end
-	return nil, "there is no repository scope: this run is in no repository"
+
+	return {
+		id = result_or_err.id,
+		prefix = self.prefix,
+		qualified_id = self.prefix .. tostring(result_or_err.id),
+		date = date,
+		text = clean_head,
+		detail = clean_detail,
+		files = files,
+		supersedes = supersedes,
+		redacted = redacted,
+	}, nil
 end
 
--- `id`, as a run reads it, as the notes page of the project names the
--- note. Under ADR 0076 every project has one shared store, so ids need
--- no per-repository translation.
-function M.page_id(id, _env)
-	return id
+-- Computes and fetches the age-decayed `wake` cover in 2 SQLite queries
+-- (`get("meta")` + `get_many(keys)`), never blocking on unmerged tail blocks.
+function Scope:wake(budget)
+	local meta = self:meta()
+	local T = meta.count
+	if T == 0 then
+		return {
+			count = 0,
+			omitted_before = 0,
+			pending = 0,
+			updated = meta.updated,
+			items = {},
+			lines = {},
+		}
+	end
+	local blocks, omitted_before = tree.resolved_cover(T, budget, meta.levels)
+	local keys = {}
+	for _, b in ipairs(blocks) do
+		local lo, hi = b[1], b[2]
+		if hi - lo == 1 then
+			table.insert(keys, tree.log_key(lo))
+		else
+			table.insert(keys, tree.tree_key(lo, hi))
+		end
+	end
+	local fetched = self.store.get_many(keys)
+	local items, lines = {}, {}
+	for _, b in ipairs(blocks) do
+		local lo, hi = b[1], b[2]
+		if hi - lo == 1 then
+			local entry = fetched[tree.log_key(lo)]
+			if type(entry) == "table" then
+				local line = render.format_entry_line(entry, self.prefix)
+				table.insert(lines, line)
+				table.insert(items, {
+					kind = "entry",
+					lo = lo,
+					hi = hi,
+					id = tostring(lo),
+					entry = entry,
+					line = line,
+				})
+			end
+		else
+			local row = fetched[tree.tree_key(lo, hi)]
+			local summary = type(row) == "table" and row.text or nil
+			local line = render.format_block_line(lo, hi, summary, self.prefix)
+			table.insert(lines, line)
+			table.insert(items, {
+				kind = "block",
+				lo = lo,
+				hi = hi,
+				id = tree.format_id(lo, hi),
+				text = summary or "not compressed yet",
+				at = type(row) == "table" and row.at or nil,
+				model = type(row) == "table" and row.model or nil,
+				line = line,
+			})
+		end
+	end
+	return {
+		count = T,
+		omitted_before = omitted_before,
+		pending = tree.pending_count(T, meta.levels),
+		updated = meta.updated,
+		items = items,
+		lines = lines,
+	}
 end
 
--- Up to `limit` hits across the project's repositories and the user's
--- scope: the home's first, then each other repository's, then the
--- user's, each list best first, ids as `M.locate` reads them.
-function M.search(scopes, query, limit, min_score)
+-- Opens either a single entry (`"42"`) into its full detail card or a summary
+-- block (`"16-31"`) into its two halves (down to raw lines).
+function Scope:zoom(target_str)
+	local lo, hi = tree.parse_target(target_str, false)
+	if lo == nil then
+		return nil, hi
+	end
+	local meta = self:meta()
+	local T = meta.count
+	if lo >= T then
+		return nil,
+			string.format(
+				"#%s%s is beyond the memory: scope holds %s",
+				self.prefix,
+				tree.format_id(lo, hi),
+				heiko.count.plural(T, "memory", "memories")
+			)
+	end
+	if hi - lo == 1 then
+		local entry = self:get(lo)
+		if entry == nil then
+			return nil, string.format("memory #%s%d is missing", self.prefix, lo)
+		end
+		local text = render.render_entry(entry, self.prefix)
+		return {
+			kind = "entry",
+			id = self.prefix .. tostring(lo),
+			lo = lo,
+			hi = hi,
+			text = text,
+			entry = entry,
+		}, nil
+	end
+
+	local mid = (lo + hi) // 2
+	local halves = { { lo, mid }, { mid, hi } }
+	local keys = {}
+	for _, h in ipairs(halves) do
+		local a, b = h[1], h[2]
+		if a < T then
+			if b - a == 1 then
+				table.insert(keys, tree.log_key(a))
+			else
+				table.insert(keys, tree.tree_key(a, b))
+			end
+		end
+	end
+	local fetched = self.store.get_many(keys)
+	local lines, children = {}, {}
+	for _, h in ipairs(halves) do
+		local a, b = h[1], h[2]
+		if a < T then
+			if b - a == 1 then
+				local entry = fetched[tree.log_key(a)]
+				if type(entry) == "table" then
+					local line = render.format_entry_line(entry, self.prefix)
+					table.insert(lines, line)
+					table.insert(children, { id = self.prefix .. tostring(a), lo = a, hi = b, entry = entry, line = line })
+				end
+			else
+				local row = fetched[tree.tree_key(a, b)]
+				local summary = (type(row) == "table" and tree.is_settled(meta.levels, a, b)) and row.text or nil
+				local line = render.format_block_line(a, b, summary, self.prefix)
+				table.insert(lines, line)
+				table.insert(children, {
+					id = self.prefix .. tree.format_id(a, b),
+					lo = a,
+					hi = b,
+					summary = summary,
+					line = line,
+				})
+			end
+		end
+	end
+	return {
+		kind = "block",
+		id = self.prefix .. tree.format_id(lo, hi),
+		lo = lo,
+		hi = hi,
+		children = children,
+		text = table.concat(lines, "\n"),
+	}, nil
+end
+
+local function best_detail_snippet(detail, query, regex_mode)
+	if type(detail) ~= "string" or detail == "" then
+		return nil
+	end
+	if regex_mode then
+		local pat = "(?i)(?:" .. query .. ")"
+		for _, line in ipairs(heiko.text.lines(detail)) do
+			local trimmed = heiko.text.trim(line)
+			if trimmed ~= "" then
+				local ok, matched = pcall(regex.is_match, pat, trimmed)
+				if ok and matched then
+					return heiko.text.cut(trimmed, 200)
+				end
+			end
+		end
+		return nil
+	end
+	local q_terms = {}
+	for _, w in ipairs(unicode.words(unicode.lowercase(query))) do
+		q_terms[w] = true
+	end
+	local best, most = nil, 0
+	for _, line in ipairs(heiko.text.lines(detail)) do
+		local trimmed = heiko.text.trim(line)
+		if trimmed ~= "" then
+			local held = 0
+			for _, w in ipairs(unicode.words(unicode.lowercase(trimmed))) do
+				if q_terms[w] then
+					held += 1
+				end
+			end
+			if held > most then
+				best, most = trimmed, held
+			end
+		end
+	end
+	return best and heiko.text.cut(best, 200) or nil
+end
+
+-- Searches all raw memories in this scope via SQLite FTS5 BM25 or streaming
+-- case-insensitive regex (`opts.regex = true`).
+function Scope:recall(query, opts)
+	opts = opts or {}
+	local regex_mode = opts.regex == true
+	local limit = math.clamp(math.floor(tonumber(opts.limit) or 12), 1, 100)
+	local fetch = math.min(limit * 2, 200)
+	local ok, rows = pcall(self.store.search, "log:", query, {
+		regex = regex_mode,
+		limit = fetch,
+	})
+	if not ok then
+		return nil, tostring(rows)
+	end
 	local hits = {}
-	local function from(scope, prefix)
-		for _, hit in ipairs(scope:search(query, limit, min_score)) do
-			hit.id = prefix .. hit.id
-			if hit.via then
-				hit.via.from = prefix .. hit.via.from
+	for _, row in ipairs(rows or {}) do
+		local entry = row.value
+		if type(entry) == "table" and type(entry.id) == "number" then
+			local score = tonumber(row.score) or 1.0
+			if not regex_mode and entry.superseded_by ~= nil then
+				score *= M.SUPERSEDED_WEIGHT
 			end
-			table.insert(hits, hit)
+			table.insert(hits, {
+				id = self.prefix .. tostring(entry.id),
+				prefix = self.prefix,
+				entry = entry,
+				score = score,
+				snippet = best_detail_snippet(entry.detail, query, regex_mode),
+			})
 		end
 	end
-	for _, entry in ipairs(scopes.repositories) do
-		from(entry.scope, entry.prefix)
+	if not regex_mode then
+		table.sort(hits, function(a, b)
+			if a.score ~= b.score then
+				return a.score > b.score
+			end
+			return a.entry.id > b.entry.id
+		end)
 	end
-	if scopes.user then
-		from(scopes.user, M.USER)
-	end
+	local total = #hits
 	while #hits > limit do
 		table.remove(hits)
 	end
-	return hits
+	return hits, nil, total
+end
+
+-- Drops summary block `<lo>-<hi>` and every ancestor block built from it,
+-- leaving raw `log:` entries untouched so background `nap` rebuilds them.
+function Scope:forget(target_str)
+	local lo, hi = tree.parse_target(target_str, true)
+	if lo == nil then
+		return nil, hi
+	end
+	local dropped = self.store.transact(function(tx)
+		local meta = clean_meta(tx.get("meta"))
+		local T = meta.count
+		local gone = {}
+		local size = hi - lo
+		while size <= T do
+			local k = lo // size
+			local key_level = tostring(size)
+			local have = tonumber(meta.levels[key_level]) or 0
+			if have > k then
+				for idx = k, have - 1 do
+					local b_lo, b_hi = idx * size, (idx + 1) * size
+					table.insert(gone, { b_lo, b_hi })
+					tx.delete(tree.tree_key(b_lo, b_hi))
+				end
+				if k == 0 then
+					meta.levels[key_level] = nil
+				else
+					meta.levels[key_level] = k
+				end
+			end
+			size *= 2
+		end
+		if #gone > 0 then
+			tx.put("meta", meta)
+		end
+		return gone
+	end)
+	if #dropped == 0 then
+		return nil, string.format("no summary built at #%s%s", self.prefix, tree.format_id(lo, hi))
+	end
+	return dropped, nil
+end
+
+-- Marks active entries tracking any path in `paths` (written at or before
+-- `written_by`) as `stale = why`. Zero full-table scans via `"about:<path>"`.
+function Scope:mark_stale(paths, why, written_by, now_ms)
+	if paths == nil or #paths == 0 then
+		return {}
+	end
+	local about_keys = {}
+	for _, p in ipairs(paths) do
+		if type(p) == "string" and p ~= "" then
+			table.insert(about_keys, "about:" .. p)
+		end
+	end
+	if #about_keys == 0 then
+		return {}
+	end
+	local found_about = self.store.get_many(about_keys)
+	local candidate_ids, seen = {}, {}
+	for _, list in pairs(found_about) do
+		if type(list) == "table" then
+			for _, id in ipairs(list) do
+				if type(id) == "number" and not seen[id] then
+					seen[id] = true
+					table.insert(candidate_ids, id)
+				end
+			end
+		end
+	end
+	if #candidate_ids == 0 then
+		return {}
+	end
+	table.sort(candidate_ids)
+
+	return self.store.transact(function(tx)
+		local marked = {}
+		for _, id in ipairs(candidate_ids) do
+			local key = tree.log_key(id)
+			local entry = tx.get(key)
+			if
+				type(entry) == "table"
+				and entry.superseded_by == nil
+				and entry.stale == nil
+				and (tonumber(entry.at) or 0) <= written_by
+			then
+				entry.stale = why
+				tx.put(key, entry)
+				table.insert(marked, self.prefix .. tostring(id))
+			end
+		end
+		if #marked > 0 then
+			local meta = clean_meta(tx.get("meta"))
+			meta.updated = now_ms
+			tx.put("meta", meta)
+		end
+		return marked
+	end)
+end
+
+local function normalize_summary_reply(raw)
+	if type(raw) ~= "string" then
+		return nil
+	end
+	local line = heiko.text.one_line(raw)
+	-- Strip accidental `#lo-hi ` or `#id ` echo if the model repeated the label.
+	line = string.gsub(line, "^#[%d%-]+%s+", "")
+	line = heiko.text.trim(line)
+	if line == "" then
+		return nil
+	end
+	if safety.refusal(line) ~= nil then
+		return nil
+	end
+	line = (safety.redact(line))
+	return line
+end
+
+-- Runs one parallel batch of pending background tree compressions (`nap`s) at
+-- the lowest unfinished level using `infer_all_fn` (`heiko.infer_all`).
+-- Returns the number of summary blocks newly settled.
+function Scope:nap_batch(infer_all_fn, writer, max_batch, now_ms)
+	local meta = self:meta()
+	local size, blocks = tree.pending_level(meta.count, meta.levels, max_batch or tree.NAP_BATCH)
+	if size == nil or #blocks == 0 then
+		return 0
+	end
+
+	local prepared = {}
+	if size <= tree.RAW_MAX then
+		local first_lo = blocks[1][1]
+		local last_hi = blocks[#blocks][2]
+		local rows = self.store.list("log:", {
+			from = tree.log_key(first_lo),
+			to = tree.log_key(last_hi),
+			limit = (last_hi - first_lo) + 4,
+		}) or {}
+		local by_id = {}
+		for _, row in ipairs(rows) do
+			if type(row.value) == "table" and type(row.value.id) == "number" then
+				by_id[row.value.id] = row.value
+			end
+		end
+		for _, b in ipairs(blocks) do
+			local lo, hi = b[1], b[2]
+			local lines = {}
+			local complete = true
+			for id = lo, hi - 1 do
+				local e = by_id[id]
+				if e == nil then
+					complete = false
+					break
+				end
+				local sup = e.superseded_by ~= nil and string.format(" (superseded by #%d)", e.superseded_by) or ""
+				table.insert(lines, string.format("  #%d %s %s%s", id, e.date or "", e.text or "", sup))
+			end
+			if not complete then
+				break
+			end
+			table.insert(prepared, { lo = lo, hi = hi, lines = lines })
+		end
+	else
+		local child_keys = {}
+		for _, b in ipairs(blocks) do
+			local lo, hi = b[1], b[2]
+			local mid = (lo + hi) // 2
+			table.insert(child_keys, tree.tree_key(lo, mid))
+			table.insert(child_keys, tree.tree_key(mid, hi))
+		end
+		local children = self.store.get_many(child_keys)
+		for _, b in ipairs(blocks) do
+			local lo, hi = b[1], b[2]
+			local mid = (lo + hi) // 2
+			local left = children[tree.tree_key(lo, mid)]
+			local right = children[tree.tree_key(mid, hi)]
+			if type(left) ~= "table" or type(left.text) ~= "string" or left.text == "" then
+				-- Corrupt/missing child summary: drop from `left` up so next tick rebuilds it.
+				self:forget(tree.format_id(lo, mid))
+				break
+			end
+			if type(right) ~= "table" or type(right.text) ~= "string" or right.text == "" then
+				self:forget(tree.format_id(mid, hi))
+				break
+			end
+			table.insert(prepared, {
+				lo = lo,
+				hi = hi,
+				lines = {
+					string.format("  #%d-%d %s", lo, mid - 1, left.text),
+					string.format("  #%d-%d %s", mid, hi - 1, right.text),
+				},
+			})
+		end
+	end
+
+	if #prepared == 0 then
+		return 0
+	end
+
+	local model_id = writer and writer.model or nil
+	local effort = writer and writer.effort or nil
+	local requests = {}
+	for i, item in ipairs(prepared) do
+		item.task = render.nap_task(item.lo, item.hi, item.lines)
+		requests[i] = {
+			task = item.task,
+			context = json.null,
+			instructions = render.NAP_INSTRUCTIONS,
+			model = model_id,
+			effort = effort,
+		}
+	end
+
+	local answers = infer_all_fn(requests)
+	local summaries = {}
+	local retries, retry_indices = {}, {}
+	for i, ans in ipairs(answers or {}) do
+		if ans and ans.ok then
+			local cleaned = normalize_summary_reply(ans.value)
+			if cleaned ~= nil then
+				if #cleaned <= tree.ENTRY_BYTES then
+					summaries[i] = cleaned
+				else
+					local cut = (heiko.text.cut_bytes(cleaned, tree.ENTRY_BYTES))
+					summaries[i] = cut
+					table.insert(retry_indices, i)
+					table.insert(retries, {
+						messages = {
+							{ role = "user", text = prepared[i].task },
+							{ role = "assistant", text = cleaned },
+						},
+						task = string.format(
+							"That line is %d bytes (limit %d). It cuts off here:\n%s\nRewrite the whole summary into one line of at most %d UTF-8 bytes.",
+							#cleaned,
+							tree.ENTRY_BYTES,
+							cut,
+							tree.ENTRY_BYTES
+						),
+						context = json.null,
+						instructions = render.NAP_INSTRUCTIONS,
+						model = model_id,
+						effort = effort,
+					})
+				end
+			end
+		end
+	end
+
+	if #retries > 0 then
+		local retried = infer_all_fn(retries)
+		for j, ans in ipairs(retried or {}) do
+			local idx = retry_indices[j]
+			if ans and ans.ok then
+				local cleaned = normalize_summary_reply(ans.value)
+				if cleaned ~= nil then
+					if #cleaned <= tree.ENTRY_BYTES then
+						summaries[idx] = cleaned
+					else
+						summaries[idx] = (heiko.text.cut_bytes(cleaned, tree.ENTRY_BYTES))
+					end
+				end
+			end
+		end
+	end
+
+	-- Commit the contiguous prefix of succeeded blocks so level files/keys remain dense.
+	local contiguous = {}
+	for i, item in ipairs(prepared) do
+		if summaries[i] == nil then
+			break
+		end
+		table.insert(contiguous, { lo = item.lo, hi = item.hi, text = summaries[i] })
+	end
+	if #contiguous == 0 then
+		return 0
+	end
+
+	local expected_have = contiguous[1].lo // size
+	return self.store.transact(function(tx)
+		local fresh_meta = clean_meta(tx.get("meta"))
+		local key_level = tostring(size)
+		local current_have = tonumber(fresh_meta.levels[key_level]) or 0
+		local saved = 0
+		for _, item in ipairs(contiguous) do
+			local k = item.lo // size
+			if k == current_have and k >= expected_have then
+				tx.put(tree.tree_key(item.lo, item.hi), {
+					lo = item.lo,
+					hi = item.hi,
+					text = item.text,
+					at = now_ms,
+					model = model_id,
+				})
+				current_have += 1
+				saved += 1
+			elseif k >= current_have then
+				break
+			end
+		end
+		if saved > 0 then
+			fresh_meta.levels[key_level] = current_have
+			tx.put("meta", fresh_meta)
+		end
+		return saved
+	end)
+end
+
+-- Inspects a block `<lo>-<hi>` for the UI: returns `{ id, lo, hi, text, model,
+-- at, children, entries }`.
+function Scope:block_detail(lo, hi)
+	local summary, row = self:tree_get(lo, hi)
+	local zoomed = self:zoom(tree.format_id(lo, hi))
+	local entries = self:entries({ lo = lo, hi = hi, limit = 200, reverse = false })
+	return {
+		id = tree.format_id(lo, hi),
+		lo = lo,
+		hi = hi,
+		text = summary or "Merging in background…",
+		settled = summary ~= nil,
+		model = row and row.model or nil,
+		at = row and row.at or nil,
+		children = zoomed and zoomed.children or {},
+		entries = entries,
+	}
+end
+
+-- Active scopes for a hook's `env`: `{ project = Scope?, user = Scope }`.
+function M.scopes(env)
+	local has_project = env ~= nil
+		and type(env.project) == "table"
+		and env.project ~= json.null
+		and type(env.project.id) == "string"
+		and env.project.id ~= ""
+	return {
+		project = has_project and M.wrap(heiko.store, "") or nil,
+		user = M.wrap(heiko.store.app, M.USER),
+	}
+end
+
+-- Scopes for background `jobs`, addressing a specific `project_id` via `heiko.store.of`.
+function M.project_scope(project_id)
+	if type(project_id) ~= "string" or project_id == "" then
+		return nil
+	end
+	return M.wrap(heiko.store.of(project_id), "")
+end
+
+function M.user_scope()
+	return M.wrap(heiko.store.app, M.USER)
+end
+
+-- Resolves `(scope_arg, id_str)` against `scopes`:
+-- - `id_str` starting with `"user:"` or `"#user:"` always selects `scopes.user`
+-- - `scope_arg == "user"` selects `scopes.user`
+-- - otherwise selects `scopes.project` (falling back to `scopes.user` only when
+--   outside any project and `scope_arg` was nil).
+function M.resolve(scopes, raw_id, scope_arg)
+	local id = type(raw_id) == "string" and heiko.text.trim(raw_id) or ""
+	if string.sub(id, 1, 1) == "#" then
+		id = string.sub(id, 2)
+	end
+	if heiko.text.starts_with(id, M.USER) then
+		if scopes.user == nil then
+			return nil, nil, "user memory store is unavailable"
+		end
+		return scopes.user, string.sub(id, #M.USER + 1), nil
+	end
+	if scope_arg == "user" then
+		if scopes.user == nil then
+			return nil, nil, "user memory store is unavailable"
+		end
+		return scopes.user, id, nil
+	end
+	if scope_arg ~= nil and scope_arg ~= "project" and scope_arg ~= "repository" then
+		return nil, nil, string.format("%q is not a valid scope: use `project` or `user`", tostring(scope_arg))
+	end
+	if scopes.project == nil then
+		if scope_arg == nil and scopes.user ~= nil then
+			return scopes.user, id, nil
+		end
+		return nil, nil, "this run is not inside a project; pass `scope = \"user\"`"
+	end
+	return scopes.project, id, nil
+end
+
+-- Multi-scope `recall` across `project` and `user` (or one when `scope_arg` is set).
+function M.recall_all(scopes, query, opts)
+	opts = opts or {}
+	local limit = math.clamp(math.floor(tonumber(opts.limit) or 12), 1, 100)
+	local scope_arg = opts.scope
+	local targets = {}
+	if scope_arg == "user" then
+		if scopes.user then
+			table.insert(targets, scopes.user)
+		end
+	elseif scope_arg == "project" or scope_arg == "repository" then
+		if scopes.project == nil then
+			return nil, "this run is not inside a project; pass `scope = \"user\"`"
+		end
+		table.insert(targets, scopes.project)
+	elseif scope_arg ~= nil then
+		return nil, string.format("%q is not a valid scope: use `project` or `user`", tostring(scope_arg))
+	else
+		if scopes.project then
+			table.insert(targets, scopes.project)
+		end
+		if scopes.user then
+			table.insert(targets, scopes.user)
+		end
+	end
+
+	local all_hits = {}
+	local total = 0
+	for _, sc in ipairs(targets) do
+		local hits, err, sc_total = sc:recall(query, { regex = opts.regex, limit = limit })
+		if hits == nil then
+			return nil, err
+		end
+		total += (sc_total or #hits)
+		for _, h in ipairs(hits) do
+			table.insert(all_hits, h)
+		end
+	end
+	if not opts.regex and #targets > 1 then
+		table.sort(all_hits, function(a, b)
+			if a.score ~= b.score then
+				return a.score > b.score
+			end
+			if a.prefix ~= b.prefix then
+				return a.prefix < b.prefix
+			end
+			return a.entry.id > b.entry.id
+		end)
+	end
+	while #all_hits > limit do
+		table.remove(all_hits)
+	end
+	return all_hits, nil, total
 end
 
 return M

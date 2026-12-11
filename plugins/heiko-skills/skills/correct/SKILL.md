@@ -16,7 +16,7 @@ Read the evidence, then group the mistakes into classes. A class counts once it 
 - **History.** `vcs_log` for recent commits. Look for `revert` and `fix` subjects, commits that undo part of an earlier one, and the same file fixed again and again. Read the suspicious ones with `vcs_show`. Line-level blame is not available, so `grep` the code for the pattern and `vcs_show` the commits that touched it. To scan many commits without filling your context, use `codemode` to run `vcs_show` over a batch and return only the subjects and the lines that match.
 - **Workaround comments.** `grep` for `HACK`, `XXX`, `FIXME`, "do not", "never", "must", "workaround", "because X breaks", and lint or type-check suppressions with or without a reason. Each one marks a place where the code relies on a reader remembering something.
 - **The repository's instructions.** Every rule in the instructions file (`AGENTS.md` or its equivalent) that reads as a correction ("never X", "always use Y") is a mistake that already happened. Check whether anything enforces it.
-- **Memory.** `memory_search` for corrections the person gave in earlier conversations about this repository.
+- **Memory.** `memory_recall` for corrections the person gave in earlier conversations about this repository.
 - **This conversation.** The correction that made you load this skill is the first piece of evidence.
 - **Review comments.** If the person pasted review comments, or an MCP server exposes the repository's reviews, read those too. heiko has no tool of its own for them.
 

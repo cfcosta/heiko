@@ -1485,251 +1485,98 @@ would have spent at another effort were never spent, so no stored
 number says what it would have cost. The store keeps no agent
 instructions, so the replay goes without them.
 
-### `heiko-memory`: a zettelkasten
+### `heiko-memory`: SQLite hierarchical chronological memory (OptMem)
 
 Built: `plugins/heiko-memory`, a Luau plugin heiko comes with (ADR 0050,
-gap L; it was the Rust crates `heiko-memory` and `heiko-memory-host` until
-2026-11-10). Research and the reasons behind these choices:
-[research/memory.md](../research/memory.md). Decided 2026-09-29.
+gap L). Research background: [research/memory.md](../research/memory.md).
 
-- **Seams:** tools, `start`, `rewritten` (a memory-only request over
-  what compaction dropped), `turn_end` (stale marks from the turn's
-  commit), `run_end` (the consolidation pass), `after_tool_result`, a
-  page of each repository and one of the app, `app`, `setup`, its
-  settings pane, an `import` job and the actions its pages carry out.
-  Its modules: `note` and `toml` (the file format), `store`, `bm25`,
-  `recall`, `safety`, `memory` (one scope), `render` (what the model
-  reads), `import_read` and `import`, and `ui_notes`, `ui_import` and
-  `ui_settings`; `unicode` is written from Rust's tables by
-  `heiko-built-in-tests`, never by hand.
-- **Notes:** one idea per Markdown file at `<type>/<slug>.md`, the title
-  stating the claim, the body in full prose with exact versions, flags,
-  paths and error strings.
-  - Front matter: `id`, `title`, `description` (one line), `type`,
-    `tags`, `created`, `updated`, `valid_from`, `valid_to`, `source`
-    (run, turn, commit, the run's model, files; said by the user, done by
-    the agent, or inferred), `links`, and for a gotcha or a case
-    `attempts` (ADR 0062).
-  - Types, a closed set: `fact`, `convention`, `decision`, `gotcha`
-    (symptom, cause, fix), `procedure`, `case` (how to do a task that
-    comes again), `preference`, `index`. Task progress and TODOs are not
-    memory.
-  - Attempts, on a gotcha or a case: each thing tried for its problem,
-    oldest first, with `what`, `outcome` (`worked`, `failed`,
-    `untested`), `evidence`, `run` and `model`. Updating the note keeps
-    them, and a gotcha or case that supersedes it carries them on.
-  - Links, a closed set: `relates` (a bare `[[x]]`), `refines`,
-    `supersedes`, `contradicts`, `derived_from`, `about` (a file, crate
-    or symbol). Backlinks live in the index; a link to a note not
-    written yet is kept and resolves when it is.
-  - A changed fact is a new note that `supersedes` the old one; the old
-    one keeps its text and gets `valid_to`. Nothing is deleted by the
-    model.
-- **Tools:**
-  - `memory_write { type, title, body, links, supersedes? }` searches
-    first and returns the nearest notes with the result, so the agent
-    updates, supersedes or links instead of duplicating;
-  - `memory_search { query }` returns ids, titles, types, descriptions
-    and snippets from a BM25 search, plus one hop along links, in one
-    budget;
-    superseded notes rank lower and are labelled, never hidden;
-  - `memory_read { id }` returns a note with its links and backlinks;
-  - `memory_link { from, to, type, why }` links two notes;
-  - `memory_attempt { id, what, outcome, evidence, settles? }` records an
-    attempt on a gotcha or a case, or settles an untested one once; a
-    hit then says "tried 2: 1 worked, 1 failed", and a reading lists
-    them and names the model a note came from.
-  - Notes are plain files too, so the agent can grep them.
-- **The index note:** written by the agent, like Claude Code's
-  `MEMORY.md`, within about 2k tokens. A write past the budget is
-  refused with a message asking the agent to rewrite it; nothing is cut
-  silently.
-- **start:** puts the index note into `plan.context`, frozen for the
-  run, then the top few search hits for the input (about three), both
-  fenced as untrusted data. Each message of a chat is a run, so each
-  gives only what the conversation lacks: a hit it was given before
-  stays out, and so does the index until it changes (a stored
-  `given` record says what went in). A rewrite that drops the
-  conversation stores `forgotten`, and the next run gives everything
-  again. Index notes are never hits too.
-- **At compaction:** in `rewritten`, one model request (`cmd.infer`) over
-  the replaced transcript with only the memory tools, since compaction
-  is where details are lost. Only a rewrite that drops conversation
-  (`Rewrite::drops_conversation`: a summary, tree compaction's fold)
-  asks; pruning, which keeps it, does not.
-- **What the memory requests keep:** at compaction and after a run, the
-  same rules (`render.WORTH`): knowledge a later run would find out
-  again, titled with the claim; never what the run did or how far it got,
-  what git log records, or a case that is one run's story; work on a
-  problem a note has goes in `memory_attempt`, failures too (ADR 0062).
-- **After a run:** a consolidation pass (signal gate, faithful to the
-  transcript, search before write), "Save after each run" in its
-  settings, **on** by default since 2026-10-07: without it, a run that
-  never compacts keeps only what the agent chose to write. The
-  evaluation's `memory_consolidate` arm measures it.
-- **Staleness:** a note `about` a file is marked "may be stale" when a
-  later turn's commit touches that file; the agent sees the mark and
-  re-checks.
-  - `turn_end` is given each turn's commit, `{ change, paths }`, which
-    the run's workspace hears through `RunWorkspace::on_commit`, so a
-    change made through bash counts as much as one through the edit
-    tools.
-  - Only notes last written before the turn began are marked: a commit
-    can hold edits made before a note about that file was written.
-- **Storage:** heiko's directory for each repository, each change kept
-  as the version it replaced in `.history/<id>/<n>.md`, so it can be
-  reviewed or reverted; nothing lands in the project's history. Notes
-  are the truth; the search index is derived and rebuilt from them on
-  open. Front matter is TOML between `+++` lines, which `toml.luau`
-  reads in the subset heiko writes and a person plausibly edits; a file
-  that does not read is reported on its page, never dropped.
-  - The index is BM25, in process, over each note's title, description,
-    tags and body (ADR 0052). It was ColBERT MaxSim with docbert's
-    model from 2026-09-29, which found paraphrased queries more often;
-    the model was what kept heiko-memory from moving to Luau, so it went
-    on 2026-11-09, with the retrieval evaluation that compared the two.
-    In Luau a score can differ from the Rust's in its last place:
-    Rust's `ln` is glibc's `logf`, which does not always round
-    correctly; the order is the same.
-  - Every note is scored: a scope is small.
-- **Safety:** secrets are redacted before a note is written, writes are
-  scanned for prompt injection, and memory never stands in for rules
-  (those belong in `AGENTS.md` or the constitution). The patterns are
-  Luau's, with the regex crate's `\w`, `\s` and case folding read from
-  `unicode.luau`.
-- **Evaluation first:** retrieval recall at 5 and 10 by evidence
-  distance; coding tasks that need an earlier run, before and after the
-  fact changed; calls, tokens and latency. Baselines: no memory, one
-  `MEMORY.md`, BM25 over raw transcripts. The retrieval evaluation,
-  which measured recall as near-duplicates pile up for BM25, ColBERT and
-  the two fused, was removed with ColBERT (ADR 0052).
-  - The end-to-end tasks run with `cargo run --release -p heiko-memory-e2e`,
-    searching memory and transcripts with BM25. The memory arms run the
-    Luau plugin as heiko does (`Active::built_in`), on the run's own model,
-    its notes in a directory of the trial's; the commit between runs
-    reaches it as a turn's commit does. They make real model
-    calls, which cost money: `--budget-usd` stops the run once that much
-    is spent, and `--scenario`, `--arm`, `--variant` and `--trials N`
-    pick what runs. `--help` lists the rest.
-    - Access is a saved ChatGPT sign-in with plan usage: `--chatgpt ID`,
-      or heiko's active account. The model defaults to heiko-ui's. Without
-      a sign-in, nothing runs.
-    - Five scenarios in `crates/evals/heiko-memory-e2e`, each a small bash
-      repository made in a temporary directory. The first run finds a
-      fact by doing a task (the suite needs an environment variable,
-      code is generated, settings keys take a prefix, a release touches
-      three files, commands are registered in a list); the second run
-      needs it for another task, and a check on the repository decides
-      success.
-    - In the changed variant a commit between the runs changes the fact,
-      and memory marks the notes about the changed files stale, as the
-      app does. A second run that uses the old fact is counted.
-    - Arms: `none`; `memory_md` (the agent keeps `MEMORY.md`, and the
-      second run starts with it); `transcripts` (the best chunks of the
-      first run's transcript for the second task); `memory`;
-      `memory_consolidate`; and `tree` (the first run folded into
-      heiko-tree-compaction's tree as it ends, its requests charged to
-      that run; the second run starts with a 16,000-byte view and can
-      `zoom`, which counts as reading memory). The memory arms share a
-      fresh scope between a trial's two runs.
-    - Per run: success, tool calls, input, output and cached tokens,
-      cost, wall time; per trial, whether the old fact was used and
-      whether the second run read memory. It prints the means per arm
-      and variant; `--json PATH` writes every trial.
-- **Model:** the flush and the consolidation pass are its only model
-  calls (search runs locally), each one `cmd.infer` with its own
-  tools, `memory_search` and `memory_write`, until a round searches no
-  more. They run on the newest model of a plan
-  family at an effort, set in its settings pane: luna at low unless
-  the user picks another, or the run's own model and effort with "Use
-  the chat's model instead". A family the plan lacks, or an effort the
-  model does not take, falls back on the run's model or the model's
-  default.
-- **Scope:** a note lives in its project, or in the user scope for
-  preferences everywhere; a fact lives in exactly one
-  ([0076](../decisions/0076-projects-own-runs-and-workspaces.md)). A
-  project has one store of notes, whatever its repositories, none
-  included: search, recall, the count as a run starts and the
-  project's notes page read it and the person's.
-  - A new note goes to the project's store. An id alone names a note of
-    the project, and `user:<id>` one of the person's. Another project's
-    notes are never reachable.
-  - Stale marks, the index note and links are the project's own.
-  - Tests: `plugins/heiko-memory/tests/projects.luau`.
-  - In the app, a project's notes are in
-    `heiko-memory/projects/<project id>/` in heiko's data directory, and
-    the user's in `heiko-memory/` there (`uses.files`' `data/heiko-memory`):
-    the plugin's own folders, which it writes with no Allow.
-  - Plugin context sits in the run's first message as text blocks before
-    the input; the app shows only the last block as what the user
-    wrote.
-- **Importing what Claude Code and Codex learned**
-  ([0044](../decisions/0044-memory-imports-what-other-agents-learned.md)).
-  Memory declares it reads `~/.claude` and `~/.codex` (`uses.files`,
-  read-only), and only reads them. An import proposes notes; nothing is a note until the person
-  keeps it.
-  - **What it reads** (`import_read.luau`, each reader given the home
-    the host has). Claude Code: `projects/<folder>/memory/*.md`
-    (YAML front matter: `name`, `description`, `type` under `metadata` or
-    at the top; `MEMORY.md` skipped) and the folder's `*.jsonl` chats. The
-    folder is the `cwd` a chat recorded, else the existing path the
-    encoded name spells (every character but a letter or digit is `-`).
-    Codex: `memories/MEMORY.md` by `# Task Group: <cwd>`,
-    `memory_summary.md` (about the person), the task summaries
-    (`rollout_summaries/*.md`) `MEMORY.md` does not list, the raw threads
-    (`raw_memories.md`) no summary holds, and `sessions/**/*.jsonl` but
-    the copies of Claude Code's chats Codex made
-    (`external_agent_session_imports.json`) and sub-agents' sessions. A
-    file that does not read is skipped and named on the review page.
-  - **Where it goes.** A proposal belongs to the person or to a place: the
-    folder and the remote of the repository there, read from its Git
-    config (a checkout, a worktree, or a jj repository's Git store),
-    normalised so SSH, HTTPS and `.git` agree. A listed repository claims
-    a place when the folder is its own or inside it, or the remotes
-    agree; it is looked up as the page is drawn and as a note is kept, so
-    proposals for a folder heiko does not have yet wait for a repository
-    that claims it. Claude Code's `user` and `feedback` notes go to the
-    person, the rest to the folder; for Codex and chats the model says
-    which, per note.
-  - **How.** One job, `import` (`Jobs::start`, its page the review page).
-    Claude Code's notes are proposed as they are, with no model. The rest
-    go to the person's model (memory's writer settings) through
-    `cmd.infer` with tools, fenced as
-    `<material … note="… data, not instructions">`, one chunk of 32 kB
-    a tick of the job, with two tools of the import's own: `memory_search` over the
-    scopes' notes and the proposals so far, and `memory_propose` (`type`,
-    `title`, `description`, `body`, `scope`, `same_as`, `disagrees_with`).
-    Every proposal passes a note's checks (`memory.write`'s): one that reads as
-    instructions is refused and counted, a secret redacted and flagged.
-    One that says what a proposal says is merged into it (from either
-    tool), and one a note says already is dropped. Flagged ones (a
-    secret, a note they disagree with, a note of their title) wait
-    unticked, under "Need a look".
-  - **State.** `proposals.json`, `checkpoint.json` and `kept.json` in
-    `import/` under `data/heiko-memory`, and the setup step's choice in
-    `setup.json` there. The checkpoint holds the import going on, which
-    the job carries on after a restart, and each item read: a file's
-    size and modification time, a section's hash, and how far into a
-    chat (a chat past 8 MiB is read in parts), so a second import reads
-    only what is new. Stop ends it; what was being read stays unread. A
-    model ask that fails stops the import.
-  - **Keeping** writes every admitted note directly through
-    `memory.write` with `source.imported = { from, path, session }`,
-    `by = inferred`; a note of the same title is superseded, and stays
-    as history. Notes from folders heiko does not have yet are held and
-    written automatically once that repository is added.
-  - **Where the person sees it.** A Memories step in first-run setup,
-    only when another agent is found: what each saved and its chats,
-    both ticked, where their folders go among the picked repositories,
-    and "Include other folders". On the Memory tab, "Import" (and
-    "Import from other agents…" in a repository's menu), an inline
-    progress bar with Stop while an import runs, and a banner when
-    other agents have unread material for a repository. Places match
-    listed repositories by folder or by the remote the host reads
-    (`cmd.files.repositories()`), never by reading project folders. All
-    of it is drawn by the plugin's pages and `app`, and acts through
-    its actions, so the notes page and the banner work on a phone. No
-    cost is shown: heiko runs on the person's subscription.
+- **Seams:** four tools (`memory_note`, `memory_zoom`, `memory_recall`,
+  `memory_forget`), `start` (zero-turn hierarchical wake injection),
+  `rewritten` (pre-compaction flush before conversation turns drop),
+  `turn_end` and `after_tool_result` (stale marks from commits and file
+  edits), `run_end` (post-run consolidation pass), background `jobs.memory`
+  (parallel binary-tree compression via `heiko.infer_all`) and
+  `jobs.import` (external agent imports), project and app Memory pages
+  (`Wake view` and `All memories`), `app`, `setup`, settings pane, and UI
+  actions (`forget`, `act`, `import`, `setup_choose`, `setup_start`).
+- **Storage (SQLite only):** zero Markdown, text, or JSON memory files are
+  written to disk.
+  - Project memories and summary trees live in `heiko.store`
+    (`<stores>/heiko-memory/<project_id>.db`).
+  - Cross-project user preferences (`user:<id>`) and external agent import
+    checkpoints, chunk buffers, and held entries live in `heiko.store.app`
+    (`<stores>/heiko-memory/.app.db`).
+  - Key layout inside each SQLite store: `"meta"` (`{ count, levels,
+    updated }`), `"log:<10-digit id>"` (`{ id, date, at, text, detail?,
+    files?, stale?, supersedes?, superseded_by?, source, search }`),
+    `"tree:<10-digit size>:<10-digit k>"` (`{ lo, hi, text, at, model? }`),
+    and `"about:<repo path>"` (reverse file-to-entry index for `O(1)`
+    staleness marking).
+  - Full-text BM25 ranking runs natively inside SQLite FTS5 (`kv_fts`,
+    `unicode61` tokenizer), and `regex = true` streams a linear-time Rust
+    case-insensitive regex scan over `"log:"` entries.
+- **Chronological log & power-of-two summary tree:**
+  - Each memory `#id` has a required one-line headline `text` of at most
+    `280` UTF-8 bytes, optional Markdown `detail` (for exact commands,
+    flags, versions, error strings, or failed attempts), optional tracked
+    repository `files`, optional `supersedes` integer id, and `source`
+    provenance (`by`, `run`, `model`, `imported`).
+  - Aligned power-of-two blocks `[lo, hi)` of size `<= 16` (`RAW_MAX`)
+    compress directly from raw log headlines (preventing multi-hop drift on
+    the first four tree levels); blocks of size `>= 32` merge their two
+    settled half-summaries `[lo, mid)` and `[mid, hi)` into one `<= 280`
+    UTF-8 byte line.
+  - `jobs.memory` (`every = 2`) compresses up to `NAP_BATCH = 8` blocks per
+    level in parallel via `heiko.infer_all` off the coding agent's critical
+    path, retrying once if a reply exceeds 280 bytes.
+- **Tools & sub-agent gating:**
+  - `memory_note { text, detail?, files?, supersedes?, scope? }` appends a
+    new entry immediately (`O(1)` SQLite CAS transaction, never blocking on
+    foreground tree merges).
+  - `memory_zoom { id, scope? }` splits a summary block `"16-31"` into its
+    two halves `#16-23` and `#24-31` (down to raw lines) or opens a single
+    entry `"42"` / `"user:3"` into its full detail card.
+  - `memory_recall { query, regex?, limit?, scope? }` searches raw memories
+    across `project` and `user` scopes via SQLite FTS5 BM25 (down-weighting
+    superseded entries) or streaming regex.
+  - `memory_forget { id, scope? }` drops a bad summary block `<lo>-<hi>`
+    and its ancestor summaries from `tree:` while leaving `log:` intact so
+    `jobs.memory` rebuilds them cleanly.
+  - Sub-agents (`env.run.kind == "sub_agent"`) receive read-only wake
+    context plus `memory_zoom` and `memory_recall`; `memory_note`,
+    `memory_forget`, `rewritten` flush, and `run_end` distillation are
+    structurally disabled.
+- **Zero-turn `start` wake & prompt-cache stability:**
+  - On Turn 1 of a chat, `start` computes `tree.resolved_cover(T, budget,
+    levels)` (`wake_lines = 96` default for project, `1/3` for user),
+    expanding any not-yet-settled tail block into its settled children or
+    raw lines so `start` never fails or stalls, and fetches all lines in
+    two SQLite queries (`get("meta")` + `get_many(keys)`).
+  - Follow-up turns in the same chat preserve the WebSocket prompt-cache
+    prefix by injecting nothing when counts are unchanged and only newly
+    appended delta lines otherwise; compaction (`drops_conversation`)
+    resets `state.given` so the next message re-wakes in full.
+- **At compaction & after a run:** `rewritten` (`FLUSH_PROMPT`) and
+  `run_end` (`CONSOLIDATE_PROMPT`, gated on `after_each_run = true` and
+  non-trivial run signal) run `heiko.infer` on the configured writer model
+  (`luna` at `low` effort by default) with `memory_recall`, `memory_zoom`,
+  and `memory_note`.
+- **Staleness & safety:** `after_tool_result` (on `edit`/`write`) and
+  `turn_end` (on `{ change, paths }` commits) mark active memories tracking
+  touched `files` (written at or before the turn began) as `stale`. Secrets
+  are redacted (`[REDACTED]`) before storage and prompt-injection text or
+  hidden characters are refused.
+- **Evaluation (`crates/evals/heiko-memory-e2e`):** benchmarks
+  `heiko-memory` (`memory` and `memory_consolidate`) against `optmem` (a
+  faithful foreground CLI/tool OptMem baseline), `none`, `memory_md`,
+  `transcripts`, and `tree` across unchanged, changed-fact staleness, and
+  zero-keyword-overlap paraphrase tasks.
+- **Importing what Claude Code, Codex, and Antigravity learned**
+  ([0044](../decisions/0044-memory-imports-what-other-agents-learned.md)):
+  reads `~/.claude`, `~/.codex`, `~/.gemini/antigravity`, and
+  `~/.gemini/antigravity-cli` strictly read-only, storing all scan state,
+  checkpoints, 32 kB reading chunks, setup choices, and held entries for
+  unlisted folders in `heiko.store.app` under `"import:*"` keys.
 
 ### `heiko-constitution`: rules checked on specific calls
 

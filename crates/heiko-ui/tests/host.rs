@@ -2393,28 +2393,24 @@ fn memory_notes_are_kept_shown_and_marked_stale_by_commits() {
     .map(Checkout::from)
     .unwrap();
     let note = serde_json::json!({
-        "type": "fact",
-        "title": "a.txt holds the count",
-        "description": "The count lives in a.txt, one number per line.",
-        "body": "Read a.txt for the count.",
-        "links": [{ "to": "a.txt", "type": "about" }],
+        "text": "a.txt holds the count",
+        "detail": "Read a.txt for the count.",
+        "files": ["a.txt"],
     });
     let unrelated = serde_json::json!({
-        "type": "fact",
-        "title": "other.txt holds labels",
-        "description": "Unrelated labels live in other.txt.",
-        "body": "Read other.txt for labels.",
-        "links": [{ "to": "other.txt", "type": "about" }],
+        "text": "other.txt holds labels",
+        "detail": "Read other.txt for labels.",
+        "files": ["other.txt"],
     });
     let exec = serde_json::json!({ "cmd": "echo two > repo/a.txt" });
     let llm = ScriptedModel::new()
         .turn(|t| {
-            t.tool_call("codemode", common::script_call("memory_write", &note))
+            t.tool_call("codemode", common::script_call("memory_note", &note))
         })
         .turn(|t| {
             t.tool_call(
                 "codemode",
-                common::script_call("memory_write", &unrelated),
+                common::script_call("memory_note", &unrelated),
             )
         })
         .turn(|t| t.text("noted"))
@@ -2489,9 +2485,9 @@ fn memory_notes_are_kept_shown_and_marked_stale_by_commits() {
     assert!(shown.contains("a.txt holds the count"), "{shown}");
     assert!(shown.contains("other.txt holds labels"), "{shown}");
     assert!(shown.contains("a.txt"), "{shown}");
-    let a_detail = page(&host, Some("a-txt-holds-the-count"));
+    let a_detail = page(&host, Some("0"));
     assert!(!a_detail.contains("May be stale"), "{a_detail}");
-    let other_detail = page(&host, Some("other-txt-holds-labels"));
+    let other_detail = page(&host, Some("1"));
     assert!(!other_detail.contains("May be stale"), "{other_detail}");
 
     let second = host
@@ -2509,9 +2505,9 @@ fn memory_notes_are_kept_shown_and_marked_stale_by_commits() {
     // The mark is made off the run's thread; give it a moment.
     let deadline = std::time::Instant::now() + WAIT;
     loop {
-        let a_detail = page(&host, Some("a-txt-holds-the-count"));
+        let a_detail = page(&host, Some("0"));
         if a_detail.contains("May be stale") {
-            let other_detail = page(&host, Some("other-txt-holds-labels"));
+            let other_detail = page(&host, Some("1"));
             assert!(
                 !other_detail.contains("May be stale"),
                 "unrelated note should not be marked stale: {other_detail}"

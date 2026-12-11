@@ -2596,22 +2596,22 @@ pub fn script() -> Vec<Step> {
         0,
         RunUpdate::Plugins(plugins([
             "heiko-reasoning: chose high",
-            "3 notes",
+            "8 memories",
             "watching edits",
             "idle · 2% of window",
         ])),
     );
 
     s.turn();
-    s.think("The user wants retry-after honored. Memory has a note on this.");
-    let note_id = "retry-policy-honors-server-hints";
-    let note_body = "<note id=\"retry-policy-honors-server-hints\" type=\"decision\">\n\
-                     # Retry policy honors server hints\n\
-                     When the server sends retry-after, it wins over our backoff, capped at max_delay.\n\n\
-                     The header can be a delay in seconds or an HTTP-date (RFC 9110 §10.2.3).\n\
-                     A header that fails to parse falls back to the policy's own backoff.\n\
-                     </note>";
-    s.start_tool("c1", "memory_read", json!({ "id": note_id }));
+    s.think("The user wants retry-after honored. Wake shows #6 [+detail] on retry-after.");
+    let note_id = "6";
+    let note_body = "<memory-entry id=\"#6\" date=\"2026-09-18\">\n\
+                     Server retry-after headers override local backoff up to max_delay (seconds or HTTP-date)\n\
+                     Recorded on gpt-6.2-sol: verify if behavior depends on the model.\n\
+                     Files: crates/heiko-ai/src/retry.rs\n\n\
+                     Honors RFC 9110 §10.2.3 delays and HTTP-dates; unparseable headers fall back to exponential backoff.\n\
+                     </memory-entry>";
+    s.start_tool("c1", "memory_zoom", json!({ "id": note_id }));
     s.end_tool(
         300,
         "c1",
@@ -2621,10 +2621,11 @@ pub fn script() -> Vec<Step> {
                 "kind": "look",
                 "value": {
                     "id": note_id,
+                    "kind": "entry",
                     "text": note_body,
                 },
                 "step": {
-                    "subject": note_id,
+                    "subject": "#6",
                     "receipt": [
                         { "part": "count", "n": 7, "noun": "line" }
                     ],

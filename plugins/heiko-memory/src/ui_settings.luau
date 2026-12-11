@@ -1,55 +1,57 @@
--- heiko-memory's settings pane (heiko-memory's `ui::settings`): whether it
--- saves what each run taught as the run ends, the model it writes notes
--- with then and before compaction drops a conversation, and how hard that
--- model reasons. Search runs locally and needs none. Each control is
--- bound to its setting, and saves it.
+-- heiko-memory's settings pane: whether it extracts durable findings after
+-- each run, the reading budget (`wake_lines`) injected on Turn 1, and the
+-- background model and effort used for extraction and parallel tree merges.
 local heiko = require("heiko")
+local tree = require("tree")
 local ui = heiko.ui
 
 local M = {}
 
--- The families the pane offers, as the plan names them.
 M.FAMILIES = { "sol", "luna", "astra", "terra" }
-
--- The efforts it offers; `auto` leaves it to the model.
 M.EFFORTS = { "auto", "low", "medium", "high" }
 
--- The model notes are written with and its effort, of `settings` and the
--- plan's `models` (`{ id, family, tier, efforts }`, newest of each family
--- first): nil for the run's own. A family the plan does not offer falls
--- back on the run's model, and an effort the model does not take on the
--- model's default (nil).
+function M.wake_lines(settings)
+	local n = tonumber(settings and settings.wake_lines) or tree.PROJECT_WAKE_LINES
+	return math.clamp(math.floor(n), tree.MIN_WAKE_LINES, tree.MAX_WAKE_LINES)
+end
+
+function M.user_wake_lines(settings)
+	local project_lines = M.wake_lines(settings)
+	return math.clamp(math.floor(project_lines / 3 + 0.5), tree.MIN_WAKE_LINES, tree.USER_WAKE_LINES * 2)
+end
+
 function M.model(settings, models)
-	if settings.follow_chat then
+	if settings and settings.follow_chat then
 		return nil
 	end
-	local model = heiko.find_model(models, settings.family)
+	local family = settings and settings.family or "luna"
+	local model = heiko.find_model(models, family)
 	if model == nil then
 		return nil
 	end
-	local effort = settings.reasoning
+	local effort = settings and settings.reasoning or "low"
 	if effort == "auto" or not table.find(model.efforts or {}, effort) then
 		effort = nil
 	end
 	return { model = model.id, effort = effort }
 end
 
--- What the pane says memory runs as: `Runs as gpt-6-luna · low.`, or the
--- chat's model.
 function M.runs_as(settings, models)
 	local with = M.model(settings, models)
 	if with then
 		return "Runs as " .. with.model .. " · " .. (with.effort or "auto") .. "."
-	elseif settings.follow_chat then
+	elseif settings and settings.follow_chat then
 		return "Runs as each chat's model."
 	end
-	return "No " .. tostring(settings.family) .. " model on the plan: runs as each chat's model."
+	return "No " .. tostring(settings and settings.family or "luna") .. " model on the plan: runs as each chat's model."
 end
 
--- The pane of `settings`.
 function M.pane(settings, models)
 	return ui.stack({
 		ui.toggle("after_each_run", "Save after each run"),
+		ui.rule(),
+		ui.heading("Wake lines"),
+		ui.field("wake_lines", { kind = "number", placeholder = tostring(tree.PROJECT_WAKE_LINES) }),
 		ui.rule(),
 		ui.heading("Model"),
 		ui.choice("family", M.FAMILIES),

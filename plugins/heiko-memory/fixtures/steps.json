@@ -1,10 +1,11 @@
 [
   {
     "args": {
-      "body": "The property tests of heiko-ui-remote take minutes in a debug build and hit nextest's timeout.\n\nRun `cargo nextest run --release`.",
-      "description": "Build tests with --release; debug binaries run the property tests too slowly",
-      "title": "Release tests time out when the test binary is built in debug",
-      "type": "gotcha"
+      "detail": "The property tests of heiko-ui-remote take minutes in a debug build and hit nextest's timeout.\n\nRun `cargo nextest run --release`.",
+      "files": [
+        "crates/heiko-ui-remote/tests/model.rs"
+      ],
+      "text": "Release tests time out when the test binary is built in debug"
     },
     "step": {
       "body": {
@@ -16,64 +17,95 @@
       "receipt": [
         {
           "part": "stamp",
-          "text": "gotcha · created",
+          "text": "#0",
           "tone": "neutral"
         }
       ],
       "subject": "Release tests time out when the test binary is built in debug"
     },
-    "text": "Saved `release-tests-time-out-when-the-test-binary-is-built-in-debug`.",
-    "tool": "memory_write",
+    "text": "Saved as #0.",
+    "tool": "memory_note",
     "value": {
-      "action": "created",
-      "body": "The property tests of heiko-ui-remote take minutes in a debug build and hit nextest's timeout.\n\nRun `cargo nextest run --release`.",
-      "id": "release-tests-time-out-when-the-test-binary-is-built-in-debug",
+      "detail": "The property tests of heiko-ui-remote take minutes in a debug build and hit nextest's timeout.\n\nRun `cargo nextest run --release`.",
+      "files": [
+        "crates/heiko-ui-remote/tests/model.rs"
+      ],
+      "id": "0",
+      "prefix": "",
       "redacted": 0,
-      "title": "Release tests time out when the test binary is built in debug",
-      "type": "gotcha"
+      "text": "Release tests time out when the test binary is built in debug"
     }
   },
   {
     "args": {
-      "query": "nextest timeout"
+      "text": "Plain cargo test shares process globals in heiko-ui; always use nextest"
+    },
+    "step": {
+      "receipt": [
+        {
+          "part": "stamp",
+          "text": "#1",
+          "tone": "neutral"
+        }
+      ],
+      "subject": "Plain cargo test shares process globals in heiko-ui; always use nextest"
+    },
+    "text": "Saved as #1.",
+    "tool": "memory_note",
+    "value": {
+      "id": "1",
+      "prefix": "",
+      "redacted": 0,
+      "text": "Plain cargo test shares process globals in heiko-ui; always use nextest"
+    }
+  },
+  {
+    "args": {
+      "query": "minutes timeout"
     },
     "step": {
       "body": {
         "form": "names",
         "names": [
           {
-            "text": "Release tests time out when the test binary is built in debug",
+            "text": "#0 Release tests time out when the test binary is built in debug",
             "tone": null
           }
         ],
-        "noun": "note"
+        "noun": "memory"
       },
       "receipt": [
         {
           "n": 1,
-          "noun": "note",
+          "noun": "memory",
           "part": "count"
         }
       ],
-      "subject": "nextest timeout"
+      "subject": "minutes timeout"
     },
-    "text": "- `release-tests-time-out-when-the-test-binary-is-built-in-debug` [gotcha] Release tests time out when the test binary is built in debug — Build tests with --release; debug binaries run the property tests too slowly (from a run of test)\n  The property tests of heiko-ui-remote take minutes in a debug build and hit nextest's timeout.\n",
-    "tool": "memory_search",
+    "text": "#0 2026-01-05 Release tests time out when the test binary is built in debug [+detail]\n  The property tests of heiko-ui-remote take minutes in a debug build and hit nextest's timeout.\n1 match.",
+    "tool": "memory_recall",
     "value": {
-      "ids": ["release-tests-time-out-when-the-test-binary-is-built-in-debug"],
-      "titles": ["Release tests time out when the test binary is built in debug"]
+      "ids": [
+        "#0"
+      ],
+      "regex": false,
+      "texts": [
+        "#0 Release tests time out when the test binary is built in debug"
+      ],
+      "total": 1
     }
   },
   {
     "args": {
-      "id": "release-tests-time-out-when-the-test-binary-is-built-in-debug"
+      "id": "0"
     },
     "step": {
       "body": {
         "first_line": null,
         "form": "code",
         "lang": "markdown",
-        "text": "<note id=\"release-tests-time-out-when-the-test-binary-is-built-in-debug\" type=\"gotcha\">\n# Release tests time out when the test binary is built in debug\nBuild tests with --release; debug binaries run the property tests too slowly\nFrom a run of test: check it before relying on it with another model.\n\nThe property tests of heiko-ui-remote take minutes in a debug build and hit nextest's timeout.\n\nRun `cargo nextest run --release`.\n</note>"
+        "text": "<memory-entry id=\"#0\" date=\"2026-01-05\">\nRelease tests time out when the test binary is built in debug\nRecorded on test: verify if behavior depends on the model.\nFiles: crates/heiko-ui-remote/tests/model.rs\n\nThe property tests of heiko-ui-remote take minutes in a debug build and hit nextest's timeout.\n\nRun `cargo nextest run --release`.\n</memory-entry>"
       },
       "receipt": [
         {
@@ -82,88 +114,48 @@
           "part": "count"
         }
       ],
-      "subject": "release-tests-time-out-when-the-test-binary-is-built-in-debug"
+      "subject": "#0"
     },
-    "text": "<note id=\"release-tests-time-out-when-the-test-binary-is-built-in-debug\" type=\"gotcha\">\n# Release tests time out when the test binary is built in debug\nBuild tests with --release; debug binaries run the property tests too slowly\nFrom a run of test: check it before relying on it with another model.\n\nThe property tests of heiko-ui-remote take minutes in a debug build and hit nextest's timeout.\n\nRun `cargo nextest run --release`.\n</note>",
-    "tool": "memory_read",
+    "text": "<memory-entry id=\"#0\" date=\"2026-01-05\">\nRelease tests time out when the test binary is built in debug\nRecorded on test: verify if behavior depends on the model.\nFiles: crates/heiko-ui-remote/tests/model.rs\n\nThe property tests of heiko-ui-remote take minutes in a debug build and hit nextest's timeout.\n\nRun `cargo nextest run --release`.\n</memory-entry>",
+    "tool": "memory_zoom",
     "value": {
-      "id": "release-tests-time-out-when-the-test-binary-is-built-in-debug",
-      "text": "<note id=\"release-tests-time-out-when-the-test-binary-is-built-in-debug\" type=\"gotcha\">\n# Release tests time out when the test binary is built in debug\nBuild tests with --release; debug binaries run the property tests too slowly\nFrom a run of test: check it before relying on it with another model.\n\nThe property tests of heiko-ui-remote take minutes in a debug build and hit nextest's timeout.\n\nRun `cargo nextest run --release`.\n</note>"
+      "id": "0",
+      "kind": "entry",
+      "text": "<memory-entry id=\"#0\" date=\"2026-01-05\">\nRelease tests time out when the test binary is built in debug\nRecorded on test: verify if behavior depends on the model.\nFiles: crates/heiko-ui-remote/tests/model.rs\n\nThe property tests of heiko-ui-remote take minutes in a debug build and hit nextest's timeout.\n\nRun `cargo nextest run --release`.\n</memory-entry>"
     }
   },
   {
     "args": {
-      "evidence": "the hegel suite still timed out at 300 s",
-      "id": "release-tests-time-out-when-the-test-binary-is-built-in-debug",
-      "outcome": "failed",
-      "what": "Raise the slow-timeout to 300 s"
+      "id": "0-1"
     },
     "step": {
       "body": {
-        "form": "record",
-        "pairs": [
+        "form": "names",
+        "names": [
           {
-            "key": "tried",
-            "value": "Raise the slow-timeout to 300 s"
-          },
-          {
-            "key": "evidence",
-            "value": "the hegel suite still timed out at 300 s"
+            "text": "#0-1",
+            "tone": null
           }
-        ]
+        ],
+        "noun": "block"
       },
       "receipt": [
         {
-          "part": "stamp",
-          "text": "failed",
-          "tone": "bad"
+          "n": 1,
+          "noun": "block",
+          "part": "count"
         }
       ],
-      "subject": "release-tests-time-out-when-the-test-binary-is-built-in-debug"
+      "subject": "#0-1"
     },
-    "text": "Recorded attempt 1 on `release-tests-time-out-when-the-test-binary-is-built-in-debug`: failed.",
-    "tool": "memory_attempt",
+    "text": "Dropped 1 summary block (#0-1); raw memories remain intact and will re-compress in the background.",
+    "tool": "memory_forget",
     "value": {
-      "attempt": 1,
-      "evidence": "the hegel suite still timed out at 300 s",
-      "id": "release-tests-time-out-when-the-test-binary-is-built-in-debug",
-      "outcome": "failed",
-      "what": "Raise the slow-timeout to 300 s"
-    }
-  },
-  {
-    "args": {
-      "from": "release-tests-time-out-when-the-test-binary-is-built-in-debug",
-      "to": "crates/heiko-ui-remote",
-      "type": "about",
-      "why": "its tests are the slow ones"
-    },
-    "step": {
-      "body": {
-        "form": "record",
-        "pairs": [
-          {
-            "key": "why",
-            "value": "its tests are the slow ones"
-          }
-        ]
-      },
-      "receipt": [
-        {
-          "part": "stamp",
-          "text": "about",
-          "tone": "neutral"
-        }
+      "blocks": [
+        "#0-1"
       ],
-      "subject": "release-tests-time-out-when-the-test-binary-is-built-in-debug → crates/heiko-ui-remote"
-    },
-    "text": "Linked `release-tests-time-out-when-the-test-binary-is-built-in-debug` about `crates/heiko-ui-remote`.",
-    "tool": "memory_link",
-    "value": {
-      "from": "release-tests-time-out-when-the-test-binary-is-built-in-debug",
-      "to": "crates/heiko-ui-remote",
-      "type": "about",
-      "why": "its tests are the slow ones"
+      "dropped": 1,
+      "id": "0-1"
     }
   }
 ]

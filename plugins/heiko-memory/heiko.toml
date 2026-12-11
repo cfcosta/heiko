@@ -1,5 +1,5 @@
 name = "heiko-memory"
-version = "0.1.0"
-description = "Saves durable notes per repository and across projects, recalling relevant context when a new run starts."
+version = "0.2.0"
+description = "Keeps a chronological memory per project and across projects, waking each run with an age-decayed summary."
 entry = "src/plugin.luau"
 accent = "teal"

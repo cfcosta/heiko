@@ -33,6 +33,7 @@ t.screen("plugin feature screens render cleanly across desktop and phone", funct
 		"memory",
 		"memory-you",
 		"memory-note",
+		"memory-block",
 		"memory-import-setup",
 		"memory-import-banner",
 		"constitution",
@@ -52,8 +53,22 @@ t.screen("plugin feature screens render cleanly across desktop and phone", funct
 		app:assert_layout_clean()
 	end
 
+	app:resize(720, 600)
+	for _, name in ipairs({
+		"memory",
+		"memory-you",
+		"memory-note",
+		"memory-block",
+		"memory-import-setup",
+		"memory-import-banner",
+		"plugins-memory",
+	}) do
+		app:open(name)
+		app:assert_layout_clean()
+	end
+
 	app:phone()
-	for _, name in ipairs({ "memory", "constitution", "suggestions", "mcp", "skills" }) do
+	for _, name in ipairs({ "memory", "memory-you", "memory-note", "memory-block", "constitution", "suggestions", "mcp", "skills" }) do
 		app:open(name)
 		app:assert_layout_clean()
 	end

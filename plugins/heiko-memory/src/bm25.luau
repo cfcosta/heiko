@@ -1,13 +1,8 @@
--- What finds notes by their words: Okapi BM25 over whole notes (ADR
--- 0052), with the usual `k1 = 1.2`, `b = 0.75`. Scores are worked out
--- in single precision, as the Rust index did, each step rounded, so the
--- same notes rank the same. The index is derived: rebuilt from the
--- notes at any time.
-local text = require("text")
+-- In-memory Okapi BM25 index used by `import.luau` to search un-flushed
+-- import proposals alongside SQLite scopes.
 
 local M = {}
 
--- `x` rounded to single precision.
 local function f32(x)
 	return (string.unpack("f", string.pack("f", x)))
 end
@@ -15,19 +10,6 @@ M.f32 = f32
 
 M.K1 = f32(1.2)
 M.B = 0.75
-
--- What an index holds for a note: its title, description, tags and body.
-function M.index_text(note)
-	local out = note.title .. "\n" .. note.description .. "\n" .. table.concat(note.tags or {}, " ") .. "\n" .. note.body
-	-- What was tried is found as much as what the note says.
-	for _, attempt in ipairs(note.attempts or {}) do
-		out ..= "\n" .. attempt.what
-		if attempt.evidence ~= nil then
-			out ..= "\n" .. attempt.evidence
-		end
-	end
-	return out
-end
 
 local Index = {}
 Index.__index = Index
@@ -50,11 +32,10 @@ function Index:remove(id)
 	end
 end
 
--- Adds a note's text, or replaces it.
 function Index:upsert(id, s)
 	self:remove(id)
 	local counts, len = {}, 0
-	for _, word in ipairs(text.words(s)) do
+	for _, word in ipairs(unicode.words(s)) do
 		counts[word] = (counts[word] or 0) + 1
 		len += 1
 	end
@@ -66,7 +47,6 @@ function Index:upsert(id, s)
 	self.docs[id] = { counts = counts, len = len }
 end
 
--- Sorts `hits`, `{ id, score }` each, best first, ties by id.
 function M.rank(hits)
 	table.sort(hits, function(a, b)
 		if a.score ~= b.score then
@@ -76,7 +56,6 @@ function M.rank(hits)
 	end)
 end
 
--- Up to `limit` hits for `query`, `{ id, score }` each, best first.
 function Index:search(query, limit)
 	if self.count == 0 then
 		return {}
@@ -85,7 +64,7 @@ function Index:search(query, limit)
 	local avg = f32(f32(self.total) / n)
 	local norm_avg = math.max(avg, 1)
 	local terms, seen = {}, {}
-	for _, word in ipairs(text.words(query)) do
+	for _, word in ipairs(unicode.words(query)) do
 		if not seen[word] then
 			seen[word] = true
 			table.insert(terms, word)

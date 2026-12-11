@@ -1,93 +1,49 @@
--- heiko-memory: a zettelkasten (`docs/reference/plugins.md`, `heiko-memory`).
--- Four tools; the index note and a few hits at the start of a run; a
--- memory-only request when compaction drops the conversation; stale
--- marks when the agent edits a file, or a turn's commit changes one,
--- that notes are about; and a pass at the end of a run that keeps what
--- it taught, on by default.
+-- heiko-memory: SQLite-backed hierarchical chronological memory (OptMem).
 --
--- Notes are per repository: files in the plugin's own folders,
--- `heiko-memory/` in heiko's folder for each repository, and in heiko's
--- data folder for the user's. A project's notes are those of all its
--- repositories and the user's. A run reads them all and writes a new
--- note to its home repository: a bare id is the home's, `@<name>:<id>`
--- another repository's of the project, and `user:<id>` the user's.
---
--- What interfaces draw is in the model: `recalled`, the notes the
--- run's task found as it started; `log`, each `{ kind = "recalled" |
--- "saved" | "marked" | "error", ... }` in order; `given`, what the
--- conversation has of memory.
+-- Architecture:
+-- - Chronological log (`log:<id>`) + power-of-two binary summary tree
+--   (`tree:<size>:<k>`) stored in `heiko.store` (per project) and
+--   `heiko.store.app` (cross-project user preferences + external agent imports).
+-- - Zero-turn `start` wake: injects the age-decayed hierarchical cover of
+--   `project` and `user` memories directly into Turn 1 context (with prompt-cache
+--   deduplication across subsequent turns of the same chat), never failing or
+--   blocking when tail blocks are still merging.
+-- - Background parallel `nap` job (`jobs.memory`): compresses pending blocks
+--   asynchronously via `heiko.infer_all` off the coding agent's critical path.
+-- - Four tools (`memory_note`, `memory_zoom`, `memory_recall`, `memory_forget`),
+--   with sub-agents structurally gated to read-only (`memory_zoom` +
+--   `memory_recall`).
+-- - Pre-compaction (`rewritten`) and post-run (`run_end`) distillation, plus
+--   automatic VCS commit and file-edit staleness marks (`turn_end`,
+--   `after_tool_result`).
+
 local heiko = require("heiko")
 local host = require("host")
 local import = require("import")
 local memory = require("memory")
-local note = require("note")
-local recall = require("recall")
 local render = require("render")
+local tree = require("tree")
 local ui_import = require("ui_import")
 local ui_notes = require("ui_notes")
 local ui_settings = require("ui_settings")
 local ui = heiko.ui
 
--- Search hits put into a run's context at its start.
-local START_HITS = 3
-
--- Minimum BM25 score required for automatic `start` recall so weak
--- overlaps do not pollute a run's initial context.
-local START_MIN_SCORE = 0.25
-
--- Rounds the model gets to search and then write.
 local MAX_ROUNDS = 4
-
--- Tools whose `path` argument names a file they change.
 local EDITS = { "edit", "write" }
-
 local USER = memory.USER
 
-local TOOLS = { "memory_write", "memory_search", "memory_read", "memory_link", "memory_attempt" }
+local TOOLS = { "memory_note", "memory_zoom", "memory_recall", "memory_forget" }
+local DISTILL_TOOLS = { "memory_recall", "memory_zoom", "memory_note" }
 
--- The families the settings offer, as the plan names them.
-local FAMILIES = { "sol", "luna", "astra", "terra" }
-
--- The efforts the settings offer; `auto` leaves it to the model.
-local EFFORTS = { "auto", "low", "medium", "high" }
+local FAMILIES = ui_settings.FAMILIES
+local EFFORTS = ui_settings.EFFORTS
 
 local now_ms = heiko.now_ms
+local without_nulls = heiko.values.strip_nulls
 
 local function log(model, entry)
 	model.log = model.log or {}
 	table.insert(model.log, entry)
-end
-
--- The scope an id names, the id within it, and what ids of that scope
--- start with.
-local function resolve(scopes, id)
-	if string.sub(id, 1, #USER) == USER then
-		if scopes.user == nil then
-			error("there is no user scope; drop the " .. USER .. " prefix", 0)
-		end
-		return scopes.user, string.sub(id, #USER + 1), USER
-	end
-	local entry, inner = memory.locate(scopes, id)
-	if entry == nil then
-		error(inner, 0)
-	end
-	return entry.scope, inner, entry.prefix
-end
-
--- `id` without what says where its note is: links and updates name a
--- note of the same scope.
-local function bare(scopes, id)
-	while string.sub(id, 1, #USER) == USER do
-		id = string.sub(id, #USER + 1)
-	end
-	if string.sub(id, 1, 1) == "@" then
-		local entry, inner = memory.locate(scopes, id)
-		if entry == nil then
-			error(inner, 0)
-		end
-		return inner
-	end
-	return id
 end
 
 local function need_string(args, key)
@@ -97,267 +53,269 @@ local function need_string(args, key)
 	return args[key]
 end
 
-local function parse_links(list)
-	local links = {}
-	for _, link in ipairs(list or {}) do
-		if not note.is_link(link.type) then
-			error(string.format("%q is not a link type", tostring(link.type)), 0)
-		end
-		table.insert(links, { to = need_string(link, "to"), type = link.type, why = link.why })
-	end
-	return links
+local function is_sub_agent(env)
+	return env ~= nil and type(env.run) == "table" and env.run.kind == "sub_agent"
 end
 
--- `value` with JSON's nulls gone, in it and in the tables it holds: an
--- argument given as null is one not given.
-local without_nulls = heiko.values.strip_nulls
+local function refuse_if_sub_agent(env, tool_name)
+	if is_sub_agent(env) then
+		error(
+			tool_name
+				.. " is disabled in sub-agents (read-only memory access); report durable findings back to the parent run",
+			0
+		)
+	end
+end
 
--- A tool's call, the saves made in a memory request kept as `Saved` was:
--- `{ tool, details, error }` each. A memory request's tools are called
--- in the coroutine of the hook that asks it: what it saves is kept by
--- that coroutine, `{ saved, by }`.
+local function parse_supersedes(raw, want_user_scope)
+	if raw == nil then
+		return nil
+	end
+	if type(raw) == "number" then
+		if raw < 0 or raw ~= math.floor(raw) then
+			error("`supersedes` must be a non-negative integer memory id", 0)
+		end
+		return raw
+	end
+	if type(raw) ~= "string" then
+		error("`supersedes` must be a memory id such as `12` or `#12`", 0)
+	end
+	local s = heiko.text.trim(raw)
+	if s == "" then
+		return nil
+	end
+	if string.sub(s, 1, 1) == "#" then
+		s = string.sub(s, 2)
+	end
+	if heiko.text.starts_with(s, USER) then
+		if not want_user_scope then
+			error("cannot supersede `" .. USER .. "` memory from project scope; pass `scope = \"user\"`", 0)
+		end
+		s = string.sub(s, #USER + 1)
+	end
+	local id = string.match(s, "^(%d+)$")
+	if id == nil then
+		error(string.format("%q is not a single memory id to supersede (pass an integer id like `12`)", tostring(raw)), 0)
+	end
+	return tonumber(id)
+end
+
+-- Tracks writes performed inside a plugin-owned `distill` coroutine so
+-- `rewritten` and `run_end` can record transcript `"Saved"` marks.
 local requests = setmetatable({}, { __mode = "k" })
 
 local function saving(name, call)
 	return function(args, _model, env)
 		local request = requests[coroutine.running()]
 		local ok, answer, details = pcall(call, without_nulls(args or {}), env, request)
-		if request and name ~= "memory_search" then
-			table.insert(request.saved, { tool = name, details = ok and details or nil, error = not ok and tostring(answer) or nil })
+		if request and name == "memory_note" then
+			table.insert(request.saved, {
+				tool = name,
+				details = ok and details or nil,
+				error = not ok and tostring(answer) or nil,
+			})
 		end
 		if not ok then
 			error(answer, 0)
 		end
-		-- The model reads the answer; the call's step, what it did.
 		return heiko.reply(answer, details or {})
 	end
 end
 
-local function write_call(args, env, request)
-	local kind = need_string(args, "type")
-	if not note.is_type(kind) then
-		error(string.format("%q is not a note type", kind), 0)
+local function select_write_scope(scopes, scope_arg)
+	local name = scope_arg
+	if name == nil or name == "repository" then
+		name = "project"
 	end
-	local links = parse_links(args.links)
-	-- Notes written in a memory request say who they come from.
-	local by = request and request.by or "agent"
-	local source = note.source(by)
-	source.run = env.run.id
-	-- The model whose run this is: what held for one may not for another.
-	source.model = env.run.model
-	for _, link in ipairs(links) do
-		if link.type == "about" then
-			table.insert(source.files, link.to)
+	if name == "user" then
+		if scopes.user == nil then
+			error("user memory store is unavailable", 0)
 		end
+		return scopes.user, true
+	elseif name == "project" then
+		if scopes.project == nil then
+			if scope_arg == nil and scopes.user ~= nil then
+				return scopes.user, true
+			end
+			error("this run is not inside a project; pass `scope = \"user\"`", 0)
+		end
+		return scopes.project, false
 	end
-	local scope_name = args.scope
-	if scope_name == nil or scope_name == "repository" then
-		scope_name = "project"
-	elseif scope_name ~= "project" and scope_name ~= "user" then
-		error(string.format("%q is not a scope: project or user", tostring(scope_name)), 0)
-	end
+	error(string.format("%q is not a valid scope: use `project` or `user`", tostring(scope_arg)), 0)
+end
+
+local function note_call(args, env, request)
+	refuse_if_sub_agent(env, "memory_note")
+	local text = need_string(args, "text")
 	local scopes = memory.scopes(env)
-	local scope, prefix = scopes.user, USER
-	if scope_name == "project" then
-		local entry, why = memory.locate(scopes, "")
-		if entry == nil then
-			error(why, 0)
-		end
-		scope, prefix = entry.scope, entry.prefix
-	elseif scope == nil then
-		error("there is no user scope", 0)
-	end
-	local draft = {
-		type = kind,
-		title = need_string(args, "title"),
-		description = need_string(args, "description"),
-		body = need_string(args, "body"),
-		tags = args.tags or {},
-		links = links,
-		id = args.id and bare(scopes, args.id) or nil,
-		supersedes = args.supersedes and bare(scopes, args.supersedes) or nil,
-		source = source,
-	}
-	local written, why = scope:write(draft, now_ms(env))
+	local scope, is_user = select_write_scope(scopes, args.scope)
+	local supersedes = parse_supersedes(args.supersedes, is_user)
+	local at_ms = now_ms(env)
+	local date_str = memory.date_of(env, at_ms)
+	local by = request and request.by or "agent"
+	local written, why = scope:note({
+		text = text,
+		detail = args.detail,
+		files = args.files,
+		supersedes = supersedes,
+		source = {
+			by = by,
+			run = env.run and env.run.id or nil,
+			model = env.run and env.run.model or nil,
+		},
+	}, at_ms, date_str)
 	if written == nil then
 		error(why, 0)
 	end
-	-- A note a secret was taken out of shows neither its title nor its
-	-- body in the chat.
-	local clean = written.redacted == 0
-	return render.render_written(written, prefix),
+	local clean = (written.redacted or 0) == 0
+	return render.render_noted(written),
 		{
-			id = prefix .. written.id,
-			type = kind,
-			title = clean and draft.title or nil,
-			body = clean and draft.body or nil,
-			action = written.action,
+			id = written.qualified_id,
+			prefix = written.prefix,
+			text = clean and written.text or nil,
+			detail = clean and written.detail or nil,
+			files = written.files,
+			supersedes = written.supersedes,
 			redacted = written.redacted,
 		}
 end
 
-local function search_call(args, env)
+local function zoom_call(args, env)
+	local raw_id = need_string(args, "id")
+	local scope, target, err = memory.resolve(memory.scopes(env), raw_id, args.scope)
+	if scope == nil then
+		error(err, 0)
+	end
+	local zoomed, zoom_err = scope:zoom(target)
+	if zoomed == nil then
+		error(zoom_err, 0)
+	end
+	return zoomed.text,
+		{
+			id = zoomed.id,
+			kind = zoomed.kind,
+			text = zoomed.text,
+		}
+end
+
+local function recall_call(args, env)
 	local query = need_string(args, "query")
-	local limit = math.clamp(math.floor(tonumber(args.limit) or 8), 1, 20)
-	local hits = memory.search(memory.scopes(env), query, limit)
-	local ids, titles = {}, {}
+	local limit = math.clamp(math.floor(tonumber(args.limit) or 12), 1, 50)
+	local regex_mode = args.regex == true
+	local hits, err, total = memory.recall_all(memory.scopes(env), query, {
+		regex = regex_mode,
+		limit = limit,
+		scope = args.scope,
+	})
+	if hits == nil then
+		error(err, 0)
+	end
+	local ids, texts = array({}), array({})
 	for _, hit in ipairs(hits) do
-		table.insert(ids, hit.id)
-		table.insert(titles, hit.title)
+		table.insert(ids, "#" .. hit.id)
+		table.insert(texts, "#" .. hit.id .. " " .. (hit.entry.text or ""))
 	end
-	if #hits == 0 then
-		return "No notes match.", { ids = ids, titles = titles }
-	end
-	return render.render_hits(hits), { ids = ids, titles = titles }
+	return render.render_hits(hits, total),
+		{
+			ids = ids,
+			texts = texts,
+			total = total or #hits,
+			regex = regex_mode,
+		}
 end
 
-local function read_call(args, env)
-	local id = need_string(args, "id")
-	local scope, inner, prefix = resolve(memory.scopes(env), id)
-	local reading = scope:read(inner)
-	if reading == nil then
-		error("no note is called " .. require("store").quoted(id), 0)
+local function forget_call(args, env)
+	refuse_if_sub_agent(env, "memory_forget")
+	local raw_id = need_string(args, "id")
+	local scope, target, err = memory.resolve(memory.scopes(env), raw_id, args.scope)
+	if scope == nil then
+		error(err, 0)
 	end
-	local text = render.render_reading(reading, prefix)
-	return text, { id = id, text = text }
+	local dropped, forget_err = scope:forget(target)
+	if dropped == nil then
+		error(forget_err, 0)
+	end
+	local names = array({})
+	for _, b in ipairs(dropped) do
+		table.insert(names, "#" .. scope.prefix .. tree.format_id(b[1], b[2]))
+	end
+	local first = names[1] or ("#" .. scope.prefix .. target)
+	return string.format(
+		"Dropped %s (%s); raw memories remain intact and will re-compress in the background.",
+		heiko.count.plural(#names, "summary block", "summary blocks"),
+		table.concat(names, ", ")
+	),
+		{
+			id = string.sub(first, 2),
+			dropped = #names,
+			blocks = names,
+		}
 end
-
-local function attempt_call(args, env)
-	local scope, id, prefix = resolve(memory.scopes(env), need_string(args, "id"))
-	local settles = args.settles ~= nil and math.floor(tonumber(args.settles) or 0) or nil
-	local what = args.what
-	if settles == nil then
-		what = need_string(args, "what")
-	end
-	local outcome = need_string(args, "outcome")
-	local number, why = scope:attempt(id, {
-		what = what,
-		outcome = outcome,
-		evidence = args.evidence,
-		run = env.run.id,
-		model = env.run.model,
-		settles = settles,
-	}, now_ms(env))
-	if number == nil then
-		error(why, 0)
-	end
-	local verb = settles and "Settled" or "Recorded"
-	return verb .. " attempt " .. number .. " on `" .. prefix .. id .. "`: " .. outcome .. ".",
-		{ id = prefix .. id, attempt = number, outcome = outcome, what = what, evidence = args.evidence }
-end
-
-local function link_call(args, env)
-	local kind = need_string(args, "type")
-	if not note.is_link(kind) then
-		error(string.format("%q is not a link type", kind), 0)
-	end
-	local scopes = memory.scopes(env)
-	local scope, from = resolve(scopes, need_string(args, "from"))
-	local to = need_string(args, "to")
-	if kind ~= "about" then
-		to = bare(scopes, to)
-	end
-	local ok, why = scope:link(from, to, kind, args.why, now_ms(env))
-	if not ok then
-		error(why, 0)
-	end
-	return "Linked `" .. from .. "` " .. kind .. " `" .. to .. "`.", { from = from, to = to, type = kind, why = args.why }
-end
-
--- Each memory tool's step (ADR 0064): what it is about, what it did, and
--- what it wrote or found.
-local OUTCOME_TONES = { worked = "good", failed = "bad", untested = "warn" }
 
 local function lines_of(text)
-	local _, breaks = string.gsub(text, "\n", "")
+	local _, breaks = string.gsub(text or "", "\n", "")
 	return breaks + 1
 end
 
 local steps = {}
 
-function steps.memory_write(input)
-	local written = input.result
+function steps.memory_note(input)
+	local written = input.result or {}
+	local id_stamp = "#" .. tostring(written.id or "?")
+	if written.supersedes ~= nil then
+		id_stamp ..= " · supersedes #" .. tostring(written.prefix or "") .. tostring(written.supersedes)
+	end
+	if (written.redacted or 0) > 0 then
+		return {
+			subject = "#" .. tostring(written.id or "?"),
+			receipt = { ui.receipt.stamp(id_stamp .. " · redacted", "warn") },
+		}
+	end
 	return {
-		subject = written.title or written.id,
-		receipt = { ui.receipt.stamp(written.type .. " · " .. (written.action or "written")) },
-		body = written.body and ui.form.code("markdown", written.body) or nil,
+		subject = written.text or ("#" .. tostring(written.id or "?")),
+		receipt = { ui.receipt.stamp(id_stamp) },
+		body = written.detail and ui.form.code("markdown", written.detail) or nil,
 	}
 end
 
-function steps.memory_search(input)
-	local found = input.result
-	local names = {}
-	-- Each note by its title; the model reads its id.
-	for at, id in ipairs(found.ids or {}) do
-		table.insert(names, (found.titles or {})[at] or id)
-	end
+function steps.memory_zoom(input)
+	local zoomed = input.result or {}
+	local text = zoomed.text or ""
+	return {
+		subject = "#" .. tostring(zoomed.id or input.call.id or "?"),
+		receipt = { ui.receipt.count(lines_of(text), "line") },
+		body = ui.form.code("markdown", text),
+	}
+end
+
+function steps.memory_recall(input)
+	local found = input.result or {}
+	local texts = found.texts or {}
 	return {
 		subject = input.call.query,
-		receipt = { ui.receipt.count(#names, "note") },
-		body = #names > 0 and ui.form.names(names, "note") or nil,
+		receipt = { ui.receipt.count(#texts, "memory") },
+		body = #texts > 0 and ui.form.names(texts, "memory") or nil,
 	}
 end
 
-function steps.memory_read(input)
-	local read = input.result
+function steps.memory_forget(input)
+	local res = input.result or {}
+	local blocks = res.blocks or {}
 	return {
-		subject = read.id,
-		receipt = { ui.receipt.count(lines_of(read.text), "line") },
-		body = ui.form.code("markdown", read.text),
+		subject = "#" .. tostring(res.id or input.call.id or "?"),
+		receipt = { ui.receipt.count(res.dropped or #blocks, "block") },
+		body = #blocks > 0 and ui.form.names(blocks, "block") or nil,
 	}
 end
 
-function steps.memory_attempt(input)
-	local tried = input.result
-	local pairs_ = {}
-	if tried.what then
-		table.insert(pairs_, { key = "tried", value = tried.what })
-	end
-	if tried.evidence then
-		table.insert(pairs_, { key = "evidence", value = tried.evidence })
-	end
-	return {
-		subject = tried.id,
-		receipt = { ui.receipt.stamp(tried.outcome, OUTCOME_TONES[tried.outcome]) },
-		body = #pairs_ > 0 and ui.form.record(pairs_) or nil,
-	}
-end
-
-function steps.memory_link(input)
-	local linked = input.result
-	return {
-		subject = linked.from .. " → " .. linked.to,
-		receipt = { ui.receipt.stamp(linked.type) },
-		body = linked.why and ui.form.record({ { key = "why", value = linked.why } }) or nil,
-	}
-end
-
-local LINK_SCHEMA = {
-	type = "object",
-	properties = {
-		to = { type = "string", description = "A note id, or for `about`, a repository path." },
-		type = { type = "string", description = "relates, refines, supersedes, contradicts, derived_from or about." },
-		why = { type = "string" },
-	},
-	required = { "to", "type" },
-}
-
--- What a note is written with: the model the settings name and its
--- effort, or the run's own.
 local function writer(model_, env)
 	local picked = ui_settings.model(env.settings, env.models)
 	if picked then
 		return picked
 	end
-	-- A family the plan lacks falls back on the run's model.
-	return { model = nil, effort = model_.effort }
+	return { model = nil, effort = model_ and model_.effort or nil }
 end
 
--- Asks the model, with only the memory tools and the conversation as
--- text, then carries out the writes it asks for, and keeps what it
--- saved.
--- Which conversation `messages` is, by its first message: a rewrite that
--- drops the conversation puts its summary there. "" for none yet.
 local function head_of(messages)
 	local first = messages[1]
 	if first == nil then
@@ -374,8 +332,8 @@ local function distill(model, env, messages, prompt, by)
 		task = "<conversation>\n" .. render.serialize(messages) .. "\n</conversation>",
 		context = json.null,
 		instructions = prompt,
-		tools = TOOLS,
-		wait_for = { "memory_search" },
+		tools = DISTILL_TOOLS,
+		wait_for = { "memory_recall", "memory_zoom" },
 		rounds = MAX_ROUNDS,
 		model = with.model,
 		effort = with.effort,
@@ -390,23 +348,20 @@ local function distill(model, env, messages, prompt, by)
 	end
 end
 
--- Marks the notes about `paths`, last written by `written_by`, in the
--- run's home repository and the user's scope: a path is a file of the
--- repository the run works in, so another repository's notes about a
--- file of the same name stay as they are.
 local function mark_stale(model, env, paths, why, written_by)
 	local scopes = memory.scopes(env)
 	local marked = {}
 	local now = now_ms(env)
-	for _, each in ipairs({ { scopes.home, "" }, { scopes.user, USER } }) do
-		local scope, prefix = each[1], each[2]
+	for _, scope in ipairs({ scopes.project, scopes.user }) do
 		if scope then
-			local ids, err = scope:mark_stale(paths, why, written_by, now)
-			if ids == nil then
-				log(model, { kind = "error", message = err })
+			local ok, ids = pcall(function()
+				return scope:mark_stale(paths, why, written_by, now)
+			end)
+			if not ok then
+				log(model, { kind = "error", message = tostring(ids) })
 			else
-				for _, id in ipairs(ids) do
-					table.insert(marked, prefix .. id)
+				for _, id in ipairs(ids or {}) do
+					table.insert(marked, id)
 				end
 			end
 		end
@@ -416,14 +371,28 @@ local function mark_stale(model, env, paths, why, written_by)
 	end
 end
 
--- What memory reads outside repositories: what Claude Code, Codex and
--- Antigravity kept, when the person imports it (ADR 0044).
+-- External agent import wiring (ADR 0044) -------------------------------------
+
 local CLAUDE, CODEX, ANTIGRAVITY, ANTIGRAVITY_CLI =
 	"~/.claude", "~/.codex", "~/.gemini/antigravity", "~/.gemini/antigravity-cli"
 
--- What an import reaches, outside any run: the tools' folders, the
--- import's own in memory's, the repositories heiko lists, the scopes'
--- notes, and the person's model (`import`'s `env`).
+local function repositories_of(env)
+	local names, seen = {}, {}
+	local list = nil
+	if env and type(env.project) == "table" and env.project ~= json.null and type(env.project.repos) == "table" then
+		list = env.project.repos
+	elseif env and type(env.run) == "table" and type(env.run.repos) == "table" then
+		list = env.run.repos
+	end
+	for _, repo in ipairs(list or {}) do
+		if type(repo) == "table" and type(repo.name) == "string" and repo.name ~= "" and not seen[repo.name] then
+			seen[repo.name] = true
+			table.insert(names, repo.name)
+		end
+	end
+	return names
+end
+
 local function env_of(env, roots)
 	local files = host.files
 	roots = roots or files.roots()
@@ -438,32 +407,39 @@ local function env_of(env, roots)
 		home = string.sub(roots[ANTIGRAVITY_CLI], 1, #roots[ANTIGRAVITY_CLI] - #"/.gemini/antigravity-cli")
 	end
 	local repos = files.repositories and files.repositories() or {}
-	local function opened(dir)
-		local notes = import.notes(memory.open(files, dir))
-		-- Notes keep their times in milliseconds; the import counts
-		-- seconds.
-		local write = notes.write
+	local at_ms = now_ms(env)
+	local date_str = memory.date_of(env, at_ms)
+	local function opened(scope)
+		if scope == nil then
+			return nil
+		end
+		local notes = import.notes(scope)
 		notes.write = function(draft, _now)
-			return write(draft, now_ms(env))
+			local written, why, kind = scope:note(draft, at_ms, date_str)
+			if written == nil and kind == "refused" then
+				return nil, { refused = why }
+			end
+			return written, why
 		end
 		return notes
 	end
 	return {
 		files = files,
+		app_store = heiko.store.app,
 		home = home,
-		dir = roots[memory.DATA] .. "/import",
 		now = heiko.now(env),
 		repos = repos,
 		scope = function(scope)
 			if scope == "you" then
-				return opened(roots[memory.DATA])
+				return opened(memory.user_scope())
 			end
 			local opt = heiko.values.opt
 			local listed = {}
 			for _, repo in ipairs(repos) do
 				table.insert(listed, {
-					name = repo.name,
-					project = repo.project,
+					id = opt(repo.id),
+					name = opt(repo.name),
+					project = opt(repo.project),
 					folder = opt(repo.folder),
 					remote = opt(repo.remote),
 					normalized = opt(repo.normalized),
@@ -473,14 +449,11 @@ local function env_of(env, roots)
 			if by == nil then
 				return nil
 			end
-			if by.project and roots[memory.DATA] then
-				return opened(roots[memory.DATA] .. "/projects/" .. by.project)
-			end
-			local dir = files.repository(by.name)
-			if dir == nil then
+			local project_id = by.project or by.id or by.name
+			if type(project_id) ~= "string" or project_id == "" then
 				return nil
 			end
-			return opened(dir .. "/" .. memory.FOLDER)
+			return opened(memory.project_scope(project_id))
 		end,
 		infer = heiko.infer,
 		writer = ui_settings.model(env.settings, env.models),
@@ -488,41 +461,21 @@ local function env_of(env, roots)
 	}
 end
 
--- The raw setup choice persisted in `setup.json`, or nil when not saved yet.
 local function saved_setup_choice()
-	local path = host.files.roots()[memory.DATA] .. "/setup.json"
-	local ok, text = pcall(host.files.read, path)
-	if not ok then
+	local raw = import.saved_setup_choice({ app_store = heiko.store.app })
+	if raw == nil then
 		return nil
 	end
-	local decoded, value = pcall(json.decode, text)
-	if not decoded or type(value) ~= "table" then
-		return nil
-	end
-	return ui_import.choice(value)
+	return ui_import.choice(raw)
 end
 
--- What the setup step chose so far, kept in the import's folder.
 local function setup_choice()
 	return saved_setup_choice() or ui_import.choice(nil)
 end
 
--- A scope's notebook, as its page lists it.
-local function notebook(scope, env)
-	return scope and ui_notes.notebook(scope.notes, now_ms(env)) or {}
-end
-
--- A project's notebook: the notes of all its repositories, as its page
--- lists them.
-local function project_book(scopes, env)
-	return ui_notes.project_book(scopes.repositories, now_ms(env))
-end
-
--- The banners of the repositories of the hook's project that the tools
--- know, in the project's order: `{ repository, banner }` each.
 local function banners_of(env, imports)
 	local out = {}
-	for _, name in ipairs(memory.repositories(env)) do
+	for _, name in ipairs(repositories_of(env)) do
 		local banner = (imports.banners or {})[name]
 		if banner then
 			table.insert(out, { repository = name, banner = banner })
@@ -531,11 +484,39 @@ local function banners_of(env, imports)
 	return out
 end
 
+-- Renders newly appended lines (`from_id .. count - 1`) for follow-up chat
+-- turns so the Turn-1 wake prefix stays cached while post-run additions still
+-- reach the next user message.
+local function delta_wake(scope, from_id, max_lines)
+	if scope == nil then
+		return nil, 0
+	end
+	local count = scope:count()
+	if count <= from_id then
+		return nil, count
+	end
+	local lo = math.max(from_id, count - max_lines)
+	local entries = scope:entries({ lo = lo, hi = count, limit = max_lines, reverse = false })
+	if #entries == 0 then
+		return nil, count
+	end
+	local lines = {}
+	for _, entry in ipairs(entries) do
+		table.insert(lines, render.format_entry_line(entry, scope.prefix))
+	end
+	return {
+		count = count,
+		omitted_before = lo > from_id and lo or 0,
+		lines = lines,
+	}, count
+end
+
 local plugin = heiko.plugin({
 	uses = {
+		store = true,
+		chats = true,
 		files = {
-			{ memory.REPOSITORY, write = true },
-			{ memory.DATA, write = true },
+			"repository",
 			CLAUDE,
 			CODEX,
 			ANTIGRAVITY,
@@ -552,185 +533,188 @@ local plugin = heiko.plugin({
 				reasoning = { type = "string", enum = EFFORTS },
 				follow_chat = { type = "boolean" },
 				after_each_run = { type = "boolean" },
+				wake_lines = {
+					type = "integer",
+					minimum = tree.MIN_WAKE_LINES,
+					maximum = tree.MAX_WAKE_LINES,
+				},
 			},
 		},
-		-- The newest luna at low effort, and a pass after each run: without
-		-- it, a run that never compacts keeps only what the agent wrote.
-		default = { family = "luna", reasoning = "low", follow_chat = false, after_each_run = true },
+		default = {
+			family = "luna",
+			reasoning = "low",
+			follow_chat = false,
+			after_each_run = true,
+			wake_lines = tree.PROJECT_WAKE_LINES,
+		},
 		view = function(settings, _model, env)
 			return ui_settings.pane(settings, env.models)
 		end,
 	},
 	tools = {
-		memory_write = {
+		memory_note = {
 			kind = "change",
-			description = "Save one durable, non-obvious idea to long-term memory for later runs on this project: a decision and why, a non-default convention, a build/test command with subtle flags, a gotcha (symptom, cause, fix), a recurring procedure/case, or a lasting preference the user explicitly asked to keep. One idea per note, in full prose. Answers with the nearest existing notes: link to them, or update (id) or supersede (supersedes) one instead of repeating it; work on a problem a note has goes in memory_attempt. Not for task progress, plans, TODOs, git log history, trivial repo layout facts, or one-off chat corrections.",
+			description = "Append one durable, non-obvious finding to chronological memory for future runs: an architectural decision and why, a hidden repository invariant, a non-default build/test command, a gotcha (symptom, cause, fix, and failed attempts not to repeat), or a lasting preference the user explicitly asked to keep. Keep `text` to one dense line (at most 280 UTF-8 bytes) so it fits the wake timeline; put exact commands, flags, versions, error strings, or multi-step details in `detail`, and tracked repository paths in `files`. If this finding replaces an outdated memory `#k`, pass `supersedes = k`. Never record task progress, TODOs, plans, git history, or facts trivially visible from `ls` or manifest files.",
 			parameters = {
 				type = "object",
 				properties = {
-					type = {
+					text = {
 						type = "string",
-						description = "fact, convention, decision, gotcha, procedure, case, preference, or index (the one map note, loaded into every run)",
+						description = "One-line durable claim (at most 280 UTF-8 bytes, no line breaks)",
 					},
-					title = { type = "string", description = "The claim itself, on one line, as a sentence a reader can act on; never what the run did" },
-					description = { type = "string", description = "One line for the index and search results" },
-					body = { type = "string", description = "The note in full prose: exact versions, flags, paths, error strings" },
-					tags = { type = "array", items = { type = "string" } },
-					links = { type = "array", items = LINK_SCHEMA },
-					id = { type = "string", description = "Update this note (its id) instead of writing a new one" },
-					supersedes = { type = "string", description = "Write a new note that replaces this one (its id); the old stays" },
-					scope = { type = "string", description = "project (default: this project) or user, for preferences across projects" },
+					detail = {
+						type = "string",
+						description = "Optional full prose Markdown (exact commands, flags, versions, error strings, or attempts) shown when zoomed",
+					},
+					files = {
+						type = "array",
+						items = { type = "string" },
+						description = "Optional repository file paths this memory depends on; edits or commits to them flag it as potentially stale",
+					},
+					supersedes = {
+						type = { "integer", "string" },
+						description = "Optional existing memory id (such as 12 or \"#12\" or \"user:3\") that this newer finding replaces",
+					},
+					scope = {
+						type = "string",
+						description = "project (default: this project) or user (strictly for lasting cross-project preferences about the person)",
+					},
 				},
-				required = { "type", "title", "description", "body" },
+				required = { "text" },
 			},
-			call = saving("memory_write", write_call),
-			subject = "title",
-			step = steps.memory_write,
+			call = saving("memory_note", note_call),
+			subject = "text",
+			step = steps.memory_note,
 		},
-		memory_search = {
-			kind = "search",
-			description = "Search long-term memory: notes kept from earlier runs on this project and the user's preferences. Returns ids, titles, descriptions and the matching line, plus notes linked with the best matches. Bare ids belong to this project; user: ids are the user's. Superseded notes are listed as history; a note marked may be stale was written before a file it is about changed, so check it. Notes are also plain files you can grep.",
+		memory_zoom = {
+			kind = "look",
+			description = "Drill one level deeper into a summary block (`\"16-31\"` -> its two child halves `#16-23` and `#24-31`, down to raw memory lines) or open a single memory (`\"42\"` or `\"user:3\"`) to read its full Markdown `detail`, provenance, supersession links, staleness notice, and tracked files.",
 			parameters = {
 				type = "object",
 				properties = {
-					query = { type = "string", description = "Words, identifiers, paths or error text to look for" },
-					limit = { type = "integer", minimum = 0, description = "At most this many notes (default 8, at most 20)" },
+					id = {
+						type = "string",
+						description = "Block range (like \"16-31\" or \"#16-31\") or single memory id (like \"42\" or \"user:3\") copied from wake or recall",
+					},
+					scope = {
+						type = "string",
+						description = "Optional scope: project (default) or user (inferred automatically when `id` starts with `user:`)",
+					},
+				},
+				required = { "id" },
+			},
+			call = saving("memory_zoom", zoom_call),
+			subject = "id",
+			step = steps.memory_zoom,
+		},
+		memory_recall = {
+			kind = "search",
+			description = "Search every raw memory headline, detail, and tracked file path across this project and user preferences (BM25 full-text search by default, or case-insensitive regular expression when `regex` is true). Use this whenever looking for a specific identifier, flag, path, or error string that may be compressed inside an older `#a-b` wake block.",
+			parameters = {
+				type = "object",
+				properties = {
+					query = {
+						type = "string",
+						description = "Words, identifiers, paths, error text, or regular expression (when `regex` is true) to search for",
+					},
+					regex = {
+						type = "boolean",
+						description = "When true, match `query` as a case-insensitive regular expression across all raw memories",
+					},
+					limit = {
+						type = "integer",
+						minimum = 1,
+						maximum = 50,
+						description = "Maximum matches to return (default 12, at most 50)",
+					},
+					scope = {
+						type = "string",
+						description = "Optional filter: project or user (searches both by default)",
+					},
 				},
 				required = { "query" },
 			},
-			call = saving("memory_search", search_call),
+			call = saving("memory_recall", recall_call),
 			subject = "query",
-			step = steps.memory_search,
+			step = steps.memory_recall,
 		},
-		memory_read = {
-			kind = "look",
-			description = "Read a memory note in full, with its links and the notes that link to it.",
+		memory_forget = {
+			kind = "change",
+			description = "Invalidate a compressed summary block (`\"16-31\"` or `\"user:0-7\"`) and any larger ancestor summaries built from it when zooming reveals the summary dropped an important detail. Raw memories are never deleted; background compression rebuilds the dropped summaries cleanly.",
 			parameters = {
 				type = "object",
-				properties = { id = { type = "string", description = "The note's id, as search listed it" } },
+				properties = {
+					id = {
+						type = "string",
+						description = "Aligned power-of-two block range (such as \"16-31\" or \"user:0-7\") to rebuild",
+					},
+					scope = {
+						type = "string",
+						description = "Optional scope: project (default) or user",
+					},
+				},
 				required = { "id" },
 			},
-			call = saving("memory_read", read_call),
+			call = saving("memory_forget", forget_call),
 			subject = "id",
-			step = steps.memory_read,
-		},
-		memory_attempt = {
-			kind = "change",
-			description = "Record an attempt on a gotcha or case note: what was tried for its problem, and whether it worked, failed, or is untested yet, with the evidence (the command, the test, the error). A failed attempt is worth as much as one that worked: a later run sees it and does not try it again blind. Use this, not a second note, when a run works on a problem a note already has. To settle an untested attempt once it is checked, pass its number as settles.",
-			parameters = {
-				type = "object",
-				properties = {
-					id = { type = "string", description = "The gotcha or case note, as search listed it" },
-					what = { type = "string", description = "What was tried, on one line (not needed to settle)" },
-					outcome = { type = "string", description = "worked, failed, or untested" },
-					evidence = { type = "string", description = "What showed it, on one line: the check that passed or the error it gave" },
-					settles = { type = "integer", minimum = 1, description = "The number of an untested attempt this settles" },
-				},
-				required = { "id", "outcome" },
-			},
-			call = saving("memory_attempt", attempt_call),
-			subject = "id",
-			step = steps.memory_attempt,
-		},
-		memory_link = {
-			kind = "change",
-			description = "Link two memory notes, typed: relates, refines, supersedes, contradicts or derived_from; or tie a note to a repository file path with about (the note is then flagged when that file changes; never use about for note ids). Links are how later searches reach a note that shares none of the query's words.",
-			parameters = {
-				type = "object",
-				properties = {
-					from = { type = "string", description = "The note the link starts from" },
-					to = { type = "string", description = "A note id, or for `about`, a repository path" },
-					type = { type = "string", description = "relates, refines, supersedes, contradicts, derived_from or about" },
-					why = { type = "string" },
-				},
-				required = { "from", "to", "type" },
-			},
-			call = saving("memory_link", link_call),
-			subject = "from",
-			step = steps.memory_link,
+			step = steps.memory_forget,
 		},
 	},
 
-	-- The index note and the notes the task finds, unless the conversation
-	-- has them already: each message of a chat is a run.
 	start = function(plan, state, env)
-		-- The notes first: what comes after reads the model as it is then.
 		local scopes = memory.scopes(env)
 		state.effort = plan.effort
-		-- Set by the run's first request.
 		state.own_from = nil
 		state.turn_since = now_ms(env)
-		state.recalled = nil
-		-- How many notes the project has, for its line in the run's
-		-- plugin list.
-		state.notes = #project_book(scopes, env)
-		local function index_of(scope)
-			local n = scope and scope:index_note()
-			return n and n.body or nil
-		end
-		local given = state.given or { notes = {} }
-		local hits = {}
-		local query = recall.start_query(plan.input or "")
-		-- A failed search still starts the run, with the index alone.
-		local ok, found = false, {}
-		if query ~= "" then
-			ok, found = pcall(memory.search, scopes, query, START_HITS, START_MIN_SCORE)
-		end
-		for _, hit in ipairs(ok and found or {}) do
-			-- An index note goes in as the index, not as a hit too.
-			if hit.type ~= "index" and not table.find(given.notes, hit.id) then
-				table.insert(hits, hit)
+
+		local p_budget = ui_settings.wake_lines(env.settings)
+		local u_budget = ui_settings.user_wake_lines(env.settings)
+		local can_write = not is_sub_agent(env)
+
+		local given = state.given
+		if given ~= nil then
+			local p_delta, p_count = delta_wake(scopes.project, given.project_count or 0, p_budget)
+			local u_delta, u_count = delta_wake(scopes.user, given.user_count or 0, u_budget)
+			state.notes = scopes.project and p_count or u_count
+			given.project_count = p_count
+			given.user_count = u_count
+			state.given = given
+			local ctx = render.start_context(p_delta, u_delta, can_write)
+			if ctx == nil then
+				return nil
 			end
+			return heiko.start({ context = { ctx } })
 		end
-		-- Each other repository's index too, under its name.
-		local others = {}
-		for _, entry in ipairs(scopes.repositories) do
-			local body = entry.prefix ~= "" and index_of(entry.scope)
-			if body then
-				table.insert(others, { name = entry.name, body = body })
-			end
-		end
-		local index = render.index_context(index_of(scopes.home), index_of(scopes.user), others)
-		if given.index == index then
-			index = nil
-		end
-		if index == nil and #hits == 0 then
+
+		local p_wake = scopes.project and scopes.project:wake(p_budget) or nil
+		local u_wake = scopes.user and scopes.user:wake(u_budget) or nil
+		local p_count = p_wake and p_wake.count or 0
+		local u_count = u_wake and u_wake.count or 0
+		state.notes = scopes.project and p_count or u_count
+
+		local ctx = render.start_context(p_wake, u_wake, can_write)
+		if ctx == nil then
 			return nil
 		end
-		for _, hit in ipairs(hits) do
-			table.insert(given.notes, hit.id)
-		end
-		if index then
-			given.index = index
-		end
-		state.given = given
-		if #hits > 0 then
-			local recalled = {}
-			for _, hit in ipairs(hits) do
-				table.insert(recalled, { id = hit.id, title = hit.title })
-			end
-			state.recalled = recalled
-			log(state, { kind = "recalled", notes = recalled })
-		end
-		return heiko.start({ context = { render.start_context(index, hits) } })
+		state.given = {
+			project_count = p_count,
+			user_count = u_count,
+		}
+		local total = p_count + u_count
+		log(state, { kind = "recalled", memories = total })
+		return heiko.start({ context = { ctx } })
 	end,
 
-	-- Where the run's own messages start: its input, after the history it
-	-- inherited. The pass at its end reads only what the run added.
 	before_request = function(request, model)
 		if model.own_from ~= nil then
 			return nil
 		end
 		local head = head_of(heiko.await(heiko.cmd.transcript({ from = 1, limit = 1 })))
-		-- Another request may have set it while the transcript came.
 		if model.own_from ~= nil then
 			return nil
 		end
 		model.own_from = request.messages
 		model.own_head = head
-		-- What was given went with a rewrite of the conversation since,
-		-- even one whose hook ran out of time and kept nothing: its
-		-- first message says so. The next message gives them again.
 		local given = model.given
 		if given ~= nil and given.head ~= nil and given.head ~= head then
 			model.given = nil
@@ -740,7 +724,6 @@ local plugin = heiko.plugin({
 		return nil
 	end,
 
-	-- An edit to a file notes are about marks them.
 	after_tool_result = function(result, model, env)
 		if not table.find(EDITS, result.name) then
 			return nil
@@ -749,14 +732,10 @@ local plugin = heiko.plugin({
 		if type(path) ~= "string" then
 			return nil
 		end
-		mark_stale(model, env, { path }, path .. " was edited after this note was written", now_ms(env))
+		mark_stale(model, env, { path }, path .. " was edited after this memory was recorded", now_ms(env))
 		return nil
 	end,
 
-	-- A commit the turn left marks the notes about what it changed, those
-	-- last written before the turn began. Turns with no commit leave
-	-- `state` untouched so `heiko-memory` does not re-persist its full
-	-- state snapshot on every idle turn.
 	turn_end = function(turn, state, env)
 		local commit = turn.commit
 		if commit == nil or #(commit.paths or {}) == 0 then
@@ -764,21 +743,24 @@ local plugin = heiko.plugin({
 		end
 		local written_by = state.turn_since or now_ms(env)
 		state.turn_since = now_ms(env)
-		mark_stale(state, env, commit.paths, "commit " .. string.sub(commit.change, 1, 12) .. " changed it", written_by)
+		mark_stale(
+			state,
+			env,
+			commit.paths,
+			"commit " .. string.sub(commit.change, 1, 12) .. " changed it",
+			written_by
+		)
 	end,
 
-	-- Compaction drops details: a memory request over what it replaced
-	-- keeps what is worth keeping first. Pruning, which keeps the
-	-- conversation, asks for nothing.
 	rewritten = function(info, model, env)
-		-- The transcript is new: the pass at the end reads all of it.
 		model.own_from = 1
 		if not info.drops_conversation then
 			return
 		end
-		-- The notes given so far go with it: the next run gives them again.
 		model.given = nil
-		-- A request that fails keeps what this hook set: logged, not raised.
+		if is_sub_agent(env) then
+			return
+		end
 		local ok, why = pcall(function()
 			distill(model, env, heiko.await(heiko.cmd.transcript()), render.FLUSH_PROMPT, "agent")
 		end)
@@ -787,43 +769,34 @@ local plugin = heiko.plugin({
 		end
 	end,
 
-	-- What a run recalled and saved, in its transcript, and its line in
-	-- the run's plugin list.
 	view = function(state, env)
 		local status = ui_notes.status(state.notes)
 		return {
 			status = status and ui.status_line(status) or nil,
-			notes = ui_notes.marks(state.log, env.project and env.project.id, function(id)
-				return memory.page_id(id, env)
-			end),
+			notes = ui_notes.marks(state.log, env.project and env.project ~= json.null and env.project.id or nil),
 		}
 	end,
 
-	-- The person's notes, across projects, in the sidebar; each
-	-- project's under it, in its menu, and on ctrl-2 there.
 	nav = { label = "Your notes", icon = "memory", page = "notes" },
 	project_nav = { label = "Memory", page = "notes", icon = "memory" },
 	project_menu = { label = "Memory", page = "notes", icon = "memory" },
 	keys = { ["ctrl-2"] = "notes" },
 	drafts = { ui_notes.SEARCH },
+	tabs = { ui_notes.TABS },
 
-	-- What it keeps of the app: the person's notes and what imports found
-	-- (ADR 0044).
 	app = function(_, _model, env)
-		local scopes = memory.scopes(env)
-		local book = notebook(scopes.user, env)
+		local user = memory.user_scope()
+		local meta = user and user:meta() or { count = 0 }
 		local imports = import.imports(env_of(env))
 		return {
-			nav = { detail = heiko.count.plural(#book, "note") },
-			you = { notes = #book, edited = book[1] and book[1].edited or nil },
+			nav = { detail = heiko.count.plural(meta.count, "memory", "memories") },
+			you = { notes = meta.count, edited = meta.updated },
 			imports = imports,
 			menu = ui_import.menu(imports),
 			choice = setup_choice(),
 		}
 	end,
 
-	-- The Memories step, only when Claude Code, Codex or Antigravity is on
-	-- this computer, of the repositories picked so far.
 	setup = function(app, _model, env)
 		if app == nil or app == json.null or app.imports == nil then
 			return nil
@@ -839,23 +812,20 @@ local plugin = heiko.plugin({
 		return ui_import.setup(app.imports, picked, ui_import.choice(app.choice))
 	end,
 
-	-- What the sidebar's entry and the page of a project say: its notes,
-	-- and what the tools know of its repositories.
 	project_data = function(_, _model, env)
-		local book = project_book(memory.scopes(env), env)
+		local scopes = memory.scopes(env)
+		local meta = scopes.project and scopes.project:meta() or { count = 0 }
 		local imports = import.imports(env_of(env))
 		local banners = banners_of(env, imports)
 		return {
-			nav = { detail = heiko.count.plural(#book, "note") },
-			notes = #book,
-			edited = book[1] and book[1].edited or nil,
+			nav = { detail = heiko.count.plural(meta.count, "memory", "memories") },
+			notes = meta.count,
+			edited = meta.updated,
 			banners = #banners > 0 and banners or nil,
 		}
 	end,
 
 	pages = {
-		-- A project's notes, those of all its repositories, or with no
-		-- project, the person's.
 		notes = function(params, _model, env)
 			local scopes = memory.scopes(env)
 			local imports = import.imports(env_of(env))
@@ -864,39 +834,83 @@ local plugin = heiko.plugin({
 			if progress ~= nil then
 				table.insert(top, progress)
 			end
+			local now = now_ms(env)
 			if params.project == nil then
 				table.insert(top, ui_notes.yours())
-				return ui_notes.page(notebook(scopes.user, env), params, top, ui_import.import_button(imports))
+				local u_budget = ui_settings.user_wake_lines(env.settings)
+				return ui_notes.page(scopes.user, u_budget, now, params, top, ui_import.import_button(imports))
 			end
 			for _, known in ipairs(banners_of(env, imports)) do
 				table.insert(top, ui_import.banner(known.repository, imports))
 			end
-			return ui_notes.page(project_book(scopes, env), params, top, ui_import.import_button(imports))
+			local p_budget = ui_settings.wake_lines(env.settings)
+			return ui_notes.page(scopes.project, p_budget, now, params, top, ui_import.import_button(imports))
 		end,
 	},
 
 	jobs = {
+		memory = {
+			every = 2,
+			label = "Compressing memories",
+			run = function(_, _model, env)
+				if #(env.models or {}) == 0 then
+					return
+				end
+				local with = ui_settings.model(env.settings, env.models)
+				if with == nil then
+					local first = env.models[1]
+					with = { model = first and first.id or nil, effort = nil }
+				end
+				local at_ms = now_ms(env)
+				local user = memory.user_scope()
+				if user ~= nil then
+					local meta = user:meta()
+					if tree.pending_count(meta.count, meta.levels) > 0 then
+						user:nap_batch(heiko.infer_all, with, tree.NAP_BATCH, at_ms)
+					end
+				end
+				for _, entry in ipairs(heiko.store.projects() or {}) do
+					local pid = type(entry) == "table" and entry.id or entry
+					if type(pid) == "string" and pid ~= "" and pid ~= ".app" then
+						local scope = memory.project_scope(pid)
+						if scope ~= nil then
+							local meta = scope:meta()
+							if tree.pending_count(meta.count, meta.levels) > 0 then
+								scope:nap_batch(heiko.infer_all, with, tree.NAP_BATCH, at_ms)
+							end
+						end
+					end
+				end
+			end,
+		},
 		[import.JOB] = {
 			every = 1,
 			label = import.LABEL,
 			run = function(_, model, env)
-				local roots = host.files.roots()
-				local dir = roots[memory.DATA] .. "/import"
 				local now = heiko.now(env)
 				if not model.flushing_held and type(model.scan_at) == "number" and now - model.scan_at < import.RESCAN then
-					local ok, text = pcall(host.files.read, dir .. "/checkpoint.json")
-					local checkpoint = ok and json.decode(text) or nil
-					if type(checkpoint) ~= "table" or checkpoint.running == nil or checkpoint.running == json.null then
+					local checkpoint = import.checkpoint({ app_store = heiko.store.app })
+					if checkpoint.running == nil then
 						return
 					end
 				end
-				import.tick(env_of(env, roots), model)
+				import.tick(env_of(env), model)
 			end,
 		},
 	},
 
 	actions = {
-		-- What the person asks of an import (`import.act`).
+		forget = function(args, _model, env)
+			if type(args.id) ~= "string" or args.id == "" then
+				return nil
+			end
+			local scopes = memory.scopes(env)
+			local scope = scopes.project or scopes.user
+			if scope ~= nil then
+				scope:forget(args.id)
+			end
+			return nil
+		end,
 		act = function(args, _model, env)
 			if type(args.act) ~= "table" and type(args.act) ~= "string" then
 				return nil
@@ -904,21 +918,16 @@ local plugin = heiko.plugin({
 			import.act(env_of(env), args.act)
 			return nil
 		end,
-		-- Starts an import.
 		import = function(args, _model, env)
 			local request = table.clone(args.request or {})
 			request.act = "import"
 			import.act(env_of(env), request)
 			return nil
 		end,
-		-- What the setup step chose so far.
 		setup_choose = function(args)
-			host.files.write(host.files.roots()[memory.DATA] .. "/setup.json", json.encode(args.choice or {}))
+			import.save_setup_choice({ app_store = heiko.store.app }, args.choice or {})
 			return nil
 		end,
-		-- Starts what the setup step chose, when anything, and ends it.
-		-- Reads `setup.json` directly when present so a toggle followed by
-		-- an immediate click never starts with a stale `args.request`.
 		setup_start = function(args, _model, env)
 			local saved = saved_setup_choice()
 			local request = nil
@@ -948,15 +957,13 @@ local plugin = heiko.plugin({
 		end,
 	},
 
-	-- Signals that a short 1-turn user message without tool calls may still
-	-- carry a durable rule or preference worth distilling.
 	run_end = function(run, model, env)
-		if not env.settings.after_each_run or (env.run and env.run.kind == "sub_agent") then
+		if not env.settings.after_each_run or is_sub_agent(env) then
 			return
 		end
-		-- Read only the head first to check for a rewrite, then slice
-		-- from `from` so resuming a long chat never re-journals the
-		-- entire transcript on every turn.
+		if type(run) == "table" and run.stop == "Cancelled" then
+			return
+		end
 		local from = model.own_from or 1
 		if model.own_head ~= nil then
 			local first = heiko.await(heiko.cmd.transcript({ from = 1, limit = 1 }))
@@ -968,17 +975,13 @@ local plugin = heiko.plugin({
 		if #own == 0 then
 			return
 		end
-		-- Gate automatic distillation so trivial 1-turn chats with no tool
-		-- calls do not pay for an extra LLM call or save noisy notes.
 		local non_memory_calls = 0
 		local user_messages = 0
 		local user_chars = 0
 		local durable_signal = false
 		for _, message in ipairs(own) do
 			if message.role == "user" then
-				-- Strip plugin-injected `<memory ...>...</memory>` context
-				-- blocks so only the user's own words count.
-				local raw = string.gsub(message.text or "", "<memory.-</memory>%s*", "")
+				local raw = string.gsub(message.text or "", "<memory[ >].-</memory>%s*", "")
 				if raw ~= "" then
 					user_messages += 1
 					local t = string.lower(raw)

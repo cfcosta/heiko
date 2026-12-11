@@ -174,7 +174,20 @@ pub static SCREENS: &[(&str, Screen)] = &[
             "notes",
             "heiko-agent",
         )
-        .param("note", "rotation-must-drain-lanes-first");
+        .param("note", "0");
+        let _ = ws.navigate(Route::Plugin {
+            plugin: heiko_luau_plugins::NAME.into(),
+            page: link.page,
+            params: link.params,
+        });
+    }),
+    ("memory-block", |ws, _| {
+        let link = heiko_luau_plugins::ui::project_page_link(
+            heiko_luau_plugins::names::MEMORY,
+            "notes",
+            "heiko-agent",
+        )
+        .param("note", "0-3");
         let _ = ws.navigate(Route::Plugin {
             plugin: heiko_luau_plugins::NAME.into(),
             page: link.page,

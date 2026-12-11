@@ -1,15 +1,12 @@
--- Notes are a project's, and the person's (ADR 0076): every project
--- (with 0, 1, or N repositories) has one shared store, a run searches
--- its project and the person's scope, bare ids belong to the project,
--- `user:` ids belong to the person, and a note of another project is
--- never found, read or listed.
+-- Project isolation & shared user scope on SQLite stores (`heiko.store` per
+-- project and `heiko.store.app` for `user:`):
+-- Every project (with 0, 1, or N repositories) has its own isolated SQLite
+-- store, runs search their own project plus `user:`, and memories of another
+-- project are never found, zoomed, forgotten, or listed.
 local heiko = require("heiko")
 local t = heiko.test
 local g = t.gen
-local memory = require("memory")
 
--- Projects with 0, 1, 2, and 3 repositories, including overlapping ids
--- and a repository named `user`.
 local PROJECTS = { "empty", "alpha", "alpha-2", "beta" }
 local REPOS = {
 	empty = {},
@@ -17,142 +14,132 @@ local REPOS = {
 	["alpha-2"] = { "lib", "lib-docs" },
 	beta = { "api", "user", "web" },
 }
-local USER_NOTES = "/heiko/data/heiko-memory"
 
-local function project_folder(project)
-	return USER_NOTES .. "/projects/" .. project
-end
-
-local function repo_folder(repo)
-	return "/heiko/repos/" .. repo
-end
-
--- A world on one filesystem; `notes` is the model: each project's
--- notes, and the person's (`you`), as id to title.
 local function world()
-	local w = { files = {}, notes = { you = {} }, n = 0 }
+	local w = {
+		stores = {},
+		app_store = {},
+		notes = { you = {} },
+		n = 0,
+	}
 	for _, project in ipairs(PROJECTS) do
+		w.stores[project] = {}
 		w.notes[project] = {}
 	end
 	return w
 end
 
--- A hook of `project`. It reaches the project's shared memory store and
--- the person's store, and no other project's.
 local function run_in(w, project, state)
 	local names = REPOS[project]
-	local all, reached, listed = {}, {}, {}
+	local all, listed, projects = {}, {}, {}
 	for _, name in ipairs(names) do
-		table.insert(all, { name = name })
-		reached[name] = repo_folder(name)
+		table.insert(all, { id = "id-" .. name, name = name, path = "/work/" .. name })
 	end
 	for _, each in ipairs(PROJECTS) do
+		table.insert(projects, { id = each, name = "The " .. each })
 		for _, name in ipairs(REPOS[each]) do
 			table.insert(listed, { id = "id-" .. name, name = name, project = each, folder = "/work/" .. name })
 		end
-	end
-	local roots = { [memory.DATA] = USER_NOTES }
-	if names[1] then
-		roots[memory.REPOSITORY] = repo_folder(names[1]) .. "/" .. memory.FOLDER
 	end
 	return t.run({
 		project = project,
 		project_name = "The " .. project,
 		run_repos = all,
 		project_repos = all,
-		roots = roots,
-		repositories = reached,
 		repos = listed,
-		files = w.files,
+		projects = projects,
+		store = w.stores[project],
+		stores = w.stores,
+		app_store = w.app_store,
 		state = state,
 	})
 end
 
-local function sorted(set)
+local function sorted_keys(tbl)
 	local out = {}
-	for key in pairs(set) do
-		table.insert(out, key)
+	for k in pairs(tbl) do
+		table.insert(out, k)
 	end
 	table.sort(out)
 	return out
 end
 
--- What a hook of `project` should find: the project's notes (bare ids),
--- and with `with_you` the person's (`user:` ids).
 local function expected(w, project, with_you)
 	local out = {}
-	for id, title in pairs(w.notes[project]) do
-		out[id] = title
+	for id, text in pairs(w.notes[project]) do
+		out["#" .. id] = text
 	end
 	if with_you then
-		for id, title in pairs(w.notes.you) do
-			out["user:" .. id] = title
+		for id, text in pairs(w.notes.you) do
+			out["#user:" .. id] = text
 		end
 	end
 	return out
 end
 
--- Writes a new note in a run of `project`, to the project's scope or
--- the person's: where it landed, and its id.
-local function write(w, project, scope)
+local function write_mem(w, project, scope)
 	w.n += 1
-	local title = "Keeps zanzibar " .. project .. " number " .. w.n
+	local headline = "Keeps zanzibar " .. project .. " number " .. w.n
 	local run = run_in(w, project)
-	local _, saved = run:tool("memory_write", {
-		type = "fact",
-		title = title,
-		description = "about zanzibar",
-		body = "The zanzibar holds.",
+	local _, saved = run:tool("memory_note", {
+		text = headline,
+		detail = "Detailed context for zanzibar " .. w.n,
 		scope = scope,
 	})
 	local bucket = scope == "user" and "you" or project
-	local id = string.gsub(saved.id, "^user:", "")
-	local want_id = scope == "user" and ("user:" .. id) or id
-	t.equal(saved.id, want_id, "a new note's id")
-	t.equal(w.notes[bucket][id], nil, "a new note")
-	w.notes[bucket][id] = title
-	local dir = scope == "user" and USER_NOTES or project_folder(project)
-	t.equal(w.files[dir .. "/fact/" .. id .. ".md"] ~= nil, true, "the file of " .. id .. " in " .. dir)
-	return bucket, id
+	local bare_id = string.gsub(saved.id, "^user:", "")
+	local want_id = scope == "user" and ("user:" .. bare_id) or bare_id
+	t.equal(saved.id, want_id, "new memory id")
+	t.equal(w.notes[bucket][bare_id], nil, "monotonic fresh id")
+	w.notes[bucket][bare_id] = headline
+	return bucket, bare_id
 end
 
--- A project's notes are its own and the person's, never another
--- project's.
 local function own_only(w, project)
 	local run = run_in(w, project)
-	local _, found = run:tool("memory_search", { query = "zanzibar", limit = 20 })
+	local _, found = run:tool("memory_recall", { query = "zanzibar", limit = 50 })
 	local got = {}
-	for at, id in ipairs(found.ids) do
-		got[id] = found.titles[at]
+	for _, id in ipairs(found.ids) do
+		local bare = string.sub(id, 2)
+		if heiko.text.starts_with(bare, "user:") then
+			got[id] = w.notes.you[string.sub(bare, 6)]
+		else
+			got[id] = w.notes[project][bare]
+		end
 	end
-	t.equal(got, expected(w, project, true), "what a run of " .. project .. " finds")
-	local page = run_in(w, project)
-	local want = expected(w, project, false)
+	t.equal(got, expected(w, project, true), "recall isolation in " .. project)
+
+	local page_tree = run:page("notes", {})
+	local want_count = #sorted_keys(w.notes[project])
+	local data = run:project_data()
+	t.equal(data.notes, want_count)
+	t.equal(data.nav.detail, heiko.count.plural(want_count, "memory", "memories"))
+
+	-- Check "All memories" tab lists every memory in `project` and zero from other projects.
+	local tabs = t.ui.find(page_tree, "tabs")[1]
+	local all_tab = tabs.tabs[2]
 	local listed = {}
-	for _, row in ipairs(t.ui.find(page:page("notes", {}), "note")) do
-		listed[row.to.params.note] = row.title
+	for _, row in ipairs(t.ui.find(all_tab, "note")) do
+		listed["#" .. row.to.params.note] = string.gsub(row.title, "^#%d+ · ", "")
 	end
-	t.equal(listed, want, "what the page of " .. project .. " lists")
-	local data = page:project_data()
-	t.equal(data.notes, #sorted(want))
-	t.equal(data.nav.detail, heiko.count.plural(#sorted(want), "note"))
+	t.equal(listed, expected(w, project, false), "page isolation in " .. project)
 end
 
-local function a_note(w, draw)
+local function pick_memory(w, draw)
 	local all = {}
 	for _, project in ipairs(PROJECTS) do
-		for _, id in ipairs(sorted(w.notes[project])) do
+		for _, id in ipairs(sorted_keys(w.notes[project])) do
 			table.insert(all, { bucket = project, id = id })
 		end
 	end
-	for _, id in ipairs(sorted(w.notes.you)) do
+	for _, id in ipairs(sorted_keys(w.notes.you)) do
 		table.insert(all, { bucket = "you", id = id })
 	end
 	t.assume(#all > 0)
 	return draw(g.sampled_from(all))
 end
 
-t.machine("a project's notes are its own and the person's", {
+t.machine("each project's SQLite store holds only its own memories plus shared user memories", {
 	init = world,
 	steps = 14,
 	rules = {
@@ -160,48 +147,40 @@ t.machine("a project's notes are its own and the person's", {
 			weight = 4,
 			run = function(w, draw)
 				local project = draw(g.sampled_from(PROJECTS))
-				write(w, project, draw(g.sampled_from({ "project", "repository", "user" })))
+				write_mem(w, project, draw(g.sampled_from({ "project", "repository", "user" })))
 			end,
 		},
-		reads = {
+		zooms = {
 			weight = 2,
 			run = function(w, draw)
-				local item = a_note(w, draw)
+				local item = pick_memory(w, draw)
 				local project = draw(g.sampled_from(PROJECTS))
 				local run = run_in(w, project)
 				local id = item.bucket == "you" and ("user:" .. item.id) or item.id
-				local ok, read = pcall(run.tool, run, "memory_read", { id = id })
-				local mine = item.bucket == "you" or item.bucket == project
-				t.equal(ok, mine, id .. " read in " .. project .. ": " .. tostring(read))
-				if ok then
-					t.contains(read, w.notes[item.bucket][item.id])
+				local ok, zoomed = pcall(run.tool, run, "memory_zoom", { id = id })
+				if item.bucket == "you" or item.bucket == project then
+					t.equal(ok, true, id .. " zoom in " .. project .. ": " .. tostring(zoomed))
+					t.contains(zoomed, w.notes[item.bucket][item.id])
+				elseif ok then
+					-- Only succeeds if `project` happened to also have an entry at the same integer index,
+					-- and even then it MUST return `project`'s own entry, never `item.bucket`'s!
+					t.equal(w.notes[project][item.id] ~= nil, true)
+					t.contains(zoomed, w.notes[project][item.id])
+					t.equal(string.find(zoomed, w.notes[item.bucket][item.id], 1, true), nil)
 				end
 			end,
 		},
-		updates = function(w, draw)
-			local item = a_note(w, draw)
-			t.assume(item.bucket ~= "you")
-			local run = run_in(w, item.bucket)
-			local title = w.notes[item.bucket][item.id]
-			local _, saved = run:tool("memory_write", {
-				type = "fact",
-				title = title,
-				description = "about zanzibar",
-				body = "The zanzibar holds still.",
-				id = item.id,
-			})
-			t.equal({ saved.id, saved.action }, { item.id, "updated" })
-		end,
 		opens = function(w, draw)
-			local item = a_note(w, draw)
+			local item = pick_memory(w, draw)
 			t.assume(item.bucket ~= "you")
-			local title = w.notes[item.bucket][item.id]
-			local recalled = { id = item.id, title = title }
-			local run = run_in(w, item.bucket, { log = { { kind = "recalled", notes = { recalled } } } })
+			local headline = w.notes[item.bucket][item.id]
+			local run = run_in(w, item.bucket, {
+				log = { { kind = "saved", calls = { { tool = "memory_note", details = { id = item.id, text = headline } } } } },
+			})
 			local to = t.ui.find(run:view().notes.m0.body, "link")[1].to
 			t.equal(to.params.project, item.bucket)
 			local open = run_in(w, item.bucket):page("notes", { note = to.params.note })
-			t.equal(t.ui.find(open, "title")[1].text, title)
+			t.equal(t.ui.find(open, "title")[1].text, headline)
 		end,
 	},
 	invariant = function(w)
@@ -211,58 +190,21 @@ t.machine("a project's notes are its own and the person's", {
 	end,
 }, { cases = 40 })
 
-t.case("a 0-repo project has its own shared memory store", function()
+t.case("a 0-repo project has its own isolated SQLite memory store", function()
 	local w = world()
-	local _, id = write(w, "empty", "project")
+	local _, id = write_mem(w, "empty", "project")
 	local run = run_in(w, "empty")
-	t.contains(run:tool("memory_read", { id = id }), w.notes.empty[id])
+	t.contains(run:tool("memory_zoom", { id = id }), w.notes.empty[id])
 	t.equal(run:project_data().notes, 1)
 end)
 
-t.case("a project shares one store across all its repositories and keeps user notes separate", function()
+t.case("another project's memory is never leaked through recall, zoom, or pages", function()
 	local w = world()
-	local _, first = write(w, "beta", "project")
-	local _, second = write(w, "beta", "repository")
-	local _, you = write(w, "alpha", "user")
-	write(w, "alpha", "project")
-	local _, found = run_in(w, "beta"):tool("memory_search", { query = "zanzibar", limit = 20 })
-	local got = {}
-	for _, id in ipairs(found.ids) do
-		got[id] = true
-	end
-	t.equal(got, { [first] = true, [second] = true, ["user:" .. you] = true })
-end)
-
-t.case("a note of another project is not found, read or listed", function()
-	local w = world()
-	local _, id = write(w, "alpha", "project")
+	local _, id = write_mem(w, "alpha", "project")
 	local run = run_in(w, "alpha-2")
-	t.equal(run:tool("memory_search", { query = "zanzibar" }), "No notes match.")
+	t.equal(run:tool("memory_recall", { query = "zanzibar" }), "No memories match.")
 	t.errors(function()
-		run:tool("memory_read", { id = id })
-	end, "no note is called")
-	t.equal(#t.ui.find(run:page("notes", {}), "note"), 0)
+		run:tool("memory_zoom", { id = id })
+	end, "beyond the memory")
 	t.equal(run:project_data().notes, 0)
-end)
-
-t.case("a run starts with the project's single index", function()
-	local w = world()
-	run_in(w, "alpha-2"):tool("memory_write", { type = "index", title = "Index", description = "map", body = "- shared things" })
-	local started = run_in(w, "alpha-2"):start({ input = "hello", model = "m" })
-	local context = json.encode(started)
-	t.contains(context, '<index scope=\\"project\\">\\n- shared things')
-end)
-
-t.case("an edit marks the project's notes about the file", function()
-	local w = world()
-	run_in(w, "alpha-2"):tool("memory_write", {
-		type = "fact",
-		title = "The lane file",
-		description = "d",
-		body = "b",
-		links = { { to = "src/lane.rs", type = "about" } },
-	})
-	local run = run_in(w, "alpha-2")
-	run:after_tool_result({ name = "edit", args = { path = "src/lane.rs" } })
-	t.contains(run:tool("memory_read", { id = "the-lane-file" }), "May be stale")
 end)
