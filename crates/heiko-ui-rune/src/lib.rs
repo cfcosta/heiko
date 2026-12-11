@@ -30,6 +30,7 @@ pub use state::{
     InboxItem,
     MAX_BACK_STACK,
     ModelEntry,
+    PendingSteer,
     PluginEntry,
     ProjectSummary,
     RepoEntry,
@@ -47,5 +48,6 @@ pub use state::{
     SlashCommand,
     SpineStep,
     SpineStepState,
+    SteeringDelivery,
     TranscriptItem,
 };

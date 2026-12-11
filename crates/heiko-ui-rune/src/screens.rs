@@ -67,6 +67,7 @@ use crate::{
     setup_screen::render_setup_shell,
     state::{
         InboxItem,
+        PendingSteer,
         RunStatus,
         RunSummary,
         RuneShellState,
@@ -75,6 +76,7 @@ use crate::{
         ShellRoute,
         SpineStep,
         SpineStepState,
+        SteeringDelivery,
         TranscriptItem,
     },
 };
@@ -2434,6 +2436,10 @@ fn workspace_run_screen(
         ));
     }
 
+    for steer in s.pending_steers_for(run.id.0.as_ref()) {
+        feed_items.push(render_pending_steer(run.id.0.as_ref(), steer, t));
+    }
+
     let at_run = AtRun { run: run.info() };
     for extra in drawn_point(s, points::RUN_BANNER, &at_run, thread_w) {
         feed_items.push(extra);
@@ -2546,6 +2552,69 @@ fn workspace_run_screen(
         .min_h(0.0)
         .child(feed)
         .child(composer_wrap)
+}
+
+fn render_pending_steer(
+    run_id: &str,
+    steer: &PendingSteer,
+    t: &Theme,
+) -> El {
+    let (status_text, status_color, recoverable) = match steer.delivery {
+        SteeringDelivery::Sending => ("Sending…", t.dim, false),
+        SteeringDelivery::Queued => ("Queued · waiting for agent", t.blue, false),
+        SteeringDelivery::Cancelled => {
+            ("Not read · the run was cancelled", t.red, true)
+        }
+        SteeringDelivery::Failed => ("Could not send", t.red, true),
+    };
+
+    let mut meta = row()
+        .w_full()
+        .min_w(0.0)
+        .center_y()
+        .flex_wrap()
+        .gap(sp(2.0))
+        .child(
+            text(status_text)
+                .font(text_style(Type::CAPTION))
+                .color(status_color),
+        );
+
+    if recoverable {
+        let run_for_recover = run_id.to_owned();
+        let steer_id = steer.id;
+        meta = meta.child(
+            pieces::btn(
+                "Restore to composer",
+                BtnKind::Secondary,
+                BtnSize::Small,
+                t,
+            )
+            .key(format!("steer-recover-{steer_id}"))
+            .on_press(move |state: &mut RuneShellState| {
+                state.recover_pending_steer(&run_for_recover, steer_id);
+            }),
+        );
+        let run_for_dismiss = run_id.to_owned();
+        meta = meta.child(
+            pieces::btn("Dismiss", BtnKind::Secondary, BtnSize::Small, t)
+                .key(format!("steer-dismiss-{steer_id}"))
+                .on_press(move |state: &mut RuneShellState| {
+                    state.dismiss_pending_steer(&run_for_dismiss, steer_id);
+                }),
+        );
+    }
+
+    transcript_user_row()
+        .key(format!("pending-steer-{}", steer.id))
+        .child(
+            col()
+                .w_full()
+                .min_w(0.0)
+                .gap(sp(1.0))
+                .child(pieces::you_message("C", &steer.text, t))
+                .child(col().w_full().min_w(0.0).pl(size::FEED_ICON + sp(3.0)).child(meta)),
+        )
 }
 
 struct FallbackToolBody {

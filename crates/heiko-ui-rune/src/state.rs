@@ -578,6 +578,31 @@ pub enum ShellEvent {
     PromptSubmitted { route: ShellRoute, prompt: String },
 }
 
+/// Delivery state of a steering message sent while a run is active.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SteeringDelivery {
+    /// Emitted to the host, awaiting `HostUpdate::Steered` acknowledgment.
+    Sending,
+    /// Accepted by the host and waiting for the agent to read it.
+    Queued,
+    /// The run was cancelled before the agent read this message.
+    Cancelled,
+    /// The host could not send this message.
+    Failed,
+}
+
+/// Title of the host alert sent when a message to a run could not be sent.
+const SEND_FAILED_ALERT: &str = "Could not send the message";
+
+/// One steering message waiting to be read (or retained after an unread stop).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PendingSteer {
+    pub id: u64,
+    pub text: String,
+    pub delivery: SteeringDelivery,
+}
+
 /// Actions applied to [`RuneShellState`] by UI handlers, keyboard shortcuts, or tests.
 #[derive(Debug, Clone, PartialEq)]
 pub enum ShellAction {
@@ -687,6 +712,9 @@ pub struct RuneShellState {
     pub inspector_events_open: bool,
     /// Expanded tool cards `(run_id, call_id)` on run/inbox screens.
     pub expanded_cards: HashSet<(String, String)>,
+    /// In-flight or undelivered steering messages keyed by run ID.
+    pub pending_steers: HashMap<RunId, Vec<PendingSteer>>,
+    next_steer_id: u64,
     /// Collapsed root branches in the sidebar, shared with the phone drawer.
     pub(crate) collapsed_run_trees: HashSet<RunId>,
     /// Runs for which a `Cancel` request is currently in flight.
@@ -766,6 +794,8 @@ impl RuneShellState {
             selected_issue: None,
             inspector_events_open: false,
             expanded_cards: HashSet::new(),
+            pending_steers: HashMap::new(),
+            next_steer_id: 1,
             collapsed_run_trees: HashSet::new(),
             cancelling_runs: HashSet::new(),
             setup_project_name: SyncedEdit::default(),
@@ -979,6 +1009,17 @@ impl RuneShellState {
         {
             self.pending_open_fork = None;
         }
+        if let HostUpdate::Steered { run, text } = update {
+            self.acknowledge_steered(run.0.as_ref(), text);
+        }
+        if let HostUpdate::Resumed { run, prompt, .. } = update {
+            self.resolve_resumed_steers(run.0.as_ref(), prompt);
+        }
+        if let HostUpdate::Alert { title, .. } = update
+            && title == SEND_FAILED_ALERT
+        {
+            self.fail_sending_steers();
+        }
         if let HostUpdate::Run(view) = update {
             if self.pending_open_fork.as_ref().is_some_and(
                 |(source, project, id)| {
@@ -1018,6 +1059,15 @@ impl RuneShellState {
                 .lock()
                 .unwrap_or_else(|poisoned| poisoned.into_inner());
             let _ = ws.apply_streamed(event, now_nanos);
+        }
+        match event {
+            RunEvent::Steered { run, text } => {
+                self.consume_steered(run.0.as_ref(), text);
+            }
+            RunEvent::RunEnd { run, stop, .. } => {
+                self.mark_unread_steers_stopped(run.0.as_ref(), stop);
+            }
+            _ => {}
         }
         self.sync_from_workspace();
     }
@@ -1195,6 +1245,171 @@ impl RuneShellState {
         if !self.expanded_cards.remove(&key) {
             self.expanded_cards.insert(key);
         }
+    }
+
+    /// Records a newly submitted steering message on a live run as `Sending`.
+    pub fn record_sending_steer(&mut self, run_id: &str, text: String) {
+        let id = self.next_steer_id;
+        self.next_steer_id = self.next_steer_id.saturating_add(1);
+        self.pending_steers
+            .entry(run_id.to_owned())
+            .or_default()
+            .push(PendingSteer {
+                id,
+                text,
+                delivery: SteeringDelivery::Sending,
+            });
+    }
+
+    /// Transitions the earliest matching `Sending` (or `Failed`, when the
+    /// send was reported failed but the host still delivered it) steer to
+    /// `Queued`, or records a `Queued` steer sent from another device.
+    pub fn acknowledge_steered(&mut self, run_id: &str, text: &str) {
+        let list = self.pending_steers.entry(run_id.to_owned()).or_default();
+        if let Some(entry) = list.iter_mut().find(|entry| {
+            matches!(
+                entry.delivery,
+                SteeringDelivery::Sending | SteeringDelivery::Failed
+            ) && entry.text == text
+        }) {
+            entry.delivery = SteeringDelivery::Queued;
+        } else {
+            let id = self.next_steer_id;
+            self.next_steer_id = self.next_steer_id.saturating_add(1);
+            list.push(PendingSteer {
+                id,
+                text: text.to_owned(),
+                delivery: SteeringDelivery::Queued,
+            });
+        }
+    }
+
+    /// Removes the earliest matching in-flight steering message once the agent
+    /// reads it (`RunEvent::Steered`), avoiding duplicates with transcript history.
+    pub fn consume_steered(&mut self, run_id: &str, text: &str) {
+        let Some(list) = self.pending_steers.get_mut(run_id) else {
+            return;
+        };
+        if let Some(pos) = list.iter().position(|entry| {
+            matches!(
+                entry.delivery,
+                SteeringDelivery::Queued | SteeringDelivery::Sending
+            ) && entry.text == text
+        }) {
+            list.remove(pos);
+        }
+        if list.is_empty() {
+            self.pending_steers.remove(run_id);
+        }
+    }
+
+    /// Settles queued steering messages when `run_id` stops before reading
+    /// them. A cancelled run drops what it did not read (the host clears it),
+    /// so those become `Cancelled` and keep their text for recovery. Any other
+    /// stop makes the host go on with them as one resumed message, which
+    /// shows in the transcript ([`Self::resolve_resumed_steers`]), so they
+    /// leave the pending list. `Sending` entries are untouched: the host has
+    /// not answered for them yet.
+    pub fn mark_unread_steers_stopped(
+        &mut self,
+        run_id: &str,
+        stop: &heiko_agent::event::StopReason,
+    ) {
+        let Some(list) = self.pending_steers.get_mut(run_id) else {
+            return;
+        };
+        if matches!(stop, heiko_agent::event::StopReason::Cancelled) {
+            for entry in list.iter_mut() {
+                if entry.delivery == SteeringDelivery::Queued {
+                    entry.delivery = SteeringDelivery::Cancelled;
+                }
+            }
+        } else {
+            list.retain(|entry| entry.delivery != SteeringDelivery::Queued);
+        }
+        if list.is_empty() {
+            self.pending_steers.remove(run_id);
+        }
+    }
+
+    /// Removes the in-flight steering messages a `HostUpdate::Resumed` carried
+    /// into the transcript: the host goes on with a stopped run on what it
+    /// was sent (one message, or its unread messages joined in order).
+    pub fn resolve_resumed_steers(&mut self, run_id: &str, prompt: &str) {
+        let Some(list) = self.pending_steers.get_mut(run_id) else {
+            return;
+        };
+        let mut rest = prompt;
+        list.retain(|entry| {
+            if !matches!(
+                entry.delivery,
+                SteeringDelivery::Sending | SteeringDelivery::Queued
+            ) {
+                return true;
+            }
+            match rest.find(entry.text.as_str()) {
+                Some(at) => {
+                    rest = &rest[at + entry.text.len()..];
+                    false
+                }
+                None => true,
+            }
+        });
+        if list.is_empty() {
+            self.pending_steers.remove(run_id);
+        }
+    }
+
+    /// Marks every `Sending` steering message `Failed` once the host reports
+    /// it could not send a message, keeping the text for recovery.
+    pub fn fail_sending_steers(&mut self) {
+        for entry in self.pending_steers.values_mut().flatten() {
+            if entry.delivery == SteeringDelivery::Sending {
+                entry.delivery = SteeringDelivery::Failed;
+            }
+        }
+    }
+
+    /// Restores an undelivered steering message's text back into the composer
+    /// and removes the pending entry.
+    pub fn recover_pending_steer(&mut self, run_id: &str, steer_id: u64) {
+        let recovered = self.pending_steers.get_mut(run_id).and_then(|list| {
+            let pos = list.iter().position(|e| e.id == steer_id)?;
+            Some(list.remove(pos).text)
+        });
+        if self
+            .pending_steers
+            .get(run_id)
+            .is_some_and(Vec::is_empty)
+        {
+            self.pending_steers.remove(run_id);
+        }
+        if let Some(text) = recovered {
+            let merged = if self.composer.text.trim().is_empty() {
+                text
+            } else {
+                format!("{}\n{text}", self.composer.text)
+            };
+            self.set_composer_text(merged);
+        }
+    }
+
+    /// Dismisses a pending/undelivered steering entry without restoring it.
+    pub fn dismiss_pending_steer(&mut self, run_id: &str, steer_id: u64) {
+        if let Some(list) = self.pending_steers.get_mut(run_id) {
+            list.retain(|e| e.id != steer_id);
+            if list.is_empty() {
+                self.pending_steers.remove(run_id);
+            }
+        }
+    }
+
+    /// Returns the pending steering messages for `run_id`, if any.
+    pub fn pending_steers_for(&self, run_id: &str) -> &[PendingSteer] {
+        self.pending_steers
+            .get(run_id)
+            .map(Vec::as_slice)
+            .unwrap_or(&[])
     }
 
     /// Selects a project in `workspace` when workspace-backed.
@@ -1842,6 +2057,19 @@ impl RuneShellState {
                                 &origin,
                             );
                         } else {
+                            let target_live = self.with_workspace(|ws| {
+                                ws.synced
+                                    .runs
+                                    .iter()
+                                    .find(|r| r.id == run)
+                                    .is_some_and(|r| r.status.is_live())
+                            });
+                            if target_live && !prompt.is_empty() {
+                                self.record_sending_steer(
+                                    run.0.as_ref(),
+                                    prompt.clone(),
+                                );
+                            }
                             self.pending_workspace_events.push(
                                 WorkspaceEvent::Say {
                                     run,
