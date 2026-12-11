@@ -517,6 +517,7 @@ impl RichDemoBridge {
                     model,
                     project,
                     issue,
+                    request,
                     ..
                 } => {
                     let id = AgentRunId(
@@ -538,6 +539,7 @@ impl RichDemoBridge {
                     .in_project(&project.0, repo)
                     .started("just now");
                     view.issue = issue;
+                    view.fork_request = request;
                     view.push_user(&prompt);
                     view.status = heiko_ui_state::view::RunStatus::Running;
                     state.apply_host_update(
@@ -692,6 +694,7 @@ fn forward_shell_commands(
                         .map(heiko_ui_rune::ComposerImage::into_image_content)
                         .collect(),
                     issue: None,
+                    request: None,
                 });
             }
             ShellCommand::SendMessage {
@@ -746,6 +749,7 @@ fn forward_shell_commands(
                         project,
                         images: Vec::new(),
                         issue: None,
+                        request: None,
                     });
                 }
             }

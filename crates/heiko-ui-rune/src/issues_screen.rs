@@ -701,13 +701,13 @@ pub(crate) fn issue_screen(
                     .map(ProjectId::from)
                     .or_else(|| state.with_workspace(|ws| ws.project.clone()))
                     .unwrap_or_default();
-                state.pending_open_new_run = true;
                 state.pending_workspace_events.push(WorkspaceEvent::NewRun {
                     prompt: start_prompt.clone(),
                     model,
                     project,
                     images: Vec::new(),
                     issue: Some(start_issue_id.clone()),
+                    request: None,
                 });
             });
 

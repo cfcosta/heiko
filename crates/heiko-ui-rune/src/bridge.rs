@@ -253,6 +253,7 @@ impl RuneAppBridge {
                             )
                             .collect(),
                         issue: None,
+                        request: None,
                     });
                 }
                 ShellCommand::SendMessage {
@@ -323,6 +324,7 @@ impl RuneAppBridge {
                             project,
                             images: Vec::new(),
                             issue: None,
+                            request: None,
                         });
                     }
                 }

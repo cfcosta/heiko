@@ -1117,14 +1117,20 @@ fn handle_workspace_event(
             project,
             images,
             issue,
+            request,
         } => {
+            if let Some(request) = request
+                && !handler.claim_launch(request)
+            {
+                return;
+            }
             let job_prompt = Prompt::new(prompt).images(images.clone());
             let (model, project) = (model.clone(), project.clone());
             let issue = issue.clone();
             start_on_host(
                 handler,
                 prompt,
-                None,
+                request.clone(),
                 async move |host| {
                     host.start_in_project(job_prompt, &model, &project, issue)
                         .await

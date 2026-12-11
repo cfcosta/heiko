@@ -41,6 +41,7 @@ use super::{
 };
 use crate::{
     attention::{Attention, Facts, Status as AttentionStatus},
+    launch::{Launch, LaunchAsk, Launches},
     class_a::{COMPOSER_DRAFT_PLUGIN, ClassAState, PersistedClassA},
     class_b::{ClassBMerkle, PersistedReplica},
     pairing::{PairRequest, PairStep, Pairing, PairingUpdate},
@@ -620,6 +621,9 @@ pub struct HeadlessWorkspace {
     merkle_session: Option<ClassBReconcileSession>,
     /// Highest host Class B generation confirmed/published on this replica.
     confirmed_generation: u64,
+    /// The new runs this interface asked for that the host has not
+    /// started (issue #102).
+    pub launches: Launches,
 }
 
 impl HeadlessWorkspace {
@@ -649,6 +653,7 @@ impl HeadlessWorkspace {
             composer_draft_key_loaded: None,
             merkle_session: None,
             confirmed_generation: 0,
+            launches: Launches::default(),
         };
         workspace.composer_draft_key_loaded = workspace.composer_draft_key();
         workspace
@@ -1182,7 +1187,12 @@ impl HeadlessWorkspace {
                     );
             }
             HostUpdate::Run(view) => {
-                if let Some(req) = view.fork_request.as_deref() {
+                if let Some(req) = view.fork_request.as_deref()
+                    && let Some(launch) = self.launches.started(req)
+                    && self.opens_launched(&launch)
+                {
+                    events.extend(self.navigate(Route::Run(view.id.clone())));
+                } else if let Some(req) = view.fork_request.as_deref() {
                     for view_state in self.project_workspace_views.values_mut()
                     {
                         if view_state.on_extracted_run(
@@ -1224,6 +1234,53 @@ impl HeadlessWorkspace {
             mirror_updates: out.mirror_updates,
             events,
         }
+    }
+
+    /// Asks the host for a new run in the active project, and clears
+    /// the composer's draft, which the launch now holds (issue #102).
+    /// The run opens when the host starts it, if the person is still on
+    /// this project's New run screen then.
+    pub fn launch_new_run(
+        &mut self,
+        prompt: String,
+        images: Vec<heiko_ai::message::ImageContent>,
+        model: crate::models::ModelChoice,
+        issue: Option<String>,
+        now: u64,
+    ) -> Vec<WorkspaceEvent> {
+        let project = self.active_project_id().unwrap_or_default();
+        self.launch_into(project, prompt, images, model, issue, now)
+    }
+
+    /// [`Self::launch_new_run`] into `project`, whichever is active.
+    pub fn launch_into(
+        &mut self,
+        project: ProjectId,
+        prompt: String,
+        images: Vec<heiko_ai::message::ImageContent>,
+        model: crate::models::ModelChoice,
+        issue: Option<String>,
+        now: u64,
+    ) -> Vec<WorkspaceEvent> {
+        let mut events: Vec<WorkspaceEvent> =
+            self.clear_composer_draft(now).into_iter().collect();
+        let ask = LaunchAsk {
+            project,
+            prompt,
+            images,
+            model,
+            issue,
+        };
+        events.push(self.launches.submit(self.hlc.replica(), now, ask));
+        events
+    }
+
+    /// Whether the run started for `launch` opens: only while the
+    /// person is still on the New run screen of the launch's project,
+    /// so a late answer never takes them from where they went.
+    fn opens_launched(&self, launch: &Launch) -> bool {
+        matches!(self.route, Route::NewRun)
+            && self.active_project_id().unwrap_or_default() == launch.project
     }
 
     /// Applies a run's event streamed on the computer that runs it.

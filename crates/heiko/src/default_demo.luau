@@ -131,6 +131,8 @@ function M.on_event(demo, ev)
 			project = req.project,
 			model = model,
 			prompt = req.prompt,
+			-- Echoed so the interface opens the run it asked for.
+			request = req.request,
 		})
 		demo.run_event({
 			TextDelta = {

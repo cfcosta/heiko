@@ -103,6 +103,12 @@ pub enum WorkspaceEvent {
         /// it on none.
         #[serde(default)]
         issue: Option<String>,
+        /// The asking interface's launch ([`crate::launch::Launch`]),
+        /// which the host echoes on the run it starts
+        /// ([`crate::view::RunView::fork_request`]). The same request
+        /// sent again starts no second run.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        request: Option<String>,
     },
     /// The projects the sidebar shows open, to open them the same way
     /// next time.

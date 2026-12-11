@@ -585,6 +585,7 @@ pub fn apply_plugin_request(
                         project: ws.project.clone().unwrap_or_default(),
                         images: Vec::new(),
                         issue: None,
+                        request: None,
                     },
                 };
                 ((), vec![ev])
@@ -605,6 +606,7 @@ pub fn apply_plugin_request(
                         project: ProjectId::from(project),
                         images: Vec::new(),
                         issue: None,
+                        request: None,
                     }],
                 )
             });

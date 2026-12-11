@@ -9,6 +9,7 @@ pub mod catalog;
 pub mod class_a;
 pub mod class_b;
 pub mod crew;
+pub mod launch;
 pub mod models;
 pub mod pairing;
 pub mod phones;

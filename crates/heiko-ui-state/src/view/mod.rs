@@ -108,7 +108,8 @@ pub struct RunView {
     pub children: Vec<ChildRun>,
     /// Where the run came from.
     pub origin: Origin,
-    /// Echoed only on the initial host update for a requested fork.
+    /// Echoed only on the initial host update for a requested fork or
+    /// launch ([`crate::workspace::WorkspaceEvent::NewRun::request`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fork_request: Option<String>,
     /// When it started, as the run list shows it.

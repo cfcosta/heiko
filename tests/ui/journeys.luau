@@ -107,6 +107,8 @@ function ScriptedHost:step()
 				project = req.project,
 				model = req.model.model ~= "" and req.model.model or self.default_model,
 				prompt = req.prompt,
+				-- Echoed so the interface opens the run it asked for.
+				request = req.request,
 			})
 			self.app:run_event({
 				TextDelta = {

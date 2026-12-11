@@ -1,0 +1,89 @@
+//! New run launches through `Host::drive`: the host echoes each launch's
+//! request on the run it starts, and starts one run per request however
+//! often it is sent (issue #102).
+
+#![allow(
+    clippy::disallowed_methods,
+    reason = "a test is a synchronous entry point (ADR 0028)"
+)]
+
+use std::time::Duration;
+
+use heiko_testing::scripted::ScriptedModel;
+use heiko_ui::host::{Host, HostChannels, HostOut};
+use heiko_ui_plugin::ProjectId;
+use heiko_ui_state::{WorkspaceEvent, models::ModelChoice, update::HostUpdate};
+
+use crate::common::host::host;
+
+/// A driven host on a script of `turns` replies, with an empty project.
+pub(crate) fn driven(turns: usize) -> (std::sync::Arc<Host>, HostChannels, ProjectId) {
+    let llm = (0..turns).fold(ScriptedModel::new(), |llm, n| {
+        llm.turn(move |t| t.text(format!("done {n}")))
+    });
+    let (host, events) = host(llm);
+    let project = host.block_on(host.create_project("notes")).unwrap();
+    let (host, channels) = host.drive(events);
+    (host, channels, project)
+}
+
+pub(crate) fn new_run(
+    project: &ProjectId,
+    request: &str,
+    issue: Option<&str>,
+) -> WorkspaceEvent {
+    WorkspaceEvent::NewRun {
+        prompt: "do the work".into(),
+        model: ModelChoice::default(),
+        project: project.clone(),
+        images: Vec::new(),
+        issue: issue.map(str::to_owned),
+        request: Some(request.into()),
+    }
+}
+
+/// What the host told interfaces within `wait`.
+pub(crate) fn updates(
+    host: &Host,
+    channels: &mut HostChannels,
+    wait: Duration,
+) -> Vec<HostUpdate> {
+    let mut seen = Vec::new();
+    host.block_on(async {
+        let deadline = tokio::time::Instant::now() + wait;
+        while let Ok(Some((out, _))) =
+            tokio::time::timeout_at(deadline, channels.updates_rx.recv()).await
+        {
+            if let HostOut::Update(update) = out {
+                seen.push(update);
+            }
+        }
+    });
+    seen
+}
+
+/// The requests of the runs started in `updates`.
+pub(crate) fn started(updates: &[HostUpdate]) -> Vec<String> {
+    let mut started: Vec<String> = updates
+        .iter()
+        .filter_map(|update| match update {
+            HostUpdate::Run(view) => view.fork_request.clone(),
+            _ => None,
+        })
+        .collect();
+    started.sort();
+    started
+}
+
+#[test]
+fn the_same_launch_sent_twice_starts_one_run() {
+    let (host, mut channels, project) = driven(4);
+    channels.events_tx.send(new_run(&project, "req-1", None));
+    channels.events_tx.send(new_run(&project, "req-1", None));
+    channels.events_tx.send(new_run(&project, "req-2", None));
+    let seen = updates(&host, &mut channels, Duration::from_secs(5));
+    assert_eq!(started(&seen), ["req-1", "req-2"], "{seen:#?}");
+    host.cancel_all();
+    host.detach();
+}
+

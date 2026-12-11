@@ -3,6 +3,7 @@
 mod active_work;
 mod draft_sync;
 mod issue_triage;
+mod launch;
 mod outbox;
 
 use hegel::{TestCase, generators as gs};

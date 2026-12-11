@@ -390,14 +390,23 @@ t.screen("creating a run from NewRun auto-navigates to the created run on HostUp
 	app:click("composer-input")
 	app:type("Add healthcheck endpoint")
 	app:click("composer-submit")
+	local request = nil
+	for _, ev in ipairs(app:take_events()) do
+		if type(ev) == "table" and ev.NewRun ~= nil then
+			request = ev.NewRun.request
+		end
+	end
+	t.equal(request ~= nil, true, "NewRun carries its launch request")
 
-	-- Simulate the host creating the run and sending HostUpdate::Run.
+	-- Simulate the host creating the run and sending HostUpdate::Run,
+	-- echoing the request so this interface opens it.
 	app:seed_run({
 		id = "created-run-1",
 		title = "Add healthcheck endpoint",
 		project = "acme",
 		model = "gpt-6.2-sol",
 		prompt = "Add healthcheck endpoint",
+		request = request,
 	})
 	app:assert_route('Run(RunId("created-run-1"))')
 	app:assert_layout_clean()

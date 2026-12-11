@@ -376,6 +376,7 @@ impl PhoneRuneState {
                             .map(heiko_ui_rune::ComposerImage::into_image_content)
                             .collect(),
                         issue: None,
+                        request: None,
                     });
                     forwarded = true;
                 }
@@ -435,6 +436,7 @@ impl PhoneRuneState {
                             project,
                             images: Vec::new(),
                             issue: None,
+                            request: None,
                         });
                     }
                     forwarded = true;

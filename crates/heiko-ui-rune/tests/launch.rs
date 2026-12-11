@@ -1,0 +1,133 @@
+//! New run launches through the rendered shell: pending rows, request
+//! correlation across two clients (issue #102).
+
+use heiko_agent::tool::RunId;
+use heiko_crdt::dot::ReplicaId;
+use heiko_ui_plugin::{ProjectId, RepoId};
+use heiko_ui_rune::{RuneScreenRunner, RuneShellState};
+use heiko_ui_state::{
+    catalog::{Catalog, Project, Repo},
+    route::Route,
+    update::HostUpdate,
+    view::RunView,
+    workspace::{WorkspaceEvent, headless::HeadlessWorkspace},
+};
+
+fn catalog() -> Catalog {
+    Catalog {
+        repos: ["heiko", "docbert"]
+            .iter()
+            .map(|p| {
+                Repo::new(format!("org/{p}"), format!("/tmp/{p}")).in_project(*p)
+            })
+            .collect(),
+        projects: ["heiko", "docbert"]
+            .iter()
+            .map(|p| Project::new(*p, *p, [RepoId(format!("org/{p}"))]))
+            .collect(),
+        ..Catalog::default()
+    }
+}
+
+pub(crate) fn client(byte: u8) -> RuneScreenRunner {
+    let mut ws = HeadlessWorkspace::new(ReplicaId::from_bytes([byte; 16]));
+    ws.apply(&HostUpdate::Catalog(Box::new(catalog())), 1);
+    ws.navigate(Route::NewRun);
+    let mut runner = RuneScreenRunner::new(
+        RuneShellState::from_workspace(ws, 1440.0),
+        (1440.0, 900.0),
+    );
+    runner.state_mut().take_workspace_events();
+    runner
+}
+
+pub(crate) fn has_key(runner: &RuneScreenRunner, key: &str) -> bool {
+    runner
+        .elements()
+        .iter()
+        .any(|el| el.key.as_deref() == Some(key))
+}
+
+/// Submits `prompt` from the composer and answers the launch's request.
+pub(crate) fn submit(runner: &mut RuneScreenRunner, prompt: &str) -> String {
+    runner.set_composer(prompt);
+    runner.click("composer-submit").expect("composer submit");
+    let events = runner.state_mut().take_workspace_events();
+    let requests: Vec<String> = events
+        .iter()
+        .filter_map(|event| match event {
+            WorkspaceEvent::NewRun {
+                request: Some(request),
+                prompt: sent,
+                ..
+            } if sent == prompt => Some(request.clone()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(requests.len(), 1, "one NewRun per submit: {events:?}");
+    requests[0].clone()
+}
+
+pub(crate) fn started(id: &str, project: &str, request: Option<&str>) -> HostUpdate {
+    let mut run = RunView::new(RunId(id.into()), id, "coder", "model");
+    run.project = ProjectId::from(project);
+    run.repos = vec![RepoId(format!("org/{project}"))];
+    run.fork_request = request.map(str::to_owned);
+    HostUpdate::Run(Box::new(run))
+}
+
+fn route(runner: &RuneScreenRunner) -> Route {
+    runner.state().with_workspace(|ws| ws.route().clone())
+}
+
+#[test]
+fn two_clients_open_only_their_own_runs_when_replies_cross() {
+    let mut a = client(1);
+    let mut b = client(2);
+
+    let ra = submit(&mut a, "prompt A");
+    a.settle();
+    assert!(has_key(&a, &format!("launch-{ra}")), "A shows its pending launch");
+    assert_eq!(a.state().composer_text(), "");
+    let rb = submit(&mut b, "prompt B");
+    assert_ne!(ra, rb);
+
+    // B's run and a third client's run land first, on both clients.
+    for update in [
+        started("run-b", "heiko", Some(&rb)),
+        started("run-c", "heiko", None),
+    ] {
+        a.state_mut().apply_host_update(&update, 10);
+        b.state_mut().apply_host_update(&update, 10);
+    }
+    a.settle();
+    assert_eq!(route(&a), Route::NewRun, "A does not open B's or C's run");
+    assert!(has_key(&a, &format!("launch-{ra}")), "A still waits");
+    assert_eq!(route(&b), Route::Run(RunId("run-b".into())));
+
+    // A's reply comes last.
+    let update = started("run-a", "heiko", Some(&ra));
+    a.state_mut().apply_host_update(&update, 11);
+    b.state_mut().apply_host_update(&update, 11);
+    a.settle();
+    assert_eq!(route(&a), Route::Run(RunId("run-a".into())));
+    assert_eq!(route(&b), Route::Run(RunId("run-b".into())));
+    assert!(a.state().with_workspace(|ws| ws.launches.is_empty()));
+}
+
+#[test]
+fn a_reply_after_switching_projects_does_not_steal_focus() {
+    let mut a = client(1);
+    let ra = submit(&mut a, "prompt A");
+    a.state_mut()
+        .update_workspace(|ws| ((), ws.select_project(&ProjectId::from("docbert"))));
+    a.state_mut().navigate_workspace(Route::NewRun);
+    a.settle();
+    assert!(
+        !has_key(&a, &format!("launch-{ra}")),
+        "heiko's launch is not shown on docbert's New run"
+    );
+    a.state_mut()
+        .apply_host_update(&started("run-a", "heiko", Some(&ra)), 10);
+    assert_eq!(route(&a), Route::NewRun);
+}

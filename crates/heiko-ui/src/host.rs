@@ -328,6 +328,10 @@ pub struct Host {
     /// The runs found cut off as this host started.
     interrupted: Vec<String>,
     mirrored: Option<crate::mirror::Mirrored>,
+    /// The launch requests ([`WorkspaceEvent::NewRun::request`]) being
+    /// started or started, so the same launch sent again starts no
+    /// second run (issue #102).
+    launch_requests: Mutex<HashSet<String>>,
     /// Kept last so Rust drops `hosted` and other runtime-dependent fields
     /// before shutting down the Tokio runtime (field drop order is
     /// declaration order).
@@ -720,8 +724,18 @@ impl Host {
             mirror,
             mirrored: Some(mirrored),
             interrupted,
+            launch_requests: Mutex::default(),
         };
         (host, receiver)
+    }
+
+    /// Claims the launch `request`: `false` when it is being started or
+    /// started already, so the repeat starts nothing (issue #102).
+    pub fn claim_launch(&self, request: &str) -> bool {
+        self.launch_requests
+            .lock()
+            .expect("not poisoned")
+            .insert(request.to_owned())
     }
 
     /// Where sign-ins and keys are kept.

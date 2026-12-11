@@ -1145,6 +1145,7 @@ fn new_run_screen(s: &RuneShellState, layout: ShellLayout, t: &Theme) -> El {
                     ComposerLook::New,
                     t,
                 ))
+                .children(launch_rows(s, t))
                 .child(
                     col()
                         .w_full()
@@ -1158,6 +1159,58 @@ fn new_run_screen(s: &RuneShellState, layout: ShellLayout, t: &Theme) -> El {
                         .child(ready_rows),
                 ),
         )
+}
+
+/// The active project's launches the host has not started yet (issue
+/// #102): one row each, under the composer, so a sent prompt is never
+/// just gone.
+fn launch_rows(s: &RuneShellState, t: &Theme) -> Option<El> {
+    let launches: Vec<heiko_ui_state::launch::Launch> = s.with_workspace(|ws| {
+        let project = ws.active_project_id().unwrap_or_default();
+        ws.launches.of_project(&project).cloned().collect()
+    });
+    if launches.is_empty() {
+        return None;
+    }
+    let mut rows = col()
+        .key("launches")
+        .w_full()
+        .min_w(0.0)
+        .radius(radius::BOX)
+        .fill(t.card)
+        .border(size::LINE, t.border);
+    let count = launches.len();
+    for (idx, launch) in launches.into_iter().enumerate() {
+        let mut r = row()
+            .key(format!("launch-{}", launch.request))
+            .w_full()
+            .min_w(0.0)
+            .min_h(size::TABLE_ROW)
+            .px(sp(3.5))
+            .py(sp(2.0))
+            .center_y()
+            .gap(sp(3.0))
+            .child(pieces::status_icon(State::Working, t))
+            .child(
+                text(launch.headline())
+                    .font(text_style(Type::CONTROL))
+                    .color(t.text)
+                    .truncate()
+                    .grow(1.0)
+                    .min_w(0.0),
+            )
+            .child(
+                text("Starting…")
+                    .key(format!("launch-state-{}", launch.request))
+                    .font(text_style(Type::CAPTION))
+                    .color(t.dim),
+            );
+        if idx + 1 != count {
+            r = r.border_sides([0.0, 0.0, size::LINE, 0.0], t.hairline);
+        }
+        rows = rows.child(r);
+    }
+    Some(rows)
 }
 
 // ── Run screen with continuous hairline transcript spine ──────────────────────

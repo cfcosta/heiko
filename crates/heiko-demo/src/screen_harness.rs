@@ -769,6 +769,8 @@ impl RuneSession {
                             turn: 1,
                         });
                 }
+                // The launch request the run answers (issue #102).
+                view.fork_request = spec["request"].as_str().map(str::to_owned);
                 if let Some(prompt) = spec["prompt"].as_str() {
                     view.items.push(heiko_ui_state::view::Item::User(
                         prompt.to_owned(),

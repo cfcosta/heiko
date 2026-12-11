@@ -695,9 +695,6 @@ pub struct RuneShellState {
     pub fetched_trees: FetchedTreeCache,
     /// Outgoing `PluginFetch` requests queued during `view()` / `plugin_tree()`.
     pub pending_fetches: Arc<Mutex<Vec<(String, String, serde_json::Value)>>>,
-    /// Set when the user submits a new run from `Route::NewRun` so the next
-    /// arriving `HostUpdate::Run` navigates directly into that run.
-    pub pending_open_new_run: bool,
     /// The source run and request ID of the fork to open on completion.
     pending_open_fork: Option<(Route, Option<ProjectId>, String)>,
     pub(crate) transcript_pictures: HashMap<String, PicturePreview>,
@@ -795,7 +792,6 @@ impl RuneShellState {
             pending_workspace_events: Vec::new(),
             fetched_trees: Arc::new(Mutex::new(HashMap::new())),
             pending_fetches: Arc::new(Mutex::new(Vec::new())),
-            pending_open_new_run: false,
             pending_open_fork: None,
             transcript_pictures: HashMap::new(),
             desktop_actions: Vec::new(),
@@ -1052,8 +1048,8 @@ impl RuneShellState {
                 message: message.clone(),
             });
         }
-        if let HostUpdate::Run(view) = update {
-            if self.pending_open_fork.as_ref().is_some_and(
+        if let HostUpdate::Run(view) = update
+            && self.pending_open_fork.as_ref().is_some_and(
                 |(source, project, id)| {
                     view.fork_request.as_ref() == Some(id)
                         && self.with_workspace(|ws| {
@@ -1064,19 +1060,10 @@ impl RuneShellState {
                                 })
                         })
                 },
-            ) {
-                self.pending_open_fork = None;
-                self.navigate_workspace(Route::Run(view.id.clone()));
-            } else if self.pending_open_new_run
-                && !matches!(
-                    view.origin,
-                    heiko_ui_state::view::Origin::Fork { .. }
-                )
-                && self.with_workspace(|ws| matches!(ws.route(), Route::NewRun))
-            {
-                self.pending_open_new_run = false;
-                self.navigate_workspace(Route::Run(view.id.clone()));
-            }
+            )
+        {
+            self.pending_open_fork = None;
+            self.navigate_workspace(Route::Run(view.id.clone()));
         }
         self.pending_workspace_events.extend(events);
         self.sync_from_workspace();
@@ -2160,20 +2147,18 @@ impl RuneShellState {
                             );
                         }
                     } else {
-                        let project = self
-                            .with_workspace(resolve_workspace_project_id)
-                            .unwrap_or_default();
                         let issue = self.selected_issue.take();
-                        self.pending_open_new_run = true;
-                        self.pending_workspace_events.push(
-                            WorkspaceEvent::NewRun {
-                                prompt: prompt.clone(),
-                                model: model_choice,
-                                project,
-                                images: wire_images,
+                        let now = heiko_ui_state::class_a::now_nanos();
+                        self.update_workspace(|ws| {
+                            let events = ws.launch_new_run(
+                                prompt.clone(),
+                                wire_images,
+                                model_choice,
                                 issue,
-                            },
-                        );
+                                now,
+                            );
+                            ((), events)
+                        });
                     }
                     self.composer_popover.close();
                     self.events.push(ShellEvent::PromptSubmitted {
