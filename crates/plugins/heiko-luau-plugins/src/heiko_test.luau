@@ -1946,6 +1946,18 @@ local function make_app()
 		return call("assert_visible", { selector = tostring(selector) })
 	end
 
+	function app:assert_present(selector)
+		return call("assert_present", { selector = tostring(selector) })
+	end
+
+	function app:assert_hittable(selector)
+		return call("assert_hittable", { selector = tostring(selector) })
+	end
+
+	function app:assert_inside(selector, container)
+		return call("assert_inside", { selector = tostring(selector), container = tostring(container) })
+	end
+
 	function app:assert_text(needle)
 		return call("assert_text", { text = tostring(needle) })
 	end

@@ -3707,15 +3707,33 @@ fn fork_without_prompt_echoes_its_request_and_has_no_blank_transcript_message()
     let parent = top_level(&host, "seed prompt");
     until_end(&mut events);
     wait_until_done(&host, &parent);
+    let mut screen = host_screen(&host);
+    screen
+        .state_mut()
+        .navigate_workspace(heiko_ui_state::route::Route::Run(parent.clone()));
+    screen.settle();
+    screen.click("btn-fork").unwrap();
+    let event = screen
+        .state_mut()
+        .take_workspace_events()
+        .into_iter()
+        .find(|event| matches!(event, WorkspaceEvent::Fork { .. }))
+        .expect("Fork emits an event");
+    let WorkspaceEvent::Fork {
+        run,
+        prompt,
+        request,
+        images,
+        ..
+    } = &event
+    else {
+        unreachable!()
+    };
+    assert_eq!(run, &parent);
+    assert!(prompt.is_empty() && images.is_empty() && request.is_some());
+    let request = request.clone();
     let (host, mut channels) = host.drive(events);
-    channels.events_tx.send(WorkspaceEvent::Fork {
-        run: parent,
-        turn: None,
-        request: Some("local-fork-request".into()),
-        prompt: String::new(),
-        model: ModelChoice::default(),
-        images: Vec::new(),
-    });
+    channels.events_tx.send(event);
 
     let fork = host.block_on(async {
         tokio::time::timeout(Duration::from_secs(10), async {
@@ -3733,7 +3751,22 @@ fn fork_without_prompt_echoes_its_request_and_has_no_blank_transcript_message()
         .await
         .expect("host publishes the fork")
     });
-    assert_eq!(fork.fork_request.as_deref(), Some("local-fork-request"));
+    assert_eq!(fork.fork_request, request);
+    screen
+        .state_mut()
+        .apply_host_update(&HostUpdate::Run(fork.clone()), 1);
+    screen.settle();
+    assert_eq!(
+        screen.state().route,
+        heiko_ui_rune::ShellRoute::Run(fork.id.0.to_string())
+    );
+    assert!(
+        screen
+            .elements()
+            .iter()
+            .any(|el| el.text.as_deref() == Some("seed prompt")
+                && el.visible[3] > 0.0)
+    );
     assert!(!fork.items.iter().any(|item| matches!(item, Item::User(_))));
 
     wait_until_done(&host, &fork.id);
@@ -3750,6 +3783,277 @@ fn fork_without_prompt_echoes_its_request_and_has_no_blank_transcript_message()
     assert_eq!(messages, ["seed prompt"]);
     assert!(stored.fork_request.is_none());
     channels.closed.cancel();
+}
+
+fn host_screen(host: &Host) -> heiko_ui_rune::RuneScreenRunner {
+    let mut state = heiko_ui_rune::RuneShellState::new_workspace(1440.0);
+    state.apply_host_update(
+        &heiko_ui_state::update::HostUpdate::catalog(host.catalog_now()),
+        0,
+    );
+    state.apply_host_update(
+        &heiko_ui_state::update::HostUpdate::History(
+            host.block_on(host.history()).unwrap(),
+        ),
+        0,
+    );
+    heiko_ui_rune::RuneScreenRunner::new(state, (1440.0, 900.0))
+}
+
+fn screen_has(
+    screen: &heiko_ui_rune::RuneScreenRunner,
+    expected: &str,
+) -> bool {
+    screen.elements().iter().any(|el| {
+        el.text.as_deref().or(el.label.as_deref()) == Some(expected)
+            && !el.exiting
+            && el.visible[2] > 0.0
+            && el.visible[3] > 0.0
+    })
+}
+
+fn click_caption(screen: &mut heiko_ui_rune::RuneScreenRunner, title: &str) {
+    let el = screen
+        .elements()
+        .into_iter()
+        .find(|el| {
+            el.role == "button"
+                && el.label.as_deref().or(el.text.as_deref()) == Some(title)
+                && !el.inert
+                && !el.exiting
+                && el.visible[3] > 0.0
+        })
+        .unwrap_or_else(|| panic!("no visible button {title}"));
+    let [x, y, w, h] = el.rect;
+    screen.click_xy(x + w / 2., y + h / 2.);
+}
+
+fn type_into(
+    screen: &mut heiko_ui_rune::RuneScreenRunner,
+    key: &str,
+    text: &str,
+) {
+    screen.click(key).unwrap();
+    screen.send_key(rune::KeyEvent {
+        key: rune::Key::Text(text.into()),
+        mods: rune::Mods::default(),
+    });
+}
+
+fn pump_screen_until(
+    host: &Host,
+    channels: &mut heiko_ui::host::HostChannels,
+    screen: &mut heiko_ui_rune::RuneScreenRunner,
+    ready: impl Fn(&heiko_ui_rune::RuneScreenRunner) -> bool,
+) {
+    use heiko_ui::host::HostOut;
+    use heiko_ui_state::update::HostUpdate;
+    let mut seen = Vec::new();
+    host.block_on(async {
+        tokio::time::timeout(Duration::from_secs(15), async {
+            loop {
+                for event in screen.state_mut().take_workspace_events() {
+                    channels.events_tx.send(event);
+                }
+                let (output, _) =
+                    channels.updates_rx.recv().await.expect("host update");
+                if let HostOut::Update(update) = &output {
+                    seen.push(update.kind());
+                    if let HostUpdate::Picture { error: Some(error), .. } =
+                        update
+                    {
+                        panic!("could not get the transcript picture: {error}");
+                    }
+                }
+                match output {
+                    HostOut::Update(HostUpdate::Alert { title, message }) => {
+                        panic!("{title}: {message}")
+                    }
+                    HostOut::Update(update) => {
+                        screen.state_mut().apply_host_update(&update, 1)
+                    }
+                    HostOut::Streamed(event) => {
+                        screen.state_mut().apply_run_event(&event, 1)
+                    }
+                    _ => continue,
+                }
+                screen.invalidate();
+                screen.settle();
+                if ready(screen) {
+                    return;
+                }
+            }
+        })
+        .await
+        .unwrap_or_else(|_| {
+            let drawn: Vec<_> = screen.elements().into_iter().filter_map(|el|
+                el.text.or(el.label)
+            ).collect();
+            panic!("the host response did not become visible; updates: {seen:?}; drawn: {drawn:?}");
+        });
+    });
+}
+
+#[test]
+fn sent_image_returns_from_host_and_renders_in_chat() {
+    use heiko_ui_state::{WorkspaceEvent, route::Route, view::Picture};
+    let root = tempfile::tempdir().unwrap();
+    let (host, mut events) = host_on(
+        ScriptedModel::new()
+            .turn(|t| t.text("first reply"))
+            .turn(|t| t.text("image received")),
+        root.path(),
+    );
+    let run = top_level(&host, "seed");
+    until_end(&mut events);
+    wait_until_done(&host, &run);
+    let mut screen = host_screen(&host);
+    screen
+        .state_mut()
+        .navigate_workspace(Route::Run(run.clone()));
+    screen.settle();
+    screen.state_mut().take_workspace_events();
+    let image =
+        rune::clipboard::ClipboardImage::from_rgba(1, 1, &[255, 0, 0, 255])
+            .unwrap();
+    screen.paste_content(rune::ClipboardContent::new("").with_image(image));
+    assert!(
+        screen
+            .elements()
+            .iter()
+            .any(|el| el.key.as_deref() == Some("composer-attachment-0"))
+    );
+    type_into(&mut screen, "composer-input", "Check this image");
+    screen.click("composer-submit").unwrap();
+    let outgoing = screen.state_mut().take_workspace_events();
+    let picture = outgoing
+        .iter()
+        .find_map(|event| match event {
+            WorkspaceEvent::Say {
+                run: target,
+                text,
+                images,
+                ..
+            } if target == &run
+                && text == "Check this image"
+                && images.len() == 1 =>
+            {
+                Some(Picture::of(&images[0]))
+            }
+            _ => None,
+        })
+        .expect(
+            "Say targets the original run and carries the typed text and image",
+        );
+    assert_eq!(picture.mime, "image/png");
+    let (host, mut channels) = host.drive(events);
+    for event in outgoing {
+        channels.events_tx.send(event);
+    }
+    pump_screen_until(&host, &mut channels, &mut screen, |screen| {
+        screen_has(screen, "Image attachment")
+    });
+    assert!(screen_has(&screen, "Check this image"));
+    // Rebuild the view from durable history and fetch the same blob again.
+    host.block_on(async {
+        tokio::time::timeout(Duration::from_secs(5), async {
+            loop {
+                let saved = host.history().await.unwrap().iter().any(|view| {
+                    view.id == run && view.items.iter().any(|item| {
+                        matches!(item, Item::Pictures(pictures) if pictures.contains(&picture))
+                    })
+                });
+                if saved {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        }).await.expect("the sent image is in durable history");
+    });
+    let mut recovered = host_screen(&host);
+    recovered.open(heiko_ui_rune::ShellRoute::Run(run.0.to_string()));
+    pump_screen_until(&host, &mut channels, &mut recovered, |screen| {
+        screen_has(screen, "Image attachment")
+    });
+    channels.closed.cancel();
+}
+
+#[test]
+fn mcp_editor_add_and_edit_roundtrip_through_host_listing() {
+    use heiko_ui_state::{WorkspaceEvent, route::Route};
+    use serde_json::json;
+    let root = tempfile::tempdir().unwrap();
+    let (host, events) = host_on(ScriptedModel::new(), root.path());
+    let mut screen = host_screen(&host);
+    screen.state_mut().navigate_workspace(Route::Plugin {
+        plugin: "heiko-mcp".into(),
+        page: "servers".into(),
+        params: Default::default(),
+    });
+    screen.settle();
+    screen.state_mut().take_workspace_events();
+    click_caption(&mut screen, "Add a server");
+    click_caption(&mut screen, "Save");
+    assert!(screen.elements().iter().any(|el| {
+        el.text
+            .as_deref()
+            .is_some_and(|text| text.starts_with("The entry is not JSON"))
+    }));
+    type_into(
+        &mut screen,
+        "plugin-input-heiko-mcp-mcp-name.draft",
+        "journey-test",
+    );
+    let entry_key = "plugin-input-heiko-mcp-mcp-entry.draft";
+    let entry =
+        json!({"url":"http://127.0.0.1:9", "description":"First description"});
+    type_into(&mut screen, entry_key, &entry.to_string());
+    click_caption(&mut screen, "Save");
+    let outgoing = screen.state_mut().take_workspace_events();
+    assert!(outgoing.iter().any(|event| matches!(event,
+        WorkspaceEvent::PluginAct { plugin, action, .. }
+        if plugin == "heiko-mcp" && serde_json::from_value::<heiko_mcp::ui::Act>(action.clone()).is_ok_and(|act| matches!(act, heiko_mcp::ui::Act::Add { name, entry: actual } if name == "journey-test" && actual == entry))
+    )));
+    let (host, mut channels) = host.drive(events);
+    for event in outgoing {
+        channels.events_tx.send(event);
+    }
+    pump_screen_until(&host, &mut channels, &mut screen, |screen| {
+        screen_has(screen, "First description")
+    });
+    assert!(!screen_has(&screen, "Add server"));
+    click_caption(&mut screen, "Edit");
+    assert!(screen.elements().iter().any(|el| {
+        el.key.as_deref() == Some(entry_key)
+            && el
+                .text
+                .as_deref()
+                .is_some_and(|text| text.contains("First description"))
+    }));
+    screen.click(entry_key).unwrap();
+    screen.send_key(rune::KeyEvent {
+        key: rune::Key::Command('a'),
+        mods: rune::Mods {
+            cmd: true,
+            ..Default::default()
+        },
+    });
+    let edited =
+        json!({"url":"http://127.0.0.1:9", "description":"Edited description"});
+    type_into_focused(&mut screen, &edited.to_string());
+    click_caption(&mut screen, "Save");
+    pump_screen_until(&host, &mut channels, &mut screen, |screen| {
+        screen_has(screen, "Edited description")
+    });
+    assert!(!screen_has(&screen, "Edit server"));
+    channels.closed.cancel();
+}
+
+fn type_into_focused(screen: &mut heiko_ui_rune::RuneScreenRunner, text: &str) {
+    screen.send_key(rune::KeyEvent {
+        key: rune::Key::Text(text.into()),
+        mods: rune::Mods::default(),
+    });
 }
 
 /// Helper: runs an idle chat through `Host::drive`, blasts `messages`

@@ -59,12 +59,14 @@ pub fn view(s: &RuneShellState, cx: &mut Cx<RuneShellState>) -> El {
         cx.titlebar_inset()
     };
 
+    let modals = std::cell::RefCell::new(Vec::new());
+    let mount_modal = |modal| modals.borrow_mut().push(modal);
     let base = if let Some(Route::Setup(step)) = ws_route {
         render_setup_shell(s, step, layout.is_phone(), titlebar_inset, &t)
     } else if layout.is_phone() {
-        phone_shell(s, layout, titlebar_inset, &t)
+        phone_shell(s, layout, titlebar_inset, &t, &mount_modal)
     } else {
-        desktop_shell(s, layout, titlebar_inset, &t)
+        desktop_shell(s, layout, titlebar_inset, &t, &mount_modal)
     };
 
     if s.phone_preview {
@@ -75,7 +77,8 @@ pub fn view(s: &RuneShellState, cx: &mut Cx<RuneShellState>) -> El {
             .radius(radius::LARGE)
             .border(size::LINE, t.border_strong)
             .fill(t.bg)
-            .child(base);
+            .child(base)
+            .children(modals.into_inner());
         if s.overlay.is_phone_drawer() {
             phone_frame =
                 phone_frame.child(phone_drawer_overlay(s, 390.0, 844.0, &t));
@@ -116,7 +119,8 @@ pub fn view(s: &RuneShellState, cx: &mut Cx<RuneShellState>) -> El {
                 state.attach_clipboard_content(content);
             }
         })
-        .child(base);
+        .child(base)
+        .children(modals.into_inner());
 
     if layout.is_phone() && s.overlay.is_phone_drawer() {
         root = root.child(phone_drawer_overlay(s, width, height, &t));
@@ -168,6 +172,7 @@ fn desktop_shell(
     layout: ShellLayout,
     titlebar_inset: f32,
     t: &Theme,
+    mount_modal: &dyn Fn(El),
 ) -> El {
     let is_inbox = if s.workspace_backed {
         s.with_workspace(|ws| matches!(ws.route(), Route::Inbox { .. }))
@@ -184,7 +189,7 @@ fn desktop_shell(
             .grow(1.0)
             .min_w(0.0)
             .min_h(0.0)
-            .child(render_screen(s, layout))
+            .child(render_screen(s, layout, mount_modal))
     } else {
         let mut body_row =
             row().w_full().grow(1.0).min_w(0.0).min_h(0.0).child(
@@ -192,7 +197,7 @@ fn desktop_shell(
                     .h_full()
                     .min_w(0.0)
                     .min_h(0.0)
-                    .child(render_screen(s, layout)),
+                    .child(render_screen(s, layout, mount_modal)),
             );
 
         if layout.allows_inspector()
@@ -240,6 +245,7 @@ fn phone_shell(
     layout: ShellLayout,
     titlebar_inset: f32,
     t: &Theme,
+    mount_modal: &dyn Fn(El),
 ) -> El {
     col()
         .w_full()
@@ -254,7 +260,7 @@ fn phone_shell(
                 .grow(1.0)
                 .min_w(0.0)
                 .min_h(0.0)
-                .child(render_screen(s, layout)),
+                .child(render_screen(s, layout, mount_modal)),
         )
         .child(phone_tab_bar(s, t))
 }

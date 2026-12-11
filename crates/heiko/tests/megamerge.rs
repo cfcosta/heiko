@@ -418,6 +418,7 @@ struct DrivenHarness {
     opened_terminals: Vec<PathBuf>,
     opened_editors: Vec<(PathBuf, Option<PathBuf>)>,
     alerts: Vec<(String, String)>,
+    screen: Option<heiko_ui_rune::RuneScreenRunner>,
 }
 
 impl DrivenHarness {
@@ -534,6 +535,7 @@ impl DrivenHarness {
             opened_terminals: Vec::new(),
             opened_editors: Vec::new(),
             alerts: Vec::new(),
+            screen: None,
         };
         harness.send(WorkspaceEvent::OpenProjects(vec![project.clone()]));
         harness.send(WorkspaceEvent::RefreshProjectWorkspace { project });
@@ -564,9 +566,15 @@ impl DrivenHarness {
                         self.alerts.push((title.clone(), message.clone()));
                     }
                     let _ = self.ui.apply(&update, 0);
+                    if let Some(screen) = &mut self.screen {
+                        screen.state_mut().apply_host_update(&update, 0);
+                    }
                 }
                 HostOut::Streamed(event) => {
                     let _ = self.ui.apply_streamed(&event, 0);
+                    if let Some(screen) = &mut self.screen {
+                        screen.state_mut().apply_run_event(&event, 0);
+                    }
                 }
                 HostOut::OpenTerminal { dir } => {
                     self.opened_terminals.push(dir);
@@ -1307,12 +1315,34 @@ fn golden_3_start_new_run_clean_extraction_and_sibling_dependency_fork_flow() {
     assert!(!h.snapshot().dirty_files.is_empty());
 
     // Choose `Fork from run_a`.
-    h.send(WorkspaceEvent::ForkRunFromWorkspaceDependency {
-        project: h.project.clone(),
-        parent_run: run_a.clone(),
-        title: "feat: extend v1 api on fork".into(),
-        model: ModelChoice::default(),
-    });
+    let mut state = heiko_ui_rune::RuneShellState::new_workspace(1440.0);
+    state.apply_host_update(
+        &HostUpdate::Snapshot(Box::new(h.ui.synced.clone())),
+        0,
+    );
+    state.navigate_workspace(heiko_ui_state::route::Route::Workspace);
+    let mut screen =
+        heiko_ui_rune::RuneScreenRunner::new(state, (1440.0, 900.0));
+    screen.state_mut().take_workspace_events();
+    screen.click("ws-dep-fork").expect("click the sibling fork");
+    let event = screen
+        .state_mut()
+        .take_workspace_events()
+        .into_iter()
+        .find(|event| {
+            matches!(
+                event,
+                WorkspaceEvent::ForkRunFromWorkspaceDependency { .. }
+            )
+        })
+        .expect("fork request");
+    assert!(
+        matches!(&event, WorkspaceEvent::ForkRunFromWorkspaceDependency {
+        project, parent_run, title, request: Some(_), ..
+    } if project == &h.project && parent_run == &run_a && title == "feat: extend v1 api")
+    );
+    h.screen = Some(screen);
+    h.send(event);
     h.settle();
 
     assert!(h.snapshot().dependency_block.is_none());
@@ -1336,6 +1366,19 @@ fn golden_3_start_new_run_clean_extraction_and_sibling_dependency_fork_flow() {
         .expect("fork run replicated to UI")
         .id
         .clone();
+    let mut screen = h.screen.take().unwrap();
+    screen.settle();
+    assert_eq!(
+        screen.state().route,
+        heiko_ui_rune::ShellRoute::Run(fork_id.0.to_string())
+    );
+    assert!(
+        screen
+            .elements()
+            .iter()
+            .any(|el| el.text.as_deref() == Some("feat: extend v1 api")
+                && el.visible[3] > 0.0)
+    );
     h.send(WorkspaceEvent::Land { run: fork_id });
     h.settle();
     h.wait_until(|h| {

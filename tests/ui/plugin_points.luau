@@ -59,7 +59,8 @@ t.screen("inbox renders plugin INBOX items and dispatches their action buttons",
 			break
 		end
 	end
-	if act_btn ~= nil then
+	t.equal(act_btn ~= nil, true, "the inbox rule has a plugin action")
+	do
 		app:click(act_btn.id)
 		local events = app:take_events()
 		local saw_act = false

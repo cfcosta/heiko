@@ -1,6 +1,6 @@
 # Luau UI Tests
 
-Headless GPUI UI tests written in Luau and executed through `heiko-plugin test`
+Headless Rune UI tests written in Luau and executed through `heiko-plugin test`
 (and automatically in CI via `heiko-built-in-tests`).
 
 ## Running
@@ -42,10 +42,28 @@ alone let slip on a phone.
 `heiko-plugin types` includes the full `ScreenApp` and `ProbedElement` Luau
 type definitions.
 
+- `assert_present(selector)` checks for a laid-out element even when scrolled offscreen.
+- `assert_visible(selector)` requires nonzero painted bounds inside the viewport and clip.
+- `assert_hittable(selector)` checks that Rune routes a click at the element's center to it or to an interactive descendant.
+- `assert_inside(selector, container)` checks that the whole element fits inside the named container.
+- `assert_layout_clean()` checks horizontal overflow. It does not test vertical containment or whether a control can be clicked.
+
+After clicking, assert the exact outgoing event and the visible outcome.
+Opening a fixture establishes state. It does not exercise the clicks that lead there.
+
+For journeys that span persistence or a real host reply, use the Rune runner
+with `Host::drive`. The host tests cover chat Fork, attaching an image, and
+adding and editing an MCP server. The Workspace sibling-fork test also checks
+the resulting checkout and lands it onto its parent.
+
+```sh
+cargo nextest run --release -p heiko-ui -E 'test(fork_without_prompt) | test(sent_image_returns) | test(mcp_editor_add) | test(golden_3)'
+```
+
 ## Property-based UI tests (`t.screen_property`)
 
 Use `t.screen_property(name, function(draw, app) ... end, opts)` to drive
-Hegel generators against a reused headless GPUI session (`app:reset()` runs
+Hegel generators against a reused headless Rune session (`app:reset()` runs
 before each case, and `--seed` / `--cases` / `--reproduce` all work):
 
 ```lua

@@ -4036,6 +4036,7 @@ dependencies = [
  "heiko-ui-plugin",
  "heiko-ui-state",
  "heiko-ui-tree-rune",
+ "image",
  "rune",
  "serde",
  "serde_json",

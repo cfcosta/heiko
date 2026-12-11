@@ -982,6 +982,7 @@ impl ProjectWorkspaceViewState {
                             parent_run,
                             title,
                             model,
+                            request: None,
                         },
                     );
                 }

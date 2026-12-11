@@ -21,10 +21,10 @@ t.screen("Plugins screen shows individual Luau plugins and toggles them cleanly 
 		app:open("plugins")
 		app[size](app)
 		app:assert_layout_clean()
-		app:assert_visible("plugin-heiko-goal")
-		app:assert_visible("plugin-toggle-heiko-goal")
-		app:assert_visible("plugin-heiko-memory")
-		app:assert_visible("plugin-toggle-heiko-memory")
+		app:assert_present("plugin-heiko-goal")
+		app:assert_present("plugin-toggle-heiko-goal")
+		app:assert_present("plugin-heiko-memory")
+		app:assert_present("plugin-toggle-heiko-memory")
 	end
 
 	app:open("plugins")

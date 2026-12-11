@@ -293,23 +293,30 @@ fn go_on(
     model: &ModelChoice,
     out: &OutTx,
 ) {
-    send_update(
-        out,
-        HostUpdate::Resumed {
-            run: run.clone(),
-            prompt: prompt.text.clone(),
-            model: model.clone(),
-            pictures: prompt.images.iter().map(Picture::of).collect(),
-        },
-    );
     let (job_run, job_prompt, job_model) =
         (run.clone(), prompt.clone(), model.clone());
     let (run, failed_run) = (run.clone(), run.clone());
     let finisher = host.clone();
+    let starting_out = out.clone();
     spawn_host_job(
         host,
         out,
         async move |host| {
+            // An interface can request the image as soon as it sees Resumed.
+            host.keep_uploads(&job_prompt.images).await;
+            send_update(
+                &starting_out,
+                HostUpdate::Resumed {
+                    run: job_run.clone(),
+                    prompt: job_prompt.text.clone(),
+                    model: job_model.clone(),
+                    pictures: job_prompt
+                        .images
+                        .iter()
+                        .map(Picture::of)
+                        .collect(),
+                },
+            );
             host.resume(&job_run, job_prompt, &job_model).await?;
             host.finish_starting_say(&job_run);
             // A message opens a closed conversation again unless a newer
@@ -2012,7 +2019,9 @@ fn handle_workspace_event(
             parent_run,
             title,
             model,
+            request,
         } => {
+            let request = request.clone();
             let (project, parent_run, title, model) = (
                 project.clone(),
                 parent_run.clone(),
@@ -2032,7 +2041,8 @@ fn handle_workspace_event(
                     .await
                 },
                 move |(view, _snap), out| {
-                    if let Some(view) = view {
+                    if let Some(mut view) = view {
+                        view.fork_request = request;
                         send_update(out, HostUpdate::Run(Box::new(view)));
                     }
                 },

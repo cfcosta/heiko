@@ -183,6 +183,7 @@ pub struct Draw<'a, S: 'static> {
     /// Viewport size `(width, height)` in logical points for modal backdrops.
     pub window: (f32, f32),
     modal_boundary: Option<&'a str>,
+    mount_modal: Option<&'a dyn Fn(El)>,
 }
 
 impl<'a, S: 'static> Draw<'a, S> {
@@ -203,6 +204,7 @@ impl<'a, S: 'static> Draw<'a, S> {
             compact: None,
             window: (960.0, 720.0),
             modal_boundary: None,
+            mount_modal: None,
         }
     }
 
@@ -264,6 +266,12 @@ impl<'a, S: 'static> Draw<'a, S> {
     /// Hosts dialogs above page content, inside the keyed viewport.
     pub fn modal_boundary(mut self, key: &'a str) -> Self {
         self.modal_boundary = Some(key);
+        self
+    }
+
+    /// Mounts page modals outside their scroll and clipping ancestors.
+    pub fn mount_modal(mut self, mount: &'a dyn Fn(El)) -> Self {
+        self.mount_modal = Some(mount);
         self
     }
 
@@ -2047,12 +2055,18 @@ impl<'a, S: 'static> Draw<'a, S> {
                     .items_center()
                     .fill(to_rune_color(p.scrim))
                     .child(panel);
-                match self.modal_boundary {
+                let backdrop = match self.modal_boundary {
                     Some(key) => backdrop
                         .anchored_backdrop(key)
                         .anchored_in(key)
                         .h(self.window.1),
                     None => backdrop,
+                };
+                if let Some(mount) = self.mount_modal {
+                    mount(backdrop);
+                    el().absolute(0.0, 0.0).w(0.0).h(0.0)
+                } else {
+                    backdrop
                 }
             }
             Node::Image {

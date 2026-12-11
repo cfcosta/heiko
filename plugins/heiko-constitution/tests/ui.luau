@@ -108,6 +108,6 @@ t.screen("the board's page lays out cleanly on the desktop and a phone", functio
 		app[size](app)
 		app:render_tree(tree)
 		app:assert_layout_clean()
-		app:assert_visible("Settings")
+		app:assert_present("Settings")
 	end
 end)

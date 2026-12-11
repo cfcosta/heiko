@@ -79,7 +79,8 @@ t.screen("issues list and board open an issue detail screen on click", function(
 			break
 		end
 	end
-	if first_issue ~= nil then
+	t.equal(first_issue ~= nil, true, "the board has a selectable issue")
+	do
 		local issue_id = string.sub(first_issue.id, 7)
 		app:click(first_issue.id)
 		t.equal(
@@ -104,6 +105,8 @@ t.screen("mcp-add modal keeps its actions inside the window and dismisses on Can
 		end
 		t.equal(dialog ~= nil, true, "the Add server dialog is drawn")
 		for _, label in ipairs({ "Cancel", "Save" }) do
+			app:assert_inside(label, "Add server")
+			app:assert_hittable(label)
 			local button = buttons[label]
 			t.equal(button ~= nil, true, label .. " is drawn")
 			local button_bottom, dialog_bottom = button.y + button.h, dialog.y + dialog.h

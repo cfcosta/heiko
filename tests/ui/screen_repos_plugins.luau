@@ -49,7 +49,7 @@ t.screen("repositories screen expands a row and emits UpdateRepo, MoveRepo, and 
 	end
 	t.equal(saw_update, true, "clicking Update emits UpdateRepo for " .. repo_name)
 
-	-- If a Move button is shown (multiple projects), click it and assert MoveRepo is emitted.
+	-- The demo has multiple projects. Require and exercise the Move button.
 	local move_btn = nil
 	for _, el in ipairs(app:elements()) do
 		if el.kind == "button" and string.sub(el.id, 1, #move_prefix) == move_prefix then
@@ -57,7 +57,8 @@ t.screen("repositories screen expands a row and emits UpdateRepo, MoveRepo, and 
 			break
 		end
 	end
-	if move_btn ~= nil then
+	t.equal(move_btn ~= nil, true, "a repository can move to another project")
+	do
 		app:take_events()
 		app:click(move_btn.id)
 		local move_events = app:take_events()

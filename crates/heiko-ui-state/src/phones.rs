@@ -465,6 +465,7 @@ mod tests {
                     parent_run: run(),
                     title: "feat: follow-up".into(),
                     model: Default::default(),
+                    request: Some("fork-request".into()),
                 },
                 true,
             ),

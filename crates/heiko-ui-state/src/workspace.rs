@@ -361,6 +361,8 @@ pub enum WorkspaceEvent {
         parent_run: RunId,
         title: String,
         model: ModelChoice,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        request: Option<String>,
     },
     /// Dismiss the sibling-dependency prompt in `project`'s workspace
     /// (ADR 0078 §4.3).

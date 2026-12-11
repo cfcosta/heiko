@@ -133,7 +133,11 @@ fn active_model_name(s: &RuneShellState) -> &str {
 }
 
 /// Renders the active route inside the shell's main content panel.
-pub fn render_screen(s: &RuneShellState, layout: ShellLayout) -> El {
+pub fn render_screen(
+    s: &RuneShellState,
+    layout: ShellLayout,
+    mount_modal: &dyn Fn(El),
+) -> El {
     let t = Theme::heiko();
     if s.workspace_backed {
         let route = s.with_workspace(|ws| ws.route().clone());
@@ -183,7 +187,15 @@ pub fn render_screen(s: &RuneShellState, layout: ShellLayout) -> El {
                 plugin,
                 page,
                 params,
-            } => plugin_page_screen(s, &plugin, &page, &params, layout, &t),
+            } => plugin_page_screen(
+                s,
+                &plugin,
+                &page,
+                &params,
+                layout,
+                &t,
+                mount_modal,
+            ),
         };
     }
     match &s.route {
@@ -226,7 +238,15 @@ pub fn render_screen(s: &RuneShellState, layout: ShellLayout) -> El {
         }
         ShellRoute::Plugin { plugin, page } => {
             let empty_params = std::collections::BTreeMap::new();
-            plugin_page_screen(s, plugin, page, &empty_params, layout, &t)
+            plugin_page_screen(
+                s,
+                plugin,
+                page,
+                &empty_params,
+                layout,
+                &t,
+                mount_modal,
+            )
         }
         ShellRoute::History => history_screen(s, layout, &t),
         ShellRoute::Models => models_screen(s, layout, &t),
@@ -1863,6 +1883,44 @@ fn workspace_run_screen(
                         )),
                 );
             }
+            Item::Pictures(pictures) => {
+                let mut images = col().w_full().min_w(0.0).gap(sp(2.0));
+                for (n, picture) in pictures.iter().enumerate() {
+                    use crate::state::PicturePreview;
+                    let key = format!("transcript-picture-{idx}-{n}");
+                    let attachment =
+                        match s.transcript_pictures.get(&picture.key) {
+                            Some(PicturePreview::Ready(pixels)) => el()
+                                .key(key)
+                                .role("img")
+                                .label("Image attachment")
+                                .w_full()
+                                .max_w(440.0)
+                                .h(192.0)
+                                .radius(radius::CONTROL)
+                                .pixels_fit(pixels, rune::SurfaceFit::Fit),
+                            status => text(
+                                if matches!(
+                                    status,
+                                    Some(PicturePreview::Unavailable)
+                                ) {
+                                    "Image attachment unavailable"
+                                } else {
+                                    "Loading image attachment…"
+                                },
+                            )
+                            .key(key)
+                            .font(text_style(Type::CAPTION))
+                            .color(t.dim),
+                        };
+                    images = images.child(attachment);
+                }
+                feed_items.push(
+                    transcript_user_row()
+                        .pl(size::FEED_ICON + sp(3.0))
+                        .child(images),
+                );
+            }
             Item::Tool(card) => {
                 feed_items.push(render_live_tool_card(
                     s, &run, card, thread_w, is_phone, t,
@@ -2547,6 +2605,7 @@ fn plugin_page_screen(
     params: &std::collections::BTreeMap<String, String>,
     layout: ShellLayout,
     t: &Theme,
+    mount_modal: &dyn Fn(El),
 ) -> El {
     let Some(erased) = registry().get(plugin_name) else {
         return page_shell(
@@ -2588,13 +2647,14 @@ fn plugin_page_screen(
     } else {
         (s.screen_width() - size::SIDEBAR).max(320.0)
     };
-    let tree_el = plugin_tree(
+    let tree_el = crate::plugins::plugin_tree_with_modals(
         s,
         name,
         &format!("{name}-page-{page}"),
         &node,
         origin,
         width,
+        Some(mount_modal),
     );
     if framed {
         page_shell(layout, &title, tree_el, t)

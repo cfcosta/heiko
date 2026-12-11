@@ -114,6 +114,17 @@ pub fn with_plugin<R>(
                 .map(RunView::cards)
                 .unwrap_or_default()
         };
+        let mut ui_state = ws.synced.ui_state.of(name).clone();
+        let prefix = format!("{name}:");
+        for (key, edit) in &state.plugin_inputs {
+            if let Some(key) = key.strip_prefix(&prefix)
+                && key.ends_with(".draft")
+                && !key.starts_with("secret:")
+            {
+                ui_state
+                    .insert(key.to_owned(), Value::String(edit.text.clone()));
+            }
+        }
         let env = Env {
             state: run_state.or(run.map(|_| &no_state)),
             data,
@@ -127,7 +138,7 @@ pub fn with_plugin<R>(
             runs: &runs,
             cards: &cards,
             others: &ws.synced.catalog.plugin_data,
-            ui_state: ws.synced.ui_state.of(name),
+            ui_state: &ui_state,
         };
         f(plugin, env)
     });
@@ -214,6 +225,18 @@ pub fn plugin_tree(
     origin: Origin,
     width: f32,
 ) -> El {
+    plugin_tree_with_modals(state, plugin, id, node, origin, width, None)
+}
+
+pub(crate) fn plugin_tree_with_modals(
+    state: &RuneShellState,
+    plugin: &'static str,
+    id: &str,
+    node: &Node,
+    origin: Origin,
+    width: f32,
+    mount: Option<&dyn Fn(El)>,
+) -> El {
     let palette = &Palette::HEIKO;
     let ui_snapshot: BTreeMap<String, Value> =
         state.with_workspace(|ws| ws.synced.ui_state.of(plugin).clone());
@@ -231,8 +254,12 @@ pub fn plugin_tree(
     };
     let t = Theme::heiko();
     let input_hook = |spec: InputSpec<RuneShellState>| -> El {
-        let field_key = format!("{plugin}:{}", spec.key);
         let secret = spec.secret;
+        let field_key = if secret {
+            format!("{plugin}:secret:{}", spec.key)
+        } else {
+            format!("{plugin}:{}", spec.key)
+        };
         let fallback_edit = if secret {
             TextEdit::new("").secure()
         } else {
@@ -287,7 +314,9 @@ pub fn plugin_tree(
                 );
             });
         }
-
+        if !spec.multiline {
+            ti = ti.single_line();
+        }
         if let Some(submit_fn) = on_submit {
             let key = field_key.clone();
             let fallback_draft = if secret {
@@ -342,7 +371,7 @@ pub fn plugin_tree(
         None
     };
 
-    Draw::<RuneShellState>::new(palette, id)
+    let mut draw = Draw::<RuneShellState>::new(palette, id)
         .width(width)
         .window(window)
         .modal_boundary(if state.phone_preview {
@@ -354,8 +383,11 @@ pub fn plugin_tree(
         .ui(&ui_snapshot)
         .on_act(on_act)
         .on_input(&input_hook)
-        .fetches(&fetch_hook)
-        .draw(node)
+        .fetches(&fetch_hook);
+    if let Some(mount) = mount {
+        draw = draw.mount_modal(mount);
+    }
+    draw.draw(node)
 }
 
 /// Evaluates `points` returning [`Node`] and renders every contribution.
@@ -478,6 +510,7 @@ pub fn apply_plugin_request(
             state.navigate_workspace(route);
         }
         Request::Ui { key, value } => {
+            state.plugin_inputs.remove(&format!("{plugin}:{key}"));
             let event = UiEvent {
                 plugin: plugin.to_owned(),
                 key: key.clone(),

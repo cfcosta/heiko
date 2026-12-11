@@ -340,6 +340,62 @@ impl RuneSession {
         }
     }
 
+    fn element_info(&self, selector: &str) -> Result<ElementInfo, String> {
+        let found = self.find_element(selector)?;
+        self.raw_elements()
+            .into_iter()
+            .find(|el| {
+                !el.exiting
+                    && !el.virtual_extent
+                    && el.rect
+                        == [
+                            found.rect.x,
+                            found.rect.y,
+                            found.rect.width,
+                            found.rect.height,
+                        ]
+                    && el
+                        .key
+                        .as_deref()
+                        .or(el.test_id.as_deref())
+                        .unwrap_or(&el.path)
+                        == found.id
+            })
+            .ok_or_else(|| format!("no rendered element for {selector:?}"))
+    }
+
+    fn viewport_edges(&self) -> [f32; 4] {
+        let (left, width) = self.screen;
+        let (top, height) =
+            if !self.in_tree && self.runner.state().phone_preview {
+                (self.runner.state().screen_origin().1, 844.0)
+            } else {
+                (0.0, self.height)
+            };
+        [left, top, left + width, top + height]
+    }
+
+    fn visible_element(&self, selector: &str) -> Result<ElementInfo, String> {
+        let element = self.element_info(selector)?;
+        let [x, y, w, h] = element.visible;
+        let [left, top, right, bottom] = self.viewport_edges();
+        if w <= 0.0
+            || h <= 0.0
+            || x >= right
+            || x + w <= left
+            || y >= bottom
+            || y + h <= top
+            || element.opacity <= 0.0
+            || element.layer_opacity <= 0.0
+        {
+            return Err(format!(
+                "{selector:?} is clipped or outside the viewport (rect {:?}, clipped {:?})",
+                element.rect, element.visible
+            ));
+        }
+        Ok(element)
+    }
+
     fn handle(&mut self, args: Value) -> Result<Value, String> {
         let op = args["op"]
             .as_str()
@@ -774,15 +830,66 @@ impl RuneSession {
                     .collect();
                 Ok(json!(urls))
             }
-            "assert_visible" => {
-                let selector = args["selector"].as_str().ok_or_else(|| {
-                    "assert_visible requires `selector`".to_owned()
-                })?;
-                let found = self.find_element(selector)?;
-                if found.rect.width <= 0.0 || found.rect.height <= 0.0 {
+            "assert_present" | "assert_visible" | "assert_hittable" => {
+                let selector = args["selector"]
+                    .as_str()
+                    .ok_or_else(|| format!("{op} requires `selector`"))?;
+                if op == "assert_present" {
+                    self.find_element(selector)?;
+                } else if op == "assert_visible" {
+                    self.visible_element(selector)?;
+                } else {
+                    let element = self.element_info(selector)?;
+                    let [x, y, w, h] = element.rect;
+                    let (x, y) = (x + w / 2.0, y + h / 2.0);
+                    let [left, top, right, bottom] = self.viewport_edges();
+                    if x < left || x >= right || y < top || y >= bottom {
+                        return Err(format!(
+                            "{selector:?} has its click center outside the viewport at ({x}, {y})"
+                        ));
+                    }
+                    let hit = if self.in_tree {
+                        self.tree.as_ref().and_then(|tree| {
+                            tree.element_at_with(
+                                x,
+                                y,
+                                rune::Pick::new().interactive(true),
+                            )
+                            .map(|hit| hit.path().to_owned())
+                        })
+                    } else {
+                        self.runner.hit_path(x, y)
+                    };
+                    if !hit.as_deref().is_some_and(|path| {
+                        path == element.path
+                            || path
+                                .strip_prefix(&element.path)
+                                .is_some_and(|rest| rest.starts_with('/'))
+                    }) {
+                        return Err(format!(
+                            "{selector:?} does not receive a click at its center (hit {hit:?})"
+                        ));
+                    }
+                }
+                Ok(Value::Null)
+            }
+            "assert_inside" => {
+                let child = args["selector"]
+                    .as_str()
+                    .ok_or("assert_inside requires a selector")?;
+                let parent = args["container"]
+                    .as_str()
+                    .ok_or("assert_inside requires a container")?;
+                let [x, y, w, h] = self.element_info(child)?.rect;
+                let [px, py, pw, ph] = self.element_info(parent)?.rect;
+                const SLACK: f32 = 1.0;
+                if x < px - SLACK
+                    || y < py - SLACK
+                    || x + w > px + pw + SLACK
+                    || y + h > py + ph + SLACK
+                {
                     return Err(format!(
-                        "element {selector:?} has zero size ({}x{})",
-                        found.rect.width, found.rect.height
+                        "{child:?} is not contained by {parent:?}"
                     ));
                 }
                 Ok(Value::Null)

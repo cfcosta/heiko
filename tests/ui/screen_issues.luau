@@ -4,7 +4,7 @@ local t = heiko.test
 
 t.screen("issues board groups by column, toggles to list, and handles proposed moves", function(app)
 	app:desktop()
-	app:open("issues-board")
+	app:open("issues-proposed")
 	app:take_events()
 
 	app:assert_route("Issues { view: Board, column: None, filters: {} }")
@@ -18,7 +18,7 @@ t.screen("issues board groups by column, toggles to list, and handles proposed m
 	app:assert_visible("issue-is-3f2a")
 	app:assert_layout_clean()
 
-	-- If any proposed move card is present, verify Confirm and Refuse emit PluginAct.
+	-- Require the seeded proposed move and both exact plugin actions.
 	local confirm_id = nil
 	local refuse_id = nil
 	for _, el in ipairs(app:elements()) do
@@ -28,23 +28,31 @@ t.screen("issues board groups by column, toggles to list, and handles proposed m
 			refuse_id = el.id
 		end
 	end
-	if confirm_id ~= nil then
+	t.equal(confirm_id ~= nil, true, "the proposed move has a Confirm button")
+	do
 		app:click(confirm_id)
 		local confirm_events = app:take_events()
 		local saw_confirm = false
 		for _, ev in ipairs(confirm_events) do
-			if type(ev) == "table" and ev.PluginAct ~= nil then
+			local act = type(ev) == "table" and ev.PluginAct or nil
+			local action = act and act.action
+			if act and act.plugin == "heiko-luau-plugins" and action.act == "project_action"
+				and action.plugin == "heiko-issues" and action.action == "confirm" and action.args.move == "mv-1" then
 				saw_confirm = true
 			end
 		end
 		t.equal(saw_confirm, true, "confirming a proposed move emits PluginAct")
 	end
-	if refuse_id ~= nil then
+	t.equal(refuse_id ~= nil, true, "the proposed move has a Refuse button")
+	do
 		app:click(refuse_id)
 		local refuse_events = app:take_events()
 		local saw_refuse = false
 		for _, ev in ipairs(refuse_events) do
-			if type(ev) == "table" and ev.PluginAct ~= nil then
+			local act = type(ev) == "table" and ev.PluginAct or nil
+			local action = act and act.action
+			if act and act.plugin == "heiko-luau-plugins" and action.act == "project_action"
+				and action.plugin == "heiko-issues" and action.action == "refuse" and action.args.move == "mv-1" then
 				saw_refuse = true
 			end
 		end

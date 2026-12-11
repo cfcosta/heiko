@@ -206,6 +206,13 @@ impl RuneScreenRunner {
         self.runtime.elements()
     }
 
+    /// The interactive Rune node hit at a logical window point.
+    pub fn hit_path(&self, x: f32, y: f32) -> Option<String> {
+        self.runtime
+            .element_at_with(x, y, rune::Pick::new().interactive(true))
+            .map(|hit| hit.path().to_owned())
+    }
+
     /// Converts Rune's presented elements into [`ProbedBox`]es for `heiko-ui-data` layout-law checks.
     pub fn probed_boxes(&self) -> Vec<ProbedBox> {
         self.runtime

@@ -361,6 +361,16 @@ pub static SCREENS: &[(&str, Screen)] = &[
             filters: Default::default(),
         });
     }),
+    ("issues-proposed", |ws, host| {
+        host.landed();
+        let catalog = host.catalog(crate::catalog());
+        let _ = ws.apply(&HostUpdate::catalog(catalog), 0);
+        let _ = ws.navigate(Route::Issues {
+            view: IssuesView::Board,
+            column: None,
+            filters: Default::default(),
+        });
+    }),
     ("issues-list", |ws, _| {
         let _ = ws.navigate(Route::Issues {
             view: IssuesView::List,
