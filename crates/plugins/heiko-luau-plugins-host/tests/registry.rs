@@ -2202,3 +2202,279 @@ fn built_in_override_state_machine_model_nightly(tc: hegel::TestCase) {
         .steps(14)
         .run(tc);
 }
+
+/// Pin (#94): creating a directory at `disabled.json` makes `set_enabled`
+/// return `Err`, leaves the confirmed state unchanged, and does not fire a
+/// refresh; on cold load it fails closed and surfaces recovery status.
+#[test]
+fn set_enabled_fails_when_disabled_json_is_a_directory_and_cold_load_fails_closed()
+ {
+    let home = tempfile::tempdir().unwrap();
+    let root = home.path().join("plugins");
+    let allowed = home.path().join("allowed.json");
+    let disabled_path = home.path().join("disabled.json");
+    std::fs::create_dir(&disabled_path).unwrap();
+
+    let files = Files {
+        manifest: Manifest::parse(&Manifest::text("sample", "Sample."))
+            .unwrap(),
+        source: TOOL_ONLY.into(),
+        ..Files::named("sample")
+    };
+    let sample = block_on_io(load("sample", files)).unwrap();
+    let refreshes = Arc::new(AtomicUsize::new(0));
+    let r = refreshes.clone();
+    let registry = Registry::at(root, allowed, move || {
+        r.fetch_add(1, Ordering::SeqCst);
+    })
+    .with_built_in(vec![sample]);
+
+    block_on_io(registry.load_built_in());
+    assert!(
+        registry.preferences_error().is_some(),
+        "expected preferences recovery error when disabled.json is a directory"
+    );
+    assert!(
+        block_on_io(registry.overview()).error.is_some(),
+        "expected overview.error to surface preferences recovery status"
+    );
+    assert!(
+        block_on_io(registry.active()).is_empty(),
+        "cold load with unreadable disabled.json must fail closed"
+    );
+
+    let before = refreshes.load(Ordering::SeqCst);
+    let err = block_on_io(registry.set_enabled("sample", false));
+    assert!(
+        err.is_err(),
+        "expected set_enabled to propagate I/O failure"
+    );
+    assert_eq!(
+        refreshes.load(Ordering::SeqCst),
+        before,
+        "failed save must not publish a refresh"
+    );
+}
+
+/// Pin (#94): missing preferences use `default_disabled`, valid toggles
+/// persist across restart, a corrupted `disabled.json` never silently
+/// reactivates disabled plugins on reload or cold restart, and a failed save
+/// preserves the last confirmed preferences without publishing a toggle.
+#[test]
+fn corrupted_preferences_and_failed_saves_preserve_confirmed_state() {
+    let home = tempfile::tempdir().unwrap();
+    let root = home.path().join("plugins");
+    let allowed = home.path().join("allowed.json");
+    let disabled_path = home.path().join("disabled.json");
+
+    let make_plugin = |name: &str| {
+        let files = Files {
+            manifest: Manifest::parse(&Manifest::text(name, "Built-in."))
+                .unwrap(),
+            source: TOOL_ONLY.into(),
+            ..Files::named(name)
+        };
+        block_on_io(load(name, files)).unwrap()
+    };
+    let defaults: std::collections::BTreeSet<String> =
+        ["opt_a".to_owned()].into_iter().collect();
+    let active_names = |reg: &Registry| -> Vec<String> {
+        block_on_io(reg.active())
+            .into_iter()
+            .map(|a| a.loaded.declaration.name)
+            .collect()
+    };
+    let make_registry = |refreshes: Arc<AtomicUsize>| {
+        Registry::at(root.clone(), allowed.clone(), move || {
+            refreshes.fetch_add(1, Ordering::SeqCst);
+        })
+        .with_built_in(vec![
+            make_plugin("core"),
+            make_plugin("opt_a"),
+            make_plugin("opt_b"),
+        ])
+        .with_default_disabled(defaults.clone())
+    };
+
+    // 1. Fresh install: missing disabled.json uses defaults with no error.
+    let refreshes = Arc::new(AtomicUsize::new(0));
+    let reg = make_registry(refreshes.clone());
+    block_on_io(reg.load_built_in());
+    assert!(reg.preferences_error().is_none());
+    assert_eq!(active_names(&reg), ["core", "opt_b"]);
+
+    // 2. Customize preferences: disable `core`, enable `opt_a`.
+    block_on_io(reg.set_enabled("core", false)).unwrap();
+    block_on_io(reg.set_enabled("opt_a", true)).unwrap();
+    assert_eq!(active_names(&reg), ["opt_a", "opt_b"]);
+
+    // 3. Corrupt disabled.json on disk and reload the running registry:
+    //    must keep the last confirmed disabled set (`core` stays disabled!)
+    //    and surface the recovery error.
+    std::fs::write(&disabled_path, "{corrupt json").unwrap();
+    block_on_io(reg.load_built_in());
+    assert!(reg.preferences_error().is_some());
+    assert!(block_on_io(reg.overview()).error.is_some());
+    assert_eq!(
+        active_names(&reg),
+        ["opt_a", "opt_b"],
+        "corrupted preferences must not reactivate previously disabled `core`"
+    );
+
+    // 4. Failed toggle while corrupted returns Err, does not fire refresh,
+    //    and preserves the last confirmed active set.
+    let before_failed_toggle = refreshes.load(Ordering::SeqCst);
+    assert!(block_on_io(reg.set_enabled("opt_b", false)).is_err());
+    assert_eq!(refreshes.load(Ordering::SeqCst), before_failed_toggle);
+    assert_eq!(active_names(&reg), ["opt_a", "opt_b"]);
+
+    // 5. Cold restart with corrupted disabled.json fails closed (no plugins
+    //    reactivated from defaults) and surfaces recovery status.
+    let cold = make_registry(Arc::new(AtomicUsize::new(0)));
+    block_on_io(cold.load_built_in());
+    assert!(cold.preferences_error().is_some());
+    assert!(block_on_io(cold.overview()).error.is_some());
+    assert!(active_names(&cold).is_empty());
+
+    // 6. Repairing disabled.json restores normal operation and clears error.
+    std::fs::write(&disabled_path, r#"["core"]"#).unwrap();
+    block_on_io(cold.load_built_in());
+    assert!(cold.preferences_error().is_none());
+    assert!(block_on_io(cold.overview()).error.is_none());
+    assert_eq!(active_names(&cold), ["opt_a", "opt_b"]);
+}
+
+/// Property (#94): across random toggle, corruption, write-failure, and
+/// restart sequences, missing preferences use `default_disabled`, valid
+/// toggles persist durably, failed saves never publish or mutate confirmed
+/// state, and corrupted preferences never silently reactivate disabled plugins.
+#[hegel::test(test_cases = 40)]
+fn plugin_preferences_io_lifecycle_preserves_confirmed_state(
+    tc: hegel::TestCase,
+) {
+    use hegel::generators as gs;
+
+    let home = tempfile::tempdir().unwrap();
+    let root = home.path().join("plugins");
+    let allowed = home.path().join("allowed.json");
+    let disabled_path = home.path().join("disabled.json");
+    let names = ["alpha", "beta", "gamma"];
+    let make_plugin = |name: &str| {
+        let files = Files {
+            manifest: Manifest::parse(&Manifest::text(name, "Built-in."))
+                .unwrap(),
+            source: TOOL_ONLY.into(),
+            ..Files::named(name)
+        };
+        block_on_io(load(name, files)).unwrap()
+    };
+    let built_in: Vec<Loaded> = names.iter().map(|n| make_plugin(n)).collect();
+    let defaults: std::collections::BTreeSet<String> =
+        ["gamma".to_owned()].into_iter().collect();
+
+    let refreshes = Arc::new(AtomicUsize::new(0));
+    let r = refreshes.clone();
+    let reg = Registry::at(root.clone(), allowed.clone(), move || {
+        r.fetch_add(1, Ordering::SeqCst);
+    })
+    .with_built_in(built_in.clone())
+    .with_default_disabled(defaults.clone());
+
+    block_on_io(reg.load_built_in());
+    let mut model_disabled = defaults.clone();
+    let mut corrupted = false;
+
+    let steps = tc.draw(gs::integers::<usize>().min_value(3).max_value(8));
+    for _ in 0..steps {
+        let op = tc.draw(gs::integers::<u8>().min_value(0).max_value(3));
+        match op {
+            // Toggle a random plugin
+            0 => {
+                let target = tc.draw(gs::sampled_from(names.to_vec()));
+                let enable = tc.draw(gs::booleans());
+                let before_refreshes = refreshes.load(Ordering::SeqCst);
+                let res = block_on_io(reg.set_enabled(target, enable));
+                if corrupted {
+                    assert!(res.is_err());
+                    assert_eq!(
+                        refreshes.load(Ordering::SeqCst),
+                        before_refreshes
+                    );
+                } else {
+                    res.unwrap();
+                    if enable {
+                        model_disabled.remove(target);
+                    } else {
+                        model_disabled.insert(target.to_owned());
+                    }
+                    assert!(reg.preferences_error().is_none());
+                }
+            }
+            // Corrupt or block disabled.json with invalid JSON or a directory
+            1 => {
+                if !corrupted {
+                    if disabled_path.is_dir() {
+                        let _ = std::fs::remove_dir_all(&disabled_path);
+                    } else {
+                        let _ = std::fs::remove_file(&disabled_path);
+                    }
+                    if tc.draw(gs::booleans()) {
+                        std::fs::write(&disabled_path, "not-json").unwrap();
+                    } else {
+                        std::fs::create_dir(&disabled_path).unwrap();
+                    }
+                    corrupted = true;
+                    block_on_io(reg.load_built_in());
+                    assert!(reg.preferences_error().is_some());
+                }
+            }
+            // Repair disabled.json back to model_disabled
+            2 => {
+                if corrupted {
+                    if disabled_path.is_dir() {
+                        std::fs::remove_dir_all(&disabled_path).unwrap();
+                    }
+                    let json = serde_json::to_string(&model_disabled).unwrap();
+                    std::fs::write(&disabled_path, json).unwrap();
+                    corrupted = false;
+                    block_on_io(reg.load_built_in());
+                    assert!(reg.preferences_error().is_none());
+                }
+            }
+            // Verify cold restart behavior
+            _ => {
+                let cold = Registry::at(root.clone(), allowed.clone(), || {})
+                    .with_built_in(built_in.clone())
+                    .with_default_disabled(defaults.clone());
+                block_on_io(cold.load_built_in());
+                let cold_active: Vec<String> = block_on_io(cold.active())
+                    .into_iter()
+                    .map(|a| a.loaded.declaration.name)
+                    .collect();
+                if corrupted {
+                    assert!(cold.preferences_error().is_some());
+                    assert!(cold_active.is_empty());
+                } else {
+                    assert!(cold.preferences_error().is_none());
+                    let expected: Vec<String> = names
+                        .iter()
+                        .filter(|n| !model_disabled.contains(**n))
+                        .map(|n| (*n).to_owned())
+                        .collect();
+                    assert_eq!(cold_active, expected);
+                }
+            }
+        }
+
+        let actual_active: Vec<String> = block_on_io(reg.active())
+            .into_iter()
+            .map(|a| a.loaded.declaration.name)
+            .collect();
+        let expected_active: Vec<String> = names
+            .iter()
+            .filter(|n| !model_disabled.contains(**n))
+            .map(|n| (*n).to_owned())
+            .collect();
+        assert_eq!(actual_active, expected_active);
+    }
+}

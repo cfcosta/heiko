@@ -219,6 +219,14 @@ struct State {
     built_in: Vec<(Entry, Active)>,
     /// Plugins the person disabled, by name (ADR 0066).
     disabled: BTreeSet<String>,
+    /// Whether `disabled` reflects a confirmed preference state (fresh install
+    /// `NotFound`, a valid `disabled.json` read, or a durable save). When false
+    /// alongside `preferences_error`, startup fails closed instead of
+    /// reactivating plugins from defaults.
+    disabled_confirmed: bool,
+    /// Recovery status surfaced when `disabled.json` is unreadable or
+    /// malformed; cleared once preferences are read or saved cleanly.
+    preferences_error: Option<String>,
     /// What each active plugin's `app` kept, by plugin, and when it was
     /// read (ADR 0050, gap K).
     app: Option<(
@@ -894,11 +902,20 @@ impl Registry {
         }))
     }
 
+    /// Recovery status if `disabled.json` could not be read or parsed on the
+    /// last load/reload; `None` when preferences are healthy or freshly absent.
+    pub fn preferences_error(&self) -> Option<String> {
+        self.0
+            .state
+            .read()
+            .expect("not poisoned")
+            .preferences_error
+            .clone()
+    }
+
     /// Makes the Luau plugins heiko comes with active (unless disabled).
     pub async fn load_built_in(&self) {
-        let disabled =
-            read_disabled(&self.0.disabled_path, &self.0.default_disabled)
-                .await;
+        let prefs = read_disabled(&self.0.disabled_path).await;
         let loaded = self
             .0
             .built_in
@@ -928,8 +945,17 @@ impl Registry {
             })
             .collect();
         let mut state = self.0.state.write().expect("not poisoned");
+        let (disabled, confirmed, prefs_error) = resolve_disabled_prefs(
+            prefs,
+            &self.0.default_disabled,
+            &state.disabled,
+            state.disabled_confirmed,
+        );
         state.built_in = loaded;
         state.disabled = disabled;
+        state.disabled_confirmed = confirmed;
+        state.preferences_error = prefs_error.clone();
+        state.overview.error = prefs_error;
         state.app = None;
         state.project_data.clear();
         merge_built_in(&mut state);
@@ -1689,9 +1715,18 @@ impl Registry {
     /// trunk's version: removing one takes effect when the removal lands.
     pub async fn in_workspace(&self, dir: &Path) -> Vec<Active> {
         let mut active = self.active().await;
-        let disabled =
-            read_disabled(&self.0.disabled_path, &self.0.default_disabled)
-                .await;
+        let disabled = match read_disabled(&self.0.disabled_path).await {
+            DisabledPrefs::Missing => self.0.default_disabled.clone(),
+            DisabledPrefs::Loaded(set) => set,
+            DisabledPrefs::Failed(_) => {
+                let state = self.0.state.read().expect("not poisoned");
+                if state.disabled_confirmed {
+                    state.disabled.clone()
+                } else {
+                    return Vec::new();
+                }
+            }
+        };
         active.retain(|item| !disabled.contains(&item.loaded.declaration.name));
         let dir = dir.to_owned();
         let folders = tokio::task::spawn_blocking(move || plugin_folders(&dir))
@@ -1917,26 +1952,36 @@ impl Registry {
         }
         let path = self.0.allowed_path.clone();
         let mut allowed = read_allowed(&path).await;
-        let disabled =
-            read_disabled(&self.0.disabled_path, &self.0.default_disabled)
-                .await;
-        let before: BTreeMap<String, Active> = self
-            .0
-            .state
-            .read()
-            .expect("not poisoned")
-            .active
-            .iter()
-            .map(|active| {
-                (active.loaded.declaration.name.clone(), active.clone())
-            })
-            .collect();
+        let prefs = read_disabled(&self.0.disabled_path).await;
+        let (before, prev_disabled, prev_confirmed) = {
+            let held = self.0.state.read().expect("not poisoned");
+            let before = held
+                .active
+                .iter()
+                .map(|active| {
+                    (active.loaded.declaration.name.clone(), active.clone())
+                })
+                .collect::<BTreeMap<String, Active>>();
+            (before, held.disabled.clone(), held.disabled_confirmed)
+        };
+        let (disabled, disabled_confirmed, preferences_error) =
+            resolve_disabled_prefs(
+                prefs,
+                &self.0.default_disabled,
+                &prev_disabled,
+                prev_confirmed,
+            );
+        let prefs_unconfirmed =
+            !disabled_confirmed && preferences_error.is_some();
         let mut state = State {
             overview: Overview {
                 commit: Some(trunk.to_owned()),
+                error: preferences_error.clone(),
                 ..Overview::default()
             },
             disabled: disabled.clone(),
+            disabled_confirmed,
+            preferences_error,
             ..State::default()
         };
         let built_in: Vec<&str> = self
@@ -1947,7 +1992,7 @@ impl Registry {
             .collect();
         for (name, paths) in folders {
             let is_built_in = built_in.contains(&name.as_str());
-            if disabled.contains(&name) {
+            if prefs_unconfirmed || disabled.contains(&name) {
                 let (description, version) =
                     match Files::from_paths(&paths, crate::runtime::PLUGIN) {
                         Ok(files) => {
@@ -2496,22 +2541,26 @@ impl Registry {
     }
 
     /// Disables or re-enables `plugin` (built-in or user), persisting the
-    /// choice in `disabled.json` and refreshing active plugins (ADR 0066).
+    /// choice in `disabled.json` before publishing the updated active plugins
+    /// (ADR 0066). Returns an error and leaves the last confirmed preferences
+    /// intact if reading existing preferences or writing the update fails.
     pub async fn set_enabled(
         &self,
         plugin: &str,
         enabled: bool,
     ) -> anyhow::Result<()> {
         let _allowing = self.0.allowing.lock().await;
-        let mut disabled =
-            read_disabled(&self.0.disabled_path, &self.0.default_disabled)
-                .await;
+        let mut disabled = match read_disabled(&self.0.disabled_path).await {
+            DisabledPrefs::Missing => self.0.default_disabled.clone(),
+            DisabledPrefs::Loaded(set) => set,
+            DisabledPrefs::Failed(error) => anyhow::bail!("{error}"),
+        };
         if enabled {
             disabled.remove(plugin);
         } else {
             disabled.insert(plugin.to_owned());
         }
-        write_disabled(&self.0.disabled_path, &disabled).await;
+        write_disabled(&self.0.disabled_path, &disabled).await?;
         let open = match self.0.vcs.get() {
             Some(vcs) => vcs.open(&self.0.root, Open::Existing).await.ok(),
             None => None,
@@ -2525,6 +2574,11 @@ impl Registry {
         } else {
             let mut state = self.0.state.write().expect("not poisoned");
             state.disabled = disabled;
+            state.disabled_confirmed = true;
+            if state.overview.error == state.preferences_error {
+                state.overview.error = None;
+            }
+            state.preferences_error = None;
             state.app = None;
             state.project_data.clear();
             merge_built_in(&mut state);
@@ -2652,24 +2706,65 @@ async fn write_allowed(path: &Path, allowed: &BTreeMap<String, Allowed>) {
     }
 }
 
-async fn read_disabled(
-    path: &Path,
+enum DisabledPrefs {
+    Missing,
+    Loaded(BTreeSet<String>),
+    Failed(String),
+}
+
+fn resolve_disabled_prefs(
+    prefs: DisabledPrefs,
     default_disabled: &BTreeSet<String>,
-) -> BTreeSet<String> {
-    match tokio::fs::read_to_string(path).await {
-        Ok(text) => serde_json::from_str(&text)
-            .unwrap_or_else(|_| default_disabled.clone()),
-        Err(_) => default_disabled.clone(),
+    prev_disabled: &BTreeSet<String>,
+    prev_confirmed: bool,
+) -> (BTreeSet<String>, bool, Option<String>) {
+    match prefs {
+        DisabledPrefs::Missing => (default_disabled.clone(), true, None),
+        DisabledPrefs::Loaded(set) => (set, true, None),
+        DisabledPrefs::Failed(error) => {
+            if prev_confirmed {
+                (prev_disabled.clone(), true, Some(error))
+            } else {
+                (BTreeSet::new(), false, Some(error))
+            }
+        }
     }
 }
 
-async fn write_disabled(path: &Path, disabled: &BTreeSet<String>) {
-    let text = serde_json::to_string_pretty(disabled).unwrap_or_default();
-    if let Err(error) =
-        heiko_ai::files::write_private_async(path, text.as_bytes()).await
-    {
-        eprintln!("{}: cannot keep disabled plugins: {error}", crate::NAME);
+async fn read_disabled(path: &Path) -> DisabledPrefs {
+    match tokio::fs::read_to_string(path).await {
+        Ok(text) => match serde_json::from_str::<BTreeSet<String>>(&text) {
+            Ok(set) => DisabledPrefs::Loaded(set),
+            Err(error) => DisabledPrefs::Failed(format!(
+                "Could not parse plugin preferences at {}: {error}",
+                path.display()
+            )),
+        },
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            DisabledPrefs::Missing
+        }
+        Err(error) => DisabledPrefs::Failed(format!(
+            "Could not read plugin preferences at {}: {error}",
+            path.display()
+        )),
     }
+}
+
+async fn write_disabled(
+    path: &Path,
+    disabled: &BTreeSet<String>,
+) -> anyhow::Result<()> {
+    let text = serde_json::to_string_pretty(disabled).map_err(|error| {
+        anyhow::anyhow!("cannot serialize disabled plugins: {error}")
+    })?;
+    heiko_ai::files::write_private_async(path, text.as_bytes())
+        .await
+        .map_err(|error| {
+            anyhow::anyhow!(
+                "cannot save plugin preferences to {}: {error}",
+                path.display()
+            )
+        })
 }
 
 /// Capabilities `loaded` adds beyond `allowed`. Overriding a built-in
@@ -2739,9 +2834,11 @@ fn merge_built_in(state: &mut State) {
             .collect();
     let mut new_plugins = Vec::new();
     let mut new_active = Vec::new();
+    let prefs_unconfirmed =
+        !state.disabled_confirmed && state.preferences_error.is_some();
     for (shipped_entry, shipped_active) in &state.built_in {
         let name = &shipped_entry.name;
-        let is_disabled = state.disabled.contains(name);
+        let is_disabled = prefs_unconfirmed || state.disabled.contains(name);
         if let Some(mut entry) = trunk_overrides.remove(name) {
             if is_disabled {
                 entry.standing = Standing::Disabled;
@@ -2764,7 +2861,7 @@ fn merge_built_in(state: &mut State) {
         }
     }
     for mut entry in user_entries {
-        if state.disabled.contains(&entry.name) {
+        if prefs_unconfirmed || state.disabled.contains(&entry.name) {
             entry.standing = Standing::Disabled;
             entry.keeps_earlier = false;
         } else if let Some(active) = existing_active.remove(&entry.name) {
