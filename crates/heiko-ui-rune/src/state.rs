@@ -352,9 +352,24 @@ pub struct RunSummary {
 pub struct InboxItem {
     pub id: String,
     pub run_id: RunId,
+    #[serde(default)]
+    pub project_id: String,
     pub title: String,
     pub summary: String,
     pub status: RunStatus,
+}
+
+/// Resolved attention item shown on the Inbox Done tab.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ResolvedInboxItem {
+    pub id: String,
+    #[serde(default)]
+    pub project_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub run_id: Option<RunId>,
+    pub title: String,
+    pub summary: String,
+    pub resolution: String,
 }
 
 /// Model entry shown on the Models screen.
@@ -563,6 +578,7 @@ pub enum ShellAction {
     TogglePhoneDrawer,
     ClosePhoneDrawer,
     ToggleInspector,
+    CloseInspectorDrawer,
     OpenSearch,
     CloseSearch,
     ToggleSearch,
@@ -584,6 +600,8 @@ pub enum ShellAction {
     SelectIssue(Option<String>),
     TogglePlugin(String),
     ToggleInspectorEvents,
+    SelectInboxItem(String),
+    SetInboxDone(bool),
 }
 
 /// Serializable projection of [`RuneShellState`] for persistence and JSON inspection.
@@ -662,6 +680,8 @@ pub struct RuneShellState {
     pub expanded_cards: HashSet<(String, String)>,
     /// Collapsed root branches in the sidebar, shared with the phone drawer.
     pub(crate) collapsed_run_trees: HashSet<RunId>,
+    /// Runs for which a `Cancel` request is currently in flight.
+    pub cancelling_runs: HashSet<RunId>,
     pub setup_project_name: SyncedEdit,
     pub setup_repo_filter: SyncedEdit,
     pub setup_first_task: SyncedEdit,
@@ -690,6 +710,10 @@ pub struct RuneShellState {
     pub projects: Vec<ProjectSummary>,
     pub runs: Vec<RunSummary>,
     pub inbox: Vec<InboxItem>,
+    pub inbox_done_items: Vec<InboxItem>,
+    pub resolved_inbox: Vec<ResolvedInboxItem>,
+    pub inbox_done: bool,
+    pub selected_inbox_item: Option<String>,
     pub models: Vec<ModelEntry>,
     pub plugins: Vec<PluginEntry>,
     pub repositories: Vec<RepoEntry>,
@@ -734,6 +758,7 @@ impl RuneShellState {
             inspector_events_open: false,
             expanded_cards: HashSet::new(),
             collapsed_run_trees: HashSet::new(),
+            cancelling_runs: HashSet::new(),
             setup_project_name: SyncedEdit::default(),
             setup_repo_filter: SyncedEdit::default(),
             setup_first_task: SyncedEdit::default(),
@@ -755,6 +780,10 @@ impl RuneShellState {
             projects: Vec::new(),
             runs: Vec::new(),
             inbox: Vec::new(),
+            inbox_done_items: Vec::new(),
+            resolved_inbox: Vec::new(),
+            inbox_done: false,
+            selected_inbox_item: None,
             models: Vec::new(),
             plugins: Vec::new(),
             repositories: Vec::new(),
@@ -900,6 +929,9 @@ impl RuneShellState {
             };
             events.extend(forge_events);
         }
+        if matches!(update, HostUpdate::Alert { .. }) {
+            self.cancelling_runs.clear();
+        }
         if let HostUpdate::PluginReply { plugin, reply, .. } = update {
             crate::plugins::dispatch_plugin_reply(self, plugin, reply.clone());
         }
@@ -982,6 +1014,12 @@ impl RuneShellState {
             self.pending_open_fork = None;
         }
         crate::bridge::project_workspace_into_shell(&ws, self);
+        self.cancelling_runs.retain(|run_id| {
+            ws.synced
+                .runs
+                .iter()
+                .any(|r| r.id.0.as_ref() == run_id && r.status.is_live())
+        });
         if let Route::Run(id) = ws.route()
             && let Some(run) = ws.synced.runs.iter().find(|run| &run.id == id)
         {
@@ -1366,6 +1404,7 @@ impl RuneShellState {
             InboxItem {
                 id: "in-1".to_owned(),
                 run_id: "run-2".to_owned(),
+                project_id: "heiko".to_owned(),
                 title: "Confirm reset timezone policy".to_owned(),
                 summary:
                     "Audit token budget counters is waiting on your answer."
@@ -1375,6 +1414,7 @@ impl RuneShellState {
             InboxItem {
                 id: "in-2".to_owned(),
                 run_id: "run-1".to_owned(),
+                project_id: "heiko".to_owned(),
                 title: "Responsive Rune shell layout".to_owned(),
                 summary: "Verification suite is running on branch rune-shell."
                     .to_owned(),
@@ -1493,6 +1533,10 @@ impl RuneShellState {
                         self.events
                             .push(ShellEvent::SearchChanged { open: false });
                     }
+                    Some(ShellOverlay::Inspector) => {
+                        self.events
+                            .push(ShellEvent::InspectorChanged { open: false });
+                    }
                     None | Some(ShellOverlay::None) => {}
                 }
             }
@@ -1538,6 +1582,11 @@ impl RuneShellState {
                             open: false,
                         });
                     }
+                    if next.allows_inspector() && self.overlay.close_inspector()
+                    {
+                        self.events
+                            .push(ShellEvent::InspectorChanged { open: false });
+                    }
                     self.events.push(ShellEvent::Resized {
                         width: clamped.round() as u32,
                         layout: next,
@@ -1563,6 +1612,15 @@ impl RuneShellState {
                     self.events.push(ShellEvent::InspectorChanged {
                         open: self.inspector_open,
                     });
+                } else {
+                    let open = self.overlay.toggle_inspector();
+                    self.events.push(ShellEvent::InspectorChanged { open });
+                }
+            }
+            ShellAction::CloseInspectorDrawer => {
+                if self.overlay.close_inspector() {
+                    self.events
+                        .push(ShellEvent::InspectorChanged { open: false });
                 }
             }
             ShellAction::OpenSearch => {
@@ -1606,6 +1664,10 @@ impl RuneShellState {
                             open: false,
                         });
                     }
+                    Some(ShellOverlay::Inspector) => {
+                        self.events
+                            .push(ShellEvent::InspectorChanged { open: false });
+                    }
                     None | Some(ShellOverlay::None) => {
                         self.apply(ShellAction::GoBack);
                     }
@@ -1624,6 +1686,7 @@ impl RuneShellState {
                     return;
                 }
                 self.selected_project = Some(project_id.clone());
+                self.selected_inbox_item = None;
                 self.commands.push(ShellCommand::SelectProject {
                     project_id: project_id.clone(),
                 });
@@ -1914,21 +1977,23 @@ impl RuneShellState {
                 }
             }
             ShellAction::StopActiveRun => {
+                if !self.can_cancel_active_run()
+                    || self.is_cancelling_active_run()
+                {
+                    return;
+                }
                 if self.workspace_backed {
                     if let Route::Run(run) =
                         self.with_workspace(|ws| ws.route().clone())
                     {
+                        self.cancelling_runs.insert(run.0.to_string());
                         self.pending_workspace_events
                             .push(WorkspaceEvent::Cancel { run });
                     }
                     return;
                 }
                 if let ShellRoute::Run(run_id) = &self.route {
-                    if let Some(run) =
-                        self.runs.iter_mut().find(|r| &r.id == run_id)
-                    {
-                        run.status = RunStatus::Stopped;
-                    }
+                    self.cancelling_runs.insert(run_id.clone());
                     self.commands.push(ShellCommand::StopRun {
                         run_id: run_id.clone(),
                     });
@@ -2133,12 +2198,79 @@ impl RuneShellState {
             ShellAction::ToggleInspectorEvents => {
                 self.inspector_events_open = !self.inspector_events_open;
             }
+            ShellAction::SelectInboxItem(item_id) => {
+                let done = self.is_inbox_done_tab();
+                if self.workspace_backed {
+                    self.navigate_workspace(Route::Inbox {
+                        done,
+                        item: Some(item_id),
+                    });
+                } else {
+                    self.selected_inbox_item = Some(item_id);
+                }
+            }
+            ShellAction::SetInboxDone(done) => {
+                if self.workspace_backed {
+                    self.navigate_workspace(Route::Inbox { done, item: None });
+                } else {
+                    self.inbox_done = done;
+                    self.selected_inbox_item = None;
+                }
+            }
         }
     }
 
-    /// Whether the right inspector panel is currently visible.
+    /// Whether the inspector panel (Desktop embedded) or inspector drawer
+    /// (Narrow/Phone overlay) is currently visible.
     pub const fn inspector_visible(&self) -> bool {
-        self.inspector_open && self.layout.allows_inspector()
+        if self.layout.allows_inspector() {
+            self.inspector_open
+        } else {
+            self.overlay.is_inspector()
+        }
+    }
+
+    /// The run id when the active route is a `Run` screen.
+    pub fn active_run_id(&self) -> Option<RunId> {
+        if self.workspace_backed {
+            self.with_workspace(|ws| match ws.route() {
+                Route::Run(id) => Some(id.0.to_string()),
+                _ => None,
+            })
+        } else {
+            match &self.route {
+                ShellRoute::Run(id) => Some(id.clone()),
+                _ => None,
+            }
+        }
+    }
+
+    /// Whether the active run can currently be cancelled.
+    pub fn can_cancel_active_run(&self) -> bool {
+        if self.workspace_backed {
+            return self.with_workspace(|ws| {
+                let Route::Run(id) = ws.route() else {
+                    return false;
+                };
+                ws.synced
+                    .runs
+                    .iter()
+                    .find(|r| &r.id == id)
+                    .is_some_and(|r| r.status.is_live())
+            });
+        }
+        let ShellRoute::Run(id) = &self.route else {
+            return false;
+        };
+        self.runs.iter().find(|r| &r.id == id).is_some_and(|r| {
+            matches!(r.status, RunStatus::Running | RunStatus::Waiting)
+        })
+    }
+
+    /// Whether a `Cancel` request is currently in flight for the active run.
+    pub fn is_cancelling_active_run(&self) -> bool {
+        self.active_run_id()
+            .is_some_and(|id| self.cancelling_runs.contains(&id))
     }
 
     /// Whether the phone navigation drawer is currently visible.
@@ -2147,9 +2279,128 @@ impl RuneShellState {
             && (self.phone_preview || self.layout.is_phone())
     }
 
-    /// Number of items currently requiring attention in the Inbox / runs list.
+    /// Whether the Inbox is currently on the Done tab.
+    pub fn is_inbox_done_tab(&self) -> bool {
+        if self.workspace_backed {
+            self.with_workspace(|ws| {
+                matches!(ws.route(), Route::Inbox { done: true, .. })
+            })
+        } else {
+            self.inbox_done
+        }
+    }
+
+    /// Waiting run items in the Inbox scoped to the active project.
+    pub fn waiting_inbox_items(&self) -> Vec<&InboxItem> {
+        if self.workspace_backed {
+            return self.inbox.iter().collect();
+        }
+        let active = self.selected_project.as_deref();
+        self.inbox
+            .iter()
+            .filter(|item| {
+                active.is_none_or(|proj| {
+                    item.project_id.is_empty() || item.project_id == proj
+                })
+            })
+            .collect()
+    }
+
+    /// Project-scoped plugin items waiting in `points::INBOX`.
+    pub fn plugin_inbox_items(
+        &self,
+    ) -> Vec<(&'static str, heiko_ui_plugin::points::InboxItem)> {
+        if !self.workspace_backed {
+            return Vec::new();
+        }
+        let Some(proj_id) = self.active_workspace_project_id() else {
+            return Vec::new();
+        };
+        let at = heiko_ui_plugin::points::AtProject { project: proj_id };
+        crate::plugins::contributions_by(
+            self,
+            heiko_ui_plugin::points::INBOX,
+            &at,
+        )
+    }
+
+    /// Records a resolved Inbox item (e.g. after clicking a plugin approval)
+    /// so it appears under Done once it leaves Waiting.
+    pub fn record_resolved_inbox(&mut self, item: ResolvedInboxItem) {
+        self.resolved_inbox
+            .retain(|existing| existing.id != item.id);
+        self.resolved_inbox.insert(0, item);
+    }
+
+    /// Resolved items shown on the Inbox Done tab for the active project.
+    pub fn done_inbox_entries(&self) -> Vec<ResolvedInboxItem> {
+        let active_proj = self
+            .active_workspace_project_id()
+            .map(|p| p.0)
+            .or_else(|| self.selected_project.clone());
+        let active_plugin_ids: HashSet<String> = self
+            .plugin_inbox_items()
+            .into_iter()
+            .map(|(_, item)| item.id)
+            .collect();
+        let active_waiting_runs: HashSet<&str> = self
+            .waiting_inbox_items()
+            .into_iter()
+            .map(|item| item.run_id.as_str())
+            .collect();
+
+        let mut entries = Vec::new();
+        let mut seen_ids = HashSet::new();
+
+        for item in &self.resolved_inbox {
+            if active_plugin_ids.contains(&item.id) {
+                continue;
+            }
+            if let Some(proj) = active_proj.as_deref()
+                && !item.project_id.is_empty()
+                && item.project_id != proj
+            {
+                continue;
+            }
+            if seen_ids.insert(item.id.clone()) {
+                entries.push(item.clone());
+            }
+        }
+
+        for item in &self.inbox_done_items {
+            if active_waiting_runs.contains(item.run_id.as_str()) {
+                continue;
+            }
+            if let Some(proj) = active_proj.as_deref()
+                && !item.project_id.is_empty()
+                && item.project_id != proj
+            {
+                continue;
+            }
+            if seen_ids.insert(item.id.clone()) {
+                entries.push(ResolvedInboxItem {
+                    id: item.id.clone(),
+                    project_id: item.project_id.clone(),
+                    run_id: Some(item.run_id.clone()),
+                    title: item.title.clone(),
+                    summary: item.summary.clone(),
+                    resolution: item.status.label().to_owned(),
+                });
+            }
+        }
+
+        entries
+    }
+
+    /// Number of items currently requiring attention in the active project's
+    /// Inbox (waiting runs plus project-scoped plugin inbox items).
     pub fn attention_count(&self) -> usize {
-        self.inbox.len()
+        self.waiting_inbox_items().len() + self.plugin_inbox_items().len()
+    }
+
+    /// Number of resolved items currently shown on the active project's Done tab.
+    pub fn done_inbox_count(&self) -> usize {
+        self.done_inbox_entries().len()
     }
 
     /// Active run when the route targets a specific run, or the first run as fallback for inspector previews.
@@ -2168,6 +2419,9 @@ impl RuneShellState {
     /// The inbox item currently shown in the desktop preview pane, resolved
     /// from [`HeadlessWorkspace::inbox_preview_run`] when workspace-backed.
     pub fn inbox_preview_item(&self) -> Option<&InboxItem> {
+        if self.is_inbox_done_tab() {
+            return None;
+        }
         if self.workspace_backed {
             let run_id = self.with_workspace(|ws| ws.inbox_preview_run())?;
             return self
@@ -2175,7 +2429,42 @@ impl RuneShellState {
                 .iter()
                 .find(|item| item.run_id == run_id.0.as_ref());
         }
-        self.inbox.first()
+        let visible = self.waiting_inbox_items();
+        if let Some(selected) = self.selected_inbox_item.as_deref()
+            && let Some(found) = visible
+                .iter()
+                .copied()
+                .find(|item| item.id == selected || item.run_id == selected)
+        {
+            return Some(found);
+        }
+        visible.into_iter().next()
+    }
+
+    /// The resolved Done item currently shown in the desktop Done preview pane.
+    pub fn done_preview_item(&self) -> Option<ResolvedInboxItem> {
+        if !self.is_inbox_done_tab() {
+            return None;
+        }
+        let entries = self.done_inbox_entries();
+        let selected_id = if self.workspace_backed {
+            self.with_workspace(|ws| match ws.route() {
+                Route::Inbox {
+                    done: true,
+                    item: Some(id),
+                } => Some(id.clone()),
+                _ => None,
+            })
+        } else {
+            self.selected_inbox_item.clone()
+        };
+        if let Some(selected) = selected_id.as_deref()
+            && let Some(found) =
+                entries.iter().find(|entry| entry.id == selected).cloned()
+        {
+            return Some(found);
+        }
+        entries.into_iter().next()
     }
 
     /// Sets the composer text directly (used by slash commands, plugin actions,

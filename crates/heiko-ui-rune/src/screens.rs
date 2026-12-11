@@ -324,6 +324,86 @@ pub(crate) fn page_shell_with_action(
 
 // ── Inbox screen (two-pane on desktop/narrow, single-column on phone) ─────────
 
+fn inbox_tabs(
+    is_done_tab: bool,
+    waiting_count: usize,
+    done_count: usize,
+    is_phone: bool,
+    t: &Theme,
+) -> El {
+    let tab_h = if is_phone { size::TOUCH } else { size::TAB };
+    let pad_x = if is_phone { sp(2.5) } else { sp(2.0) };
+
+    let waiting_tab = row()
+        .key("inbox-tab-waiting")
+        .role("tab")
+        .label("Waiting")
+        .checked(!is_done_tab)
+        .focusable(true)
+        .center_y()
+        .gap(sp(1.5))
+        .h(tab_h)
+        .px(pad_x)
+        .radius(radius::CONTROL)
+        .cursor(Cursor::Pointer)
+        .fill(if !is_done_tab {
+            t.card
+        } else {
+            rune::Color::TRANSPARENT
+        })
+        .hover_fill(t.card)
+        .on_press(|state: &mut RuneShellState| {
+            state.apply(ShellAction::SetInboxDone(false));
+        })
+        .child(
+            text("Waiting")
+                .font(text_style(Type::CONTROL))
+                .color(if !is_done_tab { t.text } else { t.dim }),
+        )
+        .child(pieces::badge(
+            waiting_count.to_string(),
+            waiting_count > 0,
+            t,
+        ));
+
+    let mut done_tab = row()
+        .key("inbox-tab-done")
+        .role("tab")
+        .label("Done")
+        .checked(is_done_tab)
+        .focusable(true)
+        .center_y()
+        .gap(sp(1.5))
+        .h(tab_h)
+        .px(pad_x)
+        .radius(radius::CONTROL)
+        .cursor(Cursor::Pointer)
+        .fill(if is_done_tab {
+            t.card
+        } else {
+            rune::Color::TRANSPARENT
+        })
+        .hover_fill(t.card)
+        .on_press(|state: &mut RuneShellState| {
+            state.apply(ShellAction::SetInboxDone(true));
+        })
+        .child(
+            text("Done")
+                .font(text_style(Type::CONTROL))
+                .color(if is_done_tab { t.text } else { t.dim }),
+        );
+    if done_count > 0 {
+        done_tab =
+            done_tab.child(pieces::badge(done_count.to_string(), false, t));
+    }
+
+    row()
+        .center_y()
+        .gap(if is_phone { sp(2.0) } else { sp(1.5) })
+        .child(waiting_tab)
+        .child(done_tab)
+}
+
 fn inbox_screen(s: &RuneShellState, layout: ShellLayout, t: &Theme) -> El {
     if layout.is_phone() {
         return phone_inbox_screen(s, t);
@@ -334,12 +414,10 @@ fn inbox_screen(s: &RuneShellState, layout: ShellLayout, t: &Theme) -> El {
     } else {
         256.0
     };
-    let count = s.attention_count();
+    let waiting_count = s.attention_count();
+    let done_count = s.done_inbox_count();
+    let is_done_tab = s.is_inbox_done_tab();
 
-    let is_done_tab = s.workspace_backed
-        && s.with_workspace(|ws| {
-            matches!(ws.route(), Route::Inbox { done: true, .. })
-        });
     let left_header = row()
         .w_full()
         .h(size::TOP_BAR)
@@ -349,79 +427,7 @@ fn inbox_screen(s: &RuneShellState, layout: ShellLayout, t: &Theme) -> El {
         .justify_between()
         .gap(sp(2.0))
         .border_sides([0.0, 0.0, size::LINE, 0.0], t.border)
-        .child(
-            row()
-                .center_y()
-                .gap(sp(1.5))
-                .child(
-                    row()
-                        .key("inbox-tab-waiting")
-                        .role("button")
-                        .label("Waiting")
-                        .focusable(true)
-                        .center_y()
-                        .gap(sp(1.5))
-                        .h(size::TAB)
-                        .px(sp(2.0))
-                        .radius(radius::CONTROL)
-                        .cursor(Cursor::Pointer)
-                        .fill(if !is_done_tab {
-                            t.card
-                        } else {
-                            rune::Color::TRANSPARENT
-                        })
-                        .hover_fill(t.card)
-                        .on_press(|state: &mut RuneShellState| {
-                            if state.workspace_backed {
-                                state.navigate_workspace(Route::Inbox {
-                                    done: false,
-                                    item: None,
-                                });
-                            }
-                        })
-                        .child(
-                            text("Waiting")
-                                .font(text_style(Type::CONTROL))
-                                .color(if !is_done_tab {
-                                    t.text
-                                } else {
-                                    t.dim
-                                }),
-                        )
-                        .child(pieces::badge(count.to_string(), count > 0, t)),
-                )
-                .child(
-                    row()
-                        .key("inbox-tab-done")
-                        .role("button")
-                        .label("Done")
-                        .focusable(true)
-                        .center_y()
-                        .h(size::TAB)
-                        .px(sp(2.0))
-                        .radius(radius::CONTROL)
-                        .cursor(Cursor::Pointer)
-                        .fill(if is_done_tab {
-                            t.card
-                        } else {
-                            rune::Color::TRANSPARENT
-                        })
-                        .hover_fill(t.card)
-                        .on_press(|state: &mut RuneShellState| {
-                            if state.workspace_backed {
-                                state.navigate_workspace(Route::Inbox {
-                                    done: true,
-                                    item: None,
-                                });
-                            }
-                        })
-                        .child(
-                            text("Done").font(text_style(Type::CONTROL)).color(
-                                if is_done_tab { t.text } else { t.dim },
-                            ),
-                        ),
-                ),
-        )
+        .child(inbox_tabs(is_done_tab, waiting_count, done_count, false, t))
         .child(
             pieces::btn_with(
                 Some(icon(Icon::Plus, IconSize::SMALL, t.text_soft)),
@@ -446,7 +452,7 @@ fn inbox_screen(s: &RuneShellState, layout: ShellLayout, t: &Theme) -> El {
         .scroll(ScrollSpec {
             stick_bottom: false,
         })
-        .child(render_inbox_list(s, false, t));
+        .child(render_inbox_list(s, false, is_done_tab, t));
 
     let left_pane = col()
         .w(left_w)
@@ -457,7 +463,7 @@ fn inbox_screen(s: &RuneShellState, layout: ShellLayout, t: &Theme) -> El {
         .child(left_header)
         .child(left_list);
 
-    let preview_pane = render_inbox_preview(s, layout, t);
+    let preview_pane = render_inbox_preview(s, layout, is_done_tab, t);
 
     row()
         .w_full()
@@ -469,40 +475,17 @@ fn inbox_screen(s: &RuneShellState, layout: ShellLayout, t: &Theme) -> El {
 }
 
 fn phone_inbox_screen(s: &RuneShellState, t: &Theme) -> El {
-    let count = s.attention_count();
+    let waiting_count = s.attention_count();
+    let done_count = s.done_inbox_count();
+    let is_done_tab = s.is_inbox_done_tab();
     let tab_strip = row()
         .w_full()
         .min_w(0.0)
         .px(sp(3.5))
-        .py(sp(2.5))
+        .py(sp(2.0))
         .center_y()
-        .gap(sp(2.0))
         .border_sides([0.0, 0.0, size::LINE, 0.0], t.hairline)
-        .child(
-            row()
-                .center_y()
-                .gap(sp(1.5))
-                .h(size::BUTTON)
-                .px(sp(2.5))
-                .radius(radius::CONTROL)
-                .fill(t.card)
-                .child(
-                    text("Waiting")
-                        .font(text_style(Type::CONTROL))
-                        .color(t.text),
-                )
-                .child(pieces::badge(count.to_string(), count > 0, t)),
-        )
-        .child(
-            row()
-                .center_y()
-                .h(size::BUTTON)
-                .px(sp(2.5))
-                .radius(radius::CONTROL)
-                .child(
-                    text("Done").font(text_style(Type::CONTROL)).color(t.dim),
-                ),
-        );
+        .child(inbox_tabs(is_done_tab, waiting_count, done_count, true, t));
 
     col()
         .w_full()
@@ -519,25 +502,111 @@ fn phone_inbox_screen(s: &RuneShellState, t: &Theme) -> El {
                 .scroll(ScrollSpec {
                     stick_bottom: false,
                 })
-                .child(render_inbox_list(s, true, t)),
+                .child(render_inbox_list(s, true, is_done_tab, t)),
         )
 }
 
-fn render_inbox_list(s: &RuneShellState, is_phone: bool, t: &Theme) -> El {
+fn render_inbox_list(
+    s: &RuneShellState,
+    is_phone: bool,
+    is_done_tab: bool,
+    t: &Theme,
+) -> El {
     let mut list = col().w_full().min_w(0.0);
 
-    let plugin_items = if s.workspace_backed
-        && let Some(proj_id) = s.selected_project.clone()
-    {
-        let at = AtProject {
-            project: proj_id.into(),
-        };
-        contributions_by(s, points::INBOX, &at)
-    } else {
-        Vec::new()
-    };
+    if is_done_tab {
+        let done_items = s.done_inbox_entries();
+        if done_items.is_empty() {
+            return list.child(
+                row()
+                    .key("inbox-done-empty")
+                    .w_full()
+                    .padding(sp(5.0))
+                    .child(
+                        text("No resolved items yet.")
+                            .font(text_style(Type::BODY))
+                            .color(t.muted),
+                    ),
+            );
+        }
+        let preview_id = s.done_preview_item().map(|p| p.id);
+        for entry in done_items {
+            let selected =
+                !is_phone && preview_id.as_deref() == Some(entry.id.as_str());
+            let entry_id = entry.id.clone();
+            let run_id = entry.run_id.clone();
+            let mut r = row()
+                .key(format!("inbox-done-item-{}", entry.id))
+                .role("button")
+                .label(entry.title.clone())
+                .checked(selected)
+                .focusable(true)
+                .w_full()
+                .min_w(0.0)
+                .items_start()
+                .gap(sp(2.5))
+                .px(sp(3.5))
+                .py(if is_phone { sp(3.5) } else { sp(3.0) })
+                .cursor(Cursor::Pointer)
+                .border_sides([0.0, 0.0, size::LINE, 0.0], t.hairline)
+                .motion(tok::motion::SNAPPY)
+                .on_press(move |state: &mut RuneShellState| {
+                    if is_phone {
+                        if let Some(run_id) = run_id.clone() {
+                            state.apply(ShellAction::Navigate(
+                                ShellRoute::Run(run_id),
+                            ));
+                        }
+                    } else {
+                        state.apply(ShellAction::SelectInboxItem(
+                            entry_id.clone(),
+                        ));
+                    }
+                });
+            r = if selected {
+                r.fill(t.card)
+            } else {
+                r.hover_fill(t.card)
+            };
+            let caption = if entry.resolution.is_empty() {
+                entry.summary.clone()
+            } else {
+                entry.resolution.clone()
+            };
+            list = list.child(
+                r.child(
+                    row().pt(sp(0.5)).child(pieces::status_icon(State::Met, t)),
+                )
+                .child(
+                    col()
+                        .grow(1.0)
+                        .min_w(0.0)
+                        .gap(sp(0.75))
+                        .child(
+                            text(&entry.title)
+                                .font(text_style_weighted(
+                                    Type::ENTRY,
+                                    Weight::SEMIBOLD,
+                                ))
+                                .color(t.text)
+                                .truncate(),
+                        )
+                        .child(
+                            text(caption)
+                                .font(text_style(Type::CAPTION))
+                                .color(t.text_soft)
+                                .truncate(),
+                        ),
+                ),
+            );
+        }
+        return list;
+    }
 
-    if s.inbox.is_empty() && plugin_items.is_empty() {
+    let waiting_items = s.waiting_inbox_items();
+    let plugin_items = s.plugin_inbox_items();
+
+    if waiting_items.is_empty() && plugin_items.is_empty() {
         return list.child(
             row().w_full().padding(sp(5.0)).child(
                 text("All caught up.")
@@ -548,12 +617,16 @@ fn render_inbox_list(s: &RuneShellState, is_phone: bool, t: &Theme) -> El {
     }
 
     let preview_id = s.inbox_preview_item().map(|p| p.id.as_str());
-    for item in &s.inbox {
+    for item in waiting_items {
         let selected = !is_phone && preview_id == Some(item.id.as_str());
         list = list.child(inbox_row(item, selected, is_phone, t));
     }
 
-    let proj_for_act = s.selected_project.clone().unwrap_or_default();
+    let proj_for_act = s
+        .active_workspace_project_id()
+        .map(|p| p.0)
+        .or_else(|| s.selected_project.clone())
+        .unwrap_or_default();
     for (plugin, pitem) in plugin_items {
         let mut card = col()
             .key(format!("inbox-plugin-{}", pitem.id))
@@ -584,6 +657,18 @@ fn render_inbox_list(s: &RuneShellState, is_phone: bool, t: &Theme) -> El {
                 let action_args = act.args.clone();
                 let proj_param = proj_for_act.clone();
                 let run_param = pitem.run.clone();
+                let resolved_item = crate::state::ResolvedInboxItem {
+                    id: pitem.id.clone(),
+                    project_id: proj_for_act.clone(),
+                    run_id: pitem.run.as_ref().map(|r| r.0.to_string()),
+                    title: pitem.title.clone(),
+                    summary: pitem.line.clone(),
+                    resolution: if act.said.trim().is_empty() {
+                        act.label.clone()
+                    } else {
+                        act.said.clone()
+                    },
+                };
                 btns = btns.child(
                     pieces::btn(
                         &act.label,
@@ -599,6 +684,7 @@ fn render_inbox_list(s: &RuneShellState, is_phone: bool, t: &Theme) -> El {
                     .focusable(true)
                     .on_press(
                         move |state: &mut RuneShellState| {
+                            state.record_resolved_inbox(resolved_item.clone());
                             let mut origin = Origin {
                                 run: run_param.clone(),
                                 params: Default::default(),
@@ -634,6 +720,7 @@ fn inbox_row(
     is_phone: bool,
     t: &Theme,
 ) -> El {
+    let item_id = item.id.clone();
     let run_id = item.run_id.clone();
     let st = status_to_state(item.status);
     let glyph = pieces::status_icon(st, t);
@@ -642,6 +729,7 @@ fn inbox_row(
         .key(format!("inbox-item-{}", item.id))
         .role("button")
         .label(item.title.clone())
+        .checked(selected)
         .focusable(true)
         .w_full()
         .min_w(0.0)
@@ -653,7 +741,13 @@ fn inbox_row(
         .border_sides([0.0, 0.0, size::LINE, 0.0], t.hairline)
         .motion(tok::motion::SNAPPY)
         .on_press(move |state: &mut RuneShellState| {
-            state.apply(ShellAction::Navigate(ShellRoute::Run(run_id.clone())));
+            if is_phone {
+                state.apply(ShellAction::Navigate(ShellRoute::Run(
+                    run_id.clone(),
+                )));
+            } else {
+                state.apply(ShellAction::SelectInboxItem(item_id.clone()));
+            }
         });
 
     r = if selected {
@@ -698,8 +792,128 @@ fn inbox_row(
 fn render_inbox_preview(
     s: &RuneShellState,
     layout: ShellLayout,
+    is_done_tab: bool,
     t: &Theme,
 ) -> El {
+    if is_done_tab {
+        let Some(entry) = s.done_preview_item() else {
+            return col().grow(1.0).h_full().min_w(0.0).center().child(
+                text("No resolved items yet.")
+                    .font(text_style(Type::BODY))
+                    .color(t.dim),
+            );
+        };
+        let run = entry
+            .run_id
+            .as_deref()
+            .and_then(|id| s.runs.iter().find(|r| r.id == id));
+        let mut preview_header = row()
+            .w_full()
+            .h(size::TOP_BAR)
+            .min_w(0.0)
+            .px(sp(4.0))
+            .center_y()
+            .justify_between()
+            .gap(sp(2.0))
+            .border_sides([0.0, 0.0, size::LINE, 0.0], t.border)
+            .child(
+                row()
+                    .grow(1.0)
+                    .shrink()
+                    .min_w(0.0)
+                    .center_y()
+                    .gap(sp(2.0))
+                    .child(pieces::status_icon(State::Met, t))
+                    .child(
+                        text(&entry.title)
+                            .font(text_style_weighted(
+                                Type::CONTROL,
+                                Weight::SEMIBOLD,
+                            ))
+                            .color(t.text)
+                            .truncate()
+                            .grow(1.0)
+                            .min_w(0.0),
+                    ),
+            );
+        if let Some(open_run_id) = entry.run_id.clone() {
+            preview_header = preview_header.child(
+                row()
+                    .key("inbox-open-run")
+                    .role("button")
+                    .label("Open the run")
+                    .focusable(true)
+                    .center_y()
+                    .gap(sp(2.0))
+                    .h(size::BUTTON_SMALL)
+                    .px(sp(2.0))
+                    .radius(radius::CONTROL)
+                    .cursor(Cursor::Pointer)
+                    .hover_fill(t.card)
+                    .on_press(move |state: &mut RuneShellState| {
+                        state.apply(ShellAction::Navigate(ShellRoute::Run(
+                            open_run_id.clone(),
+                        )));
+                    })
+                    .child(
+                        text("Open the run")
+                            .font(text_style(Type::CONTROL))
+                            .color(t.text_soft),
+                    )
+                    .child(pieces::kbd("↵", t)),
+            );
+        }
+
+        let mut detail =
+            col().w_full().max_w(size::THREAD).min_w(0.0).gap(sp(2.5));
+        if !entry.resolution.is_empty() {
+            detail = detail.child(
+                text(&entry.resolution)
+                    .font(text_style_weighted(Type::BODY, Weight::SEMIBOLD))
+                    .color(t.text)
+                    .wrap(),
+            );
+        }
+        if !entry.summary.is_empty() {
+            detail = detail.child(
+                text(&entry.summary)
+                    .font(text_style(Type::BODY))
+                    .color(t.text_soft)
+                    .wrap(),
+            );
+        }
+        if let Some(run) = run {
+            for item in &run.transcript {
+                detail = detail.child(render_transcript_item(
+                    item,
+                    layout.is_phone(),
+                    t,
+                ));
+            }
+        }
+
+        let preview_body = col()
+            .w_full()
+            .grow(1.0)
+            .min_w(0.0)
+            .min_h(0.0)
+            .items_center()
+            .px(sp(6.0))
+            .py(sp(5.0))
+            .scroll(ScrollSpec {
+                stick_bottom: false,
+            })
+            .child(detail);
+
+        return col()
+            .grow(1.0)
+            .h_full()
+            .min_w(0.0)
+            .min_h(0.0)
+            .child(preview_header)
+            .child(preview_body);
+    }
+
     let Some(item) = s.inbox_preview_item() else {
         return col().grow(1.0).h_full().min_w(0.0).center().child(
             text("Select an item to preview.")

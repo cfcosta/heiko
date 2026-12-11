@@ -244,6 +244,7 @@ fn init_sample() -> RuneShellState {
         InboxItem {
             id: "in-1".to_owned(),
             run_id: "run-plugin-docs".to_owned(),
+            project_id: "heiko".to_owned(),
             title: "plugin-docs".to_owned(),
             summary: "hooks.rs and plugins.md disagree on two hooks..."
                 .to_owned(),
@@ -252,6 +253,7 @@ fn init_sample() -> RuneShellState {
         InboxItem {
             id: "in-2".to_owned(),
             run_id: "run-lane-audit".to_owned(),
+            project_id: "heiko".to_owned(),
             title: "lane-audit".to_owned(),
             summary: "The goal is not met, 2 of 2 continuations used"
                 .to_owned(),
@@ -260,6 +262,7 @@ fn init_sample() -> RuneShellState {
         InboxItem {
             id: "in-3".to_owned(),
             run_id: "run-jitter".to_owned(),
+            project_id: "heiko".to_owned(),
             title: "rotation-jitter".to_owned(),
             summary: "52 of 52 tests passed".to_owned(),
             status: RunStatus::Done,
@@ -267,6 +270,7 @@ fn init_sample() -> RuneShellState {
         InboxItem {
             id: "in-4".to_owned(),
             run_id: "run-mutants".to_owned(),
+            project_id: "heiko".to_owned(),
             title: "mutants-triage".to_owned(),
             summary: "Goal met at check 2".to_owned(),
             status: RunStatus::Done,

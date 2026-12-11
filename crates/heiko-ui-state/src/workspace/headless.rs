@@ -750,12 +750,33 @@ impl HeadlessWorkspace {
             .or_else(|| self.synced.project_workspaces.keys().next().cloned())
     }
 
-    /// Whether `run` currently appears in the waiting inbox.
+    /// Whether `run` belongs to the currently active project (or any project
+    /// when no project is configured yet).
+    pub fn run_in_active_project(&self, run: &RunView) -> bool {
+        let Some(active) = self.active_project_id() else {
+            return true;
+        };
+        self.project_of(run) == active
+    }
+
+    /// Whether `run` currently appears in the active project's Waiting inbox.
     pub fn run_in_inbox(&self, run: &RunView) -> bool {
         if self.synced.closed.contains(&run.id) {
             return false;
         }
+        if !self.run_in_active_project(run) {
+            return false;
+        }
         run_attention(run).needs_you() || self.unread(run) > 0
+    }
+
+    /// Whether `run` appears in the active project's Done inbox tab (resolved
+    /// and no longer waiting on you).
+    pub fn run_in_inbox_done(&self, run: &RunView) -> bool {
+        if !self.run_in_active_project(run) || self.run_in_inbox(run) {
+            return false;
+        }
+        !run.status.is_live() || run.ending.is_some()
     }
 
     /// Resolves the run currently previewed by [`Route::Inbox`], if any.
@@ -1034,7 +1055,7 @@ impl HeadlessWorkspace {
     /// The project `run` belongs to: the one its home repository is in,
     /// else the one it recorded, or the first listed when the host did
     /// not say.
-    fn project_of(&self, run: &RunView) -> ProjectId {
+    pub fn project_of(&self, run: &RunView) -> ProjectId {
         let catalog = &self.synced.catalog;
         if let Some(home) =
             run.repos.first().and_then(|id| catalog.repo_by_id(id))
@@ -1116,7 +1137,8 @@ impl HeadlessWorkspace {
     }
 
     /// Selects the project and opens it; a screen of another project
-    /// leaves for the inbox.
+    /// leaves for the inbox, and an in-progress inbox preview is cleared so
+    /// the composer never silently targets another project's run.
     pub fn select_project(&mut self, id: &ProjectId) -> Vec<WorkspaceEvent> {
         self.project = Some(id.clone());
         self.switcher_open = false;
@@ -1125,7 +1147,12 @@ impl HeadlessWorkspace {
             events.push(self.open_projects_event());
         }
         if self.screen_project().as_ref() != Some(id) {
-            events.extend(self.navigate(Route::inbox()));
+            if matches!(self.route, Route::Inbox { .. }) {
+                self.route = Route::inbox();
+                events.extend(self.entered());
+            } else {
+                events.extend(self.navigate(Route::inbox()));
+            }
         } else {
             self.sync_composer_draft();
         }
@@ -1762,5 +1789,189 @@ impl HeadlessWorkspace {
             event,
             class_a: Some(ClassAStamp::new(stamp, Some(delta))),
         })
+    }
+}
+
+#[cfg(test)]
+mod inbox_scope_tests {
+    use hegel::{TestCase, generators as gs};
+    use heiko_ui_plugin::RepoId;
+
+    use super::*;
+    use crate::{
+        catalog::{Catalog, Project, Repo},
+        view::{Item, RunStatus},
+    };
+
+    fn catalog_two_projects() -> Catalog {
+        let mut catalog = Catalog::default();
+        catalog.projects.push(Project::new("heiko", "Heiko", []));
+        catalog
+            .projects
+            .push(Project::new("docbert", "Docbert", []));
+        catalog.repos.push(Repo {
+            id: RepoId("repo-heiko".into()),
+            name: "heiko".into(),
+            project: ProjectId::from("heiko"),
+            trunk: Some("main".into()),
+            ..Repo::default()
+        });
+        catalog.repos.push(Repo {
+            id: RepoId("repo-docbert".into()),
+            name: "docbert".into(),
+            project: ProjectId::from("docbert"),
+            trunk: Some("main".into()),
+            ..Repo::default()
+        });
+        catalog
+    }
+
+    fn waiting_run(id: &str, project: &str, repo: Option<&str>) -> RunView {
+        let mut run = RunView::new(RunId(id.into()), id, "coder", "test");
+        run.project = ProjectId::from(project);
+        if let Some(repo_id) = repo {
+            run.repos.push(RepoId(repo_id.into()));
+        }
+        run.status = RunStatus::Running;
+        run.items.push(Item::Text("Waiting for reply".into()));
+        run
+    }
+
+    #[test]
+    fn inbox_is_scoped_to_active_project_including_repo_resolved_runs() {
+        let mut ws = HeadlessWorkspace::new(ReplicaId::from_bytes([1; 16]));
+        ws.apply(&HostUpdate::Catalog(Box::new(catalog_two_projects())), 1);
+        // `heiko-via-repo` leaves `run.project` empty so it must resolve via `repo-heiko`.
+        ws.apply(
+            &HostUpdate::Run(Box::new(waiting_run(
+                "heiko-via-repo",
+                "",
+                Some("repo-heiko"),
+            ))),
+            2,
+        );
+        ws.apply(
+            &HostUpdate::Run(Box::new(waiting_run(
+                "docbert-run",
+                "docbert",
+                Some("repo-docbert"),
+            ))),
+            3,
+        );
+
+        ws.select_project(&ProjectId::from("heiko"));
+        let waiting: Vec<&str> = ws
+            .synced
+            .runs
+            .iter()
+            .filter(|r| ws.run_in_inbox(r))
+            .map(|r| r.id.0.as_ref())
+            .collect();
+        assert_eq!(waiting, vec!["heiko-via-repo"]);
+        assert_eq!(
+            ws.inbox_preview_run(),
+            Some(RunId("heiko-via-repo".into()))
+        );
+        assert_eq!(
+            ws.composer_target_run(),
+            Some(RunId("heiko-via-repo".into()))
+        );
+
+        // Select an explicit item in Heiko, then switch to Docbert: preview & composer
+        // target must switch to Docbert and never silently target Heiko.
+        ws.navigate(Route::Inbox {
+            done: false,
+            item: Some("inbox-heiko-via-repo".into()),
+        });
+        ws.select_project(&ProjectId::from("docbert"));
+        let waiting: Vec<&str> = ws
+            .synced
+            .runs
+            .iter()
+            .filter(|r| ws.run_in_inbox(r))
+            .map(|r| r.id.0.as_ref())
+            .collect();
+        assert_eq!(waiting, vec!["docbert-run"]);
+        assert_eq!(ws.inbox_preview_run(), Some(RunId("docbert-run".into())));
+        assert_eq!(ws.composer_target_run(), Some(RunId("docbert-run".into())));
+    }
+
+    #[hegel::test(test_cases = 100)]
+    fn project_scoped_inbox_never_leaks_across_projects(tc: TestCase) {
+        let mut ws = HeadlessWorkspace::new(ReplicaId::from_bytes([2; 16]));
+        ws.apply(&HostUpdate::Catalog(Box::new(catalog_two_projects())), 1);
+        let heiko_has_run = tc.draw(gs::booleans());
+        let docbert_has_run = tc.draw(gs::booleans());
+        if heiko_has_run {
+            ws.apply(
+                &HostUpdate::Run(Box::new(waiting_run(
+                    "r-heiko",
+                    "",
+                    Some("repo-heiko"),
+                ))),
+                2,
+            );
+        }
+        if docbert_has_run {
+            ws.apply(
+                &HostUpdate::Run(Box::new(waiting_run(
+                    "r-docbert",
+                    "docbert",
+                    Some("repo-docbert"),
+                ))),
+                3,
+            );
+        }
+
+        let steps = tc.draw(gs::integers::<usize>().min_value(1).max_value(12));
+        for _ in 0..steps {
+            let action = tc.draw(gs::integers::<u8>().max_value(3));
+            match action {
+                0 => {
+                    ws.select_project(&ProjectId::from("heiko"));
+                }
+                1 => {
+                    ws.select_project(&ProjectId::from("docbert"));
+                }
+                2 => {
+                    let target = tc.draw(gs::sampled_from(vec![
+                        "inbox-r-heiko",
+                        "inbox-r-docbert",
+                    ]));
+                    ws.navigate(Route::Inbox {
+                        done: false,
+                        item: Some(target.to_owned()),
+                    });
+                }
+                _ => {
+                    let done = tc.draw(gs::booleans());
+                    ws.navigate(Route::Inbox { done, item: None });
+                }
+            }
+
+            let active = ws.active_project_id().expect("active project");
+            for run in &ws.synced.runs {
+                if ws.run_in_inbox(run) {
+                    assert_eq!(ws.project_of(run), active);
+                }
+                if ws.run_in_inbox_done(run) {
+                    assert_eq!(ws.project_of(run), active);
+                    assert!(!ws.run_in_inbox(run));
+                }
+            }
+            if let Some(preview_id) = ws.inbox_preview_run() {
+                let preview = ws
+                    .synced
+                    .runs
+                    .iter()
+                    .find(|r| r.id == preview_id)
+                    .expect("preview run exists");
+                assert_eq!(ws.project_of(preview), active);
+                assert!(ws.run_in_inbox(preview));
+            }
+            if matches!(ws.route(), Route::Inbox { .. }) {
+                assert_eq!(ws.composer_target_run(), ws.inbox_preview_run());
+            }
+        }
     }
 }

@@ -60,7 +60,8 @@ impl ComposerPopover {
     }
 }
 
-/// Mutually exclusive full-shell overlay (`Search` palette or mobile `PhoneDrawer`).
+/// Mutually exclusive full-shell overlay (`Search` palette, mobile
+/// `PhoneDrawer`, or narrow/phone `Inspector` details drawer).
 #[derive(
     Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize,
 )]
@@ -70,6 +71,7 @@ pub enum ShellOverlay {
     None,
     Search,
     PhoneDrawer,
+    Inspector,
 }
 
 impl ShellOverlay {
@@ -79,6 +81,10 @@ impl ShellOverlay {
 
     pub const fn is_phone_drawer(self) -> bool {
         matches!(self, Self::PhoneDrawer)
+    }
+
+    pub const fn is_inspector(self) -> bool {
+        matches!(self, Self::Inspector)
     }
 
     pub fn open_search(&mut self) -> bool {
@@ -106,6 +112,25 @@ impl ShellOverlay {
         } else {
             *self = Self::Search;
             true
+        }
+    }
+
+    pub fn toggle_inspector(&mut self) -> bool {
+        if *self == Self::Inspector {
+            *self = Self::None;
+            false
+        } else {
+            *self = Self::Inspector;
+            true
+        }
+    }
+
+    pub fn close_inspector(&mut self) -> bool {
+        if *self == Self::Inspector {
+            *self = Self::None;
+            true
+        } else {
+            false
         }
     }
 
@@ -341,6 +366,19 @@ mod tests {
                     if was_drawer { Some(false) } else { None }
                 );
             }
+        }
+
+        #[rule]
+        fn toggle_inspector_overlay(&mut self, _tc: TestCase) {
+            let was = self.overlay.is_inspector();
+            let now = self.overlay.toggle_inspector();
+            assert_eq!(now, !was);
+            assert_eq!(self.overlay.is_inspector(), now);
+            assert!(!(self.overlay.is_inspector() && self.overlay.is_search()));
+            assert!(
+                !(self.overlay.is_inspector()
+                    && self.overlay.is_phone_drawer())
+            );
         }
 
         #[rule]

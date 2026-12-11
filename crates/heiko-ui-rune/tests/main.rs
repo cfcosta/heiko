@@ -460,9 +460,18 @@ impl ShellStateMachine {
             assert!(!self.state.phone_drawer_visible());
         }
 
-        // Inspector is only visible in Desktop layout.
-        if !self.state.layout.allows_inspector() {
-            assert!(!self.state.inspector_visible());
+        // Inspector visibility matches embedded panel on Desktop and drawer overlay on Narrow/Phone.
+        if self.state.layout.allows_inspector() {
+            assert_eq!(
+                self.state.inspector_visible(),
+                self.state.inspector_open
+            );
+            assert!(!self.state.overlay.is_inspector());
+        } else {
+            assert_eq!(
+                self.state.inspector_visible(),
+                self.state.overlay.is_inspector()
+            );
         }
     }
 }
@@ -1888,5 +1897,756 @@ fn workspace_phone_narrow_paths_preserve_basenames_and_repo_identity() {
             .probed_boxes()
             .iter()
             .any(|b| b.id == "ws-terminal-picker")
+    );
+}
+
+#[test]
+fn inbox_queue_count_preview_and_composer_stay_scoped_to_selected_project() {
+    use heiko_agent::tool::RunId;
+    use heiko_ui_plugin::{
+        Declaration,
+        Manifest,
+        PluginValue,
+        ProjectId,
+        Registry,
+        RepoId,
+        UiPlugin,
+        points::{self, AtProject, InboxItem as PluginInboxItem},
+    };
+    use heiko_ui_state::{
+        catalog::{Catalog, Project, Repo},
+        route::Route,
+        update::HostUpdate,
+        view::{Item, RunStatus, RunView},
+        workspace::WorkspaceEvent,
+    };
+    use serde_json::json;
+
+    // Test plugin contributing project-scoped Inbox approval items from catalog plugin_data.
+    struct ScopedInboxPlugin;
+    impl UiPlugin for ScopedInboxPlugin {
+        type State = ();
+        type Data = std::collections::BTreeMap<String, Vec<PluginInboxItem>>;
+        type ProjectData = ();
+        type Settings = ();
+        fn name(&self) -> &'static str {
+            "test-inbox-plugin"
+        }
+        fn declaration(&self) -> Declaration {
+            Declaration::default().fills(&[points::INBOX.name])
+        }
+        fn manifest(&self) -> Manifest<Self> {
+            Manifest::new().contribute_many(
+                points::INBOX,
+                |at: &AtProject,
+                 view: &mut heiko_ui_plugin::ViewCx<'_, Self>| {
+                    view.data.get(&at.project.0).cloned().unwrap_or_default()
+                },
+            )
+        }
+    }
+
+    heiko_ui_state::plugins::install_if_unset(|| {
+        Registry::new().with(ScopedInboxPlugin)
+    });
+
+    let mut catalog = Catalog::default();
+    catalog.projects.push(Project::new("heiko", "Heiko", []));
+    catalog
+        .projects
+        .push(Project::new("docbert", "Docbert", []));
+    catalog.repos.push(Repo {
+        id: RepoId("repo-heiko".into()),
+        name: "heiko".into(),
+        project: ProjectId::from("heiko"),
+        trunk: Some("main".into()),
+        ..Repo::default()
+    });
+    catalog.repos.push(Repo {
+        id: RepoId("repo-docbert".into()),
+        name: "docbert".into(),
+        project: ProjectId::from("docbert"),
+        trunk: Some("main".into()),
+        ..Repo::default()
+    });
+    catalog.plugin_data.insert(
+        "test-inbox-plugin".to_owned(),
+        PluginValue::from_json(json!({
+            "heiko": [
+                {
+                    "id": "heiko-approval",
+                    "title": "Constitution hold",
+                    "line": "Rule R6 holds a final answer",
+                    "actions": [{
+                        "label": "Let it through",
+                        "action": "fine",
+                        "args": {"id": "heiko-approval"},
+                        "primary": true,
+                        "said": "You let it through"
+                    }]
+                }
+            ],
+            "docbert": [
+                {
+                    "id": "docbert-approval",
+                    "title": "Docbert hold",
+                    "line": "Docbert waiting item",
+                    "actions": [{
+                        "label": "Approve",
+                        "action": "approve",
+                        "args": {"id": "docbert-approval"},
+                        "primary": true,
+                        "said": "Approved"
+                    }]
+                }
+            ]
+        })),
+    );
+
+    // Heiko run has empty `project` so it resolves via `repo-heiko`.
+    let mut heiko_run = RunView::new(
+        RunId("rotation-jitter".into()),
+        "Rotation jitter",
+        "coder",
+        "test",
+    );
+    heiko_run.repos.push(RepoId("repo-heiko".into()));
+    heiko_run.status = RunStatus::Running;
+    heiko_run.items.push(Item::Text("Waiting on Heiko".into()));
+
+    let mut docbert_run = RunView::new(
+        RunId("docbert-index".into()),
+        "Docbert index",
+        "coder",
+        "test",
+    );
+    docbert_run.project = ProjectId::from("docbert");
+    docbert_run.repos.push(RepoId("repo-docbert".into()));
+    docbert_run.status = RunStatus::Running;
+    docbert_run
+        .items
+        .push(Item::Text("Waiting on Docbert".into()));
+
+    let mut state = RuneShellState::new_workspace(1440.0);
+    state.apply_host_update(&HostUpdate::Catalog(Box::new(catalog)), 1);
+    state.apply_host_update(&HostUpdate::Run(Box::new(heiko_run)), 2);
+    state.apply_host_update(&HostUpdate::Run(Box::new(docbert_run)), 3);
+    state.select_workspace_project(&ProjectId::from("heiko"));
+    state.navigate_workspace(Route::inbox());
+    state.take_workspace_events();
+
+    let mut runner = RuneScreenRunner::new(state, (1440.0, 900.0));
+    assert_eq!(runner.state().attention_count(), 2);
+    assert_eq!(
+        runner
+            .state()
+            .inbox_preview_item()
+            .map(|i| i.run_id.as_str()),
+        Some("rotation-jitter")
+    );
+    let heiko_boxes = runner.probed_boxes();
+    assert!(
+        heiko_boxes
+            .iter()
+            .any(|b| b.id == "inbox-item-inbox-rotation-jitter")
+    );
+    assert!(
+        heiko_boxes
+            .iter()
+            .any(|b| b.id == "inbox-plugin-heiko-approval")
+    );
+    assert!(
+        !heiko_boxes
+            .iter()
+            .any(|b| b.id == "inbox-item-inbox-docbert-index")
+    );
+    assert!(
+        !heiko_boxes
+            .iter()
+            .any(|b| b.id == "inbox-plugin-docbert-approval")
+    );
+
+    // Switch to Docbert: Heiko's waiting run and plugin item must disappear,
+    // preview & composer must target Docbert's run.
+    runner.click("project-docbert").expect("switch to Docbert");
+    runner.state_mut().take_workspace_events();
+    assert_eq!(runner.state().attention_count(), 2);
+    assert_eq!(
+        runner
+            .state()
+            .inbox_preview_item()
+            .map(|i| i.run_id.as_str()),
+        Some("docbert-index")
+    );
+    let docbert_boxes = runner.probed_boxes();
+    assert!(
+        docbert_boxes
+            .iter()
+            .any(|b| b.id == "inbox-item-inbox-docbert-index")
+    );
+    assert!(
+        docbert_boxes
+            .iter()
+            .any(|b| b.id == "inbox-plugin-docbert-approval")
+    );
+    assert!(
+        !docbert_boxes
+            .iter()
+            .any(|b| b.id == "inbox-item-inbox-rotation-jitter")
+    );
+    assert!(
+        !docbert_boxes
+            .iter()
+            .any(|b| b.id == "inbox-plugin-heiko-approval")
+    );
+
+    // Submitting a reply from Inbox must target Docbert's run, never Heiko's.
+    runner.set_composer("Ship the Docbert index");
+    runner.click("composer-submit").expect("submit reply");
+    let events = runner.state_mut().take_workspace_events();
+    assert!(
+        events.iter().any(|ev| matches!(
+            ev,
+            WorkspaceEvent::Say { run, text, .. }
+                if run.0.as_ref() == "docbert-index"
+                    && text == "Ship the Docbert index"
+        )),
+        "expected Say targeting docbert-index, got {events:?}"
+    );
+}
+
+#[test]
+fn inbox_waiting_and_done_tabs_work_on_desktop_and_phone() {
+    use heiko_agent::{event::StopReason, tool::RunId};
+    use heiko_ui_plugin::{
+        Declaration,
+        Manifest,
+        PluginValue,
+        ProjectId,
+        Registry,
+        UiPlugin,
+        points::{self, AtProject, InboxItem as PluginInboxItem},
+    };
+    use heiko_ui_state::{
+        catalog::{Catalog, Project},
+        route::Route,
+        update::HostUpdate,
+        view::{Item, RunStatus, RunView},
+    };
+    use serde_json::json;
+
+    struct ApprovalPlugin;
+    impl UiPlugin for ApprovalPlugin {
+        type State = ();
+        type Data = Vec<PluginInboxItem>;
+        type ProjectData = ();
+        type Settings = ();
+        fn name(&self) -> &'static str {
+            "approval-plugin"
+        }
+        fn declaration(&self) -> Declaration {
+            Declaration::default().fills(&[points::INBOX.name])
+        }
+        fn manifest(&self) -> Manifest<Self> {
+            Manifest::new().contribute_many(
+                points::INBOX,
+                |_at: &AtProject,
+                 view: &mut heiko_ui_plugin::ViewCx<'_, Self>| {
+                    view.data.clone()
+                },
+            )
+        }
+    }
+
+    heiko_ui_state::plugins::install_if_unset(|| {
+        Registry::new().with(ApprovalPlugin)
+    });
+
+    for (label, viewport) in
+        [("desktop", (1440.0, 900.0)), ("phone", (390.0, 844.0))]
+    {
+        let mut catalog = Catalog::default();
+        catalog.projects.push(Project::new("heiko", "Heiko", []));
+        catalog.plugin_data.insert(
+            "approval-plugin".to_owned(),
+            PluginValue::from_json(json!([{
+                "id": "held-1",
+                "title": "Constitution hold",
+                "line": "Rule R6 holds a final answer",
+                "actions": [{
+                    "label": "Let it through",
+                    "action": "fine",
+                    "args": {"id": "held-1"},
+                    "primary": true,
+                    "said": "You let it through"
+                }]
+            }])),
+        );
+
+        let mut waiting_run = RunView::new(
+            RunId("waiting-1".into()),
+            "Waiting run",
+            "coder",
+            "test",
+        );
+        waiting_run.project = ProjectId::from("heiko");
+        waiting_run.status = RunStatus::Running;
+        waiting_run.items.push(Item::Text("Needs answer".into()));
+
+        let mut state = RuneShellState::new_workspace(viewport.0);
+        state.apply_host_update(
+            &HostUpdate::Catalog(Box::new(catalog.clone())),
+            1,
+        );
+        state.apply_host_update(
+            &HostUpdate::Run(Box::new(waiting_run.clone())),
+            2,
+        );
+        state.navigate_workspace(Route::inbox());
+        state.take_workspace_events();
+
+        let mut runner = RuneScreenRunner::new(state, viewport);
+        assert_eq!(
+            runner.state().attention_count(),
+            2,
+            "{label}: 1 run + 1 plugin"
+        );
+        assert_eq!(
+            runner.state().done_inbox_count(),
+            0,
+            "{label}: 0 done initially"
+        );
+
+        // Switch to Done BEFORE resolving: pending run & "Let it through" must be absent.
+        runner
+            .click("inbox-tab-done")
+            .unwrap_or_else(|e| panic!("{label}: click Done tab failed: {e}"));
+        assert!(
+            runner.state().is_inbox_done_tab(),
+            "{label}: Done tab must be active"
+        );
+        let done_empty_boxes = runner.probed_boxes();
+        assert!(
+            !done_empty_boxes
+                .iter()
+                .any(|b| b.id == "inbox-item-inbox-waiting-1"),
+            "{label}: pending run must not appear in Done"
+        );
+        assert!(
+            !done_empty_boxes
+                .iter()
+                .any(|b| b.id == "inbox-plugin-act-held-1-0"),
+            "{label}: live approval button must not appear in Done"
+        );
+        assert!(
+            done_empty_boxes.iter().any(|b| b.id == "inbox-done-empty"),
+            "{label}: Done empty state should be visible"
+        );
+
+        // Return to Waiting and resolve the plugin approval ("Let it through").
+        runner
+            .click("inbox-tab-waiting")
+            .expect("switch back to Waiting");
+        assert!(!runner.state().is_inbox_done_tab());
+        runner
+            .click("inbox-plugin-act-held-1-0")
+            .expect("click Let it through");
+
+        // Host confirms resolution by removing `held-1` from plugin_data and finishing the run.
+        let mut resolved_catalog = catalog.clone();
+        resolved_catalog.plugin_data.insert(
+            "approval-plugin".to_owned(),
+            PluginValue::from_json(json!([])),
+        );
+        runner.state_mut().apply_host_update(
+            &HostUpdate::Catalog(Box::new(resolved_catalog)),
+            3,
+        );
+        let mut finished_run = waiting_run.clone();
+        finished_run.status = RunStatus::Finished(StopReason::Stop);
+        runner
+            .state_mut()
+            .apply_host_update(&HostUpdate::Run(Box::new(finished_run)), 4);
+        // Mark the finished run's reply seen (as opening/resolving it does).
+        runner.state_mut().update_workspace(|ws| {
+            ws.navigate(Route::Run(RunId("waiting-1".into())));
+            ws.navigate(Route::inbox());
+            ((), Vec::new())
+        });
+        runner.invalidate();
+        runner.settle();
+
+        assert_eq!(
+            runner.state().attention_count(),
+            0,
+            "{label}: Waiting now empty"
+        );
+        assert_eq!(
+            runner.state().done_inbox_count(),
+            2,
+            "{label}: 2 resolved items"
+        );
+
+        runner.click("inbox-tab-done").expect("switch to Done");
+        let done_boxes = runner.probed_boxes();
+        assert!(
+            done_boxes.iter().any(|b| b.id == "inbox-done-item-held-1"),
+            "{label}: resolved approval must appear in Done"
+        );
+        assert!(
+            !done_boxes
+                .iter()
+                .any(|b| b.id == "inbox-plugin-act-held-1-0"),
+            "{label}: Done must never show live approval buttons"
+        );
+        assert!(
+            done_boxes.iter().any(|b| b.text == "You let it through"),
+            "{label}: Done should show resolution summary"
+        );
+    }
+}
+
+#[test]
+fn desktop_inbox_row_selects_preview_in_place_and_phone_opens_run() {
+    use heiko_agent::tool::RunId;
+    use heiko_ui_state::{
+        catalog::{Catalog, Project},
+        route::Route,
+        update::HostUpdate,
+        view::{Item, RunStatus, RunView},
+        workspace::WorkspaceEvent,
+    };
+
+    let mut catalog = Catalog::default();
+    catalog.projects.push(Project::new("heiko", "Heiko", []));
+
+    let mut run_a = RunView::new(
+        RunId("rotation-jitter".into()),
+        "Rotation jitter",
+        "coder",
+        "test",
+    );
+    run_a.project = heiko_ui_plugin::ProjectId::from("heiko");
+    run_a.status = RunStatus::Running;
+    run_a.items.push(Item::Text("First waiting item".into()));
+
+    let mut run_b = RunView::new(
+        RunId("mutants-triage".into()),
+        "Mutants triage",
+        "coder",
+        "test",
+    );
+    run_b.project = heiko_ui_plugin::ProjectId::from("heiko");
+    run_b.status = RunStatus::Running;
+    run_b.items.push(Item::Text("Second waiting item".into()));
+
+    // Desktop: clicking the second row selects it in place without leaving Inbox.
+    // Note: `Synced::apply_update` prepends newer runs, so apply `run_b` first
+    // so `rotation-jitter` is row 1 (default preview) and `mutants-triage` is row 2.
+    let mut state = RuneShellState::new_workspace(1440.0);
+    state.apply_host_update(&HostUpdate::Catalog(Box::new(catalog.clone())), 1);
+    state.apply_host_update(&HostUpdate::Run(Box::new(run_b.clone())), 2);
+    state.apply_host_update(&HostUpdate::Run(Box::new(run_a.clone())), 3);
+    state.navigate_workspace(Route::inbox());
+    state.take_workspace_events();
+
+    let mut runner = RuneScreenRunner::new(state, (1440.0, 900.0));
+    assert_eq!(
+        runner
+            .state()
+            .inbox_preview_item()
+            .map(|i| i.run_id.as_str()),
+        Some("rotation-jitter")
+    );
+
+    runner
+        .click("inbox-item-inbox-mutants-triage")
+        .expect("select second inbox row");
+    assert_eq!(runner.state().route, ShellRoute::Inbox);
+    assert_eq!(
+        runner.state().with_workspace(|ws| ws.route().clone()),
+        Route::Inbox {
+            done: false,
+            item: Some("inbox-mutants-triage".into()),
+        }
+    );
+    assert_eq!(
+        runner
+            .state()
+            .inbox_preview_item()
+            .map(|i| i.run_id.as_str()),
+        Some("mutants-triage")
+    );
+
+    // Sending a reply targets the newly selected second row.
+    runner.set_composer("Keep the timeout mutant");
+    runner.click("composer-submit").expect("submit reply");
+    let events = runner.state_mut().take_workspace_events();
+    assert!(
+        events.iter().any(|ev| matches!(
+            ev,
+            WorkspaceEvent::Say { run, text, .. }
+                if run.0.as_ref() == "mutants-triage"
+                    && text == "Keep the timeout mutant"
+        )),
+        "expected Say targeting mutants-triage, got {events:?}"
+    );
+
+    // "Open the run" remains a distinct action that navigates to the run.
+    runner.click("inbox-open-run").expect("click Open the run");
+    assert_eq!(
+        runner.state().route,
+        ShellRoute::Run("mutants-triage".into())
+    );
+
+    // Phone: clicking the row opens the run detail, and Back returns to Inbox.
+    let mut phone_state = RuneShellState::new_workspace(390.0);
+    phone_state.apply_host_update(&HostUpdate::Catalog(Box::new(catalog)), 1);
+    phone_state.apply_host_update(&HostUpdate::Run(Box::new(run_a)), 2);
+    phone_state.apply_host_update(&HostUpdate::Run(Box::new(run_b)), 3);
+    phone_state.navigate_workspace(Route::inbox());
+    phone_state.take_workspace_events();
+
+    let mut phone_runner = RuneScreenRunner::new(phone_state, (390.0, 844.0));
+    phone_runner
+        .click("inbox-item-inbox-mutants-triage")
+        .expect("tap phone inbox row");
+    assert_eq!(
+        phone_runner.state().route,
+        ShellRoute::Run("mutants-triage".into())
+    );
+    phone_runner.click("btn-back").expect("tap Back");
+    assert_eq!(phone_runner.state().route, ShellRoute::Inbox);
+}
+
+#[test]
+fn details_drawer_opens_closes_and_preserves_state_on_narrow_and_phone() {
+    use heiko_agent::tool::RunId;
+    use heiko_ui_state::{
+        catalog::{Catalog, Project},
+        route::Route,
+        update::HostUpdate,
+        view::{Item, RunStatus, RunView},
+    };
+
+    let mut catalog = Catalog::default();
+    catalog.projects.push(Project::new("heiko", "Heiko", []));
+
+    let mut run = RunView::new(
+        RunId("narrow-details-run".into()),
+        "Narrow details run",
+        "coder",
+        "test",
+    );
+    run.project = heiko_ui_plugin::ProjectId::from("heiko");
+    run.status = RunStatus::Running;
+    run.items.push(Item::User("Check the inspector".into()));
+    run.items.push(Item::Text("Working on it".into()));
+
+    for (label, viewport) in
+        [("narrow", (1000.0, 800.0)), ("phone", (390.0, 844.0))]
+    {
+        let mut state = RuneShellState::new_workspace(viewport.0);
+        state.apply_host_update(
+            &HostUpdate::Catalog(Box::new(catalog.clone())),
+            1,
+        );
+        state.apply_host_update(&HostUpdate::Run(Box::new(run.clone())), 2);
+        state
+            .navigate_workspace(Route::Run(RunId("narrow-details-run".into())));
+        state.take_workspace_events();
+
+        let mut runner = RuneScreenRunner::new(state, viewport);
+        runner.set_composer("Keep my unsent draft");
+        assert!(
+            !runner.state().inspector_visible(),
+            "{label}: drawer starts closed"
+        );
+        assert!(
+            runner
+                .probed_boxes()
+                .iter()
+                .any(|b| b.id == "btn-inspector"),
+            "{label}: Details button must be present"
+        );
+
+        // Open Details drawer.
+        runner.click("btn-inspector").expect("open Details");
+        assert!(
+            runner.state().inspector_visible(),
+            "{label}: Details drawer should be open"
+        );
+        assert!(
+            runner.overflow_boxes().is_empty(),
+            "{label}: Details drawer overflow: {:?}",
+            runner.overflow_boxes()
+        );
+        let boxes = runner.probed_boxes();
+        assert!(
+            boxes.iter().any(|b| b.id == "inspector-drawer-dialog"),
+            "{label}: drawer dialog must mount"
+        );
+        assert!(
+            boxes.iter().any(|b| b.id == "inspector-events-toggle"),
+            "{label}: Events toggle must be accessible inside Details"
+        );
+
+        // Toggle Events list inside Details.
+        runner
+            .click("inspector-events-toggle")
+            .expect("toggle Events");
+        assert!(
+            runner
+                .probed_boxes()
+                .iter()
+                .any(|b| b.id == "inspector-events-list"),
+            "{label}: Events list should expand"
+        );
+
+        // Escape closes the drawer without losing run or composer draft.
+        runner.send_key(KeyEvent {
+            key: Key::Escape,
+            mods: Mods::default(),
+        });
+        assert!(
+            !runner.state().inspector_visible(),
+            "{label}: Escape must dismiss Details drawer"
+        );
+        assert_eq!(
+            runner.state().route,
+            ShellRoute::Run("narrow-details-run".into()),
+            "{label}: active run must be preserved"
+        );
+        assert_eq!(
+            runner.state().composer_text(),
+            "Keep my unsent draft",
+            "{label}: composer draft must be preserved"
+        );
+
+        // Re-open and close via Close button.
+        runner.click("btn-inspector").expect("re-open Details");
+        assert!(runner.state().inspector_visible());
+        runner.click("inspector-close-btn").expect("click Close");
+        assert!(!runner.state().inspector_visible());
+    }
+}
+
+#[test]
+fn cancel_reflects_run_state_prevents_duplicates_and_has_44px_phone_target() {
+    use heiko_agent::{
+        event::{RunEvent, StopReason},
+        tool::RunId,
+    };
+    use heiko_ui_state::{
+        catalog::{Catalog, Project},
+        route::Route,
+        update::HostUpdate,
+        view::{Item, RunStatus, RunView},
+        workspace::WorkspaceEvent,
+    };
+
+    let mut catalog = Catalog::default();
+    catalog.projects.push(Project::new("heiko", "Heiko", []));
+
+    let mut run = RunView::new(
+        RunId("cancel-run".into()),
+        "Long running task",
+        "coder",
+        "test",
+    );
+    run.project = heiko_ui_plugin::ProjectId::from("heiko");
+    run.status = RunStatus::Running;
+    run.items.push(Item::User("Start work".into()));
+
+    // 1. Phone geometry: Cancel target >= 44px high and does not overlap neighbors.
+    let mut phone_state = RuneShellState::new_workspace(390.0);
+    phone_state
+        .apply_host_update(&HostUpdate::Catalog(Box::new(catalog.clone())), 1);
+    phone_state.apply_host_update(&HostUpdate::Run(Box::new(run.clone())), 2);
+    phone_state.navigate_workspace(Route::Run(RunId("cancel-run".into())));
+    phone_state.take_workspace_events();
+
+    let mut phone_runner = RuneScreenRunner::new(phone_state, (390.0, 844.0));
+    assert!(
+        phone_runner.overflow_boxes().is_empty(),
+        "phone run header overflow: {:?}",
+        phone_runner.overflow_boxes()
+    );
+    let boxes = phone_runner.probed_boxes();
+    let cancel_box = boxes
+        .iter()
+        .find(|b| b.id == "run-stop-btn")
+        .expect("Cancel button visible on live phone run");
+    assert!(
+        cancel_box.rect.height >= 44.0,
+        "phone Cancel hit target must be >= 44px high, got {}",
+        cancel_box.rect.height
+    );
+    for neighbor_id in ["btn-inspector", "btn-search", "phone-new-run-btn"] {
+        if let Some(other) = boxes.iter().find(|b| b.id == neighbor_id) {
+            let horiz_overlap = cancel_box.rect.x
+                < other.rect.x + other.rect.width
+                && other.rect.x < cancel_box.rect.x + cancel_box.rect.width;
+            let vert_overlap = cancel_box.rect.y
+                < other.rect.y + other.rect.height
+                && other.rect.y < cancel_box.rect.y + cancel_box.rect.height;
+            assert!(
+                !(horiz_overlap && vert_overlap),
+                "Cancel ({cancel_box:?}) overlaps {neighbor_id} ({other:?})"
+            );
+        }
+    }
+
+    // 2. Clicking Cancel enters pending state and prevents duplicate requests.
+    phone_runner.click("run-stop-btn").expect("click Cancel");
+    assert!(phone_runner.state().is_cancelling_active_run());
+    let events = phone_runner.state_mut().take_workspace_events();
+    assert_eq!(
+        events,
+        vec![WorkspaceEvent::Cancel {
+            run: RunId("cancel-run".into())
+        }]
+    );
+    phone_runner.state_mut().apply(ShellAction::StopActiveRun);
+    assert!(
+        phone_runner.state_mut().take_workspace_events().is_empty(),
+        "pending Cancel must prevent repeated Cancel requests"
+    );
+
+    // 3. Host rejection (Alert) clears pending state while run is still live.
+    phone_runner.state_mut().apply_host_update(
+        &HostUpdate::Alert {
+            title: "Cancel failed".into(),
+            message: "Host busy".into(),
+        },
+        3,
+    );
+    assert!(!phone_runner.state().is_cancelling_active_run());
+    assert!(phone_runner.state().can_cancel_active_run());
+
+    // 4. Delivering RunEnd(Cancelled) hides Cancel and prevents emitting Cancel.
+    phone_runner.state_mut().apply_run_event(
+        &RunEvent::RunEnd {
+            run: RunId("cancel-run".into()),
+            parent: None,
+            stop: StopReason::Cancelled,
+            cost: Default::default(),
+        },
+        4,
+    );
+    phone_runner.invalidate();
+    phone_runner.settle();
+    assert!(!phone_runner.state().can_cancel_active_run());
+    assert!(
+        !phone_runner
+            .probed_boxes()
+            .iter()
+            .any(|b| b.id == "run-stop-btn"),
+        "Cancel button must disappear once run is stopped"
+    );
+    phone_runner.state_mut().apply(ShellAction::StopActiveRun);
+    assert!(
+        phone_runner.state_mut().take_workspace_events().is_empty(),
+        "stopped run must never emit Cancel"
     );
 }

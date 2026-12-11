@@ -83,6 +83,10 @@ pub fn view(s: &RuneShellState, cx: &mut Cx<RuneShellState>) -> El {
             phone_frame =
                 phone_frame.child(phone_drawer_overlay(s, 390.0, 844.0, &t));
         }
+        if s.overlay.is_inspector() {
+            phone_frame = phone_frame
+                .child(inspector_drawer_overlay(s, 390.0, 844.0, layout, &t));
+        }
         if s.overlay.is_search() {
             phone_frame = phone_frame
                 .child(search_palette_overlay(s, 390.0, 844.0, layout, &t));
@@ -124,6 +128,11 @@ pub fn view(s: &RuneShellState, cx: &mut Cx<RuneShellState>) -> El {
 
     if layout.is_phone() && s.overlay.is_phone_drawer() {
         root = root.child(phone_drawer_overlay(s, width, height, &t));
+    }
+
+    if !layout.allows_inspector() && s.overlay.is_inspector() {
+        root =
+            root.child(inspector_drawer_overlay(s, width, height, layout, &t));
     }
 
     if s.overlay.is_search() {
@@ -221,7 +230,7 @@ fn desktop_shell(
             .h_full()
             .min_w(0.0)
             .min_h(0.0)
-            .child(breadcrumb_bar(s, layout, t))
+            .child(breadcrumb_bar(s, t))
             .child(body_row)
     };
 
@@ -325,7 +334,7 @@ fn active_route_title(s: &RuneShellState) -> String {
     }
 }
 
-fn breadcrumb_bar(s: &RuneShellState, layout: ShellLayout, t: &Theme) -> El {
+fn breadcrumb_bar(s: &RuneShellState, t: &Theme) -> El {
     let project_label = s
         .selected_project
         .as_deref()
@@ -342,23 +351,20 @@ fn breadcrumb_bar(s: &RuneShellState, layout: ShellLayout, t: &Theme) -> El {
     } else {
         matches!(s.route, ShellRoute::Run(_))
     };
-    let can_show_inspector = layout.allows_inspector()
-        && ((!s.workspace_backed
-            && !matches!(s.route, ShellRoute::NewRun | ShellRoute::Workspace))
-            || is_run);
+    let can_show_inspector = (!s.workspace_backed
+        && !matches!(s.route, ShellRoute::NewRun | ShellRoute::Workspace))
+        || is_run;
 
     if can_show_inspector {
+        let open = s.inspector_visible();
         actions.push(
             top_bar_action(
                 "btn-inspector",
                 "Details",
-                if s.inspector_open {
-                    t.text
-                } else {
-                    t.text_soft
-                },
+                if open { t.text } else { t.text_soft },
                 t,
             )
+            .expanded(open)
             .on_press(|state: &mut RuneShellState| {
                 state.apply(ShellAction::ToggleInspector);
             }),
@@ -373,12 +379,26 @@ fn breadcrumb_bar(s: &RuneShellState, layout: ShellLayout, t: &Theme) -> El {
                 },
             ),
         );
-        actions.push(
-            top_bar_action("run-stop-btn", "Cancel the run", t.text_soft, t)
-                .on_press(|state: &mut RuneShellState| {
+        if s.can_cancel_active_run() {
+            let pending = s.is_cancelling_active_run();
+            let mut cancel = top_bar_action(
+                "run-stop-btn",
+                if pending {
+                    "Cancelling…"
+                } else {
+                    "Cancel the run"
+                },
+                if pending { t.dim } else { t.text_soft },
+                t,
+            )
+            .disabled(pending);
+            if !pending {
+                cancel = cancel.on_press(|state: &mut RuneShellState| {
                     state.apply(ShellAction::StopActiveRun);
-                }),
-        );
+                });
+            }
+            actions.push(cancel);
+        }
     }
 
     let mut bar = pieces::top_bar(t)
@@ -1119,15 +1139,37 @@ fn phone_header(s: &RuneShellState, titlebar_inset: f32, t: &Theme) -> El {
             .child(icon(Icon::Down, IconSize::SMALL, t.dim))
     };
 
-    let mut right = row().center_y().gap(sp(1.0));
-    if matches!(s.route, ShellRoute::Run(_)) {
+    let mut right = row().center_y().shrink_by(0.0).gap(sp(1.0));
+    if s.active_run_id().is_some() {
+        let open = s.inspector_visible();
         right = right.child(
-            top_bar_action("run-stop-btn", "Cancel", t.text_soft, t).on_press(
-                |state: &mut RuneShellState| {
-                    state.apply(ShellAction::StopActiveRun);
-                },
-            ),
+            phone_bar_action(
+                "btn-inspector",
+                "Details",
+                if open { t.text } else { t.text_soft },
+                t,
+            )
+            .expanded(open)
+            .on_press(|state: &mut RuneShellState| {
+                state.apply(ShellAction::ToggleInspector);
+            }),
         );
+        if s.can_cancel_active_run() {
+            let pending = s.is_cancelling_active_run();
+            let mut cancel = phone_bar_action(
+                "run-stop-btn",
+                if pending { "Cancelling…" } else { "Cancel" },
+                if pending { t.dim } else { t.text_soft },
+                t,
+            )
+            .disabled(pending);
+            if !pending {
+                cancel = cancel.on_press(|state: &mut RuneShellState| {
+                    state.apply(ShellAction::StopActiveRun);
+                });
+            }
+            right = right.child(cancel);
+        }
     }
     right = right
         .child(
@@ -1178,7 +1220,127 @@ fn phone_header(s: &RuneShellState, titlebar_inset: f32, t: &Theme) -> El {
     if titlebar_inset > 0.0 {
         bar = bar.pl(titlebar_inset + sp(2.0));
     }
-    bar.child(left).child(right)
+    bar.child(left.grow(1.0)).child(right)
+}
+
+fn phone_bar_action(
+    key: &'static str,
+    label: &'static str,
+    ink: Color,
+    t: &Theme,
+) -> El {
+    row()
+        .key(key)
+        .role("button")
+        .label(label)
+        .focusable(true)
+        .center()
+        .h(size::TOUCH)
+        .px(sp(2.0))
+        .shrink_by(0.0)
+        .radius(radius::CONTROL)
+        .cursor(Cursor::Pointer)
+        .hover_fill(t.card)
+        .motion(tok::motion::SNAPPY)
+        .child(text(label).font(text_style(Type::CONTROL)).color(ink))
+}
+
+fn inspector_drawer_overlay(
+    s: &RuneShellState,
+    width: f32,
+    height: f32,
+    layout: ShellLayout,
+    t: &Theme,
+) -> El {
+    let drawer_w = if layout.is_phone() {
+        (width * 0.88).clamp(260.0, 340.0).min(width)
+    } else {
+        size::PROPS.min(width)
+    };
+    let close_h = if layout.is_phone() {
+        size::TOUCH
+    } else {
+        size::BUTTON_SMALL
+    };
+
+    let drawer_header = row()
+        .w_full()
+        .h(if layout.is_phone() {
+            size::PHONE_TOP
+        } else {
+            size::TOP_BAR
+        })
+        .min_w(0.0)
+        .px(sp(4.0))
+        .center_y()
+        .justify_between()
+        .border_sides([0.0, 0.0, size::LINE, 0.0], t.hairline)
+        .child(
+            text("Details")
+                .font(text_style(Type::CONTROL))
+                .color(t.text),
+        )
+        .child(
+            row()
+                .key("inspector-close-btn")
+                .role("button")
+                .label("Close details")
+                .focusable(true)
+                .autofocus()
+                .center()
+                .h(close_h)
+                .px(sp(2.0))
+                .radius(radius::CONTROL)
+                .cursor(Cursor::Pointer)
+                .hover_fill(t.card)
+                .on_press(|state: &mut RuneShellState| {
+                    state.apply(ShellAction::CloseInspectorDrawer);
+                })
+                .child(
+                    text("Close")
+                        .font(text_style(Type::CONTROL))
+                        .color(t.text_soft),
+                ),
+        );
+
+    let dialog = col()
+        .key("inspector-drawer-dialog")
+        .role("dialog")
+        .label("Run details")
+        .modal(true, |state: &mut RuneShellState| {
+            state.apply(ShellAction::CloseInspectorDrawer);
+        })
+        .w(drawer_w)
+        .h_full()
+        .shrink_by(0.0)
+        .min_h(0.0)
+        .fill(t.bg)
+        .border_sides([0.0, 0.0, 0.0, size::LINE], t.border_strong)
+        .motion(tok::motion::SNAPPY)
+        .transition(
+            Transition::offset(drawer_w, 0.0).combined(Transition::opacity()),
+        )
+        .child(drawer_header)
+        .child(inspector_panel(s).w_full().grow(1.0).min_h(0.0));
+
+    row()
+        .key("inspector-drawer")
+        .absolute(0.0, 0.0)
+        .w(width)
+        .h(height)
+        .raise()
+        .fill(t.scrim)
+        .transition(Transition::opacity())
+        .child(
+            el().key("inspector-scrim")
+                .grow(1.0)
+                .h_full()
+                .min_w(0.0)
+                .on_press(|state: &mut RuneShellState| {
+                    state.apply(ShellAction::CloseInspectorDrawer);
+                }),
+        )
+        .child(dialog)
 }
 
 #[derive(Clone)]

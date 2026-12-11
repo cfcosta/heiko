@@ -106,6 +106,7 @@ impl RuneAppBridge {
     ) -> Vec<WorkspaceEvent> {
         if let HostUpdate::Alert { title, message } = update {
             self.alerts.push((title.clone(), message.clone()));
+            self.shell.cancelling_runs.clear();
         }
         let applied = self.workspace.apply(update, now_nanos);
         self.sync_shell();
@@ -443,7 +444,19 @@ impl RuneAppBridge {
                     outgoing.extend(self.workspace.navigate(Route::Pair(step)));
                 }
                 RemoteOut::Pairing(update) => {
+                    let paired = matches!(
+                        update,
+                        heiko_ui_state::pairing::PairingUpdate::Paired(_)
+                    );
                     self.workspace.pairing.update(update);
+                    if paired
+                        && matches!(self.workspace.route(), Route::Pair(_))
+                    {
+                        outgoing.extend(
+                            self.workspace
+                                .navigate(Route::Pair(PairStep::Paired)),
+                        );
+                    }
                 }
                 RemoteOut::NavigateBack => {
                     outgoing.extend(self.workspace.go_back());
@@ -593,7 +606,7 @@ pub(crate) fn project_workspace_into_shell(
                 .filter(|run| {
                     !workspace.synced.closed.contains(&run.id)
                         && run.status.is_live()
-                        && resolve_run_project(catalog, run) == project.id
+                        && workspace.project_of(run) == project.id
                 })
                 .count();
             ProjectSummary {
@@ -673,6 +686,7 @@ pub(crate) fn project_workspace_into_shell(
     };
 
     let mut inbox = Vec::new();
+    let mut inbox_done_items = Vec::new();
     shell.runs = workspace
         .synced
         .runs
@@ -682,7 +696,7 @@ pub(crate) fn project_workspace_into_shell(
             let unread = workspace.unread(run);
             let needs_attention = attention.needs_you() || unread > 0;
             let status = project_run_status(&run.status, &attention);
-            let project_id = resolve_run_project(catalog, run).0;
+            let project_id = workspace.project_of(run).0;
             let (repository, branch) = run
                 .repos
                 .first()
@@ -710,12 +724,22 @@ pub(crate) fn project_workspace_into_shell(
                 .unwrap_or(1_000_000);
             let transcript = project_transcript(run, person);
 
-            if needs_attention && !workspace.synced.closed.contains(&run.id) {
+            if workspace.run_in_inbox(run) {
                 inbox.push(InboxItem {
                     id: format!("inbox-{}", run.id.0),
                     run_id: run.id.0.to_string(),
+                    project_id: project_id.clone(),
                     title: run.title.clone(),
                     summary: attention_summary(&attention, unread),
+                    status,
+                });
+            } else if workspace.run_in_inbox_done(run) {
+                inbox_done_items.push(InboxItem {
+                    id: format!("inbox-done-{}", run.id.0),
+                    run_id: run.id.0.to_string(),
+                    project_id: project_id.clone(),
+                    title: run.title.clone(),
+                    summary: attention_summary(&attention, 0),
                     status,
                 });
             }
@@ -737,6 +761,16 @@ pub(crate) fn project_workspace_into_shell(
         })
         .collect();
     shell.inbox = inbox;
+    shell.inbox_done_items = inbox_done_items;
+    shell.inbox_done =
+        matches!(workspace.route(), Route::Inbox { done: true, .. });
+    shell.cancelling_runs.retain(|run_id| {
+        workspace
+            .synced
+            .runs
+            .iter()
+            .any(|r| r.id.0.as_ref() == run_id && r.status.is_live())
+    });
     shell.project_composer_from_workspace(
         workspace.composer_draft_key(),
         workspace.fields.composer.text(),
@@ -883,19 +917,6 @@ fn luau_plugin_entries(catalog: &Catalog) -> Vec<PluginEntry> {
                 .collect()
         })
         .unwrap_or_default()
-}
-
-fn resolve_run_project(catalog: &Catalog, run: &RunView) -> ProjectId {
-    if let Some(home) = run.repos.first().and_then(|id| catalog.repo_by_id(id))
-    {
-        return home.project.clone();
-    }
-    if run.project.0.is_empty()
-        && let Some(first) = catalog.listed_projects().next()
-    {
-        return first.id.clone();
-    }
-    run.project.clone()
 }
 
 fn project_run_status(
@@ -1728,17 +1749,25 @@ mod tests {
 
         #[rule(weight = 2)]
         fn shell_stop_active_run(&mut self, _tc: TestCase) {
-            let on_run = matches!(self.bridge.shell.route, ShellRoute::Run(_));
+            let should_cancel = self.bridge.shell.can_cancel_active_run()
+                && !self.bridge.shell.is_cancelling_active_run();
             let now = self.tick();
             let events = self
                 .bridge
                 .apply_shell_action(ShellAction::StopActiveRun, now);
-            if on_run {
+            if should_cancel {
                 assert!(
                     events
                         .iter()
                         .any(|ev| matches!(ev, WorkspaceEvent::Cancel { .. })),
-                    "StopActiveRun on a Run route must emit WorkspaceEvent::Cancel"
+                    "StopActiveRun on a live, non-pending Run route must emit WorkspaceEvent::Cancel"
+                );
+            } else {
+                assert!(
+                    !events
+                        .iter()
+                        .any(|ev| matches!(ev, WorkspaceEvent::Cancel { .. })),
+                    "StopActiveRun on a stopped or already-cancelling run must not emit WorkspaceEvent::Cancel"
                 );
             }
             self.all_translated_events.extend(events);
