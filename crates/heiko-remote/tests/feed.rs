@@ -69,7 +69,9 @@ impl Machine {
                 phone.seen = log.decode().unwrap();
                 phone.last = Some(seq);
             }
-            Down::Ack { .. } => unreachable!("the feed answers no request"),
+            Down::Ack { .. } | Down::Chunk { .. } => {
+                unreachable!("the feed emits neither Ack nor Chunk")
+            }
             // Not part of the log: it takes no number, and a phone that
             // was away never gets it.
             Down::Transient { body } => {

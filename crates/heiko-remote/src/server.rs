@@ -109,6 +109,7 @@ impl Server {
             outs: HashMap::new(),
             devices: devices.clone(),
             events: events.clone(),
+            next_transfer_id: 1,
         };
         tokio::spawn(state.run(receiver));
         tokio::spawn(listen(listener, acceptor, commands.clone()));
@@ -206,6 +207,22 @@ impl ServerHandle {
 
     pub fn paired(&self) -> Vec<Device> {
         self.devices().list()
+    }
+
+    /// Returns the durably persisted executed-intent frontier for `device_id`,
+    /// scoped strictly to that device's replica.
+    pub fn executed_for_device(
+        &self,
+        device_id: &str,
+    ) -> heiko_crdt::dot::DotContext {
+        self.inner.devices.executed_for_device(device_id)
+    }
+
+    /// Canonical CBOR encoding of [`Self::executed_for_device`], for plugin
+    /// boundaries that carry opaque bytes without depending on `heiko-crdt`.
+    pub fn executed_cbor_for_device(&self, device_id: &str) -> Option<Vec<u8>> {
+        let ctx = self.executed_for_device(device_id);
+        heiko_crdt::canonical::encode(&ctx).ok()
     }
 
     /// This computer's stable replica identity.
@@ -314,6 +331,7 @@ struct State {
     outs: HashMap<ConnId, mpsc::Sender<Out>>,
     devices: Arc<DevicesFile>,
     events: UnboundedSender<ServerEvent>,
+    next_transfer_id: u64,
 }
 
 impl State {
@@ -448,12 +466,27 @@ impl State {
                     }
                 }
                 ServerAction::Send { conn, down } => {
-                    let Some(frame) = try_to_frame(&down) else {
+                    let Some(frames) =
+                        try_to_down_frames(&down, &mut self.next_transfer_id)
+                    else {
+                        // Frame could not be encoded within transfer limits:
+                        // close the connection rather than silently skipping
+                        // a snapshot or numbered frame.
+                        if let Some(out) = self.outs.remove(&conn) {
+                            close(&out);
+                        }
+                        self.leave(conn);
                         continue;
                     };
-                    let failed = self.outs.get(&conn).is_some_and(|out| {
-                        out.try_send(Out::Frame(frame)).is_err()
-                    });
+                    let msg = if frames.len() == 1 {
+                        Out::Frame(frames.into_iter().next().expect("len == 1"))
+                    } else {
+                        Out::Frames(frames)
+                    };
+                    let failed = self
+                        .outs
+                        .get(&conn)
+                        .is_some_and(|out| out.try_send(msg).is_err());
                     if failed {
                         self.leave(conn);
                     }
@@ -462,13 +495,31 @@ impl State {
                     if conns.is_empty() {
                         continue;
                     }
-                    let Some(frame) = try_to_frame(&down) else {
+                    let Some(frames) =
+                        try_to_down_frames(&down, &mut self.next_transfer_id)
+                    else {
+                        // Oversized numbered update cannot be delivered;
+                        // close affected connections so they resnapshot cleanly
+                        // instead of skipping a sequence number.
+                        if down.seq().is_some() {
+                            for conn in conns {
+                                if let Some(out) = self.outs.remove(&conn) {
+                                    close(&out);
+                                }
+                                self.leave(conn);
+                            }
+                        }
                         continue;
                     };
+                    let single = (frames.len() == 1).then(|| frames[0].clone());
                     let mut stalled = Vec::new();
                     for conn in conns {
+                        let msg = match &single {
+                            Some(frame) => Out::Frame(frame.clone()),
+                            None => Out::Frames(frames.clone()),
+                        };
                         if let Some(out) = self.outs.get(&conn)
-                            && out.try_send(Out::Frame(frame.clone())).is_err()
+                            && out.try_send(msg).is_err()
                         {
                             stalled.push(conn);
                         }
@@ -481,8 +532,25 @@ impl State {
                     if !self.core.has_conn(conn) {
                         continue;
                     }
-                    let frames: Vec<Bytes> =
-                        downs.iter().filter_map(try_to_frame).collect();
+                    let mut frames = Vec::with_capacity(downs.len());
+                    let mut encode_failed = false;
+                    for down in &downs {
+                        let Some(encoded) = try_to_down_frames(
+                            down,
+                            &mut self.next_transfer_id,
+                        ) else {
+                            encode_failed = true;
+                            break;
+                        };
+                        frames.extend(encoded);
+                    }
+                    if encode_failed {
+                        if let Some(out) = self.outs.remove(&conn) {
+                            close(&out);
+                        }
+                        self.leave(conn);
+                        continue;
+                    }
                     let failed = self.outs.get(&conn).is_none_or(|out| {
                         out.try_send(Out::Frames(frames)).is_err()
                     });
@@ -554,6 +622,19 @@ fn try_to_frame(frame: &impl serde::Serialize) -> Option<Bytes> {
         Ok(bytes) => Some(Bytes::from(bytes)),
         Err(error) => {
             eprintln!("heiko-remote: failed to encode wire frame: {error}");
+            None
+        }
+    }
+}
+
+fn try_to_down_frames(
+    down: &wire::Down,
+    next_transfer_id: &mut u64,
+) -> Option<Vec<Bytes>> {
+    match wire::encode_down_frames(down, next_transfer_id) {
+        Ok(frames) => Some(frames.into_iter().map(Bytes::from).collect()),
+        Err(error) => {
+            eprintln!("heiko-remote: failed to encode Down frame: {error}");
             None
         }
     }
@@ -795,6 +876,7 @@ mod tests {
             outs: HashMap::new(),
             devices,
             events: events_tx,
+            next_transfer_id: 1,
         };
         // Register a connection whose receiver is never drained (`_rx` held).
         let (tx, _rx) = mpsc::channel(CONN_QUEUE);
@@ -838,6 +920,7 @@ mod tests {
             outs: HashMap::new(),
             devices,
             events: events_tx,
+            next_transfer_id: 1,
         };
         let (pair_tx, mut pair_rx) = mpsc::channel(CONN_QUEUE);
         state

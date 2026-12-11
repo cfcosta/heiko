@@ -18,7 +18,15 @@ pub const VERSION: u32 = PROTOCOL_VERSION;
 
 /// Maximum inbound WebSocket frame/message size (16 MiB), enforced symmetrically
 /// by both server and client.
-pub(crate) const MAX_WS_MESSAGE: usize = 16 * 1024 * 1024;
+pub const MAX_WS_MESSAGE: usize = 16 * 1024 * 1024;
+
+/// Maximum raw payload bytes carried in a single [`Down::Chunk`] frame (4 MiB),
+/// staying safely below [`MAX_WS_MESSAGE`] including CBOR framing overhead.
+pub const MAX_CHUNK_PAYLOAD: usize = 4 * 1024 * 1024;
+
+/// Hard upper bound on a single reassembled [`Down`] frame (256 MiB) so a
+/// malformed or hostile peer cannot exhaust memory during chunk reassembly.
+pub const MAX_REASSEMBLED_DOWN: usize = 256 * 1024 * 1024;
 
 pub(crate) fn ws_config() -> WebSocketConfig {
     let mut cfg = WebSocketConfig::default();
@@ -138,17 +146,212 @@ pub enum Down {
     Transient {
         body: Payload,
     },
+    /// One ordered slice of a large [`Down`] frame (such as a cold snapshot
+    /// exceeding [`MAX_CHUNK_PAYLOAD`]) split to stay within
+    /// [`MAX_WS_MESSAGE`]. Reassembled transparently by the client before
+    /// delivery.
+    Chunk {
+        transfer_id: u64,
+        index: u32,
+        total: u32,
+        #[serde(with = "heiko_crdt::canonical::bytes::vec")]
+        data: Vec<u8>,
+    },
 }
 
 impl Down {
     /// The number of the last message this brings the phone to; none
-    /// for an answer to the phone's own request.
+    /// for an answer to the phone's own request or an incomplete chunk.
     pub fn seq(&self) -> Option<u64> {
         match self {
             Self::Snapshot { seq, .. } | Self::Message { seq, .. } => {
                 Some(*seq)
             }
-            Self::Ack { .. } | Self::Transient { .. } => None,
+            Self::Ack { .. } | Self::Transient { .. } | Self::Chunk { .. } => {
+                None
+            }
+        }
+    }
+}
+
+/// Failure encoding a [`Down`] frame into bounded WebSocket messages.
+#[derive(Debug, thiserror::Error)]
+pub enum FrameEncodeError {
+    #[error(transparent)]
+    Cbor(#[from] CanonicalError),
+    #[error("down frame size {size} bytes exceeds maximum {limit} bytes")]
+    TooLarge { size: usize, limit: usize },
+}
+
+/// Encodes `down` into one or more binary CBOR WebSocket messages, each
+/// guaranteed to stay within [`MAX_WS_MESSAGE`].
+///
+/// Frames whose CBOR encoding fits within `chunk_size` are returned as-is
+/// (zero overhead); larger frames up to `max_reassembled` are split into
+/// ordered [`Down::Chunk`] frames under a fresh `transfer_id`.
+pub fn encode_down_frames_with_limits(
+    down: &Down,
+    next_transfer_id: &mut u64,
+    chunk_size: usize,
+    max_reassembled: usize,
+) -> Result<Vec<Vec<u8>>, FrameEncodeError> {
+    let encoded = encode(down)?;
+    if encoded.len() > max_reassembled {
+        return Err(FrameEncodeError::TooLarge {
+            size: encoded.len(),
+            limit: max_reassembled,
+        });
+    }
+    if encoded.len() <= chunk_size {
+        return Ok(vec![encoded]);
+    }
+    let transfer_id = *next_transfer_id;
+    *next_transfer_id = next_transfer_id.wrapping_add(1);
+    let total =
+        u32::try_from(encoded.len().div_ceil(chunk_size)).map_err(|_| {
+            FrameEncodeError::TooLarge {
+                size: encoded.len(),
+                limit: max_reassembled,
+            }
+        })?;
+    let mut frames = Vec::with_capacity(total as usize);
+    for (idx, slice) in encoded.chunks(chunk_size).enumerate() {
+        let chunk = Down::Chunk {
+            transfer_id,
+            index: idx as u32,
+            total,
+            data: slice.to_vec(),
+        };
+        frames.push(encode(&chunk)?);
+    }
+    Ok(frames)
+}
+
+/// Encodes `down` into bounded WebSocket messages using the production
+/// [`MAX_CHUNK_PAYLOAD`] and [`MAX_REASSEMBLED_DOWN`] limits.
+pub fn encode_down_frames(
+    down: &Down,
+    next_transfer_id: &mut u64,
+) -> Result<Vec<Vec<u8>>, FrameEncodeError> {
+    encode_down_frames_with_limits(
+        down,
+        next_transfer_id,
+        MAX_CHUNK_PAYLOAD,
+        MAX_REASSEMBLED_DOWN,
+    )
+}
+
+#[derive(Debug)]
+struct InFlightChunk {
+    transfer_id: u64,
+    next_index: u32,
+    total: u32,
+    buf: Vec<u8>,
+}
+
+/// Stateful, sans-I/O reassembler for [`Down::Chunk`] sequences.
+#[derive(Debug)]
+pub struct ChunkReassembler {
+    max_bytes: usize,
+    in_flight: Option<InFlightChunk>,
+}
+
+impl Default for ChunkReassembler {
+    fn default() -> Self {
+        Self::new(MAX_REASSEMBLED_DOWN)
+    }
+}
+
+impl ChunkReassembler {
+    pub fn new(max_bytes: usize) -> Self {
+        Self {
+            max_bytes,
+            in_flight: None,
+        }
+    }
+
+    /// Whether a multi-chunk transfer is currently in progress.
+    pub fn has_in_flight(&self) -> bool {
+        self.in_flight.is_some()
+    }
+
+    /// Feeds one decoded [`Down`] frame from the wire.
+    ///
+    /// Returns:
+    /// - `Ok(Some(down))` when a complete logical [`Down`] frame is ready,
+    /// - `Ok(None)` when a valid intermediate chunk was buffered,
+    /// - `Err(reason)` on any protocol violation (out-of-order, interleaved,
+    ///   nested chunk, or exceeding `max_bytes`).
+    pub fn push(&mut self, down: Down) -> Result<Option<Down>, &'static str> {
+        match down {
+            Down::Chunk {
+                transfer_id,
+                index,
+                total,
+                data,
+            } => {
+                if total == 0 || index >= total || data.is_empty() {
+                    self.in_flight = None;
+                    return Err("invalid chunk header");
+                }
+                if index == 0 {
+                    if self.in_flight.is_some() {
+                        self.in_flight = None;
+                        return Err("overlapping chunked transfer");
+                    }
+                    if data.len() > self.max_bytes {
+                        return Err("chunked frame exceeds maximum size");
+                    }
+                    self.in_flight = Some(InFlightChunk {
+                        transfer_id,
+                        next_index: 1,
+                        total,
+                        buf: data,
+                    });
+                } else {
+                    let Some(state) = self.in_flight.as_mut() else {
+                        return Err("unexpected continuation chunk");
+                    };
+                    if state.transfer_id != transfer_id
+                        || state.next_index != index
+                        || state.total != total
+                    {
+                        self.in_flight = None;
+                        return Err("out-of-order or mismatched chunk");
+                    }
+                    if state.buf.len().saturating_add(data.len())
+                        > self.max_bytes
+                    {
+                        self.in_flight = None;
+                        return Err("chunked frame exceeds maximum size");
+                    }
+                    state.buf.extend_from_slice(&data);
+                    state.next_index += 1;
+                }
+                let complete = self
+                    .in_flight
+                    .as_ref()
+                    .is_some_and(|s| s.next_index == s.total);
+                if complete {
+                    let state =
+                        self.in_flight.take().expect("checked complete");
+                    let decoded: Down = decode(&state.buf)
+                        .map_err(|_| "invalid CBOR in reassembled chunk")?;
+                    if matches!(decoded, Down::Chunk { .. }) {
+                        return Err("nested chunk frame");
+                    }
+                    Ok(Some(decoded))
+                } else {
+                    Ok(None)
+                }
+            }
+            other => {
+                if self.in_flight.is_some() {
+                    self.in_flight = None;
+                    return Err("non-chunk frame during chunked transfer");
+                }
+                Ok(Some(other))
+            }
         }
     }
 }
@@ -254,5 +457,72 @@ mod tests {
             body: Payload::encode_wire("go").unwrap(),
         };
         assert_eq!(decode::<Up>(&encode(&up).unwrap()).unwrap(), up);
+    }
+
+    #[hegel::test(test_cases = 150)]
+    fn chunked_down_frames_roundtrip_and_reject_corrupt_streams(
+        tc: hegel::TestCase,
+    ) {
+        use hegel::generators as gs;
+
+        let body_len =
+            tc.draw(gs::integers::<usize>().min_value(1).max_value(4096));
+        let chunk_size =
+            tc.draw(gs::integers::<usize>().min_value(16).max_value(512));
+        let seq = tc.draw(gs::integers::<u64>().min_value(1).max_value(1000));
+        let kind = tc.draw(gs::integers::<u8>().max_value(2));
+        let raw: Vec<u8> = (0..body_len).map(|i| (i % 251) as u8).collect();
+        let payload = Payload::new(raw);
+        let original = match kind {
+            0 => Down::Snapshot {
+                seq,
+                bodies: vec![payload],
+            },
+            1 => Down::Message { seq, body: payload },
+            _ => Down::Transient { body: payload },
+        };
+
+        let mut transfer_id = 1u64;
+        let frames = encode_down_frames_with_limits(
+            &original,
+            &mut transfer_id,
+            chunk_size,
+            MAX_REASSEMBLED_DOWN,
+        )
+        .unwrap();
+        assert!(!frames.is_empty());
+        for frame in &frames {
+            assert!(
+                frame.len() <= MAX_WS_MESSAGE,
+                "chunked frame {} exceeded MAX_WS_MESSAGE",
+                frame.len()
+            );
+        }
+
+        // In-order reassembly recovers the exact original frame.
+        let mut reassembler = ChunkReassembler::new(MAX_REASSEMBLED_DOWN);
+        let mut recovered = None;
+        for (idx, frame) in frames.iter().enumerate() {
+            let down: Down = decode(frame).unwrap();
+            let out = reassembler.push(down).unwrap();
+            if idx + 1 < frames.len() {
+                assert!(out.is_none());
+                assert!(reassembler.has_in_flight());
+            } else {
+                recovered = out;
+                assert!(!reassembler.has_in_flight());
+            }
+        }
+        assert_eq!(recovered, Some(original));
+
+        // Out-of-order / interrupted multi-chunk stream is rejected cleanly.
+        if frames.len() >= 2 {
+            let mut bad = ChunkReassembler::new(MAX_REASSEMBLED_DOWN);
+            let first: Down = decode(&frames[0]).unwrap();
+            assert!(bad.push(first).unwrap().is_none());
+            // Interleaving a non-chunk frame mid-transfer must error.
+            assert!(bad.push(Down::Ack { up: 1 }).is_err());
+            assert!(!bad.has_in_flight());
+        }
     }
 }

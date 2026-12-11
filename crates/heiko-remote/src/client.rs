@@ -36,6 +36,7 @@ use crate::{
     wire::{
         self,
         Answer,
+        ChunkReassembler,
         Down,
         FeedCursor,
         Hello,
@@ -277,6 +278,7 @@ async fn open_inner(
         address: address.clone(),
         stream,
         sender: Sender { sender },
+        reassembler: ChunkReassembler::default(),
         host_id,
         host,
         device,
@@ -318,6 +320,7 @@ pub struct Connection {
     address: Address,
     stream: SplitStream<Socket>,
     sender: Sender,
+    reassembler: ChunkReassembler,
     host_id: ReplicaId,
     host: String,
     device: String,
@@ -328,6 +331,11 @@ pub struct Connection {
 
 impl Connection {
     /// The next message from the computer; None once it closed.
+    ///
+    /// Multi-frame [`Down::Chunk`] transfers are reassembled transparently
+    /// before returning the complete [`Down`] frame. If the socket closes
+    /// mid-transfer, returns `Err(ClientError::Closed)` so the caller retries
+    /// cleanly without advancing its cursor.
     pub async fn recv(&mut self) -> Result<Option<Down>, ClientError> {
         loop {
             let frame =
@@ -338,9 +346,22 @@ impl Connection {
                 })?;
             match frame {
                 Some(Ok(Message::Binary(bytes))) => {
-                    return Ok(Some(wire::decode(&bytes)?));
+                    let down: Down = wire::decode(&bytes)?;
+                    match self
+                        .reassembler
+                        .push(down)
+                        .map_err(ClientError::Protocol)?
+                    {
+                        Some(complete) => return Ok(Some(complete)),
+                        None => continue,
+                    }
                 }
-                Some(Ok(Message::Close(_))) | None => return Ok(None),
+                Some(Ok(Message::Close(_))) | None => {
+                    if self.reassembler.has_in_flight() {
+                        return Err(ClientError::Closed);
+                    }
+                    return Ok(None);
+                }
                 Some(Err(error)) => return Err(error.into()),
                 // Pings are answered as they are read.
                 Some(Ok(_)) => {}

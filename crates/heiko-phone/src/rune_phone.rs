@@ -1903,7 +1903,6 @@ mod tests {
             }
         }
     }
-
     #[test]
     fn phone_hlc_wall_clock_matches_shared_nanosecond_unit() {
         use std::time::{Duration, UNIX_EPOCH};
@@ -1913,5 +1912,147 @@ mod tests {
         let shared = heiko_ui_state::class_a::wall_nanos_at(instant);
         assert_eq!(phone, shared);
         assert_eq!(phone.as_nanos(), 1_760_000_000_123_456_789);
+    }
+
+    /// Regression for #66: after a snapshot, applying streamed text, a title
+    /// update, and a terminal `RunEnd` event using ONLY the live delta feed
+    /// (`RemoteMachine` -> `PhoneRuneState`), flushing persistence, and
+    /// restarting the real phone offline must retain the current transcript,
+    /// title, and terminal run status.
+    #[test]
+    fn offline_phone_restart_retains_streamed_text_title_and_terminal_status() {
+        use heiko_agent::event::{RunEvent, StopReason};
+        use heiko_crdt::dot::{DotContext, ReplicaId};
+        use heiko_remote::{
+            Credentials,
+            Down,
+            FeedCursor,
+            Fingerprint,
+            Payload,
+            outbox::Outbox,
+        };
+        use heiko_ui_state::{
+            remote::{From, MachineEvent, RemoteMachine},
+            view::RunStatus,
+            workspace::Synced,
+        };
+
+        let dir = tempfile::tempdir().expect("tempdir");
+        let make_platform = || Platform {
+            dir: dir.path().to_path_buf(),
+            scan: Arc::new(|| Ok(None)),
+            name: "Pixel 9".to_owned(),
+        };
+
+        let feed = ReplicaId::from_bytes([33; 16]);
+        let creds = Credentials {
+            version: 1,
+            host_id: ReplicaId::from_bytes([1; 16]),
+            host: "desk".into(),
+            address: "127.0.0.1:7443".parse().unwrap(),
+            fingerprint: Fingerprint([2; 32]),
+            device: "d".repeat(22),
+            token: "t".repeat(43),
+        };
+        let (mut machine, _) = RemoteMachine::boot(
+            "Pixel 9".into(),
+            Some(creds),
+            Outbox::with_replica(ReplicaId::from_bytes([9; 16])),
+            None,
+        );
+        let session = From::Session(machine.session_gen());
+        machine.handle(MachineEvent::SessionConnected {
+            from: session,
+            conn_id: 1,
+            executed: DotContext::new(),
+        });
+
+        let mut phone =
+            PhoneRuneState::connect(make_platform()).expect("connect 1");
+
+        // 1. Initial snapshot with a running run.
+        let run_id = AgentRunId("r-stream".into());
+        let mut initial_run = test_run("r-stream", "Initial Title", "prompt");
+        initial_run.status = RunStatus::Running;
+        let mut synced = Synced::default();
+        synced.runs.push(initial_run);
+
+        let snap_body =
+            Payload::encode_wire(&HostUpdate::Snapshot(Box::new(synced)))
+                .unwrap();
+        let step_snap = machine.handle(MachineEvent::SessionDown {
+            from: session,
+            cursor: Some(FeedCursor { feed, seq: 1 }),
+            down: Down::Snapshot {
+                seq: 1,
+                bodies: vec![snap_body],
+            },
+        });
+        for out in step_snap.outs {
+            phone.apply_remote_out(out);
+        }
+
+        // 2. Live delta feed only: streamed text, title update, terminal RunEnd.
+        let deltas = [
+            HostUpdate::Event(RunEvent::TextDelta {
+                run: run_id.clone(),
+                parent: None,
+                delta: "streamed offline answer".into(),
+            }),
+            HostUpdate::Titled {
+                run: run_id.clone(),
+                title: "Streamed Title".into(),
+            },
+            HostUpdate::Event(RunEvent::RunEnd {
+                run: run_id.clone(),
+                parent: None,
+                stop: StopReason::Stop,
+                cost: 0.02,
+            }),
+        ];
+        for (idx, update) in deltas.into_iter().enumerate() {
+            let seq = 2 + idx as u64;
+            let body = Payload::encode_wire(&update).unwrap();
+            let step = machine.handle(MachineEvent::SessionDown {
+                from: session,
+                cursor: Some(FeedCursor { feed, seq }),
+                down: Down::Message { seq, body },
+            });
+            for out in step.outs {
+                phone.apply_remote_out(out);
+            }
+        }
+
+        // Flush coalesced background persistence and shut down.
+        phone.stop();
+
+        // Restart real phone offline from the same storage directory.
+        let mut restarted =
+            PhoneRuneState::connect(make_platform()).expect("connect 2");
+        restarted.shell.with_workspace(|ws| {
+            let run = ws
+                .synced
+                .runs
+                .iter()
+                .find(|r| r.id == run_id)
+                .expect("streamed run must exist after offline restart");
+            assert_eq!(run.title, "Streamed Title");
+            assert!(
+                !run.status.is_live(),
+                "terminal status must be persisted, got {:?}",
+                run.status
+            );
+            let transcript_text: String = run
+                .items
+                .iter()
+                .map(|item| format!("{item:?}"))
+                .collect::<Vec<_>>()
+                .join("\n");
+            assert!(
+                transcript_text.contains("streamed offline answer"),
+                "streamed text missing after offline restart: {transcript_text}"
+            );
+        });
+        restarted.stop();
     }
 }

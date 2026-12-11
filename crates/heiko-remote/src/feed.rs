@@ -17,7 +17,7 @@ use std::{
 
 use heiko_crdt::dot::ReplicaId;
 
-use crate::wire::{Down, FeedCursor, Payload};
+use crate::wire::{Down, FeedCursor, MAX_REASSEMBLED_DOWN, Payload};
 
 /// How many messages the host keeps for phones that come back.
 pub const REPLAY: usize = 4096;
@@ -89,17 +89,28 @@ impl<C: Copy + Eq + Hash> Feed<C> {
     }
 
     /// Numbers `body`; returns it, and the connections to send it to.
+    ///
+    /// If `body` exceeds the maximum transferable frame size
+    /// ([`MAX_REASSEMBLED_DOWN`]), the replay buffer is cleared so a single
+    /// oversized entry can never permanently poison replay for resuming
+    /// phones (they cleanly fall back to a fresh snapshot).
     pub fn broadcast(&mut self, body: Payload) -> (Down, Vec<C>) {
         self.seq += 1;
         let len = body.len();
-        self.buffer.push_back((self.seq, body.clone()));
-        self.buffered_bytes = self.buffered_bytes.saturating_add(len);
-        while self.buffer.len() > self.keep
-            || (self.buffer.len() > 1 && self.buffered_bytes > self.max_bytes)
-        {
-            if let Some((_, dropped)) = self.buffer.pop_front() {
-                self.buffered_bytes =
-                    self.buffered_bytes.saturating_sub(dropped.len());
+        if len > MAX_REASSEMBLED_DOWN {
+            self.buffer.clear();
+            self.buffered_bytes = 0;
+        } else {
+            self.buffer.push_back((self.seq, body.clone()));
+            self.buffered_bytes = self.buffered_bytes.saturating_add(len);
+            while self.buffer.len() > self.keep
+                || (self.buffer.len() > 1
+                    && self.buffered_bytes > self.max_bytes)
+            {
+                if let Some((_, dropped)) = self.buffer.pop_front() {
+                    self.buffered_bytes =
+                        self.buffered_bytes.saturating_sub(dropped.len());
+                }
             }
         }
         let to = self

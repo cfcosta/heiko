@@ -387,3 +387,228 @@ async fn nothing_listening_is_unreachable() {
     let error = client::probe(&address).await.unwrap_err();
     assert!(error.is_unreachable(), "{error}");
 }
+
+/// Regression for #63: a cold snapshot exceeding the 16 MiB WebSocket message
+/// limit transfers in bounded chunks, delivers concurrent live updates in
+/// order, and converges at the declared cursor; interrupted transfers retry
+/// cleanly on reconnect.
+#[tokio::test(flavor = "multi_thread")]
+async fn oversized_snapshot_exceeding_16_mib_transfers_with_live_updates_and_retries_cleanly()
+ {
+    let mut host = host().await;
+    // Advance feed to seq 3 before connecting.
+    for n in 1..=3u64 {
+        host.handle.broadcast(p(&n));
+    }
+
+    // Build synthetic snapshot history > 18 MiB (exceeding MAX_WS_MESSAGE = 16 MiB).
+    let giant = Payload::new(vec![0x5a; 18 * 1024 * 1024]);
+    assert!(giant.len() > heiko_remote::wire::MAX_WS_MESSAGE);
+
+    let code = host.handle.pairing_code(host.address.clone());
+    let replica = ReplicaId::random();
+    let (phone, creds) = client::pair(
+        &host.address,
+        code.fingerprint,
+        &code.secret,
+        "Pixel",
+        replica,
+    )
+    .await
+    .unwrap();
+    let ServerEvent::NeedSnapshot { conn, .. } = host.event().await else {
+        panic!("expected NeedSnapshot");
+    };
+
+    // Start the >18 MiB snapshot transfer and immediately interrupt it by
+    // dropping `phone`, verifying reconnect retries cleanly.
+    host.handle.snapshot(conn, vec![giant.clone()]);
+    drop(phone);
+    assert_eq!(host.left().await, creds.device);
+
+    // Reconnect with `last: None` (cursor was never set by interrupted transfer).
+    let mut phone = client::resume(&creds, replica, None).await.unwrap();
+    assert!(!phone.resumed());
+    let ServerEvent::NeedSnapshot { conn, .. } = host.event().await else {
+        panic!("expected NeedSnapshot after interrupted transfer");
+    };
+
+    // Send the >18 MiB snapshot AND queue 5 live updates while it is in flight.
+    host.handle.snapshot(conn, vec![giant.clone()]);
+    for live in 1..=5u64 {
+        host.handle.broadcast(p(&format!("live-{live}")));
+    }
+
+    let Down::Snapshot { seq, bodies } =
+        tokio::time::timeout(Duration::from_secs(15), phone.recv())
+            .await
+            .expect("timed out receiving chunked snapshot")
+            .unwrap()
+            .unwrap()
+    else {
+        panic!("expected reassembled Down::Snapshot");
+    };
+    assert_eq!(seq, 3, "snapshot must declare exact feed cursor");
+    assert_eq!(bodies.len(), 1);
+    assert_eq!(bodies[0].len(), giant.len());
+    assert_eq!(bodies[0], giant);
+
+    // Every live update broadcast during the snapshot transfer must follow in
+    // exact sequence order.
+    for live in 1..=5u64 {
+        let Down::Message {
+            seq: msg_seq,
+            body: msg_body,
+        } = recv(&mut phone).await
+        else {
+            panic!("expected live Down::Message {live}");
+        };
+        assert_eq!(msg_seq, 3 + live);
+        assert_eq!(msg_body, p(&format!("live-{live}")));
+    }
+}
+
+/// Regression for #63: an individual broadcast update exceeding the 16 MiB
+/// WebSocket message limit must transfer in bounded chunks both live and on
+/// replay without disconnecting or permanently poisoning replay.
+#[tokio::test(flavor = "multi_thread")]
+async fn oversized_individual_update_exceeding_16_mib_does_not_poison_replay() {
+    let mut host = host().await;
+    let (mut phone, creds, replica) = host.pair().await;
+    let last_seq = recv(&mut phone).await.seq().unwrap();
+    let cursor = phone.cursor(last_seq);
+
+    // Disconnect phone, broadcast a >17 MiB single update + a small follow-up.
+    drop(phone);
+    let huge_update = Payload::new(vec![0xa5; 17 * 1024 * 1024]);
+    host.handle.broadcast(huge_update.clone());
+    host.handle.broadcast(p("after-huge"));
+
+    // Resume from `cursor`: replay must deliver the >17 MiB update and the
+    // follow-up cleanly without poisoning replay.
+    let mut phone =
+        client::resume(&creds, replica, Some(cursor)).await.unwrap();
+    assert!(phone.resumed());
+
+    let Down::Message { seq, body } =
+        tokio::time::timeout(Duration::from_secs(15), phone.recv())
+            .await
+            .expect("timed out receiving oversized replayed update")
+            .unwrap()
+            .unwrap()
+    else {
+        panic!("expected oversized Down::Message");
+    };
+    assert_eq!(seq, last_seq + 1);
+    assert_eq!(body.len(), huge_update.len());
+    assert_eq!(body, huge_update);
+
+    let Down::Message { seq, body } = recv(&mut phone).await else {
+        panic!("expected follow-up Down::Message");
+    };
+    assert_eq!(seq, last_seq + 2);
+    assert_eq!(body, p("after-huge"));
+}
+
+/// Regression for #65: two real paired phones submitting different numbered
+/// intents receive distinct, durable per-device executed-intent frontiers from
+/// `ServerHandle::executed_for_device`, including across host restart, without
+/// disclosing the other phone's intent state.
+#[tokio::test(flavor = "multi_thread")]
+async fn two_paired_phones_have_distinct_durable_executed_frontiers_across_restart()
+ {
+    let dir = tempfile::tempdir().unwrap();
+    let start_server = |dir_path: std::path::PathBuf| async move {
+        Server::start(ServerConfig {
+            listen: "127.0.0.1:0".parse().unwrap(),
+            dir: dir_path,
+            host: "desk".into(),
+            clock: std::sync::Arc::new(SystemClock),
+        })
+        .await
+        .unwrap()
+    };
+
+    let (server, mut events) = start_server(dir.path().to_path_buf()).await;
+    let addr = Address {
+        host: "127.0.0.1".into(),
+        port: server.local_addr().port(),
+    };
+
+    async fn pair_phone(
+        server: &ServerHandle,
+        events: &mut tokio::sync::mpsc::UnboundedReceiver<ServerEvent>,
+        addr: &Address,
+        name: &str,
+    ) -> (client::Connection, client::Credentials, ReplicaId) {
+        let code = server.pairing_code(addr.clone());
+        let replica = ReplicaId::random();
+        let (mut conn, creds) =
+            client::pair(addr, code.fingerprint, &code.secret, name, replica)
+                .await
+                .unwrap();
+        loop {
+            match events.recv().await.unwrap() {
+                ServerEvent::NeedSnapshot { conn: cid, .. } => {
+                    server.snapshot(cid, vec![p("snap")]);
+                    break;
+                }
+                ServerEvent::DevicesChanged(_) => {}
+                other => panic!("unexpected event: {other:?}"),
+            }
+        }
+        let _ = recv(&mut conn).await;
+        (conn, creds, replica)
+    }
+
+    let (mut phone_a, creds_a, replica_a) =
+        pair_phone(&server, &mut events, &addr, "Phone A").await;
+    let (mut phone_b, creds_b, replica_b) =
+        pair_phone(&server, &mut events, &addr, "Phone B").await;
+
+    // Phone A submits 2 numbered intents; Phone B submits 1 numbered intent.
+    let mut outbox_a = Outbox::with_replica(replica_a);
+    let mut outbox_b = Outbox::with_replica(replica_b);
+    phone_a.sender().send(outbox_a.push(p("a-1"))).unwrap();
+    phone_a.sender().send(outbox_a.push(p("a-2"))).unwrap();
+    phone_b.sender().send(outbox_b.push(p("b-1"))).unwrap();
+
+    for _ in 0..3 {
+        let dot = loop {
+            match events.recv().await.unwrap() {
+                ServerEvent::Up { dot: Some(dot), .. } => break dot,
+                ServerEvent::DevicesChanged(_) => {}
+                other => panic!("unexpected event: {other:?}"),
+            }
+        };
+        server.ack_up(dot);
+    }
+
+    // Wait for all ACKs so `phones.cbor` is durably persisted.
+    assert_eq!(recv(&mut phone_a).await, Down::Ack { up: 1 });
+    assert_eq!(recv(&mut phone_a).await, Down::Ack { up: 2 });
+    assert_eq!(recv(&mut phone_b).await, Down::Ack { up: 1 });
+
+    let mut expected_a = heiko_crdt::dot::DotContext::new();
+    expected_a.insert(heiko_crdt::dot::Dot::new(replica_a, 1));
+    expected_a.insert(heiko_crdt::dot::Dot::new(replica_a, 2));
+    let mut expected_b = heiko_crdt::dot::DotContext::new();
+    expected_b.insert(heiko_crdt::dot::Dot::new(replica_b, 1));
+
+    assert_eq!(server.executed_for_device(&creds_a.device), expected_a);
+    assert_eq!(server.executed_for_device(&creds_b.device), expected_b);
+    assert_ne!(
+        server.executed_for_device(&creds_a.device),
+        server.executed_for_device(&creds_b.device)
+    );
+
+    // Restart server against the same `dir` and verify durable frontiers survive.
+    drop(phone_a);
+    drop(phone_b);
+    server.stop();
+    drop(server);
+
+    let (restarted, _events) = start_server(dir.path().to_path_buf()).await;
+    assert_eq!(restarted.executed_for_device(&creds_a.device), expected_a);
+    assert_eq!(restarted.executed_for_device(&creds_b.device), expected_b);
+}

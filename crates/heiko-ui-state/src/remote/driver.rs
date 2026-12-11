@@ -226,9 +226,11 @@ impl UpSink for std::sync::mpsc::Sender<Up> {
 
 struct OutboxWrite<S: UpSink = Sender> {
     snapshot: Outbox,
-    /// Frames transmitted ONLY after `snapshot` is durably persisted to
-    /// `outbox.cbor`, preventing counter reuse across a crash before flush.
-    then_send: Option<(S, Vec<Up>)>,
+    /// Active connection `(conn_id, sender)` to flush unsent pending frames to
+    /// ONLY after `snapshot` is durably persisted to `outbox.cbor`, preventing
+    /// counter reuse across a crash before flush and preserving earlier unsent
+    /// frames after a transient disk write failure.
+    then_send: Option<(u64, S)>,
 }
 
 pub(crate) struct OutboxWriter<S: UpSink = Sender> {
@@ -243,6 +245,33 @@ impl<S: UpSink> Default for OutboxWriter<S> {
             done: None,
         }
     }
+}
+
+/// Pure transmission tracker for [`OutboxWriter`]: given the last `(conn_id,
+/// highest_sent_id)` transmitted on the live connection, returns all pending
+/// frames in `snapshot` that have not yet been sent on `conn_id`, in strict
+/// ascending order, and advances `sent_through`.
+pub(crate) fn select_unsent_for_conn(
+    snapshot: &Outbox,
+    conn_id: u64,
+    sent_through: &mut Option<(u64, u64)>,
+) -> Vec<Up> {
+    let floor = match *sent_through {
+        Some((prev_conn, prev_id)) if prev_conn == conn_id => prev_id,
+        _ => 0,
+    };
+    let mut frames = Vec::new();
+    let mut highest = floor;
+    for up in snapshot.pending() {
+        if let Some(id) = up.id()
+            && id > floor
+        {
+            highest = highest.max(id);
+            frames.push(up);
+        }
+    }
+    *sent_through = Some((conn_id, highest));
+    frames
 }
 
 impl<S: UpSink> OutboxWriter<S> {
@@ -264,22 +293,34 @@ impl<S: UpSink> OutboxWriter<S> {
         let (tx, mut rx) = mpsc::unbounded_channel::<OutboxWrite<S>>();
         let (done_tx, done_rx) = std::sync::mpsc::channel();
         runtime.spawn(async move {
+            let mut sent_through: Option<(u64, u64)> = None;
+            let mut active_conn: Option<(u64, S)> = None;
             while let Some(first) = rx.recv().await {
                 let mut latest = first.snapshot;
-                let mut to_send = Vec::new();
-                if let Some(batch) = first.then_send {
-                    to_send.push(batch);
+                if let Some((conn_id, sender)) = first.then_send {
+                    if sent_through.is_some_and(|(prev, _)| prev != conn_id) {
+                        sent_through = None;
+                    }
+                    active_conn = Some((conn_id, sender));
                 }
                 while let Ok(more) = rx.try_recv() {
                     latest = more.snapshot;
-                    if let Some(batch) = more.then_send {
-                        to_send.push(batch);
+                    if let Some((conn_id, sender)) = more.then_send {
+                        if sent_through.is_some_and(|(prev, _)| prev != conn_id)
+                        {
+                            sent_through = None;
+                        }
+                        active_conn = Some((conn_id, sender));
                     }
                 }
-                match store(latest).await {
+                match store(latest.clone()).await {
                     Ok(()) => {
-                        for (sender, frames) in to_send {
-                            for frame in frames {
+                        if let Some((conn_id, sender)) = &active_conn {
+                            for frame in select_unsent_for_conn(
+                                &latest,
+                                *conn_id,
+                                &mut sent_through,
+                            ) {
                                 sender.send_up(frame);
                             }
                         }
@@ -300,15 +341,15 @@ impl<S: UpSink> OutboxWriter<S> {
     pub(crate) fn save_and_send(
         &self,
         snapshot: Outbox,
-        then_send: Option<(S, Vec<Up>)>,
+        then_send: Option<(u64, S)>,
     ) {
         if let Some(tx) = &self.tx {
             let _ = tx.send(OutboxWrite {
                 snapshot,
                 then_send,
             });
-        } else if let Some((sender, frames)) = then_send {
-            for frame in frames {
+        } else if let Some((_, sender)) = then_send {
+            for frame in snapshot.pending() {
                 sender.send_up(frame);
             }
         }
@@ -346,7 +387,7 @@ impl DiskSaver {
     fn save_outbox_and_send(
         &self,
         outbox: Outbox,
-        then_send: Option<(Sender, Vec<Up>)>,
+        then_send: Option<(u64, Sender)>,
     ) {
         self.outbox.save_and_send(outbox, then_send);
     }
@@ -483,13 +524,13 @@ enum InternalEvent {
     Machine(MachineEvent),
     Paired {
         from: From,
-        paired: PairedSession,
-        connection: client::Connection,
+        paired: Box<PairedSession>,
+        connection: Box<client::Connection>,
     },
     Connected {
         from: From,
         conn_id: u64,
-        connection: client::Connection,
+        connection: Box<client::Connection>,
     },
 }
 
@@ -543,10 +584,10 @@ impl DriverActor {
                 paired,
                 connection,
             } => {
-                self.pending_paired = Some((paired.conn_id, connection));
+                self.pending_paired = Some((paired.conn_id, *connection));
                 let step = self.machine.handle(MachineEvent::PairFinished {
                     from,
-                    result: Ok(paired),
+                    result: Ok(*paired),
                 });
                 self.apply_step(step).await;
                 // Drop `connection` immediately if `PairFinished` was rejected
@@ -566,7 +607,7 @@ impl DriverActor {
                         executed,
                     });
                 if self.machine.active_connection() == Some(conn_id) {
-                    self.activate_connection(from, conn_id, connection);
+                    self.activate_connection(from, conn_id, *connection);
                 }
                 self.apply_step(step).await;
             }
@@ -691,8 +732,8 @@ impl DriverActor {
                                     let _ = internal_tx.send(
                                         InternalEvent::Paired {
                                             from,
-                                            paired,
-                                            connection,
+                                            paired: Box::new(paired),
+                                            connection: Box::new(connection),
                                         },
                                     );
                                 }
@@ -754,7 +795,7 @@ impl DriverActor {
                                         InternalEvent::Connected {
                                             from,
                                             conn_id,
-                                            connection,
+                                            connection: Box::new(connection),
                                         },
                                     );
                                 }
@@ -806,13 +847,13 @@ impl DriverActor {
                 snapshot,
                 then_send,
             } => {
-                let send_batch = then_send.and_then(|(conn_id, frames)| {
+                let send_conn = then_send.and_then(|(conn_id, _frames)| {
                     self.active_sender
                         .as_ref()
                         .filter(|(active_id, _)| *active_id == conn_id)
-                        .map(|(_, sender)| (sender.clone(), frames))
+                        .map(|(active_id, sender)| (*active_id, sender.clone()))
                 });
-                self.disk.save_outbox_and_send(snapshot, send_batch);
+                self.disk.save_outbox_and_send(snapshot, send_conn);
             }
             DriverCommand::SendEphemeral { conn_id, up } => {
                 if let Some((active_id, sender)) = &self.active_sender

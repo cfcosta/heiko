@@ -150,6 +150,9 @@ enum UndoInner {
 /// is made in memory, then saved with [`DevicesFile::save`].
 pub(crate) struct DevicesFile {
     devices: std::sync::Mutex<Devices>,
+    /// Snapshot of `executed` as of the most recent durable `phones.cbor`
+    /// write, so heartbeats never advertise an in-flight uncommitted intent.
+    durable_executed: std::sync::Mutex<ExecutedIntents>,
     /// The saves, one at a time, each writing the state as it is when
     /// its turn comes: so they never land out of order.
     saving: tokio::sync::Mutex<()>,
@@ -160,8 +163,11 @@ impl DevicesFile {
         dir: &Path,
         clock: Arc<dyn Clock>,
     ) -> Result<Self, DevicesError> {
+        let loaded = Devices::load(dir, clock).await?;
+        let durable_executed = loaded.executed.clone();
         Ok(Self {
-            devices: std::sync::Mutex::new(Devices::load(dir, clock).await?),
+            devices: std::sync::Mutex::new(loaded),
+            durable_executed: std::sync::Mutex::new(durable_executed),
             saving: tokio::sync::Mutex::new(()),
         })
     }
@@ -170,6 +176,26 @@ impl DevicesFile {
     /// save.
     pub(crate) fn lock(&self) -> std::sync::MutexGuard<'_, Devices> {
         self.devices.lock().expect("not poisoned")
+    }
+
+    /// Returns the durably persisted executed-intent frontier for `device_id`,
+    /// scoped strictly to that device's replica.
+    pub(crate) fn executed_for_device(&self, device_id: &str) -> DotContext {
+        let replica = {
+            let devices = self.lock();
+            devices
+                .list
+                .iter()
+                .find(|stored| stored.device.id == device_id)
+                .map(|stored| stored.replica)
+        };
+        let Some(replica) = replica else {
+            return DotContext::new();
+        };
+        self.durable_executed
+            .lock()
+            .expect("not poisoned")
+            .for_replica(replica)
     }
 
     /// Writes the state as it is now, through tokio's files (ADR 0028).
@@ -209,6 +235,7 @@ impl DevicesFile {
         };
         let bytes = canonical::encode(&data)?;
         heiko_ai::files::write_private_async(&path, &bytes).await?;
+        *self.durable_executed.lock().expect("not poisoned") = data.executed;
         Ok(())
     }
 }
@@ -315,6 +342,16 @@ impl Devices {
     /// host restarts and device revocations).
     pub fn executed_for(&self, replica: ReplicaId) -> DotContext {
         self.executed.for_replica(replica)
+    }
+
+    /// Executed intent dots recorded for paired device `device_id`, scoped
+    /// strictly to that device's replica.
+    pub fn executed_for_device(&self, device_id: &str) -> DotContext {
+        self.list
+            .iter()
+            .find(|stored| stored.device.id == device_id)
+            .map(|stored| self.executed.for_replica(stored.replica))
+            .unwrap_or_default()
     }
 
     /// A new pairing secret, in place of any open one.

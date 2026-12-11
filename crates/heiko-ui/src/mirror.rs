@@ -18,7 +18,7 @@ use heiko_crdt::{
     merkle::RootDigest,
 };
 use heiko_ui_plugin::{
-    app::{App, Commit, Reply, Sink, Up},
+    app::{App, Commit, ExecutedLookup, Reply, Sink, Up},
     wire::{Built, ViewKey},
 };
 use heiko_ui_state::{
@@ -44,6 +44,7 @@ pub struct Mirror {
 /// What the window is asked, on its own thread.
 pub(crate) enum Ask {
     Mirrored(Option<Sink>),
+    ExecutedLookup(Option<ExecutedLookup>),
     Snapshot(Reply),
     Event {
         device: String,
@@ -98,6 +99,10 @@ impl Mirror {
 impl App for Mirror {
     fn mirror(&self, sink: Option<Sink>) {
         self.ask(Ask::Mirrored(sink));
+    }
+
+    fn set_executed_lookup(&self, lookup: Option<ExecutedLookup>) {
+        self.ask(Ask::ExecutedLookup(lookup));
     }
 
     fn snapshot(&self, reply: Reply) {
@@ -318,10 +323,21 @@ pub struct MirrorStep {
 /// probes/fetches/heartbeats, and encodes [`Synced`] updates into
 /// [`heiko_ui_plugin::app::Feed`]s without touching sockets, channels, or
 /// timers.
-#[derive(Debug, Clone, Default, PartialEq)]
+#[derive(Clone, Default)]
 pub struct MirrorReactor {
     phones: PhoneViewSubscriptions,
     mirrored: bool,
+    executed_lookup: Option<ExecutedLookup>,
+}
+
+impl std::fmt::Debug for MirrorReactor {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("MirrorReactor")
+            .field("phones", &self.phones)
+            .field("mirrored", &self.mirrored)
+            .field("has_executed_lookup", &self.executed_lookup.is_some())
+            .finish()
+    }
 }
 
 impl MirrorReactor {
@@ -334,12 +350,19 @@ impl MirrorReactor {
     }
 
     /// Toggles mirroring on or off; turning mirroring off forgets all phone
-    /// subscriptions.
+    /// subscriptions and clears any executed-intent lookup.
     pub fn set_mirrored(&mut self, mirrored: bool) {
         self.mirrored = mirrored;
         if !mirrored {
             self.phones.forget_all();
+            self.executed_lookup = None;
         }
+    }
+
+    /// Registers a lookup for each device's durably persisted executed-intent
+    /// frontier (canonical CBOR `DotContext`).
+    pub fn set_executed_lookup(&mut self, lookup: Option<ExecutedLookup>) {
+        self.executed_lookup = lookup;
     }
 
     pub fn phones(&self) -> &PhoneViewSubscriptions {
@@ -441,22 +464,39 @@ impl MirrorReactor {
     }
 
     /// Computes per-device 5-domain BLAKE3 root digests for all connected
-    /// heartbeat targets.
+    /// heartbeat targets, advertising each device's own durably executed
+    /// intent frontier.
     pub fn root_digests(&self, synced: &Synced) -> Vec<(String, RootDigest)> {
-        let views_by_device = self
+        self.root_digests_with_executed(synced, |device| {
+            self.executed_lookup
+                .as_ref()
+                .and_then(|lookup| lookup(device))
+                .and_then(|bytes| canonical::decode::<DotContext>(&bytes).ok())
+                .unwrap_or_default()
+        })
+    }
+
+    /// Pure counterpart to [`Self::root_digests`] accepting an explicit
+    /// per-device executed-intent frontier resolver.
+    pub fn root_digests_with_executed(
+        &self,
+        synced: &Synced,
+        mut executed_for: impl FnMut(&str) -> DotContext,
+    ) -> Vec<(String, RootDigest)> {
+        let per_device = self
             .phones
             .heartbeat_targets()
             .into_iter()
             .map(|device| {
+                let executed = executed_for(&device);
                 let views = self.phones.views_for(&device);
-                (device, views)
+                (device, executed, views)
             })
             .collect();
         ClassBMerkle::root_digests_for_devices(
             synced.clone(),
             &synced.crdt,
-            &DotContext::new(),
-            views_by_device,
+            per_device,
         )
     }
 
@@ -570,6 +610,9 @@ impl MirrorReactor {
             Ask::Mirrored(next) => {
                 self.set_mirrored(next.is_some());
                 return (Some(next), step);
+            }
+            Ask::ExecutedLookup(lookup) => {
+                self.set_executed_lookup(lookup);
             }
             Ask::Snapshot(reply) => {
                 let bytes = self.snapshot(target.synced());
@@ -787,6 +830,130 @@ pub fn from_phone(body: Vec<u8>) -> Option<PhoneUp> {
         Err(error) => {
             eprintln!("heiko-ui: a phone sent what heiko cannot read: {error}");
             None
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use heiko_crdt::dot::{Dot, DotContext, ReplicaId};
+
+    use super::*;
+
+    /// Regression for #65: `MirrorReactor::heartbeat_feeds` must advertise
+    /// each paired device's actual executed-intent frontier without leaking
+    /// another device's intent state or advertising a false empty frontier.
+    #[test]
+    fn heartbeat_feeds_advertise_per_device_executed_intent_frontier() {
+        let rep_a = ReplicaId::from_bytes([1; 16]);
+        let rep_b = ReplicaId::from_bytes([2; 16]);
+        let mut ctx_a = DotContext::new();
+        ctx_a.insert(Dot::new(rep_a, 1));
+        ctx_a.insert(Dot::new(rep_a, 2));
+        let mut ctx_b = DotContext::new();
+        ctx_b.insert(Dot::new(rep_b, 1));
+
+        let cbor_a = canonical::encode(&ctx_a).unwrap();
+        let cbor_b = canonical::encode(&ctx_b).unwrap();
+
+        let mut reactor = MirrorReactor::new();
+        reactor.set_mirrored(true);
+        reactor.set_executed_lookup(Some(Arc::new(move |device: &str| {
+            match device {
+                "phone-a" => Some(cbor_a.clone()),
+                "phone-b" => Some(cbor_b.clone()),
+                _ => None,
+            }
+        })));
+        reactor.see("phone-a");
+        reactor.see("phone-b");
+
+        let synced = Synced::default();
+        let feeds = reactor.heartbeat_feeds(&synced);
+        assert_eq!(feeds.len(), 2);
+
+        let empty_hash = canonical::hash_value(&DotContext::new()).unwrap();
+        let expected_a = canonical::hash_value(&ctx_a).unwrap();
+        let expected_b = canonical::hash_value(&ctx_b).unwrap();
+
+        for feed in feeds {
+            assert!(feed.transient);
+            let target = feed.target.expect("targeted heartbeat");
+            let HostUpdate::RootHeartbeat(root) =
+                canonical::decode::<HostUpdate>(&feed.body).unwrap()
+            else {
+                panic!("expected RootHeartbeat");
+            };
+            assert_ne!(
+                root.intents_ack, empty_hash,
+                "heartbeat for {target} must not advertise empty frontier"
+            );
+            match target.as_str() {
+                "phone-a" => {
+                    assert_eq!(root.intents_ack, expected_a);
+                    assert_ne!(root.intents_ack, expected_b);
+                }
+                "phone-b" => {
+                    assert_eq!(root.intents_ack, expected_b);
+                    assert_ne!(root.intents_ack, expected_a);
+                }
+                other => panic!("unexpected target {other}"),
+            }
+        }
+    }
+
+    /// Property test for #65: across arbitrary sets of executed intent
+    /// counters for two distinct phones, each phone's heartbeat digest matches
+    /// its own frontier hash and never reflects the other phone's intents.
+    #[hegel::test(test_cases = 150)]
+    fn per_phone_heartbeat_intents_ack_is_exact_and_isolated(
+        tc: hegel::TestCase,
+    ) {
+        use hegel::generators as gs;
+
+        let rep_a = ReplicaId::from_bytes([10; 16]);
+        let rep_b = ReplicaId::from_bytes([20; 16]);
+        let counters_a: Vec<u64> = tc.draw(
+            gs::vecs(gs::integers::<u64>().min_value(1).max_value(20))
+                .max_size(8),
+        );
+        let counters_b: Vec<u64> = tc.draw(
+            gs::vecs(gs::integers::<u64>().min_value(1).max_value(20))
+                .max_size(8),
+        );
+
+        let mut ctx_a = DotContext::new();
+        for c in counters_a {
+            ctx_a.insert(Dot::new(rep_a, c));
+        }
+        let mut ctx_b = DotContext::new();
+        for c in counters_b {
+            ctx_b.insert(Dot::new(rep_b, c));
+        }
+
+        let mut reactor = MirrorReactor::new();
+        reactor.set_mirrored(true);
+        reactor.see("phone-a");
+        reactor.see("phone-b");
+
+        let synced = Synced::default();
+        let digests =
+            reactor.root_digests_with_executed(&synced, |dev| match dev {
+                "phone-a" => ctx_a.clone(),
+                "phone-b" => ctx_b.clone(),
+                _ => DotContext::new(),
+            });
+        let map: BTreeMap<String, RootDigest> = digests.into_iter().collect();
+        assert_eq!(
+            map["phone-a"].intents_ack,
+            canonical::hash_value(&ctx_a).unwrap()
+        );
+        assert_eq!(
+            map["phone-b"].intents_ack,
+            canonical::hash_value(&ctx_b).unwrap()
+        );
+        if ctx_a != ctx_b {
+            assert_ne!(map["phone-a"].intents_ack, map["phone-b"].intents_ack);
         }
     }
 }

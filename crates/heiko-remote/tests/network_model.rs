@@ -684,6 +684,11 @@ impl Machine {
                 );
                 phone.last_marker = Some(marker);
             }
+            Down::Chunk { .. } => {
+                unreachable!(
+                    "Connection::recv reassembles chunks transparently"
+                )
+            }
         }
     }
 

@@ -28,6 +28,10 @@ pub type Sink = Arc<dyn Fn(Feed) + Send + Sync>;
 /// last body sent to the sink.
 pub type Reply = Box<dyn FnOnce(Vec<Vec<u8>>) + Send>;
 
+/// Returns the canonical CBOR-encoded executed-intent frontier (`DotContext`)
+/// durably recorded for `device`, or `None` if unavailable.
+pub type ExecutedLookup = Arc<dyn Fn(&str) -> Option<Vec<u8>> + Send + Sync>;
+
 /// Confirms whether a phone's durable request became recoverable on the host
 /// (`true`) or failed before becoming durable (`false`).
 ///
@@ -100,6 +104,11 @@ pub trait App: Send + Sync {
     /// Sends what the window applies, and its answers to phones, to
     /// `sink` from now on; `None` stops, and forgets what phones asked.
     fn mirror(&self, sink: Option<Sink>);
+
+    /// Registers a lookup returning each paired device's durably persisted
+    /// executed-intent frontier (canonical CBOR `DotContext`) so periodic
+    /// heartbeats advertise that device's actual acknowledgement digest.
+    fn set_executed_lookup(&self, _lookup: Option<ExecutedLookup>) {}
 
     /// Hands `reply` what the window shows, on the window's thread, so
     /// that nothing sent to the sink falls between them.

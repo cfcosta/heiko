@@ -406,6 +406,7 @@ impl Phones {
         state.paired = server.paired();
         state.server = Some(server.clone());
         let sink = server.clone();
+        let executed_sink = server.clone();
         let weak = Arc::downgrade(&self.inner);
         state.events = Some(self.inner.runtime.spawn(async move {
             while let Some(event) = events.recv().await {
@@ -417,6 +418,9 @@ impl Phones {
         }));
         self.mint_code_locked(&mut state);
         drop(state);
+        self.inner.window.set_executed_lookup(Some(Arc::new(
+            move |device: &str| executed_sink.executed_cbor_for_device(device),
+        )));
         // What the window applies goes to every phone; an answer to a
         // request goes to the phones there now, unnumbered and not kept.
         self.inner.window.mirror(Some(Arc::new(move |feed: Feed| {
@@ -448,6 +452,7 @@ impl Phones {
         state.fingerprint = None;
         state.code = None;
         drop(state);
+        self.inner.window.set_executed_lookup(None);
         self.inner.window.mirror(None);
     }
 

@@ -119,45 +119,104 @@ pub fn to_computer(up: &PhoneUp) -> Option<Payload> {
         .ok()
 }
 
-/// Decodes [`HostUpdate`]s carried by `down` in application order, excluding
-/// computer-local onboarding (`HostUpdate::Setup`).
-pub fn updates(down: Down) -> Vec<HostUpdate> {
+/// Decodes every [`HostUpdate`] carried by `down` in application order,
+/// excluding computer-local onboarding (`HostUpdate::Setup`).
+///
+/// Returns `Err` if *any* inner payload fails to decode, so callers never
+/// partially apply a snapshot or advance a replay cursor past an unreadable
+/// update.
+pub fn decode_down(down: Down) -> Result<Vec<HostUpdate>, String> {
     let bodies = match down {
         Down::Snapshot { bodies, .. } => bodies,
         Down::Message { body, .. } | Down::Transient { body } => vec![body],
         Down::Ack { .. } => Vec::new(),
+        Down::Chunk { .. } => {
+            return Err("unexpected raw chunk frame".into());
+        }
     };
-    bodies
-        .into_iter()
-        .filter_map(|body| {
-            body.decode::<HostUpdate>()
-                .inspect_err(|error| {
-                    eprintln!(
-                        "heiko: the computer sent what this phone cannot read: \
-                         {error}"
-                    )
-                })
-                .ok()
-        })
-        .filter(|update| !matches!(update, HostUpdate::Setup(_)))
-        .collect()
+    let mut decoded = Vec::with_capacity(bodies.len());
+    for body in bodies {
+        let update = body.decode::<HostUpdate>().map_err(|error| {
+            eprintln!(
+                "heiko: the computer sent what this phone cannot read: \
+                 {error}"
+            );
+            error.to_string()
+        })?;
+        if !matches!(update, HostUpdate::Setup(_)) {
+            decoded.push(update);
+        }
+    }
+    Ok(decoded)
 }
 
-/// Whether applying `update` mutates durable replica state that should be
-/// persisted to `replica.cbor`.
+/// Decodes [`HostUpdate`]s carried by `down` in application order, returning
+/// an empty list if any inner payload fails to decode.
+pub fn updates(down: Down) -> Vec<HostUpdate> {
+    decode_down(down).unwrap_or_default()
+}
+
+/// Whether applying `update` mutates durable offline replica state
+/// (`Synced` or cached plugin `views`) that must be persisted to
+/// `replica.cbor`.
+///
+/// Uses an exhaustive `match` so any future [`HostUpdate`] variant forces an
+/// explicit durability classification.
 pub fn persists_replica(update: &HostUpdate) -> bool {
-    matches!(
-        update,
-        HostUpdate::Snapshot(_)
-            | HostUpdate::ClassADelta(_)
-            | HostUpdate::Views { .. }
-            | HostUpdate::Catalog(_)
-            | HostUpdate::History(_)
-            | HostUpdate::Run(_)
-            | HostUpdate::PluginRecord { .. }
-            | HostUpdate::PluginFolded { .. }
-            | HostUpdate::ProjectWorkspace(_)
-    )
+    match update {
+        // Mutates `Synced` or `PersistedReplica::views`:
+        HostUpdate::Event(_)
+        | HostUpdate::Reasoned { .. }
+        | HostUpdate::History(_)
+        | HostUpdate::Run(_)
+        | HostUpdate::Catalog(_)
+        | HostUpdate::QueryResult(_)
+        | HostUpdate::PullRequest { .. }
+        | HostUpdate::PullRequestState { .. }
+        | HostUpdate::PullRequestMerged { .. }
+        | HostUpdate::Forecast { .. }
+        | HostUpdate::Landed { .. }
+        | HostUpdate::RepoForecast { .. }
+        | HostUpdate::Dropped { result: Ok(()), .. }
+        | HostUpdate::LandingQueue { .. }
+        | HostUpdate::LandingFinished(_)
+        | HostUpdate::LandedItself(_)
+        | HostUpdate::HeikoTurn { .. }
+        | HostUpdate::CallEnded { .. }
+        | HostUpdate::BranchCode { .. }
+        | HostUpdate::Steered { .. }
+        | HostUpdate::Resumed { .. }
+        | HostUpdate::Pictures { .. }
+        | HostUpdate::ResumeFailed(_)
+        | HostUpdate::PluginRecord { .. }
+        | HostUpdate::PluginFold { .. }
+        | HostUpdate::PluginFolded { .. }
+        | HostUpdate::Views { .. }
+        | HostUpdate::Titled { .. }
+        | HostUpdate::Repo { .. }
+        | HostUpdate::BranchKept(_)
+        | HostUpdate::Snapshot(_)
+        | HostUpdate::Ui(_)
+        | HostUpdate::UiState(_)
+        | HostUpdate::ClassADelta(_)
+        | HostUpdate::MerklePut { .. }
+        | HostUpdate::ProjectWorkspace(_) => true,
+
+        // Ephemeral UI notifications, transient RPC answers, or host-only
+        // updates that do not mutate `PersistedReplica`:
+        HostUpdate::Alert { .. }
+        | HostUpdate::Stopped(_)
+        | HostUpdate::LandingPreview { .. }
+        | HostUpdate::Dropped { result: Err(_), .. }
+        | HostUpdate::Picture { .. }
+        | HostUpdate::PluginReply { .. }
+        | HostUpdate::Called { .. }
+        | HostUpdate::PluginFetched { .. }
+        | HostUpdate::Setup(_)
+        | HostUpdate::MerkleReply { .. }
+        | HostUpdate::RootHeartbeat(_)
+        | HostUpdate::ProjectWorkspaceFileDiff { .. } => false,
+    }
 }
 
 /// Identifies the session or pairing generation that produced an asynchronous
@@ -699,9 +758,9 @@ mod session_flow {
         SessionFailure,
         TRIES,
         computer_of,
+        decode_down,
         persists_replica,
         retry_backoff,
-        updates,
     };
     use crate::{
         pairing::{PairStep, PairingUpdate},
@@ -868,12 +927,16 @@ mod session_flow {
             self.commands.push(DriverCommand::WaitRetry { from, delay });
         }
 
+        /// Applies `down` to the session, returning `Err(reason)` if a
+        /// numbered frame (`Down::Snapshot` or `Down::Message`) contained an
+        /// unreadable inner payload so the caller can abort and recover
+        /// without advancing `last_seq`.
         fn on_down(
             &mut self,
             last_seq: &mut Option<FeedCursor>,
             cursor: Option<FeedCursor>,
             down: Down,
-        ) {
+        ) -> Result<(), String> {
             if let Down::Ack { up } = down {
                 self.outbox.taken(up);
                 self.commands.push(DriverCommand::SaveOutbox {
@@ -883,9 +946,44 @@ mod session_flow {
                 self.outs.push(RemoteOut::Pairing(PairingUpdate::Unsent(
                     self.outbox.len(),
                 )));
-                return;
+                return Ok(());
             }
-            for update in updates(down) {
+            let is_snapshot = matches!(down, Down::Snapshot { .. });
+            let decoded = match decode_down(down) {
+                Ok(decoded) => decoded,
+                Err(error) => {
+                    // Unnumbered transient replies do not affect the replay
+                    // cursor; numbered frames must NOT advance `last_seq` or
+                    // apply partial snapshot bodies.
+                    if cursor.is_some() {
+                        return Err(error);
+                    }
+                    return Ok(());
+                }
+            };
+            // Guard against advancing `last_seq` past a sequence gap on the
+            // same feed (snapshots establish a fresh baseline).
+            if let Some(next_cursor) = cursor {
+                if !is_snapshot
+                    && let Some(prev) = *last_seq
+                    && prev.feed == next_cursor.feed
+                    && next_cursor.seq > prev.seq.saturating_add(1)
+                {
+                    return Err(format!(
+                        "received sequence {} after {} (gap in feed)",
+                        next_cursor.seq, prev.seq
+                    ));
+                }
+                if is_snapshot
+                    || last_seq.is_none_or(|prev| {
+                        prev.feed != next_cursor.feed
+                            || next_cursor.seq > prev.seq
+                    })
+                {
+                    *last_seq = Some(next_cursor);
+                }
+            }
+            for update in decoded {
                 match update {
                     HostUpdate::RootHeartbeat(root) => {
                         self.outs.push(RemoteOut::RootHeartbeat(root));
@@ -915,9 +1013,33 @@ mod session_flow {
                     }
                 }
             }
-            if let Some(cursor) = cursor {
-                *last_seq = Some(cursor);
-            }
+            Ok(())
+        }
+
+        fn on_unreadable_down(
+            &mut self,
+            credentials: &Credentials,
+            tries: u32,
+            error: &str,
+            from: From,
+            delay: Duration,
+        ) {
+            let reason = format!(
+                "This phone could not read an update from {} ({error}). \
+                 Update heiko on both devices if this keeps happening.",
+                credentials.host
+            );
+            self.commands.push(DriverCommand::AbortSession);
+            self.outs.push(RemoteOut::Pairing(PairingUpdate::Rejected {
+                computer: computer_of(credentials),
+                tries,
+                reason: reason.clone(),
+            }));
+            self.outs.push(RemoteOut::Alert {
+                title: "Could not read an update from the computer".into(),
+                message: reason,
+            });
+            self.commands.push(DriverCommand::WaitRetry { from, delay });
         }
 
         fn on_disconnected(&mut self, from: From, delay: Duration) {
@@ -1054,7 +1176,24 @@ mod session_flow {
                     if *from != From::Session(self.generation) {
                         return Handled;
                     }
-                    context.on_down(last_seq, *cursor, down.clone());
+                    if let Err(error) =
+                        context.on_down(last_seq, *cursor, down.clone())
+                    {
+                        *failures += 1;
+                        let delay = retry_backoff(*failures);
+                        context.on_unreadable_down(
+                            credentials,
+                            *failures,
+                            &error,
+                            From::Session(self.generation),
+                            delay,
+                        );
+                        return Transition(SessionState::backing_off(
+                            credentials.clone(),
+                            *failures,
+                            *last_seq,
+                        ));
+                    }
                     Handled
                 }
                 SessionInput::Disconnected { from } => {

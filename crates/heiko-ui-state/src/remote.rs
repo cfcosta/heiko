@@ -29,6 +29,7 @@ pub use self::{
         SessionState,
         TRIES,
         computer_of,
+        decode_down,
         failure_message,
         persists_replica,
         reconnect_failure_message,
@@ -219,10 +220,7 @@ mod tests {
                     .unwrap();
             let up = outbox.push(body);
             expected_pending.push(up.clone());
-            writer.save_and_send(
-                outbox.clone(),
-                Some((tx.clone(), vec![up.clone()])),
-            );
+            writer.save_and_send(outbox.clone(), Some((1, tx.clone())));
             let sent = rx
                 .recv_timeout(Duration::from_secs(2))
                 .expect("timed out waiting for Up");
@@ -303,7 +301,7 @@ mod tests {
         let up = outbox.push(body);
         let (tx, rx) = std::sync::mpsc::channel();
 
-        writer.save_and_send(outbox.clone(), Some((tx, vec![up.clone()])));
+        writer.save_and_send(outbox.clone(), Some((1, tx)));
 
         // Wait until the worker has entered `store`, then verify nothing has
         // been transmitted or committed yet.
@@ -377,10 +375,7 @@ mod tests {
         // First write fails: no transmission, nothing written to disk.
         let up1 = outbox
             .push(heiko_remote::Payload::encode_wire(&"first-try").unwrap());
-        writer.save_and_send(
-            outbox.clone(),
-            Some((tx.clone(), vec![up1.clone()])),
-        );
+        writer.save_and_send(outbox.clone(), Some((1, tx.clone())));
         assert_eq!(
             attempt_done_rx
                 .recv_timeout(Duration::from_secs(2))
@@ -399,10 +394,7 @@ mod tests {
         // Second write succeeds: commits both pending frames and transmits.
         let up2 = outbox
             .push(heiko_remote::Payload::encode_wire(&"second-try").unwrap());
-        writer.save_and_send(
-            outbox.clone(),
-            Some((tx, vec![up1.clone(), up2.clone()])),
-        );
+        writer.save_and_send(outbox.clone(), Some((1, tx)));
         assert_eq!(
             attempt_done_rx
                 .recv_timeout(Duration::from_secs(2))
@@ -428,6 +420,573 @@ mod tests {
         assert!(matches!(next, heiko_remote::Up::Up { id: 3, .. }));
 
         writer.flush();
+    }
+
+    /// Regression for #67: injecting a single outbox write failure on a
+    /// connected phone, recovering the disk, and queueing a second edit must
+    /// transmit both edits in order on the live connection (without requiring
+    /// a reconnect), so a later cumulative ACK can never discard the earlier
+    /// edit.
+    #[test]
+    fn outbox_writer_preserves_earlier_edit_after_write_failure_on_live_connection()
+     {
+        let dir = tempfile::tempdir().unwrap();
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(1)
+            .enable_all()
+            .build()
+            .unwrap();
+        let fail_next = Arc::new(AtomicBool::new(true));
+        let fail_flag = Arc::clone(&fail_next);
+        let save_dir = dir.path().to_owned();
+        let (attempt_tx, attempt_rx) = std::sync::mpsc::channel::<bool>();
+        let mut writer = OutboxWriter::<
+            std::sync::mpsc::Sender<heiko_remote::Up>,
+        >::start_with_store(
+            &runtime,
+            move |snapshot| {
+                let fail_flag = Arc::clone(&fail_flag);
+                let save_dir = save_dir.clone();
+                let attempt_tx = attempt_tx.clone();
+                async move {
+                    if fail_flag.swap(false, Ordering::SeqCst) {
+                        let _ = attempt_tx.send(false);
+                        return Err(std::io::Error::other(
+                            "injected disk failure",
+                        ));
+                    }
+                    let res = snapshot.store_async(&save_dir).await;
+                    let _ = attempt_tx.send(res.is_ok());
+                    res
+                }
+            },
+        );
+
+        let mut outbox = Outbox::load(dir.path());
+        let (tx, rx) = std::sync::mpsc::channel();
+        let conn_id = 7u64;
+
+        // Edit 1: disk write fails; must NOT be transmitted yet.
+        let body1 = heiko_remote::Payload::encode_wire(&"edit-1").unwrap();
+        outbox.push(body1.clone());
+        writer.save_and_send(outbox.clone(), Some((conn_id, tx.clone())));
+        assert!(
+            !attempt_rx.recv_timeout(Duration::from_secs(2)).unwrap(),
+            "first save should fail"
+        );
+        assert!(
+            rx.try_recv().is_err(),
+            "edit 1 must not be sent before durable outbox write"
+        );
+
+        // Disk recovers. Edit 2 arrives on the same live connection.
+        let body2 = heiko_remote::Payload::encode_wire(&"edit-2").unwrap();
+        outbox.push(body2.clone());
+        writer.save_and_send(outbox.clone(), Some((conn_id, tx.clone())));
+        assert!(
+            attempt_rx.recv_timeout(Duration::from_secs(2)).unwrap(),
+            "second save should succeed"
+        );
+
+        // Both edits must arrive on the live connection in strict order.
+        let first = rx
+            .recv_timeout(Duration::from_secs(2))
+            .expect("edit 1 must be transmitted once disk recovers");
+        let second = rx
+            .recv_timeout(Duration::from_secs(2))
+            .expect("edit 2 must be transmitted after edit 1");
+        assert_eq!(first, heiko_remote::Up::Up { id: 1, body: body1 });
+        assert_eq!(second, heiko_remote::Up::Up { id: 2, body: body2 });
+        assert!(rx.try_recv().is_err(), "no duplicate frames");
+
+        writer.flush();
+    }
+
+    /// Property test for #67: under arbitrary interleaved edits, transient
+    /// disk write failures, cumulative host ACKs (only for frames the host
+    /// actually received), and connection changes, every pushed edit reaches
+    /// the host in strict ascending order without ever being silently pruned
+    /// by a later ACK.
+    #[hegel::test(test_cases = 200)]
+    fn outbox_select_unsent_never_skips_earlier_edit_after_write_failure(
+        tc: hegel::TestCase,
+    ) {
+        use hegel::generators as gs;
+
+        let mut outbox = Outbox::with_replica(ReplicaId::from_bytes([42; 16]));
+        let mut sent_through: Option<(u64, u64)> = None;
+        let mut conn_id = 1u64;
+        let mut host_received: Vec<u64> = Vec::new();
+        let mut pushed_ids: Vec<u64> = Vec::new();
+        let steps = tc.draw(gs::integers::<usize>().min_value(2).max_value(30));
+
+        for step in 0..steps {
+            match tc.draw(gs::integers::<u8>().max_value(3)) {
+                // Push edit; disk save either succeeds or fails transiently.
+                0 | 1 => {
+                    let body =
+                        heiko_remote::Payload::encode_wire(&(step as u64))
+                            .unwrap();
+                    let up = outbox.push(body);
+                    let id = up.id().expect("durable Up has id");
+                    pushed_ids.push(id);
+                    let disk_ok = tc.draw(gs::booleans());
+                    if disk_ok {
+                        let batch = driver::select_unsent_for_conn(
+                            &outbox,
+                            conn_id,
+                            &mut sent_through,
+                        );
+                        for frame in batch {
+                            let fid = frame.id().expect("durable Up has id");
+                            // On a single connection, every newly sent frame
+                            // must be strictly greater than anything previously
+                            // received by the host (no gaps!).
+                            if let Some(&last_host) = host_received.last() {
+                                if fid > last_host {
+                                    assert_eq!(
+                                        fid,
+                                        last_host + 1,
+                                        "skipped unsent edit between \
+                                         {last_host} and {fid}"
+                                    );
+                                }
+                            } else {
+                                assert_eq!(
+                                    fid, 1,
+                                    "first frame reaching host must be 1, got {fid}"
+                                );
+                            }
+                            if !host_received.contains(&fid) {
+                                host_received.push(fid);
+                            }
+                        }
+                    }
+                }
+                // Host cumulatively ACKs up to the highest frame it actually received.
+                2 => {
+                    if let Some(&ack_id) = host_received.last() {
+                        outbox.taken(ack_id);
+                    }
+                }
+                // Reconnect on a fresh connection id.
+                _ => {
+                    conn_id += 1;
+                    sent_through = None;
+                }
+            }
+        }
+
+        // Final recovery save on the live connection must deliver every
+        // remaining pushed edit in exact order.
+        for frame in
+            driver::select_unsent_for_conn(&outbox, conn_id, &mut sent_through)
+        {
+            let fid = frame.id().expect("durable Up has id");
+            if !host_received.contains(&fid) {
+                host_received.push(fid);
+            }
+        }
+        assert_eq!(host_received, pushed_ids);
+    }
+
+    /// Regression for #64: delivering valid seq N, an outer-valid but
+    /// unreadable numbered payload N+1, then a valid payload N+2 must NOT
+    /// advance the replay cursor past N (reconnect must resume from N, never
+    /// claiming N+1 or N+2 were applied) and must surface an actionable
+    /// incompatibility error.
+    #[test]
+    fn unreadable_numbered_update_does_not_advance_cursor_past_last_valid() {
+        let feed = ReplicaId::from_bytes([7; 16]);
+        let creds = Credentials {
+            version: 1,
+            host_id: ReplicaId::from_bytes([1; 16]),
+            host: "desk".into(),
+            address: "127.0.0.1:7443".parse().unwrap(),
+            fingerprint: Fingerprint([2; 32]),
+            device: "d".repeat(22),
+            token: "t".repeat(43),
+        };
+        let (mut machine, _) = RemoteMachine::boot(
+            "phone".into(),
+            Some(creds.clone()),
+            Outbox::with_replica(ReplicaId::from_bytes([9; 16])),
+            None,
+        );
+        let session = From::Session(machine.session_gen());
+        machine.handle(MachineEvent::SessionConnected {
+            from: session,
+            conn_id: 1,
+            executed: DotContext::new(),
+        });
+
+        // Seq 10: valid numbered update.
+        let valid_n = heiko_remote::Payload::encode_wire(
+            &crate::update::HostUpdate::Snapshot(Box::default()),
+        )
+        .unwrap();
+        let step_n = machine.handle(MachineEvent::SessionDown {
+            from: session,
+            cursor: Some(heiko_remote::FeedCursor { feed, seq: 10 }),
+            down: heiko_remote::Down::Snapshot {
+                seq: 10,
+                bodies: vec![valid_n],
+            },
+        });
+        assert!(step_n.outs.iter().any(|o| matches!(
+            o,
+            RemoteOut::Host(crate::update::HostUpdate::Snapshot(_))
+        )));
+        assert_eq!(
+            machine.last_cursor(),
+            Some(heiko_remote::FeedCursor { feed, seq: 10 })
+        );
+
+        // Seq 11: outer-valid Down::Message with unreadable inner CBOR payload.
+        let bad_payload = heiko_remote::Payload::new(vec![0xff, 0xfe, 0xfd]);
+        let step_bad = machine.handle(MachineEvent::SessionDown {
+            from: session,
+            cursor: Some(heiko_remote::FeedCursor { feed, seq: 11 }),
+            down: heiko_remote::Down::Message {
+                seq: 11,
+                body: bad_payload,
+            },
+        });
+        assert_eq!(
+            machine.last_cursor(),
+            Some(heiko_remote::FeedCursor { feed, seq: 10 }),
+            "cursor must not advance past unreadable seq 11"
+        );
+        assert!(
+            step_bad
+                .commands
+                .iter()
+                .any(|c| matches!(c, DriverCommand::AbortSession)),
+            "unreadable numbered update must abort the live connection"
+        );
+        assert!(
+            step_bad
+                .outs
+                .iter()
+                .any(|o| matches!(o, RemoteOut::Alert { .. })),
+            "unreadable numbered update must surface an actionable alert"
+        );
+        assert!(
+            matches!(machine.session_state(), SessionState::BackingOff { .. }),
+            "machine must transition to BackingOff for defined recovery"
+        );
+
+        // Seq 12: valid numbered update arriving right after must be ignored
+        // and must NOT advance the cursor to 12.
+        let valid_n2 = heiko_remote::Payload::encode_wire(
+            &crate::update::HostUpdate::Titled {
+                run: heiko_agent::tool::RunId("r1".into()),
+                title: "after gap".into(),
+            },
+        )
+        .unwrap();
+        let step_n2 = machine.handle(MachineEvent::SessionDown {
+            from: session,
+            cursor: Some(heiko_remote::FeedCursor { feed, seq: 12 }),
+            down: heiko_remote::Down::Message {
+                seq: 12,
+                body: valid_n2,
+            },
+        });
+        assert!(step_n2.is_empty());
+        assert_eq!(
+            machine.last_cursor(),
+            Some(heiko_remote::FeedCursor { feed, seq: 10 }),
+            "cursor must remain at seq 10 after seq 12"
+        );
+
+        // Reconnect must request resume from seq 10 (never 11 or 12).
+        let retry =
+            machine.handle(MachineEvent::SessionRetryReady { from: session });
+        assert!(
+            retry.commands.iter().any(|c| matches!(
+                c,
+                DriverCommand::ConnectSession { last_seq, .. }
+                    if *last_seq == Some(heiko_remote::FeedCursor { feed, seq: 10 })
+            )),
+            "reconnect must resume from seq 10, got {:?}",
+            retry.commands
+        );
+    }
+
+    /// Regression for #64: a failed or partially unreadable snapshot must NOT
+    /// apply partial bodies or set a resume cursor.
+    #[test]
+    fn incomplete_or_unreadable_snapshot_never_sets_resume_cursor() {
+        let feed = ReplicaId::from_bytes([8; 16]);
+        let creds = Credentials {
+            version: 1,
+            host_id: ReplicaId::from_bytes([1; 16]),
+            host: "desk".into(),
+            address: "127.0.0.1:7443".parse().unwrap(),
+            fingerprint: Fingerprint([2; 32]),
+            device: "d".repeat(22),
+            token: "t".repeat(43),
+        };
+        let (mut machine, _) = RemoteMachine::boot(
+            "phone".into(),
+            Some(creds),
+            Outbox::with_replica(ReplicaId::from_bytes([9; 16])),
+            None,
+        );
+        let session = From::Session(machine.session_gen());
+        machine.handle(MachineEvent::SessionConnected {
+            from: session,
+            conn_id: 1,
+            executed: DotContext::new(),
+        });
+
+        let good_body = heiko_remote::Payload::encode_wire(
+            &crate::update::HostUpdate::Snapshot(Box::default()),
+        )
+        .unwrap();
+        let bad_body = heiko_remote::Payload::new(vec![0xff, 0x00, 0xaa]);
+        let step = machine.handle(MachineEvent::SessionDown {
+            from: session,
+            cursor: Some(heiko_remote::FeedCursor { feed, seq: 5 }),
+            down: heiko_remote::Down::Snapshot {
+                seq: 5,
+                bodies: vec![good_body, bad_body],
+            },
+        });
+        assert!(
+            !step.outs.iter().any(|o| matches!(o, RemoteOut::Host(_))),
+            "partial snapshot bodies must not be applied"
+        );
+        assert_eq!(
+            machine.last_cursor(),
+            None,
+            "failed snapshot must not set a resume cursor"
+        );
+    }
+
+    /// Property test for #64: across arbitrary sequences of valid and
+    /// unreadable numbered frames on a feed, `last_cursor()` is always equal
+    /// to the highest contiguous prefix of valid updates applied and never
+    /// advances past the first unreadable frame.
+    #[hegel::test(test_cases = 150)]
+    fn replay_cursor_never_advances_past_unreadable_numbered_frame(
+        tc: hegel::TestCase,
+    ) {
+        use hegel::generators as gs;
+
+        let feed = ReplicaId::from_bytes([11; 16]);
+        let creds = Credentials {
+            version: 1,
+            host_id: ReplicaId::from_bytes([1; 16]),
+            host: "desk".into(),
+            address: "127.0.0.1:7443".parse().unwrap(),
+            fingerprint: Fingerprint([2; 32]),
+            device: "d".repeat(22),
+            token: "t".repeat(43),
+        };
+        let (mut machine, _) = RemoteMachine::boot(
+            "phone".into(),
+            Some(creds),
+            Outbox::with_replica(ReplicaId::from_bytes([9; 16])),
+            None,
+        );
+        let session = From::Session(machine.session_gen());
+        machine.handle(MachineEvent::SessionConnected {
+            from: session,
+            conn_id: 1,
+            executed: DotContext::new(),
+        });
+
+        let flags: Vec<bool> =
+            tc.draw(gs::vecs(gs::booleans()).min_size(1).max_size(15));
+        let mut expected_cursor: Option<heiko_remote::FeedCursor> = None;
+        let mut hit_unreadable = false;
+
+        for (idx, is_valid) in flags.into_iter().enumerate() {
+            let seq = (idx as u64) + 1;
+            let cursor = heiko_remote::FeedCursor { feed, seq };
+            let body = if is_valid {
+                heiko_remote::Payload::encode_wire(
+                    &crate::update::HostUpdate::Titled {
+                        run: heiko_agent::tool::RunId(
+                            format!("r-{seq}").into(),
+                        ),
+                        title: format!("t-{seq}"),
+                    },
+                )
+                .unwrap()
+            } else {
+                heiko_remote::Payload::new(vec![0xff, 0xfe, seq as u8])
+            };
+            machine.handle(MachineEvent::SessionDown {
+                from: session,
+                cursor: Some(cursor),
+                down: heiko_remote::Down::Message { seq, body },
+            });
+            if !hit_unreadable {
+                if is_valid {
+                    expected_cursor = Some(cursor);
+                } else {
+                    hit_unreadable = true;
+                }
+            }
+            assert_eq!(
+                machine.last_cursor(),
+                expected_cursor,
+                "cursor diverged at seq {seq} (is_valid={is_valid}, hit_unreadable={hit_unreadable})"
+            );
+        }
+    }
+
+    /// Regression for #66: live incremental run changes (`HostUpdate::Event`
+    /// streaming text + terminal `Done`, and `HostUpdate::Titled`) must emit
+    /// `RemoteOut::PersistReplica` so an offline restart retains current
+    /// transcript and terminal state.
+    #[test]
+    fn incremental_run_events_and_titles_request_replica_persistence() {
+        let feed = ReplicaId::from_bytes([12; 16]);
+        let creds = Credentials {
+            version: 1,
+            host_id: ReplicaId::from_bytes([1; 16]),
+            host: "desk".into(),
+            address: "127.0.0.1:7443".parse().unwrap(),
+            fingerprint: Fingerprint([2; 32]),
+            device: "d".repeat(22),
+            token: "t".repeat(43),
+        };
+        let (mut machine, _) = RemoteMachine::boot(
+            "phone".into(),
+            Some(creds),
+            Outbox::with_replica(ReplicaId::from_bytes([9; 16])),
+            None,
+        );
+        let session = From::Session(machine.session_gen());
+        machine.handle(MachineEvent::SessionConnected {
+            from: session,
+            conn_id: 1,
+            executed: DotContext::new(),
+        });
+
+        let run_id = heiko_agent::tool::RunId("run-live".into());
+        let updates = [
+            crate::update::HostUpdate::Event(
+                heiko_agent::event::RunEvent::TextDelta {
+                    run: run_id.clone(),
+                    parent: None,
+                    delta: "hello streamed".into(),
+                },
+            ),
+            crate::update::HostUpdate::Titled {
+                run: run_id.clone(),
+                title: "Streamed Title".into(),
+            },
+            crate::update::HostUpdate::Event(
+                heiko_agent::event::RunEvent::RunEnd {
+                    run: run_id,
+                    parent: None,
+                    stop: heiko_agent::event::StopReason::Stop,
+                    cost: 0.0,
+                },
+            ),
+        ];
+
+        for (i, update) in updates.into_iter().enumerate() {
+            assert!(
+                persists_replica(&update),
+                "expected persists_replica=true for {update:?}"
+            );
+            let seq = (i as u64) + 1;
+            let body = heiko_remote::Payload::encode_wire(&update).unwrap();
+            let step = machine.handle(MachineEvent::SessionDown {
+                from: session,
+                cursor: Some(heiko_remote::FeedCursor { feed, seq }),
+                down: heiko_remote::Down::Message { seq, body },
+            });
+            assert!(
+                step.outs
+                    .iter()
+                    .any(|o| matches!(o, RemoteOut::PersistReplica)),
+                "expected RemoteOut::PersistReplica for {update:?}"
+            );
+        }
+    }
+
+    /// Property test for #66: any `HostUpdate` that mutates `Synced` when
+    /// applied must be classified as `persists_replica(&update) == true`.
+    #[hegel::test(test_cases = 100)]
+    fn any_host_update_mutating_synced_requests_replica_persistence(
+        tc: hegel::TestCase,
+    ) {
+        use hegel::generators as gs;
+        use heiko_agent::{
+            event::{RunEvent, StopReason},
+            tool::RunId,
+        };
+
+        let run_id = RunId("run-1".into());
+        let mut synced = crate::workspace::Synced::default();
+        synced.runs.push(crate::view::RunView::new(
+            run_id.clone(),
+            "Initial",
+            "agent",
+            "model",
+        ));
+        let mut flows = crate::workspace::RunFlows::default();
+        let mut hlc =
+            heiko_crdt::dot::HlcClock::new(ReplicaId::from_bytes([5; 16]));
+
+        let updates_count =
+            tc.draw(gs::integers::<usize>().min_value(1).max_value(10));
+        for i in 0..updates_count {
+            let update = match tc.draw(gs::integers::<u8>().max_value(7)) {
+                0 => crate::update::HostUpdate::Event(RunEvent::TextDelta {
+                    run: run_id.clone(),
+                    parent: None,
+                    delta: format!("tok-{i}"),
+                }),
+                1 => crate::update::HostUpdate::Event(RunEvent::RunEnd {
+                    run: run_id.clone(),
+                    parent: None,
+                    stop: StopReason::Stop,
+                    cost: 0.01,
+                }),
+                2 => crate::update::HostUpdate::Titled {
+                    run: run_id.clone(),
+                    title: format!("Title {i}"),
+                },
+                3 => crate::update::HostUpdate::Reasoned {
+                    run: run_id.clone(),
+                    secs: i as u64 + 1,
+                    answered: true,
+                },
+                4 => crate::update::HostUpdate::Steered {
+                    run: run_id.clone(),
+                    text: format!("steer-{i}"),
+                },
+                5 => crate::update::HostUpdate::BranchKept(run_id.clone()),
+                6 => crate::update::HostUpdate::Alert {
+                    title: "info".into(),
+                    message: "ephemeral".into(),
+                },
+                _ => crate::update::HostUpdate::RootHeartbeat(
+                    heiko_crdt::merkle::RootDigest::default(),
+                ),
+            };
+            let before = synced.clone();
+            synced.apply_update(
+                &mut flows,
+                &mut hlc,
+                1_000 + i as u64,
+                &update,
+            );
+            if synced != before {
+                assert!(
+                    persists_replica(&update),
+                    "update mutated Synced but persists_replica returned false: {update:?}"
+                );
+            }
+        }
     }
 
     #[hegel::test(test_cases = 100)]

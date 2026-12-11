@@ -1231,8 +1231,11 @@ mod tests {
             let ws_roots = ClassBMerkle::root_digests_for_devices(
                 self.ws.synced.clone(),
                 &self.ws.synced.crdt,
-                &DotContext::new(),
-                vec![("phone-1".to_owned(), Default::default())],
+                vec![(
+                    "phone-1".to_owned(),
+                    DotContext::new(),
+                    Default::default(),
+                )],
             );
             assert_eq!(
                 hl_roots, ws_roots,

@@ -340,20 +340,22 @@ impl ClassBMerkle {
     }
 
     /// Computes per-device [`RootDigest`]s sharing a single `catalog`, `runs`,
-    /// and `crdt_state` hash pass across all connected phones, computing only
-    /// each phone's scoped `views` Merkle root individually.
+    /// and `crdt_state` hash pass across all connected phones, computing each
+    /// phone's scoped `intents_ack` and `views` hashes individually so no
+    /// phone sees a false empty frontier or another phone's intent state.
     pub fn root_digests_for_devices(
         synced: Synced,
         crdt: &ClassAState,
-        executed_intents: &DotContext,
-        views_by_device: Vec<(String, BTreeMap<ViewKey, Built>)>,
+        per_device: Vec<(String, DotContext, BTreeMap<ViewKey, Built>)>,
     ) -> Vec<(String, RootDigest)> {
         let base = Self::from_synced_owned(synced, &BTreeMap::new())
-            .root_digest(crdt, executed_intents);
-        views_by_device
+            .root_digest(crdt, &DotContext::new());
+        per_device
             .into_iter()
-            .map(|(device, views)| {
+            .map(|(device, executed_intents, views)| {
                 let mut digest = base;
+                digest.intents_ack = canonical::hash_value(&executed_intents)
+                    .expect("DotContext encodes to canonical CBOR");
                 digest.views = views_merkle_map(&views).root();
                 (device, digest)
             })
