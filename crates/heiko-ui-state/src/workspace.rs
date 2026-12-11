@@ -414,6 +414,9 @@ pub enum WorkspaceEvent {
         project: heiko_ui_plugin::ProjectId,
         file: Option<(String, String)>,
     },
+    /// Manually sync the live model catalogs across all signed-in providers,
+    /// replacing cached catalogs on success and keeping the last cache offline.
+    RefreshModels,
 }
 
 impl WorkspaceEvent {

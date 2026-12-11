@@ -51,6 +51,22 @@ pub fn plan_account(config: &Path) -> Option<AccountId> {
     record.is_signed_in().then_some(id)
 }
 
+/// Async equivalent of [`plan_account`] using `tokio::fs`.
+#[cfg(feature = "host")]
+pub async fn plan_account_async(config: &Path) -> Option<AccountId> {
+    let dir = config.join("openrouter");
+    if !tokio::fs::metadata(&dir)
+        .await
+        .is_ok_and(|meta| meta.is_dir())
+    {
+        return None;
+    }
+    let store = Store::at(dir);
+    let id = store.active_async().await.ok()??;
+    let record = store.load(&id).await.ok()??;
+    record.is_signed_in().then_some(id)
+}
+
 #[cfg(all(test, feature = "host"))]
 #[allow(
     clippy::disallowed_methods,

@@ -8,7 +8,7 @@ pub mod store;
 use std::io;
 
 use serde::Deserialize;
-use serde_json::json;
+use serde_json::{Value, json};
 use thiserror::Error;
 use url::Url;
 
@@ -205,6 +205,71 @@ struct KeyInfoData {
     label: Option<String>,
 }
 
+/// One model entry returned by OpenRouter's `GET /api/v1/models`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OpenRouterModelInfo {
+    pub id: String,
+    pub name: String,
+    pub context_length: Option<u64>,
+    pub max_completion_tokens: Option<u64>,
+    pub supports_reasoning: bool,
+}
+
+/// Parses OpenRouter's `GET /api/v1/models` JSON body (`{"data": [...]}`).
+pub fn parse_models_response(body: &Value) -> Vec<OpenRouterModelInfo> {
+    body.get("data")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|model| {
+            let id = model.get("id")?.as_str()?.trim();
+            if id.is_empty() {
+                return None;
+            }
+            let name = model
+                .get("name")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .unwrap_or(id)
+                .to_owned();
+            let top_provider = model.get("top_provider");
+            let context_length = model
+                .get("context_length")
+                .and_then(Value::as_u64)
+                .filter(|&n| n > 0)
+                .or_else(|| {
+                    top_provider
+                        .and_then(|tp| tp.get("context_length"))
+                        .and_then(Value::as_u64)
+                        .filter(|&n| n > 0)
+                });
+            let max_completion_tokens = top_provider
+                .and_then(|tp| tp.get("max_completion_tokens"))
+                .and_then(Value::as_u64)
+                .filter(|&n| n > 0);
+            let supports_reasoning = model
+                .get("supported_parameters")
+                .and_then(Value::as_array)
+                .is_some_and(|params| {
+                    params.iter().any(|p| {
+                        matches!(
+                            p.as_str(),
+                            Some("reasoning" | "include_reasoning")
+                        )
+                    })
+                });
+            Some(OpenRouterModelInfo {
+                id: id.to_owned(),
+                name,
+                context_length,
+                max_completion_tokens,
+                supports_reasoning,
+            })
+        })
+        .collect()
+}
+
 /// OpenRouter OAuth PKCE authenticator and account store wrapper.
 #[derive(Debug, Clone)]
 pub struct OpenRouterAuth<D: Dialer = Tls> {
@@ -330,6 +395,32 @@ impl<D: Dialer> OpenRouterAuth<D> {
         Ok(record.api_key)
     }
 
+    /// Lists models from OpenRouter's `GET /api/v1/models` endpoint using
+    /// `account`'s saved API key.
+    pub async fn models(
+        &self,
+        account: &AccountId,
+    ) -> Result<Vec<OpenRouterModelInfo>, AuthError> {
+        let key = self.api_key(account).await?;
+        let base = self.endpoints.api_base_url.as_str().trim_end_matches('/');
+        let url = Url::parse(&format!("{base}/models"))
+            .map_err(|e| AuthError::InvalidResponse(e.to_string()))?;
+        let req = Request::get(url)
+            .bearer(&key)
+            .header("HTTP-Referer", APP_REFERER)
+            .header("X-Title", APP_TITLE);
+        let resp = http::send(&self.dialer, &req).await?;
+        if !resp.is_success() {
+            return Err(AuthError::ExchangeRejected {
+                status: resp.status,
+                message: resp.text(),
+            });
+        }
+        let body: Value = serde_json::from_slice(&resp.body)
+            .map_err(|e| AuthError::InvalidResponse(e.to_string()))?;
+        Ok(parse_models_response(&body))
+    }
+
     /// Removes `account` from the local store and updates the active account.
     pub async fn sign_out(&self, account: &AccountId) -> Result<(), AuthError> {
         self.store.remove(account).await?;
@@ -345,5 +436,60 @@ impl<D: Dialer> OpenRouterAuth<D> {
             self.store.set_active(next.as_ref()).await?;
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parse_models_response_extracts_metadata_and_reasoning_support() {
+        let body = json!({
+            "data": [
+                {
+                    "id": "anthropic/claude-opus-4.6",
+                    "name": "Anthropic: Claude Opus 4.6",
+                    "context_length": 1_000_000,
+                    "top_provider": {
+                        "context_length": 1_000_000,
+                        "max_completion_tokens": 64_000
+                    },
+                    "supported_parameters": ["tools", "reasoning"]
+                },
+                {
+                    "id": "qwen/qwen3-coder",
+                    "name": "",
+                    "top_provider": {
+                        "context_length": 262_144
+                    },
+                    "supported_parameters": ["tools"]
+                },
+                {
+                    "id": "   ",
+                    "name": "Ignored empty id"
+                }
+            ]
+        });
+        let parsed = parse_models_response(&body);
+        assert_eq!(
+            parsed,
+            vec![
+                OpenRouterModelInfo {
+                    id: "anthropic/claude-opus-4.6".into(),
+                    name: "Anthropic: Claude Opus 4.6".into(),
+                    context_length: Some(1_000_000),
+                    max_completion_tokens: Some(64_000),
+                    supports_reasoning: true,
+                },
+                OpenRouterModelInfo {
+                    id: "qwen/qwen3-coder".into(),
+                    name: "qwen/qwen3-coder".into(),
+                    context_length: Some(262_144),
+                    max_completion_tokens: None,
+                    supports_reasoning: false,
+                },
+            ]
+        );
     }
 }

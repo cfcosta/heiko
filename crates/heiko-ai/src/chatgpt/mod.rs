@@ -71,7 +71,10 @@ pub use store::{
 use tokio::sync::Mutex;
 use url::Url;
 
-use crate::http::{self, Dialer, Request, Tls};
+use crate::{
+    http::{self, Dialer, Request, Tls},
+    responses::request::ReasoningEffort,
+};
 
 /// OpenAI's issuer.
 pub const ISSUER: &str = "https://auth.openai.com";
@@ -202,6 +205,13 @@ pub struct ModelInfo {
     pub slug: String,
     /// What a picker shows.
     pub display_name: String,
+    /// Context window in tokens when reported by the API.
+    pub context_window: Option<u64>,
+    /// Supported reasoning efforts when reported by the API, in server order
+    /// without duplicates.
+    pub supported_reasoning_levels: Vec<ReasoningEffort>,
+    /// Default reasoning effort when reported by the API.
+    pub default_reasoning_level: Option<ReasoningEffort>,
 }
 
 /// The models a `GET /v1/models` body lists for display: those with
@@ -217,9 +227,45 @@ pub fn listed_models(body: &Value) -> Vec<ModelInfo> {
             let display_name = model
                 .get("display_name")
                 .and_then(Value::as_str)
+                .filter(|name| !name.trim().is_empty())
                 .unwrap_or(&slug)
                 .to_owned();
-            Some(ModelInfo { slug, display_name })
+            let context_window = [
+                "context_window",
+                "effective_context_window",
+                "max_context_length",
+            ]
+            .into_iter()
+            .find_map(|key| model.get(key).and_then(Value::as_u64))
+            .filter(|&n| n > 0);
+            let mut supported_reasoning_levels = Vec::new();
+            if let Some(levels) = model
+                .get("supported_reasoning_levels")
+                .and_then(Value::as_array)
+            {
+                for item in levels {
+                    let raw = item
+                        .as_str()
+                        .or_else(|| item.get("effort").and_then(Value::as_str));
+                    if let Some(effort) = raw.and_then(ReasoningEffort::parse)
+                        && !supported_reasoning_levels.contains(&effort)
+                    {
+                        supported_reasoning_levels.push(effort);
+                    }
+                }
+            }
+            let default_reasoning_level =
+                ["default_reasoning_level", "default_reasoning_effort"]
+                    .into_iter()
+                    .find_map(|key| model.get(key).and_then(Value::as_str))
+                    .and_then(ReasoningEffort::parse);
+            Some(ModelInfo {
+                slug,
+                display_name,
+                context_window,
+                supported_reasoning_levels,
+                default_reasoning_level,
+            })
         })
         .collect()
 }
@@ -774,9 +820,24 @@ mod tests {
     #[test]
     fn only_listed_models_stay_in_order() {
         let body = json!({"models": [
-            {"slug": "b", "display_name": "B", "visibility": "list"},
+            {
+                "slug": "b",
+                "display_name": "B",
+                "visibility": "list",
+                "context_window": 400_000,
+                "supported_reasoning_levels": [
+                    {"effort": "low", "description": "Fast"},
+                    {"effort": "high", "description": "Deep"},
+                    {"effort": "low", "description": "Duplicate"},
+                ],
+                "default_reasoning_level": "medium",
+            },
             {"slug": "hidden", "display_name": "H", "visibility": "hide"},
-            {"slug": "a", "visibility": "list"},
+            {
+                "slug": "a",
+                "visibility": "list",
+                "supported_reasoning_levels": ["minimal", "xhigh"],
+            },
             {"display_name": "no slug", "visibility": "list"},
         ]});
         assert_eq!(
@@ -784,11 +845,23 @@ mod tests {
             vec![
                 ModelInfo {
                     slug: "b".into(),
-                    display_name: "B".into()
+                    display_name: "B".into(),
+                    context_window: Some(400_000),
+                    supported_reasoning_levels: vec![
+                        ReasoningEffort::Low,
+                        ReasoningEffort::High,
+                    ],
+                    default_reasoning_level: Some(ReasoningEffort::Medium),
                 },
                 ModelInfo {
                     slug: "a".into(),
-                    display_name: "a".into()
+                    display_name: "a".into(),
+                    context_window: None,
+                    supported_reasoning_levels: vec![
+                        ReasoningEffort::Minimal,
+                        ReasoningEffort::Xhigh,
+                    ],
+                    default_reasoning_level: None,
                 },
             ]
         );

@@ -260,8 +260,30 @@ pub(crate) fn page_shell(
     body: El,
     t: &Theme,
 ) -> El {
+    page_shell_with_action(layout, title, None, body, t)
+}
+
+pub(crate) fn page_shell_with_action(
+    layout: ShellLayout,
+    title: &str,
+    action: Option<El>,
+    body: El,
+    t: &Theme,
+) -> El {
     let pad_x = if layout.is_phone() { sp(4.0) } else { sp(6.0) };
     let pad_y = if layout.is_phone() { sp(4.0) } else { sp(5.0) };
+
+    let header = match action {
+        Some(el) => row()
+            .w_full()
+            .min_w(0.0)
+            .center_y()
+            .justify_between()
+            .gap(sp(2.0))
+            .child(pieces::page_title(title, layout.is_phone(), t))
+            .child(el),
+        None => pieces::page_title(title, layout.is_phone(), t),
+    };
 
     col()
         .w_full()
@@ -278,7 +300,7 @@ pub(crate) fn page_shell(
                 .px(pad_x)
                 .py(pad_y)
                 .gap(sp(4.0))
-                .child(pieces::page_title(title, layout.is_phone(), t))
+                .child(header)
                 .child(hairline(t.hairline).w_full())
                 .child(body),
         )
@@ -2483,7 +2505,34 @@ fn models_screen(s: &RuneShellState, layout: ShellLayout, t: &Theme) -> El {
         );
     }
 
-    page_shell(layout, "Models and accounts", rows, t)
+    let refresh_btn = row()
+        .key("models-refresh")
+        .role("button")
+        .label("Refresh models")
+        .focusable(true)
+        .h(size::BUTTON_SMALL)
+        .px(sp(3.0))
+        .center_y()
+        .radius(radius::CONTROL)
+        .fill(t.card)
+        .border(size::LINE, t.border)
+        .cursor(Cursor::Pointer)
+        .on_press(|state: &mut RuneShellState| {
+            if state.workspace_backed {
+                state
+                    .pending_workspace_events
+                    .push(heiko_ui_state::WorkspaceEvent::RefreshModels);
+            }
+        })
+        .child(text("Refresh").font(text_style(Type::LABEL)).color(t.text));
+
+    page_shell_with_action(
+        layout,
+        "Models and accounts",
+        Some(refresh_btn),
+        rows,
+        t,
+    )
 }
 
 fn plugin_page_screen(

@@ -5,7 +5,64 @@
 
 use super::*;
 
+/// Outcome of syncing live model catalogs across all signed-in providers.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ModelSyncReport {
+    /// True if at least one provider's model catalog changed.
+    pub changed: bool,
+    /// `(provider_id, error_message)` for providers whose live sync failed
+    /// (their cached catalog was left untouched).
+    pub errors: Vec<(String, String)>,
+}
+
 impl Host {
+    /// Syncs live model catalogs across all registered providers concurrently.
+    ///
+    /// Passes all user-configured/saved model IDs (agent defaults and hidden
+    /// models) so filtered providers like OpenRouter can refresh metadata for
+    /// user-referenced models too. Broadcasts a catalog update whenever any
+    /// provider's model list changes.
+    pub async fn sync_models(&self) -> ModelSyncReport {
+        let saved_ids: Vec<String> = {
+            let settings = self.settings.lock().expect("not poisoned");
+            let mut ids: Vec<String> = settings
+                .defaults
+                .iter()
+                .map(|(_, choice)| choice.model.clone())
+                .filter(|id| !id.is_empty())
+                .collect();
+            for hidden in &settings.hidden {
+                if !hidden.is_empty() && !ids.contains(hidden) {
+                    ids.push(hidden.clone());
+                }
+            }
+            ids
+        };
+        let providers = self.providers();
+        let results = futures_util::future::join_all(
+            providers.into_iter().map(|(id, provider)| {
+                let saved = saved_ids.clone();
+                async move {
+                    let res = provider.sync_models(&saved).await;
+                    (id, res)
+                }
+            }),
+        )
+        .await;
+        let mut report = ModelSyncReport::default();
+        for (id, res) in results {
+            match res {
+                Ok(true) => report.changed = true,
+                Ok(false) => {}
+                Err(error) => report.errors.push((id, error)),
+            }
+        }
+        if report.changed {
+            self.catalog_changed();
+        }
+        report
+    }
+
     /// Why a provider last stopped a run, in its words, while runs use
     /// it: a usage limit, a sign-in it no longer takes, a restriction.
     pub fn stopped(&self) -> Option<heiko_ui_plugin::provider::Stopped> {

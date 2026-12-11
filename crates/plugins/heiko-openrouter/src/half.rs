@@ -2,8 +2,10 @@
 //! stateless Responses API client from saved OAuth PKCE sign-ins.
 
 use std::{
+    collections::{HashMap, HashSet},
     path::PathBuf,
     sync::{Arc, Mutex},
+    time::Duration,
 };
 
 use heiko_agent::plugin::Plugin;
@@ -16,6 +18,7 @@ use heiko_ai::{
         Loopback,
         OpenRouter,
         OpenRouterAuth,
+        OpenRouterModelInfo,
         SignedIn,
         Store,
         parse_callback,
@@ -30,8 +33,12 @@ use heiko_ui_plugin::{
     PluginInfo,
     RunCtx,
     provider::{
+        DEFAULT_REASONING_EFFORTS,
         Lapse,
+        MODEL_CACHE_FILE,
+        ModelCatalogCache,
         ModelOption,
+        ModelTier,
         OAUTH_CANCELLED,
         OAuthSignInTracker,
         PROVIDER,
@@ -39,6 +46,7 @@ use heiko_ui_plugin::{
         StopAction,
         Stopped,
         StoppingRecovery,
+        SyncModels,
         refusal_stopped,
     },
     slots::Fills,
@@ -125,11 +133,16 @@ impl Host {
                     account: signed_in.account.label,
                 },
             };
+            let signed_in_ok = matches!(next, SignIn::Connected { .. });
             provider.clear_client();
+            provider.catalog.clear_ram();
             if !state.finish(number, next) {
                 return;
             }
             cx.refresh();
+            if signed_in_ok && let Ok(true) = provider.sync_models(&[]).await {
+                cx.refresh();
+            }
         });
         Ok(())
     }
@@ -144,6 +157,7 @@ impl Host {
         let auth = OpenRouterAuth::new(store);
         auth.sign_out(&account).await.map_err(|e| e.to_string())?;
         self.provider.clear_client();
+        self.provider.catalog.clear_ram();
         self.state.reset(SignIn::None);
         self.cx.refresh();
         Ok(())
@@ -151,7 +165,15 @@ impl Host {
 
     async fn switch(&self, account: &str) -> Result<(), String> {
         self.provider.switch_account(&self.state, account).await?;
+        self.provider.catalog.clear_ram();
         self.cx.refresh();
+        let provider = self.provider.clone();
+        let cx = self.cx.clone();
+        self.cx.runtime.spawn(async move {
+            if let Ok(true) = provider.sync_models(&[]).await {
+                cx.refresh();
+            }
+        });
         Ok(())
     }
 }
@@ -236,21 +258,33 @@ impl HostHalf for OpenRouterHost {
     }
 }
 
+const SYNC_TIMEOUT: Duration = Duration::from_secs(15);
+const DEFAULT_OPENROUTER_CONTEXT: u64 = 128_000;
+
 struct Plan {
     config: Option<PathBuf>,
     client: Mutex<Option<(AccountId, OpenRouter)>>,
+    catalog: ModelCatalogCache,
 }
 
 impl Plan {
     fn new(config: Option<PathBuf>) -> Self {
+        let cache_path = config
+            .as_ref()
+            .map(|c| c.join("openrouter").join(MODEL_CACHE_FILE));
         Self {
             config,
             client: Mutex::new(None),
+            catalog: ModelCatalogCache::new(cache_path),
         }
     }
 
     fn account(&self) -> Option<AccountId> {
         plan_account(self.config.as_deref()?)
+    }
+
+    async fn account_async(&self) -> Option<AccountId> {
+        crate::plan_account_async(self.config.as_deref()?).await
     }
 
     fn clear_client(&self) {
@@ -374,10 +408,10 @@ impl Provider for Plan {
     }
 
     fn models(&self) -> Vec<ModelOption> {
-        if self.account().is_none() {
+        let Some(account) = self.account() else {
             return Vec::new();
-        }
-        plan_models()
+        };
+        self.catalog.models_for(account.as_str(), plan_models)
     }
 
     fn stopped(&self) -> Option<Stopped> {
@@ -387,6 +421,110 @@ impl Provider for Plan {
     fn cache_lapse<'a>(&'a self, _path: &'a str) -> Lapse<'a> {
         Box::pin(async { None })
     }
+
+    fn sync_models<'a>(
+        &'a self,
+        saved_model_ids: &'a [String],
+    ) -> SyncModels<'a> {
+        Box::pin(async move {
+            let Some(account) = self.account_async().await else {
+                return Ok(false);
+            };
+            let Some(config) = self.config.as_ref() else {
+                return Ok(false);
+            };
+            let auth =
+                OpenRouterAuth::new(Store::at(config.join("openrouter")));
+            let listed =
+                tokio::time::timeout(SYNC_TIMEOUT, auth.models(&account))
+                    .await
+                    .map_err(|_| "OpenRouter model sync timed out".to_owned())?
+                    .map_err(|e| {
+                        format!("OpenRouter model sync failed: {e}")
+                    })?;
+            let live = filter_live_openrouter_models(&listed, saved_model_ids);
+            if live.is_empty() {
+                return Err(
+                    "OpenRouter returned no matching curated or saved models"
+                        .to_owned(),
+                );
+            }
+            let still_active =
+                self.account_async().await.as_ref() == Some(&account);
+            Ok(self
+                .catalog
+                .apply_synced(account.as_str(), live, still_active))
+        })
+    }
+}
+
+/// Filters OpenRouter's full `GET /api/v1/models` catalog down to our curated
+/// coding models (preserving curated order & semantic tiers) plus any
+/// user-configured/saved model IDs present in the live response.
+pub fn filter_live_openrouter_models(
+    listed: &[OpenRouterModelInfo],
+    saved_model_ids: &[String],
+) -> Vec<ModelOption> {
+    let by_id: HashMap<&str, &OpenRouterModelInfo> =
+        listed.iter().map(|m| (m.id.as_str(), m)).collect();
+    let mut seen = HashSet::new();
+    let mut out = Vec::new();
+
+    for curated in heiko_ai::openrouter::PLAN_MODELS {
+        let Some(live) = by_id.get(curated.id) else {
+            continue;
+        };
+        seen.insert(curated.id);
+        let tier = match curated.id {
+            "anthropic/claude-opus-4.6" => Some(ModelTier::Deep),
+            "anthropic/claude-sonnet-4.6" => Some(ModelTier::Balanced),
+            "google/gemini-2.5-flash" => Some(ModelTier::Fast),
+            _ => None,
+        };
+        let reasoning = live.supports_reasoning;
+        out.push(ModelOption {
+            id: live.id.clone(),
+            name: Some(live.name.clone()),
+            context: live.context_length.unwrap_or(curated.context_window),
+            reasoning,
+            efforts: if reasoning {
+                DEFAULT_REASONING_EFFORTS.to_vec()
+            } else {
+                Vec::new()
+            },
+            provider: crate::NAME.to_owned(),
+            provider_label: LABEL.to_owned(),
+            tier,
+        });
+    }
+
+    for saved_id in saved_model_ids {
+        let trimmed = saved_id.trim();
+        if trimmed.is_empty() || seen.contains(trimmed) {
+            continue;
+        }
+        let Some(live) = by_id.get(trimmed) else {
+            continue;
+        };
+        seen.insert(live.id.as_str());
+        let reasoning = live.supports_reasoning;
+        out.push(ModelOption {
+            id: live.id.clone(),
+            name: Some(live.name.clone()),
+            context: live.context_length.unwrap_or(DEFAULT_OPENROUTER_CONTEXT),
+            reasoning,
+            efforts: if reasoning {
+                DEFAULT_REASONING_EFFORTS.to_vec()
+            } else {
+                Vec::new()
+            },
+            provider: crate::NAME.to_owned(),
+            provider_label: LABEL.to_owned(),
+            tier: None,
+        });
+    }
+
+    out
 }
 
 #[cfg(test)]
@@ -477,5 +615,48 @@ mod tests {
                 StopAction::Open(CREDITS_URL.to_owned()),
             ))
         );
+    }
+
+    #[test]
+    fn filter_live_openrouter_models_updates_curated_and_keeps_saved_ids() {
+        let listed = vec![
+            OpenRouterModelInfo {
+                id: "anthropic/claude-opus-4.6".into(),
+                name: "Anthropic: Claude Opus 4.6".into(),
+                context_length: Some(1_000_000),
+                max_completion_tokens: Some(64_000),
+                supports_reasoning: true,
+            },
+            OpenRouterModelInfo {
+                id: "mistralai/devstral-medium".into(),
+                name: "Mistral: Devstral Medium".into(),
+                context_length: Some(131_072),
+                max_completion_tokens: Some(16_384),
+                supports_reasoning: false,
+            },
+            OpenRouterModelInfo {
+                id: "random/uncurated-model".into(),
+                name: "Random Uncurated".into(),
+                context_length: Some(32_000),
+                max_completion_tokens: None,
+                supports_reasoning: false,
+            },
+        ];
+        let saved = vec![
+            "mistralai/devstral-medium".to_owned(),
+            "missing/deleted-model".to_owned(),
+        ];
+        let filtered = filter_live_openrouter_models(&listed, &saved);
+        let ids: Vec<&str> = filtered.iter().map(|m| m.id.as_str()).collect();
+        assert_eq!(
+            ids,
+            vec!["anthropic/claude-opus-4.6", "mistralai/devstral-medium"]
+        );
+        assert_eq!(filtered[0].context, 1_000_000);
+        assert_eq!(filtered[0].tier, Some(ModelTier::Deep));
+        assert!(filtered[0].reasoning);
+        assert_eq!(filtered[1].context, 131_072);
+        assert!(!filtered[1].reasoning);
+        assert!(filtered[1].efforts.is_empty());
     }
 }

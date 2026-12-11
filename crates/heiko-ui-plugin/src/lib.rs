@@ -41,6 +41,7 @@ pub mod loop_;
 pub mod luau;
 pub mod manifest;
 pub mod model;
+pub mod model_cache;
 pub mod notify;
 pub mod points;
 pub mod pr_draft;

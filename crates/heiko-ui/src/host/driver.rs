@@ -1004,6 +1004,28 @@ fn handle_workspace_event(
             update_in_background(handler, repo, true, out);
         }
         WorkspaceEvent::RefreshRepos => list_forge_repos(handler, out),
+        WorkspaceEvent::RefreshModels => {
+            let host = handler.clone();
+            let out = out.clone();
+            let counted = handler.job();
+            handler.runtime.spawn(async move {
+                let report = host.sync_models().await;
+                if !report.changed && !report.errors.is_empty() {
+                    let detail = report
+                        .errors
+                        .into_iter()
+                        .map(|(_, err)| err)
+                        .collect::<Vec<_>>()
+                        .join("\n");
+                    send_alert(
+                        &out,
+                        "Could not refresh models",
+                        format!("Kept your cached models.\n\n{detail}"),
+                    );
+                }
+                drop(counted);
+            });
+        }
         WorkspaceEvent::CloneRepos { repos, into } => {
             let (repos, into) = (repos.clone(), into.clone());
             let (host, out) = (handler.clone(), out.clone());
@@ -2120,6 +2142,20 @@ impl Host {
         };
 
         show_catalogs(&host, &out_tx, closed.clone());
+        // Non-blocking startup model sync across all signed-in providers:
+        // replaces cached catalogs on success and silently keeps the disk
+        // cache / compiled baseline when offline.
+        {
+            let host_sync = host.clone();
+            let closed_sync = closed.clone();
+            host.runtime.spawn(async move {
+                tokio::select! {
+                    biased;
+                    () = closed_sync.cancelled() => {}
+                    _ = host_sync.sync_models() => {}
+                }
+            });
+        }
         super::megamerge::spawn_megamerge_workers(
             &host,
             &out_tx,

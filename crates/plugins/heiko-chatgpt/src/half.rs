@@ -4,6 +4,7 @@
 use std::{
     path::PathBuf,
     sync::{Arc, Mutex},
+    time::Duration,
 };
 
 use heiko_agent::plugin::Plugin;
@@ -14,6 +15,7 @@ use heiko_ai::{
         ChatGpt,
         ChatGptError,
         Loopback,
+        ModelInfo,
         PlanUsage,
         Revocation,
         SignedIn,
@@ -30,13 +32,18 @@ use heiko_ui_plugin::{
     PluginInfo,
     RunCtx,
     provider::{
+        DEFAULT_REASONING_EFFORTS,
         Lapse,
+        MODEL_CACHE_FILE,
+        ModelCatalogCache,
         ModelOption,
+        ModelTier,
         OAUTH_CANCELLED,
         OAuthSignInTracker,
         PROVIDER,
         Provider,
         Stopped,
+        SyncModels,
         hydrate_connected_sign_in,
     },
     slots::Fills,
@@ -63,11 +70,16 @@ pub struct Host {
 
 impl PluginHost for Host {
     async fn new(cx: &HostCx) -> anyhow::Result<Self> {
+        let config = cx.config_dir().map(ToOwned::to_owned);
+        let cache_path = config
+            .as_ref()
+            .map(|c| c.join("chatgpt").join(MODEL_CACHE_FILE));
         Ok(Self {
             provider: Arc::new(Plan {
-                config: cx.config_dir().map(ToOwned::to_owned),
+                config,
                 runtime: cx.runtime.clone(),
                 client: Mutex::new(None),
+                catalog: ModelCatalogCache::new(cache_path),
             }),
             cx: cx.clone(),
             state: OAuthSignInTracker::default(),
@@ -181,13 +193,32 @@ impl Host {
                         account: signed_in.label,
                     },
                     PlanUsage::Enabled => {
-                        match eligibility(&chatgpt, &signed_in.account).await {
-                            Some(detail) => SignIn::NotEligible {
-                                account: signed_in.label,
-                                detail,
-                            },
-                            None => SignIn::Connected {
-                                account: signed_in.label,
+                        match chatgpt.models(&signed_in.account).await {
+                            Ok(models) => {
+                                let live: Vec<ModelOption> = models
+                                    .into_iter()
+                                    .map(model_option_from_info)
+                                    .collect();
+                                let still_active =
+                                    provider.account_async().await.as_ref()
+                                        == Some(&signed_in.account);
+                                provider.catalog.apply_synced(
+                                    signed_in.account.as_str(),
+                                    live,
+                                    still_active,
+                                );
+                                SignIn::Connected {
+                                    account: signed_in.label,
+                                }
+                            }
+                            Err(error) => match not_eligible(&error) {
+                                Some(detail) => SignIn::NotEligible {
+                                    account: signed_in.label,
+                                    detail,
+                                },
+                                None => SignIn::Connected {
+                                    account: signed_in.label,
+                                },
                             },
                         }
                     }
@@ -227,18 +258,11 @@ impl Host {
                 ),
             );
         }
+        self.provider.client.lock().expect("not poisoned").take();
+        self.provider.catalog.clear_ram();
         self.set(SignIn::None);
         Ok(())
     }
-}
-
-/// Why OpenAI says plan use is not available to `account`, when it says
-/// so (`Recovery::Restricted`): one `GET /v1/models`, whose listing is
-/// not shown. `403 subscription_sharing_user_not_eligible · request
-/// req_…`. None for any other answer.
-async fn eligibility(chatgpt: &ChatGpt, account: &AccountId) -> Option<String> {
-    let error = chatgpt.models(account).await.err()?;
-    not_eligible(&error)
 }
 
 /// The refusal's words when `error` says plan use is not available to
@@ -340,7 +364,16 @@ impl HostHalf for ChatGptHost {
                     .await
                     .map_err(|error| anyhow::anyhow!(error))?;
                 chatgpt.store().set_active(&id).await?;
+                host.provider.client.lock().expect("not poisoned").take();
+                host.provider.catalog.clear_ram();
                 host.set(SignIn::None);
+                let provider = host.provider.clone();
+                let refresh_cx = cx.clone();
+                host.cx.runtime.spawn(async move {
+                    if let Ok(true) = provider.sync_models(&[]).await {
+                        refresh_cx.refresh();
+                    }
+                });
             }
             Act::SignOut => {
                 if let Err(error) = host.sign_out().await {
@@ -353,6 +386,9 @@ impl HostHalf for ChatGptHost {
     }
 }
 
+const SYNC_TIMEOUT: Duration = Duration::from_secs(15);
+const DEFAULT_CHATGPT_CONTEXT: u64 = 272_000;
+
 /// The plan of the active sign-in, read as each run opens: a sign-in, a
 /// switch or a sign-out counts for the runs after it.
 struct Plan {
@@ -361,6 +397,8 @@ struct Plan {
     runtime: tokio::runtime::Handle,
     /// The client of the account last used, kept while it stays active.
     client: Mutex<Option<(AccountId, OpenAi)>>,
+    /// Offline-first live model catalog cache per account.
+    catalog: ModelCatalogCache,
 }
 
 impl Plan {
@@ -410,10 +448,10 @@ impl Provider for Plan {
     }
 
     fn models(&self) -> Vec<ModelOption> {
-        if self.account().is_none() {
+        let Some(account) = self.account() else {
             return Vec::new();
-        }
-        plan_models()
+        };
+        self.catalog.models_for(account.as_str(), plan_models)
     }
 
     fn stopped(&self) -> Option<Stopped> {
@@ -424,6 +462,98 @@ impl Provider for Plan {
         Box::pin(async move {
             self.client_async().await?.cache_lapse(path).await.ok()?
         })
+    }
+
+    fn sync_models<'a>(
+        &'a self,
+        _saved_model_ids: &'a [String],
+    ) -> SyncModels<'a> {
+        Box::pin(async move {
+            let Some(account) = self.account_async().await else {
+                return Ok(false);
+            };
+            let Some(config) = self.config.as_ref() else {
+                return Ok(false);
+            };
+            let store = Store::at(config.join("chatgpt"));
+            let chatgpt = ChatGpt::new(store);
+            let listed =
+                tokio::time::timeout(SYNC_TIMEOUT, chatgpt.models(&account))
+                    .await
+                    .map_err(|_| "ChatGPT model sync timed out".to_owned())?
+                    .map_err(|e| format!("ChatGPT model sync failed: {e}"))?;
+            let live: Vec<ModelOption> =
+                listed.into_iter().map(model_option_from_info).collect();
+            if live.is_empty() {
+                return Err("ChatGPT returned no listed models".to_owned());
+            }
+            let still_active =
+                self.account_async().await.as_ref() == Some(&account);
+            Ok(self
+                .catalog
+                .apply_synced(account.as_str(), live, still_active))
+        })
+    }
+}
+
+/// Converts a live `GET /v1/models` entry into a [`ModelOption`], enriching
+/// any omitted metadata from the compiled OpenAI model table.
+pub fn model_option_from_info(info: ModelInfo) -> ModelOption {
+    let known = heiko_ai::model::find(&info.slug);
+    let name = if info.display_name != info.slug {
+        Some(info.display_name)
+    } else if let Some(model) = known {
+        Some(model.name.clone())
+    } else {
+        Some(info.display_name)
+    };
+    let context = info
+        .context_window
+        .or_else(|| known.map(|m| m.context_window))
+        .unwrap_or(DEFAULT_CHATGPT_CONTEXT);
+    let efforts = if !info.supported_reasoning_levels.is_empty() {
+        info.supported_reasoning_levels
+    } else if let Some(model) = known {
+        model.efforts.clone()
+    } else if info.default_reasoning_level.is_some() {
+        DEFAULT_REASONING_EFFORTS.to_vec()
+    } else {
+        Vec::new()
+    };
+    let reasoning = !efforts.is_empty()
+        || known.is_some_and(|m| m.reasoning)
+        || info.default_reasoning_level.is_some();
+    let tier = infer_chatgpt_tier(&info.slug);
+    ModelOption {
+        id: info.slug,
+        name,
+        context,
+        reasoning,
+        efforts,
+        provider: crate::NAME.to_owned(),
+        provider_label: LABEL.to_owned(),
+        tier: Some(tier),
+    }
+}
+
+fn infer_chatgpt_tier(slug: &str) -> ModelTier {
+    match heiko_ai::model::family_version(slug).map(|(family, _)| family) {
+        Some("luna") => ModelTier::Fast,
+        Some("astra") => ModelTier::Deep,
+        Some(_) => ModelTier::Balanced,
+        None => {
+            let lower = slug.to_ascii_lowercase();
+            if lower.contains("mini")
+                || lower.contains("nano")
+                || lower.contains("flash")
+            {
+                ModelTier::Fast
+            } else if lower.contains("pro") || lower.contains("deep") {
+                ModelTier::Deep
+            } else {
+                ModelTier::Balanced
+            }
+        }
     }
 }
 
@@ -545,5 +675,39 @@ mod tests {
                 account: "old".into(),
             },
         ));
+    }
+
+    #[test]
+    fn model_option_from_info_propagates_live_metadata_for_unknown_slug() {
+        use heiko_ai::llm::ReasoningEffort;
+        use heiko_ui_plugin::provider::ModelTier;
+
+        let info = super::ModelInfo {
+            slug: "gpt-7-pro-preview".into(),
+            display_name: "GPT-7 Pro Preview".into(),
+            context_window: Some(512_000),
+            supported_reasoning_levels: vec![
+                ReasoningEffort::Low,
+                ReasoningEffort::Medium,
+                ReasoningEffort::High,
+            ],
+            default_reasoning_level: Some(ReasoningEffort::Medium),
+        };
+        let opt = super::model_option_from_info(info);
+        assert_eq!(opt.id, "gpt-7-pro-preview");
+        assert_eq!(opt.name.as_deref(), Some("GPT-7 Pro Preview"));
+        assert_eq!(opt.context, 512_000);
+        assert!(opt.reasoning);
+        assert_eq!(
+            opt.efforts,
+            vec![
+                ReasoningEffort::Low,
+                ReasoningEffort::Medium,
+                ReasoningEffort::High,
+            ]
+        );
+        assert_eq!(opt.tier, Some(ModelTier::Deep));
+        assert_eq!(opt.provider, crate::NAME);
+        assert_eq!(opt.provider_label, crate::LABEL);
     }
 }

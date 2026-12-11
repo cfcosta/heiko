@@ -678,6 +678,19 @@ impl<S> OAuthSignInTracker<S> {
 pub type Lapse<'a> =
     Pin<Box<dyn Future<Output = Option<CacheLapse>> + Send + 'a>>;
 
+/// Result of syncing a provider's live model catalog: `Ok(true)` if the
+/// offered model list changed, `Ok(false)` if unchanged or not applicable, or
+/// `Err(message)` if the network sync failed (preserving the cached list).
+pub type SyncModels<'a> =
+    Pin<Box<dyn Future<Output = Result<bool, String>> + Send + 'a>>;
+
+pub use crate::model_cache::{
+    CachedAccountModels,
+    DiskModelCache,
+    MODEL_CACHE_FILE,
+    ModelCatalogCache,
+};
+
 /// What runs reach models through.
 pub trait Provider: Send + Sync {
     /// What runs use, as the picker's footer says it: `ChatGPT plan`.
@@ -706,6 +719,21 @@ pub trait Provider: Send + Sync {
     /// When the prompt cache of the conversation `path` lapses, when the
     /// provider can tell: what idle compaction waits for.
     fn cache_lapse<'a>(&'a self, path: &'a str) -> Lapse<'a>;
+
+    /// Syncs the provider's live model catalog in the background, replacing
+    /// the account's cached list on success and preserving the existing cache
+    /// on failure/offline.
+    ///
+    /// `saved_model_ids` lists user-configured or saved model IDs (e.g. agent
+    /// defaults or hidden models) so filtered providers like OpenRouter can
+    /// also refresh metadata for user-referenced models.
+    fn sync_models<'a>(
+        &'a self,
+        saved_model_ids: &'a [String],
+    ) -> SyncModels<'a> {
+        let _ = saved_model_ids;
+        Box::pin(std::future::ready(Ok(false)))
+    }
 }
 
 /// A client over every plugin filling `heiko.provider` as each session opens:

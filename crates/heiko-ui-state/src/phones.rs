@@ -108,6 +108,7 @@ impl WorkspaceEvent {
             | Self::Query { .. }
             | Self::ResumeCutOff { .. }
             | Self::RefreshRepos
+            | Self::RefreshModels
             | Self::CloneRepos { .. }
             | Self::SetupFinished { .. }
             | Self::PreparePullRequest { .. }
@@ -198,6 +199,7 @@ mod tests {
             E::LoadProjectWorkspaceFileDiff { .. } => 53,
             E::OpenProjectTerminal { .. } => 54,
             E::OpenProjectInEditor { .. } => 55,
+            E::RefreshModels => 56,
         }
     }
 
@@ -390,6 +392,7 @@ mod tests {
             (E::Pair(crate::pairing::PairRequest::Scan), false),
             (E::ResumeCutOff { run: run() }, true),
             (E::RefreshRepos, true),
+            (E::RefreshModels, true),
             (
                 E::CloneRepos {
                     repos: vec!["owner/name".into()],
@@ -541,7 +544,7 @@ mod tests {
         let mut seen: Vec<usize> =
             table.iter().map(|(event, _)| variant(event)).collect();
         seen.sort_unstable();
-        let every: Vec<usize> = (0..=55).collect();
+        let every: Vec<usize> = (0..=56).collect();
         assert_eq!(seen, every, "the table has each variant once");
         for (event, asked) in &table {
             assert_eq!(event.from_phone(), *asked, "{event:?}");
