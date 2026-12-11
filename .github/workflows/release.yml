@@ -1,6 +1,6 @@
 # Release pipeline for tagged versions (`v*`): verifies formatting,
-# dependency policy, the packaged Linux desktop app (including its
-# `installCheckPhase`), builds the Android debug preview APK, and
+# dependency policy, the packaged Linux desktop app and its cache boundaries,
+# builds the Android debug preview APK, and
 # publishes the GitHub Release with SHA-256 checksums.
 name: Release
 
@@ -50,8 +50,10 @@ jobs:
       - name: Allow user namespaces
         run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
 
-      # Builds the Linux desktop package and runs installCheckPhase
-      # (`heiko-plugin check`, `heiko-plugin test`, bundled plugins & licenses).
+      - name: Verify desktop cache boundaries
+        run: bash scripts/check-package-cache.sh
+
+      # The joined package checks both launchers and the bundled files.
       - name: Build and verify Linux desktop package
         run: nix build .#heiko --out-link result-heiko
 

@@ -42,10 +42,34 @@
         "aarch64-linux"
         "aarch64-darwin"
       ];
+      eachSystem =
+        f:
+        builtins.listToAttrs (
+          map (system: {
+            name = system;
+            value = f system;
+          }) supportedSystems
+        );
+
+      # A store path, not a derivation: its identity depends on the shipped
+      # files, not on nixpkgs, the Rust toolchain, or the host system.
+      pluginBundle = builtins.path {
+        path = ./plugins;
+        name = "heiko-plugins";
+        filter =
+          path: type:
+          let
+            name = builtins.baseNameOf path;
+          in
+          if type == "directory" then
+            name != "tests" && builtins.match "[.].*" name == null
+          else
+            type == "regular" && builtins.match ".*[.](json|luau|md|toml)" name != null;
+      };
 
       forEachSupportedSystem =
         f:
-        nixpkgs.lib.genAttrs supportedSystems (
+        eachSystem (
           system:
           f (
             let
@@ -155,24 +179,62 @@
                 };
               };
 
-              # Compiled dependencies live in `heiko.cargoArtifacts`, so a
-              # change to heiko's own crates rebuilds only them.
-              heiko = rdt.buildRustPackage {
-                pname = "heiko";
-                version = "0.1.0";
-
-                src = pkgs.lib.fileset.toSource {
+              # Keep crate-local compile inputs and the entry files Cargo
+              # needs for target discovery, but not test and benchmark data.
+              desktopRustSource =
+                let
+                  inherit (pkgs.lib) fileset;
+                  directoriesIn =
+                    root:
+                    map (name: root + "/${name}") (
+                      builtins.attrNames (pkgs.lib.filterAttrs (_: type: type == "directory") (builtins.readDir root))
+                    );
+                  crateDirs = pkgs.lib.concatMap directoriesIn [
+                    ./crates
+                    ./crates/evals
+                    ./crates/plugins
+                  ];
+                  filesOutsideTargetRoots =
+                    dir:
+                    if !builtins.pathExists dir then
+                      fileset.maybeMissing dir
+                    else
+                      let
+                        targetRoots = pkgs.lib.mapAttrsToList (
+                          name: type:
+                          if type == "directory" then
+                            fileset.maybeMissing (dir + "/${name}/main.rs")
+                          else if type == "regular" && pkgs.lib.hasSuffix ".rs" name then
+                            dir + "/${name}"
+                          else
+                            fileset.unions [ ]
+                        ) (builtins.readDir dir);
+                      in
+                      fileset.difference dir (fileset.unions targetRoots);
+                  developmentFiles = pkgs.lib.concatMap (
+                    crate:
+                    map (name: filesOutsideTargetRoots (crate + "/${name}")) [
+                      "tests"
+                      "benches"
+                      "examples"
+                    ]
+                  ) crateDirs;
+                in
+                fileset.toSource {
                   root = ./.;
-                  fileset = pkgs.lib.fileset.unions [
+                  fileset = fileset.difference (fileset.unions [
                     ./Cargo.toml
                     ./Cargo.lock
                     ./LICENSE
                     ./THIRD_PARTY_NOTICES.md
                     ./crates
-                    # heiko's Luau plugins (ADR 0051).
-                    ./plugins
-                  ];
+                  ]) (fileset.unions ([ ./crates/heiko-phone/android ] ++ developmentFiles));
                 };
+
+              heikoBin = rdt.buildRustPackage {
+                pname = "heiko";
+                version = "0.1.0";
+                src = desktopRustSource;
 
                 inherit cargoLock;
                 cargoPackages = [
@@ -226,15 +288,11 @@
                   })
                 ];
 
-                # heiko's Luau plugins, which it reads at startup (ADR 0051), and,
-                # on Linux, the icon drawn as scalable and at the sizes menus look
-                # for first.
+                # Licenses and the desktop icon belong to the binary package.
                 postInstall = ''
-                  mkdir -p $out/share/heiko $out/share/licenses/heiko
-                  cp -r plugins $out/share/heiko/plugins
+                  mkdir -p $out/share/licenses/heiko
                   install -Dm644 LICENSE $out/share/licenses/heiko/LICENSE
                   install -Dm644 THIRD_PARTY_NOTICES.md $out/share/licenses/heiko/THIRD_PARTY_NOTICES.md
-                  install -Dm644 plugins/heiko-fast-compaction/THIRD_PARTY_NOTICES.md $out/share/licenses/heiko/THIRD_PARTY_NOTICES-fast-compaction.md
                   install -Dm644 crates/heiko-ui-kit-rune/assets/fonts/OFL*.txt -t $out/share/licenses/heiko/
                 ''
                 + pkgs.lib.optionalString pkgs.stdenv.hostPlatform.isLinux ''
@@ -270,21 +328,6 @@
                       ${pkgs.lib.concatStringsSep " \\\n  " wrapperArgs}
                   '';
 
-                # What proves the package has its plugins: CI does not build
-                # it, so this runs on a hand-run `nix build` (ADR 0051). No
-                # display is needed: these answer before a window opens.
-                doInstallCheck = true;
-                installCheckPhase = ''
-                  runHook preInstallCheck
-                  $out/bin/heiko-plugin check
-                  test -f $out/share/heiko/plugins/heiko-goal/fixtures/working.json
-                  test -f $out/share/heiko/plugins/examples/word-count/heiko.toml
-                  test -f $out/share/licenses/heiko/LICENSE
-                  test -f $out/share/licenses/heiko/THIRD_PARTY_NOTICES.md
-                  test -f $out/share/licenses/heiko/OFL-InstrumentSans.txt
-                  runHook postInstallCheck
-                '';
-
                 meta = {
                   description = "A Rune interface for heiko agents";
                   homepage = "https://github.com/cfcosta/heiko";
@@ -292,6 +335,38 @@
                   mainProgram = "heiko";
                   platforms = pkgs.lib.platforms.linux ++ [ "aarch64-darwin" ];
                 };
+              };
+
+              heiko = pkgs.symlinkJoin {
+                name = "heiko";
+                paths = [ heikoBin ];
+                nativeBuildInputs = [ pkgs.makeWrapper ];
+                inherit (heikoBin) meta;
+                passthru = { inherit (heikoBin) cargoArtifacts crates; };
+                postBuild = ''
+                  mkdir -p "$out/share/heiko"
+                  ln -s ${pluginBundle} "$out/share/heiko/plugins"
+                  ln -s ${pluginBundle}/heiko-fast-compaction/THIRD_PARTY_NOTICES.md \
+                    "$out/share/licenses/heiko/THIRD_PARTY_NOTICES-fast-compaction.md"
+
+                  # current_exe() sees the original binary, not the join.
+                  for program in heiko heiko-plugin; do
+                    rm "$out/bin/$program"
+                    makeWrapper "${heikoBin}/bin/$program" "$out/bin/$program" \
+                      --run 'if [[ -z $HEIKO_PLUGINS_DIR ]]; then unset HEIKO_PLUGINS_DIR; fi' \
+                      --set-default HEIKO_PLUGINS_DIR "$out/share/heiko/plugins"
+                  done
+
+                  unset HEIKO_PLUGINS_DIR
+                  "$out/bin/heiko" --version
+                  "$out/bin/heiko-plugin" check
+                  test -f "$out/share/heiko/plugins/heiko-goal/fixtures/working.json"
+                  test -f "$out/share/heiko/plugins/examples/word-count/heiko.toml"
+                  test -f "$out/share/licenses/heiko/LICENSE"
+                  test -f "$out/share/licenses/heiko/THIRD_PARTY_NOTICES.md"
+                  test -f "$out/share/licenses/heiko/THIRD_PARTY_NOTICES-fast-compaction.md"
+                  test -f "$out/share/licenses/heiko/OFL-InstrumentSans.txt"
+                '';
               };
 
               # The phone's packages: `nix build .#heiko-phone-apk`. Only on
@@ -355,6 +430,7 @@
                 rust
                 system
                 heiko
+                heikoBin
                 ;
             }
           )
@@ -363,24 +439,36 @@
     {
       formatter = forEachSupportedSystem ({ formatter, ... }: formatter);
 
+      # `nix build .#heiko-plugins` also accepts a store path. The packages
+      # output, unlike legacyPackages, requires a derivation.
+      legacyPackages = eachSystem (_: {
+        heiko-plugins = pluginBundle;
+      });
+
       packages = forEachSupportedSystem (
         {
           phone,
-          pkgs,
           system,
           heiko,
+          heikoBin,
           ...
         }:
         {
           inherit heiko;
+          heiko-bin = heikoBin;
           default = heiko;
         }
-        // pkgs.lib.optionalAttrs (system == "x86_64-linux") {
-          heiko-phone-lib = phone.lib;
-          heiko-phone-apk = phone.apk;
-          # `scripts/update-android-deps.sh` builds and runs it.
-          heiko-phone-update-deps = phone.updateDeps;
-        }
+        // (
+          if system == "x86_64-linux" then
+            {
+              heiko-phone-lib = phone.lib;
+              heiko-phone-apk = phone.apk;
+              # `scripts/update-android-deps.sh` builds and runs it.
+              heiko-phone-update-deps = phone.updateDeps;
+            }
+          else
+            { }
+        )
       );
 
       apps = forEachSupportedSystem (

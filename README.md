@@ -291,6 +291,13 @@ was built from, or from `HEIKO_PLUGINS_DIR` (ADR 0051). Without them it starts
 no agents, and says why. `heiko-plugin test plugins/heiko-goal` runs one's tests
 with nothing to compile, and `heiko-plugin check` loads them all (ADR 0053).
 
+The Nix desktop package joins `.#heiko-bin` with `.#heiko-plugins`. The
+plugin bundle is a filtered source tree with no nixpkgs or Rust dependency.
+It ships the runtime files, demo fixtures, skills, and examples, but not the
+checkout's plugin test suites. A bundled Luau edit updates the bundle and the
+join without rebuilding Rust. Run `bash scripts/check-package-cache.sh` to
+check these cache boundaries.
+
 On first start, heiko asks you to sign in with ChatGPT and (optionally)
 GitHub, then to make a project. A project needs no repository; "Add a
 repository" on its Repositories screen picks one from GitHub to clone,

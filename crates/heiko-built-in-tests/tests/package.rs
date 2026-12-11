@@ -1,7 +1,5 @@
-//! What keeps the package from breaking unseen (ADR 0051), as CI does not
-//! build it: the flake names the plugins in the source and the install, and
-//! checks the install. And what keeps a Luau edit from compiling anything:
-//! no Rust embeds a file of `plugins/`.
+//! Packaging invariants from ADR 0051. The flake links and checks the
+//! runtime plugin bundle, and Rust never embeds a file from `plugins/`.
 
 use std::path::{Path, PathBuf};
 
@@ -86,10 +84,13 @@ fn the_flake_ships_the_plugins_and_checks_them() {
     let flake = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../flake.nix");
     let flake = std::fs::read_to_string(flake).unwrap();
     for needed in [
-        "./plugins\n",
-        "cp -r plugins $out/share/heiko/plugins",
-        "doInstallCheck = true;",
-        "$out/bin/heiko-plugin check",
+        "pluginBundle = builtins.path",
+        "path = ./plugins;",
+        "heiko = pkgs.symlinkJoin",
+        "ln -s ${pluginBundle} \"$out/share/heiko/plugins\"",
+        "for program in heiko heiko-plugin; do",
+        "--set-default HEIKO_PLUGINS_DIR \"$out/share/heiko/plugins\"",
+        "\"$out/bin/heiko-plugin\" check",
     ] {
         assert!(flake.contains(needed), "flake.nix lacks {needed:?}");
     }
