@@ -376,14 +376,14 @@ fn bom_is_preserved_across_the_edit(tc: TestCase) {
     assert_eq!(bom_result, format!("\u{FEFF}{plain_result}"));
 }
 
-/// Line endings follow pi (`normalizeToLF`, `restoreLineEndings`): a
-/// lone `\r` is a line break like `\r\n` and `\n`, and the file is
-/// written back with one ending throughout, CRLF when its first `\n`
-/// ends a CRLF line and LF otherwise, so mixed endings become uniform
-/// and a lone `\r` becomes that ending too (`tools.md`, "edit", "Line
-/// endings").
+/// Policy (#93): edits splice directly into original byte spans so untouched
+/// mixed line endings (`\n`, `\r\n`) and lone `\r` bytes outside the matched
+/// span are preserved verbatim instead of being rewritten by the matching
+/// representation.
 #[hegel::test(test_cases = 50)]
-fn line_endings_are_normalized_to_the_first_ones(tc: TestCase) {
+fn untouched_mixed_line_endings_and_lone_cr_are_preserved_verbatim(
+    tc: TestCase,
+) {
     let n = tc.draw(gs::integers::<usize>().min_value(2).max_value(6));
     let endings: Vec<&str> = (0..n)
         .map(|_| tc.draw(gs::sampled_from(vec!["\n", "\r\n", "\n"])))
@@ -419,7 +419,6 @@ fn line_endings_are_normalized_to_the_first_ones(tc: TestCase) {
     )
     .unwrap();
 
-    let ending = endings[0];
     let expected: String = (0..n)
         .map(|i| {
             let body = if i == target {
@@ -428,9 +427,9 @@ fn line_endings_are_normalized_to_the_first_ones(tc: TestCase) {
                 format!("line-{i}")
             };
             if lone_cr[i] {
-                format!("{body}{ending}a{ending}")
+                format!("{body}\ra{}", endings[i])
             } else {
-                format!("{body}{ending}")
+                format!("{body}{}", endings[i])
             }
         })
         .collect();
@@ -1310,4 +1309,180 @@ fn spaces_in_a_tab_indented_file_are_not_found() {
     );
     assert!(edited.is_err(), "{edited:?}");
     assert_eq!(std::fs::read_to_string(&file).unwrap(), "\tfoo\n");
+}
+
+/// Pin (#93): a fuzzy replacement on a line replaces only its matched original
+/// span, preserving untouched curly quotes and trailing spaces on the same line.
+#[test]
+fn fuzzy_edit_preserves_unrelated_bytes_on_the_same_line() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("f.txt");
+    let original =
+        "field=\u{201C}old\u{201D}; keep=\u{201C}unchanged\u{201D}  ";
+    std::fs::write(&file, original).unwrap();
+    let edit = new_edit(dir.path());
+    call(
+        &edit,
+        json!({"path": "f.txt", "edits": [{"oldText": "field=\"old\"", "newText": "field=\"new\""}]}),
+    )
+    .unwrap();
+    assert_eq!(
+        std::fs::read_to_string(&file).unwrap(),
+        "field=\"new\"; keep=\u{201C}unchanged\u{201D}  "
+    );
+}
+
+/// Pin (#93): adding an unrelated fuzzy edit to a batch does not switch exact
+/// edits into fuzzy mode or make an exact match collide with a fuzzy
+/// near-duplicate.
+#[test]
+fn disjoint_fuzzy_edit_does_not_alter_exact_match_uniqueness() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("f.txt");
+    let original =
+        "print(\"hi\")\nprint(\u{201C}hi\u{201D})\nother=\u{201C}a\u{201D}\n";
+    std::fs::write(&file, original).unwrap();
+    let edit = new_edit(dir.path());
+    call(
+        &edit,
+        json!({"path": "f.txt", "edits": [
+            {"oldText": "print(\"hi\")", "newText": "print(\"bye\")"},
+            {"oldText": "other=\"a\"", "newText": "other=\"b\""},
+        ]}),
+    )
+    .unwrap();
+    assert_eq!(
+        std::fs::read_to_string(&file).unwrap(),
+        "print(\"bye\")\nprint(\u{201C}hi\u{201D})\nother=\"b\"\n"
+    );
+}
+
+/// Pin (#93): a fuzzy match that splits an expanded NFKC ligature cannot be
+/// mapped unambiguously to original bytes and fails without writing.
+#[test]
+fn ambiguous_ligature_split_fails_without_writing() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("f.txt");
+    let original = "\u{FB01}nd\n";
+    std::fs::write(&file, original).unwrap();
+    let edit = new_edit(dir.path());
+
+    for bad_old in ["f", "ind"] {
+        let err = call(
+            &edit,
+            json!({"path": "f.txt", "edits": [{"oldText": bad_old, "newText": "X"}]}),
+        )
+        .unwrap_err();
+        assert!(
+            err.to_string().contains("unambiguously"),
+            "expected unambiguous mapping error for {bad_old:?}, got: {err}"
+        );
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), original);
+    }
+}
+
+/// Pin (#93): untouched mixed line endings are preserved verbatim and invalid
+/// UTF-8 files are rejected without lossy rewriting.
+#[test]
+fn preserves_mixed_line_endings_and_rejects_invalid_utf8() {
+    let dir = tempfile::tempdir().unwrap();
+    let mixed = dir.path().join("mixed.txt");
+    std::fs::write(&mixed, "first\r\nsecond\nthird\r\n").unwrap();
+    let edit = new_edit(dir.path());
+    call(
+        &edit,
+        json!({"path": "mixed.txt", "edits": [{"oldText": "second", "newText": "SECOND"}]}),
+    )
+    .unwrap();
+    assert_eq!(
+        std::fs::read(&mixed).unwrap(),
+        b"first\r\nSECOND\nthird\r\n"
+    );
+
+    let binary = dir.path().join("bad.bin");
+    let raw_bytes = b"hello \xff world\n";
+    std::fs::write(&binary, raw_bytes).unwrap();
+    let err = call(
+        &edit,
+        json!({"path": "bad.bin", "edits": [{"oldText": "hello", "newText": "hi"}]}),
+    )
+    .unwrap_err();
+    assert!(err.to_string().contains("UTF-8"), "{err}");
+    assert_eq!(std::fs::read(&binary).unwrap(), raw_bytes);
+}
+
+/// Property (#93): disjoint exact + fuzzy batches resolve each edit
+/// independently to original byte spans, keep untouched same-line non-ASCII
+/// bytes, trailing spaces, nearby near-duplicates, and mixed line endings
+/// verbatim, and leave the file untouched on any overlap or ambiguous span.
+#[hegel::test(test_cases = 120)]
+fn fuzzy_and_exact_batches_preserve_unrelated_bytes_and_independence(
+    tc: TestCase,
+) {
+    let keep_quote = tc.draw(gs::sampled_from(vec!["\u{201C}", "\u{201D}"]));
+    let target_quote = tc.draw(gs::sampled_from(vec!["\u{201C}", "\u{201D}"]));
+    let pad: String = tc
+        .draw(
+            gs::vecs(gs::sampled_from(vec![" ", "\t", "\u{00A0}"]))
+                .min_size(1)
+                .max_size(3),
+        )
+        .concat();
+    let eol1 = tc.draw(gs::sampled_from(vec!["\n", "\r\n"]));
+    let eol2 = tc.draw(gs::sampled_from(vec!["\n", "\r\n"]));
+    let eol3 = tc.draw(gs::sampled_from(vec!["\n", "\r\n"]));
+    let use_ligature = tc.draw(gs::booleans());
+    let fuzzy_orig = if use_ligature {
+        format!("k={target_quote}\u{FB01}le{target_quote}")
+    } else {
+        format!("k={target_quote}val{target_quote}")
+    };
+    let fuzzy_old = if use_ligature {
+        "k=\"file\""
+    } else {
+        "k=\"val\""
+    };
+
+    let line1 = format!("exact(\"ok\"){eol1}");
+    let line2 = format!("exact(\u{201C}ok\u{201D}){eol2}");
+    let same_line_tail =
+        format!("; stay={keep_quote}keep{keep_quote}{pad}{eol3}");
+    let line3 = format!("{fuzzy_orig}{same_line_tail}");
+    let original = format!("{line1}{line2}{line3}");
+
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("f.txt");
+    std::fs::write(&file, &original).unwrap();
+    let edit = new_edit(dir.path());
+
+    call(
+        &edit,
+        json!({"path": "f.txt", "edits": [
+            {"oldText": "exact(\"ok\")", "newText": "exact(\"done\")"},
+            {"oldText": fuzzy_old, "newText": "k=\"NEW\""},
+        ]}),
+    )
+    .unwrap();
+
+    let expected =
+        format!("exact(\"done\"){eol1}{line2}k=\"NEW\"{same_line_tail}");
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), expected);
+
+    // Also verify overlapping edits in original coordinates fail atomically
+    // without modifying the file.
+    let overlap_file = dir.path().join("overlap.txt");
+    let overlap_orig = format!("prefix {fuzzy_orig} suffix\n");
+    std::fs::write(&overlap_file, &overlap_orig).unwrap();
+    let overlap_err = call(
+        &edit,
+        json!({"path": "overlap.txt", "edits": [
+            {"oldText": "prefix k=", "newText": "P"},
+            {"oldText": fuzzy_old, "newText": "F"},
+        ]}),
+    );
+    assert!(overlap_err.is_err());
+    assert_eq!(
+        std::fs::read_to_string(&overlap_file).unwrap(),
+        overlap_orig
+    );
 }
