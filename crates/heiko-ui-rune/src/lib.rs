@@ -34,6 +34,7 @@ pub use state::{
     PluginEntry,
     ProjectSummary,
     RepoEntry,
+    RunAlert,
     RunId,
     RunStatus,
     RunSummary,

@@ -4616,3 +4616,192 @@ fn tool_cards_expand_to_reveal_generic_failed_and_mcp_bodies() {
         "expanded MCP tool card should reveal contributed Step::body: {mcp_texts:?}"
     );
 }
+
+#[test]
+fn fork_turn_checkpoint_property() {
+    use hegel::{TestCase, generators as gs};
+    use heiko_agent::tool::RunId as AgentRunId;
+    use heiko_ui_state::{
+        route::Route,
+        update::HostUpdate,
+        view::RunView,
+        workspace::WorkspaceEvent,
+    };
+
+    hegel::hegel(|tc: TestCase| {
+        let turn = tc.draw(gs::integers::<u32>().min_value(1).max_value(50));
+        let run_id = AgentRunId("run-fork-prop".into());
+        let run = RunView::new(run_id.clone(), "Fork prop", "coder", "gpt-5.4");
+        let mut state = RuneShellState::new_workspace(1440.0);
+        state.apply_host_update(&HostUpdate::Run(Box::new(run)), 1);
+        state.navigate_workspace(Route::Run(run_id.clone()));
+        state.take_workspace_events();
+
+        // Targeted turn fork carries exact turn.
+        state.apply(ShellAction::ForkActiveRunAt(turn));
+        let targeted = state.take_workspace_events();
+        assert!(targeted.iter().any(|ev| matches!(
+            ev,
+            WorkspaceEvent::Fork { run, turn: Some(t), .. }
+                if run == &run_id && *t == turn
+        )));
+
+        // Latest-fork shortcut still sends turn: None.
+        state.apply(ShellAction::ForkActiveRun);
+        let latest = state.take_workspace_events();
+        assert!(latest.iter().any(|ev| matches!(
+            ev,
+            WorkspaceEvent::Fork { run, turn: None, .. } if run == &run_id
+        )));
+    });
+}
+
+#[test]
+fn turn_checkpoints_expose_per_turn_fork_and_surface_unavailable_errors() {
+    use heiko_agent::{event::RunEvent, tool::RunId as AgentRunId};
+    use heiko_ui_state::{
+        route::Route,
+        update::HostUpdate,
+        view::{Origin as ViewOrigin, RunView},
+        workspace::WorkspaceEvent,
+    };
+
+    let run_id = AgentRunId("run-turns-1".into());
+    let run = RunView::new(run_id.clone(), "Two turns", "coder", "gpt-5.4");
+
+    let mut state = RuneShellState::new_workspace(1440.0);
+    state.apply_host_update(&HostUpdate::Run(Box::new(run)), 1);
+    state.apply_run_event(
+        &RunEvent::TextDelta {
+            run: run_id.clone(),
+            parent: None,
+            delta: "First reply".into(),
+        },
+        2,
+    );
+    state.apply_run_event(
+        &RunEvent::TurnEnd {
+            run: run_id.clone(),
+            turn: 1,
+            usage: Default::default(),
+        },
+        3,
+    );
+    state.apply_run_event(
+        &RunEvent::TextDelta {
+            run: run_id.clone(),
+            parent: None,
+            delta: "Second reply".into(),
+        },
+        4,
+    );
+    state.apply_run_event(
+        &RunEvent::TurnEnd {
+            run: run_id.clone(),
+            turn: 2,
+            usage: Default::default(),
+        },
+        5,
+    );
+    state.navigate_workspace(Route::Run(run_id.clone()));
+    state.take_workspace_events();
+
+    let mut runner = RuneScreenRunner::new(state, (1440.0, 900.0));
+    runner.settle();
+
+    // Both turn checkpoints are exposed in the transcript.
+    assert!(
+        runner
+            .elements()
+            .iter()
+            .any(|el| el.key.as_deref() == Some("fork-turn-1"))
+    );
+    assert!(
+        runner
+            .elements()
+            .iter()
+            .any(|el| el.key.as_deref() == Some("fork-turn-2"))
+    );
+
+    // Click Turn 1 fork button -> emits WorkspaceEvent::Fork with turn: Some(1).
+    runner.click("fork-turn-1").expect("click Fork here on turn 1");
+    let events = runner.state_mut().take_workspace_events();
+    let req_id = events
+        .iter()
+        .find_map(|ev| match ev {
+            WorkspaceEvent::Fork {
+                run,
+                turn: Some(1),
+                request,
+                ..
+            } if run == &run_id => request.clone(),
+            _ => None,
+        })
+        .expect("expected WorkspaceEvent::Fork with turn: Some(1)");
+
+    // Unavailable checkpoint error from host is surfaced without falling back to latest.
+    runner.state_mut().apply_host_update(
+        &HostUpdate::Alert {
+            title: "Could not fork the run".into(),
+            message: "Turn 1 has no commit to fork from".into(),
+        },
+        6,
+    );
+    runner.invalidate();
+    runner.settle();
+    assert!(
+        runner
+            .elements()
+            .iter()
+            .any(|el| el.key.as_deref() == Some("run-alert-banner"))
+    );
+    assert!(
+        runner
+            .elements()
+            .iter()
+            .filter_map(|el| el.text.as_deref())
+            .any(|t| t.contains("Turn 1 has no commit to fork from"))
+    );
+
+    // Now simulate a successful fork from turn 1 and verify the child run's starting checkpoint.
+    runner.click("fork-turn-1").expect("retry fork from turn 1");
+    let retry_events = runner.state_mut().take_workspace_events();
+    let retry_req = retry_events
+        .iter()
+        .find_map(|ev| match ev {
+            WorkspaceEvent::Fork {
+                run,
+                turn: Some(1),
+                request,
+                ..
+            } if run == &run_id => request.clone(),
+            _ => None,
+        })
+        .unwrap_or(req_id);
+
+    let child_id = AgentRunId("run-turns-fork-1".into());
+    let mut child =
+        RunView::new(child_id.clone(), "Forked at turn 1", "coder", "gpt-5.4");
+    child.origin = ViewOrigin::Fork {
+        from: run_id,
+        turn: 1,
+    };
+    child.fork_request = Some(retry_req);
+    runner
+        .state_mut()
+        .apply_host_update(&HostUpdate::Run(Box::new(child)), 7);
+    runner.invalidate();
+    runner.settle();
+
+    assert_eq!(
+        runner.state().route,
+        ShellRoute::Run("run-turns-fork-1".into())
+    );
+    assert!(
+        runner
+            .elements()
+            .iter()
+            .filter_map(|el| el.text.as_deref())
+            .any(|t| t == "Forked from turn 1")
+    );
+}

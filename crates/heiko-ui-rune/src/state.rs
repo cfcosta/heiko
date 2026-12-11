@@ -595,6 +595,14 @@ pub enum SteeringDelivery {
 /// Title of the host alert sent when a message to a run could not be sent.
 const SEND_FAILED_ALERT: &str = "Could not send the message";
 
+/// A host alert shown on the run screen that was open when it arrived.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RunAlert {
+    pub run: RunId,
+    pub title: String,
+    pub message: String,
+}
+
 /// One steering message waiting to be read (or retained after an unread stop).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PendingSteer {
@@ -627,6 +635,7 @@ pub enum ShellAction {
     ApplySlashCommand(String),
     StopActiveRun,
     ForkActiveRun,
+    ForkActiveRunAt(u32),
     ToggleRunTree(RunId),
     ActivateModel(String),
     SetEffort(heiko_ui_state::models::Effort),
@@ -715,6 +724,9 @@ pub struct RuneShellState {
     /// In-flight or undelivered steering messages keyed by run ID.
     pub pending_steers: HashMap<RunId, Vec<PendingSteer>>,
     next_steer_id: u64,
+    /// Most recent host alert, shown on the run that was on screen when it
+    /// came (a refused fork checkpoint, a message that could not be sent).
+    pub run_alert: Option<RunAlert>,
     /// Collapsed root branches in the sidebar, shared with the phone drawer.
     pub(crate) collapsed_run_trees: HashSet<RunId>,
     /// Runs for which a `Cancel` request is currently in flight.
@@ -796,6 +808,7 @@ impl RuneShellState {
             expanded_cards: HashSet::new(),
             pending_steers: HashMap::new(),
             next_steer_id: 1,
+            run_alert: None,
             collapsed_run_trees: HashSet::new(),
             cancelling_runs: HashSet::new(),
             setup_project_name: SyncedEdit::default(),
@@ -1015,10 +1028,19 @@ impl RuneShellState {
         if let HostUpdate::Resumed { run, prompt, .. } = update {
             self.resolve_resumed_steers(run.0.as_ref(), prompt);
         }
-        if let HostUpdate::Alert { title, .. } = update
-            && title == SEND_FAILED_ALERT
-        {
-            self.fail_sending_steers();
+        if let HostUpdate::Alert { title, message } = update {
+            if title == SEND_FAILED_ALERT {
+                self.fail_sending_steers();
+            }
+            let on_run = self.with_workspace(|ws| match ws.route() {
+                Route::Run(run) => Some(run.0.to_string()),
+                _ => None,
+            });
+            self.run_alert = on_run.map(|run| RunAlert {
+                run,
+                title: title.clone(),
+                message: message.clone(),
+            });
         }
         if let HostUpdate::Run(view) = update {
             if self.pending_open_fork.as_ref().is_some_and(
@@ -1410,6 +1432,46 @@ impl RuneShellState {
             .get(run_id)
             .map(Vec::as_slice)
             .unwrap_or(&[])
+    }
+
+    /// Dismisses the active run alert banner.
+    pub fn dismiss_run_alert(&mut self) {
+        self.run_alert = None;
+    }
+
+    fn fork_active_run(&mut self, turn: Option<u32>) {
+        let prompt = self.composer.text.trim().to_owned();
+        if self.workspace_backed {
+            if let Some(run) =
+                self.with_workspace(|ws| ws.composer_target_run())
+            {
+                if !prompt.is_empty() {
+                    self.clear_composer_draft_in_workspace();
+                }
+                let model = self.active_model_choice();
+                let wire_images = std::mem::take(&mut self.composer_images)
+                    .into_iter()
+                    .map(ComposerImage::into_image_content)
+                    .collect();
+                let request = uuid::Uuid::new_v4().to_string();
+                self.run_alert = None;
+                self.pending_open_fork = Some((
+                    Route::Run(run.clone()),
+                    None,
+                    request.clone(),
+                ));
+                self.pending_workspace_events.push(WorkspaceEvent::Fork {
+                    run,
+                    turn,
+                    request: Some(request),
+                    prompt,
+                    model,
+                    images: wire_images,
+                });
+            }
+        } else if !prompt.is_empty() {
+            self.composer.clear();
+        }
     }
 
     /// Selects a project in `workspace` when workspace-backed.
@@ -2292,40 +2354,10 @@ impl RuneShellState {
                 }
             }
             ShellAction::ForkActiveRun => {
-                let prompt = self.composer.text.trim().to_owned();
-                if self.workspace_backed {
-                    if let Some(run) =
-                        self.with_workspace(|ws| ws.composer_target_run())
-                    {
-                        if !prompt.is_empty() {
-                            self.clear_composer_draft_in_workspace();
-                        }
-                        let model = self.active_model_choice();
-                        let wire_images =
-                            std::mem::take(&mut self.composer_images)
-                                .into_iter()
-                                .map(ComposerImage::into_image_content)
-                                .collect();
-                        let request = uuid::Uuid::new_v4().to_string();
-                        self.pending_open_fork = Some((
-                            Route::Run(run.clone()),
-                            None,
-                            request.clone(),
-                        ));
-                        self.pending_workspace_events.push(
-                            WorkspaceEvent::Fork {
-                                run,
-                                turn: None,
-                                request: Some(request),
-                                prompt,
-                                model,
-                                images: wire_images,
-                            },
-                        );
-                    }
-                } else if !prompt.is_empty() {
-                    self.composer.clear();
-                }
+                self.fork_active_run(None);
+            }
+            ShellAction::ForkActiveRunAt(turn) => {
+                self.fork_active_run(Some(turn));
             }
             ShellAction::ActivateModel(model_id) => {
                 self.composer_popover.close();

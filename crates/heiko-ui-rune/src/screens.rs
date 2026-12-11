@@ -2273,7 +2273,7 @@ fn workspace_run_screen(
         .map(|r| r.branch.clone())
         .unwrap_or_else(|| "main".to_owned());
 
-    let run_head = col()
+    let mut run_head = col()
         .w_full()
         .min_w(0.0)
         .items_start()
@@ -2281,6 +2281,14 @@ fn workspace_run_screen(
         .pb(sp(3.5))
         .child(pieces::name_tag(&branch, t))
         .child(pieces::page_title(&run.title, is_phone, t));
+    if let heiko_ui_state::view::Origin::Fork { turn, .. } = &run.origin {
+        run_head = run_head.child(
+            text(format!("Forked from turn {turn}"))
+                .key("run-fork-origin")
+                .font(text_style(Type::CAPTION))
+                .color(t.dim),
+        );
+    }
 
     let mut feed_items: Vec<El> = Vec::new();
     for (idx, item) in run.items.iter().enumerate() {
@@ -2418,6 +2426,10 @@ fn workspace_run_screen(
                     ));
                 }
             }
+            Item::TurnEnd { turn } => {
+                let turn_num = *turn;
+                feed_items.push(render_turn_checkpoint(turn_num, t));
+            }
             _ => {}
         }
     }
@@ -2438,6 +2450,17 @@ fn workspace_run_screen(
 
     for steer in s.pending_steers_for(run.id.0.as_ref()) {
         feed_items.push(render_pending_steer(run.id.0.as_ref(), steer, t));
+    }
+
+    if let Some(alert) =
+        s.run_alert.as_ref().filter(|alert| *run.id.0 == *alert.run)
+    {
+        feed_items.push(render_run_alert_banner(
+            &alert.title,
+            &alert.message,
+            is_phone,
+            t,
+        ));
     }
 
     let at_run = AtRun { run: run.info() };
@@ -2554,6 +2577,47 @@ fn workspace_run_screen(
         .child(composer_wrap)
 }
 
+/// A finished turn as one spine row (ADR 0074: every row the same): the
+/// checkpoint it left, and the action that forks the run there.
+fn render_turn_checkpoint(turn: u32, t: &Theme) -> El {
+    let fork = row()
+        .key(format!("fork-turn-{turn}"))
+        .role("button")
+        .label(format!("Fork from turn {turn}"))
+        .focusable(true)
+        .center_y()
+        .gap(sp(1.0))
+        .px(sp(2.0))
+        .py(sp(0.75))
+        .radius(radius::CONTROL)
+        .cursor(Cursor::Pointer)
+        .hover_fill(t.card)
+        .on_press(move |state: &mut RuneShellState| {
+            state.apply(ShellAction::ForkActiveRunAt(turn));
+        })
+        .child(
+            text("Fork here")
+                .font(text_style(Type::CAPTION))
+                .color(t.text_soft),
+        );
+    let says = text(format!("Turn {turn} ended"))
+        .font(text_style(Type::CAPTION))
+        .color(t.dim)
+        .truncate()
+        .shrink();
+    col()
+        .key(format!("turn-checkpoint-{turn}"))
+        .w_full()
+        .min_w(0.0)
+        .child(pieces::feed_line(true, t))
+        .child(pieces::feed_row_of(
+            pieces::feed_icon(Icon::Fork, t),
+            says,
+            Some(fork),
+            t,
+        ))
+}
+
 fn render_pending_steer(
     run_id: &str,
     steer: &PendingSteer,
@@ -2615,6 +2679,47 @@ fn render_pending_steer(
                 .child(pieces::you_message("C", &steer.text, t))
                 .child(col().w_full().min_w(0.0).pl(size::FEED_ICON + sp(3.0)).child(meta)),
         )
+}
+
+/// A host alert about this run (a refused fork checkpoint, a message that
+/// could not be sent) as a spine row the person can dismiss.
+fn render_run_alert_banner(
+    title: &str,
+    message: &str,
+    is_phone: bool,
+    t: &Theme,
+) -> El {
+    let says = text(title)
+        .font(text_style_weighted(Type::CONTROL, Weight::SEMIBOLD))
+        .color(t.red)
+        .wrap_anywhere()
+        .shrink();
+    let dismiss = pieces::btn("Dismiss", BtnKind::Secondary, BtnSize::Small, t)
+        .key("run-alert-dismiss-btn")
+        .on_press(|state: &mut RuneShellState| {
+            state.dismiss_run_alert();
+        });
+    col()
+        .key("run-alert-banner")
+        .w_full()
+        .min_w(0.0)
+        .child(pieces::feed_line(true, t))
+        .child(pieces::feed_row_of(
+            pieces::feed_icon(Icon::Warning, t),
+            says,
+            Some(dismiss),
+            t,
+        ))
+        .child(pieces::feed_said(
+            text(message)
+                .font(text_style(Type::CAPTION))
+                .color(t.text_soft)
+                .wrap_anywhere()
+                .selectable(true)
+                .shrink(),
+            is_phone,
+            t,
+        ))
 }
 
 struct FallbackToolBody {
