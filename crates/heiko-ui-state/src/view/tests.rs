@@ -995,34 +995,128 @@ mod cases {
     }
 
     /// Pin: event log lines show tokens and stop reason, never dollar
-    /// amounts (subscription plan invariant).
+    /// amounts or any cost representation (subscription plan invariant).
     #[test]
     fn event_log_never_shows_dollar_amounts() {
-        let mut view = view();
-        view.apply(&RunEvent::TurnEnd {
-            run: run(),
-            turn: 1,
-            usage: Usage {
-                input: 1200,
-                output: 340,
-                cost: UsageCost {
-                    total: 1.25,
-                    ..UsageCost::default()
+        let log_for_cost = |cost: f64| {
+            let mut view = view();
+            view.apply(&RunEvent::TurnEnd {
+                run: run(),
+                turn: 1,
+                usage: Usage {
+                    input: 1200,
+                    output: 340,
+                    cost: UsageCost {
+                        input: cost * 0.6,
+                        output: cost * 0.4,
+                        total: cost,
+                        ..UsageCost::default()
+                    },
+                    ..Usage::default()
                 },
-                ..Usage::default()
-            },
-        });
-        view.apply(&RunEvent::RunEnd {
-            run: run(),
-            parent: None,
-            stop: StopReason::Stop,
-            cost: 1.25,
-        });
-        assert!(
-            view.log.iter().all(|line| !line.text.contains('$')),
-            "event log must not display dollars: {:?}",
+            });
+            view.apply(&RunEvent::RunEnd {
+                run: run(),
+                parent: None,
+                stop: StopReason::Stop,
+                cost,
+            });
             view.log
+        };
+
+        let log_zero = log_for_cost(0.0);
+        let log_paid = log_for_cost(1.25);
+        let log_large = log_for_cost(9876.54);
+
+        let entries: Vec<(&str, &str)> = log_paid
+            .iter()
+            .map(|line| (line.kind.as_ref(), line.text.as_str()))
+            .collect();
+        assert_eq!(
+            entries,
+            vec![("Usage", "in 1k out 340"), ("RunEnd", "Stop")],
+            "event log must include exact Usage and RunEnd lines without cost"
         );
+        assert_eq!(
+            log_paid, log_zero,
+            "simulated cost must not alter event log entries"
+        );
+        assert_eq!(
+            log_large, log_zero,
+            "simulated cost must not alter event log entries"
+        );
+        assert!(
+            log_paid.iter().all(|line| !line.text.contains('$')),
+            "event log must not display dollars: {log_paid:?}"
+        );
+    }
+
+    /// Property: for any token counts, stop reason, and simulated cost,
+    /// the event log emits both Usage and RunEnd lines and is completely
+    /// invariant to cost.
+    #[hegel::test(test_cases = 100)]
+    fn event_log_usage_and_stop_are_invariant_to_cost(tc: hegel::TestCase) {
+        use hegel::generators::{self as gs, Generator as _};
+        use heiko_agent::event::LimitKind;
+
+        let input = tc.draw(gs::integers::<u64>().max_value(2_000_000));
+        let output = tc.draw(gs::integers::<u64>().max_value(2_000_000));
+        let stop = tc.draw(
+            gs::sampled_from(vec![
+                StopReason::Stop,
+                StopReason::Limit(LimitKind::Turns),
+                StopReason::Limit(LimitKind::Tokens),
+                StopReason::Limit(LimitKind::Time),
+                StopReason::Cancelled,
+                StopReason::Error("provider timeout".into()),
+            ])
+            .print_as_debug(),
+        );
+        let cost_a =
+            f64::from(tc.draw(gs::integers::<u32>().max_value(100_000)))
+                / 100.0;
+        let cost_b =
+            f64::from(tc.draw(gs::integers::<u32>().max_value(100_000)))
+                / 100.0;
+
+        let run_with_cost = |cost: f64| {
+            let mut view = view();
+            view.apply(&RunEvent::TurnEnd {
+                run: run(),
+                turn: 1,
+                usage: Usage {
+                    input,
+                    output,
+                    cost: UsageCost {
+                        input: cost * 0.5,
+                        output: cost * 0.5,
+                        total: cost,
+                        ..UsageCost::default()
+                    },
+                    ..Usage::default()
+                },
+            });
+            view.apply(&RunEvent::RunEnd {
+                run: run(),
+                parent: None,
+                stop: stop.clone(),
+                cost,
+            });
+            view.log
+        };
+
+        let log_a = run_with_cost(cost_a);
+        let log_b = run_with_cost(cost_b);
+        assert_eq!(log_a, log_b, "cost must not affect event log");
+        assert_eq!(log_a.len(), 2);
+        assert_eq!(log_a[0].kind, "Usage");
+        assert_eq!(
+            log_a[0].text,
+            format!("in {} out {}", tokens(input), tokens(output))
+        );
+        assert_eq!(log_a[1].kind, "RunEnd");
+        assert_eq!(log_a[1].text, format!("{stop:?}"));
+        assert!(log_a.iter().all(|line| !line.text.contains('$')));
     }
 
     /// A background command's process (ADR 0038), as these tests run it:
