@@ -39,6 +39,7 @@ pub struct EditEntry {
 
 /// Arguments of the `edit` tool.
 #[derive(Debug, Clone, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct EditArgs {
     /// Path to the file to edit (relative or absolute)
     pub path: String,
@@ -97,6 +98,14 @@ impl AgentTool for Edit {
         args: Value,
         ctx: ToolCtx,
     ) -> Result<ToolOutput, ToolError> {
+        if let Value::Object(map) = &args
+            && map.contains_key("edits")
+            && (map.contains_key("oldText") || map.contains_key("newText"))
+        {
+            return Err(ToolError::from(
+                "Edit tool input is invalid: do not mix 'edits' with top-level 'oldText'/'newText'.",
+            ));
+        }
         let args: EditArgs = serde_json::from_value(args)?;
         if args.edits.is_empty() {
             return Err(ToolError::from(
@@ -175,32 +184,56 @@ impl AgentTool for Edit {
     }
 }
 
-/// Fixes common model mistakes (`docs/reference/tools.md`, "edit",
-/// "Argument repair"), ported from pi's `prepareEditArguments`.
+/// Normalizes accepted `edit` tool argument representations without ever
+/// discarding an explicitly supplied `edits` field or merging competing forms:
+///
+/// 1. **Canonical**: `{ path, edits: [{ oldText, newText }, ...] }` (no
+///    top-level `oldText`/`newText`).
+/// 2. **Compatibility `edits` forms** (only when top-level `oldText` and
+///    `newText` are absent): a single `{ oldText, newText }` object or a JSON
+///    string decoding to an array or single `{ oldText, newText }` object is
+///    normalized to an `edits` array.
+/// 3. **Legacy-only** (only when `edits` is absent): top-level string
+///    `oldText` + `newText` is normalized to `edits: [{ oldText, newText }]`.
+///
+/// Mixed forms (`edits` alongside top-level `oldText` or `newText`) and
+/// malformed `edits` values are left untouched so schema validation and
+/// `Edit::call` reject them without writing to disk.
 fn prepare_edit_arguments(raw: Value) -> Value {
     let Value::Object(mut map) = raw else {
         return raw;
     };
 
-    if let Some(edits_value) = map.get("edits").cloned() {
-        match edits_value {
-            Value::String(s) => {
-                if let Ok(parsed) = serde_json::from_str::<Value>(&s) {
-                    if parsed.is_array() {
-                        map.insert("edits".to_owned(), parsed);
-                    } else if is_single_edit_input(&parsed) {
-                        map.insert(
-                            "edits".to_owned(),
-                            Value::Array(vec![parsed]),
-                        );
+    let has_edits = map.contains_key("edits");
+    let has_legacy_key =
+        map.contains_key("oldText") || map.contains_key("newText");
+
+    if has_edits && has_legacy_key {
+        return Value::Object(map);
+    }
+
+    if has_edits {
+        if let Some(edits_value) = map.get("edits").cloned() {
+            match edits_value {
+                Value::String(s) => {
+                    if let Ok(parsed) = serde_json::from_str::<Value>(&s) {
+                        if parsed.is_array() {
+                            map.insert("edits".to_owned(), parsed);
+                        } else if is_single_edit_input(&parsed) {
+                            map.insert(
+                                "edits".to_owned(),
+                                Value::Array(vec![parsed]),
+                            );
+                        }
                     }
                 }
+                other if is_single_edit_input(&other) => {
+                    map.insert("edits".to_owned(), Value::Array(vec![other]));
+                }
+                _ => {}
             }
-            other if is_single_edit_input(&other) => {
-                map.insert("edits".to_owned(), Value::Array(vec![other]));
-            }
-            _ => {}
         }
+        return Value::Object(map);
     }
 
     let old_text = map
@@ -212,14 +245,14 @@ fn prepare_edit_arguments(raw: Value) -> Value {
         .and_then(Value::as_str)
         .map(str::to_owned);
     if let (Some(old_text), Some(new_text)) = (old_text, new_text) {
-        let mut edits: Vec<Value> = match map.get("edits") {
-            Some(Value::Array(arr)) => arr.clone(),
-            _ => Vec::new(),
-        };
-        edits.push(json!({"oldText": old_text, "newText": new_text}));
         map.remove("oldText");
         map.remove("newText");
-        map.insert("edits".to_owned(), Value::Array(edits));
+        map.insert(
+            "edits".to_owned(),
+            Value::Array(vec![
+                json!({"oldText": old_text, "newText": new_text}),
+            ]),
+        );
     }
 
     Value::Object(map)
@@ -231,7 +264,8 @@ fn is_single_edit_input(value: &Value) -> bool {
     matches!(
         value,
         Value::Object(o)
-            if matches!(o.get("oldText"), Some(Value::String(_)))
+            if o.len() == 2
+                && matches!(o.get("oldText"), Some(Value::String(_)))
                 && matches!(o.get("newText"), Some(Value::String(_)))
     )
 }

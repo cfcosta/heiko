@@ -1054,50 +1054,183 @@ fn known_case_crlf_matching_and_duplicates() {
     assert!(error.to_string().contains("Found 2 occurrences"), "{error}");
 }
 
-/// Argument repair (`tools.md`, "edit", "Argument repair"; pi's
-/// `edit-tool-legacy-input.test.ts`): however the model sends its
-/// edits -- a list, that list as a JSON string, a lone object for a
-/// one-element list (also as a JSON string), or none at all -- and
-/// whether or not it also sends a top-level `oldText`/`newText`, the
-/// arguments prepare to one form, built here directly: the edits as a
-/// list, with the top-level pair appended last.
+/// Argument repair (#95): accepted representations are mutually exclusive:
+/// canonical `edits` (as a list, JSON-encoded list, lone object, or
+/// JSON-encoded lone object) without top-level `oldText`/`newText`, OR
+/// legacy-only top-level `oldText`/`newText` without `edits`. Every accepted
+/// form preserves all requested edits without loss.
 #[hegel::test(test_cases = 200)]
 fn prepared_arguments_are_the_edits_as_a_list(tc: TestCase) {
     let pair =
         || hegel::tuples!(gs::text().max_size(6), gs::text().max_size(6));
-    let edits: Vec<(String, String)> = tc.draw(gs::vecs(pair()).max_size(3));
-    let legacy: Option<(String, String)> = tc.draw(gs::optional(pair()));
     let object =
         |(old, new): &(String, String)| json!({"oldText": old, "newText": new});
-    let list = Value::Array(edits.iter().map(object).collect());
-    let mut forms = vec!["list", "string"];
-    match edits.len() {
-        0 => forms.push("absent"),
-        1 => forms.extend(["lone", "lone string"]),
-        _ => {}
-    }
-    let form = tc.draw(gs::sampled_from(forms));
 
-    let mut args = json!({"path": "f.txt"});
-    match form {
-        "list" => args["edits"] = list.clone(),
-        "string" => args["edits"] = json!(list.to_string()),
-        "lone" => args["edits"] = list[0].clone(),
-        "lone string" => args["edits"] = json!(list[0].to_string()),
-        _ => {}
-    }
-    if let Some((old, new)) = &legacy {
-        args["oldText"] = json!(old);
-        args["newText"] = json!(new);
-    }
-
-    let mut expected = json!({"path": "f.txt"});
-    if form != "absent" || legacy.is_some() {
-        let all: Vec<Value> = edits.iter().chain(&legacy).map(object).collect();
-        expected["edits"] = Value::Array(all);
-    }
+    let use_legacy_only = tc.draw(gs::booleans());
     let dir = tempfile::tempdir().unwrap();
-    assert_eq!(new_edit(dir.path()).prepare_arguments(args), expected);
+    let edit = new_edit(dir.path());
+
+    if use_legacy_only {
+        let (old, new) = tc.draw(pair());
+        let args = json!({"path": "f.txt", "oldText": old, "newText": new});
+        let expected = json!({
+            "path": "f.txt",
+            "edits": [{"oldText": old, "newText": new}],
+        });
+        assert_eq!(edit.prepare_arguments(args), expected);
+    } else {
+        let edits: Vec<(String, String)> =
+            tc.draw(gs::vecs(pair()).max_size(3));
+        let list = Value::Array(edits.iter().map(object).collect());
+        let mut forms = vec!["list", "string"];
+        if edits.len() == 1 {
+            forms.extend(["lone", "lone string"]);
+        }
+        let form = tc.draw(gs::sampled_from(forms));
+        let mut args = json!({"path": "f.txt"});
+        match form {
+            "list" => args["edits"] = list.clone(),
+            "string" => args["edits"] = json!(list.to_string()),
+            "lone" => args["edits"] = list[0].clone(),
+            "lone string" => args["edits"] = json!(list[0].to_string()),
+            _ => unreachable!(),
+        }
+        let expected = json!({"path": "f.txt", "edits": list});
+        assert_eq!(edit.prepare_arguments(args), expected);
+    }
+}
+
+/// Property (#95): malformed explicit `edits` (invalid JSON strings, wrong
+/// JSON types, bad array elements) and mixed forms (`edits` alongside
+/// top-level `oldText`/`newText`, whether `edits` is valid or malformed) are
+/// never silently repaired into a valid call, fail both schema validation and
+/// `Edit::call`, and never write to disk.
+#[hegel::test(test_cases = 150)]
+fn malformed_and_mixed_edit_arguments_are_rejected_without_writing(
+    tc: TestCase,
+) {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("f.txt");
+    let original = "x\ny\nz\n";
+    std::fs::write(&file, original).unwrap();
+    let edit = new_edit(dir.path());
+    let schema =
+        heiko_agent::validation::ArgumentSchema::new(edit.parameters())
+            .expect("edit schema compiles");
+
+    let kind = tc.draw(gs::integers::<u8>().min_value(0).max_value(5));
+    let malformed_edits =
+        match tc.draw(gs::integers::<u8>().min_value(0).max_value(5)) {
+            0 => json!("malformed explicit batch"),
+            1 => json!("{\"oldText\":\"x\"}"),
+            2 => json!(42),
+            3 => json!(true),
+            4 => json!({"oldText": "x"}),
+            _ => json!([{"oldText": "x", "newText": "X"}, {"oldText": "y"}]),
+        };
+
+    let args = match kind {
+        // Malformed explicit edits + legacy oldText/newText (issue #95 repro class)
+        0 => json!({
+            "path": "f.txt",
+            "edits": malformed_edits,
+            "oldText": "x",
+            "newText": "X",
+        }),
+        // Valid explicit edits + legacy oldText/newText (mixed competing forms)
+        1 => json!({
+            "path": "f.txt",
+            "edits": [{"oldText": "y", "newText": "Y"}],
+            "oldText": "x",
+            "newText": "X",
+        }),
+        // Valid explicit edits + stray oldText or newText
+        2 => {
+            if tc.draw(gs::booleans()) {
+                json!({
+                    "path": "f.txt",
+                    "edits": [{"oldText": "y", "newText": "Y"}],
+                    "oldText": "x",
+                })
+            } else {
+                json!({
+                    "path": "f.txt",
+                    "edits": [{"oldText": "y", "newText": "Y"}],
+                    "newText": "X",
+                })
+            }
+        }
+        // Malformed edits alone
+        3 => json!({"path": "f.txt", "edits": malformed_edits}),
+        // Partial legacy fields (missing newText or oldText)
+        4 => {
+            if tc.draw(gs::booleans()) {
+                json!({"path": "f.txt", "oldText": "x"})
+            } else {
+                json!({"path": "f.txt", "newText": "X"})
+            }
+        }
+        // Non-string legacy fields
+        _ => json!({"path": "f.txt", "oldText": 1, "newText": "X"}),
+    };
+
+    let prepared = edit.prepare_arguments(args.clone());
+    assert!(
+        schema.validate(&prepared).is_err(),
+        "schema unexpectedly accepted {args} -> {prepared}"
+    );
+    assert!(
+        call(&edit, args.clone()).is_err(),
+        "Edit::call unexpectedly accepted {args}"
+    );
+    assert_eq!(
+        std::fs::read_to_string(&file).unwrap(),
+        original,
+        "invalid arguments must never write to disk"
+    );
+}
+
+/// Pin (#95): malformed explicit `edits` paired with legacy `oldText`/`newText`
+/// is rejected without writing, while valid canonical and valid legacy-only
+/// controls both succeed.
+#[test]
+fn rejects_malformed_explicit_batch_with_legacy_fields_and_preserves_valid_controls()
+ {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("f.txt");
+    std::fs::write(&file, "x\n").unwrap();
+    let edit = new_edit(dir.path());
+    let schema =
+        heiko_agent::validation::ArgumentSchema::new(edit.parameters())
+            .expect("edit schema compiles");
+
+    let mixed_malformed = json!({
+        "path": "f.txt",
+        "edits": "malformed explicit batch",
+        "oldText": "x",
+        "newText": "y",
+    });
+    let prepared = edit.prepare_arguments(mixed_malformed.clone());
+    assert_eq!(prepared, mixed_malformed);
+    assert!(schema.validate(&prepared).is_err());
+    assert!(call(&edit, mixed_malformed).is_err());
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "x\n");
+
+    // Valid legacy-only control still works.
+    call(
+        &edit,
+        json!({"path": "f.txt", "oldText": "x", "newText": "y"}),
+    )
+    .unwrap();
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "y\n");
+
+    // Valid canonical control still works.
+    call(
+        &edit,
+        json!({"path": "f.txt", "edits": [{"oldText": "y", "newText": "z"}]}),
+    )
+    .unwrap();
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "z\n");
 }
 
 /// pi's `edit-tool-legacy-input.test.ts`: invalid JSON in `edits` is
