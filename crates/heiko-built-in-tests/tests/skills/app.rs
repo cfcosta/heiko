@@ -33,6 +33,7 @@ fn the_host_draws_its_commands_page_and_folders() {
         state: json!({}),
         secrets: None,
         store: None,
+        app_store: None,
         job: None,
     };
     let view = block_on_io(heiko_luau_plugins_host::registry::app_view(

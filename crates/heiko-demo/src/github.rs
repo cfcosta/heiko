@@ -169,7 +169,8 @@ impl GitHub {
             settings: self.active.settings.clone(),
             state: json!({}),
             secrets: Some(secrets),
-            store: Some(StoreRef(kv)),
+            store: Some(StoreRef(kv.clone())),
+            app_store: Some(StoreRef(kv)),
             job: None,
         };
         let files =

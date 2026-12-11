@@ -41,6 +41,21 @@ pub const MAX_VALUE_BYTES: usize = 1024 * 1024;
 /// Maximum rows returned by a single `store_list` prefix scan.
 pub const MAX_LIST_ROWS: usize = 10_000;
 
+/// Maximum keys requested in a single `store_get_many` call.
+pub const MAX_GET_MANY_KEYS: usize = 1_024;
+
+/// Maximum hits returned by a single `store_search` call.
+pub const MAX_SEARCH_LIMIT: usize = 500;
+
+/// Options for [`Session::list_range`].
+#[derive(Debug, Clone, Default)]
+pub struct ListOpts<'a> {
+    pub from: Option<&'a str>,
+    pub to: Option<&'a str>,
+    pub limit: Option<usize>,
+    pub reverse: bool,
+}
+
 /// Maximum open SQLite KV pools cached in [`Stores`].
 const MAX_OPEN_STORES: usize = 128;
 
@@ -148,6 +163,55 @@ impl Kv {
         .execute(&pool)
         .await
         .map_err(|error| error.to_string())?;
+        sqlx::query(
+            "CREATE VIRTUAL TABLE IF NOT EXISTS kv_fts USING fts5(\
+                key UNINDEXED, \
+                body, \
+                tokenize = 'unicode61'\
+            )",
+        )
+        .execute(&pool)
+        .await
+        .map_err(|error| error.to_string())?;
+        let version: i64 = sqlx::query("PRAGMA user_version")
+            .fetch_one(&pool)
+            .await
+            .map_err(|error| error.to_string())?
+            .get(0);
+        if version < 1 {
+            let fail = |error: sqlx::Error| error.to_string();
+            let mut tx = pool.begin().await.map_err(fail)?;
+            sqlx::query("DELETE FROM kv_fts")
+                .execute(&mut *tx)
+                .await
+                .map_err(fail)?;
+            let existing = sqlx::query("SELECT key, value FROM kv")
+                .fetch_all(&mut *tx)
+                .await
+                .map_err(fail)?;
+            for row in existing {
+                let key: String = row.get(0);
+                let raw: String = row.get(1);
+                if let Ok(val) = decode(&raw) {
+                    let body = searchable_text(&val);
+                    if !body.is_empty() {
+                        sqlx::query(
+                            "INSERT INTO kv_fts (key, body) VALUES (?, ?)",
+                        )
+                        .bind(&key)
+                        .bind(body)
+                        .execute(&mut *tx)
+                        .await
+                        .map_err(fail)?;
+                    }
+                }
+            }
+            sqlx::query("PRAGMA user_version = 1")
+                .execute(&mut *tx)
+                .await
+                .map_err(fail)?;
+            tx.commit().await.map_err(fail)?;
+        }
         Ok(Self {
             pool,
             turn: Arc::default(),
@@ -181,24 +245,120 @@ impl Kv {
         row.map(|row| decode(&row.get::<String, _>(0))).transpose()
     }
 
-    async fn read_prefix(
+    async fn read_many(
+        &self,
+        keys: &[String],
+    ) -> Result<BTreeMap<String, Value>, String> {
+        let mut out = BTreeMap::new();
+        for chunk in keys.chunks(500) {
+            if chunk.is_empty() {
+                continue;
+            }
+            let mut qb = sqlx::QueryBuilder::new(
+                "SELECT key, value FROM kv WHERE key IN (",
+            );
+            let mut sep = qb.separated(", ");
+            for key in chunk {
+                sep.push_bind(key);
+            }
+            sep.push_unseparated(")");
+            let rows = qb
+                .build()
+                .fetch_all(&self.pool)
+                .await
+                .map_err(|error| error.to_string())?;
+            for row in rows {
+                out.insert(
+                    row.get::<String, _>(0),
+                    decode(&row.get::<String, _>(1))?,
+                );
+            }
+        }
+        Ok(out)
+    }
+
+    async fn read_range(
         &self,
         prefix: &str,
-    ) -> Result<BTreeMap<String, Value>, String> {
-        // By the hex of its bytes: SQLite's substr reads text only up to
-        // its first NUL, so a key with one matched no prefix as text.
-        let hex: String =
-            prefix.bytes().map(|byte| format!("{byte:02X}")).collect();
-        let rows = sqlx::query(
-            "SELECT key, value FROM kv WHERE substr(hex(key), 1, ?) = ? \
-             ORDER BY key LIMIT ?",
-        )
-        .bind(hex.len() as i64)
-        .bind(hex)
-        .bind(MAX_LIST_ROWS as i64)
-        .fetch_all(&self.pool)
-        .await
-        .map_err(|error| error.to_string())?;
+        from: Option<&str>,
+        to: Option<&str>,
+        reverse: bool,
+        limit: usize,
+    ) -> Result<Vec<(String, Value)>, String> {
+        if limit == 0 {
+            return Ok(Vec::new());
+        }
+        // Fast B-tree PRIMARY KEY seek when keys carry no embedded NULs;
+        // hex fallback preserves exact byte semantics for NUL-bearing keys.
+        let has_nul = prefix.contains('\0')
+            || from.is_some_and(|s| s.contains('\0'))
+            || to.is_some_and(|s| s.contains('\0'));
+        let rows = if !has_nul {
+            let lower = match (prefix.is_empty(), from) {
+                (true, None) => None,
+                (true, Some(f)) => Some(f.to_owned()),
+                (false, None) => Some(prefix.to_owned()),
+                (false, Some(f)) => Some(f.max(prefix).to_owned()),
+            };
+            let prefix_upper = next_prefix(prefix);
+            let upper = match (prefix_upper.as_deref(), to) {
+                (None, None) => None,
+                (Some(p), None) => Some(p.to_owned()),
+                (None, Some(t)) => Some(t.to_owned()),
+                (Some(p), Some(t)) => Some(p.min(t).to_owned()),
+            };
+            let mut qb = sqlx::QueryBuilder::new("SELECT key, value FROM kv");
+            let mut has_where = false;
+            if let Some(l) = lower {
+                qb.push(" WHERE key >= ").push_bind(l);
+                has_where = true;
+            }
+            if let Some(u) = upper {
+                qb.push(if has_where {
+                    " AND key < "
+                } else {
+                    " WHERE key < "
+                })
+                .push_bind(u);
+            }
+            qb.push(if reverse {
+                " ORDER BY key DESC LIMIT "
+            } else {
+                " ORDER BY key ASC LIMIT "
+            })
+            .push_bind(limit as i64);
+            qb.build()
+                .fetch_all(&self.pool)
+                .await
+                .map_err(|error| error.to_string())?
+        } else {
+            let hex_of = |s: &str| -> String {
+                s.bytes().map(|byte| format!("{byte:02X}")).collect()
+            };
+            let p_hex = hex_of(prefix);
+            let mut qb = sqlx::QueryBuilder::new(
+                "SELECT key, value FROM kv WHERE substr(hex(key), 1, ",
+            );
+            qb.push_bind(p_hex.len() as i64)
+                .push(") = ")
+                .push_bind(p_hex);
+            if let Some(f) = from.map(hex_of) {
+                qb.push(" AND hex(key) >= ").push_bind(f);
+            }
+            if let Some(t) = to.map(hex_of) {
+                qb.push(" AND hex(key) < ").push_bind(t);
+            }
+            qb.push(if reverse {
+                " ORDER BY hex(key) DESC LIMIT "
+            } else {
+                " ORDER BY hex(key) ASC LIMIT "
+            })
+            .push_bind(limit as i64);
+            qb.build()
+                .fetch_all(&self.pool)
+                .await
+                .map_err(|error| error.to_string())?
+        };
         rows.iter()
             .map(|row| {
                 Ok((row.get::<String, _>(0), decode(&row.get::<String, _>(1))?))
@@ -206,10 +366,92 @@ impl Kv {
             .collect()
     }
 
+    async fn read_prefix(
+        &self,
+        prefix: &str,
+    ) -> Result<BTreeMap<String, Value>, String> {
+        Ok(self
+            .read_range(prefix, None, None, false, MAX_LIST_ROWS)
+            .await?
+            .into_iter()
+            .collect())
+    }
+
     /// Every key and value, for tests and export.
     pub async fn everything(&self) -> Result<BTreeMap<String, Value>, String> {
         self.read_prefix("").await
     }
+}
+
+/// Exclusive upper bound string for UTF-8 prefix queries (`"log:"` -> `"log;"`),
+/// or `None` when `prefix` is empty or consists solely of `\u{10FFFF}`.
+fn next_prefix(prefix: &str) -> Option<String> {
+    if prefix.is_empty() {
+        return None;
+    }
+    let mut chars: Vec<char> = prefix.chars().collect();
+    while let Some(last) = chars.pop() {
+        let next = match u32::from(last) {
+            0xD7FF => Some('\u{E000}'),
+            0x10FFFF => None,
+            code => char::from_u32(code + 1),
+        };
+        if let Some(next) = next {
+            chars.push(next);
+            return Some(chars.into_iter().collect());
+        }
+    }
+    None
+}
+
+/// Extracts searchable plain text from a stored JSON value. If `value` is an
+/// object with a string `"search"` field, returns that field verbatim;
+/// otherwise joins every string and number leaf in `value` separated by `\n`.
+pub fn searchable_text(value: &Value) -> String {
+    if let Value::Object(map) = value
+        && let Some(Value::String(explicit)) = map.get("search")
+    {
+        return explicit.clone();
+    }
+    fn collect(v: &Value, out: &mut Vec<String>) {
+        match v {
+            Value::String(s) if !s.is_empty() => out.push(s.clone()),
+            Value::Number(n) => out.push(n.to_string()),
+            Value::Array(items) => {
+                for item in items {
+                    collect(item, out);
+                }
+            }
+            Value::Object(map) => {
+                for val in map.values() {
+                    collect(val, out);
+                }
+            }
+            _ => {}
+        }
+    }
+    let mut parts = Vec::new();
+    collect(value, &mut parts);
+    parts.join("\n")
+}
+
+/// Lowercased alphanumeric tokens matching SQLite's `unicode61` tokenizer.
+fn search_tokens(text: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut current = String::new();
+    for ch in text.chars() {
+        if ch.is_alphanumeric() {
+            for lower in ch.to_lowercase() {
+                current.push(lower);
+            }
+        } else if !current.is_empty() {
+            out.push(std::mem::take(&mut current));
+        }
+    }
+    if !current.is_empty() {
+        out.push(current);
+    }
+    out
 }
 
 fn decode(text: &str) -> Result<Value, String> {
@@ -232,6 +474,39 @@ impl Session {
             Some(written) => Ok(written.clone()),
             None => self.kv.read(key).await,
         }
+    }
+
+    /// Batch lookup of up to [`MAX_GET_MANY_KEYS`] keys in one SQLite round-trip,
+    /// overlaying uncommitted writes in this session.
+    pub async fn get_many(
+        &self,
+        keys: &[String],
+    ) -> Result<BTreeMap<String, Value>, String> {
+        if keys.len() > MAX_GET_MANY_KEYS {
+            return Err(format!(
+                "store_get_many requested {} keys; at most {MAX_GET_MANY_KEYS}",
+                keys.len()
+            ));
+        }
+        let mut out = BTreeMap::new();
+        let mut missing = Vec::new();
+        for key in keys {
+            match self.written.get(key) {
+                Some(Some(val)) => {
+                    out.insert(key.clone(), val.clone());
+                }
+                Some(None) => {}
+                None => missing.push(key.clone()),
+            }
+        }
+        missing.sort();
+        missing.dedup();
+        if !missing.is_empty() {
+            for (k, v) in self.kv.read_many(&missing).await? {
+                out.insert(k, v);
+            }
+        }
+        Ok(out)
     }
 
     pub fn put(&mut self, key: &str, value: Value) {
@@ -266,21 +541,298 @@ impl Session {
         &self,
         prefix: &str,
     ) -> Result<Vec<(String, Value)>, String> {
-        let mut found = self.kv.read_prefix(prefix).await?;
+        self.list_range(prefix, ListOpts::default()).await
+    }
+
+    /// Keys starting with `prefix` within optional `[from, to)` bounds, ordered
+    /// ascending or descending, capped at [`MAX_LIST_ROWS`].
+    pub async fn list_range(
+        &self,
+        prefix: &str,
+        opts: ListOpts<'_>,
+    ) -> Result<Vec<(String, Value)>, String> {
+        let cap = opts.limit.unwrap_or(MAX_LIST_ROWS).min(MAX_LIST_ROWS);
+        if cap == 0 {
+            return Ok(Vec::new());
+        }
+        let db_limit = cap.saturating_add(self.written.len());
+        let rows = self
+            .kv
+            .read_range(prefix, opts.from, opts.to, opts.reverse, db_limit)
+            .await?;
+        let mut found: BTreeMap<String, Value> = rows.into_iter().collect();
         for (key, value) in &self.written {
             if !key.starts_with(prefix) {
                 continue;
             }
+            if opts.from.is_some_and(|f| key.as_str() < f) {
+                continue;
+            }
+            if opts.to.is_some_and(|t| key.as_str() >= t) {
+                continue;
+            }
             match value {
-                Some(value) => {
-                    found.insert(key.clone(), value.clone());
+                Some(v) => {
+                    found.insert(key.clone(), v.clone());
                 }
                 None => {
                     found.remove(key);
                 }
             }
         }
-        Ok(found.into_iter().take(MAX_LIST_ROWS).collect())
+        let iter: Box<dyn Iterator<Item = (String, Value)>> = if opts.reverse {
+            Box::new(found.into_iter().rev())
+        } else {
+            Box::new(found.into_iter())
+        };
+        Ok(iter.take(cap).collect())
+    }
+
+    /// Full-text search over values whose keys start with `prefix`:
+    /// - `regex_mode = true`: case-insensitive multiline regex scan, newest key
+    ///   first, streaming from SQLite without loading the entire table.
+    /// - `regex_mode = false`: SQLite FTS5 BM25 ranked search (falling back to
+    ///   literal case-insensitive substring match when `query` has no
+    ///   alphanumeric tokens), overlaying uncommitted writes in this session.
+    pub async fn search(
+        &self,
+        prefix: &str,
+        query: &str,
+        regex_mode: bool,
+        limit: usize,
+    ) -> Result<Vec<(String, Value, Option<f64>)>, String> {
+        let cap = limit.min(MAX_SEARCH_LIMIT);
+        if cap == 0 || query.trim().is_empty() {
+            if regex_mode {
+                let _ = heiko_luau::pure::regex_is_match(
+                    &format!("(?im)(?:{query})"),
+                    "",
+                )?;
+            }
+            return Ok(Vec::new());
+        }
+        if regex_mode {
+            return self
+                .search_regex_pattern(prefix, &format!("(?im)(?:{query})"), cap)
+                .await;
+        }
+        let mut tokens = search_tokens(query);
+        tokens.sort();
+        tokens.dedup();
+        if tokens.is_empty() {
+            let escaped = escape_regex_literal(query.trim());
+            return self
+                .search_regex_pattern(
+                    prefix,
+                    &format!("(?im)(?:{escaped})"),
+                    cap,
+                )
+                .await;
+        }
+        let fts_expr = tokens
+            .iter()
+            .map(|t| format!("\"{}\"", t.replace('"', "\"\"")))
+            .collect::<Vec<_>>()
+            .join(" OR ");
+        let fetch_limit = cap.saturating_add(self.written.len());
+        let has_nul = prefix.contains('\0');
+        let rows = if !has_nul {
+            let lower = (!prefix.is_empty()).then(|| prefix.to_owned());
+            let upper = next_prefix(prefix);
+            let mut qb = sqlx::QueryBuilder::new(
+                "SELECT kv.key, kv.value, -bm25(kv_fts) AS score \
+                 FROM kv_fts JOIN kv ON kv.key = kv_fts.key \
+                 WHERE kv_fts MATCH ",
+            );
+            qb.push_bind(&fts_expr);
+            if let Some(l) = lower {
+                qb.push(" AND kv.key >= ").push_bind(l);
+            }
+            if let Some(u) = upper {
+                qb.push(" AND kv.key < ").push_bind(u);
+            }
+            qb.push(" ORDER BY score DESC, kv.key DESC LIMIT ")
+                .push_bind(fetch_limit as i64);
+            qb.build()
+                .fetch_all(&self.kv.pool)
+                .await
+                .map_err(|error| error.to_string())?
+        } else {
+            let p_hex: String =
+                prefix.bytes().map(|b| format!("{b:02X}")).collect();
+            sqlx::query(
+                "SELECT kv.key, kv.value, -bm25(kv_fts) AS score \
+                 FROM kv_fts JOIN kv ON kv.key = kv_fts.key \
+                 WHERE kv_fts MATCH ? AND substr(hex(kv.key), 1, ?) = ? \
+                 ORDER BY score DESC, kv.key DESC LIMIT ?",
+            )
+            .bind(&fts_expr)
+            .bind(p_hex.len() as i64)
+            .bind(p_hex)
+            .bind(fetch_limit as i64)
+            .fetch_all(&self.kv.pool)
+            .await
+            .map_err(|error| error.to_string())?
+        };
+        let mut hits: Vec<(String, Value, f64)> = Vec::new();
+        for row in rows {
+            let key: String = row.get(0);
+            if self.written.contains_key(&key) {
+                continue;
+            }
+            let val = decode(&row.get::<String, _>(1))?;
+            let score: f64 = row.get(2);
+            hits.push((key, val, score.max(0.0)));
+        }
+        // Overlay uncommitted writes in `self.written` so read-your-writes holds.
+        for (key, maybe_val) in &self.written {
+            if !key.starts_with(prefix) {
+                continue;
+            }
+            if let Some(val) = maybe_val {
+                let doc_tokens = search_tokens(&searchable_text(val));
+                if doc_tokens.is_empty() {
+                    continue;
+                }
+                let mut matched = 0usize;
+                for qt in &tokens {
+                    if doc_tokens.iter().any(|dt| dt == qt) {
+                        matched += 1;
+                    }
+                }
+                if matched > 0 {
+                    let score = (matched as f64)
+                        / (1.0 + (doc_tokens.len() as f64) * 0.02);
+                    hits.push((key.clone(), val.clone(), score));
+                }
+            }
+        }
+        hits.sort_by(|a, b| b.2.total_cmp(&a.2).then_with(|| b.0.cmp(&a.0)));
+        hits.truncate(cap);
+        Ok(hits.into_iter().map(|(k, v, s)| (k, v, Some(s))).collect())
+    }
+
+    async fn search_regex_pattern(
+        &self,
+        prefix: &str,
+        pattern: &str,
+        cap: usize,
+    ) -> Result<Vec<(String, Value, Option<f64>)>, String> {
+        use futures_util::TryStreamExt as _;
+        // Validate regex upfront even when the table is empty.
+        let _ = heiko_luau::pure::regex_is_match(pattern, "")?;
+
+        // Dirty entries in descending key order to merge with the SQLite DESC cursor.
+        let dirty: Vec<(&str, Option<&Value>)> = self
+            .written
+            .iter()
+            .rev()
+            .filter(|(k, _)| k.starts_with(prefix))
+            .map(|(k, v)| (k.as_str(), v.as_ref()))
+            .collect();
+        let mut dirty_idx = 0usize;
+
+        let has_nul = prefix.contains('\0');
+        let mut qb = if has_nul {
+            let p_hex: String =
+                prefix.bytes().map(|b| format!("{b:02X}")).collect();
+            let mut qb = sqlx::QueryBuilder::new(
+                "SELECT key, value FROM kv WHERE substr(hex(key), 1, ",
+            );
+            qb.push_bind(p_hex.len() as i64)
+                .push(") = ")
+                .push_bind(p_hex)
+                .push(" ORDER BY hex(key) DESC");
+            qb
+        } else {
+            let lower = (!prefix.is_empty()).then(|| prefix.to_owned());
+            let upper = next_prefix(prefix);
+            let mut qb = sqlx::QueryBuilder::new("SELECT key, value FROM kv");
+            let mut has_where = false;
+            if let Some(l) = lower {
+                qb.push(" WHERE key >= ").push_bind(l);
+                has_where = true;
+            }
+            if let Some(u) = upper {
+                qb.push(if has_where {
+                    " AND key < "
+                } else {
+                    " WHERE key < "
+                })
+                .push_bind(u);
+            }
+            qb.push(" ORDER BY key DESC");
+            qb
+        };
+
+        let mut out = Vec::new();
+        let query = qb.build();
+        let mut stream = query.fetch(&self.kv.pool);
+        while let Some(row) =
+            stream.try_next().await.map_err(|error| error.to_string())?
+        {
+            let db_key: String = row.get(0);
+            while dirty_idx < dirty.len()
+                && dirty[dirty_idx].0 > db_key.as_str()
+            {
+                let (dk, dv) = dirty[dirty_idx];
+                dirty_idx += 1;
+                if let Some(val) = dv
+                    && heiko_luau::pure::regex_is_match(
+                        pattern,
+                        &searchable_text(val),
+                    )?
+                {
+                    out.push((dk.to_owned(), val.clone(), None));
+                    if out.len() >= cap {
+                        return Ok(out);
+                    }
+                }
+            }
+            if dirty_idx < dirty.len() && dirty[dirty_idx].0 == db_key.as_str()
+            {
+                let (dk, dv) = dirty[dirty_idx];
+                dirty_idx += 1;
+                if let Some(val) = dv
+                    && heiko_luau::pure::regex_is_match(
+                        pattern,
+                        &searchable_text(val),
+                    )?
+                {
+                    out.push((dk.to_owned(), val.clone(), None));
+                    if out.len() >= cap {
+                        return Ok(out);
+                    }
+                }
+                continue;
+            }
+            let val = decode(&row.get::<String, _>(1))?;
+            if heiko_luau::pure::regex_is_match(
+                pattern,
+                &searchable_text(&val),
+            )? {
+                out.push((db_key, val, None));
+                if out.len() >= cap {
+                    return Ok(out);
+                }
+            }
+        }
+        while dirty_idx < dirty.len() {
+            let (dk, dv) = dirty[dirty_idx];
+            dirty_idx += 1;
+            if let Some(val) = dv
+                && heiko_luau::pure::regex_is_match(
+                    pattern,
+                    &searchable_text(val),
+                )?
+            {
+                out.push((dk.to_owned(), val.clone(), None));
+                if out.len() >= cap {
+                    return Ok(out);
+                }
+            }
+        }
+        Ok(out)
     }
 
     /// Writes what the hook wrote so far, in one transaction, keeping the
@@ -304,9 +856,30 @@ impl Session {
                     .execute(&mut *tx)
                     .await
                     .map_err(fail)?;
+                    sqlx::query("DELETE FROM kv_fts WHERE key = ?")
+                        .bind(key)
+                        .execute(&mut *tx)
+                        .await
+                        .map_err(fail)?;
+                    let body = searchable_text(value);
+                    if !body.is_empty() {
+                        sqlx::query(
+                            "INSERT INTO kv_fts (key, body) VALUES (?, ?)",
+                        )
+                        .bind(key)
+                        .bind(body)
+                        .execute(&mut *tx)
+                        .await
+                        .map_err(fail)?;
+                    }
                 }
                 None => {
                     sqlx::query("DELETE FROM kv WHERE key = ?")
+                        .bind(key)
+                        .execute(&mut *tx)
+                        .await
+                        .map_err(fail)?;
+                    sqlx::query("DELETE FROM kv_fts WHERE key = ?")
                         .bind(key)
                         .execute(&mut *tx)
                         .await
@@ -546,6 +1119,32 @@ fn unsafe_name(safe: &str) -> Option<String> {
     String::from_utf8(bytes).ok()
 }
 
+fn escape_regex_literal(text: &str) -> String {
+    let mut out = String::with_capacity(text.len() * 2);
+    for ch in text.chars() {
+        if matches!(
+            ch,
+            '\\' | '.'
+                | '+'
+                | '*'
+                | '?'
+                | '('
+                | ')'
+                | '|'
+                | '['
+                | ']'
+                | '{'
+                | '}'
+                | '^'
+                | '$'
+        ) {
+            out.push('\\');
+        }
+        out.push(ch);
+    }
+    out
+}
+
 /// The project id `project` as a file's name: what is not a letter, a
 /// digit, `-`, `_` or `.` written as `%xx`.
 fn safe(project: &str) -> String {
@@ -641,6 +1240,204 @@ mod tests {
             let should_ok =
                 key_len <= MAX_KEY_BYTES && encoded_len <= MAX_VALUE_BYTES;
             assert_eq!(res.is_ok(), should_ok);
+        });
+    }
+
+    #[tokio::test]
+    async fn get_many_list_range_and_fts_regex_search_respect_dirty_overlays() {
+        let kv = Arc::new(Kv::memory(Fuse::never()).await.unwrap());
+        {
+            let mut s = kv.session().await;
+            s.put(
+                "log:0000",
+                json!({
+                    "id": 0,
+                    "search": "#0 2026-12-01 nix build requires path:$PWD in jj workspaces",
+                    "text": "nix build requires path:$PWD in jj workspaces"
+                }),
+            );
+            s.put(
+                "log:0001",
+                json!({
+                    "id": 1,
+                    "search": "#1 2026-12-02 réunion João São Paulo coração",
+                    "text": "réunion João São Paulo coração"
+                }),
+            );
+            s.put(
+                "log:0002",
+                json!({
+                    "id": 2,
+                    "search": "#2 2026-12-03 cargo nextest run --release",
+                    "text": "cargo nextest run --release"
+                }),
+            );
+            s.put(
+                "other:0000",
+                json!({ "text": "nix build unrelated prefix" }),
+            );
+            s.commit().await.unwrap();
+        }
+
+        let mut s = kv.session().await;
+        // Uncommitted dirty mutations before reads/searches.
+        s.delete("log:0000");
+        s.put(
+            "log:0003",
+            json!({
+                "id": 3,
+                "search": "#3 2026-12-04 uncommitted nix build flake check",
+                "text": "uncommitted nix build flake check"
+            }),
+        );
+
+        let batch = s
+            .get_many(&[
+                "log:0000".into(),
+                "log:0001".into(),
+                "log:0003".into(),
+                "log:9999".into(),
+            ])
+            .await
+            .unwrap();
+        assert_eq!(batch.len(), 2);
+        assert!(batch.contains_key("log:0001"));
+        assert!(batch.contains_key("log:0003"));
+
+        let rev = s
+            .list_range(
+                "log:",
+                ListOpts {
+                    from: Some("log:0001"),
+                    to: Some("log:0004"),
+                    limit: Some(2),
+                    reverse: true,
+                },
+            )
+            .await
+            .unwrap();
+        let rev_keys: Vec<&str> = rev.iter().map(|(k, _)| k.as_str()).collect();
+        assert_eq!(rev_keys, vec!["log:0003", "log:0002"]);
+
+        // BM25 finds the uncommitted log:0003, skips deleted log:0000 and other:0000,
+        // and tolerates arbitrary punctuation (`--release`, `path:$PWD`).
+        let bm25_hits = s
+            .search("log:", "nix build --path:$PWD", false, 10)
+            .await
+            .unwrap();
+        let bm25_keys: Vec<&str> =
+            bm25_hits.iter().map(|(k, _, _)| k.as_str()).collect();
+        assert_eq!(bm25_keys, vec!["log:0003"]);
+
+        // Unicode BM25 & regex search.
+        let unicode_bm25 =
+            s.search("log:", "coração", false, 10).await.unwrap();
+        assert_eq!(unicode_bm25.len(), 1);
+        assert_eq!(unicode_bm25[0].0, "log:0001");
+
+        let rx_hits = s
+            .search("log:", "^#[12] 2026-12-0[23]", true, 10)
+            .await
+            .unwrap();
+        let rx_keys: Vec<&str> =
+            rx_hits.iter().map(|(k, _, _)| k.as_str()).collect();
+        assert_eq!(rx_keys, vec!["log:0002", "log:0001"]);
+
+        // Invalid regex surfaces cleanly as an error.
+        assert!(s.search("log:", "[unclosed", true, 10).await.is_err());
+
+        // Surrogate gap `\u{D7FF}` prefix does not leak `\u{E000}` sibling keys.
+        s.put("a\u{D7FF}1", json!("inside"));
+        s.put("a\u{E000}1", json!("outside"));
+        let gap = s.list("a\u{D7FF}").await.unwrap();
+        assert_eq!(gap.len(), 1);
+        assert_eq!(gap[0].0, "a\u{D7FF}1");
+    }
+
+    #[hegel::test(test_cases = 100)]
+    fn list_range_and_get_many_match_btreemap_oracle(tc: hegel::TestCase) {
+        let entries = tc.draw(
+            gs::vecs(gs::tuples!(
+                gs::text().max_size(12),
+                gs::integers::<i64>().min_value(-100).max_value(100),
+            ))
+            .max_size(25),
+        );
+        let dirty = tc.draw(
+            gs::vecs(gs::tuples!(
+                gs::text().max_size(12),
+                gs::optional(
+                    gs::integers::<i64>().min_value(-100).max_value(100)
+                ),
+            ))
+            .max_size(15),
+        );
+        let prefix = tc.draw(gs::text().max_size(4));
+        let reverse = tc.draw(gs::booleans());
+        let limit = tc.draw(gs::integers::<usize>().min_value(0).max_value(30));
+
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        rt.block_on(async move {
+            let kv = Arc::new(Kv::memory(Fuse::never()).await.unwrap());
+            let mut oracle: BTreeMap<String, Value> = BTreeMap::new();
+            {
+                let mut s = kv.session().await;
+                for (k, v) in entries {
+                    let val = json!(v);
+                    oracle.insert(k.clone(), val.clone());
+                    s.put(&k, val);
+                }
+                s.commit().await.unwrap();
+            }
+            let mut s = kv.session().await;
+            let mut probe_keys = Vec::new();
+            for (k, maybe_v) in dirty {
+                probe_keys.push(k.clone());
+                match maybe_v {
+                    Some(v) => {
+                        let val = json!(v);
+                        oracle.insert(k.clone(), val.clone());
+                        s.put(&k, val);
+                    }
+                    None => {
+                        oracle.remove(&k);
+                        s.delete(&k);
+                    }
+                }
+            }
+            for k in oracle.keys().take(10) {
+                probe_keys.push(k.clone());
+            }
+
+            let got_many = s.get_many(&probe_keys).await.unwrap();
+            for k in &probe_keys {
+                assert_eq!(got_many.get(k), oracle.get(k));
+            }
+
+            let actual = s
+                .list_range(
+                    &prefix,
+                    ListOpts {
+                        from: None,
+                        to: None,
+                        limit: Some(limit),
+                        reverse,
+                    },
+                )
+                .await
+                .unwrap();
+            let mut expected: Vec<(String, Value)> = oracle
+                .into_iter()
+                .filter(|(k, _)| k.starts_with(&prefix))
+                .collect();
+            if reverse {
+                expected.reverse();
+            }
+            expected.truncate(limit);
+            assert_eq!(actual, expected);
         });
     }
 }

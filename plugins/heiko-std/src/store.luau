@@ -13,10 +13,24 @@ local function awaited(commands)
 		return heiko.await(commands.get(key))
 	end
 
-	-- Every `{ key, value }` whose key starts with `prefix`, in the keys'
-	-- order.
-	function store.list(prefix)
-		return heiko.await(commands.list(prefix))
+	-- The values of `keys` in one round-trip, by key (missing keys omitted).
+	function store.get_many(keys)
+		if keys == nil or #keys == 0 then
+			return {}
+		end
+		return heiko.await(commands.get_many(keys)) or {}
+	end
+
+	-- Every `{ key, value }` whose key starts with `prefix`, optionally bounded
+	-- by `opts = { from?, to?, limit?, reverse? }`.
+	function store.list(prefix, opts)
+		return heiko.await(commands.list(prefix, opts))
+	end
+
+	-- Full-text BM25 or regex (`opts.regex = true`) search over entries under
+	-- `prefix`, returning `{ { key, value, score? }, ... }`.
+	function store.search(prefix, query, opts)
+		return heiko.await(commands.search(prefix, query, opts))
 	end
 
 	-- Sets `key` to `value`.
@@ -149,6 +163,7 @@ local function awaited(commands)
 end
 
 local store = awaited(heiko.cmd.store)
+store.app = awaited(heiko.cmd.app_store)
 heiko.store = store
 
 -- The same calls on the plugin's store in the project with the id

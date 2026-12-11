@@ -1049,6 +1049,7 @@ impl Registry {
             store: self
                 .store_of(&active.loaded.declaration, Some(project))
                 .await,
+            app_store: self.store_of(&active.loaded.declaration, None).await,
             job: None,
         }
     }
@@ -1116,6 +1117,7 @@ impl Registry {
     /// What an `app` hook of `active`'s runs in: no run, no project.
     async fn app_context(&self, active: &Active) -> crate::runtime::Context {
         let declaration = &active.loaded.declaration;
+        let app_store = self.store_of(declaration, None).await;
         crate::runtime::Context {
             run: serde_json::json!({ "kind": "app" }),
             project: serde_json::Value::Null,
@@ -1123,7 +1125,8 @@ impl Registry {
             settings: active.settings.clone(),
             state: serde_json::json!({}),
             secrets: self.secrets_of(&declaration.name),
-            store: self.store_of(declaration, None).await,
+            store: app_store.clone(),
+            app_store,
             job: None,
         }
     }
@@ -2313,6 +2316,7 @@ impl Registry {
             state: state.clone(),
             secrets: self.secrets_of(plugin),
             store: self.store_of(&loaded.declaration, project).await,
+            app_store: self.store_of(&loaded.declaration, None).await,
             job: None,
         };
         let built_in = self.is_built_in(plugin);

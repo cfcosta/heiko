@@ -88,6 +88,7 @@ fn call_tool(tool: &str, args: Value) -> Value {
         state: json!({}),
         secrets: None,
         store: None,
+        app_store: None,
         job: None,
     };
     let started = std::time::Instant::now();

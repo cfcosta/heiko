@@ -111,6 +111,7 @@ fn context(weekday: &str) -> Context {
         state: json!({}),
         secrets: None,
         store: None,
+        app_store: None,
         job: None,
     }
 }

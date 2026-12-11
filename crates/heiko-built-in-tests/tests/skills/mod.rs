@@ -74,6 +74,7 @@ pub fn read(person: Option<&Path>, package: Option<&Path>) -> Skills {
         state: json!({}),
         secrets: None,
         store: None,
+        app_store: None,
         job: None,
     };
     let call = |hook: Hook| {

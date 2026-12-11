@@ -442,43 +442,259 @@ function test.run(spec)
 	end
 	local run_repos = repos_of(spec.run_repos or { { id = "test", name = "test", path = "/test" } })
 	local project_repos = spec.project_repos and repos_of(spec.project_repos) or run_repos
-	-- Every project's store, the run's own among them.
+	-- Every project's store, the run's own among them, plus `.app` (`app_store`).
 	local stores = spec.stores or {}
 	stores[project] = kept
+	local app_kept = spec.app_store or {}
 	local woken = {}
-	if plugin.uses and plugin.uses.store then
-		-- Values go in and come out as copies, as the host's JSON does: a
-		-- table read and then changed is not what the store keeps.
-		fakes.store_get = function(args)
-			local value = kept[args.key]
+
+	local function searchable_text(value)
+		if type(value) == "table" and not heiko.values.is_array(value) and type(value.search) == "string" then
+			return value.search
+		end
+		local parts = {}
+		local function collect(v)
+			local kind = type(v)
+			if kind == "string" then
+				if v ~= "" then
+					table.insert(parts, v)
+				end
+			elseif kind == "number" then
+				table.insert(parts, tostring(v))
+			elseif kind == "table" and v ~= json.null then
+				if heiko.values.is_array(v) then
+					for _, item in ipairs(v) do
+						collect(item)
+					end
+				else
+					local ks = {}
+					for k in pairs(v) do
+						table.insert(ks, tostring(k))
+					end
+					table.sort(ks)
+					for _, k in ipairs(ks) do
+						collect(v[k])
+					end
+				end
+			end
+		end
+		collect(value)
+		return table.concat(parts, "\n")
+	end
+
+	local function search_tokens(text)
+		local out = {}
+		for _, w in ipairs(unicode.words(unicode.lowercase(text))) do
+			if w ~= "" then
+				table.insert(out, w)
+			end
+		end
+		return out
+	end
+
+	local function list_on(target, args)
+		local prefix = args.prefix or ""
+		local from_k = args.from
+		local to_k = args.to
+		local reverse = args.reverse == true
+		local limit = args.limit or 10000
+		if limit <= 0 then
+			return array({})
+		end
+		local keys = {}
+		for key in pairs(target) do
+			if string.sub(key, 1, #prefix) == prefix then
+				if (from_k == nil or key >= from_k) and (to_k == nil or key < to_k) then
+					table.insert(keys, key)
+				end
+			end
+		end
+		if reverse then
+			table.sort(keys, function(a, b)
+				return a > b
+			end)
+		else
+			table.sort(keys)
+		end
+		local found = array({})
+		for i = 1, math.min(#keys, limit) do
+			local key = keys[i]
+			table.insert(found, { key = key, value = deep_copy(target[key]) })
+		end
+		return found
+	end
+
+	local function get_many_on(target, args)
+		local out = {}
+		for _, key in ipairs(args.keys or {}) do
+			local v = target[key]
+			if v ~= nil then
+				out[key] = deep_copy(v)
+			end
+		end
+		return out
+	end
+
+	local function search_on(target, args)
+		local prefix = args.prefix or ""
+		local query = tostring(args.query or "")
+		local regex_mode = args.regex == true
+		local limit = math.clamp(math.floor(tonumber(args.limit) or 20), 0, 500)
+		if regex_mode then
+			local pat = "(?im)(?:" .. query .. ")"
+			-- Validate pattern upfront even on empty store.
+			local ok_pat, err_pat = pcall(regex.is_match, pat, "")
+			if not ok_pat then
+				error(tostring(err_pat), 0)
+			end
+			if limit == 0 or heiko.text.trim(query) == "" then
+				return array({})
+			end
+			local keys = {}
+			for key in pairs(target) do
+				if string.sub(key, 1, #prefix) == prefix then
+					table.insert(keys, key)
+				end
+			end
+			table.sort(keys, function(a, b)
+				return a > b
+			end)
+			local out = array({})
+			for _, key in ipairs(keys) do
+				if regex.is_match(pat, searchable_text(target[key])) then
+					table.insert(out, { key = key, value = deep_copy(target[key]) })
+					if #out >= limit then
+						break
+					end
+				end
+			end
+			return out
+		end
+		if limit == 0 or heiko.text.trim(query) == "" then
+			return array({})
+		end
+		local q_tokens = {}
+		local seen_q = {}
+		for _, t in ipairs(search_tokens(query)) do
+			if not seen_q[t] then
+				seen_q[t] = true
+				table.insert(q_tokens, t)
+			end
+		end
+		if #q_tokens == 0 then
+			local needle = unicode.lowercase(heiko.text.trim(query))
+			local keys = {}
+			for key in pairs(target) do
+				if string.sub(key, 1, #prefix) == prefix then
+					table.insert(keys, key)
+				end
+			end
+			table.sort(keys, function(a, b)
+				return a > b
+			end)
+			local out = array({})
+			for _, key in ipairs(keys) do
+				if string.find(unicode.lowercase(searchable_text(target[key])), needle, 1, true) ~= nil then
+					table.insert(out, { key = key, value = deep_copy(target[key]) })
+					if #out >= limit then
+						break
+					end
+				end
+			end
+			return out
+		end
+		-- BM25 scoring over matching keys.
+		local docs = {}
+		local df = {}
+		local total_len = 0
+		for key, val in pairs(target) do
+			if string.sub(key, 1, #prefix) == prefix then
+				local toks = search_tokens(searchable_text(val))
+				local tf = {}
+				for _, t in ipairs(toks) do
+					tf[t] = (tf[t] or 0) + 1
+				end
+				for t in pairs(tf) do
+					df[t] = (df[t] or 0) + 1
+				end
+				total_len += #toks
+				table.insert(docs, { key = key, value = val, len = #toks, tf = tf })
+			end
+		end
+		local n_docs = #docs
+		if n_docs == 0 then
+			return array({})
+		end
+		local avgdl = math.max(1, total_len / n_docs)
+		local scored = {}
+		for _, d in ipairs(docs) do
+			local score = 0
+			for _, qt in ipairs(q_tokens) do
+				local freq = d.tf[qt] or 0
+				if freq > 0 then
+					local doc_f = df[qt] or 0
+					local idf = math.log(1 + (n_docs - doc_f + 0.5) / (doc_f + 0.5))
+					score += idf * (freq * 2.2) / (freq + 1.2 * (1 - 0.75 + 0.75 * (d.len / avgdl)))
+				end
+			end
+			if score > 0 then
+				table.insert(scored, { key = d.key, value = d.value, score = score })
+			end
+		end
+		table.sort(scored, function(a, b)
+			if a.score ~= b.score then
+				return a.score > b.score
+			end
+			return a.key > b.key
+		end)
+		local out = array({})
+		for i = 1, math.min(#scored, limit) do
+			local item = scored[i]
+			table.insert(out, { key = item.key, value = deep_copy(item.value), score = item.score })
+		end
+		return out
+	end
+
+	local function install_store_fakes(prefix_op, get_target, wrapper)
+		local wrap = wrapper or function(fn)
+			return fn
+		end
+		fakes[prefix_op .. "_get"] = wrap(function(args)
+			local value = get_target(args)[args.key]
 			if value == nil then
 				return json.null
 			end
 			return deep_copy(value)
-		end
-		fakes.store_put = function(args)
-			kept[args.key] = deep_copy(args.value)
-		end
-		fakes.store_delete = function(args)
-			kept[args.key] = nil
-		end
-		fakes.store_commit = function(args)
-			return commit_on(kept, args)
-		end
-		fakes.store_list = function(args)
-			local keys = {}
-			for key in pairs(kept) do
-				if string.sub(key, 1, #args.prefix) == args.prefix then
-					table.insert(keys, key)
-				end
-			end
-			table.sort(keys)
-			local found = array({})
-			for _, key in ipairs(keys) do
-				table.insert(found, { key = key, value = deep_copy(kept[key]) })
-			end
-			return found
-		end
+		end)
+		fakes[prefix_op .. "_get_many"] = wrap(function(args)
+			return get_many_on(get_target(args), args)
+		end)
+		fakes[prefix_op .. "_put"] = wrap(function(args)
+			get_target(args)[args.key] = deep_copy(args.value)
+		end)
+		fakes[prefix_op .. "_delete"] = wrap(function(args)
+			get_target(args)[args.key] = nil
+		end)
+		fakes[prefix_op .. "_commit"] = wrap(function(args)
+			return commit_on(get_target(args), args)
+		end)
+		fakes[prefix_op .. "_list"] = wrap(function(args)
+			return list_on(get_target(args), args)
+		end)
+		fakes[prefix_op .. "_search"] = wrap(function(args)
+			return search_on(get_target(args), args)
+		end)
+	end
+
+	if plugin.uses and plugin.uses.store then
+		-- Values go in and come out as copies, as the host's JSON does: a
+		-- table read and then changed is not what the store keeps.
+		install_store_fakes("store", function()
+			return kept
+		end)
+		install_store_fakes("app_store", function()
+			return app_kept
+		end)
 	end
 	-- What a plugin with uses.network asks of the web: `spec.http`, a
 	-- function of the request giving `{ status, json?, body? }`; `keep`
@@ -921,36 +1137,7 @@ function test.run(spec)
 			table.sort(names)
 			return array(names)
 		end)
-		fakes.project_store_get = job_only(function(args)
-			local value = store(args)[args.key]
-			if value == nil then
-				return json.null
-			end
-			return deep_copy(value)
-		end)
-		fakes.project_store_put = job_only(function(args)
-			store(args)[args.key] = deep_copy(args.value)
-		end)
-		fakes.project_store_delete = job_only(function(args)
-			store(args)[args.key] = nil
-		end)
-		fakes.project_store_commit = job_only(function(args)
-			return commit_on(store(args), args)
-		end)
-		fakes.project_store_list = job_only(function(args)
-			local from, keys = store(args), {}
-			for key in pairs(from) do
-				if string.sub(key, 1, #args.prefix) == args.prefix then
-					table.insert(keys, key)
-				end
-			end
-			table.sort(keys)
-			local found = array({})
-			for _, key in ipairs(keys) do
-				table.insert(found, { key = key, value = deep_copy(from[key]) })
-			end
-			return found
-		end)
+		install_store_fakes("project_store", store, job_only)
 		fakes.chat_wake = job_only(function(args)
 			table.insert(woken, { run = args.run, text = args.text })
 			local answer = spec.wake
@@ -1121,6 +1308,7 @@ function test.run(spec)
 	end
 	local run = {
 		store = kept,
+		app_store = app_kept,
 		stores = stores,
 		-- The files, as the plugin wrote them, and the folders it made.
 		files = files,

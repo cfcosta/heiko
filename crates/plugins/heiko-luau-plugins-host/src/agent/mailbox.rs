@@ -240,6 +240,7 @@ impl Inner {
                 .as_deref()
                 .map(|config| crate::runtime::secrets_of(config, name)),
             store: None,
+            app_store: None,
             job: None,
         }
     }
@@ -259,6 +260,25 @@ impl Inner {
             Ok(store) => Some(crate::runtime::StoreRef(store)),
             Err(error) => {
                 eprintln!("{}'s store in {project}: {error}", declaration.name);
+                None
+            }
+        }
+    }
+
+    /// `active`'s store of the whole app (`store::APP`), when it uses one.
+    async fn app_store_of(
+        &self,
+        active: &Active,
+    ) -> Option<crate::runtime::StoreRef> {
+        let declaration = &active.loaded.declaration;
+        if !declaration.uses.store {
+            return None;
+        }
+        let stores = self.stores.as_ref()?;
+        match stores.of(&declaration.name, crate::store::APP).await {
+            Ok(store) => Some(crate::runtime::StoreRef(store)),
+            Err(error) => {
+                eprintln!("{}'s app store: {error}", declaration.name);
                 None
             }
         }
@@ -318,6 +338,7 @@ impl Inner {
         };
         let mut context = self.context(&ctx.run, turn, active);
         context.store = self.store_of(active).await;
+        context.app_store = self.app_store_of(active).await;
         if let (Some(call), Some(run)) = (call, context.run.as_object_mut()) {
             run.insert("call".into(), json!(call));
         }
@@ -754,6 +775,7 @@ impl Inner {
         if replay.is_some() {
             let mut context = self.context(&ctx.run, turn, active);
             context.store = self.store_of(active).await;
+            context.app_store = self.app_store_of(active).await;
             for id in mailbox.waiting().await?.into_keys() {
                 let executor = crate::runtime::Executor::new(
                     &active.loaded,

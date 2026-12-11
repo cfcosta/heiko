@@ -64,6 +64,7 @@ fn in_chat(project: &str, now: &Value, kv: StoreRef) -> Context {
         state: json!({}),
         secrets: None,
         store: Some(kv),
+        app_store: None,
         job: None,
     }
 }
@@ -180,6 +181,7 @@ fn chats_of_two_projects_are_woken_on_their_own_notes_through_the_host() {
         state: json!({}),
         secrets: None,
         store: None,
+        app_store: None,
         job: Some(JobRef {
             stores: stores.clone(),
             conversations: Some(chats.clone()),

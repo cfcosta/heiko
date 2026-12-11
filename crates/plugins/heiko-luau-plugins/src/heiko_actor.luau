@@ -34,52 +34,95 @@ local function commit_args(spec)
 	return { expect = expect, put = put, delete = delete }
 end
 
-cmd.store = {
-	get = function(key)
-		return command("store_get", { key = tostring(key) })
-	end,
-	list = function(prefix)
-		return command("store_list", { prefix = tostring(prefix or "") })
-	end,
-	put = function(key, value)
-		return command("store_put", { key = tostring(key), value = value })
-	end,
-	delete = function(key)
-		return command("store_delete", { key = tostring(key) })
-	end,
-	-- Writes that go in together, only while each key of `expect` still
-	-- holds its value (`json.null`: the store has no such key, as a
-	-- table holds no nil):
-	-- answers true, or false and writes nothing. A hook that read, awaited
-	-- and decided reads again and tries again on false.
-	commit = function(spec)
-		return command("store_commit", commit_args(spec))
-	end,
-}
+local function list_args(prefix, opts, extra)
+	local args = extra or {}
+	args.prefix = tostring(prefix or "")
+	if type(opts) == "table" then
+		if opts.from ~= nil then
+			args.from = tostring(opts.from)
+		end
+		if opts.to ~= nil then
+			args.to = tostring(opts.to)
+		end
+		if opts.limit ~= nil then
+			args.limit = math.floor(tonumber(opts.limit) or 0)
+		end
+		if opts.reverse ~= nil then
+			args.reverse = opts.reverse == true
+		end
+	end
+	return args
+end
+
+local function search_args(prefix, query, opts, extra)
+	local args = extra or {}
+	args.prefix = tostring(prefix or "")
+	args.query = tostring(query or "")
+	if type(opts) == "table" then
+		if opts.regex ~= nil then
+			args.regex = opts.regex == true
+		end
+		if opts.limit ~= nil then
+			args.limit = math.floor(tonumber(opts.limit) or 20)
+		end
+	end
+	return args
+end
+
+local function keys_list(keys)
+	local out = array({})
+	for _, k in ipairs(keys or {}) do
+		table.insert(out, tostring(k))
+	end
+	return out
+end
+
+local function make_store_cmds(prefix_op, base_args)
+	local function with_base(args)
+		if base_args then
+			for k, v in pairs(base_args) do
+				args[k] = v
+			end
+		end
+		return args
+	end
+	return {
+		get = function(key)
+			return command(prefix_op .. "_get", with_base({ key = tostring(key) }))
+		end,
+		get_many = function(keys)
+			return command(prefix_op .. "_get_many", with_base({ keys = keys_list(keys) }))
+		end,
+		list = function(prefix, opts)
+			return command(prefix_op .. "_list", list_args(prefix, opts, with_base({})))
+		end,
+		search = function(prefix, query, opts)
+			return command(prefix_op .. "_search", search_args(prefix, query, opts, with_base({})))
+		end,
+		put = function(key, value)
+			return command(prefix_op .. "_put", with_base({ key = tostring(key), value = value }))
+		end,
+		delete = function(key)
+			return command(prefix_op .. "_delete", with_base({ key = tostring(key) }))
+		end,
+		-- Writes that go in together, only while each key of `expect` still
+		-- holds its value (`json.null`: the store has no such key, as a
+		-- table holds no nil):
+		-- answers true, or false and writes nothing. A hook that read, awaited
+		-- and decided reads again and tries again on false.
+		commit = function(spec)
+			return command(prefix_op .. "_commit", with_base(commit_args(spec)))
+		end,
+	}
+end
+
+cmd.store = make_store_cmds("store")
+cmd.app_store = make_store_cmds("app_store")
 
 -- The plugin's store in the project with the id `project`, in a job of
 -- a plugin with uses.chats.
 function cmd.stores(project)
-	project = tostring(project)
-	return {
-		get = function(key)
-			return command("project_store_get", { project = project, key = tostring(key) })
-		end,
-		list = function(prefix)
-			return command("project_store_list", { project = project, prefix = tostring(prefix or "") })
-		end,
-		put = function(key, value)
-			return command("project_store_put", { project = project, key = tostring(key), value = value })
-		end,
-		delete = function(key)
-			return command("project_store_delete", { project = project, key = tostring(key) })
-		end,
-		commit = function(spec)
-			local args = commit_args(spec)
-			args.project = project
-			return command("project_store_commit", args)
-		end,
-	}
+	return make_store_cmds("project_store", { project = tostring(project) })
 end
 
 -- The ids of the projects the plugin keeps a store in.

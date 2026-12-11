@@ -786,6 +786,10 @@ pub struct Context {
     /// has one and the plugin uses it (`uses.store`).
     #[serde(skip)]
     pub store: Option<StoreRef>,
+    /// The plugin's store of the whole app (`store::APP`), when the plugin
+    /// uses one (`uses.store`).
+    #[serde(skip)]
+    pub app_store: Option<StoreRef>,
     /// What a job reaches beyond that, when the hook is a job.
     #[serde(skip)]
     pub job: Option<JobRef>,
@@ -2405,6 +2409,7 @@ struct PluginHost {
     decide: bool,
     network: Option<Network>,
     store: Option<SessionRef>,
+    app_store: Option<SessionRef>,
     /// Whether it reads the run's conversation (`uses.transcript`).
     transcript: bool,
     /// Whether it keeps files of what it cuts (`uses.archive`).
@@ -2424,6 +2429,7 @@ impl PluginHost {
         secrets: Option<&std::path::Path>,
         reach: Arc<dyn Reach>,
         store: Option<SessionRef>,
+        app_store: Option<SessionRef>,
         job: Option<Arc<JobReaches>>,
     ) -> Self {
         let uses = &declaration.uses;
@@ -2438,6 +2444,7 @@ impl PluginHost {
                 store: secrets.map(heiko_net::secrets::SecretStore::new),
             }),
             store,
+            app_store,
             transcript: uses.transcript,
             archive: uses.archive,
             files: !uses.files.is_empty(),
@@ -2646,9 +2653,14 @@ impl PluginHost {
 
     async fn call_tool(&self, call: ToolCall) -> Result<ToolReply, String> {
         if let Some(store) = &self.store
-            && call.name.starts_with("store_")
+            && let Some(op) = call.name.strip_prefix("store_")
         {
-            return store_call(store, &call).await;
+            return store_call(store, op, &call).await;
+        }
+        if let Some(app_store) = &self.app_store
+            && let Some(op) = call.name.strip_prefix("app_store_")
+        {
+            return store_call(app_store, op, &call).await;
         }
         match call.name.as_str() {
             "time_local" => {
@@ -2716,6 +2728,11 @@ impl PluginHost {
                 name if crate::agents_bridge::handles(name) => "uses.agents",
                 "files_write" | "files_remove" | "files_rename"
                 | "files_mkdir" => "uses.writes",
+                name if name.starts_with("store_")
+                    || name.starts_with("app_store_") =>
+                {
+                    "uses.store"
+                }
                 name if crate::files::Files::handles(name) => "uses.files",
                 _ => "uses.tools",
             };
@@ -2728,20 +2745,21 @@ impl PluginHost {
     }
 }
 
-/// A script's call to its store: `store_get { key }`, `store_put { key,
-/// value }`, `store_delete { key }`, `store_list { prefix }`.
+/// A script's call to a store session: `get`, `get_many`, `put`, `delete`,
+/// `list`, `search` or `commit`.
 async fn store_call(
     store: &SessionRef,
+    op: &str,
     call: &ToolCall,
 ) -> Result<ToolReply, String> {
     let mut session = store.lock().await;
-    let op = call.name.strip_prefix("store_").unwrap_or_default();
     store_op(&mut session, op, call)
         .await
         .map(ToolReply::success)
 }
 
-/// `op` (`get`, `put`, `delete` or `list`) on a session, as `call` asks.
+/// `op` (`get`, `get_many`, `put`, `delete`, `list`, `search` or `commit`)
+/// on a session, as `call` asks.
 async fn store_op(
     session: &mut crate::store::Session,
     op: &str,
@@ -2754,6 +2772,20 @@ async fn store_op(
     };
     let value = match op {
         "get" => session.get(&text("key")?).await?.unwrap_or(Value::Null),
+        "get_many" => {
+            let keys_val = call.args["keys"].as_array().ok_or_else(|| {
+                format!("`{}` needs `keys`, a list of strings", call.name)
+            })?;
+            let mut keys = Vec::with_capacity(keys_val.len());
+            for item in keys_val {
+                let k = item.as_str().ok_or_else(|| {
+                    format!("`{}` needs `keys`, a list of strings", call.name)
+                })?;
+                keys.push(k.to_owned());
+            }
+            let found = session.get_many(&keys).await?;
+            Value::Object(found.into_iter().collect())
+        }
         "put" => {
             session.try_put(&text("key")?, call.args["value"].clone())?;
             Value::Null
@@ -2764,12 +2796,37 @@ async fn store_op(
         }
         "list" => {
             let prefix = call.args["prefix"].as_str().unwrap_or_default();
+            let opts = crate::store::ListOpts {
+                from: call.args["from"].as_str(),
+                to: call.args["to"].as_str(),
+                limit: call.args["limit"].as_u64().map(|n| n as usize),
+                reverse: call.args["reverse"].as_bool() == Some(true),
+            };
             Value::Array(
                 session
-                    .list(prefix)
+                    .list_range(prefix, opts)
                     .await?
                     .into_iter()
                     .map(|(key, value)| json!({ "key": key, "value": value }))
+                    .collect(),
+            )
+        }
+        "search" => {
+            let prefix = call.args["prefix"].as_str().unwrap_or_default();
+            let query = text("query")?;
+            let regex_mode = call.args["regex"].as_bool() == Some(true);
+            let limit = call.args["limit"].as_u64().map_or(20, |n| n as usize);
+            Value::Array(
+                session
+                    .search(prefix, &query, regex_mode, limit)
+                    .await?
+                    .into_iter()
+                    .map(|(key, value, score)| match score {
+                        Some(s) => {
+                            json!({ "key": key, "value": value, "score": s })
+                        }
+                        None => json!({ "key": key, "value": value }),
+                    })
                     .collect(),
             )
         }
@@ -2810,10 +2867,10 @@ struct JobReaches {
     plugin: String,
     stores: Arc<crate::store::Stores>,
     conversations: Option<Arc<dyn heiko_ui_plugin::Conversations>>,
-    /// The plugin's own store (`ctx.store`), if already acquired in this turn,
-    /// so `project_store_*` targeting the same `Kv` shares its session instead
-    /// of self-deadlocking.
-    own_store: Option<(Arc<crate::store::Kv>, SessionRef)>,
+    /// The plugin's own stores (`ctx.store` and `ctx.app_store`), if already
+    /// acquired in this turn, so `project_store_*` targeting the same `Kv`
+    /// shares its session instead of self-deadlocking.
+    known_stores: Vec<(Arc<crate::store::Kv>, SessionRef)>,
     sessions: std::sync::Mutex<
         std::collections::BTreeMap<
             String,
@@ -2869,11 +2926,15 @@ impl JobReaches {
         let session = cell
             .get_or_try_init(|| async {
                 let kv = self.stores.of(&self.plugin, &project).await?;
-                let session = match &self.own_store {
-                    Some((own_kv, own_session)) if Arc::ptr_eq(&kv, own_kv) => {
-                        own_session.clone()
+                let session = match self
+                    .known_stores
+                    .iter()
+                    .find(|(known_kv, _)| Arc::ptr_eq(&kv, known_kv))
+                {
+                    Some((_, known_session)) => known_session.clone(),
+                    None => {
+                        Arc::new(tokio::sync::Mutex::new(kv.session().await))
                     }
-                    _ => Arc::new(tokio::sync::Mutex::new(kv.session().await)),
                 };
                 Ok::<SessionRef, String>(session)
             })
@@ -2904,6 +2965,7 @@ pub struct Executor {
     reach: Arc<dyn Reach>,
     secrets: Option<std::path::PathBuf>,
     store: Option<StoreRef>,
+    app_store: Option<StoreRef>,
     job: Option<JobRef>,
 }
 
@@ -2930,10 +2992,25 @@ fn needs_store(op: &str) -> bool {
     matches!(
         op,
         "store_get"
+            | "store_get_many"
             | "store_list"
+            | "store_search"
             | "store_put"
             | "store_delete"
             | "store_commit"
+    )
+}
+
+fn needs_app_store(op: &str) -> bool {
+    matches!(
+        op,
+        "app_store_get"
+            | "app_store_get_many"
+            | "app_store_list"
+            | "app_store_search"
+            | "app_store_put"
+            | "app_store_delete"
+            | "app_store_commit"
     )
 }
 
@@ -2949,24 +3026,47 @@ impl Executor {
             reach,
             secrets: context.secrets.clone(),
             store: context.store.clone(),
+            app_store: context.app_store.clone(),
             job: context.job.clone(),
         }
     }
 
     /// A host for one turn, pre-acquiring every KV store session referenced by
     /// `commands` in canonical `Arc<Kv>` pointer order so concurrent batches
-    /// cannot AB-BA deadlock and `store_*` + `project_store_*` on the same store
-    /// share one session without self-deadlocking.
+    /// cannot AB-BA deadlock and `store_*`, `app_store_*`, and `project_store_*`
+    /// on the same store share one session without self-deadlocking.
     async fn host_for(
         &self,
         commands: &[crate::actor::Command],
     ) -> Result<
-        (Arc<PluginHost>, Option<SessionRef>, Option<Arc<JobReaches>>),
+        (
+            Arc<PluginHost>,
+            Option<SessionRef>,
+            Option<SessionRef>,
+            Option<Arc<JobReaches>>,
+        ),
         String,
     > {
         let acquire_store = commands.iter().any(|c| needs_store(&c.op));
         let own_kv = if acquire_store && self.declaration.uses.store {
             self.store.as_ref().map(|store| store.0.clone())
+        } else {
+            None
+        };
+
+        let acquire_app_store = commands.iter().any(|c| needs_app_store(&c.op));
+        let app_kv = if acquire_app_store && self.declaration.uses.store {
+            match &self.app_store {
+                Some(store) => Some(store.0.clone()),
+                None => match &self.job {
+                    Some(job) => Some(
+                        job.stores
+                            .of(&self.declaration.name, crate::store::APP)
+                            .await?,
+                    ),
+                    None => None,
+                },
+            }
         } else {
             None
         };
@@ -2997,6 +3097,9 @@ impl Executor {
         if let Some(kv) = &own_kv {
             to_lock.push((Arc::as_ptr(kv) as usize, kv.clone()));
         }
+        if let Some(kv) = &app_kv {
+            to_lock.push((Arc::as_ptr(kv) as usize, kv.clone()));
+        }
         for (_, kv) in &project_kvs {
             to_lock.push((Arc::as_ptr(kv) as usize, kv.clone()));
         }
@@ -3011,6 +3114,12 @@ impl Executor {
         }
 
         let session = own_kv.as_ref().map(|kv| {
+            locked
+                .get(&(Arc::as_ptr(kv) as usize))
+                .expect("just locked")
+                .clone()
+        });
+        let app_session = app_kv.as_ref().map(|kv| {
             locked
                 .get(&(Arc::as_ptr(kv) as usize))
                 .expect("just locked")
@@ -3032,11 +3141,18 @@ impl Executor {
                         Arc::new(tokio::sync::OnceCell::from(s)),
                     );
                 }
+                let mut known_stores = Vec::new();
+                if let Some(pair) = own_kv.zip(session.clone()) {
+                    known_stores.push(pair);
+                }
+                if let Some(pair) = app_kv.zip(app_session.clone()) {
+                    known_stores.push(pair);
+                }
                 Arc::new(JobReaches {
                     plugin: self.declaration.name.clone(),
                     stores: job.stores.clone(),
                     conversations: job.conversations.clone(),
-                    own_store: own_kv.zip(session.clone()),
+                    known_stores,
                     sessions: std::sync::Mutex::new(pre_sessions),
                 })
             });
@@ -3045,14 +3161,16 @@ impl Executor {
             self.secrets.as_deref(),
             self.reach.clone(),
             session.clone(),
+            app_session.clone(),
             job.clone(),
         ));
-        Ok((host, session, job))
+        Ok((host, session, app_session, job))
     }
 
     /// What it writes to its stores goes in whole.
     async fn commit(
         session: Option<SessionRef>,
+        app_session: Option<SessionRef>,
         job: Option<Arc<JobReaches>>,
     ) -> Result<(), String> {
         let mut unique: Vec<(usize, SessionRef)> = Vec::new();
@@ -3068,6 +3186,9 @@ impl Executor {
             drop(job);
         }
         if let Some(s) = session {
+            unique.push((Arc::as_ptr(&s) as usize, s));
+        }
+        if let Some(s) = app_session {
             unique.push((Arc::as_ptr(&s) as usize, s));
         }
         unique.sort_by_key(|(ptr, _)| *ptr);
@@ -3132,14 +3253,14 @@ impl Executor {
             .await;
             return crate::actor::Answer::of(json!(answers));
         }
-        let (host, session, job) =
+        let (host, session, app_session, job) =
             match self.host_for(std::slice::from_ref(command)).await {
                 Ok(parts) => parts,
                 Err(error) => return crate::actor::Answer::failed(error),
             };
         let answer = execute(&host, command).await;
         drop(host);
-        match (answer, Self::commit(session, job).await) {
+        match (answer, Self::commit(session, app_session, job).await) {
             (Ok(values), Ok(())) => crate::actor::Answer::values(values),
             (Err(error), _) | (Ok(_), Err(error)) => {
                 crate::actor::Answer::failed(error)
@@ -3156,12 +3277,12 @@ impl Executor {
         if commands.is_empty() {
             return Ok(());
         }
-        let (host, session, job) = self.host_for(commands).await?;
+        let (host, session, app_session, job) = self.host_for(commands).await?;
         for command in commands {
             execute(&host, command).await?;
         }
         drop(host);
-        Self::commit(session, job).await
+        Self::commit(session, app_session, job).await
     }
 }
 
@@ -3202,7 +3323,8 @@ mod tests {
             declaration,
             reach: Arc::new(EmptyReach),
             secrets: None,
-            store: Some(StoreRef(own)),
+            store: Some(StoreRef(own.clone())),
+            app_store: Some(StoreRef(own)),
             job: Some(JobRef {
                 stores,
                 conversations: None,

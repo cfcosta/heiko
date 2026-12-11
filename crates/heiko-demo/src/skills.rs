@@ -77,6 +77,7 @@ pub fn app_view(
         state: serde_json::json!({}),
         secrets: None,
         store: None,
+        app_store: None,
         job: None,
     };
     let view = runtime.block_on(heiko_luau_plugins_host::registry::app_view(

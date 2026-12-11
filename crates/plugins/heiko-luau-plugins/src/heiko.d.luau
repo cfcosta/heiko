@@ -171,6 +171,24 @@ type StoreEntry = {
 	value: any,
 }
 
+type StoreListOpts = {
+	from: string?,
+	to: string?,
+	limit: number?,
+	reverse: boolean?,
+}
+
+type StoreSearchOpts = {
+	regex: boolean?,
+	limit: number?,
+}
+
+type StoreSearchHit = {
+	key: string,
+	value: any,
+	score: number?,
+}
+
 type StoreTx = {
 	get: (key: string) -> any,
 	list: (prefix: string?) -> { StoreEntry },
@@ -181,7 +199,9 @@ type StoreTx = {
 
 type StoreHandle = {
 	get: (key: string) -> any,
-	list: (prefix: string?) -> { StoreEntry },
+	get_many: (keys: { string }) -> { [string]: any },
+	list: (prefix: string?, opts: StoreListOpts?) -> { StoreEntry },
+	search: (prefix: string, query: string, opts: StoreSearchOpts?) -> { StoreSearchHit },
 	put: (key: string, value: any) -> (),
 	delete: (key: string) -> (),
 	commit: (spec: StoreCommitSpec) -> boolean,
@@ -190,6 +210,7 @@ type StoreHandle = {
 }
 
 type HeikoStore = StoreHandle & {
+	app: StoreHandle,
 	of: (project: string) -> StoreHandle,
 	projects: () -> { { id: string, name: string } },
 }
@@ -310,7 +331,9 @@ type HeikoCompaction = {
 
 type CmdStore = {
 	get: (key: string) -> Command,
-	list: (prefix: string?) -> Command,
+	get_many: (keys: { string }) -> Command,
+	list: (prefix: string?, opts: StoreListOpts?) -> Command,
+	search: (prefix: string, query: string, opts: StoreSearchOpts?) -> Command,
 	put: (key: string, value: any) -> Command,
 	delete: (key: string) -> Command,
 	commit: (spec: StoreCommitSpec) -> Command,
@@ -318,6 +341,7 @@ type CmdStore = {
 
 type HeikoCmd = {
 	store: CmdStore,
+	app_store: CmdStore,
 	stores: (project: string) -> CmdStore,
 	projects: () -> Command,
 	files: {

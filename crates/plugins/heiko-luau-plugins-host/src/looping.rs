@@ -133,15 +133,18 @@ pub async fn run(files: &Files, spec: &Value) -> Result<Value, String> {
     .await
     .map_err(|error| error.to_string())??;
     let llm = model(&spec["model"])?;
+    let stores = Arc::new(crate::store::Stores::at(dir.path().join("stores")));
+    let project = spec["project"].as_str().unwrap_or("test").to_owned();
     let looped = Looped {
         name: name.clone(),
         loaded,
         others,
         dir: dir.path().to_owned(),
+        stores: stores.clone(),
         counted: Counted::new(llm.clone()),
         llm,
         decide: spec.get("decide").map(Rules::new).transpose()?,
-        project: spec["project"].as_str().unwrap_or("test").to_owned(),
+        project,
         spec: spec.clone(),
     };
     let ran = tokio::spawn(async move {
@@ -185,6 +188,16 @@ pub async fn run(files: &Files, spec: &Value) -> Result<Value, String> {
             .map_err(|error| error.to_string())?;
     came["data"] = data_tree;
     came["repository"] = repo_tree;
+    if let Ok(project_kv) = stores.of(&name, &project).await
+        && let Ok(entries) = project_kv.everything().await
+    {
+        came["store"] = Value::Object(entries.into_iter().collect());
+    }
+    if let Ok(app_kv) = stores.of(&name, crate::store::APP).await
+        && let Ok(entries) = app_kv.everything().await
+    {
+        came["app_store"] = Value::Object(entries.into_iter().collect());
+    }
     Ok(came)
 }
 
@@ -196,6 +209,7 @@ struct Looped {
     /// Other plugins of heiko's own, after this one, with their settings.
     others: Vec<(crate::runtime::Loaded, Value)>,
     dir: std::path::PathBuf,
+    stores: Arc<crate::store::Stores>,
     llm: ScriptedModel,
     /// `llm`, counting the responses going on at once.
     counted: Counted,
@@ -272,7 +286,9 @@ impl Looped {
                 forks.push(idle);
                 continue;
             }
-            let run = if step["resume"] == true {
+            let run = if step["fresh"] == true {
+                agent.start(self.prompt(step), store)
+            } else if step["resume"] == true {
                 agent.resume(&id).start(self.prompt(step), store)
             } else {
                 let from = last
@@ -337,6 +353,7 @@ impl Looped {
                 Arc::new(decide.fake.clone()) as Arc<dyn heiko_decide::Decider>
             }),
         )
+        .with_stores(self.stores.clone())
         .with_files(Some(self.dir.join("work")), self.dir.join("blobs"))
         .with_skills(
             self.spec["skills"]

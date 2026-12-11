@@ -42,6 +42,7 @@ pub(crate) fn context(
         state: json!({}),
         secrets: registry.secrets_of(&active.loaded.declaration.name),
         store: None,
+        app_store: None,
         job: None,
     }
 }
@@ -382,6 +383,7 @@ impl LuauAgentPolicy {
                     state: json!({}),
                     secrets: None,
                     store: None,
+                    app_store: None,
                     job: None,
                 };
                 loaded
@@ -504,6 +506,7 @@ impl PrDraft for LuauPrDraft {
                 })?;
             let mut cx = context(&self.0, &active);
             cx.store = self.0.store_of(&active.loaded.declaration, None).await;
+            cx.app_store = cx.store.clone();
             let body = serde_json::to_value(&input)?;
             let outcome = active
                 .loaded
@@ -548,6 +551,7 @@ impl Title for LuauTitle {
             };
             let mut cx = context(&self.0, &active);
             cx.store = self.0.store_of(&active.loaded.declaration, None).await;
+            cx.app_store = cx.store.clone();
             let outcome = active
                 .loaded
                 .call(
@@ -600,6 +604,7 @@ impl Notify for LuauNotify {
             let mut cx = context(&registry, &active);
             cx.store =
                 registry.store_of(&active.loaded.declaration, None).await;
+            cx.app_store = cx.store.clone();
             let outcome = active
                 .loaded
                 .call(
@@ -752,6 +757,7 @@ impl LuauForge {
         // Its store of the app: where a sign-in keeps who it is (gap H).
         let mut context = context(&self.0, &active);
         context.store = self.0.store_of(&active.loaded.declaration, None).await;
+        context.app_store = context.store.clone();
         let outcome = active
             .loaded
             .call(
