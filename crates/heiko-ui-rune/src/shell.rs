@@ -938,14 +938,43 @@ fn render_runs_tree(s: &RuneShellState, key_prefix: &str, t: &Theme) -> El {
     }
 
     for root in roots {
-        let children = children_by_parent.remove(root.id.as_str());
-        let has_children = children.as_ref().is_some_and(|c| !c.is_empty());
-        section =
-            section.child(run_side_row(root, s, key_prefix, has_children, t));
-        if let Some(children) = children {
+        let run_row = run_side_row(root, s, key_prefix, t);
+        let Some(children) = children_by_parent.remove(root.id.as_str()) else {
+            section = section.child(run_row);
+            continue;
+        };
+        let collapsed = s.collapsed_run_trees.contains(&root.id);
+        let verb = if collapsed { "Expand" } else { "Collapse" };
+        let glyph = if collapsed { Icon::Chevron } else { Icon::Down };
+        let id = root.id.clone();
+        let toggle = row()
+            .key(format!("{key_prefix}run-tree-toggle-{id}"))
+            .role("button")
+            .label(format!("{verb} runs under {}", root.title))
+            .expanded(!collapsed)
+            .focusable(true)
+            .center()
+            .w(size::SQUARE)
+            .h(size::ROW)
+            .shrink_by(0.0)
+            .radius(radius::SELECTED)
+            .cursor(Cursor::Pointer)
+            .hover_fill(t.bg)
+            .on_press(move |state: &mut RuneShellState| {
+                state.apply(ShellAction::ToggleRunTree(id.clone()));
+            })
+            .child(icon(glyph, IconSize::SMALL, t.dim));
+        section = section.child(
+            row()
+                .w_full()
+                .min_w(0.0)
+                .child(run_row.w(0.0).grow(1.0))
+                .child(toggle),
+        );
+        if !collapsed {
             let child_rows: Vec<El> = children
                 .into_iter()
-                .map(|r| run_side_row(r, s, key_prefix, false, t))
+                .map(|r| run_side_row(r, s, key_prefix, t))
                 .collect();
             section = section.child(pieces::side_tree(child_rows, t));
         }
@@ -968,7 +997,6 @@ fn run_side_row(
     run: &RunSummary,
     s: &RuneShellState,
     key_prefix: &str,
-    is_root: bool,
     t: &Theme,
 ) -> El {
     let run_id = run.id.clone();
@@ -976,7 +1004,7 @@ fn run_side_row(
     let st = run_state(run);
     let glyph = pieces::status_icon(st, t);
 
-    let mut r = pieces::side_row(Some(glyph), &run.title, None, active, t)
+    pieces::side_row(Some(glyph), &run.title, None, active, t)
         .key(format!("{key_prefix}nav-run-{}", run.id))
         .role("button")
         .label(run.title.clone())
@@ -984,12 +1012,7 @@ fn run_side_row(
         .motion(tok::motion::SNAPPY)
         .on_press(move |state: &mut RuneShellState| {
             state.apply(ShellAction::Navigate(ShellRoute::Run(run_id.clone())));
-        });
-
-    if is_root && !active {
-        r = r.child(el().w(0.0).h(0.0));
-    }
-    r
+        })
 }
 
 fn sidebar_nav_item(

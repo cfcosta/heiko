@@ -577,6 +577,7 @@ pub enum ShellAction {
     ApplySlashCommand(String),
     StopActiveRun,
     ForkActiveRun,
+    ToggleRunTree(RunId),
     ActivateModel(String),
     SetEffort(heiko_ui_state::models::Effort),
     SetSpeed(Speed),
@@ -659,6 +660,8 @@ pub struct RuneShellState {
     pub inspector_events_open: bool,
     /// Expanded tool cards `(run_id, call_id)` on run/inbox screens.
     pub expanded_cards: HashSet<(String, String)>,
+    /// Collapsed root branches in the sidebar, shared with the phone drawer.
+    pub(crate) collapsed_run_trees: HashSet<RunId>,
     pub setup_project_name: SyncedEdit,
     pub setup_repo_filter: SyncedEdit,
     pub setup_first_task: SyncedEdit,
@@ -730,6 +733,7 @@ impl RuneShellState {
             selected_issue: None,
             inspector_events_open: false,
             expanded_cards: HashSet::new(),
+            collapsed_run_trees: HashSet::new(),
             setup_project_name: SyncedEdit::default(),
             setup_repo_filter: SyncedEdit::default(),
             setup_first_task: SyncedEdit::default(),
@@ -2119,6 +2123,11 @@ impl RuneShellState {
                             },
                         );
                     }
+                }
+            }
+            ShellAction::ToggleRunTree(id) => {
+                if !self.collapsed_run_trees.remove(&id) {
+                    self.collapsed_run_trees.insert(id);
                 }
             }
             ShellAction::ToggleInspectorEvents => {

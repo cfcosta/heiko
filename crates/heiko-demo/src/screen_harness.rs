@@ -758,6 +758,13 @@ impl RuneSession {
                 if let Some(repo) = spec["repo"].as_str() {
                     view = view.in_repo(repo);
                 }
+                if let Some(parent) = spec["forked_from"].as_str() {
+                    view =
+                        view.with_origin(heiko_ui_state::view::Origin::Fork {
+                            from: heiko_agent::tool::RunId(parent.into()),
+                            turn: 1,
+                        });
+                }
                 if let Some(prompt) = spec["prompt"].as_str() {
                     view.items.push(heiko_ui_state::view::Item::User(
                         prompt.to_owned(),

@@ -195,6 +195,50 @@ t.screen("sidebar runs tree only nests real child/fork runs, never unrelated run
 	t.equal(orig.x, issue.x, "unrelated runs in same project share the same x (not nested as parent/child)")
 end)
 
+t.screen("sidebar run branches collapse independently without navigating", function(app)
+	app:fresh()
+	app:seed_catalog({
+		signed_in = true,
+		projects = { { id = "p-1", name = "Demo Project" } },
+	})
+	for _, run in ipairs({
+		{ id = "main-a", title = "First run" },
+		{ id = "fork-a", title = "First fork", forked_from = "main-a" },
+		{ id = "main-b", title = "Second run" },
+		{ id = "fork-b", title = "Second fork", forked_from = "main-b" },
+		{ id = "standalone", title = "Standalone run" },
+	}) do
+		run.project = "p-1"
+		app:seed_run(run)
+	end
+	app:desktop()
+	app:open("inbox")
+	app:assert_visible("nav-run-fork-a")
+	app:assert_visible("nav-run-fork-b")
+	t.equal(find_by_id(app, "run-tree-toggle-standalone"), nil, "a leaf has no disclosure")
+
+	app:click("nav-run-fork-a")
+	local open_run = app:route()
+	app:assert_hittable("run-tree-toggle-main-a")
+	app:click("run-tree-toggle-main-a")
+	t.equal(app:route(), open_run, "collapsing leaves the open run on screen")
+	t.equal(find_by_id(app, "nav-run-fork-a"), nil, "the collapsed fork is hidden")
+	app:assert_visible("nav-run-fork-b")
+	app:click("nav-run-main-a")
+	app:assert_route('Run(RunId("main-a"))')
+	t.equal(find_by_id(app, "nav-run-fork-a"), nil, "navigating does not expand the branch")
+	app:assert_layout_clean()
+
+	app:phone()
+	app:click("tab-more")
+	app:assert_visible("phone-drawer-panel")
+	t.equal(find_by_id(app, "drawer-nav-run-fork-a"), nil, "the drawer shares the collapse state")
+	app:click("drawer-run-tree-toggle-main-a")
+	app:assert_visible("drawer-nav-run-fork-a")
+	app:assert_visible("drawer-nav-run-fork-b")
+	app:assert_layout_clean()
+end)
+
 t.screen("history rows navigate to the clicked run", function(app)
 	app:desktop()
 	app:open("history")
