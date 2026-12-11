@@ -2160,11 +2160,13 @@ fn render_transcript_anchor(
         .map(|(n, (plugin, node))| {
             let source = by.unwrap_or(plugin);
             let tree_id = format!(
-                "{plugin}-{}-{}-{n}",
+                "{plugin}-{}-{}-{}-{n}",
                 points::TRANSCRIPT.name,
+                at_anchor.index,
                 at_anchor.key
             );
-            let row_key = format!("anchor-{}-{n}", at_anchor.key);
+            let row_key =
+                format!("anchor-{}-{}-{n}", at_anchor.index, at_anchor.key);
 
             match &node {
                 Node::Step {
