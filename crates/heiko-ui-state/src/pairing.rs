@@ -438,6 +438,28 @@ pub enum PairRequest {
     Cancel,
 }
 
+impl PairRequest {
+    /// Validates manually entered address and pairing code text, returning
+    /// [`Self::Typed`] when valid or an actionable error message otherwise.
+    pub fn parse_typed(address: &str, code: &str) -> Result<Self, String> {
+        let address = address.trim();
+        let code = code.trim();
+        if address.is_empty() || code.is_empty() {
+            return Err(
+                "Enter both a computer address and a pairing code.".into()
+            );
+        }
+        let parsed_address =
+            Address::typed(address).map_err(|err| err.to_string())?;
+        let parsed_secret =
+            PairingSecret::typed(code).map_err(|err| err.to_string())?;
+        Ok(Self::Typed {
+            address: parsed_address,
+            secret: parsed_secret,
+        })
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use hegel::{
@@ -644,5 +666,81 @@ mod tests {
             }
             assert_eq!(pairing.progress(), shown);
         }
+    }
+
+    #[test]
+    fn parse_typed_validates_address_and_pairing_code() {
+        assert!(PairRequest::parse_typed("", "K7QM-2XPA").is_err());
+        assert!(PairRequest::parse_typed("192.168.1.10:7443", "").is_err());
+        assert!(
+            PairRequest::parse_typed("not an address!!", "K7QM-2XPA").is_err()
+        );
+        assert!(
+            PairRequest::parse_typed("192.168.1.10:7443", "bad-code").is_err()
+        );
+        assert!(
+            PairRequest::parse_typed("192.168.1.10:0", "K7QM-2XPA").is_err()
+        );
+
+        let parsed =
+            PairRequest::parse_typed(" 192.168.1.10:7443 ", " k7qm-2xpa ")
+                .expect("valid typed address and code");
+        assert_eq!(
+            parsed,
+            PairRequest::Typed {
+                address: "192.168.1.10:7443".parse().unwrap(),
+                secret: PairingSecret::typed("K7QM-2XPA").unwrap(),
+            }
+        );
+
+        let bare_host = PairRequest::parse_typed("my-host.local", "K7QM2XPA")
+            .expect("bare host uses default port");
+        assert_eq!(
+            bare_host,
+            PairRequest::Typed {
+                address: Address {
+                    host: "my-host.local".into(),
+                    port: Address::DEFAULT_PORT,
+                },
+                secret: PairingSecret::typed("K7QM-2XPA").unwrap(),
+            }
+        );
+    }
+
+    #[hegel::test(test_cases = 200)]
+    fn parse_typed_rejects_invalid_and_accepts_valid_inputs(tc: TestCase) {
+        let valid_addr = tc.draw(gs::sampled_from(vec![
+            "192.168.1.10:7443",
+            "100.84.12.7:7443",
+            "cfcosta-desk",
+            "[::1]:7443",
+        ]));
+        let invalid_addr = tc.draw(gs::sampled_from(vec![
+            "",
+            "   ",
+            "bad host name",
+            "192.168.1.10:0",
+            "192.168.1.10:99999",
+            "http://example.com",
+        ]));
+        let valid_code = tc.draw(gs::sampled_from(vec![
+            "K7QM-2XPA",
+            "k7qm2xpa",
+            "2345-6789",
+            "ABCD EFGH",
+        ]));
+        let invalid_code = tc.draw(gs::sampled_from(vec![
+            "",
+            "   ",
+            "SHORT",
+            "0000-0000",
+            "IIII-OOOO",
+            "K7QM-2XPA-EXTRA",
+        ]));
+
+        assert!(PairRequest::parse_typed(valid_addr, valid_code).is_ok());
+        assert!(PairRequest::parse_typed(invalid_addr, valid_code).is_err());
+        assert!(PairRequest::parse_typed(valid_addr, invalid_code).is_err());
+        assert!(PairRequest::parse_typed(invalid_addr, invalid_code).is_err());
     }
 }

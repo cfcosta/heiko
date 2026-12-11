@@ -27,6 +27,7 @@ uuid.workspace = true
 
 [dev-dependencies]
 hegeltest.workspace = true
+heiko-remote.workspace = true
 
 [[test]]
 name = "tests"

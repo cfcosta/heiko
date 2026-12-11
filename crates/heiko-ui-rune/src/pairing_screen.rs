@@ -254,75 +254,243 @@ pub(crate) fn pairing_screen(
             card = card.child(action_bar(layout, address_btn, back_btn));
         }
 
-        PairStep::Address => {
-            let address_input =
-                text_input(&s.pair_address.edit, text_style(Type::BODY))
-                    .key("input-pair-address")
-                    .color(t.text)
-                    .placeholder("192.168.1.10:7443", t.dim)
-                    .w_full()
-                    .min_w(0.0)
-                    .on_edit(edit_access(|st: &mut RuneShellState| {
-                        &mut st.pair_address.edit
-                    }));
-            let code_input =
-                text_input(&s.pair_code.edit, text_style(Type::BODY))
-                    .key("input-pair-code")
-                    .color(t.text)
-                    .placeholder("Pairing code", t.dim)
-                    .w_full()
-                    .min_w(0.0)
-                    .on_edit(edit_access(|st: &mut RuneShellState| {
-                        &mut st.pair_code.edit
-                    }));
+        PairStep::Address => match progress {
+            Progress::Compare {
+                address,
+                fingerprint,
+            } => {
+                let mut cert_card = col()
+                        .key("pair-compare-card")
+                        .w_full()
+                        .min_w(0.0)
+                        .padding(sp(3.0))
+                        .gap(sp(1.5))
+                        .radius(radius::CONTROL)
+                        .fill(t.bg)
+                        .border(size::LINE, t.border_strong)
+                        .child(
+                            text(format!("Confirm certificate for {address}"))
+                                .font(text_style(Type::LABEL))
+                                .color(t.bright)
+                                .wrap(),
+                        )
+                        .child(
+                            text("Check that this fingerprint matches the one shown in heiko on your computer before pairing.")
+                                .font(text_style(Type::BODY))
+                                .color(t.text_soft)
+                                .wrap(),
+                        )
+                        .child(
+                            text(fingerprint.short())
+                                .font(text_style(Type::NAME))
+                                .color(t.text)
+                                .wrap(),
+                        );
+                for line in fingerprint.lines() {
+                    cert_card = cert_card.child(
+                        text(line).font(text_style(Type::NAME)).color(t.muted),
+                    );
+                }
+                card = card.child(cert_card);
 
-            card = card
-                .child(field_box("Computer address", address_input, t))
-                .child(field_box("Pairing code", code_input, t));
-
-            if let Progress::Failed(msg) = progress {
-                card = card.child(
-                    text(msg).font(text_style(Type::BODY)).color(t.red).wrap(),
-                );
+                let trust_addr = address.clone();
+                let trust_btn =
+                    pieces::btn("Trust and pair", BtnKind::Primary, sz, t)
+                        .key("pair-trust-btn")
+                        .on_press(move |state: &mut RuneShellState| {
+                            state.workspace_backed = true;
+                            state.update_workspace(|ws| {
+                                ws.pairing.update(PairingUpdate::Progress(
+                                    Progress::Pairing {
+                                        address: trust_addr.clone(),
+                                        fingerprint,
+                                    },
+                                ));
+                                (
+                                    (),
+                                    vec![WorkspaceEvent::Pair(
+                                        PairRequest::Trust(fingerprint),
+                                    )],
+                                )
+                            });
+                        });
+                let cancel_btn =
+                    pieces::btn("Cancel", BtnKind::Secondary, sz, t)
+                        .key("pair-cancel-btn")
+                        .on_press(|state: &mut RuneShellState| {
+                            state.workspace_backed = true;
+                            state.update_workspace(|ws| {
+                                let should_cancel = ws.pairing.leave();
+                                let events = if should_cancel {
+                                    vec![WorkspaceEvent::Pair(
+                                        PairRequest::Cancel,
+                                    )]
+                                } else {
+                                    Vec::new()
+                                };
+                                ((), events)
+                            });
+                        });
+                card = card.child(action_bar(layout, trust_btn, cancel_btn));
             }
+            Progress::Connecting { address } => {
+                card = card.child(
+                    text(format!("Connecting to {address}…"))
+                        .key("pair-progress-text")
+                        .font(text_style(Type::BODY))
+                        .color(t.text_soft)
+                        .wrap(),
+                );
+                let cancel_btn =
+                    pieces::btn("Cancel", BtnKind::Secondary, sz, t)
+                        .key("pair-cancel-btn")
+                        .on_press(|state: &mut RuneShellState| {
+                            state.workspace_backed = true;
+                            state.update_workspace(|ws| {
+                                let should_cancel = ws.pairing.leave();
+                                let events = if should_cancel {
+                                    vec![WorkspaceEvent::Pair(
+                                        PairRequest::Cancel,
+                                    )]
+                                } else {
+                                    Vec::new()
+                                };
+                                ((), events)
+                            });
+                        });
+                let back_btn = pieces::btn("Back", BtnKind::Secondary, sz, t)
+                    .key("pair-back-btn")
+                    .on_press(|state: &mut RuneShellState| {
+                        state
+                            .navigate_workspace(Route::Pair(PairStep::Welcome));
+                    });
+                card = card.child(action_bar(layout, cancel_btn, back_btn));
+            }
+            Progress::Pairing { address, .. } => {
+                card = card.child(
+                    text(format!("Pairing with {address}…"))
+                        .key("pair-progress-text")
+                        .font(text_style(Type::BODY))
+                        .color(t.text_soft)
+                        .wrap(),
+                );
+                let cancel_btn =
+                    pieces::btn("Cancel", BtnKind::Secondary, sz, t)
+                        .key("pair-cancel-btn")
+                        .on_press(|state: &mut RuneShellState| {
+                            state.workspace_backed = true;
+                            state.update_workspace(|ws| {
+                                let should_cancel = ws.pairing.leave();
+                                let events = if should_cancel {
+                                    vec![WorkspaceEvent::Pair(
+                                        PairRequest::Cancel,
+                                    )]
+                                } else {
+                                    Vec::new()
+                                };
+                                ((), events)
+                            });
+                        });
+                let back_btn = pieces::btn("Back", BtnKind::Secondary, sz, t)
+                    .key("pair-back-btn")
+                    .on_press(|state: &mut RuneShellState| {
+                        state
+                            .navigate_workspace(Route::Pair(PairStep::Welcome));
+                    });
+                card = card.child(action_bar(layout, cancel_btn, back_btn));
+            }
+            Progress::Idle | Progress::Scanning | Progress::Failed(_) => {
+                let address_input =
+                    text_input(&s.pair_address.edit, text_style(Type::BODY))
+                        .key("input-pair-address")
+                        .color(t.text)
+                        .placeholder("192.168.1.10:7443", t.dim)
+                        .w_full()
+                        .min_w(0.0)
+                        .on_edit(edit_access(|st: &mut RuneShellState| {
+                            &mut st.pair_address.edit
+                        }));
+                let code_input =
+                    text_input(&s.pair_code.edit, text_style(Type::BODY))
+                        .key("input-pair-code")
+                        .color(t.text)
+                        .placeholder("Pairing code", t.dim)
+                        .w_full()
+                        .min_w(0.0)
+                        .on_edit(edit_access(|st: &mut RuneShellState| {
+                            &mut st.pair_code.edit
+                        }));
 
-            let connect_btn = pieces::btn("Connect", BtnKind::Primary, sz, t)
-                .key("pair-connect-btn")
-                .on_press(|state: &mut RuneShellState| {
-                    let address = state.pair_address.text().trim().to_owned();
-                    let code = state.pair_code.text().trim().to_owned();
-                    state.workspace_backed = true;
-                    if address.is_empty() || code.is_empty() {
-                        state.update_workspace(|ws| {
-                            ws.fields.pair_address.set_text(address);
-                            ws.fields.pair_code.set_text(code);
-                            ws.pairing.update(PairingUpdate::Progress(
-                                Progress::Failed(
-                                    "Enter both a computer address and a pairing code."
-                                        .into(),
-                                ),
-                            ));
-                            ((), Vec::new())
+                card = card
+                    .child(field_box("Computer address", address_input, t))
+                    .child(field_box("Pairing code", code_input, t));
+
+                if let Progress::Failed(msg) = progress {
+                    card = card.child(
+                        text(msg)
+                            .key("pair-error-text")
+                            .font(text_style(Type::BODY))
+                            .color(t.red)
+                            .wrap(),
+                    );
+                }
+
+                let connect_btn =
+                    pieces::btn("Connect", BtnKind::Primary, sz, t)
+                        .key("pair-connect-btn")
+                        .on_press(|state: &mut RuneShellState| {
+                            let address =
+                                state.pair_address.text().trim().to_owned();
+                            let code = state.pair_code.text().trim().to_owned();
+                            state.workspace_backed = true;
+                            match PairRequest::parse_typed(&address, &code) {
+                                Err(err) => {
+                                    state.update_workspace(|ws| {
+                                        ws.fields
+                                            .pair_address
+                                            .set_text(address);
+                                        ws.fields.pair_code.set_text(code);
+                                        ws.pairing.update(
+                                            PairingUpdate::Progress(
+                                                Progress::Failed(err),
+                                            ),
+                                        );
+                                        ((), Vec::new())
+                                    });
+                                }
+                                Ok(req) => {
+                                    let connecting_addr = match &req {
+                                        PairRequest::Typed {
+                                            address, ..
+                                        } => address.clone(),
+                                        _ => unreachable!(),
+                                    };
+                                    state.update_workspace(|ws| {
+                                        ws.fields
+                                            .pair_address
+                                            .set_text(address);
+                                        ws.fields.pair_code.set_text(code);
+                                        ws.pairing.update(
+                                            PairingUpdate::Progress(
+                                                Progress::Connecting {
+                                                    address: connecting_addr,
+                                                },
+                                            ),
+                                        );
+                                        ((), vec![WorkspaceEvent::Pair(req)])
+                                    });
+                                }
+                            }
                         });
-                    } else {
-                        state.update_workspace(|ws| {
-                            ws.fields.pair_address.set_text(address);
-                            ws.fields.pair_code.set_text(code);
-                            ws.pairing
-                                .update(PairingUpdate::Progress(Progress::Idle));
-                            let events =
-                                ws.navigate(Route::Pair(PairStep::Paired));
-                            ((), events)
-                        });
-                    }
-                });
-            let back_btn = pieces::btn("Back", BtnKind::Secondary, sz, t)
-                .key("pair-back-btn")
-                .on_press(|state: &mut RuneShellState| {
-                    state.navigate_workspace(Route::Pair(PairStep::Welcome));
-                });
-            card = card.child(action_bar(layout, connect_btn, back_btn));
-        }
+                let back_btn = pieces::btn("Back", BtnKind::Secondary, sz, t)
+                    .key("pair-back-btn")
+                    .on_press(|state: &mut RuneShellState| {
+                        state
+                            .navigate_workspace(Route::Pair(PairStep::Welcome));
+                    });
+                card = card.child(action_bar(layout, connect_btn, back_btn));
+            }
+        },
 
         PairStep::Paired => {
             let mut summary = col()
@@ -415,10 +583,29 @@ pub(crate) fn pairing_screen(
                         .wrap(),
                 );
             }
-            if let Progress::Failed(msg) = progress {
-                guidance = guidance.child(
-                    text(msg).font(text_style(Type::BODY)).color(t.red).wrap(),
-                );
+            match progress {
+                Progress::Connecting { address } => {
+                    guidance = guidance.child(
+                        text(format!("Reconnecting to {address}…"))
+                            .key("pair-retry-progress")
+                            .font(text_style(Type::BODY))
+                            .color(t.text_soft)
+                            .wrap(),
+                    );
+                }
+                Progress::Failed(msg) => {
+                    guidance = guidance.child(
+                        text(msg)
+                            .key("pair-error-text")
+                            .font(text_style(Type::BODY))
+                            .color(t.red)
+                            .wrap(),
+                    );
+                }
+                Progress::Idle
+                | Progress::Scanning
+                | Progress::Compare { .. }
+                | Progress::Pairing { .. } => {}
             }
             guidance = guidance
                 .child(
@@ -431,16 +618,33 @@ pub(crate) fn pairing_screen(
             let retry_btn = pieces::btn("Try again", BtnKind::Primary, sz, t)
                 .key("pair-retry-btn")
                 .on_press(|state: &mut RuneShellState| {
-                    state.navigate_workspace(Route::Pair(PairStep::Address));
+                    state.workspace_backed = true;
+                    let has_computer =
+                        state.with_workspace(|ws| ws.pairing.computer.clone());
+                    if let Some(comp) = has_computer {
+                        state.update_workspace(|ws| {
+                            ws.pairing.update(PairingUpdate::Reaching {
+                                address: comp.address.clone(),
+                            });
+                            ((), vec![WorkspaceEvent::Pair(PairRequest::Retry)])
+                        });
+                    } else {
+                        state
+                            .navigate_workspace(Route::Pair(PairStep::Address));
+                    }
                 });
-            let back_btn = pieces::btn("Back", BtnKind::Secondary, sz, t)
-                .key("pair-back-btn")
-                .on_press(|state: &mut RuneShellState| {
-                    state.navigate_workspace(Route::Pair(PairStep::Welcome));
-                });
-            card = card
-                .child(guidance)
-                .child(action_bar(layout, retry_btn, back_btn));
+            let address_btn =
+                pieces::btn("Enter address", BtnKind::Secondary, sz, t)
+                    .key("pair-address-btn")
+                    .on_press(|state: &mut RuneShellState| {
+                        state
+                            .navigate_workspace(Route::Pair(PairStep::Address));
+                    });
+            card = card.child(guidance).child(action_bar(
+                layout,
+                retry_btn,
+                address_btn,
+            ));
         }
     }
 
@@ -481,6 +685,241 @@ mod tests {
         assert_eq!(
             runner.state_mut().take_workspace_events(),
             vec![WorkspaceEvent::Pair(PairRequest::Cancel)]
+        );
+    }
+
+    #[test]
+    fn manual_pairing_validates_drives_handshake_and_handles_failure_and_cancel()
+     {
+        use heiko_ui_state::{
+            pairing::Computer,
+            remote::{
+                DriverCommand,
+                MachineEvent,
+                PairedSession,
+                RemoteMachine,
+                RemoteOut,
+            },
+        };
+
+        let mut shell = RuneShellState::new_workspace(390.0);
+        shell.navigate_workspace(Route::Pair(PairStep::Welcome));
+        shell.take_workspace_events();
+
+        let mut runner = RuneScreenRunner::new(shell, (390.0, 844.0));
+        runner
+            .click("pair-address-btn")
+            .expect("open Enter address");
+        assert_eq!(
+            runner.state().with_workspace(|ws| ws.route().clone()),
+            Route::Pair(PairStep::Address)
+        );
+        runner.state_mut().take_workspace_events();
+
+        // 1. Invalid address / code must fail validation, stay on Address, and emit no Pair event.
+        runner.state_mut().pair_address.set("not an address!!");
+        runner.state_mut().pair_code.set("bad-code");
+        runner.invalidate();
+        runner.settle();
+        runner.click("pair-connect-btn").expect("click Connect");
+        assert_eq!(
+            runner.state().with_workspace(|ws| ws.route().clone()),
+            Route::Pair(PairStep::Address)
+        );
+        assert!(
+            runner.state_mut().take_workspace_events().is_empty(),
+            "invalid manual pairing must emit no WorkspaceEvent::Pair"
+        );
+        assert!(runner.state().with_workspace(|ws| {
+            matches!(ws.pairing.progress(), Progress::Failed(_))
+        }));
+
+        // 2. Valid address & code emits PairRequest::Typed and shows Connecting progress.
+        runner.state_mut().pair_address.set("100.84.12.7:7443");
+        runner.state_mut().pair_code.set("K7QM-2XPA");
+        runner.invalidate();
+        runner.settle();
+        runner.click("pair-connect-btn").expect("click Connect");
+        assert_eq!(
+            runner.state().with_workspace(|ws| ws.route().clone()),
+            Route::Pair(PairStep::Address)
+        );
+        let events = runner.state_mut().take_workspace_events();
+        assert_eq!(events.len(), 1);
+        assert!(matches!(
+            &events[0],
+            WorkspaceEvent::Pair(PairRequest::Typed { .. })
+        ));
+
+        // Drive RemoteMachine with the emitted PairRequest::Typed.
+        let mut machine =
+            RemoteMachine::new("Pixel 9", heiko_remote::outbox::Outbox::new(0));
+        let step = machine.handle(MachineEvent::Workspace(events[0].clone()));
+        let probe_from = step
+            .commands
+            .iter()
+            .find_map(|c| match c {
+                DriverCommand::Probe { from, .. } => Some(*from),
+                _ => None,
+            })
+            .expect("driver should schedule Probe");
+
+        // 3. Probe failure surfaces error and leaves editable recovery form.
+        let fail_step = machine.handle(MachineEvent::ProbeFinished {
+            from: probe_from,
+            result: Err("connection refused".into()),
+        });
+        for out in fail_step.outs {
+            if let RemoteOut::Pairing(update) = out {
+                runner.state_mut().update_workspace(|ws| {
+                    ws.pairing.update(update);
+                    ((), Vec::new())
+                });
+            }
+        }
+        runner.invalidate();
+        runner.settle();
+        assert!(
+            runner
+                .probed_boxes()
+                .iter()
+                .any(|b| b.id == "pair-connect-btn"),
+            "failed attempt must leave Connect form usable for recovery"
+        );
+
+        // 4. Retry valid connect -> Probe succeeds -> Compare fingerprint -> Trust -> Paired.
+        runner.click("pair-connect-btn").expect("retry Connect");
+        let events = runner.state_mut().take_workspace_events();
+        let step = machine.handle(MachineEvent::Workspace(events[0].clone()));
+        let probe_from = step
+            .commands
+            .iter()
+            .find_map(|c| match c {
+                DriverCommand::Probe { from, .. } => Some(*from),
+                _ => None,
+            })
+            .expect("driver should schedule second Probe");
+        let fp = heiko_ui_state::pairing::Computer {
+            name: "desk".into(),
+            address: "100.84.12.7:7443".parse().unwrap(),
+            fingerprint: heiko_remote::Fingerprint([0x4f; 32]),
+            via: None,
+        }
+        .fingerprint;
+        let compare_step = machine.handle(MachineEvent::ProbeFinished {
+            from: probe_from,
+            result: Ok(fp),
+        });
+        for out in compare_step.outs {
+            if let RemoteOut::Pairing(update) = out {
+                runner.state_mut().update_workspace(|ws| {
+                    ws.pairing.update(update);
+                    ((), Vec::new())
+                });
+            }
+        }
+        runner.invalidate();
+        runner.settle();
+        assert!(
+            runner
+                .probed_boxes()
+                .iter()
+                .any(|b| b.id == "pair-compare-card"),
+            "certificate comparison card must appear before trusting"
+        );
+
+        // Tap Trust and pair -> emits PairRequest::Trust(fp) -> driver schedules Pair.
+        runner
+            .click("pair-trust-btn")
+            .expect("click Trust and pair");
+        let trust_events = runner.state_mut().take_workspace_events();
+        assert_eq!(
+            trust_events,
+            vec![WorkspaceEvent::Pair(PairRequest::Trust(fp))]
+        );
+        let pair_step =
+            machine.handle(MachineEvent::Workspace(trust_events[0].clone()));
+        let pair_from = pair_step
+            .commands
+            .iter()
+            .find_map(|c| match c {
+                DriverCommand::Pair { from, .. } => Some(*from),
+                _ => None,
+            })
+            .expect("driver should schedule Pair after Trust");
+
+        let creds = heiko_remote::Credentials {
+            version: 1,
+            host_id: heiko_crdt::dot::ReplicaId::from_bytes([3; 16]),
+            host: "cfcosta-desk".into(),
+            address: "100.84.12.7:7443".parse().unwrap(),
+            fingerprint: fp,
+            device: "phone-1".into(),
+            token: "tok-1".into(),
+        };
+        let done_step = machine.handle(MachineEvent::PairFinished {
+            from: pair_from,
+            result: Ok(PairedSession {
+                credentials: creds,
+                conn_id: 1,
+                executed: Default::default(),
+                store_error: None,
+            }),
+        });
+        let confirmed_computer: Option<Computer> =
+            done_step.outs.iter().find_map(|out| match out {
+                RemoteOut::Pairing(PairingUpdate::Paired(comp)) => {
+                    Some(comp.clone())
+                }
+                _ => None,
+            });
+        let confirmed = confirmed_computer.expect("driver confirms Paired");
+        assert_eq!(confirmed.name, "cfcosta-desk");
+    }
+
+    #[test]
+    fn unreachable_try_again_emits_retry_without_reentering_code() {
+        use heiko_ui_state::pairing::Computer;
+
+        let computer = Computer {
+            name: "cfcosta-desk".into(),
+            address: "100.84.12.7:7443".parse().unwrap(),
+            fingerprint: heiko_remote::Fingerprint([7; 32]),
+            via: Some("over Tailscale".into()),
+        };
+
+        let mut shell = RuneShellState::new_workspace(390.0);
+        shell.update_workspace(|ws| {
+            ws.pairing.update(PairingUpdate::Unreachable {
+                computer: computer.clone(),
+                tries: 3,
+            });
+            let events = ws.navigate(Route::Pair(PairStep::Unreachable));
+            ((), events)
+        });
+        shell.take_workspace_events();
+
+        let mut runner = RuneScreenRunner::new(shell, (390.0, 844.0));
+        runner.click("pair-retry-btn").expect("click Try again");
+
+        assert_eq!(
+            runner.state().with_workspace(|ws| ws.route().clone()),
+            Route::Pair(PairStep::Unreachable),
+            "Try again must retry the saved computer without forcing Address form"
+        );
+        assert_eq!(
+            runner.state_mut().take_workspace_events(),
+            vec![WorkspaceEvent::Pair(PairRequest::Retry)]
+        );
+        assert!(runner.state().with_workspace(|ws| {
+            matches!(ws.pairing.progress(), Progress::Connecting { .. })
+        }));
+        assert!(
+            runner
+                .probed_boxes()
+                .iter()
+                .any(|b| b.id == "pair-address-btn"),
+            "recovery route to Enter address must remain available"
         );
     }
 }
