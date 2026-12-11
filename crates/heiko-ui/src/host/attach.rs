@@ -6,7 +6,6 @@
 //! [`HeadlessWorkspace`] and Tokio channels.
 
 use std::{
-    collections::BTreeSet,
     sync::{
         Arc,
         Mutex,
@@ -16,14 +15,14 @@ use std::{
 };
 
 use heiko_agent::{event::RunEvent, tool::RunId};
-use heiko_crdt::dot::{DotContext, ReplicaId};
+use heiko_crdt::dot::ReplicaId;
 use heiko_ui_plugin::{
     app::{Feed, Sink},
     slots::Fills,
-    wire::Built,
 };
 use heiko_ui_state::{
     attention::{Attention, Facts, Status as AttentionStatus},
+    class_a::ClassAState,
     class_b::ClassBMerkle,
     view::{Origin, RunView},
     workspace::{Synced, headless::HeadlessWorkspace},
@@ -38,13 +37,13 @@ use super::{
 };
 use crate::{
     mirror::{
-        Ask,
         HEARTBEAT_INTERVAL,
         Mirror,
+        MirrorReactor,
+        MirrorTarget,
         Mirrored,
         PhoneViewSubscriptions,
         to_phones,
-        to_phones_owned,
         transient,
     },
     notify::{Notifier, Sighting, Sink as NoticeSink, Slotted},
@@ -406,6 +405,21 @@ fn finished_forks(synced: &Synced, repo: &str) -> Vec<RunId> {
         .collect()
 }
 
+struct WorkspaceMirrorTarget<'a> {
+    ws: &'a mut HeadlessWorkspace,
+    now: u64,
+}
+
+impl MirrorTarget for WorkspaceMirrorTarget<'_> {
+    fn synced(&self) -> &Synced {
+        &self.ws.synced
+    }
+
+    fn apply_class_a(&mut self, state: Box<ClassAState>) {
+        self.ws.apply(&HostUpdate::ClassADelta(state), self.now);
+    }
+}
+
 impl Mirrored {
     /// Answers what the mirror is asked from `workspace` on pure Tokio.
     pub fn attach_headless(
@@ -426,7 +440,7 @@ impl Mirrored {
                 }
             }
         };
-        let phones: Arc<Mutex<PhoneViewSubscriptions>> = Arc::default();
+        let reactor: Arc<Mutex<MirrorReactor>> = Arc::default();
         let heartbeat_cancel: Arc<Mutex<Option<CancellationToken>>> =
             Arc::default();
         let rt = runtime.clone();
@@ -441,211 +455,72 @@ impl Mirrored {
                         None => break,
                     },
                 };
-                match ask {
-                    Ask::Mirrored(next) => {
-                        let on = next.is_some();
-                        *sink.lock().expect("mirror sink") = next;
-                        if !on {
-                            phones.lock().expect("phone views").forget_all();
-                            if let Some(tok) = heartbeat_cancel
-                                .lock()
-                                .expect("heartbeat")
-                                .take()
-                            {
-                                tok.cancel();
-                            }
-                        } else {
-                            let tok = closed.child_token();
-                            if let Some(prev) = heartbeat_cancel
-                                .lock()
-                                .expect("heartbeat")
-                                .replace(tok.clone())
-                            {
-                                prev.cancel();
-                            }
-                            let ws_hb = Arc::clone(&workspace);
-                            let phones_hb = Arc::clone(&phones);
-                            let send_hb = send.clone();
-                            rt.spawn(async move {
-                                let mut interval =
-                                    tokio::time::interval(HEARTBEAT_INTERVAL);
-                                interval.tick().await;
-                                loop {
-                                    tokio::select! {
-                                        biased;
-                                        () = tok.cancelled() => break,
-                                        _ = interval.tick() => {}
-                                    }
-                                    let targets: BTreeSet<String> = phones_hb
-                                        .lock()
-                                        .expect("phone views")
-                                        .heartbeat_targets();
+                let (next_sink, step) = {
+                    let mut ws =
+                        workspace.lock().expect("headless workspace lock");
+                    let mut reactor_guard =
+                        reactor.lock().expect("mirror reactor");
+                    let mut target = WorkspaceMirrorTarget {
+                        ws: &mut ws,
+                        now: now_ms(),
+                    };
+                    reactor_guard.handle_ask(ask, &mut target)
+                };
+                if let Some(next) = next_sink {
+                    let on = next.is_some();
+                    *sink.lock().expect("mirror sink") = next;
+                    if !on {
+                        if let Some(tok) =
+                            heartbeat_cancel.lock().expect("heartbeat").take()
+                        {
+                            tok.cancel();
+                        }
+                    } else {
+                        let tok = closed.child_token();
+                        if let Some(prev) = heartbeat_cancel
+                            .lock()
+                            .expect("heartbeat")
+                            .replace(tok.clone())
+                        {
+                            prev.cancel();
+                        }
+                        let ws_hb = Arc::clone(&workspace);
+                        let reactor_hb = Arc::clone(&reactor);
+                        let send_hb = send.clone();
+                        rt.spawn(async move {
+                            let mut interval =
+                                tokio::time::interval(HEARTBEAT_INTERVAL);
+                            interval.tick().await;
+                            loop {
+                                tokio::select! {
+                                    biased;
+                                    () = tok.cancelled() => break,
+                                    _ = interval.tick() => {}
+                                }
+                                let feeds = {
                                     let ws = ws_hb
                                         .lock()
                                         .expect("headless workspace lock");
-                                    let phones_guard =
-                                        phones_hb.lock().expect("phone views");
-                                    let views_by_device = targets
-                                        .into_iter()
-                                        .map(|device| {
-                                            let views =
-                                                phones_guard.views_for(&device);
-                                            (device, views)
-                                        })
-                                        .collect();
-                                    let roots =
-                                        ClassBMerkle::root_digests_for_devices(
-                                            ws.synced.clone(),
-                                            &ws.synced.crdt,
-                                            &DotContext::new(),
-                                            views_by_device,
-                                        );
-                                    for (device, root) in roots {
-                                        if let Some(body) = to_phones_owned(
-                                            HostUpdate::RootHeartbeat(root),
-                                        ) {
-                                            send_hb(Feed {
-                                                body,
-                                                transient: true,
-                                                target: Some(device),
-                                            });
-                                        }
-                                    }
+                                    let reactor_guard = reactor_hb
+                                        .lock()
+                                        .expect("mirror reactor");
+                                    reactor_guard.heartbeat_feeds(&ws.synced)
+                                };
+                                for feed in feeds {
+                                    send_hb(feed);
                                 }
-                            });
-                        }
+                            }
+                        });
                     }
-                    Ask::Snapshot(reply) => {
-                        let bytes = {
-                            let ws = workspace
-                                .lock()
-                                .expect("headless workspace lock");
-                            crate::mirror::snapshot(&ws.synced)
-                        };
-                        reply(bytes);
-                    }
-                    Ask::Seen(device) => {
-                        phones.lock().expect("phone views").see(&device);
-                    }
-                    Ask::Event {
-                        device,
-                        event,
-                        commit,
-                    } => {
-                        phones.lock().expect("phone views").see(&device);
-                        events_tx.send_with_commit(event, commit);
-                    }
-                    Ask::Views { device, keys } => {
-                        let answers = phones.lock().expect("phone views").ask(
-                            &device,
-                            keys,
-                            |_| Built::Nothing,
-                        );
-                        if let Some(body) = to_phones(&answers) {
-                            send(Feed {
-                                body,
-                                transient: true,
-                                target: Some(device),
-                            });
-                        }
-                    }
-                    Ask::DropViews { device, keys } => {
-                        phones
-                            .lock()
-                            .expect("phone views")
-                            .drop_views(&device, &keys);
-                    }
-                    Ask::MerkleProbe {
-                        device,
-                        domain,
-                        prefixes,
-                    } => {
-                        phones.lock().expect("phone views").see(&device);
-                        let answer = {
-                            let mut ws = workspace
-                                .lock()
-                                .expect("headless workspace lock");
-                            let phones_guard =
-                                phones.lock().expect("phone views");
-                            answer_phone(
-                                &mut ws,
-                                &phones_guard,
-                                &device,
-                                PhoneUp::MerkleProbe { domain, prefixes },
-                                |ev| events_tx.send(ev),
-                            )
-                        };
-                        if let Some(body) = answer.and_then(to_phones_owned) {
-                            send(Feed {
-                                body,
-                                transient: true,
-                                target: Some(device),
-                            });
-                        }
-                    }
-                    Ask::MerkleFetch {
-                        device,
-                        domain,
-                        keys,
-                    } => {
-                        phones.lock().expect("phone views").see(&device);
-                        let answer = {
-                            let mut ws = workspace
-                                .lock()
-                                .expect("headless workspace lock");
-                            let phones_guard =
-                                phones.lock().expect("phone views");
-                            answer_phone(
-                                &mut ws,
-                                &phones_guard,
-                                &device,
-                                PhoneUp::MerkleFetch { domain, keys },
-                                |ev| events_tx.send(ev),
-                            )
-                        };
-                        if let Some(body) = answer.and_then(to_phones_owned) {
-                            send(Feed {
-                                body,
-                                transient: true,
-                                target: Some(device),
-                            });
-                        }
-                    }
-                    Ask::SyncClassA {
-                        device,
-                        state,
-                        commit,
-                    } => {
-                        phones.lock().expect("phone views").see(&device);
-                        let mut commit = commit;
-                        let answer = {
-                            let mut ws = workspace
-                                .lock()
-                                .expect("headless workspace lock");
-                            let phones_guard =
-                                phones.lock().expect("phone views");
-                            answer_phone(
-                                &mut ws,
-                                &phones_guard,
-                                &device,
-                                PhoneUp::SyncClassA(state),
-                                |ev| {
-                                    events_tx
-                                        .send_with_commit(ev, commit.take())
-                                },
-                            )
-                        };
-                        if let Some(body) = answer.and_then(to_phones_owned) {
-                            send(Feed {
-                                body,
-                                transient: true,
-                                target: Some(device),
-                            });
-                        }
-                    }
-                    Ask::Left(device) => {
-                        phones.lock().expect("phone views").leave(&device);
-                    }
+                }
+                if let Some((reply, bytes)) = step.snapshot {
+                    reply(bytes);
+                }
+                for (event, commit) in step.events {
+                    events_tx.send_with_commit(event, commit);
+                }
+                for feed in step.feeds {
+                    send(feed);
                 }
             }
         });

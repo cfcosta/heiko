@@ -25,6 +25,7 @@ pub mod outbox;
 pub mod pairing;
 pub mod reach;
 pub mod server;
+pub mod server_core;
 pub mod tls;
 pub mod wire;
 
@@ -41,6 +42,14 @@ pub use pairing::{
 };
 pub use reach::reach;
 pub use server::{ConnId, Server, ServerConfig, ServerEvent, ServerHandle};
+pub use server_core::{
+    CommitUpDecision,
+    HelloDecision,
+    PendingCommit,
+    PendingHello,
+    ServerAction,
+    ServerCore,
+};
 pub use wire::{Down, FeedCursor, Payload, Refusal, Up};
 
 /// Fills `bytes` from the system's random source.

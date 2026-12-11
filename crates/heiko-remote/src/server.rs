@@ -9,7 +9,7 @@
 //! has it; otherwise the app is asked for a snapshot.
 
 use std::{
-    collections::{HashMap, VecDeque},
+    collections::HashMap,
     io,
     net::SocketAddr,
     path::PathBuf,
@@ -21,7 +21,7 @@ use std::{
 };
 
 use futures_util::{SinkExt as _, StreamExt as _};
-use heiko_crdt::dot::{Dot, DotContext, ReplicaId};
+use heiko_crdt::dot::{Dot, ReplicaId};
 use tokio::{
     net::{TcpListener, TcpStream},
     sync::{
@@ -41,25 +41,17 @@ use tokio_tungstenite::{
     },
 };
 
-pub use crate::feed::REPLAY;
 use crate::{
     clock::Clock,
-    devices::{Device, Devices, DevicesError, DevicesFile, Undo},
-    feed::{Feed, Joined},
+    devices::{Device, Devices, DevicesError, DevicesFile},
     pairing::{Address, Fingerprint, PairingCode},
+    server_core::{CommitUpDecision, HelloDecision, ServerAction, ServerCore},
     tls::{Identity, TlsError},
-    wire::{
-        self,
-        Answer,
-        Down,
-        FeedCursor,
-        Hello,
-        Payload,
-        Refusal,
-        Up,
-        VERSION,
-        ws_config,
-    },
+    wire::{self, Answer, Hello, Payload, Refusal, Up, VERSION, ws_config},
+};
+pub use crate::{
+    feed::REPLAY,
+    server_core::{ConnId, ServerEvent},
 };
 
 /// How long a phone has to finish TLS, the WebSocket and its hello.
@@ -80,37 +72,6 @@ pub struct ServerConfig {
     pub host: String,
     /// What time it is: [`SystemClock`](crate::SystemClock) but in tests.
     pub clock: Arc<dyn Clock>,
-}
-
-/// One phone's connection.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub struct ConnId(u64);
-
-/// What the app is told.
-#[derive(Debug, Clone, PartialEq)]
-pub enum ServerEvent {
-    /// A phone needs everything: answer with [`ServerHandle::snapshot`].
-    /// Messages broadcast before that are in the snapshot, and reach it
-    /// no other way.
-    NeedSnapshot { conn: ConnId, device: Device },
-    /// A phone sent this.
-    ///
-    /// For durable outbox requests (`dot: Some(dot)`), the server does not
-    /// record `dot` as executed in `phones.cbor` or send `Down::Ack` until
-    /// the app confirms durability via [`ServerHandle::ack_up`] (or rejects
-    /// via [`ServerHandle::reject_up`]). Ephemeral read-only RPCs carry
-    /// `dot: None` and need no confirmation.
-    Up {
-        conn: ConnId,
-        dot: Option<Dot>,
-        device: Device,
-        body: Payload,
-    },
-    /// A phone paired, connected, was renamed or revoked.
-    DevicesChanged(Vec<Device>),
-    /// The phone `device` (its id) has no connection left: it closed, or
-    /// was revoked. What the app keeps for it while it is there can go.
-    Left { device: String },
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -144,11 +105,9 @@ impl Server {
         let state = State {
             // Each host boot owns a fresh random feed id, so sequence
             // numbers never collide across restarts or wall-clock jumps.
-            feed: Feed::new(0),
-            conns: HashMap::new(),
-            in_flight: HashMap::new(),
+            core: ServerCore::new(config.host.clone()),
+            outs: HashMap::new(),
             devices: devices.clone(),
-            host: config.host.clone(),
             events: events.clone(),
         };
         tokio::spawn(state.run(receiver));
@@ -350,42 +309,10 @@ enum Out {
     Close,
 }
 
-struct Conn {
-    device: String,
-    replica: ReplicaId,
-    out: mpsc::Sender<Out>,
-    /// Ordered durable request numbers received on this connection, paired
-    /// with whether each has been durably committed (`true`) or is still
-    /// awaiting host confirmation (`false`). Because `Down::Ack { up }` is
-    /// cumulative on the phone (`Outbox::taken`), only a contiguous committed
-    /// prefix is popped and acknowledged.
-    pending_acks: VecDeque<(u64, bool)>,
-}
-
-struct InFlight {
-    /// Connections waiting for this dot to commit so they can advance their
-    /// ordered `pending_acks` queue.
-    conns: Vec<ConnId>,
-}
-
-struct Admitted {
-    host_id: ReplicaId,
-    device: Device,
-    replica: ReplicaId,
-    token: Option<String>,
-    last: Option<FeedCursor>,
-    executed: DotContext,
-    undo: Undo,
-}
-
 struct State {
-    /// The messages sent, and which connections take new ones.
-    feed: Feed<ConnId>,
-    conns: HashMap<ConnId, Conn>,
-    /// Durable intents dispatched to the app and awaiting `CommitUp`.
-    in_flight: HashMap<Dot, InFlight>,
+    core: ServerCore,
+    outs: HashMap<ConnId, mpsc::Sender<Out>>,
     devices: Arc<DevicesFile>,
-    host: String,
     events: UnboundedSender<ServerEvent>,
 }
 
@@ -395,46 +322,37 @@ impl State {
             match command {
                 Command::Broadcast(body) => self.broadcast(body),
                 Command::Transient(body) => {
-                    let (down, to) = self.feed.transient(body);
-                    self.send_to(&down, to);
+                    let actions = self.core.transient(body);
+                    self.dispatch(actions);
                 }
                 Command::TransientTo(device, body) => {
-                    let (down, to) = self.feed.transient(body);
-                    let targets: Vec<ConnId> = to
-                        .into_iter()
-                        .filter(|id| {
-                            self.conns
-                                .get(id)
-                                .is_some_and(|conn| conn.device == device)
-                        })
-                        .collect();
-                    self.send_to(&down, targets);
+                    let actions = self.core.transient_to(&device, body);
+                    self.dispatch(actions);
                 }
                 Command::Snapshot(conn, bodies) => self.snapshot(conn, bodies),
                 Command::Revoked(id) => {
-                    let feed = &mut self.feed;
-                    let mut cut = false;
-                    self.conns.retain(|conn_id, conn| {
-                        let keep = conn.device != id;
-                        if !keep {
-                            let _ = conn.out.try_send(Out::Close);
-                            feed.leave(*conn_id);
-                            cut = true;
-                        }
-                        keep
-                    });
-                    if cut {
-                        let _ =
-                            self.events.send(ServerEvent::Left { device: id });
-                    }
+                    let actions = self.core.revoked(&id);
+                    self.dispatch(actions);
                 }
                 Command::Stop => break,
                 Command::Hello { conn, hello, out } => {
-                    self.hello(conn, hello, out).await
+                    self.hello(conn, hello, out).await;
                 }
-                Command::Up { conn, id, body } => self.up(conn, id, body),
+                Command::Up { conn, id, body } => {
+                    let actions = {
+                        let devices = self.devices.lock();
+                        self.core.up(conn, id, body, &devices)
+                    };
+                    self.dispatch(actions);
+                }
                 Command::CommitUp { dot, ok } => self.commit_up(dot, ok).await,
-                Command::Ephemeral { conn, body } => self.ephemeral(conn, body),
+                Command::Ephemeral { conn, body } => {
+                    let actions = {
+                        let devices = self.devices.lock();
+                        self.core.ephemeral(conn, body, &devices)
+                    };
+                    self.dispatch(actions);
+                }
                 Command::Closed(conn) => self.leave(conn),
             }
         }
@@ -442,66 +360,20 @@ impl State {
         // sees the commands closed and stops.
     }
 
-    /// Connection `conn` is gone: nothing more is sent on it or taken
-    /// from it.
     fn leave(&mut self, conn: ConnId) {
-        self.feed.leave(conn);
-        for flight in self.in_flight.values_mut() {
-            flight.conns.retain(|c| *c != conn);
-        }
-        let Some(closed) = self.conns.remove(&conn) else {
-            return;
-        };
-        // A phone that came back on a new connection before its old one
-        // closed is still there.
-        if !self
-            .conns
-            .values()
-            .any(|other| other.device == closed.device)
-        {
-            let _ = self.events.send(ServerEvent::Left {
-                device: closed.device,
-            });
-        }
+        self.outs.remove(&conn);
+        let actions = self.core.leave(conn);
+        self.dispatch(actions);
     }
 
     fn broadcast(&mut self, body: Payload) {
-        let (down, to) = self.feed.broadcast(body);
-        self.send_to(&down, to);
+        let actions = self.core.broadcast(body);
+        self.dispatch(actions);
     }
 
-    fn send_to(&mut self, down: &Down, targets: Vec<ConnId>) {
-        if targets.is_empty() {
-            return;
-        }
-        let Some(frame) = try_to_frame(down) else {
-            return;
-        };
-        let mut stalled = Vec::new();
-        for id in targets {
-            if let Some(conn) = self.conns.get(&id)
-                && conn.out.try_send(Out::Frame(frame.clone())).is_err()
-            {
-                stalled.push(id);
-            }
-        }
-        for id in stalled {
-            self.leave(id);
-        }
-    }
-
-    fn snapshot(&mut self, id: ConnId, bodies: Vec<Payload>) {
-        let (Some(conn), Some(down)) =
-            (self.conns.get(&id), self.feed.snapshot(id, bodies))
-        else {
-            return;
-        };
-        let Some(frame) = try_to_frame(&down) else {
-            return;
-        };
-        if conn.out.try_send(Out::Frame(frame)).is_err() {
-            self.leave(id);
-        }
+    fn snapshot(&mut self, conn: ConnId, bodies: Vec<Payload>) {
+        let actions = self.core.snapshot(conn, bodies);
+        self.dispatch(actions);
     }
 
     /// A phone pairs or resumes. Its device is saved before it is
@@ -513,252 +385,131 @@ impl State {
         hello: Hello,
         out: mpsc::Sender<Out>,
     ) {
-        if hello.version() != VERSION {
-            return refuse(&out, Refusal::Version { speaks: VERSION });
-        }
-        let admitted = match self.admit(hello) {
-            Ok(admitted) => admitted,
-            Err(refusal) => return refuse(&out, refusal),
+        let mut pending = {
+            let mut devices = self.devices.lock();
+            match self.core.begin_hello(id, hello, &mut devices) {
+                HelloDecision::Refuse(refusal) => {
+                    return refuse(&out, refusal);
+                }
+                HelloDecision::Persist(pending) => pending,
+            }
         };
-        if self.devices.save_or_undo(admitted.undo).await.is_err() {
-            return close(&out);
-        }
-        // Re-check device membership after awaiting disk persistence in case
-        // `ServerHandle::revoke` removed this device concurrently, and read
-        // a fresh device list for `DevicesChanged`.
-        let list = {
+        let undo = pending.take_undo().expect("begin_hello provides undo");
+        let saved = self.devices.save_or_undo(undo).await.is_ok();
+        let actions = {
             let devices = self.devices.lock();
-            if devices.device(&admitted.device.id).is_none() {
-                return refuse(&out, Refusal::UnknownToken);
-            }
-            devices.list()
+            self.core.finish_hello(*pending, saved, &devices)
         };
-        let joined = self.feed.join(id, admitted.last);
-        let Some(welcome) = try_to_frame(&Answer::Welcome {
-            version: VERSION,
-            host_id: admitted.host_id,
-            host: self.host.clone(),
-            device: admitted.device.id.clone(),
-            token: admitted.token,
-            feed: self.feed.id(),
-            resumed: matches!(joined, Joined::Replay(_)),
-            executed: admitted.executed,
-        }) else {
-            self.feed.leave(id);
-            return close(&out);
-        };
-        if out.try_send(Out::Welcome(welcome)).is_err() {
-            self.feed.leave(id);
-            return;
+        self.outs.insert(id, out);
+        self.dispatch(actions);
+        if !self.core.has_conn(id) {
+            self.outs.remove(&id);
         }
-        if let Joined::Replay(missed) = &joined
-            && !missed.is_empty()
-        {
-            let frames: Vec<Bytes> =
-                missed.iter().filter_map(try_to_frame).collect();
-            if out.try_send(Out::Frames(frames)).is_err() {
-                self.feed.leave(id);
-                return;
-            }
-        }
-        self.conns.insert(
-            id,
-            Conn {
-                device: admitted.device.id.clone(),
-                replica: admitted.replica,
-                out,
-                pending_acks: VecDeque::new(),
-            },
-        );
-        let _ = self.events.send(ServerEvent::DevicesChanged(list));
-        if joined == Joined::NeedSnapshot {
-            let _ = self.events.send(ServerEvent::NeedSnapshot {
-                conn: id,
-                device: admitted.device,
-            });
-        }
-    }
-
-    fn admit(&self, hello: Hello) -> Result<Admitted, Refusal> {
-        let mut devices = self.devices.lock();
-        let host_id = devices.host_id();
-        let (device, replica, token, last, undo) = match hello {
-            Hello::Pair {
-                replica,
-                secret,
-                name,
-                ..
-            } => {
-                let (device, token, undo) =
-                    devices.pair(&secret, &name, replica)?;
-                (device, replica, Some(token), None, undo)
-            }
-            Hello::Resume {
-                replica,
-                token,
-                last,
-                ..
-            } => {
-                let (device, undo) = devices
-                    .resume(&token, replica)
-                    .ok_or(Refusal::UnknownToken)?;
-                (device, replica, None, last, undo)
-            }
-        };
-        let executed = devices.executed_for(replica);
-        Ok(Admitted {
-            host_id,
-            device,
-            replica,
-            token,
-            last,
-            executed,
-            undo,
-        })
-    }
-
-    /// A phone's durable request: dispatched once per `(replica, id)` dot,
-    /// however often it comes (even across restarts and re-pairings), and
-    /// recorded in `phones.cbor` + answered with `Down::Ack` only after the
-    /// host confirms the change is recoverable ([`ServerHandle::ack_up`]).
-    /// One from a revoked phone is neither.
-    fn up(&mut self, conn: ConnId, up: u64, body: Payload) {
-        let Some(Conn {
-            device: id,
-            replica,
-            ..
-        }) = self.conns.get(&conn)
-        else {
-            return;
-        };
-        let (id, replica) = (id.clone(), *replica);
-        let dot = Dot::new(replica, up);
-        let (already_executed, device) = {
-            let devices = self.devices.lock();
-            // Revoked since it connected, its connection about to close: not
-            // answered, so the phone keeps it rather than lose it.
-            let Some(device) = devices.device(&id) else {
-                return;
-            };
-            (devices.is_executed(dot), device)
-        };
-        if already_executed {
-            self.enqueue_ack(conn, up, true);
-            self.flush_acks(conn);
-            return;
-        }
-        self.enqueue_ack(conn, up, false);
-        if let Some(flight) = self.in_flight.get_mut(&dot) {
-            if !flight.conns.contains(&conn) {
-                flight.conns.push(conn);
-            }
-            return;
-        }
-        self.in_flight.insert(dot, InFlight { conns: vec![conn] });
-        let _ = self.events.send(ServerEvent::Up {
-            conn,
-            dot: Some(dot),
-            device,
-            body,
-        });
     }
 
     async fn commit_up(&mut self, dot: Dot, ok: bool) {
-        let Some(flight) = self.in_flight.remove(&dot) else {
-            return;
+        let decision = {
+            let mut devices = self.devices.lock();
+            self.core.begin_commit_up(dot, ok, &mut devices)
         };
-        if !ok {
-            for conn in flight.conns {
-                if let Some(entry) = self.conns.get(&conn) {
-                    close(&entry.out);
-                }
-                self.leave(conn);
+        let actions = match decision {
+            CommitUpDecision::Done(actions) => actions,
+            CommitUpDecision::Persist(mut pending) => {
+                let undo =
+                    pending.take_undo().expect("begin_commit_up provides undo");
+                let saved = self.devices.save_or_undo(undo).await.is_ok();
+                self.core.finish_commit_up(pending, saved)
             }
-            return;
-        }
-        let newly_recorded = self.devices.lock().record_executed(dot);
-        if newly_recorded
-            && self.devices.save_or_undo(Undo::Take { dot }).await.is_err()
-        {
-            // Not saved: not taken after all, and not answered. Nothing
-            // after it on this connection is answered either: the connection
-            // closes, and the phone sends them all again, in order, on its
-            // next. The take is put back before any other save may write it.
-            for conn in flight.conns {
-                if let Some(entry) = self.conns.get(&conn) {
-                    close(&entry.out);
-                }
-                self.leave(conn);
-            }
-            return;
-        }
-        for conn in flight.conns {
-            if let Some(entry) = self.conns.get_mut(&conn) {
-                for (up, committed) in &mut entry.pending_acks {
-                    if *up == dot.counter {
-                        *committed = true;
+        };
+        self.dispatch(actions);
+    }
+
+    fn dispatch(&mut self, actions: Vec<ServerAction>) {
+        for action in actions {
+            match action {
+                ServerAction::Welcome { conn, answer } => {
+                    let Some(frame) = try_to_frame(&answer) else {
+                        if let Some(out) = self.outs.remove(&conn) {
+                            close(&out);
+                        }
+                        self.leave(conn);
+                        continue;
+                    };
+                    let failed = self.outs.get(&conn).is_none_or(|out| {
+                        out.try_send(Out::Welcome(frame)).is_err()
+                    });
+                    if failed {
+                        self.leave(conn);
                     }
                 }
-            }
-            self.flush_acks(conn);
-        }
-    }
-
-    fn enqueue_ack(&mut self, conn: ConnId, up: u64, committed: bool) {
-        let Some(entry) = self.conns.get_mut(&conn) else {
-            return;
-        };
-        if let Some((_, done)) =
-            entry.pending_acks.iter_mut().find(|(u, _)| *u == up)
-        {
-            *done |= committed;
-        } else {
-            entry.pending_acks.push_back((up, committed));
-        }
-    }
-
-    fn flush_acks(&mut self, conn: ConnId) {
-        let mut to_send = Vec::new();
-        let out = {
-            let Some(entry) = self.conns.get_mut(&conn) else {
-                return;
-            };
-            while entry
-                .pending_acks
-                .front()
-                .is_some_and(|(_, committed)| *committed)
-            {
-                if let Some((up, _)) = entry.pending_acks.pop_front() {
-                    to_send.push(up);
+                ServerAction::Refuse { conn, reason } => {
+                    if let Some(out) = self.outs.remove(&conn) {
+                        refuse(&out, reason);
+                    }
+                }
+                ServerAction::Send { conn, down } => {
+                    let Some(frame) = try_to_frame(&down) else {
+                        continue;
+                    };
+                    let failed = self.outs.get(&conn).is_some_and(|out| {
+                        out.try_send(Out::Frame(frame)).is_err()
+                    });
+                    if failed {
+                        self.leave(conn);
+                    }
+                }
+                ServerAction::SendMany { conns, down } => {
+                    if conns.is_empty() {
+                        continue;
+                    }
+                    let Some(frame) = try_to_frame(&down) else {
+                        continue;
+                    };
+                    let mut stalled = Vec::new();
+                    for conn in conns {
+                        if let Some(out) = self.outs.get(&conn)
+                            && out.try_send(Out::Frame(frame.clone())).is_err()
+                        {
+                            stalled.push(conn);
+                        }
+                    }
+                    for conn in stalled {
+                        self.leave(conn);
+                    }
+                }
+                ServerAction::SendBatch { conn, downs } => {
+                    if !self.core.has_conn(conn) {
+                        continue;
+                    }
+                    let frames: Vec<Bytes> =
+                        downs.iter().filter_map(try_to_frame).collect();
+                    let failed = self.outs.get(&conn).is_none_or(|out| {
+                        out.try_send(Out::Frames(frames)).is_err()
+                    });
+                    if failed {
+                        self.leave(conn);
+                    }
+                }
+                ServerAction::Close { conn } => {
+                    if let Some(out) = self.outs.remove(&conn) {
+                        close(&out);
+                    }
+                }
+                ServerAction::Event(ServerEvent::NeedSnapshot {
+                    conn,
+                    device,
+                }) => {
+                    if self.core.has_conn(conn) {
+                        let _ = self
+                            .events
+                            .send(ServerEvent::NeedSnapshot { conn, device });
+                    }
+                }
+                ServerAction::Event(event) => {
+                    let _ = self.events.send(event);
                 }
             }
-            entry.out.clone()
-        };
-        for up in to_send {
-            if let Some(ack) = try_to_frame(&Down::Ack { up })
-                && out.try_send(Out::Frame(ack)).is_err()
-            {
-                self.leave(conn);
-                return;
-            }
         }
-    }
-
-    /// An ephemeral read-only phone RPC: forwarded immediately to the app
-    /// without mutating `ExecutedIntents` or `fsync`ing `phones.cbor`.
-    fn ephemeral(&mut self, conn: ConnId, body: Payload) {
-        let Some(Conn { device: id, .. }) = self.conns.get(&conn) else {
-            return;
-        };
-        let Some(device) = self.devices.lock().device(id) else {
-            return;
-        };
-        let _ = self.events.send(ServerEvent::Up {
-            conn,
-            dot: None,
-            device,
-            body,
-        });
     }
 }
 
@@ -1040,26 +791,20 @@ mod tests {
         );
         let (events_tx, mut events_rx) = mpsc::unbounded_channel();
         let mut state = State {
-            feed: Feed::new(0),
-            conns: HashMap::new(),
-            in_flight: HashMap::new(),
+            core: ServerCore::new("host".into()),
+            outs: HashMap::new(),
             devices,
-            host: "host".into(),
             events: events_tx,
         };
         // Register a connection whose receiver is never drained (`_rx` held).
         let (tx, _rx) = mpsc::channel(CONN_QUEUE);
         let conn_id = ConnId(1);
-        state.feed.join(conn_id, None);
-        state.conns.insert(
+        state.core.insert_test_conn(
             conn_id,
-            Conn {
-                device: "phone-1".into(),
-                replica: ReplicaId::random(),
-                out: tx,
-                pending_acks: VecDeque::new(),
-            },
+            "phone-1".into(),
+            ReplicaId::random(),
         );
+        state.outs.insert(conn_id, tx);
         // Move `conn_id` past `NeedSnapshot` so broadcasts target it.
         state.snapshot(conn_id, Vec::new());
         // Broadcast more than `CONN_QUEUE` messages; stalled peer must be
@@ -1068,7 +813,7 @@ mod tests {
             state.broadcast(Payload::encode_wire(&i).unwrap());
         }
         assert!(
-            !state.conns.contains_key(&conn_id),
+            !state.core.has_conn(conn_id),
             "stalled connection should have been evicted"
         );
         assert!(matches!(
@@ -1089,11 +834,9 @@ mod tests {
         let replica = ReplicaId::random();
         let (events_tx, _events_rx) = mpsc::unbounded_channel();
         let mut state = State {
-            feed: Feed::new(0),
-            conns: HashMap::new(),
-            in_flight: HashMap::new(),
+            core: ServerCore::new("host".into()),
+            outs: HashMap::new(),
             devices,
-            host: "host".into(),
             events: events_tx,
         };
         let (pair_tx, mut pair_rx) = mpsc::channel(CONN_QUEUE);
@@ -1136,14 +879,14 @@ mod tests {
                     version: VERSION,
                     replica,
                     token,
-                    last: Some(FeedCursor { feed, seq: 0 }),
+                    last: Some(crate::wire::FeedCursor { feed, seq: 0 }),
                 },
                 resume_tx,
             )
             .await;
 
         assert!(
-            state.conns.contains_key(&ConnId(2)),
+            state.core.has_conn(ConnId(2)),
             "resuming phone must stay registered when replay exceeds CONN_QUEUE"
         );
         let Some(Out::Welcome(welcome)) = resume_rx.recv().await else {

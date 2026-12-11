@@ -4,13 +4,10 @@
 use std::{sync::Arc, time::Duration};
 
 use heiko_agent::event::RunEvent;
-use heiko_crdt::dot::{DotContext, HlcClock, ReplicaId};
-use heiko_ui_plugin::{
-    app::{Feed, Sink},
-    wire::Built,
-};
+use heiko_crdt::dot::{HlcClock, ReplicaId};
+use heiko_ui_plugin::app::{Feed, Sink};
 use heiko_ui_state::{
-    class_b::ClassBMerkle,
+    class_a::ClassAState,
     update::HostUpdate,
     workspace::{RunFlows, Synced, WorkspaceEvent},
 };
@@ -38,14 +35,7 @@ struct ShownCode {
 
 use crate::{
     host::{Host, HostChannels, HostOut},
-    mirror::{
-        Ask,
-        HEARTBEAT_INTERVAL,
-        PhoneViewSubscriptions,
-        to_phones,
-        to_phones_owned,
-        transient,
-    },
+    mirror::{Ask, HEARTBEAT_INTERVAL, MirrorReactor, MirrorTarget},
 };
 
 /// Configuration for running `heiko serve`.
@@ -70,6 +60,28 @@ impl Default for ServeConfig {
     }
 }
 
+struct HeadlessMirrorTarget<'a> {
+    synced: &'a mut Synced,
+    flows: &'a mut RunFlows,
+    hlc: &'a mut HlcClock,
+    now: u64,
+}
+
+impl MirrorTarget for HeadlessMirrorTarget<'_> {
+    fn synced(&self) -> &Synced {
+        self.synced
+    }
+
+    fn apply_class_a(&mut self, state: Box<ClassAState>) {
+        let _ = self.synced.apply_update(
+            self.flows,
+            self.hlc,
+            self.now,
+            &HostUpdate::ClassADelta(state),
+        );
+    }
+}
+
 /// Pure-Rust, Toolkit-free replicated workspace state maintained by `heiko serve`
 /// for mirroring snapshots, live updates, and Class B BLAKE3 Merkle probes to
 /// connected phones.
@@ -78,9 +90,9 @@ pub struct HeadlessState {
     flows: RunFlows,
     hlc: HlcClock,
     clock: Option<Arc<dyn Fn() -> u64 + Send + Sync>>,
-    /// The phones heard from and the views each draws. Views are
-    /// answered empty: with no window, nothing builds them.
-    phones: PhoneViewSubscriptions,
+    /// Shared mirror reactor owning phone view subscriptions and Class B
+    /// Merkle / Class A sync dispatch.
+    reactor: MirrorReactor,
     sink: Option<Sink>,
 }
 
@@ -101,7 +113,7 @@ impl HeadlessState {
             flows: RunFlows::default(),
             hlc: HlcClock::new(replica),
             clock: None,
-            phones: PhoneViewSubscriptions::default(),
+            reactor: MirrorReactor::new(),
             sink: None,
         }
     }
@@ -121,34 +133,22 @@ impl HeadlessState {
         self.clock.as_ref().map_or_else(now_nanos, |f| f())
     }
 
-    fn emit_mirror_updates(&self, updates: Vec<HostUpdate>) {
-        if self.sink.is_some() {
-            for echoed in updates {
-                let is_transient = transient(&echoed);
-                if let Some(body) = to_phones_owned(echoed) {
-                    self.send_feed(Feed {
-                        body,
-                        transient: is_transient,
-                        target: None,
-                    });
-                }
-            }
-        }
-    }
-
     fn apply_update_inner(
         &mut self,
         update: &HostUpdate,
     ) -> Option<WorkspaceEvent> {
         let now = self.now();
-        let out = self.synced.apply_update(
+        let (feeds, close_run) = self.reactor.apply_update(
+            &mut self.synced,
             &mut self.flows,
             &mut self.hlc,
             now,
             update,
         );
-        self.emit_mirror_updates(out.mirror_updates);
-        out.close_run
+        for feed in feeds {
+            self.send_feed(feed);
+        }
+        close_run
     }
 
     fn apply_event_inner(
@@ -156,11 +156,17 @@ impl HeadlessState {
         event: &RunEvent,
     ) -> Option<WorkspaceEvent> {
         let now = self.now();
-        let out =
-            self.synced
-                .apply_event(&mut self.flows, &mut self.hlc, now, event);
-        self.emit_mirror_updates(out.mirror_updates);
-        out.close_run
+        let (feeds, close_run) = self.reactor.apply_event(
+            &mut self.synced,
+            &mut self.flows,
+            &mut self.hlc,
+            now,
+            event,
+        );
+        for feed in feeds {
+            self.send_feed(feed);
+        }
+        close_run
     }
 
     /// Applies one [`HostUpdate`] to the headless replicated state.
@@ -173,27 +179,9 @@ impl HeadlessState {
         let _ = self.apply_event_inner(event);
     }
 
-    fn class_b_merkle_for(&self, device: &str) -> ClassBMerkle {
-        let views = self.phones.views_for(device);
-        ClassBMerkle::from_synced(&self.synced, &views)
-    }
-
+    #[cfg(test)]
     fn root_digests(&self) -> Vec<(String, heiko_crdt::merkle::RootDigest)> {
-        let views_by_device = self
-            .phones
-            .heartbeat_targets()
-            .into_iter()
-            .map(|device| {
-                let views = self.phones.views_for(&device);
-                (device, views)
-            })
-            .collect();
-        ClassBMerkle::root_digests_for_devices(
-            self.synced.clone(),
-            &self.synced.crdt,
-            &DotContext::new(),
-            views_by_device,
-        )
+        self.reactor.root_digests(&self.synced)
     }
 
     fn send_feed(&self, feed: Feed) {
@@ -202,99 +190,26 @@ impl HeadlessState {
         }
     }
 
-    fn snapshot_bytes(&self) -> Vec<Vec<u8>> {
-        let mut synced = self.synced.clone();
-        synced.strip_for_phones();
-        to_phones_owned(HostUpdate::Snapshot(Box::new(synced)))
-            .into_iter()
-            .collect()
-    }
-
     fn handle_ask(&mut self, ask: Ask, events_tx: &crate::host::HostEventsTx) {
-        match ask {
-            Ask::Mirrored(next) => {
-                let on = next.is_some();
-                self.sink = next;
-                if !on {
-                    self.phones.forget_all();
-                }
-            }
-            Ask::Snapshot(reply) => reply(self.snapshot_bytes()),
-            Ask::Seen(device) => self.phones.see(&device),
-            Ask::Event {
-                device,
-                event,
-                commit,
-            } => {
-                self.phones.see(&device);
-                events_tx.send_with_commit(event, commit);
-            }
-            Ask::Views { device, keys } => {
-                let answers =
-                    self.phones.ask(&device, keys, |_| Built::Nothing);
-                if let Some(body) = to_phones(&answers) {
-                    self.send_feed(Feed {
-                        body,
-                        transient: true,
-                        target: Some(device),
-                    });
-                }
-            }
-            Ask::DropViews { device, keys } => {
-                self.phones.drop_views(&device, &keys);
-            }
-            Ask::MerkleProbe {
-                device,
-                domain,
-                prefixes,
-            } => {
-                self.phones.see(&device);
-                let answers = self
-                    .class_b_merkle_for(&device)
-                    .answer_probe(domain, &prefixes);
-                if let Some(body) =
-                    to_phones_owned(HostUpdate::MerkleReply { domain, answers })
-                {
-                    self.send_feed(Feed {
-                        body,
-                        transient: true,
-                        target: Some(device),
-                    });
-                }
-            }
-            Ask::MerkleFetch {
-                device,
-                domain,
-                keys,
-            } => {
-                self.phones.see(&device);
-                let (entries, deleted) = self
-                    .class_b_merkle_for(&device)
-                    .answer_fetch(domain, &keys);
-                if let Some(body) = to_phones_owned(HostUpdate::MerklePut {
-                    domain,
-                    entries,
-                    deleted,
-                }) {
-                    self.send_feed(Feed {
-                        body,
-                        transient: true,
-                        target: Some(device),
-                    });
-                }
-            }
-            Ask::SyncClassA {
-                device,
-                state,
-                commit,
-            } => {
-                self.phones.see(&device);
-                events_tx.send_with_commit(
-                    WorkspaceEvent::SyncClassA(state),
-                    commit,
-                );
-            }
-            Ask::Left(device) => self.phones.leave(&device),
+        let now = self.now();
+        let mut target = HeadlessMirrorTarget {
+            synced: &mut self.synced,
+            flows: &mut self.flows,
+            hlc: &mut self.hlc,
+            now,
+        };
+        let (next_sink, step) = self.reactor.handle_ask(ask, &mut target);
+        if let Some(next) = next_sink {
+            self.sink = next;
+        }
+        if let Some((reply, bytes)) = step.snapshot {
+            reply(bytes);
+        }
+        for (event, commit) in step.events {
+            events_tx.send_with_commit(event, commit);
+        }
+        for feed in step.feeds {
+            self.send_feed(feed);
         }
     }
 }
@@ -331,14 +246,10 @@ pub fn run_headless_mirror(
                     let Some((item, _guard)) = out else { break };
                     match item {
                         HostOut::Update(update) => {
-                            if state.sink.is_some()
-                                && let Some(body) = to_phones(&update)
+                            if let Some(feed) =
+                                state.reactor.feed_update(&update)
                             {
-                                state.send_feed(Feed {
-                                    body,
-                                    transient: transient(&update),
-                                    target: None,
-                                });
+                                state.send_feed(feed);
                             }
                             if let Some(close_ev) =
                                 state.apply_update_inner(&update)
@@ -347,15 +258,11 @@ pub fn run_headless_mirror(
                             }
                         }
                         HostOut::Streamed(ev) => {
-                            if state.sink.is_some()
-                                && let Some(body) =
-                                    to_phones_owned(HostUpdate::Event(ev.clone()))
+                            if let Some(feed) = state
+                                .reactor
+                                .feed_update_owned(HostUpdate::Event(ev.clone()))
                             {
-                                state.send_feed(Feed {
-                                    body,
-                                    transient: false,
-                                    target: None,
-                                });
+                                state.send_feed(feed);
                             }
                             if let Some(close_ev) =
                                 state.apply_event_inner(&ev)
@@ -428,16 +335,8 @@ pub fn run_headless_mirror(
                     }
                 }
                 _ = heartbeat.tick(), if state.sink.is_some() => {
-                    for (device, root) in state.root_digests() {
-                        if let Some(body) =
-                            to_phones_owned(HostUpdate::RootHeartbeat(root))
-                        {
-                            state.send_feed(Feed {
-                                body,
-                                transient: true,
-                                target: Some(device),
-                            });
-                        }
+                    for feed in state.reactor.heartbeat_feeds(&state.synced) {
+                        state.send_feed(feed);
                     }
                 }
             }
@@ -662,14 +561,20 @@ mod tests {
 
     use hegel::{TestCase, generators as gs};
     use heiko_agent::tool::RunId;
-    use heiko_ui_plugin::{vcs::Landing, wire::ViewKey};
+    use heiko_crdt::dot::DotContext;
+    use heiko_ui_plugin::{
+        vcs::Landing,
+        wire::{Built, ViewKey},
+    };
     use heiko_ui_state::{
         catalog::Catalog,
+        class_b::ClassBMerkle,
         view::{Origin, RunView},
         workspace::headless::HeadlessWorkspace,
     };
 
     use super::*;
+    use crate::mirror::{to_phones, to_phones_owned, transient};
 
     #[test]
     fn render_qr_unicode_matches_qrcode_matrix_and_quiet_zone() {
@@ -886,7 +791,11 @@ mod tests {
                 "step {step} full Synced"
             );
             assert_eq!(
-                headless.class_b_merkle_for("phone-1").runs.root(),
+                headless
+                    .reactor
+                    .class_b_merkle_for(&headless.synced, "phone-1")
+                    .runs
+                    .root(),
                 ClassBMerkle::from_synced(&ws.synced, &Default::default())
                     .runs
                     .root(),
@@ -1097,8 +1006,8 @@ mod tests {
 
             // Per-device view isolation invariant: phone-a never sees b-only,
             // phone-b never sees a-only.
-            let views_a = headless.phones.views_for("phone-a");
-            let views_b = headless.phones.views_for("phone-b");
+            let views_a = headless.reactor.phones().views_for("phone-a");
+            let views_b = headless.reactor.phones().views_for("phone-b");
             assert!(
                 !views_a.contains_key(&key_b),
                 "step {step}: phone-a leaked b-only view"

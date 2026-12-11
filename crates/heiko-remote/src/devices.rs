@@ -97,7 +97,7 @@ pub fn read_devices(dir: &Path) -> Result<Vec<Device>, DevicesError> {
     Ok(data.devices.into_iter().map(|s| s.device).collect())
 }
 
-pub(crate) struct Devices {
+pub struct Devices {
     path: PathBuf,
     host_id: ReplicaId,
     list: Vec<Stored>,
@@ -113,7 +113,16 @@ pub(crate) struct Devices {
 
 /// What puts back a change to the devices that could not be saved.
 #[derive(Debug)]
-pub(crate) enum Undo {
+pub struct Undo(UndoInner);
+
+impl Undo {
+    pub(crate) fn take(dot: Dot) -> Self {
+        Self(UndoInner::Take { dot })
+    }
+}
+
+#[derive(Debug)]
+enum UndoInner {
     /// Device `id` paired, with `secret`, the one open before, at the
     /// secret's turn `turns`.
     Pair {
@@ -205,6 +214,52 @@ impl DevicesFile {
 }
 
 impl Devices {
+    /// Creates an empty, in-memory device registry with no backing file on
+    /// disk, for pure sans-I/O drivers and tests.
+    pub fn in_memory(clock: Arc<dyn Clock>) -> Self {
+        Self {
+            path: PathBuf::new(),
+            host_id: ReplicaId::random(),
+            list: Vec::new(),
+            executed: ExecutedIntents::new(),
+            secret: None,
+            secret_failures: 0,
+            secret_turns: 0,
+            clock,
+        }
+    }
+
+    /// Encodes the durable device registry and executed-intent log as
+    /// canonical CBOR bytes (the exact on-disk `phones.cbor` format).
+    pub fn encode(&self) -> Result<Vec<u8>, DevicesError> {
+        let data = DevicesData {
+            version: FORMAT_VERSION,
+            host_id: self.host_id,
+            devices: self.list.clone(),
+            executed: self.executed.clone(),
+        };
+        Ok(canonical::encode(&data)?)
+    }
+
+    /// Decodes a canonical CBOR `phones.cbor` snapshot into an in-memory
+    /// [`Devices`] instance (e.g., to simulate a host restart without disk).
+    pub fn decode(
+        bytes: &[u8],
+        clock: Arc<dyn Clock>,
+    ) -> Result<Self, DevicesError> {
+        let data: DevicesData = canonical::decode(bytes)?;
+        Ok(Self {
+            path: PathBuf::new(),
+            host_id: data.host_id,
+            list: data.devices,
+            executed: data.executed,
+            secret: None,
+            secret_failures: 0,
+            secret_turns: 0,
+            clock,
+        })
+    }
+
     pub(crate) async fn load(
         dir: &Path,
         clock: Arc<dyn Clock>,
@@ -245,11 +300,11 @@ impl Devices {
         })
     }
 
-    pub(crate) fn host_id(&self) -> ReplicaId {
+    pub fn host_id(&self) -> ReplicaId {
         self.host_id
     }
 
-    pub(crate) fn list(&self) -> Vec<Device> {
+    pub fn list(&self) -> Vec<Device> {
         self.list
             .iter()
             .map(|stored| stored.device.clone())
@@ -258,12 +313,12 @@ impl Devices {
 
     /// Executed intent dots recorded for `replica` (persisted across
     /// host restarts and device revocations).
-    pub(crate) fn executed_for(&self, replica: ReplicaId) -> DotContext {
+    pub fn executed_for(&self, replica: ReplicaId) -> DotContext {
         self.executed.for_replica(replica)
     }
 
     /// A new pairing secret, in place of any open one.
-    pub(crate) fn open_secret(&mut self) -> PairingSecret {
+    pub fn open_secret(&mut self) -> PairingSecret {
         let secret = PairingSecret::random();
         self.secret = Some((secret.clone(), self.clock.instant()));
         self.secret_failures = 0;
@@ -271,7 +326,7 @@ impl Devices {
         secret
     }
 
-    pub(crate) fn close_secret(&mut self) {
+    pub fn close_secret(&mut self) {
         self.secret = None;
         self.secret_failures = 0;
         self.secret_turns += 1;
@@ -282,7 +337,7 @@ impl Devices {
     /// once and closes automatically after [`MAX_SECRET_FAILURES`] failed
     /// guesses. Like every change here, it is made in memory:
     /// [`DevicesFile::save`] writes it.
-    pub(crate) fn pair(
+    pub fn pair(
         &mut self,
         secret: &str,
         name: &str,
@@ -324,17 +379,17 @@ impl Devices {
             replica,
             token_sha256: digest(&token),
         });
-        let undo = Undo::Pair {
+        let undo = Undo(UndoInner::Pair {
             id: device.id.clone(),
             secret: open,
             turns: self.secret_turns,
-        };
+        });
         Ok((device, token, undo))
     }
 
     /// The device a token and `replica` belong to, marked as seen now, and
     /// what puts back when it was seen before.
-    pub(crate) fn resume(
+    pub fn resume(
         &mut self,
         token: &str,
         replica: ReplicaId,
@@ -348,10 +403,10 @@ impl Devices {
             .device
             .last_seen
             .replace(heiko_ai::time::rfc3339(heiko_ai::time::now_seconds()));
-        let undo = Undo::Resume {
+        let undo = Undo(UndoInner::Resume {
             id: stored.device.id.clone(),
             last_seen,
-        };
+        });
         Some((stored.device.clone(), undo))
     }
 
@@ -359,31 +414,31 @@ impl Devices {
     /// gone and its secret pairs again, unless another was opened or
     /// closed since; the device resumed was last seen when it was
     /// before; the request taken is not.
-    pub(crate) fn undo(&mut self, undo: Undo) {
-        match undo {
-            Undo::Pair { id, secret, turns } => {
+    pub fn undo(&mut self, undo: Undo) {
+        match undo.0 {
+            UndoInner::Pair { id, secret, turns } => {
                 self.list.retain(|stored| stored.device.id != id);
                 if self.secret_turns == turns {
                     self.secret = secret;
                 }
             }
-            Undo::Resume { id, last_seen } => {
+            UndoInner::Resume { id, last_seen } => {
                 if let Some(stored) =
                     self.list.iter_mut().find(|stored| stored.device.id == id)
                 {
                     stored.device.last_seen = last_seen;
                 }
             }
-            Undo::Take { dot } => {
+            UndoInner::Take { dot } => {
                 self.executed.remove(dot);
             }
-            Undo::Revoke { stored, index } => {
+            UndoInner::Revoke { stored, index } => {
                 if !self.list.iter().any(|s| s.device.id == stored.device.id) {
                     let at = index.min(self.list.len());
                     self.list.insert(at, *stored);
                 }
             }
-            Undo::Rename { id, previous } => {
+            UndoInner::Rename { id, previous } => {
                 if let Some(stored) =
                     self.list.iter_mut().find(|stored| stored.device.id == id)
                 {
@@ -396,18 +451,18 @@ impl Devices {
     /// Forgets a device; its token is refused from now on, while its
     /// replica's executed intents remain recorded so re-pairing never
     /// duplicates an already-executed request.
-    pub(crate) fn revoke(&mut self, id: &str) -> Option<Undo> {
+    pub fn revoke(&mut self, id: &str) -> Option<Undo> {
         let index =
             self.list.iter().position(|stored| stored.device.id == id)?;
         let stored = self.list.remove(index);
-        Some(Undo::Revoke {
+        Some(Undo(UndoInner::Revoke {
             stored: Box::new(stored),
             index,
-        })
+        }))
     }
 
     /// Returns the paired [`Device`] for `id`, or `None` if revoked/unknown.
-    pub(crate) fn device(&self, id: &str) -> Option<Device> {
+    pub fn device(&self, id: &str) -> Option<Device> {
         self.list
             .iter()
             .find(|stored| stored.device.id == id)
@@ -416,7 +471,7 @@ impl Devices {
 
     /// Whether `dot` has already been durably recorded as executed (or is the
     /// invalid zero counter).
-    pub(crate) fn is_executed(&self, dot: Dot) -> bool {
+    pub fn is_executed(&self, dot: Dot) -> bool {
         dot.counter == 0 || self.executed.contains(dot)
     }
 
@@ -424,7 +479,7 @@ impl Devices {
     /// still paired (revoked replicas still preserve their executed dots so
     /// re-pairing never duplicates an already-committed request). Returns
     /// `true` if `dot` was newly inserted.
-    pub(crate) fn record_executed(&mut self, dot: Dot) -> bool {
+    pub fn record_executed(&mut self, dot: Dot) -> bool {
         self.executed.take(dot)
     }
 
@@ -447,15 +502,15 @@ impl Devices {
         Some((taken, device))
     }
 
-    pub(crate) fn rename(&mut self, id: &str, name: &str) -> Option<Undo> {
+    pub fn rename(&mut self, id: &str, name: &str) -> Option<Undo> {
         let stored =
             self.list.iter_mut().find(|stored| stored.device.id == id)?;
         let previous =
             std::mem::replace(&mut stored.device.name, name.trim().to_owned());
-        Some(Undo::Rename {
+        Some(Undo(UndoInner::Rename {
             id: id.to_owned(),
             previous,
-        })
+        }))
     }
 }
 
