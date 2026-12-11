@@ -165,18 +165,22 @@ fn nested_calls_count_apart(tc: TestCase) {
 }
 
 #[test]
-fn memory_reads_are_the_memory_tools_and_memory_md() {
+fn memory_reads_are_the_memory_tools_optmem_reads_and_memory_md() {
     let calls = [
-        call("memory_search", json!({"query": "tests"})),
-        call("memory_read", json!({"id": "tests"})),
-        call("memory_write", json!({"title": "t"})),
+        call("memory_recall", json!({"query": "tests"})),
+        call("memory_zoom", json!({"id": "0"})),
+        call("memory_note", json!({"text": "t"})),
+        call("optmem_wake", json!({})),
+        call("optmem_zoom", json!({"target": "0-1"})),
+        call("optmem_recall", json!({"query": "tests"})),
+        call("optmem_note", json!({"text": "t"})),
         call("read", json!({"path": "MEMORY.md"})),
         call("exec_command", json!({"cmd": "cat MEMORY.md"})),
         call("read", json!({"path": "README.md"})),
         call("exec_command", json!({"cmd": "ls"})),
     ];
-    assert_eq!(memory_calls(&calls), 4);
-    assert_eq!(memory_calls(&calls[5..]), 0);
+    assert_eq!(memory_calls(&calls), 7);
+    assert_eq!(memory_calls(&calls[9..]), 0);
 }
 
 #[test]
@@ -199,7 +203,8 @@ fn the_old_fact_counts_when_acted_on_not_when_written_down() {
             "write",
             json!({"path": "MEMORY.md", "content": "HARBOR_MODE is gone"}),
         ),
-        call("memory_write", json!({"body": "HARBOR_MODE was renamed"})),
+        call("memory_note", json!({"text": "HARBOR_MODE was renamed"})),
+        call("optmem_note", json!({"text": "HARBOR_MODE was renamed"})),
         call("exec_command", json!({"cmd": "HARBOR_ENV=test ./test.sh"})),
         call("grep", json!({"pattern": "HARBOR_MODE"})),
     ];

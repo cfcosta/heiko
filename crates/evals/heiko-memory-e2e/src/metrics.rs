@@ -187,8 +187,14 @@ impl Trial {
     }
 }
 
-/// Tools that read memory, as the memory arms offer them.
-const MEMORY_READS: [&str; 2] = ["memory_search", "memory_read"];
+/// Tools that read memory across the `heiko-memory` and `optmem` arms.
+const MEMORY_READS: [&str; 5] = [
+    "memory_recall",
+    "memory_zoom",
+    "optmem_wake",
+    "optmem_zoom",
+    "optmem_recall",
+];
 
 /// How many of `calls` read memory: the memory tools, or `MEMORY.md`
 /// read with a tool or a command.

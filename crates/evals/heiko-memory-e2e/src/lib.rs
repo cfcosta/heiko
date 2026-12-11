@@ -17,6 +17,7 @@ pub mod access;
 pub mod arm;
 pub mod bm25;
 pub mod metrics;
+pub mod optmem;
 pub mod runner;
 pub mod scenario;
 

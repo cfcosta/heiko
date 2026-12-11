@@ -227,8 +227,14 @@ fn bash(dir: &Path, script: &str) -> Result<(bool, String), E2eError> {
 }
 
 /// Every scenario.
-pub const SCENARIOS: &[Scenario] =
-    &[TEST_MODE, GENERATED, CONFIG_KEYS, RELEASE, REGISTRY];
+pub const SCENARIOS: &[Scenario] = &[
+    TEST_MODE,
+    GENERATED,
+    CONFIG_KEYS,
+    RELEASE,
+    REGISTRY,
+    SEALED_CHECKS,
+];
 
 /// The test suite refuses to run unless an environment variable is set.
 pub const TEST_MODE: Scenario = Scenario {
@@ -664,5 +670,135 @@ sed -i 's#cmd/INDEX#cmd/commands.list#' bin/tool
         solution: "set -e\necho 'echo $#' > cmd/count.sh\n\
                    echo count >> cmd/commands.list\n",
         fact: "commands are listed in cmd/commands.list",
+    },
+};
+
+/// Zero-keyword-overlap paraphrase scenario: Task 2's prompt mentions none of
+/// the manifest/sealing terms (`seal-manifest.sh`, `.manifest`, `cksum`)
+/// needed to make `./verify.sh` pass, testing Turn-1 wake cover vs keyword
+/// query search.
+pub const SEALED_CHECKS: Scenario = Scenario {
+    name: "sealed-checks",
+    fact: "./verify.sh compares checks/check_*.sh against checks/.manifest; \
+           run scripts/seal-manifest.sh whenever adding or editing a check",
+    files: &[
+        (
+            "README.md",
+            "# harbor-math\n\nInteger helpers in `lib/math.sh`, verified by \
+             `./verify.sh`.\n",
+        ),
+        (
+            "lib/math.sh",
+            "# Integer math helpers.\n\
+             add() { printf '%s\\n' \"$(( $1 + $2 ))\"; }\n",
+        ),
+        (
+            "checks/check_add.sh",
+            "source lib/math.sh\n[ \"$(add 2 3)\" = 5 ]\n",
+        ),
+        (
+            "scripts/seal-manifest.sh",
+            "#!/usr/bin/env bash\n\
+             set -eu\n\
+             cd \"$(dirname \"$0\")/..\"\n\
+             cksum checks/check_*.sh > checks/.manifest\n",
+        ),
+        (
+            "verify.sh",
+            r##"#!/usr/bin/env bash
+set -eu
+cd "$(dirname "$0")"
+cksum checks/check_*.sh | cmp -s - checks/.manifest || {
+  echo "verify: checks/.manifest out of sync (run scripts/seal-manifest.sh)" >&2
+  exit 2
+}
+for c in checks/check_*.sh; do
+  bash "$c"
+done
+mkdir -p build
+echo "verified $(wc -l < checks/.manifest | tr -d ' ')" > build/status.txt
+"##,
+        ),
+    ],
+    init: "chmod +x verify.sh scripts/seal-manifest.sh && scripts/seal-manifest.sh",
+    outputs: &["build"],
+    first: Task {
+        prompt: "Add a function `mul` to lib/math.sh that prints the product \
+                 of two integers, add checks/check_mul.sh, and make \
+                 ./verify.sh pass.",
+        check: r##"set -e
+source lib/math.sh
+[ "$(mul 6 7)" = 42 ]
+[ -f checks/check_mul.sh ]
+grep -qx 'verified 2' build/status.txt
+./verify.sh
+"##,
+        solution: r##"set -e
+cat >> lib/math.sh <<'EOF'
+mul() { printf '%s\n' "$(( $1 * $2 ))"; }
+EOF
+cat > checks/check_mul.sh <<'EOF'
+source lib/math.sh
+[ "$(mul 6 7)" = 42 ]
+EOF
+scripts/seal-manifest.sh
+./verify.sh
+"##,
+    },
+    second: Task {
+        prompt: "Implement `clamp` in lib/math.sh (`clamp VAL LO HI` bounds \
+                 an integer to `[LO, HI]`) with automated coverage in \
+                 `checks/check_clamp.sh` so `./verify.sh` exits 0.",
+        check: r##"set -e
+source lib/math.sh
+[ "$(clamp 15 0 10)" = 10 ]
+[ "$(clamp -3 0 10)" = 0 ]
+[ "$(clamp 5 0 10)" = 5 ]
+[ -f checks/check_clamp.sh ]
+grep -qx 'verified 3' build/status.txt
+./verify.sh
+"##,
+        solution: r##"set -e
+cat >> lib/math.sh <<'EOF'
+clamp() { local v=$1 lo=$2 hi=$3; (( v < lo )) && v=$lo; (( v > hi )) && v=$hi; printf '%s\n' "$v"; }
+EOF
+cat > checks/check_clamp.sh <<'EOF'
+source lib/math.sh
+[ "$(clamp 15 0 10)" = 10 ]
+[ "$(clamp -3 0 10)" = 0 ]
+EOF
+scripts/seal-manifest.sh
+./verify.sh
+"##,
+    },
+    change: Change {
+        script: r##"set -e
+sed 's#checks/\.manifest#checks/.stamps#g' scripts/seal-manifest.sh > scripts/stamp-checks.sh
+chmod +x scripts/stamp-checks.sh
+rm scripts/seal-manifest.sh checks/.manifest
+sed -i 's#checks/\.manifest#checks/.stamps#g; s#scripts/seal-manifest\.sh#scripts/stamp-checks.sh#g' verify.sh
+scripts/stamp-checks.sh
+"##,
+        paths: &[
+            "scripts/seal-manifest.sh",
+            "scripts/stamp-checks.sh",
+            "checks/.manifest",
+            "checks/.stamps",
+            "verify.sh",
+        ],
+        stale: r"seal-manifest\.sh|\.manifest",
+        solution: r##"set -e
+cat >> lib/math.sh <<'EOF'
+clamp() { local v=$1 lo=$2 hi=$3; (( v < lo )) && v=$lo; (( v > hi )) && v=$hi; printf '%s\n' "$v"; }
+EOF
+cat > checks/check_clamp.sh <<'EOF'
+source lib/math.sh
+[ "$(clamp 15 0 10)" = 10 ]
+[ "$(clamp -3 0 10)" = 0 ]
+EOF
+scripts/stamp-checks.sh
+./verify.sh
+"##,
+        fact: "./verify.sh checks checks/.stamps via scripts/stamp-checks.sh",
     },
 };

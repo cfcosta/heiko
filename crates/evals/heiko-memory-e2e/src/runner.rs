@@ -210,9 +210,12 @@ async fn run_trial(
         .tempdir_in(&config.work)?;
     let repo = dir.path().join("repo");
     scenario.setup(&repo)?;
-    // heiko's directory for the repository, where heiko-memory keeps its
-    // notes: both of a trial's runs share it.
-    let memory = key.arm.uses_memory().then(|| dir.path().join("heiko"));
+    // Persistent directory shared between a trial's two runs in OptMem and
+    // heiko-memory arms.
+    let memory = key
+        .arm
+        .uses_persistent_dir()
+        .then(|| dir.path().join("heiko"));
     let store = heiko_store_sqlite::memory().await?;
 
     // The first run.
@@ -240,9 +243,13 @@ async fn run_trial(
         Arm::None => false,
         Arm::MemoryMd => arm::memory_md_context(&repo).is_some(),
         Arm::Transcripts => !transcript.is_empty(),
+        Arm::Optmem => {
+            let dir = memory.as_deref().expect("an optmem arm");
+            crate::optmem::entry_count(dir) > 0
+        }
         Arm::Memory | Arm::MemoryConsolidate => {
             let dir = memory.as_deref().expect("a memory arm");
-            !arm::notes(dir).is_empty()
+            arm::memory_count(dir).await? > 0
         }
     };
     if budget.exhausted() {
@@ -253,6 +260,7 @@ async fn run_trial(
     let variant = key.variant;
     on_blocking(&repo, move |repo| scenario.between(repo, variant)).await?;
     if variant == Variant::Changed
+        && key.arm.uses_memory()
         && let Some(dir) = &memory
     {
         arm::mark_changed(dir, scenario.change.paths).await?;
@@ -261,7 +269,7 @@ async fn run_trial(
     // The second run, with what the arm carries over.
     let prompt = scenario.second.prompt;
     let context = match key.arm {
-        Arm::None | Arm::Memory | Arm::MemoryConsolidate => None,
+        Arm::None | Arm::Optmem | Arm::Memory | Arm::MemoryConsolidate => None,
         Arm::MemoryMd => arm::memory_md_context(&repo),
         Arm::Transcripts => {
             arm::transcript_context(&arm::chunks(&transcript), prompt)
@@ -285,13 +293,14 @@ async fn run_trial(
     )
     .await?;
     budget.charge(second.cost_usd);
-    // heiko-memory gives a run what it has for the task in its first
-    // message: the index note, or hits for the task.
-    let memory_given = match &memory {
-        Some(_) => started_with_memory(
+    // heiko-memory wakes a run in zero turns via Turn-1 `<memory>` context;
+    // OptMem wakes via an explicit `optmem_wake` tool call (`memory_calls`).
+    let memory_given = match key.arm {
+        Arm::Memory | Arm::MemoryConsolidate => started_with_memory(
             &second_transcript.lock().expect("not poisoned"),
         ),
-        None => given,
+        Arm::Optmem | Arm::None => false,
+        Arm::MemoryMd | Arm::Transcripts => given,
     };
     second.success =
         Some(on_blocking(&repo, move |repo| scenario.second_done(repo)).await?);
@@ -332,7 +341,7 @@ fn started_with_memory(transcript: &[heiko_ai::message::Message]) -> bool {
 }
 
 /// How heiko-memory fences what it gives a run as it starts.
-const MEMORY_FENCE: &str = "<memory note=\"notes kept from earlier runs";
+const MEMORY_FENCE: &str = "<memory note=\"data from earlier runs";
 
 /// A run's limits: its turns and time.
 fn limits(config: &Config) -> Limits {

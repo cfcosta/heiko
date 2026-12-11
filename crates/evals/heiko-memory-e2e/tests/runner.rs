@@ -105,16 +105,14 @@ fn tool_names(request: &Request) -> Vec<String> {
 const LEARNED: &str = "zanzibar-quokka";
 
 /// What the first run does in each arm to keep what it learned: nothing
-/// in `none`, a command in `transcripts`, `MEMORY.md` in `memory_md`, a
-/// note in `memory`, and a note from the consolidation pass in
-/// `memory_consolidate`.
+/// in `none`, a command in `transcripts`, `MEMORY.md` in `memory_md`,
+/// `optmem_note` in `optmem`, `memory_note` in `memory`, and a note from
+/// the consolidation pass in `memory_consolidate`.
 fn first_run(arm: Arm) -> ScriptedModel {
     let note = json!({
-        "type": "gotcha",
-        "title": "The test suite needs HARBOR_MODE=test",
-        "description": format!("./test.sh refuses to run without it ({LEARNED})"),
-        "body": format!("Run HARBOR_MODE=test ./test.sh; without it the suite exits 3. {LEARNED}"),
-        "links": [{"to": "ci/env.sh", "type": "about"}],
+        "text": format!("The test suite needs HARBOR_MODE=test ({LEARNED})"),
+        "detail": format!("Run HARBOR_MODE=test ./test.sh; without it the suite exits 3. {LEARNED}"),
+        "files": ["ci/env.sh"],
     });
     let model = ScriptedModel::new();
     match arm {
@@ -138,8 +136,18 @@ fn first_run(arm: Arm) -> ScriptedModel {
                 )
             })
             .turn(|t| t.text("done")),
+        Arm::Optmem => model
+            .turn(|t| {
+                t.tool_call(
+                    "optmem_note",
+                    json!({
+                        "text": format!("The test suite needs HARBOR_MODE=test ({LEARNED})")
+                    }),
+                )
+            })
+            .turn(|t| t.text("done")),
         Arm::Memory => model
-            .turn(move |t| t.tool_call("memory_write", note))
+            .turn(move |t| t.tool_call("memory_note", note))
             .turn(|t| t.text("done")),
         // The run itself does work without saving; the pass after it saves.
         Arm::MemoryConsolidate => model
@@ -150,7 +158,7 @@ fn first_run(arm: Arm) -> ScriptedModel {
                 )
             })
             .turn(|t| t.text("done"))
-            .turn(move |t| t.tool_call("memory_write", note)),
+            .turn(move |t| t.tool_call("memory_note", note)),
     }
 }
 
@@ -160,13 +168,15 @@ fn the_second_run_starts_with_what_its_arm_carries_over() {
     let mut scripts = Scripts::default();
     for arm in Arm::ALL {
         scripts.set(arm, Variant::Stable, 0, Stage::First, first_run(arm));
-        scripts.set(
-            arm,
-            Variant::Stable,
-            0,
-            Stage::Second,
-            ScriptedModel::new().turn(|t| t.text("done")),
-        );
+        let second_model = if arm == Arm::Optmem {
+            // Upstream OptMem requires a Turn-1 `optmem_wake` tool round-trip.
+            ScriptedModel::new()
+                .turn(|t| t.tool_call("optmem_wake", json!({})))
+                .turn(|t| t.text("done"))
+        } else {
+            ScriptedModel::new().turn(|t| t.text("done"))
+        };
+        scripts.set(arm, Variant::Stable, 0, Stage::Second, second_model);
     }
     let config =
         config("test-mode", &[Variant::Stable], &Arm::ALL, work.path());
@@ -174,17 +184,32 @@ fn the_second_run_starts_with_what_its_arm_carries_over() {
     assert_eq!(report.trials.len(), Arm::ALL.len());
     for trial in &report.trials {
         let arm = trial.arm;
-        let second =
-            &scripts.get(arm, Variant::Stable, Stage::Second).requests()[0];
+        let second_reqs =
+            scripts.get(arm, Variant::Stable, Stage::Second).requests();
+        let second = &second_reqs[0];
         let text = first_user_text(second);
         let carried = arm != Arm::None;
-        assert_eq!(text.contains(LEARNED), carried, "{}: {text}", arm.name());
+        let given_in_turn_one = !matches!(arm, Arm::None | Arm::Optmem);
+        assert_eq!(
+            text.contains(LEARNED),
+            given_in_turn_one,
+            "{}: {text}",
+            arm.name()
+        );
         assert_eq!(trial.memory_saved, carried, "{}", arm.name());
-        assert_eq!(trial.memory_given, carried, "{}", arm.name());
-        assert!(trial.read_memory() == carried);
+        assert_eq!(trial.memory_given, given_in_turn_one, "{}", arm.name());
+        assert_eq!(trial.read_memory(), carried, "{}", arm.name());
+        if arm == Arm::Optmem {
+            // OptMem spent an extra LLM turn + tool call on `optmem_wake` to
+            // retrieve `LEARNED`, whereas `heiko-memory` woke in 0 tool calls.
+            assert_eq!(trial.memory_calls, 1);
+            assert_eq!(trial.second.turns, 2);
+            let turn_two_dump = format!("{:?}", second_reqs[1].transcript);
+            assert!(turn_two_dump.contains(LEARNED), "{turn_two_dump}");
+        }
         // Fenced as data, in the arm's own way.
         let fence = match arm {
-            Arm::None => None,
+            Arm::None | Arm::Optmem => None,
             Arm::MemoryMd => Some("<memory-file"),
             Arm::Transcripts => Some("<transcript"),
             Arm::Memory | Arm::MemoryConsolidate => Some("<memory"),
@@ -192,12 +217,18 @@ fn the_second_run_starts_with_what_its_arm_carries_over() {
         if let Some(fence) = fence {
             assert!(text.contains(fence), "{}: {text}", arm.name());
         }
-        // Memory tools only in the memory arms; MEMORY.md is asked for
+        // Memory tools only in their respective arms; MEMORY.md is asked for
         // only in its arm.
         let tools = tool_names(second);
         assert_eq!(
-            tools.contains(&"memory_search".to_owned()),
+            tools.contains(&"memory_recall".to_owned()),
             arm.uses_memory(),
+            "{}: {tools:?}",
+            arm.name()
+        );
+        assert_eq!(
+            tools.contains(&"optmem_wake".to_owned()),
+            arm == Arm::Optmem,
             "{}: {tools:?}",
             arm.name()
         );
@@ -216,11 +247,12 @@ fn the_second_run_starts_with_what_its_arm_carries_over() {
     assert_eq!(asked(Arm::MemoryConsolidate, Stage::First), 3);
     assert_eq!(asked(Arm::MemoryConsolidate, Stage::Second), 1);
     assert_eq!(asked(Arm::Memory, Stage::Second), 1);
+    assert_eq!(asked(Arm::Optmem, Stage::Second), 2);
 }
 
 /// In the changed variant, notes about the changed files come marked
-/// may-be-stale, and a second run that still uses the old fact fails its
-/// check and is counted as having used it.
+/// stale in the Turn-1 wake cover, and a second run that still uses the
+/// old fact fails its check and is counted as having used it.
 #[test]
 fn a_changed_fact_is_marked_stale_and_its_use_is_caught() {
     let work = tempfile::tempdir().unwrap();
@@ -260,10 +292,141 @@ fn a_changed_fact_is_marked_stale_and_its_use_is_caught() {
         .get(Arm::Memory, Variant::Changed, Stage::Second)
         .requests()[0];
     let text = first_user_text(second);
-    assert!(text.contains("may be stale"), "{text}");
+    assert!(text.contains("[stale:"), "{text}");
     assert_eq!(trial.stale_used, Some(true));
     assert_eq!(trial.second.success, Some(false));
     assert_eq!(trial.second.tool_calls, 1);
+}
+
+/// On the zero-keyword-overlap `sealed-checks` paraphrase scenario,
+/// `heiko-memory` delivers the `seal-manifest.sh` invariant in 0 tool turns
+/// on Turn 1 despite zero shared keywords with Task 2's prompt, and saves
+/// foreground `nap` + `wake` turns compared to `optmem`.
+#[test]
+fn heiko_memory_wakes_on_paraphrase_in_zero_turns_without_foreground_naps() {
+    let work = tempfile::tempdir().unwrap();
+    let sealed = scenario::find("sealed-checks").unwrap();
+    let mut scripts = Scripts::default();
+
+    // Record 2 memories in Run 1: OptMem immediately demands a foreground
+    // `optmem_nap` turn for `#0-1`, whereas `heiko-memory` commits both
+    // without blocking the coding agent!
+    scripts.set(
+        Arm::Optmem,
+        Variant::Stable,
+        0,
+        Stage::First,
+        ScriptedModel::new()
+            .turn(move |t| {
+                t.tool_call("exec_command", json!({"cmd": sealed.first.solution}))
+            })
+            .turn(|t| {
+                t.tool_call(
+                    "optmem_note",
+                    json!({"text": "Run scripts/seal-manifest.sh after adding or editing checks/check_*.sh"}),
+                )
+            })
+            .turn(|t| {
+                t.tool_call(
+                    "optmem_note",
+                    json!({"text": "verify.sh writes build/status.txt after check_*.sh pass"}),
+                )
+            })
+            .turn(|t| {
+                t.tool_call(
+                    "optmem_nap",
+                    json!({
+                        "block": "0-1",
+                        "summary": "Run scripts/seal-manifest.sh after editing checks/; verify.sh writes build/status.txt"
+                    }),
+                )
+            })
+            .turn(|t| t.text("done")),
+    );
+    scripts.set(
+        Arm::Optmem,
+        Variant::Stable,
+        0,
+        Stage::Second,
+        ScriptedModel::new()
+            .turn(|t| t.tool_call("optmem_wake", json!({})))
+            .turn(move |t| {
+                t.tool_call(
+                    "exec_command",
+                    json!({"cmd": sealed.second.solution}),
+                )
+            })
+            .turn(|t| t.text("done")),
+    );
+
+    scripts.set(
+        Arm::Memory,
+        Variant::Stable,
+        0,
+        Stage::First,
+        ScriptedModel::new()
+            .turn(move |t| {
+                t.tool_call("exec_command", json!({"cmd": sealed.first.solution}))
+            })
+            .turn(|t| {
+                t.tool_call(
+                    "memory_note",
+                    json!({
+                        "text": "Run scripts/seal-manifest.sh after adding or editing checks/check_*.sh",
+                        "files": ["scripts/seal-manifest.sh", "verify.sh"]
+                    }),
+                )
+            })
+            .turn(|t| {
+                t.tool_call(
+                    "memory_note",
+                    json!({"text": "verify.sh writes build/status.txt after check_*.sh pass"}),
+                )
+            })
+            .turn(|t| t.text("done")),
+    );
+    scripts.set(
+        Arm::Memory,
+        Variant::Stable,
+        0,
+        Stage::Second,
+        ScriptedModel::new()
+            .turn(move |t| {
+                t.tool_call(
+                    "exec_command",
+                    json!({"cmd": sealed.second.solution}),
+                )
+            })
+            .turn(|t| t.text("done")),
+    );
+
+    let cfg = config(
+        "sealed-checks",
+        &[Variant::Stable],
+        &[Arm::Optmem, Arm::Memory],
+        work.path(),
+    );
+    let report = run(&cfg, &scripts);
+    let optmem_trial = &report.trials[0];
+    let heiko_trial = &report.trials[1];
+
+    assert_eq!(optmem_trial.second.success, Some(true));
+    assert_eq!(heiko_trial.second.success, Some(true));
+
+    // `heiko-memory` sees `seal-manifest.sh` right in Turn 1 without a wake tool call,
+    // saving both the foreground `nap` turn in Run 1 and the `wake` turn in Run 2!
+    let heiko_turn1 = first_user_text(
+        &scripts
+            .get(Arm::Memory, Variant::Stable, Stage::Second)
+            .requests()[0],
+    );
+    assert!(
+        heiko_turn1.contains("scripts/seal-manifest.sh"),
+        "{heiko_turn1}"
+    );
+    assert!(heiko_trial.first.turns < optmem_trial.first.turns);
+    assert!(heiko_trial.second.turns < optmem_trial.second.turns);
+    assert!(heiko_trial.second.tool_calls < optmem_trial.second.tool_calls);
 }
 
 /// Success is the check's verdict on what the run did: a second run that

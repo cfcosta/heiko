@@ -34,8 +34,8 @@ of the first. It makes real model calls, which cost money.
 Usage: heiko-memory-e2e [options]
 
   --scenario NAME   only these scenarios (repeat, or comma-separated)
-  --arm NAME        only these arms: none, memory_md, transcripts, memory,
-                    memory_consolidate (repeat, or comma-separated)
+  --arm NAME        only these arms: none, memory_md, transcripts, optmem,
+                    memory, memory_consolidate (repeat, or comma-separated)
   --variant NAME    stable or changed (default: both)
   --trials N        repetitions of each scenario, variant and arm (default 1)
   --model ID        the model (default: gpt-5.5, heiko-ui's)

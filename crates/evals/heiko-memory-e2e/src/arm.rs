@@ -26,13 +26,18 @@ use heiko_luau_plugins_host::{
     agent::{Active, LuauPlugins},
     files::Files,
     place::{ProjectAt, RepoAt, run_info},
-    runtime::{Context, Hook, NoReach, WithFiles},
+    runtime::{Context, Hook, NoReach, StoreRef, WithFiles},
+    store::{APP, Stores},
 };
 use heiko_tools_host::{path::Root, plugin::CodingTools};
 use serde::Serialize;
 use serde_json::{Value, json};
 
-use crate::{E2eError, bm25::Bm25};
+use crate::{
+    E2eError,
+    bm25::Bm25,
+    optmem::{OPTMEM_INSTRUCTIONS, OptMemPlugin},
+};
 
 #[derive(
     Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize,
@@ -47,19 +52,23 @@ pub enum Arm {
     /// The second run starts with the best matches of a search over the
     /// first run's transcript.
     Transcripts,
-    /// heiko-memory, consolidation off: what the agent writes and the
-    /// flush at compaction alone.
+    /// Faithful foreground OptMem baseline (`optmem_wake`, `optmem_note`,
+    /// `optmem_nap`, `optmem_zoom`, `optmem_recall`).
+    Optmem,
+    /// heiko-memory (SQLite OptMem), consolidation off: zero-turn `start`
+    /// wake, agent `memory_note` writes, and pre-compaction flush.
     Memory,
-    /// heiko-memory with its consolidation pass after each run, as the
-    /// app runs it.
+    /// heiko-memory (SQLite OptMem) with automatic post-run consolidation,
+    /// as the app runs it by default.
     MemoryConsolidate,
 }
 
 impl Arm {
-    pub const ALL: [Arm; 5] = [
+    pub const ALL: [Arm; 6] = [
         Arm::None,
         Arm::MemoryMd,
         Arm::Transcripts,
+        Arm::Optmem,
         Arm::Memory,
         Arm::MemoryConsolidate,
     ];
@@ -69,6 +78,7 @@ impl Arm {
             Self::None => "none",
             Self::MemoryMd => "memory_md",
             Self::Transcripts => "transcripts",
+            Self::Optmem => "optmem",
             Self::Memory => "memory",
             Self::MemoryConsolidate => "memory_consolidate",
         }
@@ -86,15 +96,21 @@ impl Arm {
             .expect("every arm is listed")
     }
 
-    /// Whether the arm runs heiko-memory.
+    /// Whether the arm runs `heiko-memory`.
     pub fn uses_memory(self) -> bool {
         matches!(self, Self::Memory | Self::MemoryConsolidate)
+    }
+
+    /// Whether the arm keeps a persistent state directory across the two runs.
+    pub fn uses_persistent_dir(self) -> bool {
+        matches!(self, Self::Optmem | Self::Memory | Self::MemoryConsolidate)
     }
 
     /// The agent's instructions in this arm.
     pub fn instructions(self) -> String {
         match self {
             Self::MemoryMd => format!("{INSTRUCTIONS} {MEMORY_MD}"),
+            Self::Optmem => format!("{INSTRUCTIONS} {OPTMEM_INSTRUCTIONS}"),
             _ => INSTRUCTIONS.to_owned(),
         }
     }
@@ -146,11 +162,16 @@ pub fn eval_run_info(model: &str, repo: &Path) -> Value {
     )
 }
 
+/// Where Luau plugin SQLite stores live under the trial's `dir`.
+pub fn stores_dir(dir: &Path) -> PathBuf {
+    dir.join("stores")
+}
+
 /// heiko's Luau plugins for the run, as heiko runs them (ADR 0050):
 /// heiko-compaction, by the window of the run's model, `model`, working in
-/// `repo`; and in the memory arms heiko-memory, keeping its notes under
-/// `memory` and consolidating after the run when `consolidate`, on the
-/// run's own model, as a memory plugin with no writer of its own did.
+/// `repo`; and in the `heiko-memory` arms, `heiko-memory` backed by SQLite
+/// `Stores` under `memory` and consolidating after the run when
+/// `consolidate`.
 async fn luau(
     model: &str,
     repo: &Path,
@@ -173,6 +194,7 @@ async fn luau(
     let plugins = LuauPlugins::new(active, eval_run_info(model, repo), None);
     match memory {
         Some(dir) => plugins
+            .with_stores(Arc::new(Stores::at(stores_dir(dir))))
             .with_files(Some(repo.to_owned()), dir.join("blobs"))
             .with_folders(Some(dir.to_owned()), Some(dir.join("data"))),
         None => plugins,
@@ -181,10 +203,12 @@ async fn luau(
 
 /// The agent for one run in an arm.
 pub async fn agent(setup: RunSetup<'_>) -> Agent {
+    let heiko_mem_dir =
+        setup.arm.uses_memory().then_some(setup.memory).flatten();
     let luau = luau(
         setup.model,
         setup.repo,
-        setup.memory,
+        heiko_mem_dir,
         setup.arm == Arm::MemoryConsolidate,
     )
     .await;
@@ -196,52 +220,40 @@ pub async fn agent(setup: RunSetup<'_>) -> Agent {
         .plugin(luau)
         .plugin(CodingTools::new(Root::new(setup.repo.to_owned())))
         .plugin(Keep(setup.transcript));
+    if setup.arm == Arm::Optmem
+        && let Some(dir) = setup.memory
+    {
+        agent = agent.plugin(OptMemPlugin::new(dir));
+    }
     if let Some(context) = setup.context {
         agent = agent.plugin(Given(context));
     }
     agent
 }
 
-/// Where heiko-memory keeps the notes of the project of the repository
-/// whose heiko directory is `dir`: one store for the project, under
-/// heiko's data folder (ADR 0076).
-pub fn notes_dir(dir: &Path) -> PathBuf {
-    dir.join("data")
-        .join(heiko_luau_plugins::names::MEMORY)
-        .join("projects")
-        .join("repo")
-}
-
-/// The notes heiko-memory keeps for the repository whose heiko directory is
-/// `dir`: one Markdown file each, every earlier version aside in
-/// `.history`.
-pub fn notes(dir: &Path) -> Vec<PathBuf> {
-    fn walk(dir: &Path, out: &mut Vec<PathBuf>) {
-        let Ok(entries) = std::fs::read_dir(dir) else {
-            return;
-        };
-        for entry in entries.flatten() {
-            let path = entry.path();
-            if path.file_name().is_some_and(|name| name == ".history") {
-                continue;
-            }
-            if path.is_dir() {
-                walk(&path, out);
-            } else if path.extension().is_some_and(|ext| ext == "md") {
-                out.push(path);
-            }
+/// Total memories persisted in `heiko-memory`'s SQLite project + user stores
+/// under `dir`.
+pub async fn memory_count(dir: &Path) -> Result<usize, E2eError> {
+    let stores = Stores::at(stores_dir(dir));
+    let mut total = 0usize;
+    for scope_id in ["repo", APP] {
+        let kv = stores
+            .of(heiko_luau_plugins::names::MEMORY, scope_id)
+            .await
+            .map_err(E2eError::Plugin)?;
+        let entries = kv.everything().await.map_err(E2eError::Plugin)?;
+        if let Some((_, meta)) = entries.iter().find(|(k, _)| *k == "meta") {
+            total +=
+                meta.get("count").and_then(Value::as_u64).unwrap_or(0) as usize;
         }
     }
-    let mut out = Vec::new();
-    walk(&notes_dir(dir), &mut out);
-    out.sort();
-    out
+    Ok(total)
 }
 
 /// What a commit changing `paths` does to memory in the app: heiko-memory
-/// hears it as a turn's commit (`turn_end`) and marks the notes about
+/// hears it as a turn's commit (`turn_end`) and marks the memories about
 /// them, written before now, as possibly stale. Here the commit comes
-/// between runs, so the plugin is called as a turn of none.
+/// between runs, so the plugin is called against the shared SQLite stores.
 pub async fn mark_changed(dir: &Path, paths: &[&str]) -> Result<(), E2eError> {
     let active = Active::built_in(heiko_luau_plugins::names::MEMORY)
         .await
@@ -251,6 +263,15 @@ pub async fn mark_changed(dir: &Path, paths: &[&str]) -> Result<(), E2eError> {
         .writing(&declaration.uses.writes)
         .with_repository(Some(dir.to_owned()))
         .with_data(dir.join("data"));
+    let stores = Stores::at(stores_dir(dir));
+    let own_kv = stores
+        .of(heiko_luau_plugins::names::MEMORY, "repo")
+        .await
+        .map_err(E2eError::Plugin)?;
+    let app_kv = stores
+        .of(heiko_luau_plugins::names::MEMORY, APP)
+        .await
+        .map_err(E2eError::Plugin)?;
     let now = heiko_luau_plugins_host::agent::now();
     let project = ProjectAt {
         id: "repo".into(),
@@ -263,13 +284,12 @@ pub async fn mark_changed(dir: &Path, paths: &[&str]) -> Result<(), E2eError> {
     };
     let context = Context {
         run: run_info("chat", &project.id, &project.repos, None, ""),
-        // The project, as the host gives a run's hooks: its notes are
-        // the project's (ADR 0076).
         project: project.value(),
         now: now.clone(),
         settings: active.settings.clone(),
-        // The turn began now: every note there is was written before it.
         state: json!({ "turn_since": now["ms"] }),
+        store: Some(StoreRef(own_kv)),
+        app_store: Some(StoreRef(app_kv)),
         ..Default::default()
     };
     let input = json!({
