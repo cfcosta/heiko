@@ -459,19 +459,16 @@ impl SyncSeamHarness {
             }
         }
 
+        let mut saves = Vec::new();
         for cmd in step.commands {
             match cmd {
-                DriverCommand::SaveOutbox {
-                    snapshot: _,
-                    then_send,
-                } => {
-                    if let Some((conn_id, frames)) = then_send {
-                        for frame in frames {
-                            self.up_wire
-                                .push_back((ConnId::new(conn_id), frame));
-                        }
+                DriverCommand::SaveOutbox { save, .. } => saves.push(save),
+                DriverCommand::SendUps { conn_id, ups } => {
+                    for up in ups {
+                        self.up_wire.push_back((ConnId::new(conn_id), up));
                     }
                 }
+                DriverCommand::WaitSaveRetry { .. } => {}
                 DriverCommand::SendEphemeral { conn_id, up } => {
                     self.up_wire.push_back((ConnId::new(conn_id), up));
                 }
@@ -501,6 +498,15 @@ impl SyncSeamHarness {
                 | DriverCommand::ActivatePairedConnection { .. }
                 | DriverCommand::DeleteReplica => {}
             }
+        }
+
+        // The phone's disk always succeeds here.
+        for save in saves {
+            let next = self.phone_machine.handle(MachineEvent::OutboxSaved {
+                save,
+                result: Ok(()),
+            });
+            self.process_machine_step(next);
         }
 
         for up in follow_up_ups {
@@ -813,6 +819,17 @@ impl SyncSeamHarness {
             down,
         });
         self.process_machine_step(step);
+        // A phone that gave up on the session (a sequence gap or an
+        // unreadable update) closes its socket, as the driver's
+        // `AbortSession` does.
+        if self.phone_machine.active_connection().is_none()
+            && self.phone_conn_id == Some(conn)
+        {
+            self.phone_conn_id = None;
+            self.phone_feed_id = None;
+            let actions = self.server.leave(conn);
+            self.dispatch_server_actions(actions);
+        }
         true
     }
 
@@ -1092,6 +1109,9 @@ impl SyncSeamHarness {
 
         for _round in 0..24 {
             let mut progressed = false;
+            if self.phone_conn_id.is_none() && self.reconnect_phone(true) {
+                progressed = true;
+            }
             while self.deliver_next_up() {
                 progressed = true;
             }

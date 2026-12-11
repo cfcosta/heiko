@@ -21,16 +21,19 @@ pub use self::{
         From,
         MachineEvent,
         MachineStep,
+        OutboxDurability,
         PairedSession,
         PairingState,
         RemoteMachine,
         RemoteOut,
+        SaveId,
         SessionFailure,
         SessionState,
         TRIES,
         computer_of,
         decode_down,
         failure_message,
+        newest_pending,
         persists_replica,
         reconnect_failure_message,
         retry_backoff,
@@ -58,7 +61,11 @@ mod tests {
     };
 
     use super::{driver::OutboxWriter, *};
-    use crate::{WorkspaceEvent, pairing::PairRequest};
+    use crate::{
+        WorkspaceEvent,
+        pairing::PairRequest,
+        phones::PhoneUp,
+    };
 
     /// What a session the phone replaced says, as when it paired with
     /// another computer, is dropped: that it was revoked would forget the
@@ -193,401 +200,504 @@ mod tests {
         assert_eq!(torn, 0, "a reader saw credentials half-written");
     }
 
-    /// Regression: `OutboxWriter` must durably persist `outbox.cbor` BEFORE
-    /// delivering `Up::Up { id, .. }` to the network sender, preserving exact
-    /// pending frame bodies, replica/host identity, and monotonic counters.
-    #[test]
-    fn outbox_writer_persists_before_transmitting_up_frames() {
-        let dir = tempfile::tempdir().unwrap();
-        let runtime = tokio::runtime::Builder::new_multi_thread()
-            .worker_threads(1)
-            .enable_all()
-            .build()
-            .unwrap();
-        let mut writer = OutboxWriter::<
-            std::sync::mpsc::Sender<heiko_remote::Up>,
-        >::start(&runtime, dir.path().to_owned());
-        let host_id = ReplicaId::from_bytes([42; 16]);
-        let mut outbox = Outbox::load(dir.path());
-        let replica = outbox.replica();
-        assert!(!outbox.bind_host(host_id));
+    type SaveReports = std::sync::mpsc::Receiver<(SaveId, Result<(), String>)>;
+
+    fn report_channel() -> (driver::SaveReport, SaveReports) {
         let (tx, rx) = std::sync::mpsc::channel();
-        let mut expected_pending = Vec::new();
-
-        for i in 1..=5u64 {
-            let body =
-                heiko_remote::Payload::encode_wire(&(i, format!("frame-{i}")))
-                    .unwrap();
-            let up = outbox.push(body);
-            expected_pending.push(up.clone());
-            writer.save_and_send(outbox.clone(), Some((1, tx.clone())));
-            let sent = rx
-                .recv_timeout(Duration::from_secs(2))
-                .expect("timed out waiting for Up");
-            assert_eq!(sent, up, "transmitted frame must match pushed frame");
-
-            let mut reloaded = Outbox::load_existing(dir.path())
-                .expect("outbox.cbor must exist on disk at transmission time");
-            assert_eq!(
-                reloaded.replica(),
-                replica,
-                "reloaded outbox must preserve replica identity"
-            );
-            assert!(
-                !reloaded.bind_host(host_id),
-                "reloaded outbox must preserve bound host identity"
-            );
-            assert_eq!(
-                reloaded.pending().collect::<Vec<_>>(),
-                expected_pending,
-                "reloaded outbox must contain exact pending IDs and frame bodies"
-            );
-            assert_eq!(reloaded, outbox);
-
-            let next = reloaded
-                .push(heiko_remote::Payload::encode_wire(&99u64).unwrap());
-            let heiko_remote::Up::Up { id: next_id, .. } = next else {
-                panic!("expected Up::Up");
-            };
-            assert_eq!(
-                next_id,
-                i + 1,
-                "reloaded outbox must advance counter strictly past {i}"
-            );
-        }
-        writer.flush();
-    }
-
-    /// Deterministic ordering boundary: while the store future is still
-    /// pending, `OutboxWriter` must NOT transmit any `Up` frame; only after
-    /// the store commits to disk may the frame be sent.
-    #[test]
-    fn outbox_writer_blocks_transmission_until_save_commits() {
-        let dir = tempfile::tempdir().unwrap();
-        let runtime = tokio::runtime::Builder::new_multi_thread()
-            .worker_threads(1)
-            .enable_all()
-            .build()
-            .unwrap();
-
-        let (save_started_tx, save_started_rx) = std::sync::mpsc::channel();
-        let (release_tx, release_rx) =
-            tokio::sync::oneshot::channel::<std::io::Result<()>>();
-        let release_rx =
-            std::sync::Arc::new(tokio::sync::Mutex::new(Some(release_rx)));
-        let save_dir = dir.path().to_owned();
-
-        let mut writer = OutboxWriter::<
-            std::sync::mpsc::Sender<heiko_remote::Up>,
-        >::start_with_store(&runtime, move |latest| {
-            let save_started_tx = save_started_tx.clone();
-            let release_rx = release_rx.clone();
-            let save_dir = save_dir.clone();
-            async move {
-                let _ = save_started_tx.send(());
-                let gate =
-                    release_rx.lock().await.take().expect("single save gate");
-                let verdict = gate.await.expect("gate dropped");
-                verdict?;
-                latest.store_async(&save_dir).await
-            }
+        let tx = std::sync::Mutex::new(tx);
+        let report: driver::SaveReport = Arc::new(move |save, result| {
+            let _ = tx.lock().unwrap().send((save, result));
         });
-
-        let host_id = ReplicaId::from_bytes([77; 16]);
-        let mut outbox = Outbox::with_replica(ReplicaId::from_bytes([11; 16]));
-        assert!(!outbox.bind_host(host_id));
-        let body =
-            heiko_remote::Payload::encode_wire(&"ordered-payload").unwrap();
-        let up = outbox.push(body);
-        let (tx, rx) = std::sync::mpsc::channel();
-
-        writer.save_and_send(outbox.clone(), Some((1, tx)));
-
-        // Wait until the worker has entered `store`, then verify nothing has
-        // been transmitted or committed yet.
-        save_started_rx
-            .recv_timeout(Duration::from_secs(2))
-            .expect("store did not start");
-        assert!(
-            rx.recv_timeout(Duration::from_millis(50)).is_err(),
-            "frame must not be transmitted while save is blocked"
-        );
-        assert!(
-            Outbox::load_existing(dir.path()).is_none(),
-            "outbox.cbor must not exist before save completes"
-        );
-
-        // Release the save and verify transmission happens with exact disk
-        // contents committed.
-        release_tx.send(Ok(())).expect("release save");
-        let sent = rx
-            .recv_timeout(Duration::from_secs(2))
-            .expect("frame must transmit once save commits");
-        assert_eq!(sent, up);
-
-        let reloaded = Outbox::load_existing(dir.path())
-            .expect("outbox.cbor must be committed on disk");
-        assert_eq!(reloaded, outbox);
-        assert_eq!(reloaded.pending().collect::<Vec<_>>(), vec![up]);
-
-        writer.flush();
+        (report, rx)
     }
 
-    /// Failed first save suppresses transmission; a subsequent successful
-    /// save commits the full pending outbox and transmits the eligible frames.
+    /// Real-filesystem contract of the writer half of
+    /// [`DriverCommand::SaveOutbox`]: it reports a save only once the
+    /// snapshot is on disk, reports a failed write as `Err` with nothing
+    /// written, and reports a queued burst as its newest save.
     #[test]
-    fn outbox_writer_suppresses_send_on_failed_save_and_sends_after_recovery() {
+    fn outbox_writer_reports_saves_only_once_on_disk() {
         let dir = tempfile::tempdir().unwrap();
         let runtime = tokio::runtime::Builder::new_multi_thread()
             .worker_threads(1)
             .enable_all()
             .build()
             .unwrap();
-
-        let attempts =
-            std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
-        let (attempt_done_tx, attempt_done_rx) = std::sync::mpsc::channel();
+        let (gate_tx, gate_rx) =
+            std::sync::mpsc::channel::<std::io::Result<()>>();
+        let gate_rx = Arc::new(std::sync::Mutex::new(gate_rx));
+        let (started_tx, started_rx) = std::sync::mpsc::channel::<()>();
         let save_dir = dir.path().to_owned();
-
-        let mut writer = OutboxWriter::<
-            std::sync::mpsc::Sender<heiko_remote::Up>,
-        >::start_with_store(&runtime, move |latest| {
-            let attempt = attempts.fetch_add(1, Ordering::SeqCst);
-            let attempt_done_tx = attempt_done_tx.clone();
-            let save_dir = save_dir.clone();
-            async move {
-                let result = if attempt == 0 {
-                    Err(std::io::Error::other("simulated disk full"))
-                } else {
-                    latest.store_async(&save_dir).await
-                };
-                let _ = attempt_done_tx.send((attempt, result.is_ok()));
-                result
-            }
-        });
-
-        let host_id = ReplicaId::from_bytes([88; 16]);
-        let mut outbox = Outbox::with_replica(ReplicaId::from_bytes([12; 16]));
-        let replica = outbox.replica();
-        assert!(!outbox.bind_host(host_id));
-        let (tx, rx) = std::sync::mpsc::channel();
-
-        // First write fails: no transmission, nothing written to disk.
-        let up1 = outbox
-            .push(heiko_remote::Payload::encode_wire(&"first-try").unwrap());
-        writer.save_and_send(outbox.clone(), Some((1, tx.clone())));
-        assert_eq!(
-            attempt_done_rx
-                .recv_timeout(Duration::from_secs(2))
-                .expect("first save attempt did not finish"),
-            (0, false)
-        );
-        assert!(
-            rx.recv_timeout(Duration::from_millis(50)).is_err(),
-            "failed save must suppress transport send"
-        );
-        assert!(
-            Outbox::load_existing(dir.path()).is_none(),
-            "failed save must not leave outbox.cbor on disk"
-        );
-
-        // Second write succeeds: commits both pending frames and transmits.
-        let up2 = outbox
-            .push(heiko_remote::Payload::encode_wire(&"second-try").unwrap());
-        writer.save_and_send(outbox.clone(), Some((1, tx)));
-        assert_eq!(
-            attempt_done_rx
-                .recv_timeout(Duration::from_secs(2))
-                .expect("second save attempt did not finish"),
-            (1, true)
-        );
-        let sent1 = rx
-            .recv_timeout(Duration::from_secs(2))
-            .expect("first frame must send after recovery");
-        let sent2 = rx
-            .recv_timeout(Duration::from_secs(2))
-            .expect("second frame must send after recovery");
-        assert_eq!(vec![sent1, sent2], vec![up1.clone(), up2.clone()]);
-
-        let mut reloaded = Outbox::load_existing(dir.path())
-            .expect("recovered save must commit outbox.cbor");
-        assert_eq!(reloaded.replica(), replica);
-        assert!(!reloaded.bind_host(host_id));
-        assert_eq!(reloaded.pending().collect::<Vec<_>>(), vec![up1, up2]);
-        let next = reloaded.push(
-            heiko_remote::Payload::encode_wire(&"after-recovery").unwrap(),
-        );
-        assert!(matches!(next, heiko_remote::Up::Up { id: 3, .. }));
-
-        writer.flush();
-    }
-
-    /// Regression for #67: injecting a single outbox write failure on a
-    /// connected phone, recovering the disk, and queueing a second edit must
-    /// transmit both edits in order on the live connection (without requiring
-    /// a reconnect), so a later cumulative ACK can never discard the earlier
-    /// edit.
-    #[test]
-    fn outbox_writer_preserves_earlier_edit_after_write_failure_on_live_connection()
-     {
-        let dir = tempfile::tempdir().unwrap();
-        let runtime = tokio::runtime::Builder::new_multi_thread()
-            .worker_threads(1)
-            .enable_all()
-            .build()
-            .unwrap();
-        let fail_next = Arc::new(AtomicBool::new(true));
-        let fail_flag = Arc::clone(&fail_next);
-        let save_dir = dir.path().to_owned();
-        let (attempt_tx, attempt_rx) = std::sync::mpsc::channel::<bool>();
-        let mut writer = OutboxWriter::<
-            std::sync::mpsc::Sender<heiko_remote::Up>,
-        >::start_with_store(
+        let (report, reports) = report_channel();
+        let mut writer = OutboxWriter::start_with_store(
             &runtime,
-            move |snapshot| {
-                let fail_flag = Arc::clone(&fail_flag);
+            move |latest| {
+                let gate_rx = Arc::clone(&gate_rx);
+                let started_tx = started_tx.clone();
                 let save_dir = save_dir.clone();
-                let attempt_tx = attempt_tx.clone();
                 async move {
-                    if fail_flag.swap(false, Ordering::SeqCst) {
-                        let _ = attempt_tx.send(false);
-                        return Err(std::io::Error::other(
-                            "injected disk failure",
-                        ));
-                    }
-                    let res = snapshot.store_async(&save_dir).await;
-                    let _ = attempt_tx.send(res.is_ok());
-                    res
+                    let _ = started_tx.send(());
+                    let verdict = tokio::task::spawn_blocking(move || {
+                        gate_rx.lock().unwrap().recv().unwrap()
+                    })
+                    .await
+                    .unwrap();
+                    verdict?;
+                    latest.store_async(&save_dir).await
                 }
             },
+            report,
         );
 
-        let mut outbox = Outbox::load(dir.path());
-        let (tx, rx) = std::sync::mpsc::channel();
-        let conn_id = 7u64;
-
-        // Edit 1: disk write fails; must NOT be transmitted yet.
-        let body1 = heiko_remote::Payload::encode_wire(&"edit-1").unwrap();
-        outbox.push(body1.clone());
-        writer.save_and_send(outbox.clone(), Some((conn_id, tx.clone())));
+        let mut outbox = Outbox::with_replica(ReplicaId::from_bytes([11; 16]));
+        outbox.push(heiko_remote::Payload::encode_wire(&"one").unwrap());
+        writer.save(SaveId(1), outbox.clone());
+        started_rx.recv_timeout(Duration::from_secs(2)).unwrap();
         assert!(
-            !attempt_rx.recv_timeout(Duration::from_secs(2)).unwrap(),
-            "first save should fail"
+            reports.recv_timeout(Duration::from_millis(50)).is_err(),
+            "no report while the write is still running"
         );
-        assert!(
-            rx.try_recv().is_err(),
-            "edit 1 must not be sent before durable outbox write"
-        );
+        assert!(Outbox::load_existing(dir.path()).is_none());
 
-        // Disk recovers. Edit 2 arrives on the same live connection.
-        let body2 = heiko_remote::Payload::encode_wire(&"edit-2").unwrap();
-        outbox.push(body2.clone());
-        writer.save_and_send(outbox.clone(), Some((conn_id, tx.clone())));
-        assert!(
-            attempt_rx.recv_timeout(Duration::from_secs(2)).unwrap(),
-            "second save should succeed"
-        );
+        // Queue two saves behind the running one, then let all writes run.
+        outbox.push(heiko_remote::Payload::encode_wire(&"two").unwrap());
+        writer.save(SaveId(2), outbox.clone());
+        outbox.push(heiko_remote::Payload::encode_wire(&"three").unwrap());
+        writer.save(SaveId(3), outbox.clone());
+        gate_tx.send(Err(std::io::Error::other("disk full"))).unwrap();
+        let (save, result) =
+            reports.recv_timeout(Duration::from_secs(2)).unwrap();
+        assert_eq!(save, SaveId(1));
+        assert!(result.is_err(), "a failed write reports Err");
+        assert!(Outbox::load_existing(dir.path()).is_none());
 
-        // Both edits must arrive on the live connection in strict order.
-        let first = rx
-            .recv_timeout(Duration::from_secs(2))
-            .expect("edit 1 must be transmitted once disk recovers");
-        let second = rx
-            .recv_timeout(Duration::from_secs(2))
-            .expect("edit 2 must be transmitted after edit 1");
-        assert_eq!(first, heiko_remote::Up::Up { id: 1, body: body1 });
-        assert_eq!(second, heiko_remote::Up::Up { id: 2, body: body2 });
-        assert!(rx.try_recv().is_err(), "no duplicate frames");
-
+        started_rx.recv_timeout(Duration::from_secs(2)).unwrap();
+        gate_tx.send(Ok(())).unwrap();
+        let (save, result) =
+            reports.recv_timeout(Duration::from_secs(2)).unwrap();
+        assert_eq!(save, SaveId(3), "a coalesced burst reports its newest");
+        assert_eq!(result, Ok(()));
+        assert_eq!(Outbox::load_existing(dir.path()), Some(outbox));
         writer.flush();
     }
 
-    /// Property test for #67: under arbitrary interleaved edits, transient
-    /// disk write failures, cumulative host ACKs (only for frames the host
-    /// actually received), and connection changes, every pushed edit reaches
-    /// the host in strict ascending order without ever being silently pruned
-    /// by a later ACK.
-    #[hegel::test(test_cases = 200)]
-    fn outbox_select_unsent_never_skips_earlier_edit_after_write_failure(
+    fn paired_credentials() -> Credentials {
+        Credentials {
+            version: 1,
+            host_id: ReplicaId::from_bytes([1; 16]),
+            host: "desk".into(),
+            address: "127.0.0.1:7443".parse().unwrap(),
+            fingerprint: Fingerprint([2; 32]),
+            device: "d".repeat(22),
+            token: "t".repeat(43),
+        }
+    }
+
+    /// A machine booted with credentials and connected on `conn_id`.
+    fn connected_machine(conn_id: u64) -> RemoteMachine {
+        let (mut machine, _) = RemoteMachine::boot(
+            "phone".into(),
+            Some(paired_credentials()),
+            Outbox::with_replica(ReplicaId::from_bytes([9; 16])),
+            None,
+        );
+        let from = From::Session(machine.session_gen());
+        machine.handle(MachineEvent::SessionConnected {
+            from,
+            conn_id,
+            executed: DotContext::new(),
+        });
+        machine
+    }
+
+    fn edit(machine: &mut RemoteMachine, n: u64) -> MachineStep {
+        machine.handle(MachineEvent::SendUp(PhoneUp::Name(format!(
+            "edit-{n}"
+        ))))
+    }
+
+    fn saves(step: &MachineStep) -> Vec<(SaveId, Outbox)> {
+        step.commands
+            .iter()
+            .filter_map(|c| match c {
+                DriverCommand::SaveOutbox { save, snapshot } => {
+                    Some((*save, snapshot.clone()))
+                }
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn sent(step: &MachineStep) -> Vec<(u64, u64)> {
+        step.commands
+            .iter()
+            .filter_map(|c| match c {
+                DriverCommand::SendUps { conn_id, ups } => Some(
+                    ups.iter()
+                        .filter_map(heiko_remote::Up::id)
+                        .map(|id| (*conn_id, id))
+                        .collect::<Vec<_>>(),
+                ),
+                _ => None,
+            })
+            .flatten()
+            .collect()
+    }
+
+    /// Regression for #67 at the #84 seam: the first outbox write fails, the
+    /// second succeeds, and both edits leave on the live connection in
+    /// order, without a reconnect; nothing leaves before its save.
+    #[test]
+    fn first_outbox_write_fails_second_succeeds_both_edits_sent_in_order() {
+        let mut machine = connected_machine(7);
+        let first = edit(&mut machine, 1);
+        let [(save1, _)] = saves(&first)[..] else {
+            panic!("one save per edit: {first:?}");
+        };
+        assert!(sent(&first).is_empty(), "nothing leaves before its save");
+
+        let failed = machine.handle(MachineEvent::OutboxSaved {
+            save: save1,
+            result: Err("disk full".into()),
+        });
+        assert!(sent(&failed).is_empty(), "a failed save sends nothing");
+        assert!(failed.outs.iter().any(|o| matches!(o, RemoteOut::Alert { .. })));
+        assert!(failed.commands.iter().any(|c| matches!(
+            c,
+            DriverCommand::WaitSaveRetry { .. }
+        )));
+
+        let second = edit(&mut machine, 2);
+        let [(save2, ref snapshot)] = saves(&second)[..] else {
+            panic!("one save per edit: {second:?}");
+        };
+        assert_eq!(snapshot.len(), 2, "the snapshot keeps the failed edit");
+        let saved = machine.handle(MachineEvent::OutboxSaved {
+            save: save2,
+            result: Ok(()),
+        });
+        assert_eq!(sent(&saved), vec![(7, 1), (7, 2)]);
+
+        // A later cumulative ACK prunes both; nothing is sent twice.
+        let acked = machine.handle(MachineEvent::SessionDown {
+            from: From::Session(machine.session_gen()),
+            cursor: None,
+            down: heiko_remote::Down::Ack { up: 2 },
+        });
+        assert!(sent(&acked).is_empty());
+        assert!(machine.outbox().is_empty());
+    }
+
+    /// A save completion that arrives late, after the connection it was
+    /// meant for is gone, sends on the connection live now; one covered by a
+    /// newer save, or delivered twice, changes nothing.
+    #[test]
+    fn delayed_duplicate_and_covered_save_completions_are_inert() {
+        let mut machine = connected_machine(3);
+        let s1 = saves(&edit(&mut machine, 1))[0].0;
+        let s2 = saves(&edit(&mut machine, 2))[0].0;
+        // The driver coalesced both and reports the newest.
+        let both = machine.handle(MachineEvent::OutboxSaved {
+            save: s2,
+            result: Ok(()),
+        });
+        assert_eq!(sent(&both), vec![(3, 1), (3, 2)]);
+        for stale in [s1, s2] {
+            let again = machine.handle(MachineEvent::OutboxSaved {
+                save: stale,
+                result: Err("late".into()),
+            });
+            assert!(again.is_empty(), "stale completion {stale:?}: {again:?}");
+        }
+
+        // Reconnect: the pending edits go out again on the new connection,
+        // before the acknowledge-pruned snapshot is stored.
+        let s3 = saves(&edit(&mut machine, 3))[0].0;
+        let from = From::Session(machine.session_gen());
+        machine.handle(MachineEvent::SessionDisconnected { from });
+        machine.handle(MachineEvent::SessionRetryReady { from });
+        let resumed = machine.handle(MachineEvent::SessionConnected {
+            from,
+            conn_id: 4,
+            executed: DotContext::new(),
+        });
+        assert_eq!(sent(&resumed), vec![(4, 1), (4, 2)]);
+        let late = machine.handle(MachineEvent::OutboxSaved {
+            save: s3,
+            result: Ok(()),
+        });
+        assert_eq!(sent(&late), vec![(4, 3)]);
+    }
+
+    /// A failed save is written again when its retry timer fires, and only
+    /// then are its edits sent.
+    #[test]
+    fn failed_save_retries_on_timer_and_then_sends() {
+        let mut machine = connected_machine(1);
+        let s1 = saves(&edit(&mut machine, 1))[0].0;
+        machine.handle(MachineEvent::OutboxSaved {
+            save: s1,
+            result: Err("disk full".into()),
+        });
+        assert_eq!(machine.durability().failures(), 1);
+        let retry = machine.handle(MachineEvent::OutboxRetryReady);
+        let [(s2, _)] = saves(&retry)[..] else {
+            panic!("retry writes again: {retry:?}");
+        };
+        assert!(sent(&retry).is_empty());
+        let ok = machine.handle(MachineEvent::OutboxSaved {
+            save: s2,
+            result: Ok(()),
+        });
+        assert_eq!(sent(&ok), vec![(1, 1)]);
+        assert_eq!(machine.durability().failures(), 0);
+        assert!(
+            machine.handle(MachineEvent::OutboxRetryReady).is_empty(),
+            "a retry with nothing failed writes nothing"
+        );
+    }
+
+    #[derive(Debug, Clone, Copy)]
+    enum DurableOp {
+        Edit,
+        Complete { newest: bool, ok: bool },
+        Ack,
+        Reconnect,
+        RetryTimer,
+        Restart,
+    }
+
+    hegel::pretty_print_as_debug!(DurableOp);
+
+    /// Model of the #84 seam over the production [`RemoteMachine`]: edits,
+    /// delayed / coalesced / failed save completions, cumulative host ACKs,
+    /// reconnects, retry timers, and a crash that reboots from the last
+    /// stored snapshot. Every frame sent is in a stored snapshot; on each
+    /// connection the host receives requests without a gap; and every edit
+    /// reaches the host once the faults stop.
+    #[hegel::test(test_cases = 300)]
+    fn outbox_durability_model_never_sends_unstored_or_skips_an_edit(
         tc: hegel::TestCase,
     ) {
         use hegel::generators as gs;
 
-        let mut outbox = Outbox::with_replica(ReplicaId::from_bytes([42; 16]));
-        let mut sent_through: Option<(u64, u64)> = None;
-        let mut conn_id = 1u64;
-        let mut host_received: Vec<u64> = Vec::new();
-        let mut pushed_ids: Vec<u64> = Vec::new();
-        let steps = tc.draw(gs::integers::<usize>().min_value(2).max_value(30));
+        let ops = tc.draw(
+            gs::vecs(gs::sampled_from(vec![
+                DurableOp::Edit,
+                DurableOp::Edit,
+                DurableOp::Complete {
+                    newest: false,
+                    ok: true,
+                },
+                DurableOp::Complete {
+                    newest: true,
+                    ok: true,
+                },
+                DurableOp::Complete {
+                    newest: false,
+                    ok: false,
+                },
+                DurableOp::Ack,
+                DurableOp::Reconnect,
+                DurableOp::RetryTimer,
+                DurableOp::Restart,
+            ]))
+            .max_size(40),
+        );
 
-        for step in 0..steps {
-            match tc.draw(gs::integers::<u8>().max_value(3)) {
-                // Push edit; disk save either succeeds or fails transiently.
-                0 | 1 => {
-                    let body =
-                        heiko_remote::Payload::encode_wire(&(step as u64))
-                            .unwrap();
-                    let up = outbox.push(body);
-                    let id = up.id().expect("durable Up has id");
-                    pushed_ids.push(id);
-                    let disk_ok = tc.draw(gs::booleans());
-                    if disk_ok {
-                        let batch = driver::select_unsent_for_conn(
-                            &outbox,
-                            conn_id,
-                            &mut sent_through,
-                        );
-                        for frame in batch {
-                            let fid = frame.id().expect("durable Up has id");
-                            // On a single connection, every newly sent frame
-                            // must be strictly greater than anything previously
-                            // received by the host (no gaps!).
-                            if let Some(&last_host) = host_received.last() {
-                                if fid > last_host {
-                                    assert_eq!(
-                                        fid,
-                                        last_host + 1,
-                                        "skipped unsent edit between \
-                                         {last_host} and {fid}"
+        struct World {
+            machine: RemoteMachine,
+            conn: u64,
+            queued: std::collections::VecDeque<(SaveId, Outbox)>,
+            /// `outbox.cbor` as last committed.
+            disk: Outbox,
+            /// The newest request any committed snapshot held.
+            stored_high: u64,
+            /// What the host received, per connection.
+            host: std::collections::BTreeMap<u64, Vec<u64>>,
+            /// Highest id the host took (it ACKs cumulatively).
+            taken: u64,
+            pushed: Vec<u64>,
+        }
+
+        impl World {
+            fn absorb(&mut self, step: MachineStep) {
+                for command in step.commands {
+                    match command {
+                        DriverCommand::SaveOutbox { save, snapshot } => {
+                            self.queued.push_back((save, snapshot));
+                        }
+                        DriverCommand::SendUps { conn_id, ups } => {
+                            if conn_id != self.conn {
+                                continue;
+                            }
+                            let got = self.host.entry(conn_id).or_default();
+                            for up in ups {
+                                let id = up.id().unwrap();
+                                assert!(
+                                    self.stored_high >= id,
+                                    "sent #{id} before a stored snapshot held it"
+                                );
+                                if let Some(&prev) = got.last() {
+                                    assert_eq!(id, prev + 1, "gap on {conn_id}");
+                                } else {
+                                    assert!(
+                                        id <= self.taken + 1,
+                                        "first frame #{id} on {conn_id} skips \
+                                         #{}",
+                                        self.taken + 1
                                     );
                                 }
-                            } else {
-                                assert_eq!(
-                                    fid, 1,
-                                    "first frame reaching host must be 1, got {fid}"
-                                );
-                            }
-                            if !host_received.contains(&fid) {
-                                host_received.push(fid);
+                                got.push(id);
                             }
                         }
+                        _ => {}
                     }
                 }
-                // Host cumulatively ACKs up to the highest frame it actually received.
-                2 => {
-                    if let Some(&ack_id) = host_received.last() {
-                        outbox.taken(ack_id);
+            }
+
+            fn reconnect(&mut self) {
+                let from = From::Session(self.machine.session_gen());
+                let step = self
+                    .machine
+                    .handle(MachineEvent::SessionDisconnected { from });
+                self.absorb(step);
+                let step =
+                    self.machine.handle(MachineEvent::SessionRetryReady { from });
+                self.absorb(step);
+                self.conn += 1;
+                let mut executed = DotContext::new();
+                let replica = self.machine.outbox().replica();
+                for id in 1..=self.taken {
+                    executed.insert(heiko_remote::Dot::new(replica, id));
+                }
+                let step = self.machine.handle(MachineEvent::SessionConnected {
+                    from,
+                    conn_id: self.conn,
+                    executed,
+                });
+                self.absorb(step);
+            }
+
+            fn complete(&mut self, newest: bool, ok: bool) {
+                let Some(mut next) = self.queued.pop_front() else {
+                    return;
+                };
+                if newest {
+                    while let Some(more) = self.queued.pop_front() {
+                        next = more;
                     }
                 }
-                // Reconnect on a fresh connection id.
-                _ => {
-                    conn_id += 1;
-                    sent_through = None;
+                let (save, snapshot) = next;
+                if ok {
+                    self.stored_high =
+                        self.stored_high.max(newest_pending(&snapshot));
+                    self.disk = snapshot;
+                }
+                let result = if ok { Ok(()) } else { Err("disk".into()) };
+                let step = self
+                    .machine
+                    .handle(MachineEvent::OutboxSaved { save, result });
+                self.absorb(step);
+            }
+
+            fn ack(&mut self) {
+                let Some(&top) =
+                    self.host.get(&self.conn).and_then(|got| got.last())
+                else {
+                    return;
+                };
+                self.taken = self.taken.max(top);
+                let from = From::Session(self.machine.session_gen());
+                let step = self.machine.handle(MachineEvent::SessionDown {
+                    from,
+                    cursor: None,
+                    down: heiko_remote::Down::Ack { up: self.taken },
+                });
+                self.absorb(step);
+            }
+        }
+
+        let mut world = World {
+            machine: connected_machine(1),
+            conn: 1,
+            queued: Default::default(),
+            disk: Outbox::with_replica(ReplicaId::from_bytes([9; 16])),
+            stored_high: 0,
+            host: Default::default(),
+            taken: 0,
+            pushed: Vec::new(),
+        };
+        let mut n = 0;
+        for op in ops {
+            match op {
+                DurableOp::Edit => {
+                    n += 1;
+                    let step = edit(&mut world.machine, n);
+                    world.pushed.push(newest_pending(world.machine.outbox()));
+                    world.absorb(step);
+                }
+                DurableOp::Complete { newest, ok } => {
+                    world.complete(newest, ok);
+                }
+                DurableOp::Ack => world.ack(),
+                DurableOp::Reconnect => world.reconnect(),
+                DurableOp::RetryTimer => {
+                    let step =
+                        world.machine.handle(MachineEvent::OutboxRetryReady);
+                    world.absorb(step);
+                }
+                DurableOp::Restart => {
+                    // Crash: memory and queued writes are gone; boot again
+                    // from the committed bytes only.
+                    world.queued.clear();
+                    let stored = world.disk.clone();
+                    world.pushed.retain(|id| *id <= world.stored_high);
+                    let (machine, step) = RemoteMachine::boot(
+                        "phone".into(),
+                        Some(paired_credentials()),
+                        stored,
+                        None,
+                    );
+                    world.machine = machine;
+                    world.absorb(step);
+                    world.conn += 1;
+                    let from = From::Session(world.machine.session_gen());
+                    let mut executed = DotContext::new();
+                    let replica = world.machine.outbox().replica();
+                    for id in 1..=world.taken {
+                        executed.insert(heiko_remote::Dot::new(replica, id));
+                    }
+                    let step =
+                        world.machine.handle(MachineEvent::SessionConnected {
+                            from,
+                            conn_id: world.conn,
+                            executed,
+                        });
+                    world.absorb(step);
                 }
             }
         }
 
-        // Final recovery save on the live connection must deliver every
-        // remaining pushed edit in exact order.
-        for frame in
-            driver::select_unsent_for_conn(&outbox, conn_id, &mut sent_through)
-        {
-            let fid = frame.id().expect("durable Up has id");
-            if !host_received.contains(&fid) {
-                host_received.push(fid);
+        // Faults stop: every write succeeds, the host ACKs what it got.
+        for _ in 0..4 {
+            let step = world.machine.handle(MachineEvent::OutboxRetryReady);
+            world.absorb(step);
+            while !world.queued.is_empty() {
+                world.complete(false, true);
             }
+            world.ack();
         }
-        assert_eq!(host_received, pushed_ids);
+        let received: std::collections::BTreeSet<u64> =
+            world.host.values().flatten().copied().collect();
+        for id in &world.pushed {
+            assert!(
+                received.contains(id),
+                "edit #{id} never reached the host: {:?}",
+                world.host
+            );
+        }
+        assert!(world.machine.outbox().is_empty());
     }
 
     /// Regression for #64: delivering valid seq N, an outer-valid but
@@ -1310,6 +1420,26 @@ mod outbox_view_tests {
         }
     }
 
+    /// Handles `event` as the phone does with a disk that stores every
+    /// save: each save the step asks for completes, and what that sends
+    /// joins the step.
+    fn handle(machine: &mut RemoteMachine, event: MachineEvent) -> MachineStep {
+        let mut step = machine.handle(event);
+        let mut next = 0;
+        while next < step.commands.len() {
+            if let DriverCommand::SaveOutbox { save, .. } = step.commands[next] {
+                let saved = machine.handle(MachineEvent::OutboxSaved {
+                    save,
+                    result: Ok(()),
+                });
+                step.outs.extend(saved.outs);
+                step.commands.extend(saved.commands);
+            }
+            next += 1;
+        }
+        step
+    }
+
     fn boot(outbox: Outbox) -> RemoteMachine {
         RemoteMachine::boot("phone".into(), Some(credentials(1)), outbox, None)
             .0
@@ -1322,22 +1452,25 @@ mod outbox_view_tests {
     }
 
     fn connect(machine: &mut RemoteMachine, conn_id: u64) -> MachineStep {
-        machine.handle(MachineEvent::SessionConnected {
-            from: From::Session(machine.session_gen()),
+        let from = From::Session(machine.session_gen());
+        handle(machine, MachineEvent::SessionConnected {
+            from,
             conn_id,
             executed: DotContext::new(),
         })
     }
 
     fn disconnect(machine: &mut RemoteMachine) -> MachineStep {
-        machine.handle(MachineEvent::SessionDisconnected {
-            from: From::Session(machine.session_gen()),
+        let from = From::Session(machine.session_gen());
+        handle(machine, MachineEvent::SessionDisconnected {
+            from,
         })
     }
 
     fn ack(machine: &mut RemoteMachine, up: u64) -> MachineStep {
-        machine.handle(MachineEvent::SessionDown {
-            from: From::Session(machine.session_gen()),
+        let from = From::Session(machine.session_gen());
+        handle(machine, MachineEvent::SessionDown {
+            from,
             cursor: None,
             down: Down::Ack { up },
         })
@@ -1389,7 +1522,7 @@ mod outbox_view_tests {
         #[rule(weight = 4)]
         fn act(&mut self, tc: TestCase) {
             let run = tc.draw(gs::integers::<u8>().max_value(3));
-            let step = self.machine.handle(stop(&format!("run-{run}")));
+            let step = handle(&mut self.machine, stop(&format!("run-{run}")));
             self.last += 1;
             let sent = u32::from(self.connected());
             self.waiting.push((self.last, sent));
@@ -1424,12 +1557,13 @@ mod outbox_view_tests {
 
         #[rule(weight = 2)]
         fn retry(&mut self, tc: TestCase) {
+            let from = From::Session(self.machine.session_gen());
             let step = if tc.draw(gs::booleans()) {
-                self.machine.handle(MachineEvent::SessionRetryReady {
-                    from: From::Session(self.machine.session_gen()),
+                handle(&mut self.machine, MachineEvent::SessionRetryReady {
+                    from,
                 })
             } else {
-                self.machine.handle(MachineEvent::Workspace(
+                handle(&mut self.machine, MachineEvent::Workspace(
                     WorkspaceEvent::Pair(PairRequest::Retry),
                 ))
             };
@@ -1454,7 +1588,7 @@ mod outbox_view_tests {
         fn discard(&mut self, tc: TestCase) {
             let id = tc.draw(gs::integers::<u64>().max_value(self.last + 1));
             let was = self.waiting.iter().any(|(waiting, _)| *waiting == id);
-            let step = self.machine.handle(MachineEvent::Workspace(
+            let step = handle(&mut self.machine, MachineEvent::Workspace(
                 WorkspaceEvent::Pair(PairRequest::Discard(id)),
             ));
             let saved = step
@@ -1490,20 +1624,21 @@ mod outbox_view_tests {
     fn a_refused_request_is_counted_and_discarding_it_frees_the_rest() {
         let mut machine =
             boot(Outbox::with_replica(ReplicaId::from_bytes([9; 16])));
-        machine.handle(stop("a"));
-        machine.handle(stop("b"));
+        handle(&mut machine, stop("a"));
+        handle(&mut machine, stop("b"));
         for conn in 1..=3 {
             connect(&mut machine, conn);
             disconnect(&mut machine);
-            machine.handle(MachineEvent::SessionRetryReady {
-                from: From::Session(machine.session_gen()),
+            let from = From::Session(machine.session_gen());
+            handle(&mut machine, MachineEvent::SessionRetryReady {
+                from,
             });
         }
         let sends: Vec<(u64, u32)> =
             machine.waiting().iter().map(|w| (w.id, w.sends)).collect();
         assert_eq!(sends, [(1, 3), (2, 3)]);
 
-        let step = machine.handle(MachineEvent::Workspace(
+        let step = handle(&mut machine, MachineEvent::Workspace(
             WorkspaceEvent::Pair(PairRequest::Discard(1)),
         ));
         assert_eq!(told(&step).unwrap().len(), 1);
@@ -1512,10 +1647,7 @@ mod outbox_view_tests {
             .commands
             .iter()
             .filter_map(|c| match c {
-                DriverCommand::SaveOutbox {
-                    then_send: Some((_, frames)),
-                    ..
-                } => Some(frames.iter().map(|f| match f {
+                DriverCommand::SendUps { ups: frames, .. } => Some(frames.iter().map(|f| match f {
                     heiko_remote::Up::Up { id, .. } => *id,
                     heiko_remote::Up::Ephemeral { .. } => 0,
                 })),
@@ -1554,11 +1686,11 @@ mod outbox_view_tests {
     fn waiting_requests_say_what_they_ask() {
         let mut machine =
             boot(Outbox::with_replica(ReplicaId::from_bytes([9; 16])));
-        machine.handle(MachineEvent::Workspace(WorkspaceEvent::CloseRun {
+        handle(&mut machine, MachineEvent::Workspace(WorkspaceEvent::CloseRun {
             run: RunId("r".into()),
             class_a: None,
         }));
-        machine.handle(MachineEvent::Workspace(WorkspaceEvent::Pair(
+        handle(&mut machine, MachineEvent::Workspace(WorkspaceEvent::Pair(
             PairRequest::Name("Pixel".into()),
         )));
         let what: BTreeMap<u64, String> = machine

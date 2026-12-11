@@ -21,7 +21,6 @@ use heiko_remote::{
     ClientError,
     Credentials,
     Sender,
-    Up,
     client,
     outbox::Outbox,
 };
@@ -39,6 +38,7 @@ use super::machine::{
     PairedSession,
     RemoteMachine,
     RemoteOut,
+    SaveId,
     SessionFailure,
     failure_message,
 };
@@ -207,128 +207,59 @@ impl ReplicaWriter {
     }
 }
 
-pub(crate) trait UpSink: Send + 'static {
-    fn send_up(&self, up: Up);
-}
+/// Reports a finished outbox write back to the machine.
+pub(crate) type SaveReport =
+    Arc<dyn Fn(SaveId, Result<(), String>) + Send + Sync>;
 
-impl UpSink for Sender {
-    fn send_up(&self, up: Up) {
-        let _ = self.send(up);
-    }
-}
-
-#[cfg(test)]
-impl UpSink for std::sync::mpsc::Sender<Up> {
-    fn send_up(&self, up: Up) {
-        let _ = self.send(up);
-    }
-}
-
-struct OutboxWrite<S: UpSink = Sender> {
-    snapshot: Outbox,
-    /// Active connection `(conn_id, sender)` to flush unsent pending frames to
-    /// ONLY after `snapshot` is durably persisted to `outbox.cbor`, preventing
-    /// counter reuse across a crash before flush and preserving earlier unsent
-    /// frames after a transient disk write failure.
-    then_send: Option<(u64, S)>,
-}
-
-pub(crate) struct OutboxWriter<S: UpSink = Sender> {
-    tx: Option<mpsc::UnboundedSender<OutboxWrite<S>>>,
+/// Background `outbox.cbor` writer: the file half of
+/// [`DriverCommand::SaveOutbox`]. It stores snapshots in order, coalescing
+/// those queued behind a write into the newest, and reports each write it
+/// made as [`MachineEvent::OutboxSaved`] for the newest [`SaveId`] it
+/// covered. What to send after a write is the machine's decision.
+#[derive(Default)]
+pub(crate) struct OutboxWriter {
+    tx: Option<mpsc::UnboundedSender<(SaveId, Outbox)>>,
     done: Option<std::sync::mpsc::Receiver<()>>,
 }
 
-impl<S: UpSink> Default for OutboxWriter<S> {
-    fn default() -> Self {
-        Self {
-            tx: None,
-            done: None,
-        }
-    }
-}
-
-/// Pure transmission tracker for [`OutboxWriter`]: given the last `(conn_id,
-/// highest_sent_id)` transmitted on the live connection, returns all pending
-/// frames in `snapshot` that have not yet been sent on `conn_id`, in strict
-/// ascending order, and advances `sent_through`.
-pub(crate) fn select_unsent_for_conn(
-    snapshot: &Outbox,
-    conn_id: u64,
-    sent_through: &mut Option<(u64, u64)>,
-) -> Vec<Up> {
-    let floor = match *sent_through {
-        Some((prev_conn, prev_id)) if prev_conn == conn_id => prev_id,
-        _ => 0,
-    };
-    let mut frames = Vec::new();
-    let mut highest = floor;
-    for up in snapshot.pending() {
-        if let Some(id) = up.id()
-            && id > floor
-        {
-            highest = highest.max(id);
-            frames.push(up);
-        }
-    }
-    *sent_through = Some((conn_id, highest));
-    frames
-}
-
-impl<S: UpSink> OutboxWriter<S> {
-    pub(crate) fn start(runtime: &Runtime, dir: PathBuf) -> Self {
-        Self::start_with_store(runtime, move |latest| {
-            let dir = dir.clone();
-            async move { latest.store_async(&dir).await }
-        })
+impl OutboxWriter {
+    pub(crate) fn start(
+        runtime: &Runtime,
+        dir: PathBuf,
+        report: SaveReport,
+    ) -> Self {
+        Self::start_with_store(
+            runtime,
+            move |latest| {
+                let dir = dir.clone();
+                async move { latest.store_async(&dir).await }
+            },
+            report,
+        )
     }
 
     pub(crate) fn start_with_store<F, Fut>(
         runtime: &Runtime,
         mut store: F,
+        report: SaveReport,
     ) -> Self
     where
         F: FnMut(Outbox) -> Fut + Send + 'static,
         Fut: std::future::Future<Output = std::io::Result<()>> + Send,
     {
-        let (tx, mut rx) = mpsc::unbounded_channel::<OutboxWrite<S>>();
+        let (tx, mut rx) = mpsc::unbounded_channel::<(SaveId, Outbox)>();
         let (done_tx, done_rx) = std::sync::mpsc::channel();
         runtime.spawn(async move {
-            let mut sent_through: Option<(u64, u64)> = None;
-            let mut active_conn: Option<(u64, S)> = None;
             while let Some(first) = rx.recv().await {
-                let mut latest = first.snapshot;
-                if let Some((conn_id, sender)) = first.then_send {
-                    if sent_through.is_some_and(|(prev, _)| prev != conn_id) {
-                        sent_through = None;
-                    }
-                    active_conn = Some((conn_id, sender));
-                }
+                let (mut save, mut latest) = first;
                 while let Ok(more) = rx.try_recv() {
-                    latest = more.snapshot;
-                    if let Some((conn_id, sender)) = more.then_send {
-                        if sent_through.is_some_and(|(prev, _)| prev != conn_id)
-                        {
-                            sent_through = None;
-                        }
-                        active_conn = Some((conn_id, sender));
-                    }
+                    (save, latest) = more;
                 }
-                match store(latest.clone()).await {
-                    Ok(()) => {
-                        if let Some((conn_id, sender)) = &active_conn {
-                            for frame in select_unsent_for_conn(
-                                &latest,
-                                *conn_id,
-                                &mut sent_through,
-                            ) {
-                                sender.send_up(frame);
-                            }
-                        }
-                    }
-                    Err(error) => {
-                        eprintln!("heiko: could not save outbox: {error}");
-                    }
-                }
+                let result = store(latest).await.map_err(|error| {
+                    eprintln!("heiko: could not save outbox: {error}");
+                    error.to_string()
+                });
+                report(save, result);
             }
             let _ = done_tx.send(());
         });
@@ -338,20 +269,9 @@ impl<S: UpSink> OutboxWriter<S> {
         }
     }
 
-    pub(crate) fn save_and_send(
-        &self,
-        snapshot: Outbox,
-        then_send: Option<(u64, S)>,
-    ) {
+    pub(crate) fn save(&self, save: SaveId, snapshot: Outbox) {
         if let Some(tx) = &self.tx {
-            let _ = tx.send(OutboxWrite {
-                snapshot,
-                then_send,
-            });
-        } else if let Some((_, sender)) = then_send {
-            for frame in snapshot.pending() {
-                sender.send_up(frame);
-            }
+            let _ = tx.send((save, snapshot));
         }
     }
 
@@ -370,9 +290,9 @@ struct DiskSaver {
 }
 
 impl DiskSaver {
-    fn start(runtime: &Runtime, dir: PathBuf) -> Self {
+    fn start(runtime: &Runtime, dir: PathBuf, report: SaveReport) -> Self {
         let replica = ReplicaWriter::start(runtime, dir.clone());
-        let outbox = OutboxWriter::start(runtime, dir);
+        let outbox = OutboxWriter::start(runtime, dir, report);
         Self { replica, outbox }
     }
 
@@ -384,12 +304,8 @@ impl DiskSaver {
         self.replica.delete()
     }
 
-    fn save_outbox_and_send(
-        &self,
-        outbox: Outbox,
-        then_send: Option<(u64, Sender)>,
-    ) {
-        self.outbox.save_and_send(outbox, then_send);
+    fn save_outbox(&self, save: SaveId, outbox: Outbox) {
+        self.outbox.save(save, outbox);
     }
 
     fn flush(&mut self) {
@@ -544,6 +460,7 @@ struct DriverActor {
     next_conn_id: Arc<AtomicU64>,
     pairing_task: Option<AbortHandle>,
     session_task: Option<AbortHandle>,
+    save_retry_task: Option<AbortHandle>,
     active_sender: Option<(u64, Sender)>,
     pending_paired: Option<(u64, client::Connection)>,
 }
@@ -843,17 +760,33 @@ impl DriverActor {
                     let _ = done.await;
                 }
             }
-            DriverCommand::SaveOutbox {
-                snapshot,
-                then_send,
-            } => {
-                let send_conn = then_send.and_then(|(conn_id, _frames)| {
-                    self.active_sender
-                        .as_ref()
-                        .filter(|(active_id, _)| *active_id == conn_id)
-                        .map(|(active_id, sender)| (*active_id, sender.clone()))
-                });
-                self.disk.save_outbox_and_send(snapshot, send_conn);
+            DriverCommand::SaveOutbox { save, snapshot } => {
+                self.disk.save_outbox(save, snapshot);
+            }
+            DriverCommand::SendUps { conn_id, ups } => {
+                if let Some((active_id, sender)) = &self.active_sender
+                    && *active_id == conn_id
+                {
+                    for up in ups {
+                        let _ = sender.send(up);
+                    }
+                }
+            }
+            DriverCommand::WaitSaveRetry { delay } => {
+                if let Some(earlier) = self.save_retry_task.take() {
+                    earlier.abort();
+                }
+                let internal_tx = self.internal_tx.clone();
+                self.save_retry_task = Some(
+                    self.handle
+                        .spawn(async move {
+                            tokio::time::sleep(delay).await;
+                            let _ = internal_tx.send(InternalEvent::Machine(
+                                MachineEvent::OutboxRetryReady,
+                            ));
+                        })
+                        .abort_handle(),
+                );
             }
             DriverCommand::SendEphemeral { conn_id, up } => {
                 if let Some((active_id, sender)) = &self.active_sender
@@ -866,8 +799,12 @@ impl DriverActor {
     }
 
     fn shutdown(&mut self) {
-        for task in [self.session_task.take(), self.pairing_task.take()]
-            .into_iter()
+        for task in [
+            self.session_task.take(),
+            self.pairing_task.take(),
+            self.save_retry_task.take(),
+        ]
+        .into_iter()
             .flatten()
         {
             task.abort();
@@ -950,7 +887,15 @@ pub fn drive(platform: Platform) -> std::io::Result<RemoteChannels> {
     }
     let boot_commands = boot_step.commands;
 
-    let disk = DiskSaver::start(&runtime, platform.dir.clone());
+    let report: SaveReport = {
+        let internal_tx = internal_tx.clone();
+        Arc::new(move |save, result| {
+            let _ = internal_tx.send(InternalEvent::Machine(
+                MachineEvent::OutboxSaved { save, result },
+            ));
+        })
+    };
+    let disk = DiskSaver::start(&runtime, platform.dir.clone(), report);
     let rt_handle = runtime.handle().clone();
     let mut actor = DriverActor {
         handle: rt_handle.clone(),
@@ -962,6 +907,7 @@ pub fn drive(platform: Platform) -> std::io::Result<RemoteChannels> {
         next_conn_id: Arc::new(AtomicU64::new(1)),
         pairing_task: None,
         session_task: None,
+        save_retry_task: None,
         active_sender: None,
         pending_paired: None,
     };

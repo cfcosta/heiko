@@ -18,9 +18,16 @@
 //! - Durable [`Outbox`] monotonic sequencing, host binding (`bind_host`),
 //!   reconnect acknowledgment + in-order replay, `Taken(ack)` pruning, and
 //!   clean wipe on `Forget` or host switch.
+//! - The durable-save boundary as data: every outbox write is a correlated
+//!   [`DriverCommand::SaveOutbox`] whose [`MachineEvent::OutboxSaved`]
+//!   completion decides what is sent ([`DriverCommand::SendUps`]) or retried
+//!   ([`DriverCommand::WaitSaveRetry`]). A request is sent only once a
+//!   stored snapshot holds it, so a crash never reuses its number, and only
+//!   after every earlier request, so a cumulative ACK never prunes one the
+//!   computer never saw (#67, #84).
 //! - Class A CRDT and Class B BLAKE3 Merkle anti-entropy sync trigger routing.
 
-use std::time::Duration;
+use std::{collections::BTreeMap, time::Duration};
 
 use heiko_remote::{
     Address,
@@ -286,6 +293,17 @@ pub struct PairedSession {
     pub store_error: Option<String>,
 }
 
+/// The number of the newest request `outbox` holds (`0` when it holds
+/// none): once a snapshot is stored, every request it holds is durable.
+pub fn newest_pending(outbox: &Outbox) -> u64 {
+    outbox.pending().filter_map(|up| up.id()).max().unwrap_or(0)
+}
+
+/// Correlates one [`DriverCommand::SaveOutbox`] with its
+/// [`MachineEvent::OutboxSaved`] completion. Numbers only grow.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct SaveId(pub u64);
+
 /// Events driving [`RemoteMachine`].
 #[derive(Debug, Clone, PartialEq)]
 pub enum MachineEvent {
@@ -331,6 +349,15 @@ pub enum MachineEvent {
     SessionDisconnected { from: From },
     /// Backoff timer expired for session `from`.
     SessionRetryReady { from: From },
+    /// The driver finished writing the snapshot of `save` to `outbox.cbor`.
+    /// A driver that coalesced queued saves reports only the newest one it
+    /// wrote; that completion covers every earlier [`SaveId`].
+    OutboxSaved {
+        save: SaveId,
+        result: Result<(), String>,
+    },
+    /// The timer of [`DriverCommand::WaitSaveRetry`] expired.
+    OutboxRetryReady,
 }
 
 /// Toolkit-free updates emitted by [`RemoteMachine`] and [`super::drive`] to an
@@ -430,12 +457,16 @@ pub enum DriverCommand {
     /// `target_host`, so a crash before the UI thread resets its local CRDT can
     /// never reload the previous computer's replica under the new `host_id`.
     DeleteReplica,
-    /// Persist `snapshot` to `outbox.cbor` and only after `fsync` transmit any
-    /// `then_send` frames over connection `conn_id`.
-    SaveOutbox {
-        snapshot: Outbox,
-        then_send: Option<(u64, Vec<Up>)>,
-    },
+    /// Atomically persist `snapshot` to `outbox.cbor` (with `fsync`) and
+    /// report [`MachineEvent::OutboxSaved`] for `save`. Sends nothing: the
+    /// machine decides what to send once the save completes.
+    SaveOutbox { save: SaveId, snapshot: Outbox },
+    /// Transmit durable `ups`, in order, over live connection `conn_id`;
+    /// dropped if that connection is no longer the active one.
+    SendUps { conn_id: u64, ups: Vec<Up> },
+    /// Schedule [`MachineEvent::OutboxRetryReady`] after `delay`, to write
+    /// the outbox again after a failed save.
+    WaitSaveRetry { delay: Duration },
     /// Send an ephemeral read-only frame directly over live connection
     /// `conn_id` without touching `Outbox`.
     SendEphemeral { conn_id: u64, up: Up },
@@ -774,7 +805,6 @@ mod session_flow {
         DotContext,
         Down,
         FeedCursor,
-        Up,
         outbox::Outbox,
     };
     use statig::{
@@ -836,6 +866,8 @@ mod session_flow {
         pub(super) outbox: Outbox,
         pub(super) outs: Vec<RemoteOut>,
         pub(super) commands: Vec<DriverCommand>,
+        /// The outbox changed and must be written again.
+        pub(super) save: bool,
     }
 
     impl SessionContext {
@@ -866,17 +898,11 @@ mod session_flow {
                 self.outs.push(RemoteOut::PersistReplica);
             }
             self.outbox.acknowledge(&paired.executed);
-            let pending: Vec<Up> = self.outbox.pending().collect();
-            let then_send =
-                (!pending.is_empty()).then_some((paired.conn_id, pending));
             self.commands.push(DriverCommand::ActivatePairedConnection {
                 from,
                 conn_id: paired.conn_id,
             });
-            self.commands.push(DriverCommand::SaveOutbox {
-                snapshot: self.outbox.clone(),
-                then_send,
-            });
+            self.save = true;
             self.outs.push(RemoteOut::Pairing(PairingUpdate::Paired(
                 computer.clone(),
             )));
@@ -897,17 +923,11 @@ mod session_flow {
         fn on_connected(
             &mut self,
             credentials: &Credentials,
-            conn_id: u64,
             executed: &DotContext,
         ) {
             let computer = computer_of(credentials);
             self.outbox.acknowledge(executed);
-            let pending: Vec<Up> = self.outbox.pending().collect();
-            let then_send = (!pending.is_empty()).then_some((conn_id, pending));
-            self.commands.push(DriverCommand::SaveOutbox {
-                snapshot: self.outbox.clone(),
-                then_send,
-            });
+            self.save = true;
             self.outs
                 .push(RemoteOut::Pairing(PairingUpdate::Connected(computer)));
             self.outs.push(unsent_changed());
@@ -972,10 +992,7 @@ mod session_flow {
         ) -> Result<(), String> {
             if let Down::Ack { up } = down {
                 self.outbox.taken(up);
-                self.commands.push(DriverCommand::SaveOutbox {
-                    snapshot: self.outbox.clone(),
-                    then_send: None,
-                });
+                self.save = true;
                 self.outs.push(unsent_changed());
                 return Ok(());
             }
@@ -1142,7 +1159,7 @@ mod session_flow {
                     }
                     *failures = 0;
                     *retry_queued = false;
-                    context.on_connected(credentials, *conn_id, executed);
+                    context.on_connected(credentials, executed);
                     Transition(SessionState::connected(
                         credentials.clone(),
                         0,
@@ -1379,6 +1396,49 @@ use self::{
 // Composed Sans-IO RemoteMachine
 // ---------------------------------------------------------------------------
 
+/// What the machine knows of the outbox on disk and on the wire: which
+/// saves are in flight, how far stored snapshots reach, and how far the
+/// active connection was sent.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct OutboxDurability {
+    /// The last [`SaveId`] handed out.
+    issued: u64,
+    /// Saves not yet completed, with the [`newest_pending`] of their snapshot.
+    in_flight: BTreeMap<SaveId, u64>,
+    /// Every request numbered up to this is in a stored snapshot.
+    durable_last: u64,
+    /// `(conn_id, id)`: the highest request sent on that connection.
+    sent: Option<(u64, u64)>,
+    /// Consecutive failed saves (`0` after a save succeeds).
+    failures: u32,
+    /// A [`DriverCommand::WaitSaveRetry`] timer is running.
+    retry_waiting: bool,
+}
+
+impl OutboxDurability {
+    fn stored(last: u64) -> Self {
+        Self {
+            durable_last: last,
+            ..Self::default()
+        }
+    }
+
+    /// Every request numbered up to this is in a stored snapshot.
+    pub fn durable_last(&self) -> u64 {
+        self.durable_last
+    }
+
+    /// Saves handed to the driver and not yet reported.
+    pub fn in_flight(&self) -> usize {
+        self.in_flight.len()
+    }
+
+    /// Consecutive failed saves.
+    pub fn failures(&self) -> u32 {
+        self.failures
+    }
+}
+
 /// Synchronous, toolkit-free `statig` state machine coordinating the phone
 /// remote's pairing flow, session connection/retry lifecycle, and durable
 /// [`Outbox`].
@@ -1389,6 +1449,7 @@ pub struct RemoteMachine {
     /// Times this session sent each waiting request, by number: what
     /// tells the person which request the computer keeps refusing.
     sends: std::collections::BTreeMap<u64, u32>,
+    durability: OutboxDurability,
     pairing: StateMachine<PairingFlow>,
     session: StateMachine<SessionFlow>,
 }
@@ -1402,15 +1463,18 @@ impl std::fmt::Debug for RemoteMachine {
             .field("session_gen", &self.session.inner().generation)
             .field("session_state", self.session.state())
             .field("outbox_len", &self.outbox.len())
+            .field("durability", &self.durability)
             .finish()
     }
 }
 
 impl RemoteMachine {
-    /// Creates an unpaired [`RemoteMachine`] with no active session.
+    /// Creates an unpaired [`RemoteMachine`] with no active session, taking
+    /// `outbox` as already stored (as loaded from `outbox.cbor`).
     pub fn new(phone_name: impl Into<String>, outbox: Outbox) -> Self {
         Self {
             phone_name: phone_name.into(),
+            durability: OutboxDurability::stored(newest_pending(&outbox)),
             outbox,
             sends: std::collections::BTreeMap::new(),
             pairing: PairingFlow::default().state_machine(),
@@ -1449,19 +1513,15 @@ impl RemoteMachine {
             )));
         }
 
+        let unsent = outbox.len();
+        let mut machine = Self::new(phone_name.clone(), outbox);
         if switched {
             step.commands.push(DriverCommand::DeleteReplica);
-            step.commands.push(DriverCommand::SaveOutbox {
-                snapshot: outbox.clone(),
-                then_send: None,
-            });
+            machine.request_save(&mut step);
             step.outs.push(RemoteOut::PersistReplica);
         }
+        step.outs.push(RemoteOut::PhoneName(phone_name));
 
-        let unsent = outbox.len();
-        step.outs.push(RemoteOut::PhoneName(phone_name.clone()));
-
-        let mut machine = Self::new(phone_name, outbox);
         match credentials {
             Some(credentials) => {
                 step.outs.push(RemoteOut::Pairing(PairingUpdate::Reaching {
@@ -1479,6 +1539,7 @@ impl RemoteMachine {
                 step.outs.push(RemoteOut::StartPairing(PairStep::Welcome));
             }
         }
+        machine.flush(&mut step);
         machine.settle(&mut step);
 
         (machine, step)
@@ -1512,6 +1573,11 @@ impl RemoteMachine {
     /// Durable outbox tracking unacknowledged requests and stable [`ReplicaId`].
     pub fn outbox(&self) -> &Outbox {
         &self.outbox
+    }
+
+    /// What the machine knows of stored and sent outbox requests.
+    pub fn durability(&self) -> &OutboxDurability {
+        &self.durability
     }
 
     /// Active paired [`Credentials`], if paired.
@@ -1581,11 +1647,7 @@ impl RemoteMachine {
     /// waiting, and fills in its outbox updates with what waits now.
     fn settle(&mut self, step: &mut MachineStep) {
         for command in &step.commands {
-            if let DriverCommand::SaveOutbox {
-                then_send: Some((_, frames)),
-                ..
-            } = command
-            {
+            if let DriverCommand::SendUps { ups: frames, .. } = command {
                 for frame in frames {
                     if let Up::Up { id, .. } = frame {
                         *self.sends.entry(*id).or_default() += 1;
@@ -1597,9 +1659,19 @@ impl RemoteMachine {
         self.sends.retain(|id, _| {
             outbox.entries().any(|(waiting, _)| waiting == *id)
         });
-        let changed = step.outs.iter().any(|out| {
+        let sent = step
+            .commands
+            .iter()
+            .any(|command| matches!(command, DriverCommand::SendUps { .. }));
+        let mut changed = step.outs.iter().any(|out| {
             matches!(out, RemoteOut::Pairing(PairingUpdate::Unsent(_)))
         });
+        if sent && !changed {
+            // Sends are counted when stored requests go out, which may be
+            // a step after they were made: tell the outbox view the counts.
+            step.outs.push(unsent_changed());
+            changed = true;
+        }
         if changed {
             let waiting = self.waiting();
             for out in &mut step.outs {
@@ -1646,10 +1718,7 @@ impl RemoteMachine {
                     }
                     PairRequest::Discard(id) => {
                         if self.outbox.discard(id) {
-                            step.commands.push(DriverCommand::SaveOutbox {
-                                snapshot: self.outbox.clone(),
-                                then_send: None,
-                            });
+                            self.request_save(&mut step);
                         }
                         step.outs.push(unsent_changed());
                     }
@@ -1677,10 +1746,7 @@ impl RemoteMachine {
                 step.commands.push(DriverCommand::DeleteCredentials);
                 step.commands.push(DriverCommand::DeleteReplica);
                 self.outbox.taken(u64::MAX);
-                step.commands.push(DriverCommand::SaveOutbox {
-                    snapshot: self.outbox.clone(),
-                    then_send: None,
-                });
+                self.request_save(&mut step);
                 step.outs.push(RemoteOut::ResetCrdt);
                 step.outs.push(RemoteOut::PersistReplica);
                 step.outs.push(unsent_changed());
@@ -1744,8 +1810,96 @@ impl RemoteMachine {
             MachineEvent::SessionRetryReady { from } => {
                 self.run_session(&SessionInput::RetryReady { from }, &mut step);
             }
+            MachineEvent::OutboxSaved { save, result } => {
+                self.on_saved(save, result, &mut step);
+            }
+            MachineEvent::OutboxRetryReady => {
+                self.durability.retry_waiting = false;
+                if self.durability.failures > 0
+                    && self.durability.in_flight.is_empty()
+                {
+                    self.request_save(&mut step);
+                }
+            }
         }
+        self.flush(&mut step);
         step
+    }
+
+    /// Hands the current outbox to the driver to store.
+    fn request_save(&mut self, step: &mut MachineStep) {
+        self.durability.issued += 1;
+        let save = SaveId(self.durability.issued);
+        self.durability
+            .in_flight
+            .insert(save, newest_pending(&self.outbox));
+        step.commands.push(DriverCommand::SaveOutbox {
+            save,
+            snapshot: self.outbox.clone(),
+        });
+    }
+
+    /// Settles every save up to `save`; a completion for no save in flight
+    /// (duplicated, or covered by a newer one) changes nothing.
+    fn on_saved(
+        &mut self,
+        save: SaveId,
+        result: Result<(), String>,
+        step: &mut MachineStep,
+    ) {
+        let Some(&last) = self.durability.in_flight.get(&save) else {
+            return;
+        };
+        self.durability.in_flight.retain(|id, _| *id > save);
+        match result {
+            Ok(()) => {
+                self.durability.durable_last =
+                    self.durability.durable_last.max(last);
+                self.durability.failures = 0;
+            }
+            Err(error) => {
+                self.durability.failures += 1;
+                if self.durability.failures == 1 {
+                    step.outs.push(RemoteOut::Alert {
+                        title: "Could not save a change on this phone".into(),
+                        message: format!(
+                            "heiko keeps it and tries again before sending \
+                             it: {error}"
+                        ),
+                    });
+                }
+                if !self.durability.retry_waiting {
+                    self.durability.retry_waiting = true;
+                    step.commands.push(DriverCommand::WaitSaveRetry {
+                        delay: retry_backoff(self.durability.failures),
+                    });
+                }
+            }
+        }
+    }
+
+    /// Sends, on the active connection, every stored request it was not
+    /// sent yet, in order. Stops at the first request not stored, so no
+    /// later one overtakes it.
+    fn flush(&mut self, step: &mut MachineStep) {
+        let Some(conn_id) = self.active_connection() else {
+            return;
+        };
+        let floor = match self.durability.sent {
+            Some((sent_conn, through)) if sent_conn == conn_id => through,
+            _ => 0,
+        };
+        let durable = self.durability.durable_last;
+        let ups: Vec<Up> = self
+            .outbox
+            .pending()
+            .filter(|up| up.id().is_some_and(|id| id > floor && id <= durable))
+            .collect();
+        let through = ups.iter().filter_map(Up::id).max().unwrap_or(floor);
+        self.durability.sent = Some((conn_id, through));
+        if !ups.is_empty() {
+            step.commands.push(DriverCommand::SendUps { conn_id, ups });
+        }
     }
 
     fn run_pairing(
@@ -1775,11 +1929,15 @@ impl RemoteMachine {
             outbox,
             outs: Vec::new(),
             commands: Vec::new(),
+            save: false,
         };
         self.session.handle_with_context(input, &mut ctx);
         self.outbox = ctx.outbox;
         step.outs.extend(ctx.outs);
         step.commands.extend(ctx.commands);
+        if ctx.save {
+            self.request_save(step);
+        }
     }
 
     fn queue_up(
@@ -1806,14 +1964,8 @@ impl RemoteMachine {
             }
             return;
         }
-        let frame = self.outbox.push(body);
-        let then_send = self
-            .active_connection()
-            .map(|conn_id| (conn_id, vec![frame]));
-        step.commands.push(DriverCommand::SaveOutbox {
-            snapshot: self.outbox.clone(),
-            then_send,
-        });
+        self.outbox.push(body);
+        self.request_save(step);
         if emit_unsent {
             step.outs.push(unsent_changed());
         }
