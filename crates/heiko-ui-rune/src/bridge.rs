@@ -415,25 +415,24 @@ impl RuneAppBridge {
         }
         let processed = incoming.len();
 
+        let mut outgoing_ups = Vec::new();
         for out in incoming {
             match out {
                 RemoteOut::PhoneName(name) => {
                     self.workspace.fields.phone_name.set_text(name);
                 }
                 RemoteOut::RestoreReplica(replica) => {
-                    let update = HostUpdate::Snapshot(Box::new(replica.synced));
-                    let applied = self.workspace.apply(&update, now_nanos);
-                    outgoing.extend(applied.events);
+                    outgoing.extend(
+                        self.workspace.restore_replica(*replica, now_nanos),
+                    );
                 }
                 RemoteOut::RestoreClassA(class_a) => {
-                    let update =
-                        HostUpdate::ClassADelta(Box::new(class_a.state));
-                    let applied = self.workspace.apply(&update, now_nanos);
-                    outgoing.extend(applied.events);
+                    outgoing.extend(
+                        self.workspace.restore_class_a(*class_a, now_nanos),
+                    );
                 }
                 RemoteOut::ResetCrdt => {
-                    self.workspace.synced.crdt = Default::default();
-                    self.workspace.sync_composer_draft();
+                    self.workspace.reset_replica();
                 }
                 RemoteOut::StartPairing(step) => {
                     outgoing.extend(self.workspace.navigate(Route::Pair(step)));
@@ -451,11 +450,37 @@ impl RuneAppBridge {
                     let applied = self.workspace.apply(&update, now_nanos);
                     outgoing.extend(applied.events);
                 }
-                RemoteOut::RootHeartbeat(_)
-                | RemoteOut::MerkleReply { .. }
-                | RemoteOut::MerklePut { .. } => {}
+                RemoteOut::RootHeartbeat(root) => {
+                    outgoing_ups
+                        .extend(self.workspace.reconcile_heartbeat(&root));
+                }
+                RemoteOut::MerkleReply { domain, answers } => {
+                    let applied = self
+                        .workspace
+                        .apply_merkle_reply(domain, &answers, now_nanos);
+                    outgoing.extend(applied.events);
+                    outgoing_ups.extend(applied.ups);
+                    if applied.mutated {
+                        self.needs_replica_persist = true;
+                        channels
+                            .events_tx
+                            .save_replica(self.workspace.persisted_replica());
+                    }
+                }
+                RemoteOut::MerklePut {
+                    domain,
+                    entries,
+                    deleted,
+                } => {
+                    outgoing.extend(self.workspace.apply_merkle_put(
+                        domain, entries, &deleted, now_nanos,
+                    ));
+                }
                 RemoteOut::PersistReplica => {
                     self.needs_replica_persist = true;
+                    channels
+                        .events_tx
+                        .save_replica(self.workspace.persisted_replica());
                 }
                 RemoteOut::Alert { title, message } => {
                     self.alerts.push((title, message));
@@ -465,6 +490,9 @@ impl RuneAppBridge {
 
         for event in outgoing {
             channels.events_tx.send(event);
+        }
+        for up in outgoing_ups {
+            channels.events_tx.send_up(up);
         }
         self.remote = Some(channels);
         self.sync_shell();

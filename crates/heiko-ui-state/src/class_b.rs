@@ -405,6 +405,20 @@ pub struct PersistedReplica {
 }
 
 impl PersistedReplica {
+    /// Creates a versioned [`PersistedReplica`] snapshot.
+    pub fn new(
+        hlc: HlcClock,
+        synced: Synced,
+        views: BTreeMap<ViewKey, Built>,
+    ) -> Self {
+        Self {
+            version: REPLICA_FORMAT_VERSION,
+            hlc,
+            synced,
+            views,
+        }
+    }
+
     /// Loads `replica.cbor` from `dir`, keeping its clock's time under a
     /// fresh replica id ([`HlcClock::with_fresh_replica`]): the phone may
     /// have minted and sent dots after this file was last written. Returns

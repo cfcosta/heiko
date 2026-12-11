@@ -30,7 +30,9 @@ rune = { workspace = true, features = ["tooling"] }
 
 [dev-dependencies]
 hegeltest.workspace = true
+heiko-crdt.workspace = true
 qrcode.workspace = true
+serde_json.workspace = true
 tempfile.workspace = true
 
 [target.'cfg(target_os = "android")'.dependencies]

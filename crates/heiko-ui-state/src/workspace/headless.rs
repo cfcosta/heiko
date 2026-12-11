@@ -14,8 +14,17 @@ use std::{
 };
 
 use heiko_agent::{event::RunEvent, tool::RunId};
-use heiko_crdt::dot::{HlcClock, ReplicaId};
-use heiko_ui_plugin::{ProjectId, UiEvent, points::SetupAt};
+use heiko_crdt::{
+    dot::{DotContext, HlcClock, ReplicaId},
+    merkle::{NibblePrefix, NodeSummary, RootDigest},
+    sync::Domain,
+};
+use heiko_ui_plugin::{
+    ProjectId,
+    UiEvent,
+    points::SetupAt,
+    wire::{Built, ViewKey},
+};
 
 use super::{
     AddTo,
@@ -31,8 +40,10 @@ use super::{
 };
 use crate::{
     attention::{Attention, Facts, Status as AttentionStatus},
-    class_a::COMPOSER_DRAFT_PLUGIN,
+    class_a::{COMPOSER_DRAFT_PLUGIN, ClassAState, PersistedClassA},
+    class_b::{ClassBMerkle, PersistedReplica},
     pairing::{PairRequest, PairStep, Pairing},
+    phones::PhoneUp,
     project_workspace::{
         ProjectWorkspaceIntent,
         ProjectWorkspaceSnapshot,
@@ -419,10 +430,24 @@ pub struct Applied {
     pub events: Vec<WorkspaceEvent>,
 }
 
+/// Output of applying a host [`HostUpdate::MerkleReply`] on a phone workspace.
+#[derive(Debug, Default)]
+pub struct MerkleReplyApplied {
+    /// Follow-up [`PhoneUp::MerkleProbe`] / [`PhoneUp::MerkleFetch`] messages
+    /// to send back to the host.
+    pub ups: Vec<PhoneUp>,
+    /// Derived [`WorkspaceEvent`]s produced when stale local keys were pruned.
+    pub events: Vec<WorkspaceEvent>,
+    /// Whether pruning stale keys mutated local replica state.
+    pub mutated: bool,
+}
+
 /// The workspace's state without a toolkit (see the module's docs).
 pub struct HeadlessWorkspace {
     /// What every interface of one heiko shows alike.
     pub synced: Synced,
+    /// Cached ADR 0046 plugin views replicated from the host (Class B `views`).
+    pub views: BTreeMap<ViewKey, Built>,
     /// Each run's resume and steering flow, which [`Synced`]'s reducers
     /// move.
     flows: RunFlows,
@@ -464,6 +489,7 @@ impl HeadlessWorkspace {
     pub fn new(replica: ReplicaId) -> Self {
         let mut workspace = Self {
             synced: Synced::default(),
+            views: BTreeMap::new(),
             flows: RunFlows::default(),
             hlc: HlcClock::new(replica),
             route: Route::inbox(),
@@ -506,6 +532,190 @@ impl HeadlessWorkspace {
     /// The replica id this device's Class A edits carry.
     pub fn replica(&self) -> ReplicaId {
         self.hlc.replica()
+    }
+
+    /// This device's monotonic hybrid logical clock.
+    pub fn hlc(&self) -> &HlcClock {
+        &self.hlc
+    }
+
+    /// Snapshots this workspace into a [`PersistedReplica`] for atomic CBOR
+    /// persistence (`replica.cbor`).
+    pub fn persisted_replica(&self) -> PersistedReplica {
+        PersistedReplica::new(self.hlc, self.synced.clone(), self.views.clone())
+    }
+
+    /// Restores a persisted offline phone replica (`replica.cbor`), replacing
+    /// the workspace's HLC clock, synced state, and cached plugin views, then
+    /// re-projecting projects and the collaborative composer draft.
+    pub fn restore_replica(
+        &mut self,
+        replica: PersistedReplica,
+        now: u64,
+    ) -> Vec<WorkspaceEvent> {
+        let PersistedReplica {
+            hlc, synced, views, ..
+        } = replica;
+        self.hlc = hlc;
+        self.synced = Synced::default();
+        self.flows = RunFlows::default();
+        self.views = views;
+        self.run_ui = RunUiTable::default();
+        self.open_projects.clear();
+        self.project = None;
+        self.project_workspace_views.clear();
+        self.fields.composer.clear();
+        self.composer_draft_shown.clear();
+        self.composer_draft_key_loaded = None;
+        self.apply(&HostUpdate::Snapshot(Box::new(synced)), now)
+            .events
+    }
+
+    /// Restores persisted Class A CRDT state and HLC clock (cold start without
+    /// `replica.cbor`), replacing `hlc` and `synced.crdt`.
+    pub fn restore_class_a(
+        &mut self,
+        class_a: PersistedClassA,
+        now: u64,
+    ) -> Vec<WorkspaceEvent> {
+        let PersistedClassA { state, hlc, .. } = class_a;
+        self.hlc = hlc;
+        self.synced.crdt = ClassAState::new();
+        self.composer_draft_shown.clear();
+        self.composer_draft_key_loaded = None;
+        self.apply(&HostUpdate::ClassADelta(Box::new(state)), now)
+            .events
+    }
+
+    /// Resets all host-bound replicated state (Class A CRDT, Class B synced
+    /// state and cached plugin views, composer draft, and causal HLC clock)
+    /// when forgetting or switching paired computers.
+    pub fn reset_replica(&mut self) {
+        self.synced = Synced::default();
+        self.flows = RunFlows::default();
+        self.hlc = HlcClock::new(ReplicaId::random());
+        self.views.clear();
+        self.run_ui = RunUiTable::default();
+        self.open_projects.clear();
+        self.project = None;
+        self.project_workspace_views.clear();
+        self.fields.composer.clear();
+        self.composer_draft_shown.clear();
+        self.composer_draft_key_loaded = None;
+        self.sync_composer_draft();
+    }
+
+    /// Computes this phone workspace's BLAKE3 [`RootDigest`] over Class A CRDT
+    /// state and the three Class B Merkle domains (`catalog`, `runs`, `views`).
+    pub fn root_digest(&self) -> RootDigest {
+        ClassBMerkle::from_synced(&self.synced, &self.views)
+            .root_digest(&self.synced.crdt, &DotContext::new())
+    }
+
+    /// Compares this workspace's local [`RootDigest`] against a host
+    /// `RootHeartbeat` and returns any [`PhoneUp`] anti-entropy requests
+    /// needed to repair drifted Class A or Class B domains.
+    pub fn reconcile_heartbeat(&self, host_root: &RootDigest) -> Vec<PhoneUp> {
+        let local_root = self.root_digest();
+        let mut ups = Vec::new();
+        if local_root.crdt_state != host_root.crdt_state {
+            ups.push(PhoneUp::SyncClassA(Box::new(self.synced.crdt.clone())));
+        }
+        if local_root.catalog != host_root.catalog {
+            ups.push(PhoneUp::MerkleProbe {
+                domain: Domain::Catalog,
+                prefixes: vec![NibblePrefix::root()],
+            });
+        }
+        if local_root.runs != host_root.runs {
+            ups.push(PhoneUp::MerkleProbe {
+                domain: Domain::Runs,
+                prefixes: vec![NibblePrefix::root()],
+            });
+        }
+        if local_root.views != host_root.views {
+            ups.push(PhoneUp::MerkleProbe {
+                domain: Domain::Views,
+                prefixes: vec![NibblePrefix::root()],
+            });
+        }
+        ups
+    }
+
+    /// Processes a host `MerkleReply` batch against this workspace's local
+    /// `ClassBMerkle`, pruning deleted keys immediately and returning follow-up
+    /// `MerkleProbe` / `MerkleFetch` requests.
+    pub fn apply_merkle_reply(
+        &mut self,
+        domain: Domain,
+        answers: &[(NibblePrefix, NodeSummary)],
+        now: u64,
+    ) -> MerkleReplyApplied {
+        let mut merkle = ClassBMerkle::from_synced(&self.synced, &self.views);
+        let step = heiko_crdt::sync::reconcile_merkle_reply(
+            merkle.map_mut(domain),
+            answers,
+        );
+        let mut out = MerkleReplyApplied::default();
+        if !step.deleted_keys.is_empty() {
+            out.mutated = true;
+            out.events = self.apply_merkle_domain(domain, &merkle, now);
+        }
+        if !step.next_probes.is_empty() {
+            out.ups.push(PhoneUp::MerkleProbe {
+                domain,
+                prefixes: step.next_probes,
+            });
+        }
+        if !step.fetch_keys.is_empty() {
+            out.ups.push(PhoneUp::MerkleFetch {
+                domain,
+                keys: step.fetch_keys,
+            });
+        }
+        out
+    }
+
+    /// Applies authoritative host leaf entries and deletions from `MerklePut`
+    /// to this workspace's Class B state.
+    pub fn apply_merkle_put(
+        &mut self,
+        domain: Domain,
+        entries: Vec<(Vec<u8>, Vec<u8>)>,
+        deleted: &[Vec<u8>],
+        now: u64,
+    ) -> Vec<WorkspaceEvent> {
+        let mut merkle = ClassBMerkle::from_synced(&self.synced, &self.views);
+        merkle.apply_put(domain, entries, deleted);
+        self.apply_merkle_domain(domain, &merkle, now)
+    }
+
+    fn apply_merkle_domain(
+        &mut self,
+        domain: Domain,
+        merkle: &ClassBMerkle,
+        now: u64,
+    ) -> Vec<WorkspaceEvent> {
+        match domain {
+            Domain::Views => {
+                if let Ok(views) = merkle.views_map() {
+                    self.views = views;
+                }
+                Vec::new()
+            }
+            Domain::Catalog | Domain::Runs => {
+                match merkle.to_synced(self.synced.crdt.clone()) {
+                    Ok(rebuilt) => {
+                        self.apply(
+                            &HostUpdate::Snapshot(Box::new(rebuilt)),
+                            now,
+                        )
+                        .events
+                    }
+                    Err(_) => Vec::new(),
+                }
+            }
+        }
     }
 
     /// The replies of `run` the person has not seen: the run's pill.
@@ -674,6 +884,11 @@ impl HeadlessWorkspace {
                         diff_key.clone(),
                         diff.clone(),
                     );
+            }
+            HostUpdate::Views { answers } => {
+                for (key, built) in answers {
+                    self.views.insert(key.clone(), built.clone());
+                }
             }
             _ => {}
         }

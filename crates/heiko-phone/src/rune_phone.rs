@@ -31,6 +31,7 @@ use heiko_ui_rune::{
 use heiko_ui_state::{
     models::ModelChoice,
     pairing::{PairRequest, PairStep, PairingUpdate},
+    phones::PhoneUp,
     remote::{
         Platform,
         RemoteChannels,
@@ -66,6 +67,7 @@ pub struct PhoneRuneState {
     pub connection_status: String,
     pub last_scanned_code: Option<String>,
     pub last_alert: Option<(String, String)>,
+    pending_ups: Vec<PhoneUp>,
     remote: Option<PhoneRemote>,
 }
 
@@ -86,6 +88,7 @@ impl PhoneRuneState {
             connection_status: "Not paired".to_owned(),
             last_scanned_code: None,
             last_alert: None,
+            pending_ups: Vec::new(),
             remote: None,
         }
     }
@@ -103,6 +106,7 @@ impl PhoneRuneState {
             connection_status: "Connected".to_owned(),
             last_scanned_code: None,
             last_alert: None,
+            pending_ups: Vec::new(),
             remote: None,
         }
     }
@@ -203,6 +207,39 @@ impl PhoneRuneState {
         }
     }
 
+    /// Forgets the currently paired computer on the attached remote driver,
+    /// deleting credentials and persisted replica state.
+    pub fn forget(&self) {
+        if let Some(remote) = &self.remote {
+            remote.events_tx.forget();
+        }
+    }
+
+    /// Drains any outbound anti-entropy [`PhoneUp`] requests produced while
+    /// unconnected (when connected, [`Self::apply_remote_out`] forwards them
+    /// immediately to the attached [`RemoteEventsTx`]).
+    pub fn take_pending_ups(&mut self) -> Vec<PhoneUp> {
+        std::mem::take(&mut self.pending_ups)
+    }
+
+    fn emit_ups(&mut self, ups: Vec<PhoneUp>) {
+        if let Some(remote) = &self.remote {
+            for up in ups {
+                remote.events_tx.send_up(up);
+            }
+        } else {
+            self.pending_ups.extend(ups);
+        }
+    }
+
+    fn persist_replica(&self) {
+        if let Some(remote) = &self.remote {
+            let replica =
+                self.shell.with_workspace(|ws| ws.persisted_replica());
+            remote.events_tx.save_replica(replica);
+        }
+    }
+
     /// Drains all pending [`RemoteOut`] updates from `RemoteChannels::updates_rx`
     /// and forwards any queued [`WorkspaceEvent`]s / [`ShellCommand`]s to
     /// `RemoteChannels::events_tx`.
@@ -269,19 +306,64 @@ impl PhoneRuneState {
                 true
             }
             RemoteOut::ResetCrdt => {
+                self.paired_computer = None;
+                self.shell.composer_images.clear();
                 self.shell.update_workspace(|ws| {
-                    ws.synced.runs.clear();
+                    ws.reset_replica();
                     ((), Vec::new())
                 });
-                self.shell.inbox.clear();
                 true
             }
-            RemoteOut::RestoreReplica(_)
-            | RemoteOut::RestoreClassA(_)
-            | RemoteOut::RootHeartbeat(_)
-            | RemoteOut::MerkleReply { .. }
-            | RemoteOut::MerklePut { .. }
-            | RemoteOut::PersistReplica => false,
+            RemoteOut::RestoreReplica(replica) => {
+                self.shell.update_workspace(|ws| {
+                    let events = ws.restore_replica(*replica, now);
+                    ((), events)
+                });
+                true
+            }
+            RemoteOut::RestoreClassA(class_a) => {
+                self.shell.update_workspace(|ws| {
+                    let events = ws.restore_class_a(*class_a, now);
+                    ((), events)
+                });
+                true
+            }
+            RemoteOut::RootHeartbeat(root) => {
+                let ups = self
+                    .shell
+                    .with_workspace(|ws| ws.reconcile_heartbeat(&root));
+                let any = !ups.is_empty();
+                self.emit_ups(ups);
+                any
+            }
+            RemoteOut::MerkleReply { domain, answers } => {
+                let (ups, mutated) = self.shell.update_workspace(|ws| {
+                    let applied = ws.apply_merkle_reply(domain, &answers, now);
+                    ((applied.ups, applied.mutated), applied.events)
+                });
+                if mutated {
+                    self.persist_replica();
+                }
+                let any_ups = !ups.is_empty();
+                self.emit_ups(ups);
+                mutated || any_ups
+            }
+            RemoteOut::MerklePut {
+                domain,
+                entries,
+                deleted,
+            } => {
+                self.shell.update_workspace(|ws| {
+                    let events =
+                        ws.apply_merkle_put(domain, entries, &deleted, now);
+                    ((), events)
+                });
+                true
+            }
+            RemoteOut::PersistReplica => {
+                self.persist_replica();
+                false
+            }
         }
     }
 
@@ -885,5 +967,934 @@ mod tests {
             })
         });
         phone2.stop();
+    }
+
+    fn test_replica_id(seed: u8) -> heiko_crdt::dot::ReplicaId {
+        let mut bytes = [0u8; 16];
+        bytes[0] = seed;
+        bytes[15] = seed.wrapping_add(1);
+        heiko_crdt::dot::ReplicaId::from_bytes(bytes)
+    }
+
+    fn test_run(
+        id: &str,
+        title: &str,
+        text: &str,
+    ) -> heiko_ui_state::view::RunView {
+        let mut run = heiko_ui_state::view::RunView::new(
+            AgentRunId(id.into()),
+            title,
+            "coder",
+            "model-a",
+        );
+        run.items
+            .push(heiko_ui_state::view::Item::Text(text.into()));
+        run
+    }
+
+    fn test_view_key(name: &str) -> heiko_ui_plugin::wire::ViewKey {
+        heiko_ui_plugin::wire::ViewKey {
+            view: heiko_ui_plugin::wire::View::Point {
+                point: name.into(),
+                at: heiko_ui_plugin::wire::AtKey::Run {
+                    run: AgentRunId("r-view".into()),
+                },
+            },
+            layout: heiko_ui_plugin::wire::Layout::of(true, 390.),
+        }
+    }
+
+    fn test_built_view(
+        plugin: &str,
+        text: &str,
+    ) -> heiko_ui_plugin::wire::Built {
+        heiko_ui_plugin::wire::Built::Outs {
+            outs: vec![heiko_ui_plugin::wire::Contributed {
+                plugin: plugin.to_owned(),
+                out: heiko_ui_plugin::wire::WireOut::Node(Box::new(
+                    heiko_ui_plugin::tree::Node::text(text),
+                )),
+            }],
+        }
+    }
+
+    fn test_computer(
+        name: &str,
+        addr: &str,
+        fp_byte: u8,
+    ) -> heiko_ui_state::pairing::Computer {
+        heiko_ui_state::pairing::Computer {
+            name: name.to_owned(),
+            address: addr.parse().expect("valid address"),
+            fingerprint: heiko_remote::Fingerprint([fp_byte; 32]),
+            via: None,
+        }
+    }
+
+    /// Reconciles `phone` against an in-process authoritative host (`host_synced`,
+    /// `host_views`) via `RootHeartbeat` -> `SyncClassA` / `MerkleProbe` /
+    /// `MerkleFetch` -> `ClassADelta` / `MerkleReply` / `MerklePut`.
+    fn run_in_process_reconciliation(
+        phone: &mut PhoneRuneState,
+        host_synced: &mut heiko_ui_state::workspace::Synced,
+        host_views: &std::collections::BTreeMap<
+            heiko_ui_plugin::wire::ViewKey,
+            heiko_ui_plugin::wire::Built,
+        >,
+    ) -> usize {
+        use heiko_crdt::{dot::DotContext, store::JoinSemilattice as _};
+        use heiko_ui_state::class_b::ClassBMerkle;
+
+        let host_merkle = ClassBMerkle::from_synced(host_synced, host_views);
+        let host_root =
+            host_merkle.root_digest(&host_synced.crdt, &DotContext::new());
+        phone.apply_remote_out(RemoteOut::RootHeartbeat(host_root));
+
+        let mut rounds = 0usize;
+        loop {
+            let ups = phone.take_pending_ups();
+            if ups.is_empty() {
+                break;
+            }
+            rounds += 1;
+            assert!(
+                rounds <= 32,
+                "Merkle/ClassA reconciliation did not converge within 32 rounds"
+            );
+            for up in ups {
+                match up {
+                    PhoneUp::SyncClassA(phone_crdt) => {
+                        host_synced.crdt.join(*phone_crdt);
+                        host_synced.crdt.project_ui(&mut host_synced.ui_state);
+                        host_synced
+                            .crdt
+                            .project_closed(&mut host_synced.closed);
+                        host_synced
+                            .crdt
+                            .project_hidden(&mut host_synced.catalog);
+                        host_synced.crdt.project_model_settings(
+                            &mut host_synced.catalog.models.settings,
+                        );
+                        phone.apply_remote_out(RemoteOut::Host(
+                            HostUpdate::ClassADelta(Box::new(
+                                host_synced.crdt.clone(),
+                            )),
+                        ));
+                    }
+                    PhoneUp::MerkleProbe { domain, prefixes } => {
+                        let merkle =
+                            ClassBMerkle::from_synced(host_synced, host_views);
+                        let answers = merkle.answer_probe(domain, &prefixes);
+                        phone.apply_remote_out(RemoteOut::MerkleReply {
+                            domain,
+                            answers,
+                        });
+                    }
+                    PhoneUp::MerkleFetch { domain, keys } => {
+                        let merkle =
+                            ClassBMerkle::from_synced(host_synced, host_views);
+                        let (entries, deleted) =
+                            merkle.answer_fetch(domain, &keys);
+                        phone.apply_remote_out(RemoteOut::MerklePut {
+                            domain,
+                            entries,
+                            deleted,
+                        });
+                    }
+                    PhoneUp::Event(_) | PhoneUp::Name(_) => {}
+                }
+            }
+        }
+        rounds
+    }
+
+    #[test]
+    fn restore_replica_and_restore_class_a_preserve_identity_clock_and_content()
+    {
+        use heiko_crdt::dot::HlcClock;
+        use heiko_ui_state::{
+            class_a::{COMPOSER_DRAFT_PLUGIN, ClassAState, PersistedClassA},
+            class_b::PersistedReplica,
+            workspace::Synced,
+        };
+
+        // 1. RestoreClassA restores replica identity, HLC clock, and Class A state.
+        let mut phone = PhoneRuneState::new("Pixel 9");
+        let id_a = test_replica_id(11);
+        let mut hlc_a = HlcClock::new(id_a);
+        let stamp_a = hlc_a.tick(50_000);
+        let mut crdt_a = ClassAState::new();
+        crdt_a.set_ui(
+            COMPOSER_DRAFT_PLUGIN,
+            "draft.new",
+            Some(serde_json::json!("Draft from ClassA")),
+            id_a,
+            stamp_a,
+        );
+        let persisted_a = PersistedClassA {
+            version: heiko_ui_state::class_a::FORMAT_VERSION,
+            state: crdt_a,
+            hlc: hlc_a,
+        };
+        assert!(
+            phone.apply_remote_out(RemoteOut::RestoreClassA(Box::new(
+                persisted_a
+            )))
+        );
+        phone.shell.navigate_workspace(Route::NewRun);
+        phone.shell.with_workspace(|ws| {
+            assert_eq!(ws.replica(), id_a);
+            assert!(ws.hlc().last() >= hlc_a.last());
+            assert_eq!(
+                ws.synced
+                    .crdt
+                    .draft_value(COMPOSER_DRAFT_PLUGIN, "draft.new"),
+                Some(Some("Draft from ClassA"))
+            );
+        });
+        assert_eq!(phone.shell.composer_text(), "Draft from ClassA");
+
+        // 2. RestoreReplica replaces identity, HLC, synced runs/drafts, and views.
+        let id_b = test_replica_id(22);
+        let mut hlc_b = HlcClock::new(id_b);
+        let stamp_b = hlc_b.tick(90_000);
+        let mut synced = Synced::default();
+        synced
+            .runs
+            .push(test_run("r-restored", "Restored", "offline body"));
+        synced.crdt.set_ui(
+            COMPOSER_DRAFT_PLUGIN,
+            "draft.new",
+            Some(serde_json::json!("Draft from Replica")),
+            id_b,
+            stamp_b,
+        );
+        synced.crdt.project_ui(&mut synced.ui_state);
+        let mut views = std::collections::BTreeMap::new();
+        views.insert(
+            test_view_key("home"),
+            test_built_view("heiko-test", "cached view"),
+        );
+        let replica = PersistedReplica::new(hlc_b, synced, views.clone());
+
+        assert!(
+            phone
+                .apply_remote_out(RemoteOut::RestoreReplica(Box::new(replica)))
+        );
+        phone.shell.with_workspace(|ws| {
+            assert_eq!(ws.replica(), id_b);
+            assert!(ws.hlc().last() >= hlc_b.last());
+            assert_eq!(ws.synced.runs.len(), 1);
+            assert_eq!(ws.synced.runs[0].id, AgentRunId("r-restored".into()));
+            assert_eq!(ws.views, views);
+        });
+        assert_eq!(phone.shell.runs.len(), 1);
+        assert_eq!(phone.shell.runs[0].id, "r-restored");
+        assert_eq!(phone.shell.composer_text(), "Draft from Replica");
+    }
+
+    #[test]
+    fn live_phone_persists_durable_updates_and_restores_offline_on_reopen() {
+        use heiko_crdt::dot::HlcClock;
+        use heiko_ui_state::{
+            class_a::COMPOSER_DRAFT_PLUGIN,
+            class_b::PersistedReplica,
+            workspace::Synced,
+        };
+
+        let dir = tempfile::tempdir().expect("tempdir");
+        let make_platform = || Platform {
+            dir: dir.path().to_path_buf(),
+            scan: Arc::new(|| Ok(None)),
+            name: "Pixel 9".to_owned(),
+        };
+
+        // Session 1: boot live phone adapter, receive durable snapshot + draft + view,
+        // honor PersistReplica, and close cleanly.
+        let mut phone =
+            PhoneRuneState::connect(make_platform()).expect("connect 1");
+        let host_replica = test_replica_id(42);
+        let mut host_hlc = HlcClock::new(host_replica);
+        let stamp = host_hlc.tick(123_456);
+        let mut synced = Synced::default();
+        synced
+            .runs
+            .push(test_run("r-offline", "Offline Run", "hello offline"));
+        synced.crdt.set_ui(
+            COMPOSER_DRAFT_PLUGIN,
+            "draft.new",
+            Some(serde_json::json!("Persisted offline draft")),
+            host_replica,
+            stamp,
+        );
+        synced.crdt.project_ui(&mut synced.ui_state);
+        let view_key = test_view_key("summary");
+        let built = test_built_view("heiko-test", "offline widget");
+
+        phone.apply_remote_out(RemoteOut::Host(HostUpdate::Snapshot(
+            Box::new(synced),
+        )));
+        phone.apply_remote_out(RemoteOut::Host(HostUpdate::Views {
+            answers: vec![(view_key.clone(), built.clone())],
+        }));
+        phone.apply_remote_out(RemoteOut::PersistReplica);
+        let saved_hlc_time = phone.shell.with_workspace(|ws| ws.hlc().last());
+        phone.stop();
+
+        // Confirm `replica.cbor` was persisted to the bound host's storage dir.
+        let on_disk = PersistedReplica::load(dir.path())
+            .expect("replica.cbor must be written on PersistReplica");
+        assert_eq!(on_disk.synced.runs.len(), 1);
+        assert_eq!(on_disk.synced.runs[0].id, AgentRunId("r-offline".into()));
+        assert_eq!(
+            on_disk
+                .synced
+                .crdt
+                .draft_value(COMPOSER_DRAFT_PLUGIN, "draft.new"),
+            Some(Some("Persisted offline draft"))
+        );
+        assert_eq!(on_disk.views.get(&view_key), Some(&built));
+        assert!(
+            (on_disk.hlc.last().millis, on_disk.hlc.last().logical)
+                >= (saved_hlc_time.millis, saved_hlc_time.logical)
+        );
+
+        // Session 2: reopen completely offline and assert saved content + monotonic
+        // clock + replica identity are restored from `replica.cbor`.
+        let mut reopened =
+            PhoneRuneState::connect(make_platform()).expect("connect 2");
+        reopened.shell.navigate_workspace(Route::NewRun);
+        reopened.shell.with_workspace(|ws| {
+            assert_eq!(ws.synced.runs.len(), 1);
+            assert_eq!(ws.synced.runs[0].id, AgentRunId("r-offline".into()));
+            assert_eq!(
+                ws.synced
+                    .crdt
+                    .draft_value(COMPOSER_DRAFT_PLUGIN, "draft.new"),
+                Some(Some("Persisted offline draft"))
+            );
+            assert_eq!(ws.views.get(&view_key), Some(&built));
+            assert!(
+                (ws.hlc().last().millis, ws.hlc().last().logical)
+                    >= (saved_hlc_time.millis, saved_hlc_time.logical)
+            );
+        });
+        assert_eq!(reopened.shell.runs.len(), 1);
+        assert_eq!(reopened.shell.runs[0].id, "r-offline");
+        assert_eq!(reopened.shell.composer_text(), "Persisted offline draft");
+        reopened.stop();
+    }
+
+    #[test]
+    fn reset_crdt_clears_previous_host_on_switch_and_forget_while_same_host_merges()
+     {
+        use heiko_crdt::dot::{DotContext, HlcClock};
+        use heiko_ui_state::{
+            class_a::COMPOSER_DRAFT_PLUGIN,
+            class_b::ClassBMerkle,
+            workspace::Synced,
+        };
+
+        let mut phone = PhoneRuneState::new("Pixel 9");
+        phone.shell.navigate_workspace(Route::NewRun);
+
+        // Pair with Host A and populate distinctive draft, UI state, run, view,
+        // and a high causal timestamp.
+        phone.apply_remote_out(RemoteOut::Pairing(PairingUpdate::Paired(
+            test_computer("host-A", "100.64.0.1:7443", 0xAA),
+        )));
+        let id_a = test_replica_id(1);
+        let mut hlc_a = HlcClock::new(id_a);
+        let stamp_a = hlc_a.tick(999_000_000);
+        let mut synced_a = Synced::default();
+        synced_a
+            .runs
+            .push(test_run("run-A", "Host A Run", "from host A"));
+        synced_a.crdt.set_ui(
+            COMPOSER_DRAFT_PLUGIN,
+            "draft.new",
+            Some(serde_json::json!("Host A secret draft")),
+            id_a,
+            stamp_a,
+        );
+        synced_a.crdt.set_ui(
+            "plugin-a",
+            "mode",
+            Some(serde_json::json!("alpha")),
+            id_a,
+            stamp_a,
+        );
+        synced_a.crdt.project_ui(&mut synced_a.ui_state);
+
+        phone.apply_remote_out(RemoteOut::Host(HostUpdate::Snapshot(
+            Box::new(synced_a.clone()),
+        )));
+        phone.apply_remote_out(RemoteOut::Host(HostUpdate::Views {
+            answers: vec![(
+                test_view_key("a-view"),
+                test_built_view("plugin-a", "A"),
+            )],
+        }));
+        assert_eq!(phone.shell.composer_text(), "Host A secret draft");
+        assert_eq!(phone.shell.runs.len(), 1);
+
+        // Same-host reconnect (no ResetCrdt): phone retains & merges its state
+        // with Host A's next snapshot.
+        let mut synced_a_reconnect = Synced::default();
+        synced_a_reconnect.runs.push(test_run(
+            "run-A",
+            "Host A Run",
+            "from host A",
+        ));
+        synced_a_reconnect.runs.push(test_run(
+            "run-A2",
+            "Host A Second",
+            "second",
+        ));
+        phone.apply_remote_out(RemoteOut::Host(HostUpdate::Snapshot(
+            Box::new(synced_a_reconnect),
+        )));
+        assert_eq!(phone.shell.composer_text(), "Host A secret draft");
+        assert_eq!(phone.shell.runs.len(), 2);
+        phone.shell.with_workspace(|ws| {
+            assert_eq!(
+                ws.synced.ui_state.get("plugin-a", "mode"),
+                Some(&serde_json::json!("alpha"))
+            );
+        });
+
+        // Switch from Host A to Host B: RemoteMachine emits ResetCrdt before B's snapshot.
+        let replica_before_reset =
+            phone.shell.with_workspace(|ws| ws.replica());
+        phone.apply_remote_out(RemoteOut::ResetCrdt);
+        phone.shell.with_workspace(|ws| {
+            assert!(ws.synced.runs.is_empty());
+            assert!(ws.synced.crdt.is_empty());
+            assert_eq!(ws.synced.ui_state.get("plugin-a", "mode"), None);
+            assert!(ws.views.is_empty());
+            assert_ne!(ws.replica(), replica_before_reset);
+            assert_eq!(ws.hlc().last().millis, 0);
+        });
+        assert!(phone.shell.runs.is_empty());
+        assert!(phone.shell.inbox.is_empty());
+        assert_eq!(phone.shell.composer_text(), "");
+        assert_eq!(phone.paired_computer, None);
+
+        // Host B sends its first snapshot with a MUCH LOWER HLC timestamp (100).
+        // If Host A's CRDT or HLC had survived, Host A's timestamp 999_000_000
+        // would have overwritten Host B's draft!
+        phone.apply_remote_out(RemoteOut::Pairing(PairingUpdate::Paired(
+            test_computer("host-B", "100.64.0.2:7443", 0xBB),
+        )));
+        let id_b = test_replica_id(2);
+        let mut hlc_b = HlcClock::new(id_b);
+        let stamp_b = hlc_b.tick(100);
+        let mut synced_b = Synced::default();
+        synced_b
+            .runs
+            .push(test_run("run-B", "Host B Run", "from host B"));
+        synced_b.crdt.set_ui(
+            COMPOSER_DRAFT_PLUGIN,
+            "draft.new",
+            Some(serde_json::json!("Host B clean draft")),
+            id_b,
+            stamp_b,
+        );
+        synced_b.crdt.set_ui(
+            "plugin-b",
+            "mode",
+            Some(serde_json::json!("beta")),
+            id_b,
+            stamp_b,
+        );
+        synced_b.crdt.project_ui(&mut synced_b.ui_state);
+        phone.apply_remote_out(RemoteOut::Host(HostUpdate::Snapshot(
+            Box::new(synced_b.clone()),
+        )));
+
+        // Phone UI shows ONLY B's state; A is completely absent.
+        assert_eq!(phone.shell.composer_text(), "Host B clean draft");
+        assert_eq!(phone.shell.runs.len(), 1);
+        assert_eq!(phone.shell.runs[0].id, "run-B");
+        phone.shell.with_workspace(|ws| {
+            assert_eq!(ws.synced.ui_state.get("plugin-a", "mode"), None);
+            assert_eq!(
+                ws.synced.ui_state.get("plugin-b", "mode"),
+                Some(&serde_json::json!("beta"))
+            );
+            assert!(ws.views.is_empty());
+        });
+
+        // Outgoing reconciliation (`PhoneUp::SyncClassA`) also contains ZERO A state.
+        let mut empty_b_root = ClassBMerkle::from_synced(
+            &synced_b,
+            &std::collections::BTreeMap::new(),
+        )
+        .root_digest(
+            &heiko_ui_state::class_a::ClassAState::new(),
+            &DotContext::new(),
+        );
+        empty_b_root.crdt_state = [0u8; 32]; // force crdt mismatch
+        phone.apply_remote_out(RemoteOut::RootHeartbeat(empty_b_root));
+        let ups = phone.take_pending_ups();
+        let sync_crdt = ups
+            .into_iter()
+            .find_map(|up| match up {
+                PhoneUp::SyncClassA(state) => Some(*state),
+                _ => None,
+            })
+            .expect("heartbeat mismatch must emit SyncClassA");
+        assert_eq!(
+            sync_crdt.draft_value(COMPOSER_DRAFT_PLUGIN, "draft.new"),
+            Some(Some("Host B clean draft"))
+        );
+        assert!(
+            !sync_crdt
+                .ui
+                .iter()
+                .any(|((plugin, _), _)| plugin == "plugin-a"),
+            "Host A plugin state leaked into outgoing SyncClassA"
+        );
+    }
+
+    #[test]
+    fn live_phone_forget_wipes_persisted_replica_and_state_across_reopen() {
+        use heiko_crdt::dot::HlcClock;
+        use heiko_ui_state::{
+            class_a::COMPOSER_DRAFT_PLUGIN,
+            workspace::Synced,
+        };
+
+        let dir = tempfile::tempdir().expect("tempdir");
+        let make_platform = || Platform {
+            dir: dir.path().to_path_buf(),
+            scan: Arc::new(|| Ok(None)),
+            name: "Pixel 9".to_owned(),
+        };
+
+        let mut phone =
+            PhoneRuneState::connect(make_platform()).expect("connect 1");
+        let id_a = test_replica_id(7);
+        let mut hlc_a = HlcClock::new(id_a);
+        let stamp = hlc_a.tick(50_000);
+        let mut synced = Synced::default();
+        synced
+            .runs
+            .push(test_run("run-forget", "Before Forget", "secret"));
+        synced.crdt.set_ui(
+            COMPOSER_DRAFT_PLUGIN,
+            "draft.new",
+            Some(serde_json::json!("Secret draft before forget")),
+            id_a,
+            stamp,
+        );
+        synced.crdt.project_ui(&mut synced.ui_state);
+        phone.apply_remote_out(RemoteOut::Host(HostUpdate::Snapshot(
+            Box::new(synced),
+        )));
+        phone.apply_remote_out(RemoteOut::PersistReplica);
+
+        // Trigger Forget on the live driver and wait until ResetCrdt + Welcome arrive.
+        phone.forget();
+        poll_until(&mut phone, |p| {
+            p.shell.runs.is_empty()
+                && p.shell.with_workspace(|ws| {
+                    ws.synced.crdt.is_empty()
+                        && ws.route() == &Route::Pair(PairStep::Welcome)
+                })
+        });
+        phone.stop();
+
+        // Reopening offline must NOT resurrect any of Host A's state.
+        let mut reopened =
+            PhoneRuneState::connect(make_platform()).expect("connect 2");
+        reopened.shell.navigate_workspace(Route::NewRun);
+        reopened.shell.with_workspace(|ws| {
+            assert!(ws.synced.runs.is_empty());
+            assert!(ws.synced.crdt.is_empty());
+        });
+        assert_eq!(reopened.shell.composer_text(), "");
+        reopened.stop();
+    }
+
+    #[test]
+    fn heartbeat_and_merkle_reconciliation_repairs_class_a_and_class_b_drift() {
+        use heiko_crdt::dot::{DotContext, HlcClock};
+        use heiko_ui_state::{
+            class_a::COMPOSER_DRAFT_PLUGIN,
+            class_b::ClassBMerkle,
+            workspace::Synced,
+        };
+
+        let mut phone = PhoneRuneState::new("Pixel 9");
+        phone.shell.navigate_workspace(Route::NewRun);
+
+        // Start in sync with Host on an initial snapshot.
+        let host_id = test_replica_id(1);
+        let mut host_hlc = HlcClock::new(host_id);
+        let mut host_synced = Synced::default();
+        host_synced.catalog.projects.push(
+            heiko_ui_state::catalog::Project::new("proj-1", "Project 1", []),
+        );
+        host_synced
+            .runs
+            .push(test_run("r-keep", "Original Title", "v1"));
+        host_synced
+            .runs
+            .push(test_run("r-stale", "Will Be Deleted", "old"));
+        let mut host_views = std::collections::BTreeMap::new();
+        let vk_keep = test_view_key("v-keep");
+        let vk_stale = test_view_key("v-stale");
+        host_views.insert(vk_keep.clone(), test_built_view("p1", "v1"));
+        host_views.insert(vk_stale.clone(), test_built_view("p1", "stale"));
+
+        phone.apply_remote_out(RemoteOut::Host(HostUpdate::Snapshot(
+            Box::new(host_synced.clone()),
+        )));
+        phone.apply_remote_out(RemoteOut::Host(HostUpdate::Views {
+            answers: host_views
+                .iter()
+                .map(|(k, v)| (k.clone(), v.clone()))
+                .collect(),
+        }));
+
+        // Confirm matching heartbeat emits ZERO anti-entropy requests.
+        let initial_root = ClassBMerkle::from_synced(&host_synced, &host_views)
+            .root_digest(&host_synced.crdt, &DotContext::new());
+        phone.apply_remote_out(RemoteOut::RootHeartbeat(initial_root));
+        assert!(phone.take_pending_ups().is_empty());
+
+        // Inject drift across ALL 4 domains without sending live updates or reconnecting:
+        // 1. Class A: host sets draft + plugin UI; phone ALSO makes a local Class A edit.
+        let s1 = host_hlc.tick(10_000);
+        host_synced.crdt.set_ui(
+            COMPOSER_DRAFT_PLUGIN,
+            "draft.new.proj-1",
+            Some(serde_json::json!("Host drifted draft")),
+            host_id,
+            s1,
+        );
+        host_synced.crdt.project_ui(&mut host_synced.ui_state);
+        phone.shell.update_workspace(|ws| {
+            let phone_id = ws.replica();
+            let phone_stamp =
+                heiko_crdt::dot::HlcClock::new(phone_id).tick(12_000);
+            ws.synced.crdt.set_ui(
+                "phone-plugin",
+                "pin",
+                Some(serde_json::json!(true)),
+                phone_id,
+                phone_stamp,
+            );
+            ws.synced.crdt.project_ui(&mut ws.synced.ui_state);
+            ((), Vec::new())
+        });
+
+        // 2. Class B Catalog: host adds a new project.
+        host_synced.catalog.projects.push(
+            heiko_ui_state::catalog::Project::new("proj-2", "Project 2", []),
+        );
+
+        // 3. Class B Runs: host deletes `r-stale`, edits `r-keep`, adds `r-missed`.
+        host_synced
+            .runs
+            .retain(|r| r.id != AgentRunId("r-stale".into()));
+        host_synced.runs[0].title = "Updated Title".to_owned();
+        host_synced.runs.push(test_run(
+            "r-missed",
+            "Missed Run",
+            "missed body",
+        ));
+
+        // 4. Class B Views: host deletes `vk_stale` and adds `vk_new`.
+        host_views.remove(&vk_stale);
+        let vk_new = test_view_key("v-new");
+        host_views.insert(vk_new.clone(), test_built_view("p2", "fresh"));
+
+        // Run production heartbeat + Merkle reconciliation loop on `PhoneRuneState`.
+        let rounds = run_in_process_reconciliation(
+            &mut phone,
+            &mut host_synced,
+            &host_views,
+        );
+        assert!(rounds >= 1);
+
+        // Verify ALL 4 reconciled domains match the host's root digest bit-for-bit!
+        let final_host_root =
+            ClassBMerkle::from_synced(&host_synced, &host_views)
+                .root_digest(&host_synced.crdt, &DotContext::new());
+        let final_phone_root =
+            phone.shell.with_workspace(|ws| ws.root_digest());
+        assert_eq!(final_phone_root.crdt_state, final_host_root.crdt_state);
+        assert_eq!(final_phone_root.catalog, final_host_root.catalog);
+        assert_eq!(final_phone_root.runs, final_host_root.runs);
+        assert_eq!(final_phone_root.views, final_host_root.views);
+
+        // Bidirectional Class A merge: host received phone's local edit AND phone
+        // received host's drifted draft.
+        assert_eq!(
+            host_synced.ui_state.get("phone-plugin", "pin"),
+            Some(&serde_json::json!(true))
+        );
+        assert_eq!(phone.shell.composer_text(), "Host drifted draft");
+        assert_eq!(phone.shell.projects.len(), 2);
+        assert_eq!(phone.shell.runs.len(), 2);
+        assert!(phone.shell.runs.iter().any(|r| r.id == "r-missed"));
+        assert!(!phone.shell.runs.iter().any(|r| r.id == "r-stale"));
+        phone.shell.with_workspace(|ws| {
+            assert!(ws.views.contains_key(&vk_new));
+            assert!(!ws.views.contains_key(&vk_stale));
+        });
+
+        // A follow-up heartbeat now emits ZERO anti-entropy requests.
+        phone.apply_remote_out(RemoteOut::RootHeartbeat(final_host_root));
+        assert!(phone.take_pending_ups().is_empty());
+    }
+
+    #[hegel::test(test_cases = 80)]
+    fn phone_rune_state_replica_lifecycle_and_reconciliation_model(
+        tc: hegel::TestCase,
+    ) {
+        use std::collections::BTreeMap;
+
+        use hegel::generators as gs;
+        use heiko_crdt::dot::{DotContext, HlcClock};
+        use heiko_ui_state::{
+            class_a::COMPOSER_DRAFT_PLUGIN,
+            class_b::{ClassBMerkle, PersistedReplica},
+            workspace::Synced,
+        };
+
+        struct HostModel {
+            id: heiko_crdt::dot::ReplicaId,
+            hlc: HlcClock,
+            synced: Synced,
+            views: BTreeMap<
+                heiko_ui_plugin::wire::ViewKey,
+                heiko_ui_plugin::wire::Built,
+            >,
+            tag: &'static str,
+        }
+
+        impl HostModel {
+            fn new(seed: u8, tag: &'static str) -> Self {
+                let id = test_replica_id(seed);
+                Self {
+                    id,
+                    hlc: HlcClock::new(id),
+                    synced: Synced::default(),
+                    views: BTreeMap::new(),
+                    tag,
+                }
+            }
+        }
+
+        let dir = tempfile::tempdir().expect("tempdir");
+        let mut hosts = [HostModel::new(1, "A"), HostModel::new(2, "B")];
+        let mut active_host: usize = 0;
+        let mut phone = PhoneRuneState::new("Pixel 9");
+        phone.shell.navigate_workspace(Route::NewRun);
+
+        let steps = tc.draw(gs::integers::<usize>().min_value(3).max_value(18));
+        let mut clock_ns = 1_000u64;
+
+        for step_idx in 0..steps {
+            clock_ns += 100;
+            let op = tc.draw(gs::integers::<u8>().max_value(6));
+            match op {
+                // 0: Mutate active host's runs & optionally drop live update (creating drift).
+                0 => {
+                    let host = &mut hosts[active_host];
+                    let slot = tc.draw(gs::integers::<u8>().max_value(3));
+                    let run_id = format!("{}-r{slot}", host.tag);
+                    let remove = tc.draw(gs::booleans());
+                    if remove {
+                        host.synced.runs.retain(|r| r.id.0.as_ref() != run_id);
+                    } else {
+                        let body = format!("body-{}-{step_idx}", host.tag);
+                        host.synced.runs.retain(|r| r.id.0.as_ref() != run_id);
+                        host.synced
+                            .runs
+                            .push(test_run(&run_id, &run_id, &body));
+                    }
+                    let deliver_live = tc.draw(gs::booleans());
+                    if deliver_live {
+                        phone.apply_remote_out(RemoteOut::Host(
+                            HostUpdate::Snapshot(Box::new(host.synced.clone())),
+                        ));
+                    }
+                }
+                // 1: Mutate active host's Class A draft & plugin UI (optionally dropped).
+                1 => {
+                    let host = &mut hosts[active_host];
+                    let stamp = host.hlc.tick(clock_ns);
+                    let draft = format!("draft-{}-{step_idx}", host.tag);
+                    host.synced.crdt.set_ui(
+                        COMPOSER_DRAFT_PLUGIN,
+                        "draft.new",
+                        Some(serde_json::json!(draft)),
+                        host.id,
+                        stamp,
+                    );
+                    host.synced.crdt.set_ui(
+                        format!("plugin-{}", host.tag),
+                        "k",
+                        Some(serde_json::json!(step_idx)),
+                        host.id,
+                        stamp,
+                    );
+                    host.synced.crdt.project_ui(&mut host.synced.ui_state);
+                    let deliver_live = tc.draw(gs::booleans());
+                    if deliver_live {
+                        phone.apply_remote_out(RemoteOut::Host(
+                            HostUpdate::ClassADelta(Box::new(
+                                host.synced.crdt.clone(),
+                            )),
+                        ));
+                    }
+                }
+                // 2: Mutate active host's Class B views (optionally dropped).
+                2 => {
+                    let host = &mut hosts[active_host];
+                    let slot = tc.draw(gs::integers::<u8>().max_value(2));
+                    let key = test_view_key(&format!("{}-v{slot}", host.tag));
+                    if tc.draw(gs::booleans()) {
+                        host.views.remove(&key);
+                    } else {
+                        host.views.insert(
+                            key.clone(),
+                            test_built_view(
+                                "heiko-test",
+                                &format!("v-{}-{step_idx}", host.tag),
+                            ),
+                        );
+                        if tc.draw(gs::booleans()) {
+                            phone.apply_remote_out(RemoteOut::Host(
+                                HostUpdate::Views {
+                                    answers: vec![(
+                                        key.clone(),
+                                        host.views[&key].clone(),
+                                    )],
+                                },
+                            ));
+                        }
+                    }
+                }
+                // 3: Heartbeat + Merkle & Class A reconciliation must converge all 4 domains.
+                3 => {
+                    let host = &mut hosts[active_host];
+                    run_in_process_reconciliation(
+                        &mut phone,
+                        &mut host.synced,
+                        &host.views,
+                    );
+                    let host_root =
+                        ClassBMerkle::from_synced(&host.synced, &host.views)
+                            .root_digest(&host.synced.crdt, &DotContext::new());
+                    let phone_root =
+                        phone.shell.with_workspace(|ws| ws.root_digest());
+                    assert_eq!(phone_root.crdt_state, host_root.crdt_state);
+                    assert_eq!(phone_root.catalog, host_root.catalog);
+                    assert_eq!(phone_root.runs, host_root.runs);
+                    assert_eq!(phone_root.views, host_root.views);
+                }
+                // 4: Persist replica to disk and reopen offline via RestoreReplica.
+                4 => {
+                    let before_root =
+                        phone.shell.with_workspace(|ws| ws.root_digest());
+                    let before_hlc =
+                        phone.shell.with_workspace(|ws| ws.hlc().last());
+                    let persisted =
+                        phone.shell.with_workspace(|ws| ws.persisted_replica());
+                    persisted.store(dir.path()).expect("store replica.cbor");
+
+                    let loaded = PersistedReplica::load(dir.path())
+                        .expect("load replica.cbor");
+                    let expected_replica_id = loaded.hlc.replica();
+                    let mut reopened = PhoneRuneState::new("Pixel 9");
+                    reopened.shell.navigate_workspace(Route::NewRun);
+                    reopened.apply_remote_out(RemoteOut::RestoreReplica(
+                        Box::new(loaded),
+                    ));
+                    reopened.shell.with_workspace(|ws| {
+                        assert_eq!(ws.replica(), expected_replica_id);
+                        assert!(
+                            (ws.hlc().last().millis, ws.hlc().last().logical)
+                                >= (before_hlc.millis, before_hlc.logical)
+                        );
+                        let after_root = ws.root_digest();
+                        assert_eq!(
+                            after_root.crdt_state,
+                            before_root.crdt_state
+                        );
+                        assert_eq!(after_root.catalog, before_root.catalog);
+                        assert_eq!(after_root.runs, before_root.runs);
+                        assert_eq!(after_root.views, before_root.views);
+                    });
+                    phone = reopened;
+                }
+                // 5: Switch hosts (A <-> B) via ResetCrdt and verify zero leakage.
+                5 => {
+                    let prev_tag = hosts[active_host].tag;
+                    active_host = 1 - active_host;
+                    phone.apply_remote_out(RemoteOut::ResetCrdt);
+                    phone.shell.with_workspace(|ws| {
+                        assert!(ws.synced.runs.is_empty());
+                        assert!(ws.synced.crdt.is_empty());
+                        assert!(ws.views.is_empty());
+                        assert_eq!(ws.hlc().last().millis, 0);
+                    });
+                    let next = &hosts[active_host];
+                    phone.apply_remote_out(RemoteOut::Host(
+                        HostUpdate::Snapshot(Box::new(next.synced.clone())),
+                    ));
+                    phone.shell.with_workspace(|ws| {
+                        let leaked_plugin = format!("plugin-{prev_tag}");
+                        assert!(
+                            !ws.synced
+                                .crdt
+                                .ui
+                                .iter()
+                                .any(|((p, _), _)| p == &leaked_plugin),
+                            "previous host {prev_tag} CRDT leaked after ResetCrdt"
+                        );
+                        assert!(
+                            !ws.synced
+                                .runs
+                                .iter()
+                                .any(|r| r.id.0.starts_with(&format!("{prev_tag}-"))),
+                            "previous host {prev_tag} run leaked after ResetCrdt"
+                        );
+                    });
+                }
+                // 6: Same-host reconnect (Snapshot without ResetCrdt) retains local Class A.
+                _ => {
+                    let local_key = format!("local-{step_idx}");
+                    phone.shell.update_workspace(|ws| {
+                        let rid = ws.replica();
+                        let stamp = HlcClock::new(rid).tick(clock_ns + 50);
+                        ws.synced.crdt.set_ui(
+                            "phone-local",
+                            local_key.clone(),
+                            Some(serde_json::json!("kept")),
+                            rid,
+                            stamp,
+                        );
+                        ws.synced.crdt.project_ui(&mut ws.synced.ui_state);
+                        ((), Vec::new())
+                    });
+                    let host = &hosts[active_host];
+                    phone.apply_remote_out(RemoteOut::Host(
+                        HostUpdate::Snapshot(Box::new(host.synced.clone())),
+                    ));
+                    phone.shell.with_workspace(|ws| {
+                        assert_eq!(
+                            ws.synced.ui_state.get("phone-local", &local_key),
+                            Some(&serde_json::json!("kept"))
+                        );
+                    });
+                }
+            }
+        }
     }
 }
