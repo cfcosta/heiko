@@ -34,6 +34,11 @@ pub trait DotStore: Default + Clone + PartialEq {
         other: Self,
         other_ctx: &DotContext,
     );
+
+    /// Returns a store containing only the live dots of `self` that are absent
+    /// from `peer_ctx` (the live component of an Enes et al. §III.B minimum
+    /// delta).
+    fn filter_unseen(&self, peer_ctx: &DotContext) -> Self;
 }
 
 /// A set of live dots (building block for [`crate::types::AwSet`]).
@@ -73,6 +78,16 @@ impl DotStore for DotSet {
                 self.0.insert(dot);
             }
         }
+    }
+
+    fn filter_unseen(&self, peer_ctx: &DotContext) -> Self {
+        Self(
+            self.0
+                .iter()
+                .copied()
+                .filter(|dot| !peer_ctx.contains(*dot))
+                .collect(),
+        )
     }
 }
 
@@ -130,6 +145,16 @@ impl<V: Clone + PartialEq> DotStore for DotFun<V> {
             }
         }
     }
+
+    fn filter_unseen(&self, peer_ctx: &DotContext) -> Self {
+        Self(
+            self.0
+                .iter()
+                .filter(|(dot, _)| !peer_ctx.contains(**dot))
+                .map(|(&dot, value)| (dot, value.clone()))
+                .collect(),
+        )
+    }
 }
 
 /// Observed-remove map from key `K` to nested [`DotStore`] `V`.
@@ -178,6 +203,17 @@ impl<K: Ord + Clone, V: DotStore> DotStore for DotMap<K, V> {
             }
         }
     }
+
+    fn filter_unseen(&self, peer_ctx: &DotContext) -> Self {
+        let mut out = BTreeMap::new();
+        for (key, val) in &self.0 {
+            let filtered = val.filter_unseen(peer_ctx);
+            if !filtered.is_empty() {
+                out.insert(key.clone(), filtered);
+            }
+        }
+        Self(out)
+    }
 }
 
 /// A causal delta-state CRDT: `store` paired with its shared [`DotContext`].
@@ -193,6 +229,50 @@ pub struct Causal<S> {
 impl<S: DotStore> Causal<S> {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Returns the interval-compressed set of all live dots currently present
+    /// in `self.store`.
+    pub fn live_dots(&self) -> DotContext {
+        let mut live = DotContext::new();
+        self.store.collect_dots(&mut live);
+        live
+    }
+
+    /// Computes the Enes et al. (2019) §III.B **minimum delta** `Δ(self, peer)`
+    /// using both the peer's causal context (`peer_context`) and the peer's
+    /// live dot set (`peer_live`).
+    ///
+    /// Peer `DotContext` alone does not encode liveness: a live dot
+    /// `({d}, {d})` and a removed dot `(∅, {d})` have identical `DotContext`
+    /// `{d}` yet require different minimum deltas from a removed sender.
+    ///
+    /// Guarantees:
+    /// 1. Join preservation: `peer ⊔ Δ == peer ⊔ self`
+    /// 2. Bottom iff subsumed: `Δ == ⊥ ⟺ self ⊑ peer`
+    /// 3. Leastness: for every valid candidate `x` with `peer ⊔ x == peer ⊔ self`,
+    ///    `Δ ⊑ x`.
+    pub fn delta_since_state(
+        &self,
+        peer_context: &DotContext,
+        peer_live: &DotContext,
+    ) -> Self {
+        let store = self.store.filter_unseen(peer_context);
+        let mut context = DotContext::new();
+        store.collect_dots(&mut context);
+
+        let self_removed = self.context.difference(&self.live_dots());
+        let peer_removed = peer_context.difference(peer_live);
+        let needed_removed = self_removed.difference(&peer_removed);
+        context.join(&needed_removed);
+
+        Self { store, context }
+    }
+
+    /// Computes the Enes et al. (2019) §III.B **minimum delta** against
+    /// `peer`'s full lattice state.
+    pub fn delta_against(&self, peer: &Self) -> Self {
+        self.delta_since_state(&peer.context, &peer.live_dots())
     }
 }
 

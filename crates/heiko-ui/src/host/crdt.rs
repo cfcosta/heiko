@@ -4,7 +4,7 @@
 
 use heiko_crdt::{
     canonical,
-    dot::{Hlc, ReplicaId},
+    dot::{Hlc, ReplicaId, WallNanos},
     egwalker::DraftSlot,
     store::JoinSemilattice as _,
     types::CausalLwwMap,
@@ -12,11 +12,19 @@ use heiko_crdt::{
 use heiko_ui_plugin::UiEvent;
 use heiko_ui_state::{
     WorkspaceEvent,
-    class_a::{ClassAState, PersistedClassA, is_draft_key, now_nanos},
+    class_a::{ClassAState, PersistedClassA, is_draft_key, wall_nanos_at},
 };
 use serde_json::Value;
 
 use super::*;
+
+pub(crate) fn crdt_wall_nanos_at(time: std::time::SystemTime) -> WallNanos {
+    wall_nanos_at(time)
+}
+
+fn now_wall() -> WallNanos {
+    crdt_wall_nanos_at(std::time::SystemTime::now())
+}
 
 /// Joins an incoming causal delta into `persisted`, or mints a local CRDT
 /// delta via `fallback` when no causal delta accompanied the event.
@@ -27,21 +35,21 @@ fn merge_incoming(
 ) -> ClassAState {
     match incoming {
         Some((stamp, Some(delta))) => {
-            let now = now_nanos();
-            persisted.hlc.receive(stamp, now);
+            let now = now_wall();
+            persisted.hlc.receive_wall(stamp, now);
             if let Some(max) = delta.max_hlc() {
-                persisted.hlc.receive(max, now);
+                persisted.hlc.receive_wall(max, now);
             }
             persisted.state.join(delta.clone());
             delta
         }
         Some((stamp, None)) => {
-            persisted.hlc.receive(stamp, now_nanos());
+            persisted.hlc.receive_wall(stamp, now_wall());
             let replica = persisted.hlc.replica();
             fallback(&mut persisted.state, replica, stamp)
         }
         None => {
-            let stamp = persisted.hlc.tick(now_nanos());
+            let stamp = persisted.hlc.tick_wall(now_wall());
             let replica = persisted.hlc.replica();
             fallback(&mut persisted.state, replica, stamp)
         }
@@ -351,7 +359,7 @@ impl Host {
         let mut guard = self.crdt.lock().expect("not poisoned");
         let before = guard.state.root_hash();
         if let Some(max) = remote.max_hlc() {
-            guard.hlc.receive(max, now_nanos());
+            guard.hlc.receive_wall(max, now_wall());
         }
         guard.state.join(remote);
         let changed = guard.state.root_hash() != before;

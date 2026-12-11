@@ -19,7 +19,7 @@
 
 use std::{
     collections::{BTreeMap, HashSet},
-    time::{SystemTime, UNIX_EPOCH},
+    time::SystemTime,
 };
 
 use heiko_agent::tool::RunId;
@@ -50,6 +50,14 @@ pub fn is_draft_key(plugin: &str, key: &str) -> bool {
         && (key.ends_with(".draft") || key.starts_with("draft."))
 }
 
+pub use heiko_crdt::dot::WallNanos;
+
+/// Converts an injected [`SystemTime`] to the typed [`WallNanos`] unit used
+/// at every Class A / HLC boundary (desktop, host, headless, and phone).
+pub fn wall_nanos_at(time: SystemTime) -> WallNanos {
+    WallNanos::from_system_time(time)
+}
+
 /// Current wall-clock time in nanoseconds since UNIX epoch, used as the
 /// physical component of [`HlcClock::tick`] and [`HlcClock::receive`].
 ///
@@ -57,11 +65,7 @@ pub fn is_draft_key(plugin: &str, key: &str) -> bool {
 /// across disconnected devices without waiting, while fitting in `u64` until
 /// the year 2554.
 pub fn now_nanos() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |since| {
-            u64::try_from(since.as_nanos()).unwrap_or(u64::MAX)
-        })
+    WallNanos::now().as_nanos()
 }
 
 /// Extracts the LWW subkey for a keyed whole-state plugin record, if any.
@@ -84,6 +88,18 @@ pub fn plugin_record_key(_plugin: &str, body: &Value) -> Option<String> {
 /// Serializes natively as binary CBOR across both disk persistence
 /// (`crdt.cbor`, `replica.cbor`, `outbox.cbor`) and `heiko-remote` v4 frames,
 /// preserving non-string map keys (`ReplicaId`, `Dot`, tuples) directly.
+///
+/// ## Causal visibility contract
+/// - Over an in-order feed without gaps, or via covering-state reconciliation
+///   (`HostUpdate::Snapshot` and full-state `PhoneUp::SyncClassA` /
+///   `HostUpdate::ClassADelta`), every receiver-visible intermediate state is
+///   causally closed (Almeida–Shoker–Baquero §6.1 Prop. 2).
+/// - Individual single-mutation `HostUpdate::ClassADelta` frames are joined
+///   directly without causal-base buffering: if a gap or reordering delivers a
+///   later single-op delta before an earlier one, the receiver intentionally
+///   provides strong eventual consistency (temporarily observing the later
+///   write without its predecessor) until `RootHeartbeat` -> `SyncClassA`
+///   delivers a covering state and restores causal closure.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct ClassAState {
     pub ui: CausalLwwMap<(String, String), Option<Value>>,

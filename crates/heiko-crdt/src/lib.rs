@@ -13,7 +13,7 @@ pub mod sync;
 pub mod types;
 
 pub use canonical::{CanonicalError, Hash, ZERO_HASH};
-pub use dot::{Dot, DotContext, Hlc, HlcClock, ReplicaId};
+pub use dot::{Dot, DotContext, Hlc, HlcClock, ReplicaId, WallNanos};
 pub use egwalker::{ActiveDraft, DraftSlot, EgText, TextEvent, TextOpKind};
 pub use merkle::{MerkleMap, NibblePrefix, NodeSummary, RootDigest};
 pub use store::{Causal, DotFun, DotMap, DotSet, DotStore, JoinSemilattice};

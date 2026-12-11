@@ -214,10 +214,14 @@ impl HeadlessState {
     }
 }
 
+pub(crate) fn serve_wall_nanos_at(
+    time: std::time::SystemTime,
+) -> heiko_crdt::dot::WallNanos {
+    heiko_ui_state::class_a::wall_nanos_at(time)
+}
+
 fn now_nanos() -> u64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| u64::try_from(d.as_nanos()).unwrap_or(u64::MAX))
+    serve_wall_nanos_at(std::time::SystemTime::now()).as_nanos()
 }
 
 /// Spawns the pure-Tokio headless mirror loop driving `channels` and

@@ -122,8 +122,12 @@ impl<K: Ord + Clone, V: Clone + PartialEq> CausalLwwMap<K, V> {
         })
     }
 
-    /// Returns a minimal delta carrying only the live dots for `key` (empty
-    /// if `key` is absent).
+    /// Returns a live-entry delta carrying only the currently live dots for
+    /// `key` (empty if `key` is absent).
+    ///
+    /// Note: this is single-key live-entry extraction, not a minimum delta
+    /// against a peer's lattice state; use [`Self::delta_against`] or
+    /// [`Self::delta_since_state`] for Enes et al. §III.B minimum deltas.
     pub fn entry_delta(&self, key: &K) -> CausalLwwMapDelta<K, V> {
         let mut store = DotMap::default();
         let mut context = DotContext::new();
@@ -132,6 +136,22 @@ impl<K: Ord + Clone, V: Clone + PartialEq> CausalLwwMap<K, V> {
             store.0.insert(key.clone(), fun.clone());
         }
         Causal { store, context }
+    }
+
+    /// Computes the Enes et al. §III.B minimum delta against `peer`'s full
+    /// lattice state (using both `peer.context()` and `peer`'s live dots).
+    pub fn delta_against(&self, peer: &Self) -> CausalLwwMapDelta<K, V> {
+        self.inner.delta_against(&peer.inner)
+    }
+
+    /// Computes the Enes et al. §III.B minimum delta given a peer's causal
+    /// context and live dot set.
+    pub fn delta_since_state(
+        &self,
+        peer_context: &DotContext,
+        peer_live: &DotContext,
+    ) -> CausalLwwMapDelta<K, V> {
+        self.inner.delta_since_state(peer_context, peer_live)
     }
 
     /// Wraps a delta into a standalone [`CausalLwwMap`] value.
@@ -264,6 +284,22 @@ impl<T: Ord + Clone> AwSet<T> {
             store: DotMap::default(),
             context: delta_ctx,
         }
+    }
+
+    /// Computes the Enes et al. §III.B minimum delta against `peer`'s full
+    /// lattice state (using both `peer.context()` and `peer`'s live dots).
+    pub fn delta_against(&self, peer: &Self) -> AwSetDelta<T> {
+        self.inner.delta_against(&peer.inner)
+    }
+
+    /// Computes the Enes et al. §III.B minimum delta given a peer's causal
+    /// context and live dot set.
+    pub fn delta_since_state(
+        &self,
+        peer_context: &DotContext,
+        peer_live: &DotContext,
+    ) -> AwSetDelta<T> {
+        self.inner.delta_since_state(peer_context, peer_live)
     }
 
     /// Wraps a delta into a standalone [`AwSet`] value.

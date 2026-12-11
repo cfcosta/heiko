@@ -98,10 +98,18 @@ State-based CRDTs_, ICDE 2019):
     HLC).
   - `AwSet<T>` (`DotMap<T, DotSet>`): Observed-remove add-wins set for
     `hidden_repos` (with host invariant "at least one listed repo stays").
-  - **Optimal Join-Decomposition Deltas:** Given local state $A$ and
-    peer context $C_B$, `delta_since(&C_B)` computes the minimal delta
-    $\Delta(A, C_B) = \bigsqcup \{ y \in \Downarrow A \mid y \not\sqsubseteq C_B \}$
-    directly from current state without fragile fixed-size delta rings.
+  - **Minimum Join-Decomposition Deltas (Enes et al. §III.B):** A peer's
+    `DotContext` alone does **not** encode dot liveness — a live dot
+    $(\{d\}, \{d\})$ and a removed dot $(\emptyset, \{d\})$ share the exact
+    same `DotContext` $\{d\}$ yet require different minimum deltas from a
+    removed sender (nonempty removal delta vs. $\bot$). Consequently,
+    `Causal::delta_against(&peer)` / `Causal::delta_since_state(&peer_ctx, &peer_live)`
+    computes the true least join-preserving delta
+    $\Delta_{\min}(A, B) = \bigsqcup \{ y \in \Downarrow A \mid y \not\sqsubseteq B \}$
+    against the peer's **lattice state** (both dot coverage and liveness).
+    On the wire, `SyncClassA` anti-entropy intentionally exchanges full
+    `ClassAState` values (conservative, non-minimum, sound) while live
+    single-mutation updates emit mutator deltas (`HostUpdate::ClassADelta`).
 - **Collaborative Draft Text (`DraftSlot` / Eg-walker):** Draft keys
   in `ClassAState.drafts` use `heiko_crdt::egwalker::DraftSlot` (an
   Eg-walker collaborative text CRDT with explicit clear-epoch handling)
@@ -182,6 +190,17 @@ acknowledges execution.
 2. **Class A Reconciliation (`SyncClassA`):** Bidirectional causal
    CRDT merges reconcile `ui_state`, `drafts`, `closed`, `models`,
    `hidden_repos`, and plugin records with `HlcClock` monotonicity.
+   - **Causal visibility vs. strong eventual consistency:** Over an
+     in-order feed without gaps, or via covering-state reconciliation
+     (`HostUpdate::Snapshot` and full-state `PhoneUp::SyncClassA` /
+     `HostUpdate::ClassADelta`), every receiver-visible intermediate
+     state is causally closed (Almeida–Shoker–Baquero §6.1 Prop. 2).
+     Individual single-mutation `HostUpdate::ClassADelta` frames are not
+     causally buffered on the receiver: if a transport gap or out-of-order
+     delivery applies a later single-op delta before an earlier one, the
+     receiver temporarily observes strong eventual consistency (the later
+     key without the earlier one) until `RootHeartbeat` triggers
+     full-state `SyncClassA` reconciliation and restores causal closure.
 3. **Class C Intents:** Phone replays intents from `outbox.cbor` with
    `counter > executed_intents[phone]`; host executes each once and
    persists `ExecutedIntents` in `phones.cbor` before acknowledging.
@@ -215,9 +234,11 @@ acknowledges execution.
 ## Verification
 
 - **Algebraic CRDT laws (Hegel):** Commutativity, associativity,
-  idempotence, delta-equivalence ($A \sqcup \Delta(B, C_A) = A \sqcup B$),
-  `DotContext` compaction equivalence, zero-tombstone steady state, and
-  `Hlc` monotonicity across backwards wall-clock jumps.
+  idempotence, Enes et al. §III.B minimum-delta soundness/bottom/leastness
+  against full peer lattice state ($B \sqcup \Delta_{\min}(A, B) = B \sqcup A$),
+  independent observed-remove history-oracle equivalence, `DotContext`
+  compaction equivalence, zero-tombstone steady state, and Kulkarni Fig. 5
+  `Hlc` happened-before monotonicity across backwards wall-clock jumps.
 - **BLAKE3 Merkle proofs (Hegel):** Permutation invariance of
   `MerkleMap` root hashes, bit-for-bit equivalence of `ChunkTree`
   (`blake3::hazmat`) with `blake3::hash(...)`, and $O(k \log N)$

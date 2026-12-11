@@ -11,11 +11,11 @@ use std::{
         Mutex,
         atomic::{AtomicBool, Ordering},
     },
-    time::{SystemTime, UNIX_EPOCH},
+    time::SystemTime,
 };
 
 use heiko_agent::{event::RunEvent, tool::RunId};
-use heiko_crdt::dot::ReplicaId;
+use heiko_crdt::dot::{ReplicaId, WallNanos};
 use heiko_ui_plugin::{
     app::{Feed, Sink},
     slots::Fills,
@@ -52,11 +52,12 @@ use crate::{
     workspace::WorkspaceEvent,
 };
 
-fn now_ms() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_millis() as u64)
-        .unwrap_or(0)
+pub(crate) fn wall_nanos_at(time: SystemTime) -> WallNanos {
+    heiko_ui_state::class_a::wall_nanos_at(time)
+}
+
+fn now_wall() -> WallNanos {
+    wall_nanos_at(SystemTime::now())
 }
 
 pub(crate) fn is_streaming_delta(event: &RunEvent) -> bool {
@@ -140,7 +141,7 @@ impl Host {
             Arc::new(Mutex::new(HeadlessWorkspace::new(ReplicaId::random())));
         {
             let mut ws = workspace.lock().expect("headless workspace lock");
-            let now = now_ms();
+            let now = now_wall().as_nanos();
             ws.apply(&HostUpdate::UiState(host.ui_state()), now);
             let crdt = host.crdt_state();
             if !crdt.is_empty() {
@@ -203,7 +204,7 @@ impl Host {
                                     Err(_) => break,
                                 }
                             }
-                            let now = now_ms();
+                            let now = now_wall().as_nanos();
                             {
                                 let mut ws = ws_bg
                                     .lock()
@@ -229,7 +230,7 @@ impl Host {
                             drop(guards);
                         }
                         HostOut::Streamed(ev) => {
-                            let now = now_ms();
+                            let now = now_wall().as_nanos();
                             {
                                 let mut ws = ws_bg
                                     .lock()
@@ -255,7 +256,7 @@ impl Host {
                             );
                         }
                         HostOut::Update(update) => {
-                            let now = now_ms();
+                            let now = now_wall().as_nanos();
                             {
                                 let mut ws = ws_bg
                                     .lock()
@@ -360,7 +361,7 @@ fn schedule_forecasts(
             {
                 return;
             }
-            let now = now_ms();
+            let now = now_wall().as_nanos();
             let mut ws = workspace.lock().expect("headless workspace lock");
             for update in found.into_updates() {
                 ws.apply(&update, now);
@@ -407,7 +408,7 @@ fn finished_forks(synced: &Synced, repo: &str) -> Vec<RunId> {
 
 struct WorkspaceMirrorTarget<'a> {
     ws: &'a mut HeadlessWorkspace,
-    now: u64,
+    now: WallNanos,
 }
 
 impl MirrorTarget for WorkspaceMirrorTarget<'_> {
@@ -416,7 +417,8 @@ impl MirrorTarget for WorkspaceMirrorTarget<'_> {
     }
 
     fn apply_class_a(&mut self, state: Box<ClassAState>) {
-        self.ws.apply(&HostUpdate::ClassADelta(state), self.now);
+        self.ws
+            .apply(&HostUpdate::ClassADelta(state), self.now.as_nanos());
     }
 }
 
@@ -462,7 +464,7 @@ impl Mirrored {
                         reactor.lock().expect("mirror reactor");
                     let mut target = WorkspaceMirrorTarget {
                         ws: &mut ws,
-                        now: now_ms(),
+                        now: now_wall(),
                     };
                     reactor_guard.handle_ask(ask, &mut target)
                 };
@@ -573,7 +575,7 @@ pub fn answer_phone(
         }
         PhoneUp::SyncClassA(state) => {
             emit(WorkspaceEvent::SyncClassA(state.clone()));
-            ws.apply(&HostUpdate::ClassADelta(state), now_ms());
+            ws.apply(&HostUpdate::ClassADelta(state), now_wall().as_nanos());
             Some(HostUpdate::ClassADelta(Box::new(ws.synced.crdt.clone())))
         }
         PhoneUp::Event(_) | PhoneUp::Name(_) => None,
@@ -663,4 +665,70 @@ fn sightings(synced: &Synced) -> Vec<Sighting> {
             }),
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::{Duration, UNIX_EPOCH};
+
+    use heiko_agent::{
+        event::{RunEvent, StopReason},
+        tool::RunId,
+    };
+    use heiko_crdt::dot::{HlcClock, ReplicaId};
+    use heiko_ui_state::{
+        update::HostUpdate,
+        view::{Origin, RunView},
+        workspace::{WorkspaceEvent, headless::HeadlessWorkspace},
+    };
+
+    #[test]
+    fn desktop_host_and_headless_paths_share_nanosecond_hlc_unit() {
+        let instant = UNIX_EPOCH + Duration::new(1_760_000_000, 123_456_789);
+        let expected_ns = 1_760_000_000_123_456_789u64;
+
+        let desktop = super::wall_nanos_at(instant);
+        let host = super::super::crdt::crdt_wall_nanos_at(instant);
+        let headless = crate::serve::serve_wall_nanos_at(instant);
+        let shared = heiko_ui_state::class_a::wall_nanos_at(instant);
+
+        assert_eq!(desktop.as_nanos(), expected_ns);
+        assert_eq!(desktop, host);
+        assert_eq!(desktop, headless);
+        assert_eq!(desktop, shared);
+
+        // Exercise the attached desktop `HeadlessWorkspace` path that triggers
+        // `Replica::stamp_close_run` when a sub-agent run is cancelled, and
+        // verify its HLC physical component is in nanoseconds (comparable with
+        // host/headless/phone).
+        let mut ws = HeadlessWorkspace::new(ReplicaId::from_bytes([1; 16]));
+        let parent = RunId(std::sync::Arc::from("parent"));
+        let child = RunId(std::sync::Arc::from("child"));
+        let mut child_view = RunView::new(child.clone(), "child", "agent", "m");
+        child_view.origin = Origin::SubAgent {
+            parent: parent.clone(),
+        };
+        ws.apply(&HostUpdate::Run(Box::new(child_view)), desktop.as_nanos());
+        let applied = ws.apply_streamed(
+            &RunEvent::RunEnd {
+                run: child.clone(),
+                parent: Some(parent),
+                stop: StopReason::Cancelled,
+                cost: Default::default(),
+            },
+            desktop.as_nanos(),
+        );
+        let close_stamp = match applied.close_run {
+            Some(WorkspaceEvent::CloseRun {
+                run,
+                class_a: Some(stamp),
+            }) if run == child => stamp.stamp,
+            other => panic!("expected stamped CloseRun, got {other:?}"),
+        };
+
+        let mut host_clock = HlcClock::new(ReplicaId::from_bytes([2; 16]));
+        let host_stamp = host_clock.tick_wall(host);
+        assert_eq!(close_stamp.wall_nanos(), host_stamp.wall_nanos());
+        assert_eq!(close_stamp.wall_nanos().as_nanos(), expected_ns);
+    }
 }

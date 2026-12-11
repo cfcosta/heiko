@@ -12,7 +12,7 @@
 
 use std::{
     sync::{Arc, Mutex, OnceLock, mpsc as std_mpsc},
-    time::{SystemTime, UNIX_EPOCH},
+    time::SystemTime,
 };
 
 use heiko_agent::tool::RunId as AgentRunId;
@@ -574,11 +574,16 @@ pub fn phone_app(platform: Platform) -> std::io::Result<App<RuneShellState>> {
         .on_quit(shutdown_phone_bridge))
 }
 
+/// Converts an injected [`SystemTime`] to the nanosecond HLC wall-clock unit
+/// shared by phone, desktop, host, and headless replicas.
+pub fn phone_wall_nanos_at(
+    time: SystemTime,
+) -> heiko_ui_state::class_a::WallNanos {
+    heiko_ui_state::class_a::wall_nanos_at(time)
+}
+
 fn now_nanos() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_nanos() as u64)
-        .unwrap_or(0)
+    phone_wall_nanos_at(SystemTime::now()).as_nanos()
 }
 
 fn apply_pairing_update(state: &mut PhoneRuneState, update: PairingUpdate) {
@@ -1897,5 +1902,16 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn phone_hlc_wall_clock_matches_shared_nanosecond_unit() {
+        use std::time::{Duration, UNIX_EPOCH};
+
+        let instant = UNIX_EPOCH + Duration::new(1_760_000_000, 123_456_789);
+        let phone = super::phone_wall_nanos_at(instant);
+        let shared = heiko_ui_state::class_a::wall_nanos_at(instant);
+        assert_eq!(phone, shared);
+        assert_eq!(phone.as_nanos(), 1_760_000_000_123_456_789);
     }
 }

@@ -239,6 +239,10 @@ pub enum HostUpdate {
     /// Every plugin's UI state, as the host kept it.
     UiState(heiko_ui_plugin::UiState),
     /// Causal delta-state CRDT update for Class A shared state (ADR 0072).
+    ///
+    /// Carries either a single-mutation delta (live feed, strong eventual
+    /// consistency if delivered out-of-order across a gap) or a covering full
+    /// `ClassAState` reply to `PhoneUp::SyncClassA` (restoring causal closure).
     ClassADelta(Box<crate::class_a::ClassAState>),
     /// Host answer to a phone's interactive BLAKE3 `MerkleProbe` (ADR 0072 §6).
     MerkleReply {
