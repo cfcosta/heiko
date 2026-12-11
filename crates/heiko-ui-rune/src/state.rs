@@ -605,6 +605,8 @@ pub struct RuneShellState {
     /// Set when the user submits a new run from `Route::NewRun` so the next
     /// arriving `HostUpdate::Run` navigates directly into that run.
     pub pending_open_new_run: bool,
+    /// The source run and request ID of the fork to open on completion.
+    pending_open_fork: Option<(heiko_agent::tool::RunId, String)>,
     /// Typed desktop host actions requested by the UI or plugins (URLs, editor, terminal, file reveal).
     pub desktop_actions: Vec<DesktopAction>,
     /// Strings requested to copy to the system clipboard (`Request::Copy`).
@@ -685,6 +687,7 @@ impl RuneShellState {
             fetched_trees: Arc::new(Mutex::new(HashMap::new())),
             pending_fetches: Arc::new(Mutex::new(Vec::new())),
             pending_open_new_run: false,
+            pending_open_fork: None,
             desktop_actions: Vec::new(),
             pending_clipboard: Vec::new(),
             phone_preview: false,
@@ -865,12 +868,25 @@ impl RuneShellState {
                 cache.insert((plugin.clone(), key.clone()), Some(decoded));
             }
         }
-        if let HostUpdate::Run(view) = update
-            && self.pending_open_new_run
-            && self.with_workspace(|ws| matches!(ws.route(), Route::NewRun))
-        {
-            self.pending_open_new_run = false;
-            self.navigate_workspace(Route::Run(view.id.clone()));
+        if let HostUpdate::Run(view) = update {
+            if self.pending_open_fork.as_ref().is_some_and(|(source, id)| {
+                view.fork_request.as_ref() == Some(id)
+                    && self.with_workspace(|ws| {
+                        matches!(ws.route(), Route::Run(run) if run == source)
+                    })
+            }) {
+                self.pending_open_fork = None;
+                self.navigate_workspace(Route::Run(view.id.clone()));
+            } else if self.pending_open_new_run
+                && !matches!(
+                    view.origin,
+                    heiko_ui_state::view::Origin::Fork { .. }
+                )
+                && self.with_workspace(|ws| matches!(ws.route(), Route::NewRun))
+            {
+                self.pending_open_new_run = false;
+                self.navigate_workspace(Route::Run(view.id.clone()));
+            }
         }
         self.pending_workspace_events.extend(events);
         self.sync_from_workspace();
@@ -899,6 +915,11 @@ impl RuneShellState {
         let ws = ws_arc
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if self.pending_open_fork.as_ref().is_some_and(|(source, _)| {
+            !matches!(ws.route(), Route::Run(run) if run == source)
+        }) {
+            self.pending_open_fork = None;
+        }
         crate::bridge::project_workspace_into_shell(&ws, self);
         self.setup_project_name
             .pull_from_workspace(ws.fields.project_name.text().to_owned());
@@ -1829,10 +1850,14 @@ impl RuneShellState {
                                 .into_iter()
                                 .map(ComposerImage::into_image_content)
                                 .collect();
+                        let request = uuid::Uuid::new_v4().to_string();
+                        self.pending_open_fork =
+                            Some((run.clone(), request.clone()));
                         self.pending_workspace_events.push(
                             WorkspaceEvent::Fork {
                                 run,
                                 turn: None,
+                                request: Some(request),
                                 prompt,
                                 model,
                                 images: wire_images,

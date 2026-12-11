@@ -53,6 +53,7 @@ impl RunView {
             plugins: Vec::new(),
             children: Vec::new(),
             origin: Origin::Root,
+            fork_request: None,
             started: String::new(),
             log: Vec::new(),
             cost_before: 0.0,
@@ -257,7 +258,10 @@ impl RunView {
         let view = self;
         match message {
             Message::User(user) => {
-                view.push_user(user_words(&user.content));
+                let words = user_words(&user.content);
+                if !words.trim().is_empty() {
+                    view.push_user(words);
+                }
                 view.push_pictures(pictures(&user.content));
             }
             Message::Assistant(reply) => {

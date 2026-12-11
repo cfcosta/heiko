@@ -998,6 +998,7 @@ fn flush_unshown(host: &Host, run: &RunId, out: &OutTx) {
 fn start_on_host<F>(
     host: &Arc<Host>,
     prompt: &str,
+    fork_request: Option<String>,
     start: impl FnOnce(Arc<Host>) -> F + Send + 'static,
     failed: &'static str,
     out: &OutTx,
@@ -1010,11 +1011,12 @@ fn start_on_host<F>(
         host,
         out,
         start,
-        move |view, out| {
+        move |mut view, out| {
             if let Some(commit) = commit {
                 commit.confirm();
             }
             let run = view.id.clone();
+            view.fork_request = fork_request;
             send_update(out, HostUpdate::Run(Box::new(view)));
             flush_unshown(&titler, &run, out);
             title_in_background(&titler, &run, &prompt, out);
@@ -1115,6 +1117,7 @@ fn handle_workspace_event(
             start_on_host(
                 handler,
                 prompt,
+                None,
                 async move |host| {
                     host.start_in_project(job_prompt, &model, &project, issue)
                         .await
@@ -1507,6 +1510,7 @@ fn handle_workspace_event(
         WorkspaceEvent::Fork {
             run,
             turn,
+            request,
             prompt,
             model,
             images,
@@ -1516,6 +1520,7 @@ fn handle_workspace_event(
             start_on_host(
                 handler,
                 prompt,
+                request.clone(),
                 async move |host| {
                     host.fork(&run, turn, job_prompt, &model).await
                 },

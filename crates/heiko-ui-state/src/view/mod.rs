@@ -108,6 +108,9 @@ pub struct RunView {
     pub children: Vec<ChildRun>,
     /// Where the run came from.
     pub origin: Origin,
+    /// Echoed only on the initial host update for a requested fork.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fork_request: Option<String>,
     /// When it started, as the run list shows it.
     pub started: String,
     /// The last run events, newest last, for the Events tab.

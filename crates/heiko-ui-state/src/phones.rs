@@ -354,6 +354,7 @@ mod tests {
                 E::Fork {
                     run: run(),
                     turn: Some(1),
+                    request: Some("fork-request".into()),
                     prompt: "again".into(),
                     model: Default::default(),
                     images: Vec::new(),

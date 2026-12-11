@@ -3693,6 +3693,65 @@ fn host_survives_injected_store_faults_and_recovers(tc: hegel::TestCase) {
     host.detach();
 }
 
+#[test]
+fn fork_without_prompt_echoes_its_request_and_has_no_blank_transcript_message()
+{
+    use heiko_ui::host::HostOut;
+    use heiko_ui_state::{WorkspaceEvent, update::HostUpdate};
+
+    let llm = ScriptedModel::new()
+        .turn(|t| t.text("seed reply"))
+        .turn(|t| t.text("fork reply"));
+    let root = tempfile::tempdir().unwrap();
+    let (host, mut events) = host_on(llm, root.path());
+    let parent = top_level(&host, "seed prompt");
+    until_end(&mut events);
+    wait_until_done(&host, &parent);
+    let (host, mut channels) = host.drive(events);
+    channels.events_tx.send(WorkspaceEvent::Fork {
+        run: parent,
+        turn: None,
+        request: Some("local-fork-request".into()),
+        prompt: String::new(),
+        model: ModelChoice::default(),
+        images: Vec::new(),
+    });
+
+    let fork = host.block_on(async {
+        tokio::time::timeout(Duration::from_secs(10), async {
+            while let Some((output, _)) = channels.updates_rx.recv().await {
+                match output {
+                    HostOut::Update(HostUpdate::Run(view)) => return view,
+                    HostOut::Update(HostUpdate::Alert { title, message }) => {
+                        panic!("{title}: {message}")
+                    }
+                    _ => {}
+                }
+            }
+            panic!("host stopped before publishing the fork");
+        })
+        .await
+        .expect("host publishes the fork")
+    });
+    assert_eq!(fork.fork_request.as_deref(), Some("local-fork-request"));
+    assert!(!fork.items.iter().any(|item| matches!(item, Item::User(_))));
+
+    wait_until_done(&host, &fork.id);
+    let history = host.block_on(host.history()).unwrap();
+    let stored = history.iter().find(|view| view.id == fork.id).unwrap();
+    let messages: Vec<_> = stored
+        .items
+        .iter()
+        .filter_map(|item| match item {
+            Item::User(words) => Some(words.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(messages, ["seed prompt"]);
+    assert!(stored.fork_request.is_none());
+    channels.closed.cancel();
+}
+
 /// Helper: runs an idle chat through `Host::drive`, blasts `messages`
 /// back-to-back into `events_tx` (simulating an offline phone replaying
 /// queued `Outbox` `Say` events on reconnect), and asserts every message

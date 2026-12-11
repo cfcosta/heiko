@@ -99,6 +99,101 @@ fn chat_text_can_be_drag_selected_and_copied() {
 }
 
 #[test]
+fn fork_button_opens_only_the_requested_fork_and_hides_an_empty_prompt() {
+    use heiko_agent::tool::RunId;
+    use heiko_ui_state::{
+        WorkspaceEvent,
+        route::Route,
+        update::HostUpdate,
+        view::{Item, Origin, RunView},
+    };
+
+    let source = RunId("source".into());
+    let mut parent = RunView::new(source.clone(), "Source", "coder", "test");
+    parent.push_user("Inherited prompt");
+    parent.items.push(Item::TurnEnd { turn: 1 });
+    let mut state = RuneShellState::new_workspace(1440.0);
+    state.apply_host_update(&HostUpdate::Run(Box::new(parent)), 1);
+    state.navigate_workspace(Route::Run(source.clone()));
+    let mut runner = RuneScreenRunner::new(state, (1440.0, 900.0));
+    let request_fork = |runner: &mut RuneScreenRunner| {
+        runner.click("btn-fork").expect("Fork button");
+        runner
+            .state_mut()
+            .take_workspace_events()
+            .into_iter()
+            .find_map(|event| match event {
+                WorkspaceEvent::Fork {
+                    run,
+                    prompt,
+                    request,
+                    ..
+                } => {
+                    assert_eq!(run, source);
+                    assert!(prompt.is_empty());
+                    request
+                }
+                _ => None,
+            })
+            .expect("correlated fork request")
+    };
+    let arrival = |name: &str, request: String| {
+        let mut view = RunView::new(RunId(name.into()), name, "coder", "test")
+            .with_origin(Origin::Fork {
+                from: source.clone(),
+                turn: 1,
+            });
+        view.fork_request = Some(request);
+        // Old clients can still send an empty row in the run view.
+        view.push_user("  ");
+        HostUpdate::Run(Box::new(view))
+    };
+    let on = |runner: &RuneScreenRunner, route| {
+        assert!(runner.state().with_workspace(|ws| ws.route() == &route));
+    };
+
+    let request = request_fork(&mut runner);
+    runner
+        .state_mut()
+        .apply_host_update(&arrival("other-fork", "another request".into()), 2);
+    on(&runner, Route::Run(source.clone()));
+    runner
+        .state_mut()
+        .apply_host_update(&arrival("requested-fork", request), 3);
+    on(&runner, Route::Run(RunId("requested-fork".into())));
+    runner.settle();
+    let elements = runner.elements();
+    assert!(
+        elements
+            .iter()
+            .any(|el| el.text.as_deref() == Some("Inherited prompt"))
+    );
+    assert_eq!(
+        elements
+            .iter()
+            .filter(|el| el.text.as_deref() == Some("C"))
+            .count(),
+        1
+    );
+
+    runner.state_mut().apply(ShellAction::GoBack);
+    on(&runner, Route::Run(source.clone()));
+    runner.settle();
+    let request = request_fork(&mut runner);
+    runner.state_mut().navigate_workspace(Route::Inbox {
+        done: false,
+        item: None,
+    });
+    runner
+        .state_mut()
+        .navigate_workspace(Route::Run(source.clone()));
+    runner
+        .state_mut()
+        .apply_host_update(&arrival("late-fork", request), 4);
+    on(&runner, Route::Run(source));
+}
+
+#[test]
 fn desktop_narrow_and_phone_render_every_route_without_horizontal_overflow() {
     let viewports = [
         ("desktop", (1440.0, 900.0), ShellLayout::Desktop),

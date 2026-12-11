@@ -709,7 +709,9 @@ pub fn fork_run(
         value: model.effort.label().into(),
         set_by: None,
     }];
-    view.push_user(prompt);
+    if !prompt.trim().is_empty() {
+        view.push_user(prompt);
+    }
     (view, s.steps)
 }
 

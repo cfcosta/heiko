@@ -215,6 +215,9 @@ pub enum WorkspaceEvent {
     Fork {
         run: RunId,
         turn: Option<u32>,
+        /// Identifies the requesting interface's fork, if it wants to open it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        request: Option<String>,
         prompt: String,
         model: ModelChoice,
         /// Images that go with the prompt.

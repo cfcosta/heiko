@@ -2411,7 +2411,9 @@ impl Host {
                 view.repos.push(slot.id);
             }
         }
-        view.push_user(prompt.text.clone());
+        if !prompt.text.trim().is_empty() {
+            view.push_user(prompt.text.clone());
+        }
         view.push_pictures(prompt.images.iter().map(Picture::of).collect());
         // What plugins say as it starts.
         let run =

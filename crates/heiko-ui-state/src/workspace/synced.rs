@@ -253,6 +253,7 @@ impl Replica<'_> {
     }
 
     pub fn push_run(&mut self, mut run: RunView) {
+        run.fork_request = None;
         if let Origin::Fork { from, turn } = &run.origin
             && let Some(parent) = self.runs.iter().find(|r| &r.id == from)
             && !run.items.iter().any(

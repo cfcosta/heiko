@@ -1830,7 +1830,7 @@ fn workspace_run_screen(
     let mut feed_items: Vec<El> = Vec::new();
     for (idx, item) in run.items.iter().enumerate() {
         match item {
-            Item::User(body) => {
+            Item::User(body) if !body.trim().is_empty() => {
                 let at_msg = AtMessage {
                     run: run.info(),
                     index: idx,
