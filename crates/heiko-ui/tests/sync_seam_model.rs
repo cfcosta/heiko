@@ -1,12 +1,24 @@
 //! Fast, zero-I/O, production-backed Hegel state-machine model and
-//! deterministic regression tests driving the real sync seams end-to-end:
+//! deterministic regression tests driving the real sync seams end-to-end
+//! (#87):
 //!
 //!   `RemoteMachine` + `HeadlessWorkspace`
 //!     <-> fault-injecting in-memory frame / clock / disk bus
 //!     <-> `ServerCore` + in-memory `Devices`
 //!     <-> `MirrorReactor` + host `Synced`
 //!
-//! Zero TCP sockets, zero TLS handshakes, zero filesystem writes.
+//! Zero TCP sockets, zero TLS handshakes, zero filesystem writes. Frames
+//! cross as real wire values; both disks are bytes with an explicit commit
+//! boundary: the phone's `outbox.cbor` changes only when a
+//! `DriverCommand::SaveOutbox` is completed (#84), and a restart of either
+//! side rebuilds it from those committed bytes alone. Every harness keeps a
+//! replayable trace of what it did and prints it when an assertion fails;
+//! Hegel prints the failing op sequence and its seed.
+//!
+//! The real-filesystem and WebSocket contracts the fake adapters stand for
+//! are pinned elsewhere: `outbox_writer_reports_saves_only_once_on_disk`
+//! (heiko-ui-state) for the outbox file, and heiko-remote's server tests
+//! for the socket.
 
 use std::{
     collections::{BTreeMap, BTreeSet, VecDeque},
@@ -16,7 +28,10 @@ use std::{
 
 use hegel::{TestCase, generators as gs};
 use heiko_agent::tool::RunId;
-use heiko_crdt::dot::{Dot, Hlc, HlcClock, ReplicaId};
+use heiko_crdt::{
+    canonical,
+    dot::{Dot, Hlc, HlcClock, ReplicaId},
+};
 use heiko_remote::{
     Address,
     Clock,
@@ -43,6 +58,7 @@ use heiko_ui_plugin::ProjectId;
 use heiko_ui_state::{
     catalog::{Catalog, Project, Repo},
     class_a::ClassAState,
+    class_b::PersistedReplica,
     remote::machine::{
         DriverCommand,
         From,
@@ -50,8 +66,10 @@ use heiko_ui_state::{
         PairedSession,
         RemoteMachine,
         RemoteOut,
+        SaveId,
         SessionFailure,
         SessionState,
+        newest_pending,
     },
     update::HostUpdate,
     view::RunView,
@@ -138,6 +156,17 @@ struct SyncSeamHarness {
     pending_connect: Option<(From, Credentials, ReplicaId, Option<FeedCursor>)>,
     pending_retry: Option<From>,
 
+    // Simulated phone disk: `outbox.cbor` and `replica.cbor` as committed
+    // bytes, and the outbox writes the driver was asked for but has not
+    // finished. With `auto_save` every write commits at once.
+    phone_saves: VecDeque<(SaveId, heiko_remote::outbox::Outbox)>,
+    phone_save_retry: bool,
+    phone_disk_outbox: Vec<u8>,
+    phone_disk_replica: Option<Vec<u8>>,
+    /// The newest request any committed `outbox.cbor` held.
+    phone_committed_high: u64,
+    auto_save: bool,
+
     // Host side (production)
     server: ServerCore,
     devices: Devices,
@@ -162,6 +191,20 @@ struct SyncSeamHarness {
     oracle_acked_ids: BTreeSet<u64>,
     oracle_durable_edits: BTreeMap<u64, String>,
     oracle_last_ack_per_conn: BTreeMap<u64, u64>,
+
+    /// What the harness did, in order: printed when an assertion fails.
+    trace: Vec<String>,
+}
+
+impl Drop for SyncSeamHarness {
+    fn drop(&mut self) {
+        if std::thread::panicking() {
+            eprintln!("sync seam trace ({} steps):", self.trace.len());
+            for (idx, line) in self.trace.iter().enumerate() {
+                eprintln!("  {idx:>3}: {line}");
+            }
+        }
+    }
 }
 
 impl SyncSeamHarness {
@@ -204,6 +247,8 @@ impl SyncSeamHarness {
         );
 
         let outbox = Outbox::with_replica(phone_replica);
+        let phone_disk_outbox =
+            canonical::encode(&outbox).expect("encode outbox");
         let (phone_machine, boot_step) =
             RemoteMachine::boot("Pixel".into(), None, outbox, None);
         let mut phone_ws = HeadlessWorkspace::new(phone_replica);
@@ -224,6 +269,12 @@ impl SyncSeamHarness {
             phone_feed_id: None,
             pending_connect: None,
             pending_retry: None,
+            phone_saves: VecDeque::new(),
+            phone_save_retry: false,
+            phone_disk_outbox,
+            phone_disk_replica: None,
+            phone_committed_high: 0,
+            auto_save: true,
             server,
             devices,
             mirror,
@@ -241,9 +292,92 @@ impl SyncSeamHarness {
             oracle_acked_ids: BTreeSet::new(),
             oracle_durable_edits: BTreeMap::new(),
             oracle_last_ack_per_conn: BTreeMap::new(),
+            trace: Vec::new(),
         };
         harness.pair_phone(true);
         harness
+    }
+
+    fn log(&mut self, line: impl Into<String>) {
+        self.trace.push(line.into());
+    }
+
+    /// Finishes the oldest queued phone outbox write (or, with `coalesce`,
+    /// every queued one as the driver does, writing only the newest). Only
+    /// a successful write changes the committed bytes.
+    fn complete_phone_save(&mut self, ok: bool, coalesce: bool) -> bool {
+        let Some(mut next) = self.phone_saves.pop_front() else {
+            return false;
+        };
+        if coalesce {
+            while let Some(more) = self.phone_saves.pop_front() {
+                next = more;
+            }
+        }
+        let (save, snapshot) = next;
+        self.log(format!("phone save {save:?} ok={ok} coalesce={coalesce}"));
+        if ok {
+            self.phone_committed_high =
+                self.phone_committed_high.max(newest_pending(&snapshot));
+            self.phone_disk_outbox =
+                canonical::encode(&snapshot).expect("encode outbox");
+        }
+        let result = if ok { Ok(()) } else { Err("disk full".into()) };
+        let step = self
+            .phone_machine
+            .handle(MachineEvent::OutboxSaved { save, result });
+        self.process_machine_step(step);
+        true
+    }
+
+    /// Fires the phone's pending save-retry timer, if one runs.
+    fn fire_phone_save_retry(&mut self) -> bool {
+        if !std::mem::take(&mut self.phone_save_retry) {
+            return false;
+        }
+        self.log("phone save retry timer");
+        let step = self.phone_machine.handle(MachineEvent::OutboxRetryReady);
+        self.process_machine_step(step);
+        true
+    }
+
+    /// The phone process dies and starts again: the machine, workspace,
+    /// queued writes, and socket are gone; it boots from the committed
+    /// `outbox.cbor` and `replica.cbor` bytes and its stored credentials.
+    fn phone_restart(&mut self) {
+        let Some(credentials) = self.phone_creds.clone() else {
+            return;
+        };
+        self.log("phone restart");
+        if let Some(conn) = self.phone_conn_id.take() {
+            self.phone_feed_id = None;
+            let actions = self.server.leave(conn);
+            self.dispatch_server_actions(actions);
+        }
+        self.up_wire.clear();
+        self.phone_saves.clear();
+        self.phone_save_retry = false;
+        self.pending_connect = None;
+        self.pending_retry = None;
+        let outbox: Outbox = canonical::decode(&self.phone_disk_outbox)
+            .expect("committed outbox decodes");
+        // Edits whose write never committed died with the process.
+        let committed = self.phone_committed_high;
+        self.oracle_durable_edits.retain(|id, _| *id <= committed);
+        let replica: Option<PersistedReplica> = self
+            .phone_disk_replica
+            .as_deref()
+            .map(|bytes| canonical::decode(bytes).expect("replica decodes"));
+        let (machine, step) = RemoteMachine::boot(
+            "Pixel".into(),
+            Some(credentials),
+            outbox,
+            replica,
+        );
+        self.phone_machine = machine;
+        self.phone_ws = HeadlessWorkspace::new(self.phone_ws.replica());
+        self.process_machine_step(step);
+        let _ = self.reconnect_phone(true);
     }
 
     fn tick_hlc(&mut self) -> u64 {
@@ -450,25 +584,33 @@ impl SyncSeamHarness {
                     let now = self.tick_hlc();
                     let _ = self.phone_ws.restore_replica(*rep, now);
                 }
+                RemoteOut::PersistReplica => {
+                    self.phone_disk_replica = Some(
+                        canonical::encode(&self.phone_ws.persisted_replica())
+                            .expect("encode replica"),
+                    );
+                }
                 RemoteOut::PhoneName(_)
                 | RemoteOut::StartPairing(_)
                 | RemoteOut::Pairing(_)
                 | RemoteOut::NavigateBack
-                | RemoteOut::PersistReplica
                 | RemoteOut::Alert { .. } => {}
             }
         }
 
-        let mut saves = Vec::new();
         for cmd in step.commands {
             match cmd {
-                DriverCommand::SaveOutbox { save, .. } => saves.push(save),
+                DriverCommand::SaveOutbox { save, snapshot } => {
+                    self.phone_saves.push_back((save, snapshot));
+                }
                 DriverCommand::SendUps { conn_id, ups } => {
                     for up in ups {
                         self.up_wire.push_back((ConnId::new(conn_id), up));
                     }
                 }
-                DriverCommand::WaitSaveRetry { .. } => {}
+                DriverCommand::WaitSaveRetry { .. } => {
+                    self.phone_save_retry = true;
+                }
                 DriverCommand::SendEphemeral { conn_id, up } => {
                     self.up_wire.push_back((ConnId::new(conn_id), up));
                 }
@@ -500,14 +642,7 @@ impl SyncSeamHarness {
             }
         }
 
-        // The phone's disk always succeeds here.
-        for save in saves {
-            let next = self.phone_machine.handle(MachineEvent::OutboxSaved {
-                save,
-                result: Ok(()),
-            });
-            self.process_machine_step(next);
-        }
+        while self.auto_save && self.complete_phone_save(true, false) {}
 
         for up in follow_up_ups {
             let next = self.phone_machine.handle(MachineEvent::SendUp(up));
@@ -757,6 +892,13 @@ impl SyncSeamHarness {
         let Some((conn, up)) = self.up_wire.pop_front() else {
             return false;
         };
+        if let Some(id) = up.id() {
+            assert!(
+                id <= self.phone_committed_high,
+                "phone sent #{id} before outbox.cbor held it (newest {})",
+                self.phone_committed_high
+            );
+        }
         let actions = match up {
             Up::Up { id, body } => {
                 self.server.up(conn, id, body, &self.devices)
@@ -830,6 +972,25 @@ impl SyncSeamHarness {
             let actions = self.server.leave(conn);
             self.dispatch_server_actions(actions);
         }
+        true
+    }
+
+    /// Replaces the body of the next numbered `Down::Message` to the phone
+    /// with bytes it cannot decode (an update from a newer host, #64).
+    fn corrupt_next_down(&mut self) -> bool {
+        let Some(conn) = self.phone_conn_id else {
+            return false;
+        };
+        let Some((_, down)) = self.down_wire.iter_mut().find(|(c, d)| {
+            *c == conn && matches!(d, Down::Message { .. })
+        }) else {
+            return false;
+        };
+        let Down::Message { seq, body } = down else {
+            unreachable!()
+        };
+        self.trace.push(format!("corrupt Down::Message seq {seq}"));
+        *body = Payload::new(vec![0xff, 0xfe, 0xfd]);
         true
     }
 
@@ -1109,6 +1270,12 @@ impl SyncSeamHarness {
 
         for _round in 0..24 {
             let mut progressed = false;
+            while self.complete_phone_save(true, false) {
+                progressed = true;
+            }
+            if self.fire_phone_save_retry() {
+                progressed = true;
+            }
             if self.phone_conn_id.is_none() && self.reconnect_phone(true) {
                 progressed = true;
             }
@@ -1130,6 +1297,9 @@ impl SyncSeamHarness {
         for _ in 0..8 {
             self.host_heartbeat();
             let mut progressed = false;
+            while self.complete_phone_save(true, false) {
+                progressed = true;
+            }
             while self.deliver_next_down() {
                 progressed = true;
             }
@@ -1220,6 +1390,13 @@ enum SeamOp {
     RevokeAndRepair,
     Heartbeat,
     AdvanceClock,
+    PhoneSave {
+        ok: bool,
+        coalesce: bool,
+    },
+    PhoneSaveRetry,
+    PhoneRestart,
+    CorruptDown,
 }
 
 hegel::pretty_print_as_debug!(SeamOp);
@@ -1272,13 +1449,30 @@ fn sync_seam_model_preserves_durability_idempotency_and_convergence(
             SeamOp::RevokeAndRepair,
             SeamOp::Heartbeat,
             SeamOp::AdvanceClock,
+            SeamOp::PhoneSave {
+                ok: true,
+                coalesce: false,
+            },
+            SeamOp::PhoneSave {
+                ok: true,
+                coalesce: true,
+            },
+            SeamOp::PhoneSave {
+                ok: false,
+                coalesce: false,
+            },
+            SeamOp::PhoneSaveRetry,
+            SeamOp::PhoneRestart,
+            SeamOp::CorruptDown,
         ]))
         .min_size(4)
         .max_size(32),
     );
 
     let mut h = SyncSeamHarness::new();
+    h.auto_save = false;
     for (step_idx, op) in ops.into_iter().enumerate() {
+        h.log(format!("{op:?}"));
         match op {
             SeamOp::PhoneHideProject(idx) => h.phone_hide_project(idx),
             SeamOp::HostUpsertRun(idx) => h.host_upsert_run(idx, step_idx),
@@ -1309,6 +1503,16 @@ fn sync_seam_model_preserves_durability_idempotency_and_convergence(
             SeamOp::RevokeAndRepair => h.revoke_and_repair(),
             SeamOp::Heartbeat => h.host_heartbeat(),
             SeamOp::AdvanceClock => h.clock.advance(Duration::from_secs(30)),
+            SeamOp::PhoneSave { ok, coalesce } => {
+                h.complete_phone_save(ok, coalesce);
+            }
+            SeamOp::PhoneSaveRetry => {
+                h.fire_phone_save_retry();
+            }
+            SeamOp::PhoneRestart => h.phone_restart(),
+            SeamOp::CorruptDown => {
+                h.corrupt_next_down();
+            }
         }
         h.assert_step_invariants();
     }
@@ -1554,5 +1758,170 @@ fn reconnect_while_dot_in_flight_deduplicates_and_converges_after_resume() {
     assert!(h.deliver_next_up());
     assert!(h.deliver_next_down());
     h.disconnect_phone();
+    h.quiesce_and_assert_convergence();
+}
+
+/// #67 through the whole seam (#84, #87): the phone's first outbox write
+/// fails and the second succeeds; both edits reach the host in order on the
+/// live connection, are applied once, and survive a phone restart from the
+/// committed bytes.
+#[test]
+fn failed_then_recovered_outbox_write_delivers_both_edits_and_survives_restart()
+{
+    let mut h = SyncSeamHarness::new();
+    h.auto_save = false;
+    while h.deliver_next_down() {}
+
+    h.phone_hide_project(0);
+    assert!(h.up_wire.is_empty(), "nothing leaves before its save");
+    assert!(h.complete_phone_save(false, false));
+    assert!(h.up_wire.is_empty(), "a failed save sends nothing");
+
+    h.phone_hide_project(1);
+    assert!(h.complete_phone_save(true, false));
+    let ids: Vec<u64> = h.up_wire.iter().filter_map(|(_, up)| up.id()).collect();
+    assert_eq!(ids, vec![1, 2], "both edits, in order, on the live connection");
+
+    while h.deliver_next_up() {}
+    while h.commit_pending_up(false, true, true) {}
+    while h.deliver_next_down() {}
+    while h.complete_phone_save(true, true) {}
+    assert!(h.phone_machine.outbox().is_empty(), "the host acknowledged both");
+
+    h.phone_restart();
+    h.quiesce_and_assert_convergence();
+    for project in ["proj-0", "proj-1"] {
+        assert!(
+            h.phone_ws
+                .synced
+                .crdt
+                .hidden_projects
+                .contains(&project.to_owned()),
+            "{project} hidden on the phone after restart"
+        );
+    }
+}
+
+/// An edit whose outbox write never committed dies with the phone process,
+/// and nothing of it ever reaches the host; an edit committed before the
+/// crash is sent after the restart.
+#[test]
+fn phone_restart_before_save_commits_keeps_only_committed_edits() {
+    let mut h = SyncSeamHarness::new();
+    h.auto_save = false;
+    while h.deliver_next_down() {}
+
+    h.phone_hide_project(0);
+    assert!(h.complete_phone_save(true, false));
+    h.up_wire.clear();
+    h.phone_hide_project(1);
+    h.phone_restart();
+    assert_eq!(h.oracle_durable_edits.len(), 1, "only edit #1 was committed");
+    h.quiesce_and_assert_convergence();
+}
+
+/// #62 commit-before-ACK: the host takes an edit and dies before
+/// committing it. No ACK was sent, so the phone still holds the edit and
+/// sends it again after reconnecting; the host applies it once and
+/// acknowledges it only after the commit.
+#[test]
+fn host_restart_between_take_and_commit_replays_the_edit_once() {
+    let mut h = SyncSeamHarness::new();
+    while h.deliver_next_down() {}
+
+    h.phone_hide_project(0);
+    assert!(h.deliver_next_up());
+    assert_eq!(h.pending_host_ups.len(), 1, "taken, not committed");
+    assert!(
+        !h.down_wire
+            .iter()
+            .any(|(_, down)| matches!(down, Down::Ack { .. })),
+        "no ACK before the commit"
+    );
+    h.host_restart();
+    assert_eq!(h.phone_machine.outbox().len(), 1, "the phone kept the edit");
+
+    assert!(h.reconnect_phone(true));
+    while h.deliver_next_up() {}
+    assert_eq!(h.pending_host_ups.len(), 1, "sent again after reconnect");
+    assert!(h.commit_pending_up(false, true, true));
+    assert!(
+        h.down_wire
+            .iter()
+            .any(|(_, down)| matches!(down, Down::Ack { up: 1 })),
+        "ACK follows the commit"
+    );
+    h.quiesce_and_assert_convergence();
+}
+
+/// #64 through the whole seam: a numbered update the phone cannot read
+/// closes the session without advancing its cursor; the reconnect replays
+/// from the last update it applied and the replicas converge.
+#[test]
+fn unreadable_numbered_update_reconnects_from_last_applied_and_converges() {
+    let mut h = SyncSeamHarness::new();
+    while h.deliver_next_down() {}
+    let before = h.phone_machine.last_cursor();
+
+    h.host_upsert_run(0, 1);
+    h.host_upsert_run(1, 2);
+    assert!(h.corrupt_next_down());
+    assert!(h.deliver_next_down());
+    assert_eq!(
+        h.phone_machine.last_cursor(),
+        before,
+        "the unreadable update must not move the cursor"
+    );
+    assert!(h.phone_conn_id.is_none(), "the phone closed the session");
+    assert!(
+        matches!(
+            h.phone_machine.session_state(),
+            SessionState::BackingOff { .. }
+        ),
+        "backing off for a fresh session"
+    );
+    h.quiesce_and_assert_convergence();
+    assert_eq!(h.phone_ws.synced.runs.len(), 2);
+}
+
+/// #78 through the whole seam: the host's Class B state moves while the
+/// phone is mid-reconcile against an older generation. Every state the
+/// phone shows is one the host advertised, and it ends at the newest.
+#[test]
+fn merkle_reconcile_across_a_moving_host_generation_never_shows_a_mix() {
+    let mut h = SyncSeamHarness::new();
+    while h.deliver_next_down() {}
+    let device = h.device_id.clone().expect("paired");
+    let host_runs_root =
+        |h: &mut SyncSeamHarness| {
+            h.mirror.class_b_merkle_for(&h.host_synced, &device).runs.root()
+        };
+
+    // Drift: three runs the phone never heard about.
+    for idx in 0..3 {
+        h.host_upsert_run(idx, 10 + idx);
+        assert!(h.drop_next_down());
+    }
+    let mut advertised = vec![h.phone_ws.root_digest().runs, host_runs_root(&mut h)];
+
+    // Start a reconcile against this generation, then move the host on
+    // before the phone's probes are answered.
+    h.host_heartbeat();
+    assert!(h.deliver_next_down(), "heartbeat reaches the phone");
+    h.host_upsert_run(0, 20);
+    assert!(h.drop_next_down());
+    advertised.push(host_runs_root(&mut h));
+
+    for _ in 0..64 {
+        let progressed = h.deliver_next_up() | h.deliver_next_down();
+        let shown = h.phone_ws.root_digest().runs;
+        assert!(
+            advertised.contains(&shown),
+            "the phone shows a Class B state the host never had: {shown:?}"
+        );
+        if !progressed {
+            break;
+        }
+    }
     h.quiesce_and_assert_convergence();
 }
