@@ -3349,3 +3349,81 @@ fn workspace_screen_audit_issues_121_through_126() {
         runner.state().route_debug()
     );
 }
+
+#[test]
+fn assistant_transcript_links_emit_desktop_open_url_in_prose_and_lists() {
+    use heiko_agent::{event::RunEvent, tool::RunId as AgentRunId};
+    use heiko_ui_plugin::{ProjectId, RepoId};
+    use heiko_ui_rune::DesktopAction;
+    use heiko_ui_state::{
+        catalog::{Catalog, Project, Repo},
+        route::Route,
+        update::HostUpdate,
+        view::RunView,
+    };
+
+    let project = ProjectId("proj-links".into());
+    let repo = RepoId("repo-links".into());
+    let mut catalog = Catalog {
+        agent: "coder".into(),
+        person: "alice".into(),
+        ..Catalog::default()
+    };
+    catalog.projects =
+        vec![Project::new("proj-links", "Links", [repo.clone()])];
+    catalog.repos = vec![Repo {
+        id: repo.clone(),
+        project: project.clone(),
+        name: "links-repo".into(),
+        path: "/tmp/links-repo".into(),
+        trunk: Some("main".into()),
+        ..Repo::default()
+    }];
+
+    let run_id = AgentRunId("run-links-1".into());
+    let mut run =
+        RunView::new(run_id.clone(), "Link audit", "coder", "gpt-5.4");
+    run.project = project;
+    run.repos = vec![repo];
+
+    let mut state = RuneShellState::new_workspace(1440.0);
+    state.apply_host_update(&HostUpdate::Catalog(Box::new(catalog)), 1);
+    state.apply_host_update(&HostUpdate::Run(Box::new(run)), 2);
+    state.apply_run_event(
+        &RunEvent::TextDelta {
+            run: run_id.clone(),
+            parent: None,
+            delta: concat!(
+                "Open [Audit link](https://example.com/audit) for details.\n\n",
+                "- Check [List link](https://example.com/list) as well.\n",
+            )
+            .to_owned(),
+        },
+        3,
+    );
+    state.navigate_workspace(Route::Run(run_id));
+    state.take_desktop_actions();
+
+    let mut runner = RuneScreenRunner::new(state, (1440.0, 900.0));
+    runner.settle();
+
+    runner
+        .click("https://example.com/audit")
+        .expect("click prose link in assistant transcript");
+    assert_eq!(
+        runner.state_mut().take_desktop_actions(),
+        vec![DesktopAction::OpenUrl(
+            "https://example.com/audit".to_owned()
+        )]
+    );
+
+    runner
+        .click("https://example.com/list")
+        .expect("click list link in assistant transcript");
+    assert_eq!(
+        runner.state_mut().take_desktop_actions(),
+        vec![DesktopAction::OpenUrl(
+            "https://example.com/list".to_owned()
+        )]
+    );
+}

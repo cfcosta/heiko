@@ -1318,3 +1318,113 @@ fn todo_band_aligns_step_labels_and_toggles_cleanly() {
     phone.frame(0.0);
     assert_layout_within_bounds(&phone, 360.0);
 }
+
+#[test]
+fn markdown_prose_links_open_on_click_and_keyboard_in_prose_and_lists() {
+    #[derive(Default)]
+    struct LinkState {
+        markdown: String,
+        opened: Vec<String>,
+    }
+
+    fn view(state: &LinkState, _cx: &mut Cx<LinkState>) -> El {
+        col().w(480.0).min_w(0.0).child(
+            heiko_ui_tree_rune::prose::draw_markdown_prose_with_links(
+                &state.markdown,
+                &Palette::HEIKO,
+                |s: &mut LinkState, url| s.opened.push(url.to_owned()),
+            ),
+        )
+    }
+
+    let md = concat!(
+        "See [Audit link](https://example.com/audit) in prose.\n\n",
+        "- Item with [Nested link](https://example.com/nested)\n",
+        "- Unsafe [Script](javascript:alert(1)) stays inert\n",
+    );
+    let mut rt = Runtime::new(
+        LinkState {
+            markdown: md.to_owned(),
+            opened: Vec::new(),
+        },
+        view,
+        (480.0, 320.0),
+        Env::new(true, 1.0),
+    );
+    rt.frame(0.0);
+
+    // Click ordinary prose link.
+    let (ax, ay) = rt
+        .find("https://example.com/audit")
+        .expect("prose link hit target found");
+    rt.pointer_down(ax, ay);
+    rt.pointer_up(ax, ay);
+    rt.frame(1.0 / 60.0);
+    assert_eq!(rt.state.opened, vec!["https://example.com/audit"]);
+
+    // Click nested list link.
+    let (lx, ly) = rt
+        .find("https://example.com/nested")
+        .expect("nested list link hit target found");
+    rt.pointer_down(lx, ly);
+    rt.pointer_up(lx, ly);
+    rt.frame(2.0 / 60.0);
+    assert_eq!(
+        rt.state.opened,
+        vec!["https://example.com/audit", "https://example.com/nested",]
+    );
+
+    // Unsupported scheme is not registered as an actionable link.
+    assert!(
+        rt.find("javascript:alert(1)").is_none(),
+        "javascript: link must not register as a pressable link"
+    );
+
+    // Keyboard activation (Tab to first link, then Enter).
+    rt.state.opened.clear();
+    let tab = rune::KeyEvent {
+        key: rune::Key::Tab,
+        mods: rune::Mods::default(),
+    };
+    rt.key(tab.clone());
+    rt.key_up(tab);
+    rt.frame(3.0 / 60.0);
+    let enter = rune::KeyEvent {
+        key: rune::Key::Enter,
+        mods: rune::Mods::default(),
+    };
+    rt.key(enter.clone());
+    rt.key_up(enter);
+    rt.frame(4.0 / 60.0);
+    assert_eq!(rt.state.opened, vec!["https://example.com/audit"]);
+}
+
+#[test]
+fn supported_external_url_property_rejects_unsafe_and_accepts_http_https_mailto()
+ {
+    hegel::hegel(|tc: TestCase| {
+        let slug = tc.draw(
+            gs::text()
+                .alphabet("abcdefghijklmnopqrstuvwxyz0123456789-_")
+                .min_size(1)
+                .max_size(16),
+        );
+        let https = format!("https://example.com/{slug}");
+        let http = format!("http://example.com/{slug}");
+        let mailto = format!("mailto:{slug}@example.com");
+        assert!(heiko_ui_tree_rune::prose::is_supported_external_url(&https));
+        assert!(heiko_ui_tree_rune::prose::is_supported_external_url(&http));
+        assert!(heiko_ui_tree_rune::prose::is_supported_external_url(
+            &mailto
+        ));
+
+        let bad_scheme = tc.draw(gs::sampled_from(vec![
+            "javascript:",
+            "file:///",
+            "data:text/plain,",
+            "",
+        ]));
+        let bad = format!("{bad_scheme}{slug}");
+        assert!(!heiko_ui_tree_rune::prose::is_supported_external_url(&bad));
+    });
+}

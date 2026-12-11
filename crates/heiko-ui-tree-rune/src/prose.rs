@@ -1,7 +1,7 @@
 //! Rich inline prose, Markdown, syntax-highlighted code blocks, unified diffs,
 //! and marked search lines rendered into Rune elements.
 
-use std::ops::Range;
+use std::{ops::Range, rc::Rc};
 
 use heiko_ui_data::{
     markdown::{self, Block, Span as MdSpan},
@@ -10,9 +10,28 @@ use heiko_ui_data::{
 };
 use heiko_ui_kit_rune::{diff as kit_diff, theme::Theme};
 use heiko_ui_plugin::tree::MAX_CHILDREN;
-use rune::{Color, El, Span, col, el, rich, row, rule, text};
+use rune::{Color, El, Link, LinkPaint, Span, col, el, rich, row, rule, text};
 
 use crate::style::{sp, to_rune_color, to_text_style};
+
+/// Callback invoked when a user activates an inline Markdown link.
+pub type OnOpenLink<S> = Rc<dyn Fn(&mut S, &str)>;
+
+/// Returns `true` when `url` uses a supported external scheme (`http:`, `https:`, `mailto:`).
+pub fn is_supported_external_url(url: &str) -> bool {
+    let trimmed = url.trim();
+    if trimmed.is_empty() || trimmed.bytes().any(|b| b < 0x20 || b == 0x7f) {
+        return false;
+    }
+    let Some((scheme, rest)) = trimmed.split_once(':') else {
+        return false;
+    };
+    match scheme.to_ascii_lowercase().as_str() {
+        "http" | "https" => rest.starts_with("//") && rest.len() > 2,
+        "mailto" => !rest.is_empty(),
+        _ => false,
+    }
+}
 
 /// Renders prose with inline `` `code` `` and `**bold**` markers.
 pub fn draw_rich(input: &str, ty: Type, color: Color, palette: &Palette) -> El {
@@ -105,29 +124,71 @@ fn parse_rich_spans(input: &str, palette: &Palette) -> (String, Vec<Span>) {
 /// Renders Markdown blocks parsed by `heiko_ui_data::markdown::blocks`.
 pub fn draw_markdown(input: &str, palette: &Palette) -> El {
     let blocks = markdown::blocks(input);
+    draw_blocks::<()>(
+        &blocks,
+        Type::SMALL,
+        to_rune_color(palette.text_soft),
+        palette,
+        None,
+    )
+}
+
+/// Renders Markdown blocks with actionable external links.
+pub fn draw_markdown_with_links<S: 'static>(
+    input: &str,
+    palette: &Palette,
+    on_open: impl Fn(&mut S, &str) + 'static,
+) -> El {
+    let blocks = markdown::blocks(input);
+    let on_open: OnOpenLink<S> = Rc::new(on_open);
     draw_blocks(
         &blocks,
         Type::SMALL,
         to_rune_color(palette.text_soft),
         palette,
+        Some(&on_open),
     )
 }
 
 /// Renders Markdown blocks at `Type::PROSE` scale for run transcripts and issue bodies.
 pub fn draw_markdown_prose(input: &str, palette: &Palette) -> El {
     let blocks = markdown::blocks(input);
-    draw_blocks(&blocks, Type::PROSE, to_rune_color(palette.text), palette)
+    draw_blocks::<()>(
+        &blocks,
+        Type::PROSE,
+        to_rune_color(palette.text),
+        palette,
+        None,
+    )
 }
 
-fn draw_blocks(
+/// Renders Markdown blocks at `Type::PROSE` scale with actionable external links.
+pub fn draw_markdown_prose_with_links<S: 'static>(
+    input: &str,
+    palette: &Palette,
+    on_open: impl Fn(&mut S, &str) + 'static,
+) -> El {
+    let blocks = markdown::blocks(input);
+    let on_open: OnOpenLink<S> = Rc::new(on_open);
+    draw_blocks(
+        &blocks,
+        Type::PROSE,
+        to_rune_color(palette.text),
+        palette,
+        Some(&on_open),
+    )
+}
+
+fn draw_blocks<S: 'static>(
     blocks: &[Block],
     body_ty: Type,
     color: Color,
     palette: &Palette,
+    on_open: Option<&OnOpenLink<S>>,
 ) -> El {
     let children = blocks.iter().take(MAX_CHILDREN).map(|block| match block {
         Block::Paragraph(inline) => {
-            draw_inline(inline, body_ty, color, palette)
+            draw_inline(inline, body_ty, color, palette, on_open)
         }
         Block::Heading(level, inline) => {
             let ty = match level {
@@ -136,36 +197,42 @@ fn draw_blocks(
                 3 => Type::SUBTITLE,
                 _ => Type::BODY,
             };
-            draw_inline(inline, ty, to_rune_color(palette.text), palette)
+            draw_inline(
+                inline,
+                ty,
+                to_rune_color(palette.text),
+                palette,
+                on_open,
+            )
         }
         Block::Code { lang, text: code } => {
             draw_code_block(lang.as_deref(), code, None, palette)
         }
-        Block::List { start, items } => {
-            col().w_full().min_w(0.0).gap(sp(1.5)).children(
-                items.iter().take(MAX_CHILDREN).enumerate().map(
-                    |(idx, item)| {
-                        let marker = match start {
-                            Some(first) => format!("{}.", first + idx as u64),
-                            None => "•".to_owned(),
-                        };
-                        row()
-                            .w_full()
-                            .min_w(0.0)
-                            .items_start()
-                            .gap(sp(2.0))
-                            .child(
-                                text(marker)
-                                    .font(to_text_style(body_ty))
-                                    .color(to_rune_color(palette.dim)),
-                            )
-                            .child(col().grow(1.0).min_w(0.0).child(
-                                draw_blocks(item, body_ty, color, palette),
-                            ))
-                    },
-                ),
-            )
-        }
+        Block::List { start, items } => col()
+            .w_full()
+            .min_w(0.0)
+            .gap(sp(1.5))
+            .children(items.iter().take(MAX_CHILDREN).enumerate().map(
+                |(idx, item)| {
+                    let marker = match start {
+                        Some(first) => format!("{}.", first + idx as u64),
+                        None => "•".to_owned(),
+                    };
+                    row()
+                        .w_full()
+                        .min_w(0.0)
+                        .items_start()
+                        .gap(sp(2.0))
+                        .child(
+                            text(marker)
+                                .font(to_text_style(body_ty))
+                                .color(to_rune_color(palette.dim)),
+                        )
+                        .child(col().grow(1.0).min_w(0.0).child(draw_blocks(
+                            item, body_ty, color, palette, on_open,
+                        )))
+                },
+            )),
         Block::Quote(quoted) => row()
             .w_full()
             .min_w(0.0)
@@ -179,6 +246,7 @@ fn draw_blocks(
                 body_ty,
                 to_rune_color(palette.muted),
                 palette,
+                on_open,
             )),
         Block::Table { head, rows, .. } => {
             let cols = head
@@ -205,6 +273,7 @@ fn draw_blocks(
                             Type::LABEL,
                             to_rune_color(palette.dim),
                             palette,
+                            on_open,
                         ))
                     }));
                 table = table.child(head_row);
@@ -221,7 +290,13 @@ fn draw_blocks(
                     )
                     .children((0..cols).map(|c| {
                         let cell_el = r.get(c).map_or_else(el, |inline| {
-                            draw_inline(inline, Type::SMALL, color, palette)
+                            draw_inline(
+                                inline,
+                                Type::SMALL,
+                                color,
+                                palette,
+                                on_open,
+                            )
                         });
                         el().grow(1.0).min_w(0.0).child(cell_el)
                     }));
@@ -236,14 +311,16 @@ fn draw_blocks(
     col().w_full().min_w(0.0).gap(sp(2.5)).children(children)
 }
 
-fn draw_inline(
+fn draw_inline<S: 'static>(
     inline: &[MdSpan],
     ty: Type,
     color: Color,
     palette: &Palette,
+    on_open: Option<&OnOpenLink<S>>,
 ) -> El {
     let mut content = String::new();
     let mut spans = Vec::new();
+    let mut links: Vec<(Range<usize>, String)> = Vec::new();
     let code_color = to_rune_color(palette.roles.code);
     let code_bg = to_rune_color(palette.well);
     let link_color = to_rune_color(palette.roles.link);
@@ -255,6 +332,22 @@ fn draw_inline(
         let start = content.len();
         content.push_str(&part.text);
         let end = content.len();
+
+        let supported_link = part
+            .link
+            .as_deref()
+            .filter(|url| is_supported_external_url(url))
+            .map(|url| url.trim().to_owned());
+        if let Some(url) = supported_link {
+            if let Some((prev_range, prev_url)) = links.last_mut()
+                && prev_range.end == start
+                && *prev_url == url
+            {
+                prev_range.end = end;
+            } else {
+                links.push((start..end, url));
+            }
+        }
 
         let styled =
             part.bold || part.italic || part.code || part.link.is_some();
@@ -276,7 +369,7 @@ fn draw_inline(
         }
     }
 
-    if spans.is_empty() {
+    let mut out = if spans.is_empty() {
         text(content)
             .font(to_text_style(ty))
             .color(color)
@@ -290,7 +383,25 @@ fn draw_inline(
             .wrap_anywhere()
             .selectable(true)
             .shrink()
+    };
+
+    if let Some(on_open) = on_open
+        && !links.is_empty()
+    {
+        for (range, url) in links {
+            out = out.link(
+                Link::new(range, url.clone())
+                    .href(url)
+                    .hover(LinkPaint::new().underline(link_color)),
+            );
+        }
+        let on_open = Rc::clone(on_open);
+        out = out.on_link::<S>(move |state, url, _tx| {
+            on_open(state, url);
+        });
     }
+
+    out
 }
 
 /// Renders a syntax-highlighted code block in a well, with optional line numbers.

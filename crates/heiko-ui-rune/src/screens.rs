@@ -1282,9 +1282,14 @@ fn render_transcript_item(
             .pb(sp(3.0))
             .child(pieces::feed_line(true, t))
             .child(pieces::feed_said(
-                heiko_ui_tree_rune::prose::draw_markdown_prose(
+                heiko_ui_tree_rune::prose::draw_markdown_prose_with_links(
                     body,
                     &heiko_ui_data::theme::Palette::HEIKO,
+                    |state: &mut RuneShellState, url| {
+                        state.push_desktop_action(
+                            crate::DesktopAction::OpenUrl(url.to_owned()),
+                        );
+                    },
                 ),
                 is_phone,
                 t,
@@ -2155,9 +2160,16 @@ fn workspace_run_screen(
                         .pb(sp(3.0))
                         .child(pieces::feed_line(true, t))
                         .child(pieces::feed_said(
-                            heiko_ui_tree_rune::prose::draw_markdown_prose(
+                            heiko_ui_tree_rune::prose::draw_markdown_prose_with_links(
                                 body,
                                 &heiko_ui_data::theme::Palette::HEIKO,
+                                |state: &mut RuneShellState, url| {
+                                    state.push_desktop_action(
+                                        crate::DesktopAction::OpenUrl(
+                                            url.to_owned(),
+                                        ),
+                                    );
+                                },
                             ),
                             is_phone,
                             t,
