@@ -1,0 +1,126 @@
+{
+  "state": {
+    "plan": {
+      "approved": 2,
+      "state": "approved",
+      "task": "Honor retry-after on 429s",
+      "versions": [
+        {
+          "at": 1796983200,
+          "by": "agent",
+          "n": 1,
+          "text": "1. Read how `RetryPolicy::delay` picks the next wait.\n2. Parse `retry-after` as seconds or an HTTP date.\n3. Take the smaller of it and `max_delay`.\n4. Add a test for each form of the header, and one past the cap."
+        },
+        {
+          "at": 1796983200,
+          "by": "you",
+          "n": 2,
+          "text": "1. Read how `RetryPolicy::delay` picks the next wait.\n2. Parse `retry-after` as seconds or an HTTP date.\n3. Take the smaller of it and `max_delay`.\n4. Add a test for each form of the header, and one past the cap.\n5. Log a malformed header once per run, not once per retry."
+        }
+      ]
+    }
+  },
+  "view": {
+    "banner": {
+      "children": [
+        {
+          "count": null,
+          "label": "Plan v2 approved",
+          "piece": "status",
+          "state": "done"
+        },
+        {
+          "children": [
+            {
+              "piece": "rich",
+              "text": "**Plan v2 approved**"
+            },
+            {
+              "children": [
+                {
+                  "action": "edit",
+                  "args": {},
+                  "kind": "plain",
+                  "label": "Edit",
+                  "piece": "button",
+                  "size": "small"
+                },
+                {
+                  "action": "stop",
+                  "args": {},
+                  "kind": "ghost",
+                  "label": "Turn off",
+                  "piece": "button",
+                  "size": "small"
+                }
+              ],
+              "piece": "row"
+            }
+          ],
+          "piece": "stack"
+        }
+      ],
+      "piece": "row"
+    },
+    "inspector": {
+      "children": [
+        {
+          "actions": [],
+          "meta": [
+            {
+              "piece": "num",
+              "text": "2"
+            }
+          ],
+          "piece": "header",
+          "title": "Plan"
+        },
+        {
+          "children": [
+            {
+              "piece": "markdown",
+              "text": "1. Read how `RetryPolicy::delay` picks the next wait.\n2. Parse `retry-after` as seconds or an HTTP date.\n3. Take the smaller of it and `max_delay`.\n4. Add a test for each form of the header, and one past the cap.\n5. Log a malformed header once per run, not once per retry."
+            }
+          ],
+          "id": "demo-plan-v2",
+          "lead": [
+            {
+              "count": null,
+              "label": "approved",
+              "piece": "status",
+              "state": "done"
+            }
+          ],
+          "open": true,
+          "piece": "section",
+          "small": true,
+          "title": "v2 · by you"
+        },
+        {
+          "children": [
+            {
+              "piece": "markdown",
+              "text": "1. Read how `RetryPolicy::delay` picks the next wait.\n2. Parse `retry-after` as seconds or an HTTP date.\n3. Take the smaller of it and `max_delay`.\n4. Add a test for each form of the header, and one past the cap."
+            }
+          ],
+          "id": "demo-plan-v1",
+          "lead": [],
+          "open": false,
+          "piece": "section",
+          "small": true,
+          "title": "v1 · by the agent"
+        }
+      ],
+      "piece": "stack"
+    },
+    "row": {
+      "count": "v2",
+      "icon": "draft",
+      "line": "plan v2 approved"
+    },
+    "status": {
+      "detail": null,
+      "text": "plan v2 approved"
+    }
+  }
+}

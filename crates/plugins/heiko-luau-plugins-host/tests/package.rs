@@ -398,7 +398,7 @@ fn a_nul_in_a_module_does_not_make_another() {
     assert_ne!(one.digest(), two.digest());
 }
 
-/// `built-in.toml` ships the 7 opt-in plugins disabled by default, and
+/// `built-in.toml` ships the 8 opt-in plugins disabled by default, and
 /// rejects unknown or duplicate `default_disabled` entries.
 #[test]
 fn default_disabled_built_ins_are_listed_and_validated() {
@@ -407,6 +407,7 @@ fn default_disabled_built_ins_are_listed_and_validated() {
         "heiko-constitution",
         "heiko-fast-compaction",
         "heiko-goal",
+        "heiko-plan",
         "heiko-reasoning",
         "heiko-schedule",
         "heiko-suggestions",

@@ -1,0 +1,4 @@
+name = "heiko-plan"
+version = "0.1.0"
+description = "Plan first: with /plan, the agent proposes a plan and changes nothing until you approve that version."
+entry = "src/plugin.luau"

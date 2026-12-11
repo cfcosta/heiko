@@ -62,6 +62,23 @@ pub(super) fn kernel_action(
         // The next message: to the run, or as a new one.
         "send" => handle.send(run, text("text")),
         "composer" => handle.composer(text("text")),
+        // What the input `id` holds, as if the person had typed `text`:
+        // a draft to edit, such as a plan put back in its editor.
+        "draft" => {
+            let said = text("text");
+            // Its inputs' drafts are kept under the plugin's name, as
+            // its trees draw them.
+            let id = match plugin {
+                Some((declaration, _)) => {
+                    format!("{}/{}", declaration.name, text("id"))
+                }
+                None => text("id"),
+            };
+            handle.set_ui(
+                draft_key(&id),
+                (!said.is_empty()).then(|| said.into()),
+            );
+        }
         // In the project's repository `repo` names, or its first.
         "start" => {
             match args["repo"].as_str().filter(|repo| !repo.is_empty()) {
@@ -175,10 +192,21 @@ pub(super) fn luau_action(
             },
             |info| info.live,
         );
+    // What the inputs its `drafts` names hold, unless the action carries
+    // its own: a form in its run's views reads them as `args.drafts`.
+    let mut args = args.clone();
+    if let Some(fields) = args.as_object_mut()
+        && !fields.contains_key("drafts")
+    {
+        let drafts = super::pages::page_drafts(plugin, view);
+        if !drafts.is_empty() {
+            fields.insert("drafts".into(), json!(drafts));
+        }
+    }
     view.handle.act(Act::Action {
         plugin: plugin.to_owned(),
         action: action.to_owned(),
-        args: args.clone(),
+        args,
         run,
         project: at.project,
         repos: at.repos,

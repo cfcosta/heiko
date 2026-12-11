@@ -1,0 +1,78 @@
+{
+  "state": {
+    "plan": {
+      "state": "drafting",
+      "task": "Honor retry-after on 429s",
+      "versions": []
+    }
+  },
+  "view": {
+    "banner": {
+      "children": [
+        {
+          "count": null,
+          "label": "Plan first · no plan yet",
+          "piece": "status",
+          "state": "working"
+        },
+        {
+          "children": [
+            {
+              "piece": "rich",
+              "text": "**Plan first · no plan yet**"
+            },
+            {
+              "mono": false,
+              "piece": "toned",
+              "text": "The agent reads and asks until it proposes a plan.",
+              "tone": "neutral"
+            },
+            {
+              "children": [
+                {
+                  "action": "stop",
+                  "args": {},
+                  "kind": "ghost",
+                  "label": "Turn off",
+                  "piece": "button",
+                  "size": "small"
+                }
+              ],
+              "piece": "row"
+            }
+          ],
+          "piece": "stack"
+        }
+      ],
+      "piece": "row"
+    },
+    "inspector": {
+      "children": [
+        {
+          "actions": [],
+          "meta": [
+            {
+              "piece": "num",
+              "text": "0"
+            }
+          ],
+          "piece": "header",
+          "title": "Plan"
+        },
+        {
+          "piece": "empty",
+          "text": "No plan yet."
+        }
+      ],
+      "piece": "stack"
+    },
+    "row": {
+      "icon": "draft",
+      "line": "plan first · no plan yet"
+    },
+    "status": {
+      "detail": null,
+      "text": "plan first · no plan yet"
+    }
+  }
+}

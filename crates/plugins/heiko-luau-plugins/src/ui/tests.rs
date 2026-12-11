@@ -257,6 +257,49 @@ fn a_trees_heiko_actions_ask_the_interface() {
     assert_eq!(asked.len(), 5, "{asked:?}");
 }
 
+/// `heiko.draft` puts text in one of the plugin's own inputs, under its
+/// name as its trees key them, and an empty text clears it (heiko-plan's
+/// Edit, ADR 0085).
+#[test]
+fn a_draft_action_fills_the_plugins_own_input() {
+    use std::{cell::RefCell, rc::Rc};
+
+    use heiko_ui_plugin::Request;
+    let asked: Rc<RefCell<Vec<Request>>> = Rc::default();
+    let sink = asked.clone();
+    let handle = Handle::new(
+        NAME,
+        Rc::new(move |_, request| sink.borrow_mut().push(request)),
+    );
+    let decl = Declaration {
+        name: "heiko-plan".into(),
+        ..Declaration::default()
+    };
+    let caps = Some((&decl, true));
+    for text in ["1. Parse the header", ""] {
+        assert!(kernel_action(
+            "heiko.draft",
+            &json!({ "id": "heiko-plan-editor", "text": text }),
+            None,
+            caps,
+            &handle
+        ));
+    }
+    assert_eq!(
+        *asked.borrow(),
+        [
+            Request::Ui {
+                key: "heiko-plan/heiko-plan-editor.draft".into(),
+                value: Some(json!("1. Parse the header")),
+            },
+            Request::Ui {
+                key: "heiko-plan/heiko-plan-editor.draft".into(),
+                value: None,
+            },
+        ]
+    );
+}
+
 fn with_views(views: &[(&str, Value)]) -> State {
     State {
         plugins: views

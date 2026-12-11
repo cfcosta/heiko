@@ -625,8 +625,9 @@ pub struct Declaration {
     /// that project (`project_menu`, ADR 0050, gap L).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub project_menu: Option<ProjectNav>,
-    /// The inputs its pages read as typed (`drafts`): each page is drawn
-    /// again as what one holds changes.
+    /// The inputs its pages and its run's forms read as typed
+    /// (`drafts`): each page is drawn again as what one holds changes,
+    /// and an action from its run's views gets them as `args.drafts`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub drafts: Vec<String>,
     /// The keys it binds, using key specs (e.g. `ctrl-2`, `alt-g`),

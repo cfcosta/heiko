@@ -55,6 +55,22 @@ fn tokens_after(tokens: u64, before: &[Message], after: &[Message]) -> u64 {
 /// context's, its instructions after the run's, and the message the
 /// model gets in place of the run's, unless a plugin before it
 /// (`replaced`) gave one.
+/// What the tool `name` does (ADR 0060), for `before_tool`: the kind one
+/// of the active Luau plugins declares for it, else the kind of one of
+/// heiko's own tools; `None` for a tool no one says.
+fn tool_kind(
+    actives: &[super::Active],
+    name: &str,
+) -> Option<&'static str> {
+    actives
+        .iter()
+        .flat_map(|active| active.loaded.declaration.tools.iter())
+        .find(|tool| tool.name == name)
+        .and_then(|tool| tool.kind)
+        .or_else(|| heiko_ui_data::theme::ToolKind::of(name))
+        .map(heiko_ui_data::theme::ToolKind::name)
+}
+
 fn apply_start(plan: &mut RunPlan, answer: &Value, replaced: &mut bool) {
     if !*replaced && let Some(input) = answer["input"].as_str() {
         plan.input = input.to_owned();
@@ -548,7 +564,9 @@ impl PluginRun for LuauRun {
         ctx: &PluginCtx,
     ) -> Result<Decision, PluginError> {
         let inner = &self.plugins.0;
-        for active in inner.active().iter() {
+        let actives = inner.active();
+        let kind = tool_kind(&actives, &call.name);
+        for active in actives.iter() {
             if !active.loaded.declaration.hooks.before_tool {
                 continue;
             }
@@ -557,6 +575,9 @@ impl PluginRun for LuauRun {
                 "name": call.name,
                 "args": call.args,
             });
+            if let Some(kind) = kind {
+                input["kind"] = json!(kind);
+            }
             if let Some(parent) = &call.parent {
                 input["parent"] = json!(parent);
                 input["nested"] = json!(true);

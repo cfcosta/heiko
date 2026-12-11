@@ -110,8 +110,8 @@ fn app_page(
 }
 
 /// What the inputs `plugin`'s `drafts` names hold, by id: its pages are
-/// drawn again as they change.
-fn page_drafts(
+/// drawn again as they change, and its run actions read them.
+pub(super) fn page_drafts(
     plugin: &str,
     view: &ViewCx<'_, LuauPluginsUi>,
 ) -> BTreeMap<String, String> {

@@ -2995,3 +2995,73 @@ return heiko.plugin {
         state["run_usage"]
     );
 }
+
+/// A tool no one gave a kind.
+struct Mystery;
+
+#[async_trait]
+impl AgentTool for Mystery {
+    fn name(&self) -> &str {
+        "mystery"
+    }
+
+    fn description(&self) -> &str {
+        "Does something."
+    }
+
+    fn parameters(&self) -> &Value {
+        static SCHEMA: std::sync::LazyLock<Value> =
+            std::sync::LazyLock::new(|| json!({ "type": "object" }));
+        &SCHEMA
+    }
+
+    async fn call(
+        &self,
+        _: Value,
+        _: ToolCtx,
+    ) -> Result<ToolOutput, ToolError> {
+        Ok(ToolOutput::text("did it"))
+    }
+}
+
+/// `before_tool` is told what a call does (ADR 0060's kinds): the kind a
+/// Luau plugin declares for its own tool, heiko's for its own tools, and
+/// none for a tool nobody gave one. heiko-plan's gate (ADR 0085) reads it.
+#[test]
+fn before_tool_is_told_the_kind_of_each_call() {
+    let gate = r#"
+local heiko = require("heiko")
+return heiko.plugin {
+  tools = {
+    peek = { kind = "look", description = "Looks.", parameters = { type = "object" },
+      call = function() return "looked" end },
+  },
+  before_tool = function(call)
+    if call.kind ~= "look" then
+      return heiko.block("kind " .. tostring(call.kind))
+    end
+  end,
+}
+"#;
+    let llm = ScriptedModel::new()
+        .turn(|t| t.tool_call("peek", json!({})))
+        .turn(|t| t.tool_call("exec_command", json!({ "cmd": "make" })))
+        .turn(|t| t.tool_call("mystery", json!({})))
+        .turn(|t| t.text("done"));
+    let store = block_on_io(heiko_store_sqlite::memory()).unwrap();
+    let plugins = LuauPlugins::new(
+        vec![active("gate", gate)],
+        run_of("main", "r", "m"),
+        None,
+    );
+    let agent = Agent::new(llm.clone())
+        .tool(ExecCommand)
+        .tool(Mystery)
+        .plugin(plugins);
+    let outcome = block_on_io(agent.run("go", &store)).unwrap();
+    assert_eq!(outcome.text, "done");
+    let results = tool_results(&llm);
+    assert_eq!(results[0], ("looked".to_owned(), false), "{results:?}");
+    assert_eq!(results[1], ("kind run".to_owned(), true), "{results:?}");
+    assert_eq!(results[2], ("kind nil".to_owned(), true), "{results:?}");
+}

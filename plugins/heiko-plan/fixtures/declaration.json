@@ -1,0 +1,92 @@
+{
+  "name": "heiko-plan",
+  "description": "Plan first: with /plan, the agent proposes a plan and changes nothing until you approve that version.",
+  "uses": {
+    "tools": [],
+    "decide": false,
+    "infer": false,
+    "network": [],
+    "secrets": [],
+    "model": null,
+    "store": false,
+    "transcript": false,
+    "archive": false,
+    "chats": false,
+    "files": []
+  },
+  "settings": null,
+  "tools": [
+    {
+      "name": "plan_propose",
+      "description": "Propose your plan to the person, while plan first is on: the steps you will take, in order, in Markdown. Then end your turn and wait: nothing but reading, searching and asking runs until the person approves this version. Proposing again makes a new version, which waits for its own approval.",
+      "parameters": {
+        "additionalProperties": false,
+        "properties": {
+          "plan": {
+            "description": "The plan, in Markdown: what you will change, and how you will check it.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "plan"
+        ],
+        "type": "object"
+      },
+      "step": true,
+      "kind": "people"
+    }
+  ],
+  "hooks": {
+    "start": true,
+    "before_tool": true,
+    "before_request": false,
+    "after_tool_result": false,
+    "rewrite_context": false,
+    "rewritten": false,
+    "before_stop": false,
+    "turn_end": false,
+    "on_event": false,
+    "title": false,
+    "notify": false,
+    "project_data": false,
+    "recover": false,
+    "run_end": false,
+    "view": true,
+    "settings_view": false,
+    "app": false,
+    "page": false,
+    "setup": false,
+    "models": false
+  },
+  "actions": [
+    "/plan",
+    "approve",
+    "cancel_edit",
+    "edit",
+    "save",
+    "stop"
+  ],
+  "events": [],
+  "fills": [],
+  "compaction": null,
+  "forge": null,
+  "nav": null,
+  "commands": [
+    {
+      "name": "plan",
+      "description": "Plan first: the agent proposes a plan, and works once you approve it",
+      "args": "<task>",
+      "icon": "draft",
+      "popover": null
+    }
+  ],
+  "jobs": [],
+  "pages": [],
+  "project_nav": null,
+  "picker_auto": null,
+  "continues": null,
+  "listed_commands": false,
+  "drafts": [
+    "heiko-plan-editor"
+  ]
+}
