@@ -40,6 +40,27 @@ use serde_json::Value;
 
 use crate::state::{DesktopAction, RuneShellState};
 
+/// Key of a plugin input's local edit buffer in
+/// [`RuneShellState::plugin_inputs`]. Secret inputs live under a `secret:`
+/// namespace so [`with_plugin`] never projects them into the plugin's
+/// `ui_state`, and remote Class A deltas for the plain key never reach them.
+pub fn plugin_input_key(plugin: &str, key: &str, secret: bool) -> String {
+    if secret {
+        format!("{plugin}:secret:{key}")
+    } else {
+        format!("{plugin}:{key}")
+    }
+}
+
+/// The `ui_state` key a buffered plugin input projects to, if any: only
+/// non-secret `.draft` inputs of `plugin`.
+fn projected_draft_key<'a>(plugin: &str, field_key: &'a str) -> Option<&'a str> {
+    field_key
+        .strip_prefix(plugin)
+        .and_then(|rest| rest.strip_prefix(':'))
+        .filter(|key| key.ends_with(".draft") && !key.starts_with("secret:"))
+}
+
 fn now_nanos() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -114,12 +135,8 @@ pub fn with_plugin<R>(
                 .unwrap_or_default()
         };
         let mut ui_state = ws.synced.ui_state.of(name).clone();
-        let prefix = format!("{name}:");
-        for (key, edit) in &state.plugin_inputs {
-            if let Some(key) = key.strip_prefix(&prefix)
-                && key.ends_with(".draft")
-                && !key.starts_with("secret:")
-            {
+        for (field_key, edit) in &state.plugin_inputs {
+            if let Some(key) = projected_draft_key(name, field_key) {
                 ui_state
                     .insert(key.to_owned(), Value::String(edit.text.clone()));
             }
@@ -254,11 +271,7 @@ pub(crate) fn plugin_tree_with_modals(
     let t = Theme::heiko();
     let input_hook = |spec: InputSpec<RuneShellState>| -> El {
         let secret = spec.secret;
-        let field_key = if secret {
-            format!("{plugin}:secret:{}", spec.key)
-        } else {
-            format!("{plugin}:{}", spec.key)
-        };
+        let field_key = plugin_input_key(plugin, &spec.key, secret);
         let fallback_edit = if secret {
             TextEdit::new("").secure()
         } else {
@@ -509,7 +522,12 @@ pub fn apply_plugin_request(
             state.navigate_workspace(route);
         }
         Request::Ui { key, value } => {
-            state.plugin_inputs.remove(&format!("{plugin}:{key}"));
+            state
+                .plugin_inputs
+                .remove(&plugin_input_key(plugin, &key, false));
+            state
+                .plugin_inputs
+                .remove(&plugin_input_key(plugin, &key, true));
             let now = heiko_ui_state::class_a::now_nanos();
             state.update_workspace(|ws| {
                 ((), vec![ws.set_plugin_ui(plugin, key, value, now)])
@@ -711,6 +729,25 @@ pub fn link_to_route(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn secret_plugin_input_never_projects_into_ui_state() {
+        let plain = plugin_input_key("heiko-constitution", "rule.draft", false);
+        let secret =
+            plugin_input_key("heiko-constitution", "api_key.draft", true);
+        assert_eq!(plain, "heiko-constitution:rule.draft");
+        assert_eq!(secret, "heiko-constitution:secret:api_key.draft");
+        assert_eq!(
+            projected_draft_key("heiko-constitution", &plain),
+            Some("rule.draft")
+        );
+        assert_eq!(projected_draft_key("heiko-constitution", &secret), None);
+        assert_eq!(projected_draft_key("heiko-constitution-x", &plain), None);
+        assert_eq!(
+            projected_draft_key("heiko-constitution", "heiko-constitution:rule"),
+            None
+        );
+    }
 
     #[test]
     fn copy_and_desktop_action_requests_queue_for_host_and_clipboard() {

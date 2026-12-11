@@ -6,6 +6,7 @@ use heiko_agent::tool::RunId as AgentRunId;
 use heiko_crdt::dot::ReplicaId;
 use heiko_ui_plugin::{ProjectId, tree::Node};
 use heiko_ui_rune::{
+    plugins::plugin_input_key,
     screen_runner::RuneScreenRunner,
     state::{RuneShellState, ShellAction, ShellRoute},
 };
@@ -819,12 +820,23 @@ fn issue_58_non_secret_plugin_input_syncs_and_secret_stays_local() {
         secret_events.is_empty(),
         "secret plugin input must emit zero draft events, got {secret_events:?}"
     );
+    // The secret buffer lives under its own namespace, so the plain key the
+    // plugin's ui_state projection and remote drafts use stays empty.
+    let secret_key =
+        plugin_input_key("heiko-constitution", "api_key.draft", true);
     assert_eq!(
         rt_a.state
             .plugin_inputs
-            .get("heiko-constitution:api_key.draft")
+            .get(&secret_key)
             .map(|e| e.text.as_str()),
         Some("sk-secret-123")
+    );
+    assert!(
+        !rt_a
+            .state
+            .plugin_inputs
+            .contains_key("heiko-constitution:api_key.draft"),
+        "secret plugin input must not sit under the projected draft key"
     );
     assert_eq!(
         rt_a.state.with_workspace(|ws| {
@@ -855,7 +867,7 @@ fn issue_58_non_secret_plugin_input_syncs_and_secret_stays_local() {
     assert_eq!(
         rt_a.state
             .plugin_inputs
-            .get("heiko-constitution:api_key.draft")
+            .get(&secret_key)
             .map(|e| e.text.as_str()),
         Some("sk-secret-123"),
         "remote delta must never overwrite a secret plugin input"

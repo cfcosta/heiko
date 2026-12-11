@@ -2882,7 +2882,7 @@ impl RuneShellState {
         if !self.workspace_backed {
             return;
         }
-        let field_key = format!("{plugin}:{key}");
+        let field_key = crate::plugins::plugin_input_key(plugin, key, false);
         self.synced_plugin_inputs
             .entry(field_key.clone())
             .or_insert_with(|| (plugin.to_owned(), key.to_owned()));
