@@ -1068,6 +1068,9 @@ fn replay(
             crate::REMOTE,
             paths.join(", ")
         ),
+        VcsError::MissingCommit { hex, .. } if hex == onto => {
+            heiko_ui_plugin::vcs::MissingReplayBase { revision: hex }.into()
+        }
         error => error.into(),
     })?;
     let changed = match copies.last() {

@@ -48,6 +48,7 @@ use heiko_ui_plugin::{
     registry::HostFuture,
     vcs::{
         After,
+        MissingReplayBase,
         Newest,
         PublishedHistoryRewritten,
         Remote,
@@ -86,6 +87,16 @@ struct FakeVcsInner {
     local_bookmarks: BTreeMap<String, String>,
     /// Fault injection: fail the next `push_branch` call.
     fail_next_push: Option<String>,
+    /// Fault injection: fail the next `replay_run` call with an arbitrary error.
+    fail_next_replay: Option<String>,
+    /// Fault injection: return `MissingReplayBase` on incremental `replay_run`
+    /// until `update_repo` fetches it (if `fetch_resolves_missing_base` is true).
+    missing_base: bool,
+    fetch_resolves_missing_base: bool,
+    /// Total `replay_run` invocations.
+    replay_calls: usize,
+    /// Total `push_branch` invocations (including failed attempts).
+    push_attempts: usize,
     /// Count of `push_branch` calls that succeeded per branch.
     push_counts: BTreeMap<String, usize>,
     next_copy_seq: u64,
@@ -103,6 +114,7 @@ impl FakeShipVcs {
             repo_name: repo_name.to_owned(),
             inner: Mutex::new(FakeVcsInner {
                 has_upstream,
+                fetch_resolves_missing_base: true,
                 ..FakeVcsInner::default()
             }),
         })
@@ -231,7 +243,11 @@ impl ShipVcs for FakeShipVcs {
         after: Option<After>,
     ) -> HostFuture<'a, anyhow::Result<Replayed>> {
         let mut g = self.inner.lock().unwrap();
+        g.replay_calls += 1;
         let res = (|| -> anyhow::Result<Replayed> {
+            if let Some(err) = g.fail_next_replay.take() {
+                anyhow::bail!("{err}");
+            }
             if let Some(after) = after
                 && !after.published_commits.is_empty()
             {
@@ -249,6 +265,11 @@ impl ShipVcs for FakeShipVcs {
                             matched,
                         },
                     ));
+                }
+                if g.missing_base {
+                    return Err(anyhow::Error::new(MissingReplayBase {
+                        revision: after.head,
+                    }));
                 }
                 let tail: Vec<StackChange> = g.stack[expected.len()..].to_vec();
                 let mut commits = Vec::with_capacity(tail.len());
@@ -304,6 +325,7 @@ impl ShipVcs for FakeShipVcs {
         head: String,
     ) -> HostFuture<'_, anyhow::Result<String>> {
         let mut g = self.inner.lock().unwrap();
+        g.push_attempts += 1;
         let res = (|| -> anyhow::Result<String> {
             if let Some(err) = g.fail_next_push.take() {
                 anyhow::bail!("{err}");
@@ -674,6 +696,8 @@ struct PortState {
     /// If `Some(n)`, persist_ship_progress succeeds `n` times and then fails
     /// simulating a mid-ship crash right after writing progress.
     crash_after_writes: Option<usize>,
+    update_calls: BTreeMap<String, usize>,
+    fail_next_update: BTreeMap<String, String>,
 }
 
 struct FakeShippingPort {
@@ -824,9 +848,24 @@ impl ShippingPort for FakeShippingPort {
 
     fn update_repo<'a>(
         &'a self,
-        _repo_name: &'a str,
+        repo_name: &'a str,
     ) -> HostFuture<'a, anyhow::Result<()>> {
-        Box::pin(async { Ok(()) })
+        let res = {
+            let mut st = self.state.lock().unwrap();
+            *st.update_calls.entry(repo_name.to_owned()).or_insert(0) += 1;
+            if let Some(err) = st.fail_next_update.remove(repo_name) {
+                Err(anyhow::anyhow!("{err}"))
+            } else {
+                if let Some(vcs) = self.vcs_by_name.get(repo_name) {
+                    let mut g = vcs.inner.lock().unwrap();
+                    if g.fetch_resolves_missing_base {
+                        g.missing_base = false;
+                    }
+                }
+                Ok(())
+            }
+        };
+        Box::pin(async move { res })
     }
 
     fn persist_ship_progress<'a>(
@@ -1742,5 +1781,294 @@ fn stale_draft_and_unshipped_work_are_refused_and_defer_finalization() {
         assert!(matches!(fin, FinalizeOutcome::DeferredUnshipped(_)));
         assert!(!port.latest_durable().unwrap().merged);
         assert_invariants(&port, &run);
+    });
+}
+
+/// Pin (#92): `push_later_commits` scopes repository fetch + single retry
+/// strictly to `MissingReplayBase` (preserving the original missing-base error
+/// if fetching fails). Replay conflicts, rewritten published history (#18),
+/// and unrelated backend failures trigger zero fetches and zero retries.
+#[test]
+fn push_later_commits_scopes_fetch_and_retry_strictly_to_missing_replay_base() {
+    #[derive(Clone, Copy, Debug)]
+    enum Case {
+        Normal,
+        MissingBaseRecovered,
+        MissingBaseFetchFailed,
+        Conflict,
+        RewrittenHistory,
+        UnrelatedError,
+    }
+
+    let cases = [
+        (Case::Normal, (0usize, 1usize, 1usize), true, None),
+        (Case::MissingBaseRecovered, (1, 2, 1), true, None),
+        (
+            Case::MissingBaseFetchFailed,
+            (1, 1, 0),
+            false,
+            Some("not present in the local checkout"),
+        ),
+        (Case::Conflict, (0, 1, 0), false, Some("would conflict")),
+        (
+            Case::RewrittenHistory,
+            (0, 1, 0),
+            false,
+            Some("Published pull request history was rewritten"),
+        ),
+        (
+            Case::UnrelatedError,
+            (0, 1, 0),
+            false,
+            Some("backend io timeout"),
+        ),
+    ];
+
+    heiko_testing::block_on(async {
+        for (case, expected_counts, expect_pushed, expected_err_substr) in cases
+        {
+            let port = FakeShippingPort::new();
+            let run = RunId(format!("run-{case:?}").into());
+            port.vcs("api").add_commit(1);
+            let draft = prepare_draft(&port, &run, false, true).await.unwrap();
+            let coord = ShippingCoordinator::new(&port);
+            let snap = coord.capture_draft_snapshot(&run).await.unwrap();
+            let ShipOutcome::Opened { record, .. } = coord
+                .ship_pull_requests(
+                    &run,
+                    ShipRequest {
+                        draft: &draft,
+                        title: &draft.title,
+                        body: &draft.body,
+                        as_draft: false,
+                        keep_pushing: true,
+                        reviewers: &[],
+                        sibling_edits: &[],
+                    },
+                    ShipResumeState {
+                        resuming: false,
+                        progress: Vec::new(),
+                        local_bookmarks: Vec::new(),
+                        saved_snapshot: snap,
+                    },
+                )
+                .await
+                .unwrap()
+            else {
+                panic!("expected Opened");
+            };
+            port.persist_open_record(&run, &record, false, None)
+                .await
+                .unwrap();
+
+            // Reset counters before the incremental push_later_commits call.
+            {
+                let mut g = port.vcs("api").inner.lock().unwrap();
+                g.replay_calls = 0;
+                g.push_attempts = 0;
+            }
+            port.state.lock().unwrap().update_calls.clear();
+
+            match case {
+                Case::Normal => {
+                    port.vcs("api").add_commit(2);
+                }
+                Case::MissingBaseRecovered => {
+                    port.vcs("api").add_commit(2);
+                    port.vcs("api").inner.lock().unwrap().missing_base = true;
+                }
+                Case::MissingBaseFetchFailed => {
+                    port.vcs("api").add_commit(2);
+                    port.vcs("api").inner.lock().unwrap().missing_base = true;
+                    port.state
+                        .lock()
+                        .unwrap()
+                        .fail_next_update
+                        .insert("api".into(), "network down".into());
+                }
+                Case::Conflict => {
+                    port.vcs("api").add_commit(2);
+                    port.vcs("api").inner.lock().unwrap().fail_next_replay =
+                        Some(
+                            "would conflict on origin/main: src/lib.rs".into(),
+                        );
+                }
+                Case::RewrittenHistory => {
+                    port.vcs("api").rewrite_tip(99);
+                    port.vcs("api").add_commit(2);
+                }
+                Case::UnrelatedError => {
+                    port.vcs("api").add_commit(2);
+                    port.vcs("api").inner.lock().unwrap().fail_next_replay =
+                        Some("backend io timeout".into());
+                }
+            }
+
+            let open_list = record.prs.clone();
+            let outcome = coord
+                .push_later_commits(&run, open_list, Vec::new())
+                .await
+                .unwrap();
+            assert_eq!(outcome.any_pushed, expect_pushed, "case={case:?}");
+
+            let fetch_calls = port
+                .state
+                .lock()
+                .unwrap()
+                .update_calls
+                .get("api")
+                .copied()
+                .unwrap_or(0);
+            let (replay_calls, push_attempts) = {
+                let g = port.vcs("api").inner.lock().unwrap();
+                (g.replay_calls, g.push_attempts)
+            };
+            assert_eq!(
+                (fetch_calls, replay_calls, push_attempts),
+                expected_counts,
+                "case={case:?} call counts mismatch"
+            );
+
+            if let Some(substr) = expected_err_substr {
+                let err_msg = outcome.open_list[0]
+                    .push_error
+                    .as_deref()
+                    .expect("expected push_error");
+                assert!(
+                    err_msg.contains(substr),
+                    "case={case:?}: expected `{substr}` in `{err_msg}`"
+                );
+                if matches!(case, Case::MissingBaseFetchFailed) {
+                    assert!(
+                        err_msg.contains("network down"),
+                        "expected fetch failure context in `{err_msg}`"
+                    );
+                }
+            } else {
+                assert_eq!(outcome.open_list[0].push_error, None);
+            }
+        }
+    });
+}
+
+/// Property (#92): across all incremental replay outcomes (normal, missing
+/// base resolved by fetch, missing base with failed fetch, missing base still
+/// absent after fetch, conflict, rewritten history, unrelated error), fetch
+/// and retry happen ONLY on `MissingReplayBase` and are bounded to 1 retry.
+#[hegel::test(test_cases = 60)]
+fn push_later_commits_retry_policy_is_bounded_and_scoped(tc: TestCase) {
+    let mode = tc.draw(gs::integers::<u8>().min_value(0).max_value(6));
+    heiko_testing::block_on(async {
+        let port = FakeShippingPort::new();
+        let run = RunId(format!("prop-92-{mode}").into());
+        port.vcs("api").add_commit(1);
+        let draft = prepare_draft(&port, &run, false, true).await.unwrap();
+        let coord = ShippingCoordinator::new(&port);
+        let snap = coord.capture_draft_snapshot(&run).await.unwrap();
+        let ShipOutcome::Opened { record, .. } = coord
+            .ship_pull_requests(
+                &run,
+                ShipRequest {
+                    draft: &draft,
+                    title: &draft.title,
+                    body: &draft.body,
+                    as_draft: false,
+                    keep_pushing: true,
+                    reviewers: &[],
+                    sibling_edits: &[],
+                },
+                ShipResumeState {
+                    resuming: false,
+                    progress: Vec::new(),
+                    local_bookmarks: Vec::new(),
+                    saved_snapshot: snap,
+                },
+            )
+            .await
+            .unwrap()
+        else {
+            panic!("expected Opened");
+        };
+        port.persist_open_record(&run, &record, false, None)
+            .await
+            .unwrap();
+
+        {
+            let mut g = port.vcs("api").inner.lock().unwrap();
+            g.replay_calls = 0;
+            g.push_attempts = 0;
+        }
+        port.state.lock().unwrap().update_calls.clear();
+
+        let (expected_fetch, expected_replay, expected_push, expect_ok) =
+            match mode {
+                0 => {
+                    port.vcs("api").add_commit(2);
+                    (0, 1, 1, true)
+                }
+                1 => {
+                    port.vcs("api").add_commit(2);
+                    port.vcs("api").inner.lock().unwrap().missing_base = true;
+                    (1, 2, 1, true)
+                }
+                2 => {
+                    port.vcs("api").add_commit(2);
+                    port.vcs("api").inner.lock().unwrap().missing_base = true;
+                    port.state
+                        .lock()
+                        .unwrap()
+                        .fail_next_update
+                        .insert("api".into(), "fetch refused".into());
+                    (1, 1, 0, false)
+                }
+                3 => {
+                    port.vcs("api").add_commit(2);
+                    let mut g = port.vcs("api").inner.lock().unwrap();
+                    g.missing_base = true;
+                    g.fetch_resolves_missing_base = false;
+                    (1, 2, 0, false)
+                }
+                4 => {
+                    port.vcs("api").add_commit(2);
+                    port.vcs("api").inner.lock().unwrap().fail_next_replay =
+                        Some("would conflict on origin/main: a.rs".into());
+                    (0, 1, 0, false)
+                }
+                5 => {
+                    port.vcs("api").rewrite_tip(55);
+                    port.vcs("api").add_commit(2);
+                    (0, 1, 0, false)
+                }
+                _ => {
+                    port.vcs("api").add_commit(2);
+                    port.vcs("api").inner.lock().unwrap().fail_next_replay =
+                        Some("storage offline".into());
+                    (0, 1, 0, false)
+                }
+            };
+
+        let outcome = coord
+            .push_later_commits(&run, record.prs, Vec::new())
+            .await
+            .unwrap();
+        let fetch_calls = port
+            .state
+            .lock()
+            .unwrap()
+            .update_calls
+            .get("api")
+            .copied()
+            .unwrap_or(0);
+        let (replay_calls, push_attempts) = {
+            let g = port.vcs("api").inner.lock().unwrap();
+            (g.replay_calls, g.push_attempts)
+        };
+        assert_eq!(
+            (fetch_calls, replay_calls, push_attempts),
+            (expected_fetch, expected_replay, expected_push),
+            "mode={mode}"
+        );
+        assert_eq!(outcome.any_pushed, expect_ok, "mode={mode}");
+        assert_eq!(outcome.open_list[0].push_error.is_none(), expect_ok);
     });
 }

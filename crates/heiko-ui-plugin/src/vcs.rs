@@ -320,6 +320,26 @@ impl std::fmt::Display for PublishedHistoryRewritten {
 
 impl std::error::Error for PublishedHistoryRewritten {}
 
+/// Returned by [`Repository::replay_run`] when the requested incremental
+/// replay base (`after.head`) is not present in the local checkout yet (for
+/// example, an external commit pushed to the pull request branch on the forge).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MissingReplayBase {
+    pub revision: String,
+}
+
+impl std::fmt::Display for MissingReplayBase {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "Pull request base revision {} is not present in the local checkout",
+            self.revision
+        )
+    }
+}
+
+impl std::error::Error for MissingReplayBase {}
+
 /// A run's commits replayed for a pull request
 /// ([`Repository::replay_run`]).
 #[derive(Debug, Clone, PartialEq, Eq)]

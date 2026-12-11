@@ -21,7 +21,7 @@ use heiko_ui_plugin::{
     },
     points::IssuePr,
     registry::HostFuture,
-    vcs::{After, Newest, PublishedHistoryRewritten, Remote, ShipVcs},
+    vcs::{After, MissingReplayBase, Newest, Remote, ShipVcs},
 };
 use serde::{Deserialize, Serialize};
 
@@ -1153,19 +1153,22 @@ impl<'a> ShippingCoordinator<'a> {
                         Ok(replayed) => replayed,
                         Err(err)
                             if err
-                                .downcast_ref::<PublishedHistoryRewritten>()
+                                .downcast_ref::<MissingReplayBase>()
                                 .is_some() =>
                         {
-                            // Issue #18: never mask rewritten published history.
-                            return Err(err);
-                        }
-                        Err(_) => {
-                            // An external commit on the PR branch may not be in
-                            // the local checkout yet; fetch and retry once.
-                            let _ =
-                                self.port.update_repo(&handle.repo_name).await;
+                            // An external commit on the PR branch is not in
+                            // the local checkout yet; fetch once and retry.
+                            if let Err(fetch_err) =
+                                self.port.update_repo(&handle.repo_name).await
+                            {
+                                return Err(err.context(format!(
+                                    "Could not fetch repository `{}` to resolve missing PR base: {fetch_err:#}",
+                                    handle.repo_name
+                                )));
+                            }
                             handle.vcs.replay_run(run, Some(after)).await?
                         }
+                        Err(err) => return Err(err),
                     };
                 let Some(last) = replayed.commits.last() else {
                     return Ok(None);
