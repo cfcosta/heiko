@@ -1,0 +1,4 @@
+name = "heiko-outputs"
+version = "0.1.0"
+description = "Lists the files a run hands over as its outputs, and saves them to your Downloads."
+entry = "src/plugin.luau"

@@ -16,6 +16,7 @@ plugins = [
   "heiko-constitution",
   "heiko-ask",
   "heiko-schedule",
+  "heiko-outputs",
   "heiko-skills",
   "heiko-github",
   "heiko-pr-draft",

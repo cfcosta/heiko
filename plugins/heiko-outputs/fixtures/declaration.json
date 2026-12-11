@@ -1,0 +1,98 @@
+{
+  "name": "heiko-outputs",
+  "description": "Lists the files a run hands over as its outputs, and saves them to your Downloads.",
+  "uses": {
+    "tools": [],
+    "decide": false,
+    "infer": false,
+    "network": [],
+    "secrets": [],
+    "model": null,
+    "store": true,
+    "transcript": false,
+    "archive": false,
+    "chats": false,
+    "files": [
+      "workspace",
+      "~/Downloads"
+    ],
+    "writes": [
+      "~/Downloads"
+    ]
+  },
+  "settings": null,
+  "tools": [
+    {
+      "name": "output",
+      "description": "Hand a file over to the person as an output of this run: a report, an export, an image, anything they asked you to make. A copy is kept as it is now, and the person finds it under the run's Outputs and saves it from there. Hand it over again after you change it. Code changes are not outputs: they land with the run.",
+      "parameters": {
+        "additionalProperties": false,
+        "properties": {
+          "note": {
+            "description": "Anything the person should know when they open it.",
+            "type": "string"
+          },
+          "path": {
+            "description": "The file's path in the workspace.",
+            "type": "string"
+          },
+          "title": {
+            "description": "What it is, in a few words: `Latency report`.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "path"
+        ],
+        "type": "object"
+      },
+      "step": true,
+      "subject": "path",
+      "kind": "people"
+    }
+  ],
+  "hooks": {
+    "start": true,
+    "before_tool": false,
+    "before_request": false,
+    "after_tool_result": false,
+    "rewrite_context": false,
+    "rewritten": false,
+    "before_stop": false,
+    "turn_end": false,
+    "on_event": false,
+    "title": false,
+    "notify": false,
+    "project_data": true,
+    "recover": false,
+    "run_end": false,
+    "view": true,
+    "settings_view": false,
+    "app": false,
+    "page": false,
+    "setup": false,
+    "models": false
+  },
+  "actions": [
+    "open_run",
+    "save"
+  ],
+  "events": [],
+  "fills": [],
+  "compaction": null,
+  "forge": null,
+  "nav": null,
+  "commands": [],
+  "jobs": [],
+  "pages": [
+    "outputs"
+  ],
+  "project_nav": {
+    "label": "Outputs",
+    "page": "outputs",
+    "icon": "file"
+  },
+  "picker_auto": null,
+  "continues": null,
+  "listed_commands": false
+}

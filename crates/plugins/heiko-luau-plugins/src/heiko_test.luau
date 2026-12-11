@@ -929,6 +929,26 @@ function test.run(spec)
 			local found = file(args)
 			return { id = args.path, digest = "digest:" .. args.path, size_bytes = found.size or #(found.text or "") }
 		end
+		-- A blob saved out: the file it kept (by its id, the path it was
+		-- kept from) written at `path`, or at `name (2).ext` and on when
+		-- that is taken, as the host does; where it went.
+		fakes.blobs_save = function(args)
+			local from = files[args.blob.id]
+			if from == nil then
+				error("Cannot read the blob for " .. args.path .. ": it is not kept", 0)
+			end
+			local stem, ext = string.match(args.path, "^(.-)(%.[^./]*)$")
+			if stem == nil or stem == "" or string.sub(stem, -1) == "/" then
+				stem, ext = args.path, ""
+			end
+			local target, n = args.path, 1
+			while files[target] ~= nil do
+				n += 1
+				target = stem .. " (" .. n .. ")" .. ext
+			end
+			files[target] = from
+			return target
+		end
 		-- What it writes goes in `spec.files` too, by path as the plugin
 		-- names it, for the test to read back (`run.files`); only with a
 		-- folder `{ name, write = true }` (ADR 0050, gap L). A folder made

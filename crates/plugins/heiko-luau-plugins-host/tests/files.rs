@@ -195,6 +195,47 @@ fn a_blob_is_read_back_whole() {
     assert_eq!(again["digest"], kept["digest"]);
 }
 
+/// A kept blob saved out lands at the path asked for, then beside it as
+/// `name (2).ext`, never over a file there; only in a folder it writes
+/// (heiko-outputs' Save, ADR 0084).
+#[test]
+fn a_blob_is_saved_beside_never_over_a_file() {
+    let f = Fixture::new();
+    let downloads = f.path("downloads");
+    let files = Files::new(
+        &["workspace".to_owned(), downloads.clone()],
+        Some(f.dir.path().join("work")),
+        Some(f.dir.path().join("blobs")),
+    )
+    .writing(std::slice::from_ref(&downloads));
+    let kept =
+        call(&files, "blobs_put", json!({ "path": "notes.txt" })).unwrap();
+    let save = |path: &str| {
+        call(&files, "blobs_save", json!({ "blob": kept, "path": path }))
+    };
+    let first = format!("{downloads}/notes.txt");
+    assert_eq!(save(&first), Ok(json!(first)));
+    std::fs::write(&first, "changed by the person").unwrap();
+    let second = format!("{downloads}/notes (2).txt");
+    assert_eq!(save(&first), Ok(json!(second)));
+    assert_eq!(std::fs::read_to_string(&first).unwrap(), "changed by the person");
+    assert_eq!(std::fs::read_to_string(&second).unwrap(), "a note");
+    let bare = format!("{downloads}/README");
+    std::fs::write(&bare, "there").unwrap();
+    assert_eq!(save(&bare), Ok(json!(format!("{downloads}/README (2)"))));
+    // Not into the workspace, which it only reads.
+    assert!(save("copy.txt").is_err());
+    // Nor a blob it does not keep.
+    assert!(
+        call(
+            &files,
+            "blobs_save",
+            json!({ "blob": { "digest": "sha256:none" }, "path": first })
+        )
+        .is_err()
+    );
+}
+
 #[test]
 fn a_projects_blobs_are_a_folder_of_their_own() {
     let root = Path::new("/blobs");

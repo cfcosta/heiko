@@ -214,6 +214,7 @@ impl Files {
                 | "files_repository"
                 | "files_repositories"
                 | "blobs_put"
+                | "blobs_save"
         )
     }
 
@@ -319,6 +320,21 @@ impl Files {
                 rename(input, &from, &target).await?;
                 self.note_changed();
                 return Ok(ToolReply::success(Value::Null));
+            }
+            // A kept blob, out to a file of its own: at `path`, or beside
+            // it as `name (2).ext` and on when that is taken. Never in
+            // place of a file. Gives where it went.
+            "blobs_save" => {
+                let dir = self
+                    .blobs
+                    .clone()
+                    .ok_or("this hook keeps no blobs: it is in no project")?;
+                let path = self.writable(input).await?;
+                let saved = save(input, dir, &args["blob"], &path).await?;
+                self.note_changed();
+                return Ok(ToolReply::success(json!(
+                    saved.display().to_string()
+                )));
             }
             "files_mkdir" => {
                 let path = self.writable(input).await?;
@@ -653,6 +669,76 @@ async fn write(input: &str, path: &Path, text: &str) -> Result<(), String> {
         return Err(failed(error));
     }
     Ok(())
+}
+
+/// The most names [`save`] tries beside a file that is taken.
+const SAVE_TRIES: u32 = 1000;
+
+/// `path`, or the `n`th name beside it: `report (2).pdf`.
+fn numbered(path: &Path, n: u32) -> PathBuf {
+    if n < 2 {
+        return path.to_path_buf();
+    }
+    let stem = path
+        .file_stem()
+        .map(|stem| stem.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let name = match path.extension() {
+        Some(ext) => format!("{stem} ({n}).{}", ext.to_string_lossy()),
+        None => format!("{stem} ({n})"),
+    };
+    path.with_file_name(name)
+}
+
+/// Writes the blob `blob` kept in `dir` to `path`, or to the first free
+/// [`numbered`] name beside it, made new so nothing is replaced, even by
+/// a race; its folders are made first. Gives where it went.
+async fn save(
+    input: &str,
+    dir: PathBuf,
+    blob: &Value,
+    path: &Path,
+) -> Result<PathBuf, String> {
+    use tokio::io::AsyncWriteExt as _;
+    let data = self::blob(dir, blob)
+        .await
+        .map_err(|error| format!("Cannot read the blob for {input}: {error:#}"))?;
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(data)
+        .map_err(|error| format!("Cannot read the blob for {input}: {error}"))?;
+    let failed =
+        |error: std::io::Error| format!("Cannot save {input}: {error}");
+    if let Some(parent) = path.parent() {
+        tokio::fs::create_dir_all(parent).await.map_err(failed)?;
+    }
+    for n in 1..=SAVE_TRIES {
+        let target = numbered(path, n);
+        let opened = tokio::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&target)
+            .await;
+        let mut file = match opened {
+            Ok(file) => file,
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
+                continue;
+            }
+            Err(error) => return Err(failed(error)),
+        };
+        let written: std::io::Result<()> = async {
+            file.write_all(&bytes).await?;
+            file.sync_all().await
+        }
+        .await;
+        if let Err(error) = written {
+            let _ = tokio::fs::remove_file(&target).await;
+            return Err(failed(error));
+        }
+        return Ok(target);
+    }
+    Err(format!(
+        "Cannot save {input}: {SAVE_TRIES} files of that name are there"
+    ))
 }
 
 /// Removes the file, or the empty folder, at `path`.

@@ -183,6 +183,11 @@ cmd.blobs = {
 	put_file = function(path)
 		return command("blobs_put", { path = tostring(path) })
 	end,
+	-- The kept blob `blob` out to a file at `path` in a folder it writes,
+	-- or beside it as `name (2).ext` when that is taken: where it went.
+	save = function(blob, path)
+		return command("blobs_save", { blob = blob, path = tostring(path) })
+	end,
 }
 
 local function time_local(at)

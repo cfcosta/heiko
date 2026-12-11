@@ -13,6 +13,7 @@ pub const GOAL: &str = "heiko-goal";
 pub const ISSUES: &str = "heiko-issues";
 pub const MEMORY: &str = "heiko-memory";
 pub const NOTIFY: &str = "heiko-notify";
+pub const OUTPUTS: &str = "heiko-outputs";
 pub const PLAN: &str = "heiko-plan";
 pub const PR_DRAFT: &str = "heiko-pr-draft";
 pub const REASONING: &str = "heiko-reasoning";

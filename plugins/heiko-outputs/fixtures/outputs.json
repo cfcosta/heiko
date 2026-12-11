@@ -1,0 +1,209 @@
+{
+  "state": {
+    "outputs": [
+      {
+        "at": 1791806400,
+        "blob": {
+          "digest": "digest:reports/latency.md",
+          "id": "reports/latency.md",
+          "size_bytes": 3920
+        },
+        "first": 1791806400,
+        "name": "latency.md",
+        "note": "Added the cold-start table.",
+        "path": "reports/latency.md",
+        "run": "rerank-latency",
+        "size": 3920,
+        "state": "handed",
+        "title": "Latency report",
+        "version": 2
+      },
+      {
+        "at": 1791806400,
+        "blob": {
+          "digest": "digest:reports/p99.png",
+          "id": "reports/p99.png",
+          "size_bytes": 48213
+        },
+        "first": 1791806400,
+        "name": "p99.png",
+        "path": "reports/p99.png",
+        "run": "rerank-latency",
+        "size": 48213,
+        "state": "handed",
+        "title": "p99 by stage",
+        "version": 1
+      }
+    ]
+  },
+  "store": {
+    "output/rerank-latency/reports/latency.md": {
+      "at": 1791806400,
+      "blob": {
+        "digest": "digest:reports/latency.md",
+        "id": "reports/latency.md",
+        "size_bytes": 3920
+      },
+      "first": 1791806400,
+      "name": "latency.md",
+      "note": "Added the cold-start table.",
+      "path": "reports/latency.md",
+      "run": "rerank-latency",
+      "size": 3920,
+      "state": "handed",
+      "title": "Latency report",
+      "version": 2
+    },
+    "output/rerank-latency/reports/p99.png": {
+      "at": 1791806400,
+      "blob": {
+        "digest": "digest:reports/p99.png",
+        "id": "reports/p99.png",
+        "size_bytes": 48213
+      },
+      "first": 1791806400,
+      "name": "p99.png",
+      "path": "reports/p99.png",
+      "run": "rerank-latency",
+      "size": 48213,
+      "state": "handed",
+      "title": "p99 by stage",
+      "version": 1
+    }
+  },
+  "view": {
+    "inspector": {
+      "children": [
+        {
+          "actions": [],
+          "meta": [
+            {
+              "piece": "num",
+              "text": "2"
+            }
+          ],
+          "piece": "header",
+          "title": "Outputs"
+        },
+        {
+          "children": [
+            {
+              "children": [
+                {
+                  "name": "file",
+                  "piece": "icon",
+                  "tone": "neutral"
+                },
+                {
+                  "piece": "text",
+                  "text": "Latency report"
+                },
+                {
+                  "piece": "spacer"
+                },
+                {
+                  "piece": "num",
+                  "text": "3.9 KB"
+                }
+              ],
+              "piece": "row"
+            },
+            {
+              "children": [
+                {
+                  "piece": "mono",
+                  "text": "reports/latency.md"
+                },
+                {
+                  "mono": false,
+                  "piece": "toned",
+                  "text": "v2",
+                  "tone": "neutral"
+                }
+              ],
+              "piece": "row"
+            },
+            {
+              "mono": false,
+              "piece": "toned",
+              "text": "Added the cold-start table.",
+              "tone": "neutral"
+            },
+            {
+              "children": [
+                {
+                  "action": "save",
+                  "args": {
+                    "path": "reports/latency.md",
+                    "run": "rerank-latency"
+                  },
+                  "kind": "primary",
+                  "label": "Save to Downloads",
+                  "piece": "button",
+                  "size": "small"
+                }
+              ],
+              "piece": "row"
+            }
+          ],
+          "piece": "stack"
+        },
+        {
+          "piece": "rule"
+        },
+        {
+          "children": [
+            {
+              "children": [
+                {
+                  "name": "file",
+                  "piece": "icon",
+                  "tone": "neutral"
+                },
+                {
+                  "piece": "text",
+                  "text": "p99 by stage"
+                },
+                {
+                  "piece": "spacer"
+                },
+                {
+                  "piece": "num",
+                  "text": "48.2 KB"
+                }
+              ],
+              "piece": "row"
+            },
+            {
+              "children": [
+                {
+                  "piece": "mono",
+                  "text": "reports/p99.png"
+                }
+              ],
+              "piece": "row"
+            },
+            {
+              "children": [
+                {
+                  "action": "save",
+                  "args": {
+                    "path": "reports/p99.png",
+                    "run": "rerank-latency"
+                  },
+                  "kind": "primary",
+                  "label": "Save to Downloads",
+                  "piece": "button",
+                  "size": "small"
+                }
+              ],
+              "piece": "row"
+            }
+          ],
+          "piece": "stack"
+        }
+      ],
+      "piece": "stack"
+    }
+  }
+}

@@ -360,6 +360,15 @@ impl DemoHost {
             })
             .collect();
             if repo.name == "heiko-agent" {
+                // heiko-outputs': what its demo run handed over.
+                values.insert(
+                    heiko_luau_plugins::names::OUTPUTS.to_owned(),
+                    crate::luau_fixture(
+                        heiko_luau_plugins::names::OUTPUTS,
+                        "page",
+                    )["project_data"]
+                        .clone(),
+                );
                 // heiko-constitution's project_data for heiko-agent: 6
                 // rules, and a final answer of the main chat that R6
                 // holds, as its item in the inbox (what
@@ -625,7 +634,8 @@ fn memory_app() -> heiko_luau_plugins::AppView {
 /// page of heiko-agent, the tree its fixture keeps for the screen its
 /// `demo` parameter names (the rules when it names none); heiko-memory's
 /// notes pages, a note open, its review page, its setup step and its
-/// settings pane, from its fixture `demo`. `None` for any other action.
+/// settings pane, from its fixture `demo`; heiko-outputs' Outputs page of
+/// heiko-agent, from its fixture `page`. `None` for any other action.
 fn luau_page(plugin: &str, action: &Value) -> Option<Value> {
     use heiko_luau_plugins::{Act, names, ui};
     if plugin != heiko_luau_plugins::NAME {
@@ -691,6 +701,19 @@ fn luau_page(plugin: &str, action: &Value) -> Option<Value> {
                 return None;
             }
             ui::embed_project(tree, &luau, repo)
+        }
+        Act::Page {
+            plugin: luau,
+            params,
+            ..
+        } if luau == names::OUTPUTS => {
+            let repo =
+                params.get("project").map_or("heiko-agent", String::as_str);
+            if repo != "heiko-agent" {
+                return None;
+            }
+            let page = crate::luau_fixture(&luau, "page");
+            ui::embed_project(&page["page"], &luau, repo)
         }
         Act::Setup { plugin: luau, .. } if luau == names::MEMORY => {
             ui::embed_app(&memory()["setup"]["body"], &luau)

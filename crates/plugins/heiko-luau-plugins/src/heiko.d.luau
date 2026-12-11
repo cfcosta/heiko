@@ -361,6 +361,7 @@ type HeikoCmd = {
 	},
 	blobs: {
 		put_file: (path: string) -> Command,
+		save: (blob: { id: string, [string]: any }, path: string) -> Command,
 	},
 	time: {
 		["local"]: (at: number) -> Command,

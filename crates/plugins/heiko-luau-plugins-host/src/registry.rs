@@ -567,8 +567,12 @@ impl Registry {
             .collect::<Vec<_>>()
             .into_iter();
         let repository = dirs.next();
+        // Its blobs in the project, for an action or a page that saves one.
+        let blobs = project.map(|project| {
+            crate::files::blobs_dir(&self.0.blobs, &declaration.name, project)
+        });
         let files =
-            crate::files::Files::new(&declaration.uses.files, None, None)
+            crate::files::Files::new(&declaration.uses.files, None, blobs)
                 .writing(&declaration.uses.writes)
                 .with_package(crate::runtime::package_dir(&declaration.name))
                 .with_skills(self.0.skills.clone())

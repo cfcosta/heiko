@@ -322,6 +322,20 @@ pub static SCREENS: &[(&str, Screen)] = &[
     ("goal", |ws, _| goal_at(ws, "working")),
     ("goal-met", |ws, _| goal_at(ws, "met")),
     ("goal-stopped", |ws, _| goal_at(ws, "stopped")),
+    ("outputs", |ws, _| outputs_at(ws, "outputs")),
+    ("outputs-saved", |ws, _| outputs_at(ws, "saved")),
+    ("outputs-page", |ws, _| {
+        let link = heiko_luau_plugins::ui::project_page_link(
+            heiko_luau_plugins::names::OUTPUTS,
+            "outputs",
+            "heiko-agent",
+        );
+        let _ = ws.navigate(Route::Plugin {
+            plugin: heiko_luau_plugins::NAME.into(),
+            page: link.page,
+            params: link.params,
+        });
+    }),
     ("plan-first", |ws, _| plan_first_at(ws, "proposed")),
     ("plan-first-drafting", |ws, _| plan_first_at(ws, "drafting")),
     ("plan-first-editing", |ws, _| plan_first_at(ws, "editing")),
@@ -676,6 +690,29 @@ fn plan_first_at(ws: &mut HeadlessWorkspace, fixture: &str) {
         );
     }
     for body in crate::luau_records_of(heiko_luau_plugins::names::PLAN, &records) {
+        let _ = ws.apply(
+            &HostUpdate::PluginFold {
+                run: run.clone(),
+                plugin: heiko_luau_plugins::NAME.into(),
+                body,
+            },
+            0,
+        );
+    }
+    let _ = ws.navigate(Route::Run(run));
+}
+
+/// The run that handed over a latency report and a plot (heiko-outputs,
+/// ADR 0084), as its fixture `fixture` leaves it: both waiting to be
+/// saved (`outputs`), or the plot saved (`saved`).
+fn outputs_at(ws: &mut HeadlessWorkspace, fixture: &str) {
+    ensure_retry_after(ws);
+    let run = run_id();
+    let records =
+        crate::luau_fixture(heiko_luau_plugins::names::OUTPUTS, fixture);
+    for body in
+        crate::luau_records_of(heiko_luau_plugins::names::OUTPUTS, &records)
+    {
         let _ = ws.apply(
             &HostUpdate::PluginFold {
                 run: run.clone(),
