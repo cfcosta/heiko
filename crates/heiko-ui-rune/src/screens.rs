@@ -155,7 +155,7 @@ pub fn render_screen(s: &RuneShellState, layout: ShellLayout) -> El {
                 crate::workspace_screen::workspace_screen(s, layout, &t)
             }
             Route::Setup(step) => {
-                render_setup_shell(s, step, layout.is_phone(), &t)
+                render_setup_shell(s, step, layout.is_phone(), 0.0, &t)
             }
             Route::Pair(step) => {
                 crate::pairing_screen::pairing_screen(s, step, layout, &t)
@@ -243,6 +243,7 @@ pub fn render_screen(s: &RuneShellState, layout: ShellLayout) -> El {
             s,
             heiko_ui_state::setup::SetupStep::Welcome,
             layout.is_phone(),
+            0.0,
             &t,
         ),
         ShellRoute::Pairing => crate::pairing_screen::pairing_screen(

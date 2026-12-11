@@ -53,12 +53,18 @@ pub fn view(s: &RuneShellState, cx: &mut Cx<RuneShellState>) -> El {
         .workspace_backed
         .then(|| s.with_workspace(|ws| ws.route().clone()));
 
-    let base = if let Some(Route::Setup(step)) = ws_route {
-        render_setup_shell(s, step, layout.is_phone(), &t)
-    } else if layout.is_phone() {
-        phone_shell(s, layout, &t)
+    let titlebar_inset = if s.phone_preview {
+        0.0
     } else {
-        desktop_shell(s, layout, &t)
+        cx.titlebar_inset()
+    };
+
+    let base = if let Some(Route::Setup(step)) = ws_route {
+        render_setup_shell(s, step, layout.is_phone(), titlebar_inset, &t)
+    } else if layout.is_phone() {
+        phone_shell(s, layout, titlebar_inset, &t)
+    } else {
+        desktop_shell(s, layout, titlebar_inset, &t)
     };
 
     if s.phone_preview {
@@ -93,6 +99,7 @@ pub fn view(s: &RuneShellState, cx: &mut Cx<RuneShellState>) -> El {
     }
 
     let [safe_top, safe_right, safe_bottom, safe_left] = cx.safe_area();
+    let safe_top = safe_top.max(cx.full_screen_top_inset());
     let safe_bottom = safe_bottom.max(cx.keyboard_inset());
 
     let mut root = el()
@@ -156,7 +163,12 @@ pub fn handle_key(s: &mut RuneShellState, ev: &KeyEvent, _tx: &mut Tx) -> bool {
     }
 }
 
-fn desktop_shell(s: &RuneShellState, layout: ShellLayout, t: &Theme) -> El {
+fn desktop_shell(
+    s: &RuneShellState,
+    layout: ShellLayout,
+    titlebar_inset: f32,
+    t: &Theme,
+) -> El {
     let is_inbox = if s.workspace_backed {
         s.with_workspace(|ws| matches!(ws.route(), Route::Inbox { .. }))
     } else {
@@ -219,18 +231,23 @@ fn desktop_shell(s: &RuneShellState, layout: ShellLayout, t: &Theme) -> El {
         .min_w(0.0)
         .min_h(0.0)
         .fill(t.panel)
-        .child(sidebar(s, size::SIDEBAR, false, t))
+        .child(sidebar(s, size::SIDEBAR, false, titlebar_inset, t))
         .child(content_panel)
 }
 
-fn phone_shell(s: &RuneShellState, layout: ShellLayout, t: &Theme) -> El {
+fn phone_shell(
+    s: &RuneShellState,
+    layout: ShellLayout,
+    titlebar_inset: f32,
+    t: &Theme,
+) -> El {
     col()
         .w_full()
         .h_full()
         .min_w(0.0)
         .min_h(0.0)
         .fill(t.bg)
-        .child(phone_header(s, t))
+        .child(phone_header(s, titlebar_inset, t))
         .child(
             el().key("phone-content")
                 .w_full()
@@ -362,6 +379,7 @@ fn breadcrumb_bar(s: &RuneShellState, layout: ShellLayout, t: &Theme) -> El {
         .key("shell-topbar")
         .min_w(0.0)
         .justify_between()
+        .window_drag()
         .child(pieces::crumbs(None, &[project_label, route_label], t));
 
     if !actions.is_empty() {
@@ -405,11 +423,40 @@ fn project_initials(name: &str, used_first_letters: &[char]) -> String {
     upper.to_string()
 }
 
-fn sidebar(s: &RuneShellState, width: f32, in_drawer: bool, t: &Theme) -> El {
+fn sidebar(
+    s: &RuneShellState,
+    width: f32,
+    in_drawer: bool,
+    titlebar_inset: f32,
+    t: &Theme,
+) -> El {
     let key_prefix = if in_drawer { "drawer-" } else { "" };
 
     // 1. Brand header: violet `=` mark + `heiko` wordmark (no Ctrl+K pill).
-    let brand_el = pieces::brand(t);
+    // When macOS traffic lights sit over the top-left of the sidebar, align the
+    // brand on the same 44pt draggable band to their right.
+    let has_traffic_lights = !in_drawer && titlebar_inset > 0.0;
+    let brand_el = if has_traffic_lights {
+        row()
+            .w_full()
+            .h(size::TOP_BAR)
+            .center_y()
+            .pl((titlebar_inset - sp(3.0)).max(0.0) + sp(3.0))
+            .window_drag()
+            .child(
+                row()
+                    .center_y()
+                    .gap(sp(2.25))
+                    .child(pieces::brand_mark(t))
+                    .child(
+                        text("heiko")
+                            .font(text_style(Type::BRAND))
+                            .color(t.text),
+                    ),
+            )
+    } else {
+        pieces::brand(t).window_drag()
+    };
 
     // 2. Compact project switcher row: `[H] heiko-agent   [D] [Ho] [+]`
     let current_project = s
@@ -826,14 +873,18 @@ fn sidebar(s: &RuneShellState, width: f32, in_drawer: bool, t: &Theme) -> El {
         }
     }
 
-    pieces::sidebar(t)
+    let mut panel = pieces::sidebar(t)
         .key(if in_drawer {
             "phone-drawer-panel"
         } else {
             "shell-sidebar"
         })
         .w(width)
-        .shrink_by(0.0)
+        .shrink_by(0.0);
+    if has_traffic_lights {
+        panel = panel.pt(0.0);
+    }
+    panel
         .child(brand_el)
         .child(project_row)
         .child(
@@ -974,7 +1025,7 @@ fn sidebar_static_item(
         .motion(tok::motion::SNAPPY)
 }
 
-fn phone_header(s: &RuneShellState, t: &Theme) -> El {
+fn phone_header(s: &RuneShellState, titlebar_inset: f32, t: &Theme) -> El {
     let has_back = !s.back_stack.is_empty();
     let project_name = s
         .selected_project
@@ -1083,7 +1134,7 @@ fn phone_header(s: &RuneShellState, t: &Theme) -> El {
                 .child(icon(Icon::Plus, IconSize::LARGE, t.text_soft)),
         );
 
-    row()
+    let mut bar = row()
         .key("phone-header")
         .w_full()
         .h(size::PHONE_TOP)
@@ -1094,8 +1145,11 @@ fn phone_header(s: &RuneShellState, t: &Theme) -> El {
         .gap(sp(2.0))
         .fill(t.panel)
         .border_sides([0.0, 0.0, size::LINE, 0.0], t.hairline)
-        .child(left)
-        .child(right)
+        .window_drag();
+    if titlebar_inset > 0.0 {
+        bar = bar.pl(titlebar_inset + sp(2.0));
+    }
+    bar.child(left).child(right)
 }
 
 #[derive(Clone)]
@@ -1300,7 +1354,7 @@ fn phone_drawer_overlay(
         .fill(t.scrim)
         .transition(Transition::opacity())
         .child(
-            sidebar(s, drawer_w, true, t)
+            sidebar(s, drawer_w, true, 0.0, t)
                 .motion(tok::motion::SNAPPY)
                 .transition(
                     Transition::offset(-drawer_w, 0.0)

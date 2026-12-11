@@ -52,6 +52,7 @@ pub fn render_setup_shell(
     s: &RuneShellState,
     step: SetupStep,
     compact: bool,
+    titlebar_inset: f32,
     t: &Theme,
 ) -> El {
     let steps_with_views = plugin_setup_steps(s);
@@ -91,9 +92,9 @@ pub fn render_setup_shell(
     };
 
     let bar = if compact {
-        phone_bar(step, &stages, t)
+        phone_bar(step, &stages, titlebar_inset, t)
     } else {
-        top_bar(step, &stages, t)
+        top_bar(step, &stages, titlebar_inset, t)
     };
 
     let (pad_x, pad_top, pad_bot) = if compact {
@@ -146,7 +147,12 @@ fn stage_mark(n: usize, at: Option<usize>, t: &Theme) -> El {
     }
 }
 
-fn top_bar(step: SetupStep, stages: &[Stage], t: &Theme) -> El {
+fn top_bar(
+    step: SetupStep,
+    stages: &[Stage],
+    titlebar_inset: f32,
+    t: &Theme,
+) -> El {
     let at = step.stage(stages);
     let mut path = vec!["Setup".to_owned()];
     if let Some(idx) = at {
@@ -176,28 +182,37 @@ fn top_bar(step: SetupStep, stages: &[Stage], t: &Theme) -> El {
         })
         .collect();
 
-    pieces::top_bar(t)
+    let mut bar = pieces::top_bar(t)
         .key("setup-topbar")
         .min_w(0.0)
         .justify_between()
-        .child(
-            row()
-                .center_y()
-                .gap(sp(3.0))
-                .min_w(0.0)
-                .child(pieces::brand_mark(t))
-                .child(pieces::crumbs(None, &path, t)),
-        )
-        .child(
-            row()
-                .center_y()
-                .gap(sp(4.0))
-                .shrink_by(0.0)
-                .children(stage_els),
-        )
+        .window_drag();
+    if titlebar_inset > 0.0 {
+        bar = bar.pl(titlebar_inset + sp(4.0));
+    }
+    bar.child(
+        row()
+            .center_y()
+            .gap(sp(3.0))
+            .min_w(0.0)
+            .child(pieces::brand_mark(t))
+            .child(pieces::crumbs(None, &path, t)),
+    )
+    .child(
+        row()
+            .center_y()
+            .gap(sp(4.0))
+            .shrink_by(0.0)
+            .children(stage_els),
+    )
 }
 
-fn phone_bar(step: SetupStep, stages: &[Stage], t: &Theme) -> El {
+fn phone_bar(
+    step: SetupStep,
+    stages: &[Stage],
+    titlebar_inset: f32,
+    t: &Theme,
+) -> El {
     let at = step.stage(stages);
     let title = at
         .map(|i| stages[i].name.clone())
@@ -215,19 +230,23 @@ fn phone_bar(step: SetupStep, stages: &[Stage], t: &Theme) -> El {
         .gap(sp(2.0))
         .fill(t.panel)
         .border_sides([0.0, 0.0, size::LINE, 0.0], t.hairline)
-        .child(
-            row()
-                .center_y()
-                .gap(sp(2.0))
-                .min_w(0.0)
-                .child(pieces::brand_mark(t))
-                .child(
-                    text(title)
-                        .font(text_style(Type::PHONE_BAR))
-                        .color(t.bright)
-                        .truncate(),
-                ),
-        );
+        .window_drag();
+    if titlebar_inset > 0.0 {
+        bar = bar.pl(titlebar_inset + sp(3.0));
+    }
+    bar = bar.child(
+        row()
+            .center_y()
+            .gap(sp(2.0))
+            .min_w(0.0)
+            .child(pieces::brand_mark(t))
+            .child(
+                text(title)
+                    .font(text_style(Type::PHONE_BAR))
+                    .color(t.bright)
+                    .truncate(),
+            ),
+    );
     if let Some(p) = place {
         bar = bar.child(
             text(p)

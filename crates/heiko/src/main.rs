@@ -1769,7 +1769,14 @@ fn main() {
     };
 
     let spec = desktop_app_spec(viewport);
+    let chrome = rune::Chrome {
+        full_size_content: true,
+        // Vertically center macOS's 14pt traffic lights inside our 44pt top bar.
+        traffic_lights: Some((16.0, 15.0)),
+        drag_regions: true,
+    };
     App::new(spec)
+        .chrome(chrome)
         .init(move || initial_state)
         .args(rune_args)
         .on_quit(shutdown_live_bridge)
