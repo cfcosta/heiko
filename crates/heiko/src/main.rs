@@ -1515,6 +1515,9 @@ fn build_live_state(
 ) -> RuneShellState {
     let viewport = args.viewport_size();
     let mut state = new_configured_shell_state(viewport, args.phone_preview());
+    let needs_project = catalog
+        .as_ref()
+        .is_some_and(|catalog| catalog.listed_projects().next().is_none());
     if let Some(catalog) = catalog {
         state.apply_host_update(
             &HostUpdate::Catalog(Box::new(catalog)),
@@ -1525,6 +1528,12 @@ fn build_live_state(
         state.update_workspace(|ws| {
             let events = ws.start_setup(SetupStep::Welcome);
             ((), events)
+        });
+    } else if needs_project && args.open.is_none() && args.prompt.is_none() {
+        state.update_workspace(|ws| {
+            // Skip optional forge sign-in so a project can be created
+            // immediately, even without a repository.
+            ((), ws.new_project(&[]))
         });
     }
     if let Some(screen) = args.open.as_deref() {
@@ -1793,6 +1802,64 @@ mod tests {
 
     fn strings(slice: &[&str]) -> Vec<String> {
         slice.iter().map(|s| (*s).to_owned()).collect()
+    }
+
+    #[test]
+    fn live_startup_opens_new_project_when_signed_in_without_projects() {
+        let mut state =
+            build_live_state(&Args::default(), Some(Catalog::default()), true);
+        state.with_workspace(|ws| {
+            assert_eq!(ws.route(), &Route::Setup(SetupStep::Repos));
+            assert_eq!(ws.adding_into(), None);
+        });
+        state.update_workspace(|ws| {
+            ws.set_project_name("Fresh project");
+            ((), ws.clone_selected(&[]))
+        });
+        assert!(state.take_workspace_events().iter().any(|event| {
+            matches!(event, WorkspaceEvent::CreateProject { name } if name == "Fresh project")
+        }));
+    }
+
+    #[test]
+    fn live_startup_only_opens_new_project_for_the_default_signed_in_route() {
+        use heiko_ui_state::catalog::Project;
+
+        let args = Args::default();
+        let visible = Catalog {
+            projects: vec![Project::new("existing", "Existing project", [])],
+            ..Catalog::default()
+        };
+        let hidden = Catalog {
+            projects: vec![Project {
+                hidden: true,
+                ..Project::new("archived", "Archived project", [])
+            }],
+            ..Catalog::default()
+        };
+        for (args, catalog, signed_in, expected) in [
+            (&args, Some(visible), true, Route::inbox()),
+            (&args, Some(hidden), true, Route::Setup(SetupStep::Repos)),
+            (
+                &args,
+                Some(Catalog::default()),
+                false,
+                Route::Setup(SetupStep::Welcome),
+            ),
+            (&args, None, false, Route::Setup(SetupStep::Welcome)),
+            (
+                &Args {
+                    open: Some("models".into()),
+                    ..Args::default()
+                },
+                Some(Catalog::default()),
+                true,
+                Route::Models,
+            ),
+        ] {
+            let state = build_live_state(args, catalog, signed_in);
+            state.with_workspace(|ws| assert_eq!(ws.route(), &expected));
+        }
     }
 
     #[test]

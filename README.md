@@ -351,6 +351,14 @@ details, including how to build without Nix.
 These follow `$XDG_DATA_HOME` and `$XDG_CONFIG_HOME` when they're set.
 [crates/heiko-ui/README.md](crates/heiko-ui/README.md) has the full list.
 
+If you start with an empty Heiko data directory and keep your existing
+sign-in, Heiko opens **New project**. To try this without moving or
+deleting your existing data, launch with a fresh data directory:
+
+```sh
+XDG_DATA_HOME="$(mktemp -d)" heiko
+```
+
 ## Development
 
 The workspace pins a stable toolchain and uses Rust edition 2024.
