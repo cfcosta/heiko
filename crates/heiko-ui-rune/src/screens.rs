@@ -20,7 +20,7 @@ use heiko_ui_kit_rune::{
 };
 use heiko_ui_plugin::{
     points::{self, AtAnchor, AtApp, AtCard, AtMessage, AtProject, AtRun},
-    step::{Receipt, Step},
+    step::{Body, Receipt, Step},
     tree::{Node, StepState, Tone as TreeTone, open_key},
 };
 use heiko_ui_state::{
@@ -2464,12 +2464,346 @@ fn workspace_run_screen(
         .child(composer_wrap)
 }
 
+struct FallbackToolBody {
+    args: Option<String>,
+    output: Option<(String, bool)>,
+    error: Option<String>,
+}
+
+fn fallback_tool_body(card: &ToolCard) -> Option<FallbackToolBody> {
+    let args = match &card.data.args {
+        serde_json::Value::Null => None,
+        serde_json::Value::Object(map) if map.is_empty() => None,
+        other => serde_json::to_string_pretty(other).ok(),
+    };
+    let output = if let Some(res) = card.data.result.as_ref() {
+        (!res.text.is_empty()).then(|| (res.text.clone(), res.error))
+    } else {
+        card.data
+            .partial
+            .as_ref()
+            .filter(|p| !p.is_empty())
+            .map(|p| (p.clone(), false))
+    };
+    let error = match &card.state {
+        ToolState::Failed(err) if !err.trim().is_empty() => {
+            let already_shown = output
+                .as_ref()
+                .is_some_and(|(text, _)| text.contains(err.as_str()));
+            (!already_shown).then(|| err.clone())
+        }
+        ToolState::Blocked { plugin, reason } if !reason.trim().is_empty() => {
+            // Plugins usually say who blocked the call; say it once.
+            if reason.starts_with("Blocked by") {
+                Some(reason.clone())
+            } else {
+                Some(format!("Blocked by {plugin}: {reason}"))
+            }
+        }
+        _ => None,
+    };
+    (args.is_some() || output.is_some() || error.is_some()).then_some(
+        FallbackToolBody {
+            args,
+            output,
+            error,
+        },
+    )
+}
+
+fn render_step_body(
+    s: &RuneShellState,
+    run: &RunView,
+    card: &ToolCard,
+    drew: Option<&'static str>,
+    body: &Body,
+    body_w: f32,
+    t: &Theme,
+) -> El {
+    let palette = &heiko_ui_data::theme::Palette::HEIKO;
+    match body {
+        Body::Code {
+            lang,
+            text: code,
+            first_line,
+        } => heiko_ui_tree_rune::prose::draw_code_block(
+            lang.as_deref(),
+            code,
+            *first_line,
+            palette,
+        ),
+        Body::Diff { text: diff, path } => {
+            heiko_ui_tree_rune::prose::draw_diff(diff, path.as_deref(), palette)
+        }
+        Body::Output {
+            lines,
+            bad,
+            quiet,
+            foot,
+            ..
+        } => {
+            let mut list = col().w_full().min_w(0.0).gap(sp(0.5));
+            for (idx, line) in lines.iter().enumerate() {
+                let is_bad = bad
+                    .as_ref()
+                    .map_or(matches!(card.state, ToolState::Failed(_)), |b| {
+                        b.contains(&idx)
+                    });
+                let is_quiet = quiet.contains(&idx);
+                let color = if is_bad {
+                    t.red
+                } else if is_quiet {
+                    t.dim
+                } else {
+                    t.text_soft
+                };
+                list = list.child(
+                    text(line)
+                        .font(text_style(Type::CODE))
+                        .color(color)
+                        .wrap_anywhere()
+                        .selectable(true)
+                        .shrink(),
+                );
+            }
+            if !foot.is_empty() {
+                list = list.child(
+                    text(foot.join(" · "))
+                        .font(text_style(Type::CAPTION))
+                        .color(t.dim),
+                );
+            }
+            col()
+                .w_full()
+                .min_w(0.0)
+                .px(sp(3.0))
+                .py(sp(2.0))
+                .fill(t.well)
+                .border(size::LINE, t.border)
+                .radius(radius::CONTROL)
+                .child(list)
+        }
+        Body::Record { pairs } => {
+            let mut list = col().w_full().min_w(0.0).gap(sp(1.0));
+            for kv in pairs {
+                list = list.child(
+                    row()
+                        .w_full()
+                        .min_w(0.0)
+                        .items_start()
+                        .gap(sp(2.0))
+                        .child(
+                            text(&kv.key)
+                                .font(text_style_weighted(
+                                    Type::CAPTION,
+                                    Weight::SEMIBOLD,
+                                ))
+                                .color(t.dim)
+                                .shrink_by(0.0),
+                        )
+                        .child(
+                            text(&kv.value)
+                                .font(text_style(Type::CODE))
+                                .color(t.text_soft)
+                                .wrap_anywhere()
+                                .selectable(true)
+                                .shrink(),
+                        ),
+                );
+            }
+            col()
+                .w_full()
+                .min_w(0.0)
+                .px(sp(3.0))
+                .py(sp(2.0))
+                .fill(t.well)
+                .border(size::LINE, t.border)
+                .radius(radius::CONTROL)
+                .child(list)
+        }
+        Body::Matches { lines } => {
+            let mut list = col().w_full().min_w(0.0).gap(sp(0.75));
+            for m in lines {
+                list = list.child(
+                    row()
+                        .w_full()
+                        .min_w(0.0)
+                        .items_start()
+                        .gap(sp(2.0))
+                        .child(
+                            text(format!("{}:{}", m.path, m.number))
+                                .font(text_style(Type::CAPTION))
+                                .color(t.dim)
+                                .shrink_by(0.0),
+                        )
+                        .child(
+                            heiko_ui_tree_rune::prose::draw_marked(
+                                &m.text, &m.spans, palette,
+                            ),
+                        ),
+                );
+            }
+            col()
+                .w_full()
+                .min_w(0.0)
+                .px(sp(3.0))
+                .py(sp(2.0))
+                .fill(t.well)
+                .border(size::LINE, t.border)
+                .radius(radius::CONTROL)
+                .child(list)
+        }
+        Body::Names { names, .. } => row()
+            .w_full()
+            .min_w(0.0)
+            .flex_wrap()
+            .gap(sp(2.0))
+            .children(names.iter().map(|n| {
+                text(&n.text)
+                    .font(text_style(Type::CODE))
+                    .color(note_subject_color(n.tone, t))
+                    .selectable(true)
+            })),
+        Body::Calls {
+            calls, after, foot, ..
+        } => {
+            let mut stack = col().w_full().min_w(0.0).gap(sp(1.5));
+            for inner in calls {
+                let inner_card = ToolCard::inner(inner);
+                stack = stack.child(render_live_tool_card(
+                    s, run, &inner_card, body_w, false, t,
+                ));
+            }
+            for extra in after {
+                stack = stack.child(render_step_body(
+                    s, run, card, drew, extra, body_w, t,
+                ));
+            }
+            if !foot.is_empty() {
+                stack = stack.child(
+                    text(foot.join(" · "))
+                        .font(text_style(Type::CAPTION))
+                        .color(t.dim),
+                );
+            }
+            stack
+        }
+        Body::Tree { node, .. } => {
+            let plugin = drew.unwrap_or("heiko");
+            let origin = Origin {
+                run: Some(run.id.clone()),
+                params: Default::default(),
+            };
+            plugin_tree(
+                s,
+                plugin,
+                &format!("{plugin}-card-{}-body", card.call_id),
+                node,
+                origin,
+                body_w,
+            )
+        }
+    }
+}
+
+fn render_fallback_tool_body(fb: &FallbackToolBody, t: &Theme) -> El {
+    let palette = &heiko_ui_data::theme::Palette::HEIKO;
+    let mut sections = col().w_full().min_w(0.0).gap(sp(2.0));
+    if let Some(args) = &fb.args {
+        sections = sections.child(
+            col()
+                .w_full()
+                .min_w(0.0)
+                .gap(sp(1.0))
+                .child(
+                    text("Arguments")
+                        .font(text_style_weighted(
+                            Type::CAPTION,
+                            Weight::SEMIBOLD,
+                        ))
+                        .color(t.dim),
+                )
+                .child(heiko_ui_tree_rune::prose::draw_code_block(
+                    Some("json"),
+                    args,
+                    None,
+                    palette,
+                )),
+        );
+    }
+    if let Some((out, is_err)) = &fb.output {
+        let heading = if *is_err { "Error" } else { "Output" };
+        let mut box_el = col()
+            .w_full()
+            .min_w(0.0)
+            .px(sp(3.0))
+            .py(sp(2.0))
+            .fill(t.well)
+            .border(size::LINE, if *is_err { t.red } else { t.border })
+            .radius(radius::CONTROL)
+            .child(
+                text(out)
+                    .font(text_style(Type::CODE))
+                    .color(if *is_err { t.red } else { t.text_soft })
+                    .wrap_anywhere()
+                    .selectable(true)
+                    .shrink(),
+            );
+        if *is_err {
+            box_el = box_el.border_sides([0.0, 0.0, 0.0, 2.0], t.red);
+        }
+        sections = sections.child(
+            col()
+                .w_full()
+                .min_w(0.0)
+                .gap(sp(1.0))
+                .child(
+                    text(heading)
+                        .font(text_style_weighted(
+                            Type::CAPTION,
+                            Weight::SEMIBOLD,
+                        ))
+                        .color(if *is_err { t.red } else { t.dim }),
+                )
+                .child(box_el),
+        );
+    }
+    if let Some(err) = &fb.error {
+        sections = sections.child(
+            col()
+                .w_full()
+                .min_w(0.0)
+                .pl(sp(2.5))
+                .py(sp(1.0))
+                .gap(sp(0.5))
+                .border_sides([0.0, 0.0, 0.0, 2.0], t.red)
+                .child(
+                    text("Error")
+                        .font(text_style_weighted(
+                            Type::CAPTION,
+                            Weight::SEMIBOLD,
+                        ))
+                        .color(t.red),
+                )
+                .child(
+                    text(err)
+                        .font(text_style(Type::CODE))
+                        .color(t.red)
+                        .wrap_anywhere()
+                        .selectable(true)
+                        .shrink(),
+                ),
+        );
+    }
+    sections
+}
+
 fn render_live_tool_card(
     s: &RuneShellState,
     run: &RunView,
     card: &ToolCard,
     thread_w: f32,
-    _is_phone: bool,
+    is_phone: bool,
     t: &Theme,
 ) -> El {
     let at = AtCard {
@@ -2533,36 +2867,82 @@ fn render_live_tool_card(
     } else {
         match &card.state {
             ToolState::Done { summary } => summary.clone().unwrap_or_default(),
-            ToolState::Failed(err) => err.clone(),
-            ToolState::Blocked { reason, .. } => reason.clone(),
+            ToolState::Failed(err) => {
+                err.lines().next().unwrap_or(err.as_str()).to_owned()
+            }
+            ToolState::Blocked { reason, .. } => {
+                reason.lines().next().unwrap_or(reason.as_str()).to_owned()
+            }
             ToolState::Running | ToolState::Flagged { .. } => String::new(),
         }
     };
 
-    let receipt_el = (!receipt_text.is_empty()).then(|| {
-        row()
-            .key(format!("receipt-{}", card.call_id))
-            .role("receipt")
-            .label(receipt_text.clone())
-            .center_y()
-            .shrink()
-            .min_w(0.0)
-            .child(
-                text(&receipt_text)
-                    .font(text_style(Type::CAPTION))
-                    .color(t.dim)
-                    .shrink()
-                    .min_w(0.0)
-                    .truncate(),
-            )
-    });
+    let fallback = step
+        .body
+        .is_none()
+        .then(|| fallback_tool_body(card))
+        .flatten();
+    let always_open = matches!(step.body, Some(Body::Tree { folds: false, .. }));
+    let has_body = step.body.is_some() || fallback.is_some();
+    let is_expanded = always_open
+        || s.expanded_cards
+            .contains(&(run.id.0.to_string(), card.call_id.clone()));
+
+    let receipt_el = (!receipt_text.is_empty() || (has_body && !always_open))
+        .then(|| {
+            let mut r = row()
+                .key(format!("receipt-{}", card.call_id))
+                .role("receipt")
+                .label(receipt_text.clone())
+                .center_y()
+                .gap(sp(1.5))
+                .shrink()
+                .min_w(0.0);
+            if !receipt_text.is_empty() {
+                r = r.child(
+                    text(&receipt_text)
+                        .font(text_style(Type::CAPTION))
+                        .color(t.dim)
+                        .shrink()
+                        .min_w(0.0)
+                        .truncate(),
+                );
+            }
+            if has_body && !always_open {
+                r = r.child(icon(
+                    if is_expanded {
+                        Icon::Down
+                    } else {
+                        Icon::Chevron
+                    },
+                    IconSize::SMALL,
+                    t.dim,
+                ));
+            }
+            r
+        });
 
     let is_path = !matches!(
         step.kind,
         None | Some(heiko_ui_data::theme::ToolKind::People)
     );
-    let row_el =
+    let mut row_el =
         pieces::feed_row(lead, &card.tool, &subject, is_path, receipt_el, t);
+    if has_body && !always_open {
+        let run_id_str = run.id.0.to_string();
+        let call_id_str = card.call_id.clone();
+        row_el = row_el
+            .key(format!("tool-toggle-{}", card.call_id))
+            .role("button")
+            .label(format!("{} {}", card.tool, subject))
+            .focusable(true)
+            .radius(radius::CONTROL)
+            .cursor(Cursor::Pointer)
+            .hover_fill(t.card)
+            .on_press(move |state: &mut RuneShellState| {
+                state.toggle_card(&run_id_str, &call_id_str);
+            });
+    }
 
     let mut out = col()
         .key(format!("tool-{}", card.call_id))
@@ -2570,6 +2950,30 @@ fn render_live_tool_card(
         .min_w(0.0)
         .child(pieces::feed_line(true, t))
         .child(row_el);
+
+    if is_expanded {
+        let hang = if is_phone { Hang::Phone } else { Hang::Feed };
+        let body_w = (thread_w - hang.left()).max(160.0);
+        let body_el = if let Some(body) = step.body.as_ref() {
+            Some(render_step_body(s, run, card, drew, body, body_w, t))
+        } else {
+            fallback
+                .as_ref()
+                .map(|fb| render_fallback_tool_body(fb, t))
+        };
+        if let Some(body_el) = body_el {
+            out = out.child(
+                col()
+                    .key(format!("tool-body-{}", card.call_id))
+                    .w_full()
+                    .min_w(0.0)
+                    .pl(hang.left())
+                    .pt(sp(1.5))
+                    .pb(sp(1.5))
+                    .child(body_el),
+            );
+        }
+    }
 
     if let (Some(plugin), Some(action_node)) = (drew, step.action.as_ref()) {
         let origin = Origin {

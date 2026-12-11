@@ -3760,3 +3760,248 @@ fn run_transcript_and_inspector_surface_retries_and_terminal_errors_on_desktop_a
         phone.overflow_boxes()
     );
 }
+
+#[test]
+fn tool_card_expand_toggle_property() {
+    use hegel::{TestCase, generators as gs};
+
+    hegel::hegel(|tc: TestCase| {
+        let mut state = RuneShellState::new_workspace(1440.0);
+        let run_id = "run-tool-prop";
+        let call_id = tc.draw(
+            gs::text()
+                .alphabet("abcdefghijklmnopqrstuvwxyz0123456789-_")
+                .min_size(1)
+                .max_size(12),
+        );
+        assert!(
+            !state
+                .expanded_cards
+                .contains(&(run_id.to_owned(), call_id.clone()))
+        );
+        state.toggle_card(run_id, &call_id);
+        assert!(
+            state
+                .expanded_cards
+                .contains(&(run_id.to_owned(), call_id.clone()))
+        );
+        state.toggle_card(run_id, &call_id);
+        assert!(
+            !state
+                .expanded_cards
+                .contains(&(run_id.to_owned(), call_id.clone()))
+        );
+    });
+}
+
+#[test]
+fn tool_cards_expand_to_reveal_generic_failed_and_mcp_bodies() {
+    use heiko_agent::{
+        event::RunEvent,
+        tool::{RunId as AgentRunId, ToolOutput},
+    };
+    use heiko_ui_plugin::{
+        Manifest,
+        Registry,
+        UiPlugin,
+        points,
+        step::{Body, Step},
+    };
+    use heiko_ui_state::{
+        plugins::install_if_unset,
+        route::Route,
+        update::HostUpdate,
+        view::RunView,
+    };
+    use serde_json::json;
+
+    struct TestMcpUi;
+    impl UiPlugin for TestMcpUi {
+        type State = ();
+        type Data = ();
+        type ProjectData = ();
+        type Settings = ();
+
+        fn name(&self) -> &'static str {
+            "mcp-test"
+        }
+
+        fn declaration(&self) -> heiko_ui_plugin::Declaration {
+            heiko_ui_plugin::Declaration::new()
+        }
+
+        fn manifest(&self) -> Manifest<Self> {
+            Manifest::new().contribute(points::CARD, |at, _cx| {
+                if !at.tool.starts_with("mcp__") {
+                    return None;
+                }
+                let text = at
+                    .data
+                    .result
+                    .as_ref()
+                    .map(|r| r.text.clone())
+                    .unwrap_or_default();
+                Some(Step {
+                    subject: Some("docs · search".to_owned()),
+                    body: (!text.is_empty()).then_some(Body::Code {
+                        lang: None,
+                        text,
+                        first_line: None,
+                    }),
+                    ..Step::default()
+                })
+            })
+        }
+    }
+
+    // Register a test MCP card contributor returning Step::body (same contract as heiko-mcp).
+    install_if_unset(|| Registry::new().with(TestMcpUi));
+
+    let run_id = AgentRunId("run-tools-1".into());
+    let run = RunView::new(run_id.clone(), "Tool inspection", "coder", "gpt-5.4");
+
+    let mut state = RuneShellState::new_workspace(1440.0);
+    state.apply_host_update(&HostUpdate::Run(Box::new(run)), 1);
+
+    // 1. Generic tool with no custom renderer and two-line output.
+    state.apply_run_event(
+        &RunEvent::ToolStart {
+            run: run_id.clone(),
+            parent: None,
+            call_id: "c-generic".into(),
+            tool: "custom_probe".into(),
+            args: json!({ "target": "src/main.rs" }),
+        },
+        2,
+    );
+    state.apply_run_event(
+        &RunEvent::ToolEnd {
+            run: run_id.clone(),
+            parent: None,
+            call_id: "c-generic".into(),
+            output: ToolOutput::text("generic line alpha\ngeneric line beta")
+                .into(),
+            is_error: false,
+        },
+        3,
+    );
+
+    // 2. Failed generic tool with multi-line error output.
+    state.apply_run_event(
+        &RunEvent::ToolStart {
+            run: run_id.clone(),
+            parent: None,
+            call_id: "c-failed".into(),
+            tool: "custom_check".into(),
+            args: json!({ "suite": "smoke" }),
+        },
+        4,
+    );
+    state.apply_run_event(
+        &RunEvent::ToolEnd {
+            run: run_id.clone(),
+            parent: None,
+            call_id: "c-failed".into(),
+            output: ToolOutput::text("boom first line\nboom second detail line")
+                .into(),
+            is_error: true,
+        },
+        5,
+    );
+
+    // 3. MCP tool with contributed Step::body.
+    state.apply_run_event(
+        &RunEvent::ToolStart {
+            run: run_id.clone(),
+            parent: None,
+            call_id: "c-mcp".into(),
+            tool: "mcp__docs__search".into(),
+            args: json!({ "query": "fork checkpoint" }),
+        },
+        6,
+    );
+    state.apply_run_event(
+        &RunEvent::ToolEnd {
+            run: run_id.clone(),
+            parent: None,
+            call_id: "c-mcp".into(),
+            output: ToolOutput::text("mcp payload secret marker").into(),
+            is_error: false,
+        },
+        7,
+    );
+
+    state.navigate_workspace(Route::Run(run_id));
+    let mut runner = RuneScreenRunner::new(state, (1440.0, 900.0));
+    runner.settle();
+
+    // Collapsed by default: bodies hidden, compact summaries shown.
+    let collapsed_texts: Vec<String> = runner
+        .elements()
+        .into_iter()
+        .filter_map(|el| el.text)
+        .collect();
+    assert!(!collapsed_texts.iter().any(|t| t.contains("generic line alpha")));
+    assert!(
+        !collapsed_texts
+            .iter()
+            .any(|t| t.contains("boom second detail line"))
+    );
+    assert!(
+        !collapsed_texts
+            .iter()
+            .any(|t| t.contains("mcp payload secret marker"))
+    );
+
+    // Expand generic tool card -> reveals arguments and both output lines.
+    runner
+        .click("tool-toggle-c-generic")
+        .expect("expand generic tool card");
+    let generic_texts: Vec<String> = runner
+        .elements()
+        .into_iter()
+        .filter_map(|el| el.text)
+        .collect();
+    assert!(
+        generic_texts
+            .iter()
+            .any(|t| t.contains("generic line alpha") && t.contains("generic line beta")),
+        "expanded generic tool card should show full output: {generic_texts:?}"
+    );
+    assert!(
+        generic_texts.iter().any(|t| t.contains("src/main.rs")),
+        "expanded generic tool card should show arguments: {generic_texts:?}"
+    );
+
+    // Expand failed tool card -> reveals full multi-line error.
+    runner
+        .click("tool-toggle-c-failed")
+        .expect("expand failed tool card");
+    let failed_texts: Vec<String> = runner
+        .elements()
+        .into_iter()
+        .filter_map(|el| el.text)
+        .collect();
+    assert!(
+        failed_texts
+            .iter()
+            .any(|t| t.contains("boom second detail line")),
+        "expanded failed tool card should reveal second error line: {failed_texts:?}"
+    );
+
+    // Expand MCP tool card -> reveals contributed Step::body.
+    runner
+        .click("tool-toggle-c-mcp")
+        .expect("expand MCP tool card");
+    let mcp_texts: Vec<String> = runner
+        .elements()
+        .into_iter()
+        .filter_map(|el| el.text)
+        .collect();
+    assert!(
+        mcp_texts
+            .iter()
+            .any(|t| t.contains("mcp payload secret marker")),
+        "expanded MCP tool card should reveal contributed Step::body: {mcp_texts:?}"
+    );
+}
