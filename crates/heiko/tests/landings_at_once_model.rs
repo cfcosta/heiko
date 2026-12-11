@@ -23,7 +23,7 @@ use heiko_testing::scripted::ScriptedModel;
 use heiko_ui::host::Host;
 use heiko_ui_state::{models::ModelChoice, view::Ending};
 
-use crate::host::{host, top_level, until_end, wait_until_done};
+use crate::common::host::{host, top_level, until_end, wait_until_done};
 
 /// Which of the two runs a call is about.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, hegel::PrettyPrintable)]

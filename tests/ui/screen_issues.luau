@@ -2,9 +2,9 @@
 local heiko = require("heiko")
 local t = heiko.test
 
-t.screen("issues board groups by column, toggles to list, and handles proposed moves", function(app)
+t.screen("issues board groups by column and switches to the list and back", function(app)
 	app:desktop()
-	app:open("issues-proposed")
+	app:open("issues-board")
 	app:take_events()
 
 	app:assert_route("Issues { view: Board, column: None, filters: {} }")
@@ -17,47 +17,6 @@ t.screen("issues board groups by column, toggles to list, and handles proposed m
 	app:assert_visible("issue-is-14cd")
 	app:assert_visible("issue-is-3f2a")
 	app:assert_layout_clean()
-
-	-- Require the seeded proposed move and both exact plugin actions.
-	local confirm_id = nil
-	local refuse_id = nil
-	for _, el in ipairs(app:elements()) do
-		if el.kind == "button" and string.sub(el.id, 1, 13) == "move-confirm-" then
-			confirm_id = el.id
-		elseif el.kind == "button" and string.sub(el.id, 1, 12) == "move-refuse-" then
-			refuse_id = el.id
-		end
-	end
-	t.equal(confirm_id ~= nil, true, "the proposed move has a Confirm button")
-	do
-		app:click(confirm_id)
-		local confirm_events = app:take_events()
-		local saw_confirm = false
-		for _, ev in ipairs(confirm_events) do
-			local act = type(ev) == "table" and ev.PluginAct or nil
-			local action = act and act.action
-			if act and act.plugin == "heiko-luau-plugins" and action.act == "project_action"
-				and action.plugin == "heiko-issues" and action.action == "confirm" and action.args.move == "mv-1" then
-				saw_confirm = true
-			end
-		end
-		t.equal(saw_confirm, true, "confirming a proposed move emits PluginAct")
-	end
-	t.equal(refuse_id ~= nil, true, "the proposed move has a Refuse button")
-	do
-		app:click(refuse_id)
-		local refuse_events = app:take_events()
-		local saw_refuse = false
-		for _, ev in ipairs(refuse_events) do
-			local act = type(ev) == "table" and ev.PluginAct or nil
-			local action = act and act.action
-			if act and act.plugin == "heiko-luau-plugins" and action.act == "project_action"
-				and action.plugin == "heiko-issues" and action.action == "refuse" and action.args.move == "mv-1" then
-				saw_refuse = true
-			end
-		end
-		t.equal(saw_refuse, true, "refusing a proposed move emits PluginAct")
-	end
 
 	-- Toggle from Board to List view.
 	app:click("issues-view-list")
@@ -75,6 +34,28 @@ t.screen("issues board groups by column, toggles to list, and handles proposed m
 	app:assert_visible("issues-view-board")
 	app:assert_visible("issue-is-14cd")
 	app:assert_layout_clean()
+end)
+
+t.screen("a proposed issue move emits the selected Confirm or Refuse action", function(app)
+	app:desktop()
+	for _, decision in ipairs({ "confirm", "refuse" }) do
+		app:open("issues-proposed")
+		app:take_events()
+		local selector = "move-" .. decision .. "-mv-1"
+		app:assert_hittable(selector)
+		app:click(selector)
+
+		local matched = false
+		for _, event in ipairs(app:take_events()) do
+			local act = type(event) == "table" and event.PluginAct or nil
+			local action = act and act.action
+			if act and act.plugin == "heiko-luau-plugins" and action.act == "project_action"
+				and action.plugin == "heiko-issues" and action.action == decision and action.args.move == "mv-1" then
+				matched = true
+			end
+		end
+		t.equal(matched, true, decision .. " emits the exact action for the seeded move")
+	end
 end)
 
 t.screen("issue detail starts a run carrying the issue id and navigates back", function(app)
@@ -135,4 +116,29 @@ t.screen("issues board, list, and detail stay layout-clean at phone width", func
 	app:click("issue-back-btn")
 	app:assert_route("Issues { view: Board, column: None, filters: {} }")
 	app:assert_layout_clean()
+end)
+
+t.screen("issues list and board open an issue detail screen on click", function(app)
+	app:desktop()
+	app:open("issues-list")
+	app:assert_layout_clean()
+
+	local first_issue = nil
+	for _, el in ipairs(app:elements()) do
+		if el.kind == "button" and string.sub(el.id, 1, 6) == "issue-" then
+			first_issue = el
+			break
+		end
+	end
+	t.equal(first_issue ~= nil, true, "the board has a selectable issue")
+	do
+		local issue_id = string.sub(first_issue.id, 7)
+		app:click(first_issue.id)
+		t.equal(
+			app:route(),
+			'Issue { issue: "' .. issue_id .. '" }',
+			"clicking an issue opens its detail route"
+		)
+		app:assert_layout_clean()
+	end
 end)

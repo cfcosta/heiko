@@ -41,7 +41,10 @@ use heiko_ui_state::{
 use heiko_vcs::{Checkout, CheckoutRepo, Head, Identity, JjRepository};
 use tokio::sync::Notify;
 
-use crate::common::LuauSettings as _;
+use crate::common::{
+    LuauSettings as _,
+    screen::{apply_host_output, desktop_screen, shows_text},
+};
 
 const REPO_A: &str = "repo-a";
 const REPO_B: &str = "repo-b";
@@ -418,7 +421,6 @@ struct DrivenHarness {
     opened_terminals: Vec<PathBuf>,
     opened_editors: Vec<(PathBuf, Option<PathBuf>)>,
     alerts: Vec<(String, String)>,
-    screen: Option<heiko_ui_rune::RuneScreenRunner>,
 }
 
 impl DrivenHarness {
@@ -535,7 +537,6 @@ impl DrivenHarness {
             opened_terminals: Vec::new(),
             opened_editors: Vec::new(),
             alerts: Vec::new(),
-            screen: None,
         };
         harness.send(WorkspaceEvent::OpenProjects(vec![project.clone()]));
         harness.send(WorkspaceEvent::RefreshProjectWorkspace { project });
@@ -559,22 +560,21 @@ impl DrivenHarness {
     }
 
     fn drain_channels(&mut self) {
+        self.drain_channels_with(&mut |_| {});
+    }
+
+    fn drain_channels_with(&mut self, observe: &mut impl FnMut(&HostOut)) {
         while let Ok((out, _job)) = self.channels.updates_rx.try_recv() {
+            observe(&out);
             match out {
                 HostOut::Update(update) => {
                     if let HostUpdate::Alert { title, message } = &update {
                         self.alerts.push((title.clone(), message.clone()));
                     }
                     let _ = self.ui.apply(&update, 0);
-                    if let Some(screen) = &mut self.screen {
-                        screen.state_mut().apply_host_update(&update, 0);
-                    }
                 }
                 HostOut::Streamed(event) => {
                     let _ = self.ui.apply_streamed(&event, 0);
-                    if let Some(screen) = &mut self.screen {
-                        screen.state_mut().apply_run_event(&event, 0);
-                    }
                 }
                 HostOut::OpenTerminal { dir } => {
                     self.opened_terminals.push(dir);
@@ -602,12 +602,16 @@ impl DrivenHarness {
     /// Waits for all in-flight host jobs and runs to settle and drains every
     /// emitted [`HostOut`] into `self.ui`.
     fn settle(&mut self) {
+        self.settle_with(|_| {});
+    }
+
+    fn settle_with(&mut self, mut observe: impl FnMut(&HostOut)) {
         let deadline = Instant::now() + WAIT;
         loop {
-            self.drain_channels();
+            self.drain_channels_with(&mut observe);
             if !self.host.busy() && !self.any_run_running() {
                 std::thread::sleep(Duration::from_millis(25));
-                self.drain_channels();
+                self.drain_channels_with(&mut observe);
                 if !self.host.busy() && !self.any_run_running() {
                     return;
                 }
@@ -1232,7 +1236,7 @@ fn golden_2_drive_by_move_to_zero_commit_and_n_commit_runs_plus_multi_repo_atomi
 }
 
 #[test]
-fn golden_3_start_new_run_clean_extraction_and_sibling_dependency_fork_flow() {
+fn golden_3_workspace_extracts_clean_edits_and_forks_dependent_edits() {
     let mut h = DrivenHarness::single_repo();
 
     let run_a = h.start_root_run(
@@ -1315,14 +1319,10 @@ fn golden_3_start_new_run_clean_extraction_and_sibling_dependency_fork_flow() {
     assert!(!h.snapshot().dirty_files.is_empty());
 
     // Choose `Fork from run_a`.
-    let mut state = heiko_ui_rune::RuneShellState::new_workspace(1440.0);
-    state.apply_host_update(
-        &HostUpdate::Snapshot(Box::new(h.ui.synced.clone())),
-        0,
+    let mut screen = desktop_screen(
+        heiko_ui_state::route::Route::Workspace,
+        [HostUpdate::Snapshot(Box::new(h.ui.synced.clone()))],
     );
-    state.navigate_workspace(heiko_ui_state::route::Route::Workspace);
-    let mut screen =
-        heiko_ui_rune::RuneScreenRunner::new(state, (1440.0, 900.0));
     screen.state_mut().take_workspace_events();
     screen.click("ws-dep-fork").expect("click the sibling fork");
     let event = screen
@@ -1341,9 +1341,8 @@ fn golden_3_start_new_run_clean_extraction_and_sibling_dependency_fork_flow() {
         project, parent_run, title, request: Some(_), ..
     } if project == &h.project && parent_run == &run_a && title == "feat: extend v1 api")
     );
-    h.screen = Some(screen);
     h.send(event);
-    h.settle();
+    h.settle_with(|output| apply_host_output(&mut screen, output));
 
     assert!(h.snapshot().dependency_block.is_none());
     assert!(h.snapshot().dirty_files.is_empty());
@@ -1366,19 +1365,12 @@ fn golden_3_start_new_run_clean_extraction_and_sibling_dependency_fork_flow() {
         .expect("fork run replicated to UI")
         .id
         .clone();
-    let mut screen = h.screen.take().unwrap();
     screen.settle();
     assert_eq!(
         screen.state().route,
         heiko_ui_rune::ShellRoute::Run(fork_id.0.to_string())
     );
-    assert!(
-        screen
-            .elements()
-            .iter()
-            .any(|el| el.text.as_deref() == Some("feat: extend v1 api")
-                && el.visible[3] > 0.0)
-    );
+    assert!(shows_text(&screen, "feat: extend v1 api"));
     h.send(WorkspaceEvent::Land { run: fork_id });
     h.settle();
     h.wait_until(|h| {

@@ -1,0 +1,108 @@
+//! Rendered MCP server settings journeys against the host's saved configuration.
+
+use heiko_mcp::ui::Act;
+use heiko_testing::scripted::ScriptedModel;
+use heiko_ui_state::{WorkspaceEvent, route::Route};
+use rune::{Key, KeyEvent, Mods};
+use serde_json::{Value, json};
+
+use crate::common::{
+    host::host_on,
+    screen::{HostScreen, click_button, shows_text, type_into, type_text},
+};
+
+const PLUGIN: &str = "heiko-mcp";
+const NAME_INPUT: &str = "plugin-input-heiko-mcp-mcp-name.draft";
+const ENTRY_INPUT: &str = "plugin-input-heiko-mcp-mcp-entry.draft";
+const SERVER_NAME: &str = "journey-test";
+
+fn save(ui: &mut HostScreen, expected: Act, description: &str) {
+    click_button(&mut ui.screen, "Save");
+    let outgoing = ui.screen.state_mut().take_workspace_events();
+    let actual: Vec<Act> = outgoing
+        .iter()
+        .filter_map(|event| match event {
+            WorkspaceEvent::PluginAct { plugin, action, .. }
+                if plugin == PLUGIN =>
+            {
+                Some(
+                    serde_json::from_value(action.clone())
+                        .expect("typed MCP action"),
+                )
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(actual, [expected]);
+    ui.send(outgoing);
+    ui.wait_for_text(description);
+}
+
+fn entry(description: &str) -> Value {
+    json!({ "url": "http://127.0.0.1:9", "description": description })
+}
+
+#[test]
+fn saving_a_new_or_edited_server_updates_the_listing() {
+    let root = tempfile::tempdir().unwrap();
+    let (host, events) = host_on(ScriptedModel::new(), root.path());
+    let mut ui = HostScreen::new(
+        host,
+        events,
+        Route::Plugin {
+            plugin: PLUGIN.into(),
+            page: "servers".into(),
+            params: Default::default(),
+        },
+    );
+    ui.screen.state_mut().take_workspace_events();
+
+    click_button(&mut ui.screen, "Add a server");
+    click_button(&mut ui.screen, "Save");
+    assert!(ui.screen.elements().iter().any(|el| {
+        el.text
+            .as_deref()
+            .is_some_and(|text| text.starts_with("The entry is not JSON"))
+    }));
+
+    let first = entry("First description");
+    type_into(&mut ui.screen, NAME_INPUT, SERVER_NAME);
+    type_into(&mut ui.screen, ENTRY_INPUT, &first.to_string());
+    save(
+        &mut ui,
+        Act::Add {
+            name: SERVER_NAME.into(),
+            entry: first,
+        },
+        "First description",
+    );
+    assert!(!shows_text(&ui.screen, "Add server"));
+
+    click_button(&mut ui.screen, "Edit");
+    assert!(ui.screen.elements().iter().any(|el| {
+        el.key.as_deref() == Some(ENTRY_INPUT)
+            && el
+                .text
+                .as_deref()
+                .is_some_and(|text| text.contains("First description"))
+    }));
+    ui.screen.click(ENTRY_INPUT).unwrap();
+    ui.screen.send_key(KeyEvent {
+        key: Key::Command('a'),
+        mods: Mods {
+            cmd: true,
+            ..Default::default()
+        },
+    });
+    let edited = entry("Edited description");
+    type_text(&mut ui.screen, &edited.to_string());
+    save(
+        &mut ui,
+        Act::Edit {
+            name: SERVER_NAME.into(),
+            entry: edited,
+        },
+        "Edited description",
+    );
+    assert!(!shows_text(&ui.screen, "Edit server"));
+}

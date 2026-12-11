@@ -13,7 +13,6 @@ use heiko_agent::{
     agent::Agent,
     event::{RunEvent, StopReason},
 };
-use heiko_store::Store;
 use heiko_testing::{git::git, scripted::ScriptedModel};
 use heiko_ui::{
     accounts::Credentials,
@@ -27,70 +26,25 @@ use heiko_ui_state::{
 use heiko_vcs::{Checkout, Identity};
 use tokio::sync::mpsc::UnboundedReceiver;
 
-use crate::common::{self, LuauSettings as _, forge::FakeForge};
-
-/// The repository a host under test lists, made from the clone it
-/// is given, as a clone from GitHub would be.
-const REPO: &str = "repo";
-
-pub(crate) fn host(llm: ScriptedModel) -> (Host, UnboundedReceiver<RunEvent>) {
-    host_on(llm, &tempfile::tempdir().unwrap().keep())
-}
-
-/// A checkout imported from `clone`, which is made a Git repository
-/// with one commit first if it is not one.
-fn checkout_of(clone: &Path) -> Checkout {
-    if !clone.join(".git").exists() {
-        git(clone, &["init", "--quiet"]);
-        git(
-            clone,
-            &["commit", "--quiet", "--allow-empty", "-m", "first"],
-        );
-    }
-    heiko_vcs::CheckoutRepo::import(
-        clone.to_str().unwrap(),
-        tempfile::tempdir().unwrap().keep().join("p"),
-        Identity::default(),
-    )
-    .map(Checkout::from)
-    .unwrap()
-}
-
-fn host_on(
-    llm: ScriptedModel,
-    root: &Path,
-) -> (Host, UnboundedReceiver<RunEvent>) {
-    let runtime = tokio::runtime::Builder::new_multi_thread()
-        .enable_all()
-        .build()
-        .unwrap();
-    let store = runtime.block_on(heiko_store_sqlite::memory()).unwrap();
-    host_over(runtime, store, llm, root)
-}
-
-/// [`host_on`] over a store in the file `db`, which a test can open
-/// again to look into.
-fn host_with_store(
-    llm: ScriptedModel,
-    root: &Path,
-    db: &Path,
-) -> (Host, UnboundedReceiver<RunEvent>) {
-    let runtime = tokio::runtime::Builder::new_multi_thread()
-        .enable_all()
-        .build()
-        .unwrap();
-    let store = runtime.block_on(heiko_store_sqlite::open(db)).unwrap();
-    host_over(runtime, store, llm, root)
-}
-
-fn host_over(
-    runtime: tokio::runtime::Runtime,
-    store: Store,
-    llm: ScriptedModel,
-    root: &Path,
-) -> (Host, UnboundedReceiver<RunEvent>) {
-    host_of(runtime, store, Agent::new(llm).name("coder"), root)
-}
+use crate::common::{
+    self,
+    LuauSettings as _,
+    forge::FakeForge,
+    host::{
+        REPO,
+        WAIT,
+        checkout_of,
+        fresh_repo_list,
+        host,
+        host_of,
+        host_on,
+        host_over,
+        host_with_store,
+        top_level,
+        until_end,
+        wait_until_done,
+    },
+};
 
 /// A host whose sub-agents ask `child` and every other run `main`
 /// ([`Routed`]).
@@ -109,94 +63,6 @@ fn routed_host(
     })
     .name("coder");
     host_of(runtime, store, agent, &tempfile::tempdir().unwrap().keep())
-}
-
-/// A host whose runs start from `agent`.
-fn host_of(
-    runtime: tokio::runtime::Runtime,
-    store: Store,
-    agent: Agent,
-    root: &Path,
-) -> (Host, UnboundedReceiver<RunEvent>) {
-    // Plugins keep their files beside the repositories, in the parent of
-    // `repos`: a directory of the host's own, not the shared temporary one.
-    let own = fresh_repo_list();
-    let config = HostConfig {
-        credentials: Credentials::new(
-            fresh_repo_list().with_extension("config"),
-        ),
-        model: Some("gpt-6-luna".into()),
-        // Unused but for its directory, where the person's images are
-        // kept: the test's own.
-        store: own.join("runs.db"),
-        // Heiko's directory for repositories, where memory lives too: the
-        // test's own.
-        repos: own.join("repos"),
-        // The test's own: a test that saves settings leaves others be.
-        settings: fresh_repo_list().with_extension("models"),
-        project_list: fresh_repo_list(),
-        home: Some(own.join("home")),
-        services: Default::default(),
-    };
-    heiko::install();
-    let (host, events) = Host::with_agent(runtime, agent, store, config);
-    // Memory's pass after each run asks the model once more: these
-    // scripts answer only the requests they write.
-    let host = host.with_luau_settings(
-        heiko_luau_plugins::names::MEMORY,
-        serde_json::json!({ "after_each_run": false }),
-    );
-    (
-        host.with_repository(
-            REPO,
-            std::sync::Arc::new(heiko_vcs::JjRepository::new(
-                checkout_of(root),
-                Identity::default(),
-            )),
-        ),
-        events,
-    )
-}
-
-/// A repository list of the test's own, so tests do not share one.
-fn fresh_repo_list() -> std::path::PathBuf {
-    use std::sync::atomic::{AtomicU32, Ordering};
-    static COUNT: AtomicU32 = AtomicU32::new(0);
-    // A directory of its own: a host keeps its plugins' files next to
-    // its repositories, and tests must not share them.
-    let dir = std::env::temp_dir().join(format!(
-        "heiko-ui-host-{}-{}",
-        std::process::id(),
-        COUNT.fetch_add(1, Ordering::Relaxed)
-    ));
-    std::fs::create_dir_all(&dir).unwrap();
-    dir.join("projects.json")
-}
-
-/// Receives until `RunEnd`, with a timeout so a hang fails the test.
-/// How long a test waits for what a run does. Each wait ends as soon as
-/// the thing happens; the bound is generous because a run's turn ends
-/// with jj work, and the tests share the machine with every other test.
-const WAIT: Duration = Duration::from_secs(60);
-
-pub(crate) fn until_end(
-    events: &mut UnboundedReceiver<RunEvent>,
-) -> Vec<RunEvent> {
-    let deadline = std::time::Instant::now() + WAIT;
-    let mut seen = Vec::new();
-    while std::time::Instant::now() < deadline {
-        match events.try_recv() {
-            Ok(event) => {
-                let end = matches!(event, RunEvent::RunEnd { .. });
-                seen.push(event);
-                if end {
-                    return seen;
-                }
-            }
-            Err(_) => std::thread::sleep(Duration::from_millis(5)),
-        }
-    }
-    panic!("no RunEnd within {WAIT:?}: {seen:?}");
 }
 
 /// A repository has no main chat (ADR 0076): a new chat is a top-level
@@ -513,14 +379,6 @@ fn a_run_can_be_cancelled_from_the_ui() {
     assert_eq!(ends, [StopReason::Cancelled]);
 }
 
-/// Starts a top-level run in the repository with `prompt`, the run the
-/// others nest under (runs nest one level), and returns its id.
-pub(crate) fn top_level(host: &Host, prompt: &str) -> heiko_agent::tool::RunId {
-    host.block_on(host.start(prompt, &ModelChoice::default(), REPO))
-        .unwrap()
-        .id
-}
-
 /// A message heiko started a turn with (a report, an agent's events) is
 /// heiko's in the stored run too, not the person's: reloaded, it reads as
 /// it did live.
@@ -588,14 +446,6 @@ fn two_resumes_of_an_idle_chat_start_one_turn() {
     until_end(&mut events);
     wait_until_done(&host, &main);
     assert_eq!(llm.requests().len(), 2, "one turn after the first");
-}
-
-pub(crate) fn wait_until_done(host: &Host, run: &heiko_agent::tool::RunId) {
-    let deadline = std::time::Instant::now() + WAIT;
-    while host.is_running(run) && std::time::Instant::now() < deadline {
-        std::thread::sleep(Duration::from_millis(5));
-    }
-    assert!(!host.is_running(run));
 }
 
 /// A chat of a project with no repository (ADR 0076) goes on: a message
@@ -3691,369 +3541,6 @@ fn host_survives_injected_store_faults_and_recovers(tc: hegel::TestCase) {
 
     host.cancel_all();
     host.detach();
-}
-
-#[test]
-fn fork_without_prompt_echoes_its_request_and_has_no_blank_transcript_message()
-{
-    use heiko_ui::host::HostOut;
-    use heiko_ui_state::{WorkspaceEvent, update::HostUpdate};
-
-    let llm = ScriptedModel::new()
-        .turn(|t| t.text("seed reply"))
-        .turn(|t| t.text("fork reply"));
-    let root = tempfile::tempdir().unwrap();
-    let (host, mut events) = host_on(llm, root.path());
-    let parent = top_level(&host, "seed prompt");
-    until_end(&mut events);
-    wait_until_done(&host, &parent);
-    let mut screen = host_screen(&host);
-    screen
-        .state_mut()
-        .navigate_workspace(heiko_ui_state::route::Route::Run(parent.clone()));
-    screen.settle();
-    screen.click("btn-fork").unwrap();
-    let event = screen
-        .state_mut()
-        .take_workspace_events()
-        .into_iter()
-        .find(|event| matches!(event, WorkspaceEvent::Fork { .. }))
-        .expect("Fork emits an event");
-    let WorkspaceEvent::Fork {
-        run,
-        prompt,
-        request,
-        images,
-        ..
-    } = &event
-    else {
-        unreachable!()
-    };
-    assert_eq!(run, &parent);
-    assert!(prompt.is_empty() && images.is_empty() && request.is_some());
-    let request = request.clone();
-    let (host, mut channels) = host.drive(events);
-    channels.events_tx.send(event);
-
-    let fork = host.block_on(async {
-        tokio::time::timeout(Duration::from_secs(10), async {
-            while let Some((output, _)) = channels.updates_rx.recv().await {
-                match output {
-                    HostOut::Update(HostUpdate::Run(view)) => return view,
-                    HostOut::Update(HostUpdate::Alert { title, message }) => {
-                        panic!("{title}: {message}")
-                    }
-                    _ => {}
-                }
-            }
-            panic!("host stopped before publishing the fork");
-        })
-        .await
-        .expect("host publishes the fork")
-    });
-    assert_eq!(fork.fork_request, request);
-    screen
-        .state_mut()
-        .apply_host_update(&HostUpdate::Run(fork.clone()), 1);
-    screen.settle();
-    assert_eq!(
-        screen.state().route,
-        heiko_ui_rune::ShellRoute::Run(fork.id.0.to_string())
-    );
-    assert!(
-        screen
-            .elements()
-            .iter()
-            .any(|el| el.text.as_deref() == Some("seed prompt")
-                && el.visible[3] > 0.0)
-    );
-    assert!(!fork.items.iter().any(|item| matches!(item, Item::User(_))));
-
-    wait_until_done(&host, &fork.id);
-    let history = host.block_on(host.history()).unwrap();
-    let stored = history.iter().find(|view| view.id == fork.id).unwrap();
-    let messages: Vec<_> = stored
-        .items
-        .iter()
-        .filter_map(|item| match item {
-            Item::User(words) => Some(words.as_str()),
-            _ => None,
-        })
-        .collect();
-    assert_eq!(messages, ["seed prompt"]);
-    assert!(stored.fork_request.is_none());
-    channels.closed.cancel();
-}
-
-fn host_screen(host: &Host) -> heiko_ui_rune::RuneScreenRunner {
-    let mut state = heiko_ui_rune::RuneShellState::new_workspace(1440.0);
-    state.apply_host_update(
-        &heiko_ui_state::update::HostUpdate::catalog(host.catalog_now()),
-        0,
-    );
-    state.apply_host_update(
-        &heiko_ui_state::update::HostUpdate::History(
-            host.block_on(host.history()).unwrap(),
-        ),
-        0,
-    );
-    heiko_ui_rune::RuneScreenRunner::new(state, (1440.0, 900.0))
-}
-
-fn screen_has(
-    screen: &heiko_ui_rune::RuneScreenRunner,
-    expected: &str,
-) -> bool {
-    screen.elements().iter().any(|el| {
-        el.text.as_deref().or(el.label.as_deref()) == Some(expected)
-            && !el.exiting
-            && el.visible[2] > 0.0
-            && el.visible[3] > 0.0
-    })
-}
-
-fn click_caption(screen: &mut heiko_ui_rune::RuneScreenRunner, title: &str) {
-    let el = screen
-        .elements()
-        .into_iter()
-        .find(|el| {
-            el.role == "button"
-                && el.label.as_deref().or(el.text.as_deref()) == Some(title)
-                && !el.inert
-                && !el.exiting
-                && el.visible[3] > 0.0
-        })
-        .unwrap_or_else(|| panic!("no visible button {title}"));
-    let [x, y, w, h] = el.rect;
-    screen.click_xy(x + w / 2., y + h / 2.);
-}
-
-fn type_into(
-    screen: &mut heiko_ui_rune::RuneScreenRunner,
-    key: &str,
-    text: &str,
-) {
-    screen.click(key).unwrap();
-    screen.send_key(rune::KeyEvent {
-        key: rune::Key::Text(text.into()),
-        mods: rune::Mods::default(),
-    });
-}
-
-fn pump_screen_until(
-    host: &Host,
-    channels: &mut heiko_ui::host::HostChannels,
-    screen: &mut heiko_ui_rune::RuneScreenRunner,
-    ready: impl Fn(&heiko_ui_rune::RuneScreenRunner) -> bool,
-) {
-    use heiko_ui::host::HostOut;
-    use heiko_ui_state::update::HostUpdate;
-    let mut seen = Vec::new();
-    host.block_on(async {
-        tokio::time::timeout(Duration::from_secs(15), async {
-            loop {
-                for event in screen.state_mut().take_workspace_events() {
-                    channels.events_tx.send(event);
-                }
-                let (output, _) =
-                    channels.updates_rx.recv().await.expect("host update");
-                if let HostOut::Update(update) = &output {
-                    seen.push(update.kind());
-                    if let HostUpdate::Picture { error: Some(error), .. } =
-                        update
-                    {
-                        panic!("could not get the transcript picture: {error}");
-                    }
-                }
-                match output {
-                    HostOut::Update(HostUpdate::Alert { title, message }) => {
-                        panic!("{title}: {message}")
-                    }
-                    HostOut::Update(update) => {
-                        screen.state_mut().apply_host_update(&update, 1)
-                    }
-                    HostOut::Streamed(event) => {
-                        screen.state_mut().apply_run_event(&event, 1)
-                    }
-                    _ => continue,
-                }
-                screen.invalidate();
-                screen.settle();
-                if ready(screen) {
-                    return;
-                }
-            }
-        })
-        .await
-        .unwrap_or_else(|_| {
-            let drawn: Vec<_> = screen.elements().into_iter().filter_map(|el|
-                el.text.or(el.label)
-            ).collect();
-            panic!("the host response did not become visible; updates: {seen:?}; drawn: {drawn:?}");
-        });
-    });
-}
-
-#[test]
-fn sent_image_returns_from_host_and_renders_in_chat() {
-    use heiko_ui_state::{WorkspaceEvent, route::Route, view::Picture};
-    let root = tempfile::tempdir().unwrap();
-    let (host, mut events) = host_on(
-        ScriptedModel::new()
-            .turn(|t| t.text("first reply"))
-            .turn(|t| t.text("image received")),
-        root.path(),
-    );
-    let run = top_level(&host, "seed");
-    until_end(&mut events);
-    wait_until_done(&host, &run);
-    let mut screen = host_screen(&host);
-    screen
-        .state_mut()
-        .navigate_workspace(Route::Run(run.clone()));
-    screen.settle();
-    screen.state_mut().take_workspace_events();
-    let image =
-        rune::clipboard::ClipboardImage::from_rgba(1, 1, &[255, 0, 0, 255])
-            .unwrap();
-    screen.paste_content(rune::ClipboardContent::new("").with_image(image));
-    assert!(
-        screen
-            .elements()
-            .iter()
-            .any(|el| el.key.as_deref() == Some("composer-attachment-0"))
-    );
-    type_into(&mut screen, "composer-input", "Check this image");
-    screen.click("composer-submit").unwrap();
-    let outgoing = screen.state_mut().take_workspace_events();
-    let picture = outgoing
-        .iter()
-        .find_map(|event| match event {
-            WorkspaceEvent::Say {
-                run: target,
-                text,
-                images,
-                ..
-            } if target == &run
-                && text == "Check this image"
-                && images.len() == 1 =>
-            {
-                Some(Picture::of(&images[0]))
-            }
-            _ => None,
-        })
-        .expect(
-            "Say targets the original run and carries the typed text and image",
-        );
-    assert_eq!(picture.mime, "image/png");
-    let (host, mut channels) = host.drive(events);
-    for event in outgoing {
-        channels.events_tx.send(event);
-    }
-    pump_screen_until(&host, &mut channels, &mut screen, |screen| {
-        screen_has(screen, "Image attachment")
-    });
-    assert!(screen_has(&screen, "Check this image"));
-    // Rebuild the view from durable history and fetch the same blob again.
-    host.block_on(async {
-        tokio::time::timeout(Duration::from_secs(5), async {
-            loop {
-                let saved = host.history().await.unwrap().iter().any(|view| {
-                    view.id == run && view.items.iter().any(|item| {
-                        matches!(item, Item::Pictures(pictures) if pictures.contains(&picture))
-                    })
-                });
-                if saved {
-                    break;
-                }
-                tokio::time::sleep(Duration::from_millis(10)).await;
-            }
-        }).await.expect("the sent image is in durable history");
-    });
-    let mut recovered = host_screen(&host);
-    recovered.open(heiko_ui_rune::ShellRoute::Run(run.0.to_string()));
-    pump_screen_until(&host, &mut channels, &mut recovered, |screen| {
-        screen_has(screen, "Image attachment")
-    });
-    channels.closed.cancel();
-}
-
-#[test]
-fn mcp_editor_add_and_edit_roundtrip_through_host_listing() {
-    use heiko_ui_state::{WorkspaceEvent, route::Route};
-    use serde_json::json;
-    let root = tempfile::tempdir().unwrap();
-    let (host, events) = host_on(ScriptedModel::new(), root.path());
-    let mut screen = host_screen(&host);
-    screen.state_mut().navigate_workspace(Route::Plugin {
-        plugin: "heiko-mcp".into(),
-        page: "servers".into(),
-        params: Default::default(),
-    });
-    screen.settle();
-    screen.state_mut().take_workspace_events();
-    click_caption(&mut screen, "Add a server");
-    click_caption(&mut screen, "Save");
-    assert!(screen.elements().iter().any(|el| {
-        el.text
-            .as_deref()
-            .is_some_and(|text| text.starts_with("The entry is not JSON"))
-    }));
-    type_into(
-        &mut screen,
-        "plugin-input-heiko-mcp-mcp-name.draft",
-        "journey-test",
-    );
-    let entry_key = "plugin-input-heiko-mcp-mcp-entry.draft";
-    let entry =
-        json!({"url":"http://127.0.0.1:9", "description":"First description"});
-    type_into(&mut screen, entry_key, &entry.to_string());
-    click_caption(&mut screen, "Save");
-    let outgoing = screen.state_mut().take_workspace_events();
-    assert!(outgoing.iter().any(|event| matches!(event,
-        WorkspaceEvent::PluginAct { plugin, action, .. }
-        if plugin == "heiko-mcp" && serde_json::from_value::<heiko_mcp::ui::Act>(action.clone()).is_ok_and(|act| matches!(act, heiko_mcp::ui::Act::Add { name, entry: actual } if name == "journey-test" && actual == entry))
-    )));
-    let (host, mut channels) = host.drive(events);
-    for event in outgoing {
-        channels.events_tx.send(event);
-    }
-    pump_screen_until(&host, &mut channels, &mut screen, |screen| {
-        screen_has(screen, "First description")
-    });
-    assert!(!screen_has(&screen, "Add server"));
-    click_caption(&mut screen, "Edit");
-    assert!(screen.elements().iter().any(|el| {
-        el.key.as_deref() == Some(entry_key)
-            && el
-                .text
-                .as_deref()
-                .is_some_and(|text| text.contains("First description"))
-    }));
-    screen.click(entry_key).unwrap();
-    screen.send_key(rune::KeyEvent {
-        key: rune::Key::Command('a'),
-        mods: rune::Mods {
-            cmd: true,
-            ..Default::default()
-        },
-    });
-    let edited =
-        json!({"url":"http://127.0.0.1:9", "description":"Edited description"});
-    type_into_focused(&mut screen, &edited.to_string());
-    click_caption(&mut screen, "Save");
-    pump_screen_until(&host, &mut channels, &mut screen, |screen| {
-        screen_has(screen, "Edited description")
-    });
-    assert!(!screen_has(&screen, "Edit server"));
-    channels.closed.cancel();
-}
-
-fn type_into_focused(screen: &mut heiko_ui_rune::RuneScreenRunner, text: &str) {
-    screen.send_key(rune::KeyEvent {
-        key: rune::Key::Text(text.into()),
-        mods: rune::Mods::default(),
-    });
 }
 
 /// Helper: runs an idle chat through `Host::drive`, blasts `messages`

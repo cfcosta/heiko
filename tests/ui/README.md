@@ -52,12 +52,13 @@ After clicking, assert the exact outgoing event and the visible outcome.
 Opening a fixture establishes state. It does not exercise the clicks that lead there.
 
 For journeys that span persistence or a real host reply, use the Rune runner
-with `Host::drive`. The host tests cover chat Fork, attaching an image, and
-adding and editing an MCP server. The Workspace sibling-fork test also checks
-the resulting checkout and lands it onto its parent.
+with `Host::drive` and the shared fixture in `crates/heiko-ui/tests/common/screen.rs`.
+The chat and MCP suites cover Fork, image attachments, and saving server
+configuration. The megamerge suite also checks the Workspace sibling fork,
+its checkout, and landing it onto its parent.
 
 ```sh
-cargo nextest run --release -p heiko-ui -E 'test(fork_without_prompt) | test(sent_image_returns) | test(mcp_editor_add) | test(golden_3)'
+cargo nextest run --release -p heiko-ui -E 'test(chat::) | test(mcp::) | test(megamerge::golden_3)'
 ```
 
 ## Property-based UI tests (`t.screen_property`)

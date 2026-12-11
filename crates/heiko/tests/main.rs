@@ -5,6 +5,7 @@
 
 mod common;
 
+mod chat;
 mod compaction;
 mod constitution;
 mod crash_model;
@@ -14,6 +15,7 @@ mod host;
 mod issues_model;
 mod kernel;
 mod landings_at_once_model;
+mod mcp;
 mod megamerge;
 mod notify;
 mod perf;

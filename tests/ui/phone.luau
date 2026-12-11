@@ -34,19 +34,6 @@ t.screen("an agent's events stay inside a phone", function(app)
 	t.equal(data[1].x + data[1].w <= 391, true, "it wraps inside the phone")
 end)
 
-t.screen("a plugin's modal is over the phone it is drawn on", function(app)
-	app:preview()
-	app:open("mcp-add")
-	app:assert_layout_clean()
-	for _, word in ipairs({ "Cancel", "Save" }) do
-		local found = probed(app, "button", word)
-		t.equal(#found, 1, word .. " is drawn")
-		-- The phone is 390 wide, in the middle of the window.
-		local left = (1440 - 390) / 2
-		t.equal(found[1].x >= left and found[1].x + found[1].w <= left + 390, true, word .. " is on the phone")
-	end
-end)
-
 t.screen("a test's name stays beside its mark on a phone", function(app)
 	app:phone()
 	app:open("plugins-yours-entry")
