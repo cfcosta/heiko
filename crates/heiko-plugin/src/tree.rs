@@ -46,6 +46,14 @@ impl Look {
     }
 }
 
+/// Outcome of a run that executed zero tests across all packages.
+pub enum ZeroTests {
+    /// Unfiltered discovery found no tests.
+    Unfiltered,
+    /// A targeted `--filter` or `--reproduce` run matched no tests.
+    NoMatch { reason: String, failed: bool },
+}
+
 /// The tree being printed, as the packages' tests run.
 pub struct Tree {
     state: Arc<Mutex<State>>,
@@ -118,7 +126,7 @@ impl Tree {
     }
 
     /// Tells every failure again, and the summary.
-    pub fn finish(mut self) {
+    pub fn finish(mut self, zero: Option<ZeroTests>) {
         self.stop_ticker();
         let out = {
             let state = self.state.lock().expect("not poisoned");
@@ -127,8 +135,23 @@ impl Tree {
                 out.push('\n');
                 out.push_str(&state.recap(failure));
             }
+            if let Some(ZeroTests::NoMatch {
+                reason,
+                failed: true,
+            }) = &zero
+            {
+                out.push('\n');
+                let head = Line::new()
+                    .add(RED_BOLD, " FAIL ")
+                    .add(BOLD, &format!(" {reason}"));
+                let _ = writeln!(
+                    out,
+                    "{}",
+                    head.paint(state.look.color, usize::MAX)
+                );
+            }
             out.push('\n');
-            out.push_str(&state.summary());
+            out.push_str(&state.summary(zero.as_ref()));
             out
         };
         print!("{out}");
@@ -462,23 +485,37 @@ impl State {
         out
     }
 
-    fn summary(&self) -> String {
+    fn summary(&self, zero: Option<&ZeroTests>) -> String {
         let color = self.look.color;
         let ran = self.passed + self.failed;
         let mut tests = Line::new().add(BOLD, " Tests  ");
-        if self.passed > 0 || self.failed == 0 {
-            tests = tests.add(GREEN_BOLD, &format!("{} passed", self.passed));
-        }
-        if self.failed > 0 {
-            if self.passed > 0 {
-                tests = tests.add(DIM, " · ");
+        if ran == 0 {
+            match zero {
+                Some(ZeroTests::NoMatch { failed: true, .. }) => {
+                    tests = tests.add(RED_BOLD, "0 matched").add(DIM, " (0)");
+                }
+                Some(ZeroTests::NoMatch { failed: false, .. }) => {
+                    tests = tests.add(DIM, "0 matched (0 · allowed)");
+                }
+                Some(ZeroTests::Unfiltered) | None => {
+                    tests = tests.add(DIM, "0 ran (no tests found)");
+                }
             }
-            tests = tests.add(RED_BOLD, &format!("{} failed", self.failed));
+        } else {
+            if self.passed > 0 || self.failed == 0 {
+                tests =
+                    tests.add(GREEN_BOLD, &format!("{} passed", self.passed));
+            }
+            if self.failed > 0 {
+                if self.passed > 0 {
+                    tests = tests.add(DIM, " · ");
+                }
+                tests = tests.add(RED_BOLD, &format!("{} failed", self.failed));
+            }
+            tests = tests.add(DIM, &format!(" ({ran})"));
         }
-        let mut lines = vec![
-            Line::new().add(DIM, &format!(" {}", "─".repeat(44))),
-            tests.add(DIM, &format!(" ({ran})")),
-        ];
+        let mut lines =
+            vec![Line::new().add(DIM, &format!(" {}", "─".repeat(44))), tests];
         if self.properties {
             let mut cases = Line::new()
                 .add(BOLD, " Cases  ")

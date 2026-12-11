@@ -185,13 +185,37 @@ fn test_says_how_a_folder_s_tests_went() {
         "{}",
         text(&here)
     );
-    // A filter keeps only what it names: here, not the failing case.
+    // A filter matching no tests fails with a distinct no-match diagnostic
+    // unless `--allow-no-tests` is passed explicitly.
     let none = heiko_plugin(
         &["test", "--filter", "nothing", dir.to_str().unwrap()],
         &source(),
     );
-    assert!(none.status.success(), "{}", text(&none));
+    assert_eq!(none.status.code(), Some(1), "{}", text(&none));
     assert!(text(&none).contains("greet  no tests"), "{}", text(&none));
+    assert!(
+        text(&none).contains("no tests matched --filter \"nothing\""),
+        "{}",
+        text(&none)
+    );
+    assert!(text(&none).contains("0 matched (0)"), "{}", text(&none));
+
+    let allowed = heiko_plugin(
+        &[
+            "test",
+            "--filter",
+            "nothing",
+            "--allow-no-tests",
+            dir.to_str().unwrap(),
+        ],
+        &source(),
+    );
+    assert!(allowed.status.success(), "{}", text(&allowed));
+    assert!(
+        text(&allowed).contains("0 matched (0 · allowed)"),
+        "{}",
+        text(&allowed)
+    );
 
     for wrong in [
         &[][..],
@@ -293,5 +317,177 @@ fn help_and_version_work_on_subcommands() {
         text(&version).contains("heiko-plugin "),
         "{}",
         text(&version)
+    );
+}
+
+fn write_plugin_pkg(dir: &Path, name: &str, test_luau: Option<&str>) {
+    fs::create_dir_all(dir.join("src")).unwrap();
+    fs::create_dir_all(dir.join("tests")).unwrap();
+    fs::write(
+        dir.join("heiko.toml"),
+        format!(
+            "name = \"{name}\"\nversion = \"0.1.0\"\ndescription = \"Test.\"\n"
+        ),
+    )
+    .unwrap();
+    fs::write(
+        dir.join("src/plugin.luau"),
+        "return require(\"heiko\").plugin {}\n",
+    )
+    .unwrap();
+    if let Some(body) = test_luau {
+        fs::write(dir.join("tests/suite.luau"), body).unwrap();
+    }
+}
+
+#[test]
+fn targeted_zero_match_fails_while_mixed_and_unfiltered_behave_deliberately() {
+    let home = tempfile::tempdir().unwrap();
+    let pkg_a = home.path().join("pkg-a");
+    let pkg_b = home.path().join("pkg-b");
+    let pkg_empty = home.path().join("pkg-empty");
+
+    write_plugin_pkg(
+        &pkg_a,
+        "pkg-a",
+        Some(
+            "local t = require(\"heiko\").test\n\
+             t.case(\"alpha_pass\", function() t.equal(1, 1) end)\n\
+             t.case(\"beta_fail\", function() t.equal(1, 2) end)\n",
+        ),
+    );
+    write_plugin_pkg(
+        &pkg_b,
+        "pkg-b",
+        Some(
+            "local t = require(\"heiko\").test\n\
+             t.case(\"gamma_pass\", function() t.equal(2, 2) end)\n",
+        ),
+    );
+    write_plugin_pkg(&pkg_empty, "pkg-empty", None);
+
+    // 1. Typo filter in text and JSON modes: fails with exit 1 and diagnostic.
+    let typo = heiko_plugin(
+        &["test", pkg_a.to_str().unwrap(), "--filter", "typo_sentinel"],
+        &source(),
+    );
+    assert_eq!(typo.status.code(), Some(1), "{}", text(&typo));
+    let typo_out = String::from_utf8_lossy(&typo.stdout);
+    assert!(
+        typo_out.contains("no tests matched --filter \"typo_sentinel\""),
+        "{typo_out}"
+    );
+    assert!(typo_out.contains("0 matched (0)"), "{typo_out}");
+
+    let typo_json = heiko_plugin(
+        &[
+            "test",
+            "--json",
+            pkg_a.to_str().unwrap(),
+            "--filter",
+            "typo_sentinel",
+        ],
+        &source(),
+    );
+    assert_eq!(typo_json.status.code(), Some(1), "{}", text(&typo_json));
+    let parsed: serde_json::Value =
+        serde_json::from_slice(&typo_json.stdout).expect("valid JSON");
+    assert_eq!(parsed[0]["name"], "pkg-a");
+    assert_eq!(parsed[0]["tests"].as_array().unwrap().len(), 0);
+    assert!(
+        String::from_utf8_lossy(&typo_json.stderr)
+            .contains("no tests matched --filter \"typo_sentinel\""),
+        "{}",
+        text(&typo_json)
+    );
+
+    // 2. Passing match in text and JSON modes.
+    let pass = heiko_plugin(
+        &[
+            "test",
+            "--json",
+            pkg_a.to_str().unwrap(),
+            "--filter",
+            "alpha_pass",
+        ],
+        &source(),
+    );
+    assert!(pass.status.success(), "{}", text(&pass));
+    let pass_json: serde_json::Value =
+        serde_json::from_slice(&pass.stdout).expect("valid JSON");
+    assert_eq!(pass_json[0]["tests"].as_array().unwrap().len(), 1);
+    assert_eq!(pass_json[0]["tests"][0]["passed"], true);
+
+    // 3. Failing match in text and JSON modes.
+    let fail = heiko_plugin(
+        &[
+            "test",
+            "--json",
+            pkg_a.to_str().unwrap(),
+            "--filter",
+            "beta_fail",
+        ],
+        &source(),
+    );
+    assert_eq!(fail.status.code(), Some(1), "{}", text(&fail));
+    let fail_json: serde_json::Value =
+        serde_json::from_slice(&fail.stdout).expect("valid JSON");
+    assert_eq!(fail_json[0]["tests"].as_array().unwrap().len(), 1);
+    assert_eq!(fail_json[0]["tests"][0]["passed"], false);
+
+    // 4. Mixed package selection: pkg-b has 0 matches, pkg-a has 1 passing
+    //    match -> aggregate selection is nonempty and passes.
+    let mixed = heiko_plugin(
+        &[
+            "test",
+            pkg_a.to_str().unwrap(),
+            pkg_b.to_str().unwrap(),
+            "--filter",
+            "alpha_pass",
+        ],
+        &source(),
+    );
+    assert!(mixed.status.success(), "{}", text(&mixed));
+    assert!(text(&mixed).contains("1 passed (1)"), "{}", text(&mixed));
+
+    // 5. Unfiltered empty package: succeeds and distinguishes output.
+    let unfiltered =
+        heiko_plugin(&["test", pkg_empty.to_str().unwrap()], &source());
+    assert!(unfiltered.status.success(), "{}", text(&unfiltered));
+    assert!(
+        text(&unfiltered).contains("0 ran (no tests found)"),
+        "{}",
+        text(&unfiltered)
+    );
+
+    // 6. Replay (`--reproduce`) matching zero tests fails.
+    let replay = heiko_plugin(
+        &[
+            "test",
+            pkg_empty.to_str().unwrap(),
+            "--reproduce",
+            "DEAD_BLOB",
+        ],
+        &source(),
+    );
+    assert_eq!(replay.status.code(), Some(1), "{}", text(&replay));
+    assert!(
+        text(&replay).contains("no tests matched --reproduce"),
+        "{}",
+        text(&replay)
+    );
+
+    // 7. Discovery regression: removing tests from pkg-a makes the formerly
+    //    passing targeted command fail instead of silently passing.
+    fs::remove_file(pkg_a.join("tests/suite.luau")).unwrap();
+    let regressed = heiko_plugin(
+        &["test", pkg_a.to_str().unwrap(), "--filter", "alpha_pass"],
+        &source(),
+    );
+    assert_eq!(regressed.status.code(), Some(1), "{}", text(&regressed));
+    assert!(
+        text(&regressed).contains("no tests matched --filter \"alpha_pass\""),
+        "{}",
+        text(&regressed)
     );
 }

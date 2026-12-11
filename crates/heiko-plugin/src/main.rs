@@ -62,6 +62,7 @@ options:
   --cases <n>         test: override the Hegel case count (1..=1000)
   --reproduce <blob>  test: replay a Hegel failure blob without editing .luau
   --timeout <secs>    test: override the per-property timeout in seconds
+  --allow-no-tests    test: exit 0 even when a filter or replay matches no tests
   --verbose           test: every test, also under packages that pass
   --bless             test: write the fixtures the tests make
   --watch             test: run again each time a package changes
@@ -89,6 +90,7 @@ struct Asked {
     cases: Option<u64>,
     reproduce: Option<String>,
     timeout: Option<Duration>,
+    allow_no_tests: bool,
     jobs: Option<usize>,
 }
 
@@ -121,6 +123,7 @@ fn parse(args: &[String]) -> Result<Cli, String> {
         cases: None,
         reproduce: None,
         timeout: None,
+        allow_no_tests: false,
         jobs: None,
     };
     while let Some(arg) = args.next() {
@@ -132,6 +135,7 @@ fn parse(args: &[String]) -> Result<Cli, String> {
             "--bless" => asked.bless = true,
             "--watch" => asked.watch = true,
             "--built-in" => asked.built_in = true,
+            "--allow-no-tests" => asked.allow_no_tests = true,
             "--in" => {
                 asked.within = Some(PathBuf::from(
                     args.next().ok_or("--in takes a folder")?,
@@ -540,9 +544,12 @@ async fn test(asked: &Asked, packages: Vec<Package>) -> bool {
     ))
     .await;
     let mut took = Vec::new();
+    let mut total_tests = 0usize;
+    let mut had_load_error = false;
     for (name, outcome) in outcomes {
         match outcome {
             Ok(results) => {
+                total_tests += results.len();
                 all &= results.iter().all(|test| test.passed);
                 took.extend(results.iter().filter_map(|test| {
                     Some((
@@ -555,17 +562,55 @@ async fn test(asked: &Asked, packages: Vec<Package>) -> bool {
                 found.push(json!({ "name": name, "tests": results }));
             }
             Err(error) => {
+                had_load_error = true;
                 all = false;
                 found.push(json!({ "name": name, "error": error }));
             }
         }
     }
+    let zero = if !had_load_error && total_tests == 0 {
+        match empty_selection_diagnostic(asked) {
+            Some(reason) => {
+                let failed = !asked.allow_no_tests;
+                if failed {
+                    all = false;
+                }
+                Some(tree::ZeroTests::NoMatch { reason, failed })
+            }
+            None => Some(tree::ZeroTests::Unfiltered),
+        }
+    } else {
+        None
+    };
     timings::keep_async(took).await;
     match tree {
-        Some(tree) => tree.finish(),
-        None => println!("{}", json!(found)),
+        Some(tree) => tree.finish(zero),
+        None => {
+            println!("{}", json!(found));
+            if let Some(tree::ZeroTests::NoMatch {
+                reason,
+                failed: true,
+            }) = zero
+            {
+                eprintln!("heiko-plugin: {reason}");
+            }
+        }
     }
     all
+}
+
+/// Diagnostic when a user-requested filter or replay selected zero tests.
+fn empty_selection_diagnostic(asked: &Asked) -> Option<String> {
+    match (asked.filter.as_deref(), asked.reproduce.is_some()) {
+        (Some(filter), true) => Some(format!(
+            "no tests matched --filter {filter:?} with --reproduce"
+        )),
+        (Some(filter), false) => {
+            Some(format!("no tests matched --filter {filter:?}"))
+        }
+        (None, true) => Some("no tests matched --reproduce".to_owned()),
+        (None, false) => None,
+    }
 }
 
 /// What each test took the last time, kept in heiko's cache folder for the
