@@ -40,6 +40,39 @@ use tokio::{
 
 use crate::stream::{Capture, Preview};
 
+/// Opens a PTY master fd with `O_RDWR | O_NOCTTY` and ensures `FD_CLOEXEC` is
+/// set. `OpenptFlags::CLOEXEC` is only exposed by `rustix` on Linux, FreeBSD,
+/// and NetBSD; on macOS/Darwin and other POSIX targets, set `FD_CLOEXEC` via
+/// `fcntl` right after `posix_openpt`.
+fn open_pty_master() -> io::Result<OwnedFd> {
+    #[cfg(any(
+        target_os = "linux",
+        target_os = "android",
+        target_os = "freebsd",
+        target_os = "netbsd",
+    ))]
+    {
+        rustix::pty::openpt(
+            OpenptFlags::RDWR | OpenptFlags::NOCTTY | OpenptFlags::CLOEXEC,
+        )
+        .map_err(io::Error::from)
+    }
+    #[cfg(not(any(
+        target_os = "linux",
+        target_os = "android",
+        target_os = "freebsd",
+        target_os = "netbsd",
+    )))]
+    {
+        let master =
+            rustix::pty::openpt(OpenptFlags::RDWR | OpenptFlags::NOCTTY)
+                .map_err(io::Error::from)?;
+        rustix::io::fcntl_setfd(&master, rustix::io::FdFlags::CLOEXEC)
+            .map_err(io::Error::from)?;
+        Ok(master)
+    }
+}
+
 /// How long the terminal must be idle, after the process has exited,
 /// before the run ends: a grandchild still holding the terminal would
 /// otherwise lose what it writes last.
@@ -229,10 +262,7 @@ impl Command {
 
     /// Starts the program.
     pub fn spawn(self) -> io::Result<Run> {
-        let master = rustix::pty::openpt(
-            OpenptFlags::RDWR | OpenptFlags::NOCTTY | OpenptFlags::CLOEXEC,
-        )
-        .map_err(io::Error::from)?;
+        let master = open_pty_master()?;
         rustix::pty::grantpt(&master).map_err(io::Error::from)?;
         rustix::pty::unlockpt(&master).map_err(io::Error::from)?;
         let name = rustix::pty::ptsname(&master, Vec::new())
@@ -653,4 +683,19 @@ fn finish(
         output_bytes,
         size: terminal.size(),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn open_pty_master_sets_cloexec() {
+        let master = open_pty_master().expect("open PTY master");
+        let flags = rustix::io::fcntl_getfd(&master).expect("read fd flags");
+        assert!(
+            flags.contains(rustix::io::FdFlags::CLOEXEC),
+            "PTY master must have FD_CLOEXEC set: {flags:?}"
+        );
+    }
 }
