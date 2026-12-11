@@ -16,7 +16,7 @@
 )]
 
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     os::unix::fs::PermissionsExt as _,
     path::Path,
     sync::Arc,
@@ -26,6 +26,7 @@ use std::{
 use hegel::{TestCase, generators as gs};
 use heiko_remote::{
     Address,
+    Dot,
     Down,
     FeedCursor,
     Payload,
@@ -80,46 +81,72 @@ struct World {
     outbox: Outbox,
     /// How often the computer said it took each request, by number.
     taken: BTreeMap<u64, usize>,
+    /// Dots already applied idempotently by the host app (simulating CRDT /
+    /// idempotent state so a retry after `phones.cbor` save failure does not
+    /// double-apply).
+    applied: BTreeSet<Dot>,
     made: u64,
 }
 
 impl World {
+    /// Handles one event from the server.
+    fn on_event(&mut self, event: ServerEvent) {
+        match event {
+            ServerEvent::NeedSnapshot { conn, .. } => {
+                self.handle.snapshot(conn, vec![p("everything")]);
+            }
+            ServerEvent::Up { dot, body, .. } => {
+                let id: u64 = body.decode().expect("a request's number");
+                if let Some(dot) = dot {
+                    if self.applied.insert(dot) {
+                        *self.taken.entry(id).or_default() += 1;
+                    }
+                    self.handle.ack_up(dot);
+                } else {
+                    *self.taken.entry(id).or_default() += 1;
+                }
+            }
+            ServerEvent::DevicesChanged(_) | ServerEvent::Left { .. } => {}
+        }
+    }
+
     /// Takes what the computer says to the app: a phone that needs
     /// everything gets it, a request it took is counted.
     fn on_events(&mut self) {
         while let Ok(event) = self.events.try_recv() {
-            match event {
-                ServerEvent::NeedSnapshot { conn, .. } => {
-                    self.handle.snapshot(conn, vec![p("everything")]);
-                }
-                ServerEvent::Up { body, .. } => {
-                    let id: u64 = body.decode().expect("a request's number");
-                    *self.taken.entry(id).or_default() += 1;
-                }
-                ServerEvent::DevicesChanged(_) | ServerEvent::Left { .. } => {}
-            }
+            self.on_event(event);
         }
     }
 
     /// Reads what the computer answers, for as long as `wait` or until
     /// the outbox is empty, as the phone app would.
     async fn settle(&mut self, wait: Duration) {
-        while let Some(phone) = self.phone.as_mut() {
+        while self.phone.is_some() {
             if self.outbox.is_empty() && wait == WAIT {
                 break;
             }
-            match timeout(wait, phone.recv()).await {
+            let phone = self.phone.as_mut().expect("checked");
+            let next = timeout(wait, async {
+                tokio::select! {
+                    biased;
+                    Some(event) = self.events.recv() => Err(event),
+                    down = phone.recv() => Ok(down),
+                }
+            })
+            .await;
+            match next {
                 Err(_) => break,
-                Ok(Ok(Some(Down::Ack { up }))) => self.outbox.taken(up),
-                Ok(Ok(Some(down))) => {
+                Ok(Err(event)) => self.on_event(event),
+                Ok(Ok(Ok(Some(Down::Ack { up })))) => self.outbox.taken(up),
+                Ok(Ok(Ok(Some(down)))) => {
                     if let Some(seq) = down.seq() {
                         self.last_seq = Some(phone.cursor(seq));
                     }
                 }
-                Ok(Ok(None) | Err(_)) => self.phone = None,
+                Ok(Ok(Ok(None) | Err(_))) => self.phone = None,
             }
         }
-        // The event of a request comes before its answer.
+        // Drain any remaining server events.
         self.on_events();
     }
 
@@ -183,6 +210,7 @@ async fn run(steps: Vec<Step>) {
         last_seq: None,
         outbox,
         taken: BTreeMap::new(),
+        applied: BTreeSet::new(),
         made: 0,
     };
     let mut full = false;

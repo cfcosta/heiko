@@ -579,7 +579,9 @@ impl Machine {
                     vec![Payload::encode_wire(&self.log).unwrap()],
                 );
             }
-            ServerEvent::Up { device, body, .. } => {
+            ServerEvent::Up {
+                dot, device, body, ..
+            } => {
                 let request: u64 = body.decode().unwrap();
                 let (_, id) = self.made[&request];
                 if let Some(earlier) =
@@ -590,6 +592,9 @@ impl Machine {
                          {earlier} then {}",
                         device.id
                     );
+                }
+                if let Some(dot) = dot {
+                    self.computer.handle.ack_up(dot);
                 }
             }
             ServerEvent::DevicesChanged(_) => {}
@@ -1155,6 +1160,9 @@ impl Machine {
     }
 
     fn restart_computer(&mut self) {
+        // Confirm any already-arrived durable intents before stopping so
+        // `Command::CommitUp` flushes ahead of `Command::Stop`.
+        self.drain();
         let placeholder = Computer {
             handle: self.impostor.handle.clone(),
             events: mpsc::unbounded_channel().1,
@@ -1163,14 +1171,13 @@ impl Machine {
             std::mem::replace(&mut self.computer, placeholder);
         handle.stop();
         drop(handle);
-        // Stopped once it has said everything.
-        while let Some(event) =
-            within(&self.rt, events.recv()).expect("the computer stops")
-        {
-            if let ServerEvent::Up { .. } = event {
-                self.on_event(event);
-            }
-        }
+        // Drain until the server task exits; any `ServerEvent::Up` emitted
+        // concurrently with shutdown was never confirmed or persisted, so the
+        // phone will replay it after restart.
+        while within(&self.rt, events.recv())
+            .expect("the computer stops")
+            .is_some()
+        {}
         // Restarting takes a moment.
         self.clock.passes(Duration::from_secs(1));
         self.computer =

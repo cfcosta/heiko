@@ -11,6 +11,7 @@ use heiko_agent::{
     event::{RunEvent, StopReason},
     tool::RunId,
 };
+use heiko_ui_plugin::app::Commit;
 use tokio::sync::{mpsc, oneshot};
 
 use super::*;
@@ -51,15 +52,25 @@ pub enum HostOut {
 /// has been dispatched.
 #[derive(Clone)]
 pub struct HostEventsTx {
-    tx: mpsc::UnboundedSender<(WorkspaceEvent, Option<Job>)>,
+    tx: mpsc::UnboundedSender<(WorkspaceEvent, Option<Job>, Option<Commit>)>,
     host: std::sync::Weak<Host>,
 }
 
 impl HostEventsTx {
     /// Enqueues `event` for the host event loop.
     pub fn send(&self, event: WorkspaceEvent) {
+        self.send_with_commit(event, None);
+    }
+
+    /// Enqueues `event` for the host event loop together with a phone
+    /// [`Commit`] handle that is confirmed only once the change is durable.
+    pub fn send_with_commit(
+        &self,
+        event: WorkspaceEvent,
+        commit: Option<Commit>,
+    ) {
         let guard = self.host.upgrade().map(|h| h.job());
-        let _ = self.tx.send((event, guard));
+        let _ = self.tx.send((event, guard, commit));
     }
 
     #[cfg(test)]
@@ -803,19 +814,36 @@ fn start_turn(
 }
 
 /// Persists `crdt.cbor` in a tracked host job, optionally followed by saving
-/// closed runs (`projects.json`) or interface state (`ui.json`).
-fn save_crdt_bg(host: &Arc<Host>, save_list: bool, save_ui: bool) {
+/// closed runs (`projects.json`) or interface state (`ui.json`). Confirms
+/// `commit` only if every requested save succeeds.
+fn save_crdt_bg(
+    host: &Arc<Host>,
+    save_list: bool,
+    save_ui: bool,
+    commit: Option<Commit>,
+) {
     let counted = host.job();
     host.spawn(async move |host| {
         let _counted = counted;
+        let mut ok = true;
         if let Err(error) = host.save_crdt().await {
             eprintln!("heiko-ui: cannot save CRDT state: {error:#}");
+            ok = false;
         }
         if save_list && let Err(error) = host.save_list().await {
             eprintln!("heiko-ui: cannot save closed runs: {error:#}");
+            ok = false;
         }
         if save_ui && let Err(error) = host.save_ui().await {
             eprintln!("heiko-ui: cannot save the interface's state: {error:#}");
+            ok = false;
+        }
+        if let Some(commit) = commit {
+            if ok {
+                commit.confirm();
+            } else {
+                commit.reject();
+            }
         }
     });
 }
@@ -973,6 +1001,7 @@ fn start_on_host<F>(
     start: impl FnOnce(Arc<Host>) -> F + Send + 'static,
     failed: &'static str,
     out: &OutTx,
+    commit: Option<Commit>,
 ) where
     F: Future<Output = anyhow::Result<RunView>> + Send + 'static,
 {
@@ -982,6 +1011,9 @@ fn start_on_host<F>(
         out,
         start,
         move |view, out| {
+            if let Some(commit) = commit {
+                commit.confirm();
+            }
             let run = view.id.clone();
             send_update(out, HostUpdate::Run(Box::new(view)));
             flush_unshown(&titler, &run, out);
@@ -997,6 +1029,7 @@ fn handle_workspace_event(
     handler: &Arc<Host>,
     event: WorkspaceEvent,
     out: &OutTx,
+    mut commit: Option<Commit>,
 ) {
     let incoming = event.class_a_stamp();
     match &event {
@@ -1088,6 +1121,7 @@ fn handle_workspace_event(
                 },
                 "Could not start the run",
                 out,
+                commit.take(),
             );
         }
         WorkspaceEvent::PreparePullRequest { run } => {
@@ -1320,6 +1354,7 @@ fn handle_workspace_event(
         } => {
             let (job_plugin, repo, settings) =
                 (plugin.clone(), project.clone(), settings.clone());
+            let commit = commit.take();
             spawn_host_job(
                 handler,
                 out,
@@ -1330,13 +1365,18 @@ fn handle_workspace_event(
                     host.catalog_changed();
                     saved
                 },
-                |(), _| {},
+                move |(), _| {
+                    if let Some(commit) = commit {
+                        commit.confirm();
+                    }
+                },
                 alert_handler(format!("Could not save {plugin}'s settings")),
             );
         }
         WorkspaceEvent::PluginRecord {
             run, plugin, body, ..
         } => {
+            let mut save_crdt = false;
             if !heiko_ui_state::update::computer_only(plugin)
                 && let Some(subkey) =
                     heiko_ui_state::class_a::plugin_record_key(plugin, body)
@@ -1344,11 +1384,12 @@ fn handle_workspace_event(
                 let (won, delta) = handler.apply_plugin_record_crdt(
                     run, plugin, &subkey, body, incoming,
                 );
-                save_crdt_bg(handler, false, false);
                 send_update(out, HostUpdate::ClassADelta(Box::new(delta)));
                 if !won {
+                    save_crdt_bg(handler, false, false, commit.take());
                     return;
                 }
+                save_crdt = true;
             }
             let (job_run, job_plugin, job_body) =
                 (run.clone(), plugin.clone(), body.clone());
@@ -1356,14 +1397,21 @@ fn handle_workspace_event(
                 (run.clone(), plugin.clone(), body.clone());
             let failed =
                 alert_handler(format!("Could not save what {plugin} changed"));
+            let commit = commit.take();
             spawn_host_job(
                 handler,
                 out,
                 async move |host| {
+                    if save_crdt {
+                        host.save_crdt().await?;
+                    }
                     host.store_plugin_record(&job_run, &job_plugin, &job_body)
                         .await
                 },
                 move |(), out| {
+                    if let Some(commit) = commit {
+                        commit.confirm();
+                    }
                     send_update(
                         out,
                         HostUpdate::PluginRecord { run, plugin, body },
@@ -1376,8 +1424,10 @@ fn handle_workspace_event(
             if let Ok((_, delta)) =
                 handler.mark_closed_crdt(run, true, incoming)
             {
-                save_crdt_bg(handler, true, false);
+                save_crdt_bg(handler, true, false, commit.take());
                 send_update(out, HostUpdate::ClassADelta(Box::new(delta)));
+            } else if let Some(commit) = commit.take() {
+                commit.reject();
             }
         }
         WorkspaceEvent::Say {
@@ -1390,11 +1440,14 @@ fn handle_workspace_event(
             if let Ok((_, delta)) =
                 handler.mark_closed_crdt(run, false, incoming)
             {
-                save_crdt_bg(handler, true, false);
+                save_crdt_bg(handler, true, false, commit.take());
                 send_update(out, HostUpdate::ClassADelta(Box::new(delta)));
             }
             let said = Prompt::new(text).images(images.clone());
             if !handler.begin_or_queue_say(run, said.clone(), model.clone()) {
+                if let Some(commit) = commit.take() {
+                    commit.confirm();
+                }
                 return;
             }
             let (job_run, job_said) = (run.clone(), said.clone());
@@ -1468,6 +1521,7 @@ fn handle_workspace_event(
                 },
                 "Could not fork the run",
                 out,
+                commit.take(),
             );
         }
         WorkspaceEvent::CompareCode { main, fork } => {
@@ -1504,20 +1558,21 @@ fn handle_workspace_event(
         | WorkspaceEvent::HideModel { .. } => {
             let delta = handler.apply_model_crdt(&event, incoming);
             send_update(out, HostUpdate::ClassADelta(Box::new(delta)));
+            let commit = commit.take();
             spawn_host_job(
                 handler,
                 out,
                 async move |host| {
-                    if let Err(error) = host.save_crdt().await {
-                        eprintln!(
-                            "heiko-ui: cannot save CRDT state: {error:#}"
-                        );
-                    }
+                    host.save_crdt().await?;
                     let saved = host.save_kept_settings().await;
                     host.catalog_changed();
                     saved
                 },
-                |(), _| {},
+                move |(), _| {
+                    if let Some(commit) = commit {
+                        commit.confirm();
+                    }
+                },
                 alert_handler("Could not save the model settings"),
             );
         }
@@ -1697,25 +1752,27 @@ fn handle_workspace_event(
             let delta = handler.hide_project_crdt(&project.0, incoming);
             send_update(out, HostUpdate::ClassADelta(Box::new(delta)));
             let repo = project.clone();
+            let commit = commit.take();
             spawn_host_job(
                 handler,
                 out,
                 async move |host| {
-                    if let Err(error) = host.save_crdt().await {
-                        eprintln!(
-                            "heiko-ui: cannot save CRDT state: {error:#}"
-                        );
-                    }
+                    host.save_crdt().await?;
                     let hidden = host.hide_project(&repo).await;
                     host.catalog_changed();
                     hidden
                 },
-                |(), _| {},
+                move |(), _| {
+                    if let Some(commit) = commit {
+                        commit.confirm();
+                    }
+                },
                 alert_handler("Could not save the project list"),
             );
         }
         WorkspaceEvent::CreateProject { name } => {
             let name = name.clone();
+            let commit = commit.take();
             spawn_host_job(
                 handler,
                 out,
@@ -1724,12 +1781,17 @@ fn handle_workspace_event(
                     host.catalog_changed();
                     created
                 },
-                |_id, _| {},
+                move |_id, _| {
+                    if let Some(commit) = commit {
+                        commit.confirm();
+                    }
+                },
                 alert_handler("Could not create the project"),
             );
         }
         WorkspaceEvent::RenameProject { project, name } => {
             let (project, name) = (project.clone(), name.clone());
+            let commit = commit.take();
             spawn_host_job(
                 handler,
                 out,
@@ -1738,12 +1800,17 @@ fn handle_workspace_event(
                     host.catalog_changed();
                     renamed
                 },
-                |(), _| {},
+                move |(), _| {
+                    if let Some(commit) = commit {
+                        commit.confirm();
+                    }
+                },
                 alert_handler("Could not rename the project"),
             );
         }
         WorkspaceEvent::RemoveRepo { repo } => {
             let repo = repo.clone();
+            let commit = commit.take();
             spawn_host_job(
                 handler,
                 out,
@@ -1752,12 +1819,17 @@ fn handle_workspace_event(
                     host.catalog_changed();
                     removed
                 },
-                |(), _| {},
+                move |(), _| {
+                    if let Some(commit) = commit {
+                        commit.confirm();
+                    }
+                },
                 alert_handler("Could not remove the repository"),
             );
         }
         WorkspaceEvent::MoveRepo { repo, project } => {
             let (repo, project) = (repo.clone(), project.clone());
+            let commit = commit.take();
             spawn_host_job(
                 handler,
                 out,
@@ -1766,17 +1838,30 @@ fn handle_workspace_event(
                     host.catalog_changed();
                     moved
                 },
-                |(), _| {},
+                move |(), _| {
+                    if let Some(commit) = commit {
+                        commit.confirm();
+                    }
+                },
                 alert_handler("Could not move the repository"),
             );
         }
         WorkspaceEvent::OpenProjects(open) => {
             let open = open.clone();
+            let commit = commit.take();
             handler.spawn(async move |host| {
-                if let Err(error) = host.set_open_projects(open).await {
+                let saved = host.set_open_projects(open).await;
+                if let Err(error) = &saved {
                     eprintln!(
                         "heiko-ui: cannot save the project list: {error:#}"
                     );
+                }
+                if let Some(commit) = commit {
+                    if saved.is_ok() {
+                        commit.confirm();
+                    } else {
+                        commit.reject();
+                    }
                 }
             });
         }
@@ -1784,18 +1869,28 @@ fn handle_workspace_event(
             if heiko_ui_state::update::computer_only(&event.plugin) {
                 handler.apply_ui(event);
                 let (counted, shown) = (handler.job(), event.clone());
+                let commit = commit.take();
                 handler.spawn(async move |host| {
                     let _counted = counted;
-                    if let Err(error) = host.save_ui().await {
+                    let saved = host.save_ui().await;
+                    if let Err(error) = &saved {
                         eprintln!(
-                            "heiko-ui: cannot save the interface's state: {error:#}"
+                            "heiko-ui: cannot save the interface's state: \
+                             {error:#}"
                         );
+                    }
+                    if let Some(commit) = commit {
+                        if saved.is_ok() {
+                            commit.confirm();
+                        } else {
+                            commit.reject();
+                        }
                     }
                 });
                 send_update(out, HostUpdate::Ui(shown));
             } else {
                 let delta = handler.apply_ui_crdt(event, incoming);
-                save_crdt_bg(handler, false, true);
+                save_crdt_bg(handler, false, true, commit.take());
                 send_update(out, HostUpdate::ClassADelta(Box::new(delta)));
             }
         }
@@ -1803,7 +1898,7 @@ fn handle_workspace_event(
             let (changed, joined) =
                 handler.merge_class_a_crdt((**remote).clone());
             if changed {
-                save_crdt_bg(handler, true, true);
+                save_crdt_bg(handler, true, true, commit.take());
                 send_update(out, HostUpdate::ClassADelta(Box::new(joined)));
             }
         }
@@ -2112,6 +2207,9 @@ fn handle_workspace_event(
         | WorkspaceEvent::DropViews(_)
         | WorkspaceEvent::Pair(_) => {}
     }
+    if let Some(commit) = commit {
+        commit.confirm();
+    }
 }
 
 impl Host {
@@ -2296,13 +2394,13 @@ impl Host {
             let (host_weak, out, closed) =
                 (Arc::downgrade(&host), out_tx.clone(), closed.clone());
             host.runtime.spawn(async move {
-                while let Some((event, _guard)) =
+                while let Some((event, _guard, commit)) =
                     recv_until_closed(&mut ws_events_rx, &closed).await
                 {
                     let Some(host) = host_weak.upgrade() else {
                         return;
                     };
-                    handle_workspace_event(&host, event, &out);
+                    handle_workspace_event(&host, event, &out, commit);
                 }
             });
         }
@@ -2734,5 +2832,217 @@ mod tests {
                 _,
             )) if *id == run && plugin == "heiko-direnv" && *body == loaded_body
         ));
+    }
+
+    #[test]
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "test entry point driving an in-memory host"
+    )]
+    fn phone_ui_edit_commit_fires_only_after_crdt_cbor_is_durable() {
+        let dir = tempfile::tempdir().unwrap();
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .enable_all()
+            .build()
+            .unwrap();
+        let store = runtime.block_on(heiko_store_sqlite::memory()).unwrap();
+        let config = HostConfig {
+            credentials: Credentials::new(dir.path().join("config")),
+            model: Some("gpt-6-luna".into()),
+            store: dir.path().join("runs.db"),
+            repos: dir.path().join("repos"),
+            settings: dir.path().join("models.json"),
+            project_list: dir.path().join("projects.json"),
+            home: Some(dir.path().join("home")),
+            services: Default::default(),
+        };
+        let (host, _events) = Host::with_agent(
+            runtime,
+            Agent::new(ScriptedModel::new()).name("coder"),
+            store,
+            config,
+        );
+        let host = Arc::new(host);
+        let (tx, _out_rx) = mpsc::unbounded_channel();
+        let out_tx = OutTx {
+            tx,
+            host: Arc::downgrade(&host),
+        };
+
+        let phone_replica = heiko_crdt::dot::ReplicaId::random();
+        let stamp = heiko_crdt::dot::Hlc::new(1_000, 0, phone_replica);
+        let mut delta = heiko_ui_state::class_a::ClassAState::new();
+        delta.set_ui(
+            "todo",
+            "filter",
+            Some(json!("open")),
+            phone_replica,
+            stamp,
+        );
+        let event = WorkspaceEvent::Ui {
+            event: heiko_ui_plugin::UiEvent {
+                plugin: "todo".into(),
+                key: "filter".into(),
+                value: Some(json!("open")),
+            },
+            class_a: Some(heiko_ui_state::workspace::ClassAStamp::new(
+                stamp,
+                Some(delta),
+            )),
+        };
+
+        let crdt_path = dir.path().join("crdt.cbor");
+        let (done_tx, done_rx) = std::sync::mpsc::channel();
+        let commit = Commit::new(move |ok| {
+            // At the exact instant Commit::confirm fires, `crdt.cbor` MUST
+            // already be durably written on disk with the phone's edit.
+            let persisted = if ok {
+                let bytes = std::fs::read(&crdt_path).ok();
+                bytes.and_then(|b| {
+                    heiko_crdt::canonical::decode::<
+                        heiko_ui_state::class_a::PersistedClassA,
+                    >(&b)
+                    .ok()
+                })
+            } else {
+                None
+            };
+            let _ = done_tx.send((ok, persisted));
+        });
+
+        handle_workspace_event(&host, event, &out_tx, Some(commit));
+
+        let (ok, persisted) = done_rx
+            .recv_timeout(std::time::Duration::from_secs(5))
+            .expect("commit callback fired");
+        assert!(ok, "shared UI edit commit must confirm once persisted");
+        let persisted =
+            persisted.expect("crdt.cbor must already be readable on disk");
+        assert_eq!(
+            persisted
+                .state
+                .ui
+                .get(&("todo".to_owned(), "filter".to_owned()))
+                .cloned()
+                .flatten(),
+            Some(json!("open"))
+        );
+    }
+
+    #[test]
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "test entry point driving an in-memory host"
+    )]
+    fn phone_ui_edit_commit_rejects_when_crdt_save_fails_and_recovers_on_replay()
+     {
+        use std::os::unix::fs::PermissionsExt as _;
+
+        let dir = tempfile::tempdir().unwrap();
+        let data_dir = dir.path().join("data");
+        std::fs::create_dir_all(&data_dir).unwrap();
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .enable_all()
+            .build()
+            .unwrap();
+        let store = runtime.block_on(heiko_store_sqlite::memory()).unwrap();
+        let config = HostConfig {
+            credentials: Credentials::new(dir.path().join("config")),
+            model: Some("gpt-6-luna".into()),
+            store: dir.path().join("runs.db"),
+            repos: dir.path().join("repos"),
+            settings: dir.path().join("models.json"),
+            project_list: data_dir.join("projects.json"),
+            home: Some(dir.path().join("home")),
+            services: Default::default(),
+        };
+        let (host, _events) = Host::with_agent(
+            runtime,
+            Agent::new(ScriptedModel::new()).name("coder"),
+            store,
+            config,
+        );
+        let host = Arc::new(host);
+        let (tx, _out_rx) = mpsc::unbounded_channel();
+        let out_tx = OutTx {
+            tx,
+            host: Arc::downgrade(&host),
+        };
+
+        let phone_replica = heiko_crdt::dot::ReplicaId::random();
+        let stamp = heiko_crdt::dot::Hlc::new(2_000, 0, phone_replica);
+        let mut delta = heiko_ui_state::class_a::ClassAState::new();
+        delta.set_ui(
+            "todo",
+            "filter",
+            Some(json!("done")),
+            phone_replica,
+            stamp,
+        );
+        let event = WorkspaceEvent::Ui {
+            event: heiko_ui_plugin::UiEvent {
+                plugin: "todo".into(),
+                key: "filter".into(),
+                value: Some(json!("done")),
+            },
+            class_a: Some(heiko_ui_state::workspace::ClassAStamp::new(
+                stamp,
+                Some(delta),
+            )),
+        };
+
+        // Make the CRDT directory read-only so `save_crdt` fails.
+        std::fs::set_permissions(
+            &data_dir,
+            std::fs::Permissions::from_mode(0o500),
+        )
+        .unwrap();
+
+        let (done_tx, done_rx) = std::sync::mpsc::channel();
+        let commit = Commit::new(move |ok| {
+            let _ = done_tx.send(ok);
+        });
+        handle_workspace_event(&host, event.clone(), &out_tx, Some(commit));
+
+        let ok = done_rx
+            .recv_timeout(std::time::Duration::from_secs(5))
+            .expect("commit callback fired");
+        assert!(!ok, "commit MUST reject when crdt.cbor cannot be persisted");
+        assert!(
+            !data_dir.join("crdt.cbor").exists(),
+            "crdt.cbor must not exist after failed save"
+        );
+
+        // Restore write permissions and replay the same phone edit.
+        std::fs::set_permissions(
+            &data_dir,
+            std::fs::Permissions::from_mode(0o700),
+        )
+        .unwrap();
+
+        let (done_tx2, done_rx2) = std::sync::mpsc::channel();
+        let commit2 = Commit::new(move |ok| {
+            let _ = done_tx2.send(ok);
+        });
+        handle_workspace_event(&host, event, &out_tx, Some(commit2));
+
+        let ok2 = done_rx2
+            .recv_timeout(std::time::Duration::from_secs(5))
+            .expect("replayed commit callback fired");
+        assert!(ok2, "replayed edit must confirm once disk is writable");
+        let bytes = std::fs::read(data_dir.join("crdt.cbor")).unwrap();
+        let persisted: heiko_ui_state::class_a::PersistedClassA =
+            heiko_crdt::canonical::decode(&bytes).unwrap();
+        assert_eq!(
+            persisted
+                .state
+                .ui
+                .get(&("todo".to_owned(), "filter".to_owned()))
+                .cloned()
+                .flatten(),
+            Some(json!("done"))
+        );
     }
 }

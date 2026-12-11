@@ -148,11 +148,15 @@ async fn a_phone_pairs_and_messages_go_both_ways() {
         .sender()
         .send(outbox.push(p(&("steer", "go"))))
         .unwrap();
-    let ServerEvent::Up { device, body, .. } = host.event().await else {
+    let ServerEvent::Up {
+        dot, device, body, ..
+    } = host.event().await
+    else {
         panic!("nothing came up");
     };
     assert_eq!(device.id, credentials.device);
     assert_eq!(body, p(&("steer", "go")));
+    host.handle.ack_up(dot.expect("durable dot"));
     assert_eq!(recv(&mut phone).await, Down::Ack { up: 1 });
 }
 
@@ -168,7 +172,10 @@ async fn a_request_sent_again_is_taken_once() {
     let mut outbox = Outbox::new(0);
     let first = outbox.push(p("first"));
     phone.sender().send(first.clone()).unwrap();
-    assert!(matches!(host.event().await, ServerEvent::Up { .. }));
+    let ServerEvent::Up { dot, .. } = host.event().await else {
+        panic!("nothing came up");
+    };
+    host.handle.ack_up(dot.expect("durable dot"));
     assert_eq!(recv(&mut phone).await, Down::Ack { up: 1 });
     // Its answer was lost: the phone sends it again on a new connection.
     drop(phone);
@@ -178,10 +185,11 @@ async fn a_request_sent_again_is_taken_once() {
     phone.sender().send(first).unwrap();
     assert_eq!(recv(&mut phone).await, Down::Ack { up: 1 });
     phone.sender().send(outbox.push(p("second"))).unwrap();
-    let ServerEvent::Up { body, .. } = host.event().await else {
+    let ServerEvent::Up { dot, body, .. } = host.event().await else {
         panic!("nothing came up");
     };
     assert_eq!(body, p("second"), "the first was not taken again");
+    host.handle.ack_up(dot.expect("durable dot"));
     assert_eq!(recv(&mut phone).await, Down::Ack { up: 2 });
 }
 

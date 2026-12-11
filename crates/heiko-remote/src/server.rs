@@ -9,7 +9,7 @@
 //! has it; otherwise the app is asked for a snapshot.
 
 use std::{
-    collections::HashMap,
+    collections::{HashMap, VecDeque},
     io,
     net::SocketAddr,
     path::PathBuf,
@@ -94,8 +94,15 @@ pub enum ServerEvent {
     /// no other way.
     NeedSnapshot { conn: ConnId, device: Device },
     /// A phone sent this.
+    ///
+    /// For durable outbox requests (`dot: Some(dot)`), the server does not
+    /// record `dot` as executed in `phones.cbor` or send `Down::Ack` until
+    /// the app confirms durability via [`ServerHandle::ack_up`] (or rejects
+    /// via [`ServerHandle::reject_up`]). Ephemeral read-only RPCs carry
+    /// `dot: None` and need no confirmation.
     Up {
         conn: ConnId,
+        dot: Option<Dot>,
         device: Device,
         body: Payload,
     },
@@ -139,6 +146,7 @@ impl Server {
             // numbers never collide across restarts or wall-clock jumps.
             feed: Feed::new(0),
             conns: HashMap::new(),
+            in_flight: HashMap::new(),
             devices: devices.clone(),
             host: config.host.clone(),
             events: events.clone(),
@@ -204,6 +212,20 @@ impl ServerHandle {
     /// Answers a [`ServerEvent::NeedSnapshot`].
     pub fn snapshot(&self, conn: ConnId, bodies: Vec<Payload>) {
         self.command(Command::Snapshot(conn, bodies));
+    }
+
+    /// Confirms that durable phone request `dot` is now recoverable on the
+    /// host: persists `dot` in `phones.cbor` and sends `Down::Ack` in
+    /// connection order.
+    pub fn ack_up(&self, dot: Dot) {
+        self.command(Command::CommitUp { dot, ok: true });
+    }
+
+    /// Rejects durable phone request `dot` because the host could not make it
+    /// durable: leaves `dot` unrecorded and closes waiting connections without
+    /// sending `Down::Ack`, so the phone retries on reconnect.
+    pub fn reject_up(&self, dot: Dot) {
+        self.command(Command::CommitUp { dot, ok: false });
     }
 
     /// A new code to pair a phone with, reaching the computer at
@@ -301,6 +323,10 @@ enum Command {
         id: u64,
         body: Payload,
     },
+    CommitUp {
+        dot: Dot,
+        ok: bool,
+    },
     Ephemeral {
         conn: ConnId,
         body: Payload,
@@ -328,6 +354,18 @@ struct Conn {
     device: String,
     replica: ReplicaId,
     out: mpsc::Sender<Out>,
+    /// Ordered durable request numbers received on this connection, paired
+    /// with whether each has been durably committed (`true`) or is still
+    /// awaiting host confirmation (`false`). Because `Down::Ack { up }` is
+    /// cumulative on the phone (`Outbox::taken`), only a contiguous committed
+    /// prefix is popped and acknowledged.
+    pending_acks: VecDeque<(u64, bool)>,
+}
+
+struct InFlight {
+    /// Connections waiting for this dot to commit so they can advance their
+    /// ordered `pending_acks` queue.
+    conns: Vec<ConnId>,
 }
 
 struct Admitted {
@@ -344,6 +382,8 @@ struct State {
     /// The messages sent, and which connections take new ones.
     feed: Feed<ConnId>,
     conns: HashMap<ConnId, Conn>,
+    /// Durable intents dispatched to the app and awaiting `CommitUp`.
+    in_flight: HashMap<Dot, InFlight>,
     devices: Arc<DevicesFile>,
     host: String,
     events: UnboundedSender<ServerEvent>,
@@ -392,7 +432,8 @@ impl State {
                 Command::Hello { conn, hello, out } => {
                     self.hello(conn, hello, out).await
                 }
-                Command::Up { conn, id, body } => self.up(conn, id, body).await,
+                Command::Up { conn, id, body } => self.up(conn, id, body),
+                Command::CommitUp { dot, ok } => self.commit_up(dot, ok).await,
                 Command::Ephemeral { conn, body } => self.ephemeral(conn, body),
                 Command::Closed(conn) => self.leave(conn),
             }
@@ -405,6 +446,9 @@ impl State {
     /// from it.
     fn leave(&mut self, conn: ConnId) {
         self.feed.leave(conn);
+        for flight in self.in_flight.values_mut() {
+            flight.conns.retain(|c| *c != conn);
+        }
         let Some(closed) = self.conns.remove(&conn) else {
             return;
         };
@@ -523,6 +567,7 @@ impl State {
                 device: admitted.device.id.clone(),
                 replica: admitted.replica,
                 out,
+                pending_acks: VecDeque::new(),
             },
         );
         let _ = self.events.send(ServerEvent::DevicesChanged(list));
@@ -572,44 +617,130 @@ impl State {
         })
     }
 
-    /// A phone's request: taken once per `(replica, id)` dot, however often
-    /// it comes (even across restarts and re-pairings), and answered each
-    /// time so the phone stops sending it. Taking it is saved before it is
-    /// answered. One from a revoked phone is neither.
-    async fn up(&mut self, conn: ConnId, up: u64, body: Payload) {
+    /// A phone's durable request: dispatched once per `(replica, id)` dot,
+    /// however often it comes (even across restarts and re-pairings), and
+    /// recorded in `phones.cbor` + answered with `Down::Ack` only after the
+    /// host confirms the change is recoverable ([`ServerHandle::ack_up`]).
+    /// One from a revoked phone is neither.
+    fn up(&mut self, conn: ConnId, up: u64, body: Payload) {
         let Some(Conn {
             device: id,
             replica,
-            out,
+            ..
         }) = self.conns.get(&conn)
         else {
             return;
         };
-        let (id, replica, out) = (id.clone(), *replica, out.clone());
+        let (id, replica) = (id.clone(), *replica);
         let dot = Dot::new(replica, up);
-        let taken_and_device = self.devices.lock().take(&id, dot);
-        // Revoked since it connected, its connection about to close: not
-        // answered, so the phone keeps it rather than lose it.
-        let Some((taken, device)) = taken_and_device else {
+        let (already_executed, device) = {
+            let devices = self.devices.lock();
+            // Revoked since it connected, its connection about to close: not
+            // answered, so the phone keeps it rather than lose it.
+            let Some(device) = devices.device(&id) else {
+                return;
+            };
+            (devices.is_executed(dot), device)
+        };
+        if already_executed {
+            self.enqueue_ack(conn, up, true);
+            self.flush_acks(conn);
+            return;
+        }
+        self.enqueue_ack(conn, up, false);
+        if let Some(flight) = self.in_flight.get_mut(&dot) {
+            if !flight.conns.contains(&conn) {
+                flight.conns.push(conn);
+            }
+            return;
+        }
+        self.in_flight.insert(dot, InFlight { conns: vec![conn] });
+        let _ = self.events.send(ServerEvent::Up {
+            conn,
+            dot: Some(dot),
+            device,
+            body,
+        });
+    }
+
+    async fn commit_up(&mut self, dot: Dot, ok: bool) {
+        let Some(flight) = self.in_flight.remove(&dot) else {
             return;
         };
-        if taken && self.devices.save_or_undo(Undo::Take { dot }).await.is_err()
-        {
-            // Not saved: not taken after all, and not answered. Nothing
-            // after it on this connection is taken either: the connection
-            // closes, and the phone sends them all again, in order, on its
-            // next. The take is put back before any other save may write it.
-            close(&out);
-            self.leave(conn);
+        if !ok {
+            for conn in flight.conns {
+                if let Some(entry) = self.conns.get(&conn) {
+                    close(&entry.out);
+                }
+                self.leave(conn);
+            }
             return;
         }
-        if taken {
-            let _ = self.events.send(ServerEvent::Up { conn, device, body });
-        }
-        if let Some(ack) = try_to_frame(&Down::Ack { up })
-            && out.try_send(Out::Frame(ack)).is_err()
+        let newly_recorded = self.devices.lock().record_executed(dot);
+        if newly_recorded
+            && self.devices.save_or_undo(Undo::Take { dot }).await.is_err()
         {
-            self.leave(conn);
+            // Not saved: not taken after all, and not answered. Nothing
+            // after it on this connection is answered either: the connection
+            // closes, and the phone sends them all again, in order, on its
+            // next. The take is put back before any other save may write it.
+            for conn in flight.conns {
+                if let Some(entry) = self.conns.get(&conn) {
+                    close(&entry.out);
+                }
+                self.leave(conn);
+            }
+            return;
+        }
+        for conn in flight.conns {
+            if let Some(entry) = self.conns.get_mut(&conn) {
+                for (up, committed) in &mut entry.pending_acks {
+                    if *up == dot.counter {
+                        *committed = true;
+                    }
+                }
+            }
+            self.flush_acks(conn);
+        }
+    }
+
+    fn enqueue_ack(&mut self, conn: ConnId, up: u64, committed: bool) {
+        let Some(entry) = self.conns.get_mut(&conn) else {
+            return;
+        };
+        if let Some((_, done)) =
+            entry.pending_acks.iter_mut().find(|(u, _)| *u == up)
+        {
+            *done |= committed;
+        } else {
+            entry.pending_acks.push_back((up, committed));
+        }
+    }
+
+    fn flush_acks(&mut self, conn: ConnId) {
+        let mut to_send = Vec::new();
+        let out = {
+            let Some(entry) = self.conns.get_mut(&conn) else {
+                return;
+            };
+            while entry
+                .pending_acks
+                .front()
+                .is_some_and(|(_, committed)| *committed)
+            {
+                if let Some((up, _)) = entry.pending_acks.pop_front() {
+                    to_send.push(up);
+                }
+            }
+            entry.out.clone()
+        };
+        for up in to_send {
+            if let Some(ack) = try_to_frame(&Down::Ack { up })
+                && out.try_send(Out::Frame(ack)).is_err()
+            {
+                self.leave(conn);
+                return;
+            }
         }
     }
 
@@ -622,7 +753,12 @@ impl State {
         let Some(device) = self.devices.lock().device(id) else {
             return;
         };
-        let _ = self.events.send(ServerEvent::Up { conn, device, body });
+        let _ = self.events.send(ServerEvent::Up {
+            conn,
+            dot: None,
+            device,
+            body,
+        });
     }
 }
 
@@ -906,6 +1042,7 @@ mod tests {
         let mut state = State {
             feed: Feed::new(0),
             conns: HashMap::new(),
+            in_flight: HashMap::new(),
             devices,
             host: "host".into(),
             events: events_tx,
@@ -920,6 +1057,7 @@ mod tests {
                 device: "phone-1".into(),
                 replica: ReplicaId::random(),
                 out: tx,
+                pending_acks: VecDeque::new(),
             },
         );
         // Move `conn_id` past `NeedSnapshot` so broadcasts target it.
@@ -953,6 +1091,7 @@ mod tests {
         let mut state = State {
             feed: Feed::new(0),
             conns: HashMap::new(),
+            in_flight: HashMap::new(),
             devices,
             host: "host".into(),
             events: events_tx,

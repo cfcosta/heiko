@@ -28,13 +28,71 @@ pub type Sink = Arc<dyn Fn(Feed) + Send + Sync>;
 /// last body sent to the sink.
 pub type Reply = Box<dyn FnOnce(Vec<Vec<u8>>) + Send>;
 
+/// Confirms whether a phone's durable request became recoverable on the host
+/// (`true`) or failed before becoming durable (`false`).
+///
+/// Dropping a [`Commit`] without calling [`Commit::confirm`] or
+/// [`Commit::reject`] automatically rejects the request, ensuring the host
+/// never acknowledges an edit whose durability was not confirmed.
+pub struct Commit {
+    send: Option<Box<dyn FnOnce(bool) + Send>>,
+}
+
+impl std::fmt::Debug for Commit {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Commit")
+            .field("pending", &self.send.is_some())
+            .finish()
+    }
+}
+
+impl Commit {
+    /// Creates a durable-commit callback.
+    pub fn new(send: impl FnOnce(bool) + Send + 'static) -> Self {
+        Self {
+            send: Some(Box::new(send)),
+        }
+    }
+
+    /// A no-op commit handle for ephemeral RPCs or tests that do not need
+    /// transport acknowledgement.
+    pub fn noop() -> Self {
+        Self { send: None }
+    }
+
+    /// Confirms that the phone's request is now durably recoverable on the
+    /// host.
+    pub fn confirm(mut self) {
+        if let Some(send) = self.send.take() {
+            send(true);
+        }
+    }
+
+    /// Rejects the phone's request because the host could not make it durable.
+    pub fn reject(mut self) {
+        if let Some(send) = self.send.take() {
+            send(false);
+        }
+    }
+}
+
+impl Drop for Commit {
+    fn drop(&mut self) {
+        if let Some(send) = self.send.take() {
+            send(false);
+        }
+    }
+}
+
 /// What came of what a phone sent ([`App::up`]).
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug)]
 pub enum Up {
-    /// The window takes it, or it was not something a phone may ask.
+    /// The window takes it (and owns its [`Commit`] handle), or it was not
+    /// something a phone may ask.
     Taken,
-    /// The phone gave its name, which is the carrier's to keep.
-    Renamed(String),
+    /// The phone gave its name, which is the carrier's to persist before
+    /// confirming `commit`.
+    Renamed { name: String, commit: Commit },
 }
 
 /// The computer's window, as a plugin that carries it to phones sees it.
@@ -47,8 +105,10 @@ pub trait App: Send + Sync {
     /// that nothing sent to the sink falls between them.
     fn snapshot(&self, reply: Reply);
 
-    /// What the phone `device` sent (raw binary CBOR bytes).
-    fn up(&self, device: &str, body: Vec<u8>) -> Up;
+    /// What the phone `device` sent (raw binary CBOR bytes), together with a
+    /// [`Commit`] handle that must be confirmed only once the change is
+    /// durably recoverable on the host.
+    fn up(&self, device: &str, body: Vec<u8>, commit: Commit) -> Up;
 
     /// The phone `device` left: nothing is built for it any more.
     fn left(&self, device: &str);

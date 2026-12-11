@@ -463,18 +463,36 @@ impl Phones {
                     )
                 }));
             }
-            ServerEvent::Up { device, body, .. } => {
-                if let Up::Renamed(name) =
-                    window.up(&device.id, body.into_vec())
+            ServerEvent::Up {
+                dot, device, body, ..
+            } => {
+                let commit = match dot {
+                    Some(dot) => {
+                        let server = server.clone();
+                        heiko_ui_plugin::app::Commit::new(move |ok| {
+                            if ok {
+                                server.ack_up(dot);
+                            } else {
+                                server.reject_up(dot);
+                            }
+                        })
+                    }
+                    None => heiko_ui_plugin::app::Commit::noop(),
+                };
+                if let Up::Renamed { name, commit } =
+                    window.up(&device.id, body.into_vec(), commit)
                 {
                     let server = server.clone();
                     self.inner.runtime.spawn(async move {
-                        if let Err(error) =
-                            server.rename(&device.id, &name).await
-                        {
-                            eprintln!(
-                                "heiko-phones: cannot rename a phone: {error}"
-                            );
+                        match server.rename(&device.id, &name).await {
+                            Ok(_) => commit.confirm(),
+                            Err(error) => {
+                                eprintln!(
+                                    "heiko-phones: cannot rename a phone: \
+                                     {error}"
+                                );
+                                commit.reject();
+                            }
                         }
                     });
                 }
@@ -863,7 +881,13 @@ mod tests {
             reply(Vec::new());
         }
 
-        fn up(&self, _device: &str, _body: Vec<u8>) -> Up {
+        fn up(
+            &self,
+            _device: &str,
+            _body: Vec<u8>,
+            commit: heiko_ui_plugin::app::Commit,
+        ) -> Up {
+            commit.confirm();
             Up::Taken
         }
 

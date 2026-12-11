@@ -221,9 +221,13 @@ impl HeadlessState {
             }
             Ask::Snapshot(reply) => reply(self.snapshot_bytes()),
             Ask::Seen(device) => self.phones.see(&device),
-            Ask::Event { device, event } => {
+            Ask::Event {
+                device,
+                event,
+                commit,
+            } => {
                 self.phones.see(&device);
-                events_tx.send(event);
+                events_tx.send_with_commit(event, commit);
             }
             Ask::Views { device, keys } => {
                 let answers =
@@ -279,9 +283,16 @@ impl HeadlessState {
                     });
                 }
             }
-            Ask::SyncClassA { device, state } => {
+            Ask::SyncClassA {
+                device,
+                state,
+                commit,
+            } => {
                 self.phones.see(&device);
-                events_tx.send(WorkspaceEvent::SyncClassA(state));
+                events_tx.send_with_commit(
+                    WorkspaceEvent::SyncClassA(state),
+                    commit,
+                );
             }
             Ask::Left(device) => self.phones.leave(&device),
         }

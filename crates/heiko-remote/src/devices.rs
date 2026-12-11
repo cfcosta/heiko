@@ -414,9 +414,24 @@ impl Devices {
             .map(|stored| stored.device.clone())
     }
 
+    /// Whether `dot` has already been durably recorded as executed (or is the
+    /// invalid zero counter).
+    pub(crate) fn is_executed(&self, dot: Dot) -> bool {
+        dot.counter == 0 || self.executed.contains(dot)
+    }
+
+    /// Records `dot` as executed in memory regardless of whether the device is
+    /// still paired (revoked replicas still preserve their executed dots so
+    /// re-pairing never duplicates an already-committed request). Returns
+    /// `true` if `dot` was newly inserted.
+    pub(crate) fn record_executed(&mut self, dot: Dot) -> bool {
+        self.executed.take(dot)
+    }
+
     /// Whether request `dot` from currently-paired device `id` is new and
     /// so taken now: one taken already (even before revocation + re-pair)
     /// is not taken again. Returns `None` if `id` is no longer paired.
+    #[cfg(test)]
     pub(crate) fn take(
         &mut self,
         id: &str,

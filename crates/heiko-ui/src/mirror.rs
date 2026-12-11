@@ -13,7 +13,7 @@ use std::{
 
 use heiko_crdt::canonical;
 use heiko_ui_plugin::{
-    app::{App, Reply, Sink, Up},
+    app::{App, Commit, Reply, Sink, Up},
     wire::{Built, ViewKey},
 };
 use tokio::sync::mpsc;
@@ -38,6 +38,7 @@ pub(crate) enum Ask {
     Event {
         device: String,
         event: WorkspaceEvent,
+        commit: Option<Commit>,
     },
     Views {
         device: String,
@@ -60,6 +61,7 @@ pub(crate) enum Ask {
     SyncClassA {
         device: String,
         state: Box<heiko_ui_state::class_a::ClassAState>,
+        commit: Option<Commit>,
     },
     Seen(String),
     Left(String),
@@ -92,42 +94,50 @@ impl App for Mirror {
         self.ask(Ask::Snapshot(reply));
     }
 
-    fn up(&self, device: &str, body: Vec<u8>) -> Up {
+    fn up(&self, device: &str, body: Vec<u8>, commit: Commit) -> Up {
         let device = device.to_owned();
         match from_phone(body) {
             // The plugins' views a phone draws, built here for it, and
             // those it stopped drawing.
             Some(PhoneUp::Event(WorkspaceEvent::AskViews(keys))) => {
-                self.ask(Ask::Views { device, keys })
+                self.ask(Ask::Views { device, keys });
+                commit.confirm();
             }
             Some(PhoneUp::Event(WorkspaceEvent::DropViews(keys))) => {
-                self.ask(Ask::DropViews { device, keys })
+                self.ask(Ask::DropViews { device, keys });
+                commit.confirm();
             }
-            Some(PhoneUp::Event(event)) => {
-                self.ask(Ask::Event { device, event })
-            }
+            Some(PhoneUp::Event(event)) => self.ask(Ask::Event {
+                device,
+                event,
+                commit: Some(commit),
+            }),
             Some(PhoneUp::MerkleProbe { domain, prefixes }) => {
                 self.ask(Ask::MerkleProbe {
                     device,
                     domain,
                     prefixes,
-                })
+                });
+                commit.confirm();
             }
             Some(PhoneUp::MerkleFetch { domain, keys }) => {
                 self.ask(Ask::MerkleFetch {
                     device,
                     domain,
                     keys,
-                })
+                });
+                commit.confirm();
             }
-            Some(PhoneUp::SyncClassA(state)) => {
-                self.ask(Ask::SyncClassA { device, state })
-            }
+            Some(PhoneUp::SyncClassA(state)) => self.ask(Ask::SyncClassA {
+                device,
+                state,
+                commit: Some(commit),
+            }),
             Some(PhoneUp::Name(name)) => {
                 self.ask(Ask::Seen(device));
-                return Up::Renamed(name);
+                return Up::Renamed { name, commit };
             }
-            None => {}
+            None => commit.confirm(),
         }
         Up::Taken
     }

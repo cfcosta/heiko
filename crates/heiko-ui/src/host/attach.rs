@@ -527,9 +527,13 @@ impl Mirrored {
                     Ask::Seen(device) => {
                         phones.lock().expect("phone views").see(&device);
                     }
-                    Ask::Event { device, event } => {
+                    Ask::Event {
+                        device,
+                        event,
+                        commit,
+                    } => {
                         phones.lock().expect("phone views").see(&device);
-                        events_tx.send(event);
+                        events_tx.send_with_commit(event, commit);
                     }
                     Ask::Views { device, keys } => {
                         let answers = phones.lock().expect("phone views").ask(
@@ -607,8 +611,13 @@ impl Mirrored {
                             });
                         }
                     }
-                    Ask::SyncClassA { device, state } => {
+                    Ask::SyncClassA {
+                        device,
+                        state,
+                        commit,
+                    } => {
                         phones.lock().expect("phone views").see(&device);
+                        let mut commit = commit;
                         let answer = {
                             let mut ws = workspace
                                 .lock()
@@ -620,7 +629,10 @@ impl Mirrored {
                                 &phones_guard,
                                 &device,
                                 PhoneUp::SyncClassA(state),
-                                |ev| events_tx.send(ev),
+                                |ev| {
+                                    events_tx
+                                        .send_with_commit(ev, commit.take())
+                                },
                             )
                         };
                         if let Some(body) = answer.and_then(to_phones_owned) {
