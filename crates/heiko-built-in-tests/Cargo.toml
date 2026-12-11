@@ -45,3 +45,4 @@ heiko-ui-plugin.workspace = true
 tempfile.workspace = true
 tokio = { workspace = true, features = ["net", "rt", "time"] }
 tokio-util.workspace = true
+toml.workspace = true
