@@ -45,6 +45,9 @@ use rune::{
 };
 
 use crate::{
+    bridge::{
+        resolve_run_repository_names,
+    },
     plugins::{
         contributions_by,
         drawn_point,
@@ -3176,31 +3179,35 @@ pub fn inspector_panel(s: &RuneShellState) -> El {
                     .font(text_style(Type::BASE))
                     .color(t.dim),
             );
-        if s.repositories.is_empty() {
+        let run_repos: Vec<String> = if let Some(live) = live_run.as_ref() {
+            s.with_workspace(|ws| {
+                resolve_run_repository_names(
+                    &live.repos,
+                    &ws.synced.catalog.repos,
+                )
+            })
+        } else if !run.repository.is_empty() {
+            vec![run.repository.clone()]
+        } else {
+            Vec::new()
+        };
+        if run_repos.is_empty() {
             repos_col = repos_col.child(
-                row()
-                    .center_y()
-                    .gap(sp(2.0))
-                    .child(icon(Icon::Branch, IconSize::BASE, t.text_soft))
-                    .child(
-                        text(&run.repository)
-                            .font(text_style_weighted(
-                                Type::CONTROL,
-                                Weight::SEMIBOLD,
-                            ))
-                            .color(t.text)
-                            .truncate(),
-                    ),
+                text("None")
+                    .key("inspector-repos-empty")
+                    .font(text_style(Type::CAPTION))
+                    .color(t.dim),
             );
         } else {
-            for repo in &s.repositories {
+            for (idx, repo_name) in run_repos.iter().enumerate() {
                 repos_col = repos_col.child(
                     row()
+                        .key(format!("inspector-repo-{idx}"))
                         .center_y()
                         .gap(sp(2.0))
                         .child(icon(Icon::Branch, IconSize::BASE, t.text_soft))
                         .child(
-                            text(&repo.name)
+                            text(repo_name)
                                 .font(text_style_weighted(
                                     Type::CONTROL,
                                     Weight::SEMIBOLD,

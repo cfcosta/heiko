@@ -3427,3 +3427,163 @@ fn assistant_transcript_links_emit_desktop_open_url_in_prose_and_lists() {
         )]
     );
 }
+
+#[test]
+fn details_repositories_property_resolves_only_run_membership() {
+    use hegel::{TestCase, generators as gs};
+    use heiko_ui_plugin::{ProjectId, RepoId};
+    use heiko_ui_rune::bridge::resolve_run_repository_names;
+    use heiko_ui_state::catalog::Repo;
+
+    hegel::hegel(|tc: TestCase| {
+        let catalog_repos = vec![
+            Repo {
+                id: RepoId("repo-a".into()),
+                project: ProjectId("proj-a".into()),
+                name: "alpha-core".into(),
+                ..Repo::default()
+            },
+            Repo {
+                id: RepoId("repo-b".into()),
+                project: ProjectId("proj-b".into()),
+                name: "beta-docs".into(),
+                ..Repo::default()
+            },
+            Repo {
+                id: RepoId("repo-c".into()),
+                project: ProjectId("proj-a".into()),
+                name: "gamma-lib".into(),
+                ..Repo::default()
+            },
+        ];
+        let run_ids: Vec<RepoId> = tc
+            .draw(
+                gs::vecs(gs::sampled_from(vec![
+                    "repo-a",
+                    "repo-b",
+                    "repo-c",
+                    "historical-99",
+                ]))
+                .max_size(4),
+            )
+            .into_iter()
+            .map(|id| RepoId(id.into()))
+            .collect();
+
+        let resolved = resolve_run_repository_names(&run_ids, &catalog_repos);
+        assert_eq!(resolved.len(), run_ids.len());
+        if !run_ids.iter().any(|r| r.0 == "repo-b") {
+            assert!(!resolved.iter().any(|name| name == "beta-docs"));
+        }
+        if run_ids.iter().any(|r| r.0 == "historical-99") {
+            assert!(resolved.iter().any(|name| name == "historical-99"));
+        }
+    });
+}
+
+#[test]
+fn details_panel_shows_only_run_repositories_and_handles_zero_and_historical() {
+    use heiko_agent::tool::RunId as AgentRunId;
+    use heiko_ui_plugin::{ProjectId, RepoId};
+    use heiko_ui_state::{
+        catalog::{Catalog, Project, Repo},
+        route::Route,
+        update::HostUpdate,
+        view::RunView,
+    };
+
+    let proj_a = ProjectId("proj-alpha".into());
+    let proj_b = ProjectId("proj-beta".into());
+    let repo_a = RepoId("repo-alpha".into());
+    let repo_b = RepoId("repo-beta".into());
+    let repo_c = RepoId("repo-gamma".into());
+    let mut catalog = Catalog {
+        agent: "coder".into(),
+        person: "alice".into(),
+        ..Catalog::default()
+    };
+    catalog.projects = vec![
+        Project::new("proj-alpha", "Alpha", [repo_a.clone(), repo_c.clone()]),
+        Project::new("proj-beta", "Beta", [repo_b.clone()]),
+    ];
+    catalog.repos = vec![
+        Repo {
+            id: repo_a.clone(),
+            project: proj_a.clone(),
+            name: "alpha-core".into(),
+            path: "/tmp/alpha".into(),
+            trunk: Some("main".into()),
+            ..Repo::default()
+        },
+        Repo {
+            id: repo_b.clone(),
+            project: proj_b.clone(),
+            name: "beta-docs".into(),
+            path: "/tmp/beta".into(),
+            trunk: Some("main".into()),
+            ..Repo::default()
+        },
+        Repo {
+            id: repo_c.clone(),
+            project: proj_a.clone(),
+            name: "gamma-lib".into(),
+            path: "/tmp/gamma".into(),
+            trunk: Some("main".into()),
+            ..Repo::default()
+        },
+    ];
+
+    let inspector_texts = |run_repos: Vec<RepoId>| -> Vec<String> {
+        let run_id = AgentRunId("run-repo-scope".into());
+        let mut run = RunView::new(run_id.clone(), "Scoped", "coder", "gpt-5.4");
+        run.project = proj_a.clone();
+        run.repos = run_repos;
+
+        let mut state = RuneShellState::new_workspace(1440.0);
+        state.inspector_open = true;
+        state.apply_host_update(
+            &HostUpdate::Catalog(Box::new(catalog.clone())),
+            1,
+        );
+        state.apply_host_update(&HostUpdate::Run(Box::new(run)), 2);
+        state.navigate_workspace(Route::Run(run_id));
+        let mut runner = RuneScreenRunner::new(state, (1440.0, 900.0));
+        runner.settle();
+        let inspector = runner
+            .elements()
+            .into_iter()
+            .find(|el| el.key.as_deref() == Some("shell-inspector"))
+            .expect("inspector rendered");
+        let insp_x = inspector.rect[0];
+        runner
+            .elements()
+            .into_iter()
+            .filter(|el| el.rect[0] >= insp_x - 1.0)
+            .filter_map(|el| el.text)
+            .collect()
+    };
+
+    // 1. Single-repo run in a two-project catalog shows only Alpha's repo.
+    let single = inspector_texts(vec![repo_a.clone()]);
+    assert!(single.iter().any(|t| t == "alpha-core"));
+    assert!(!single.iter().any(|t| t == "beta-docs"));
+    assert!(!single.iter().any(|t| t == "gamma-lib"));
+
+    // 2. Multi-repo run with an unrelated catalog repo shows both run repos, not Beta.
+    let multi = inspector_texts(vec![repo_a.clone(), repo_c.clone()]);
+    assert!(multi.iter().any(|t| t == "alpha-core"));
+    assert!(multi.iter().any(|t| t == "gamma-lib"));
+    assert!(!multi.iter().any(|t| t == "beta-docs"));
+
+    // 3. Zero-repo run shows "None" and no catalog repos.
+    let zero = inspector_texts(Vec::new());
+    assert!(zero.iter().any(|t| t == "None"));
+    assert!(!zero.iter().any(|t| t == "alpha-core"));
+    assert!(!zero.iter().any(|t| t == "beta-docs"));
+
+    // 4. Historical repository ID not in catalog is preserved without replacing with catalog.
+    let hist = inspector_texts(vec![RepoId("legacy-repo-42".into())]);
+    assert!(hist.iter().any(|t| t == "legacy-repo-42"));
+    assert!(!hist.iter().any(|t| t == "alpha-core"));
+    assert!(!hist.iter().any(|t| t == "beta-docs"));
+}

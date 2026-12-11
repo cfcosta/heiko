@@ -1021,6 +1021,26 @@ fn attention_summary(attention: &Attention, unread: usize) -> String {
     }
 }
 
+/// Resolves display names for a run's own repository membership against the
+/// catalog without falling back to unrelated catalog repositories.
+pub fn resolve_run_repository_names(
+    repo_ids: &[heiko_ui_plugin::RepoId],
+    catalog_repos: &[heiko_ui_state::catalog::Repo],
+) -> Vec<String> {
+    repo_ids
+        .iter()
+        .map(|id| {
+            catalog_repos
+                .iter()
+                .find(|r| r.id == *id)
+                .map(|r| r.name.as_str())
+                .filter(|name| !name.is_empty())
+                .unwrap_or(id.0.as_str())
+                .to_owned()
+        })
+        .collect()
+}
+
 fn project_transcript(run: &RunView, person: &str) -> Vec<TranscriptItem> {
     let mut out = Vec::with_capacity(run.items.len());
     let mut step_index = 0usize;
