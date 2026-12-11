@@ -81,14 +81,16 @@ t.screen("Inspector Events toggle expands and collapses cleanly", function(app)
 	app:desktop()
 	app:open("run")
 	app:assert_visible("inspector-events-toggle")
+	t.equal(find_by_id(app, "inspector-events-list"), nil, "events list starts collapsed")
 
 	-- Open Events drawer and verify events list renders cleanly.
 	app:click("inspector-events-toggle")
 	app:assert_visible("inspector-events-list")
 	app:assert_layout_clean()
 
-	-- Collapse Events drawer back closed.
+	-- Collapse Events drawer back closed and verify it is gone.
 	app:click("inspector-events-toggle")
+	t.equal(find_by_id(app, "inspector-events-list"), nil, "second click collapses events list")
 	app:assert_layout_clean()
 end)
 
@@ -173,18 +175,35 @@ t.screen("ask screen renders plugin composer answer and submits PluginAct", func
 
 	-- Typing in the composer while heiko-ask waits for a free-form answer
 	-- dispatches the plugin's COMPOSER_ANSWER action instead of a plain Say.
+	local answer_text = "Use exponential backoff with jitter"
 	app:click("composer-input")
-	app:type("Use exponential backoff with jitter")
+	app:type(answer_text)
 	app:click("composer-submit")
 
 	local events = app:take_events()
-	local saw_act_or_say = false
+	local matched_act = nil
+	local saw_say = false
 	for _, ev in ipairs(events) do
-		if type(ev) == "table" and (ev.PluginAct ~= nil or ev.Say ~= nil) then
-			saw_act_or_say = true
+		if type(ev) == "table" then
+			if ev.Say ~= nil then
+				saw_say = true
+			end
+			if ev.PluginAct ~= nil then
+				matched_act = ev.PluginAct
+			end
 		end
 	end
-	t.equal(saw_act_or_say, true, "submitting on ask screen dispatches answer event")
+	t.equal(saw_say, false, "ask composer answer must not emit plain WorkspaceEvent::Say")
+	t.equal(matched_act ~= nil, true, "ask composer answer must emit WorkspaceEvent::PluginAct")
+	t.equal(matched_act.plugin, "heiko-luau-plugins", "PluginAct targets heiko-luau-plugins")
+	local action = matched_act.action
+	t.equal(type(action), "table", "PluginAct carries structured action payload")
+	t.equal(action.act, "action", "PluginAct carries run action envelope")
+	t.equal(action.plugin, "heiko-ask", "PluginAct targets heiko-ask plugin")
+	t.equal(action.action, "own", "PluginAct dispatches heiko-ask 'own' answer action")
+	t.equal(action.run, "retry-after", "PluginAct targets the active ask run")
+	t.equal(type(action.args), "table", "PluginAct carries action args")
+	t.equal(action.args.text, answer_text, "PluginAct carries the submitted answer text")
 	app:assert_layout_clean()
 end)
 

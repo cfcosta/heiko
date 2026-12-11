@@ -102,6 +102,71 @@ t.screen_property("generated click, Escape, and resize sequences preserve the la
 	end
 end, { cases = 20 })
 
+local function find_by_id(app, id)
+	for _, el in ipairs(app:elements()) do
+		if el.id == id then
+			return el
+		end
+	end
+	return nil
+end
+
+local function click_center(app, id)
+	local el = find_by_id(app, id)
+	t.equal(el ~= nil, true, "expected clickable element " .. id)
+	t.equal(el.w > 0 and el.h > 0, true, "expected non-empty bounds for " .. id)
+	app:click_xy(el.x + el.w / 2, el.y + el.h / 2)
+end
+
+-- Positive witness that coordinate clicks (`click_xy`, as used by the layout
+-- sweep above) actually dispatch interactive control behavior: a click no-op
+-- must fail this test without conflating interaction assertions with the
+-- layout-only sweep contract.
+t.screen_property("coordinate clicks on interactive controls mutate UI state or emit events", function(draw, app)
+	local scenario = draw(g.sampled_from({
+		"inspector-toggle",
+		"events-toggle",
+		"issue-nav",
+		"cancel-run",
+	}))
+	if scenario == "inspector-toggle" then
+		app:desktop()
+		app:open("run")
+		app:assert_visible("shell-inspector")
+		click_center(app, "btn-inspector")
+		t.equal(find_by_id(app, "shell-inspector"), nil, "click_xy on btn-inspector hides inspector")
+		click_center(app, "btn-inspector")
+		app:assert_visible("shell-inspector")
+	elseif scenario == "events-toggle" then
+		app:desktop()
+		app:open("run")
+		t.equal(find_by_id(app, "inspector-events-list"), nil, "events drawer starts collapsed")
+		click_center(app, "inspector-events-toggle")
+		app:assert_visible("inspector-events-list")
+		click_center(app, "inspector-events-toggle")
+		t.equal(find_by_id(app, "inspector-events-list"), nil, "second click_xy collapses events drawer")
+	elseif scenario == "issue-nav" then
+		app:phone()
+		app:open("issues")
+		app:assert_visible("issue-is-14cd")
+		click_center(app, "issue-is-14cd")
+		app:assert_route('Issue { issue: "is-14cd" }')
+	else
+		app:desktop()
+		app:open("run")
+		app:take_events()
+		click_center(app, "run-stop-btn")
+		local saw_cancel = false
+		for _, ev in ipairs(app:take_events()) do
+			if type(ev) == "table" and ev.Cancel ~= nil then
+				saw_cancel = true
+			end
+		end
+		t.equal(saw_cancel, true, "click_xy on run-stop-btn emits WorkspaceEvent::Cancel")
+	end
+	app:assert_layout_clean()
+end, { cases = 12 })
+
 t.screen("inbox, chat, review, and history render their expected controls", function(app)
 	app:desktop()
 	for _, screen in ipairs({
