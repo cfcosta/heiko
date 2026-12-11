@@ -11,14 +11,8 @@
             }
           ],
           "saved": [
-            [
-              "claude_code",
-              9
-            ],
-            [
-              "codex",
-              4
-            ]
+            ["claude_code", 9],
+            ["codex", 4]
           ],
           "unread_chats": 23,
           "unread_saved": 0
@@ -2017,14 +2011,8 @@
               }
             ],
             "saved": [
-              [
-                "claude_code",
-                9
-              ],
-              [
-                "codex",
-                4
-              ]
+              ["claude_code", 9],
+              ["codex", 4]
             ],
             "unread_chats": 23,
             "unread_saved": 0
@@ -2180,12 +2168,7 @@
       {
         "key": "family",
         "multi": false,
-        "options": [
-          "sol",
-          "luna",
-          "astra",
-          "terra"
-        ],
+        "options": ["sol", "luna", "astra", "terra"],
         "piece": "choice"
       },
       {
@@ -2198,12 +2181,7 @@
       {
         "key": "reasoning",
         "multi": false,
-        "options": [
-          "auto",
-          "low",
-          "medium",
-          "high"
-        ],
+        "options": ["auto", "low", "medium", "high"],
         "piece": "choice"
       },
       {
@@ -2336,11 +2314,7 @@
                   }
                 ]
               ],
-              "widths": [
-                4,
-                0.5,
-                4
-              ]
+              "widths": [4, 0.5, 4]
             }
           ],
           "piece": "card"
@@ -2442,11 +2416,7 @@
                   }
                 ]
               ],
-              "widths": [
-                4,
-                0.5,
-                4
-              ]
+              "widths": [4, 0.5, 4]
             }
           ],
           "piece": "card"

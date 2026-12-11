@@ -8,11 +8,11 @@ onboarding to sign in.
 
 ## What it provides
 
-| Item          | What it is                                                                |
-| ------------- | ------------------------------------------------------------------------- |
-| `heiko` (bin) | The app: parses its flags, starts a `Host` when signed in, opens a window |
+| Item          | What it is                                                                 |
+| ------------- | -------------------------------------------------------------------------- |
+| `heiko` (bin) | The app: parses its flags, starts a `Host` when signed in, opens a window  |
 | `plugins`     | Every plugin `heiko-plugins` lists, each with its host half, as a Registry |
-| `install`     | Installs `plugins` as the process's, once, before anything starts a host  |
+| `install`     | Installs `plugins` as the process's, once, before anything starts a host   |
 
 The binary's flags:
 

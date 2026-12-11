@@ -24,7 +24,9 @@ anyhow.workspace = true
 base64.workspace = true
 heiko-agents = { path = "../plugins/heiko-agents", default-features = false }
 heiko-plugins = { workspace = true, optional = true }
-heiko-store-sqlite = { workspace = true, features = ["plugin"], optional = true }
+heiko-store-sqlite = { workspace = true, features = [
+  "plugin",
+], optional = true }
 heiko-ui-kit-rune = { workspace = true, optional = true }
 heiko-ui-rune = { workspace = true, optional = true }
 heiko-ui-tree-rune = { workspace = true, optional = true }
@@ -52,7 +54,9 @@ heiko-luau-plugins.workspace = true
 heiko-luau-plugins-host.workspace = true
 # The demo's chart, drawn as a PNG.
 image = { workspace = true, features = ["png"] }
-heiko-mcp = { path = "../plugins/heiko-mcp", default-features = false, features = ["demo"] }
+heiko-mcp = { path = "../plugins/heiko-mcp", default-features = false, features = [
+  "demo",
+] }
 heiko-phones = { path = "../plugins/heiko-phones", default-features = false }
 heiko-tools.workspace = true
 heiko-vcs = { path = "../plugins/heiko-vcs", default-features = false }

@@ -59,7 +59,8 @@ pub(super) fn setup_steps(
                 Some("before_repositories") => SetupAt::BeforeRepositories,
                 _ => SetupAt::AfterRepositories,
             };
-            let body = if picked.is_empty() || at != SetupAt::AfterRepositories {
+            let body = if picked.is_empty() || at != SetupAt::AfterRepositories
+            {
                 embed_as(&setup["body"], plugin, LUAU_APP)
             } else {
                 let picked: Vec<Value> = picked

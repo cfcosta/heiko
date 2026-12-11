@@ -296,12 +296,12 @@ GitHub, then to make a project. A project needs no repository; "Add a
 repository" on its Repositories screen picks one from GitHub to clone,
 or adds an existing local Git or Jujutsu folder in place:
 
-| Repository kind | GitHub auth | Setup effect | Working copies | Shipping destination |
-| --- | --- | --- | --- | --- |
-| **No repositories** | Optional | None | Plain run folder (no VCS tools) | N/A |
-| **GitHub clone** | Required | Cloned under heiko's data dir with `main` read-only | Isolated per-run workspaces + combined project **Workspace** | Pull request on `heiko/<slug>` against `origin/<default-branch>` |
-| **Local Git folder** | Not required | Initializes colocated `.jj/` in place (leaves `.git/` and branches intact) | Isolated per-run workspaces + combined project **Workspace** | Local `ship/<slug>` bookmark (`main` stays read-only) |
-| **Local Jujutsu folder** | Not required | Reuses existing `.jj/` and tracks run heads under `refs/heiko/` | Isolated per-run workspaces + combined project **Workspace** | Local `ship/<slug>` bookmark (`main` stays read-only) |
+| Repository kind          | GitHub auth  | Setup effect                                                               | Working copies                                               | Shipping destination                                             |
+| ------------------------ | ------------ | -------------------------------------------------------------------------- | ------------------------------------------------------------ | ---------------------------------------------------------------- |
+| **No repositories**      | Optional     | None                                                                       | Plain run folder (no VCS tools)                              | N/A                                                              |
+| **GitHub clone**         | Required     | Cloned under heiko's data dir with `main` read-only                        | Isolated per-run workspaces + combined project **Workspace** | Pull request on `heiko/<slug>` against `origin/<default-branch>` |
+| **Local Git folder**     | Not required | Initializes colocated `.jj/` in place (leaves `.git/` and branches intact) | Isolated per-run workspaces + combined project **Workspace** | Local `ship/<slug>` bookmark (`main` stays read-only)            |
+| **Local Jujutsu folder** | Not required | Reuses existing `.jj/` and tracks run heads under `refs/heiko/`            | Isolated per-run workspaces + combined project **Workspace** | Local `ship/<slug>` bookmark (`main` stays read-only)            |
 
 <p>
   <img src="docs/screenshots/welcome.png" alt="The first screen of onboarding" width="49%">

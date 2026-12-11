@@ -81,15 +81,15 @@ pub extern "system" fn Java_dev_cfcosta_heiko_HeikoActivity_nativeAttach<
                 *ACTIVITY.lock().expect("activity lock") = Some(global);
             }
             if SCANNER_CLASS.get().is_none()
-                && let Ok(cls) =
-                    env.find_class(jni::jni_str!("dev/cfcosta/heiko/HeikoScanner"))
+                && let Ok(cls) = env
+                    .find_class(jni::jni_str!("dev/cfcosta/heiko/HeikoScanner"))
                 && let Ok(global) = env.new_global_ref(&cls)
             {
                 let _ = SCANNER_CLASS.set(global);
             }
             if NOTICES_CLASS.get().is_none()
-                && let Ok(cls) =
-                    env.find_class(jni::jni_str!("dev/cfcosta/heiko/HeikoNotices"))
+                && let Ok(cls) = env
+                    .find_class(jni::jni_str!("dev/cfcosta/heiko/HeikoNotices"))
                 && let Ok(global) = env.new_global_ref(&cls)
             {
                 let _ = NOTICES_CLASS.set(global);

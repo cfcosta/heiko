@@ -2,9 +2,7 @@
   {
     "args": {
       "detail": "The property tests of heiko-ui-remote take minutes in a debug build and hit nextest's timeout.\n\nRun `cargo nextest run --release`.",
-      "files": [
-        "crates/heiko-ui-remote/tests/model.rs"
-      ],
+      "files": ["crates/heiko-ui-remote/tests/model.rs"],
       "text": "Release tests time out when the test binary is built in debug"
     },
     "step": {
@@ -27,9 +25,7 @@
     "tool": "memory_note",
     "value": {
       "detail": "The property tests of heiko-ui-remote take minutes in a debug build and hit nextest's timeout.\n\nRun `cargo nextest run --release`.",
-      "files": [
-        "crates/heiko-ui-remote/tests/model.rs"
-      ],
+      "files": ["crates/heiko-ui-remote/tests/model.rs"],
       "id": "0",
       "prefix": "",
       "redacted": 0,
@@ -86,13 +82,9 @@
     "text": "#0 2026-01-05 Release tests time out when the test binary is built in debug [+detail]\n  The property tests of heiko-ui-remote take minutes in a debug build and hit nextest's timeout.\n1 match.",
     "tool": "memory_recall",
     "value": {
-      "ids": [
-        "#0"
-      ],
+      "ids": ["#0"],
       "regex": false,
-      "texts": [
-        "#0 Release tests time out when the test binary is built in debug"
-      ],
+      "texts": ["#0 Release tests time out when the test binary is built in debug"],
       "total": 1
     }
   },
@@ -151,9 +143,7 @@
     "text": "Dropped 1 summary block (#0-1); raw memories remain intact and will re-compress in the background.",
     "tool": "memory_forget",
     "value": {
-      "blocks": [
-        "#0-1"
-      ],
+      "blocks": ["#0-1"],
       "dropped": 1,
       "id": "0-1"
     }

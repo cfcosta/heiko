@@ -88,7 +88,7 @@ heiko-managed **project megamerge workspace**:
 - **Colocated Git worktree & `direnv` integration:** each
   `<workspace>/<repo-name>/` is linked as a colocated Git worktree whose
   Git `HEAD` and index track `M` (`colocate::keep_in_step`), so external
-  editors (VS Code, Zed, Neovim `gitsigns`) and `git status` show *only*
+  editors (VS Code, Zed, Neovim `gitsigns`) and `git status` show _only_
   "Your changes" (`M..=@`). Project workspace roots are whitelisted in
   `heiko-direnv` alongside run workspaces so `.envrc` environments load
   transparently.
@@ -158,7 +158,7 @@ heiko-managed **project megamerge workspace**:
      participating parents remain in `P_new`.
 - **Detach before `abandon_beyond` & startup sweep protection:**
   `Host::sweep` protects `heiko-megamerge-*` workspaces, and dropping or
-  closing a run detaches it from `M`'s parents *before* calling
+  closing a run detaches it from `M`'s parents _before_ calling
   `abandon_beyond` so `jj-lib`'s `rebase_descendants()` never rewrites
   `M` with duplicate `main` parents or leaves disk stale.
 - **Automatic refresh & live external-edit triggers:**
@@ -230,7 +230,7 @@ project-level actions in `heiko-vcs-host` and the UI:
      changes, adds the new run to `M`, and resets `megamerge@` to empty.
    - **If dependent on an active sibling run:** identifies which
      included `Root` run(s) own the overlapping hunks and presents an
-     inline Flat Printed choice (*"Depends on `<run>`"* → **Fork from
+     inline Flat Printed choice (_"Depends on `<run>`"_ → **Fork from
      `<run>`** · `Move to <run>` · `Cancel`) instead of creating a
      broken conflicted branch.
 
@@ -269,9 +269,9 @@ The megamerge is surfaced as a top-level **Workspace** entry in the
 project sidebar (beside **Issues**, **Inbox**, and **Runs**):
 
 - **Zero VCS jargon leakage:** user-facing copy speaks strictly in the
-  project domain — *Workspace*, *Your changes*, *In workspace* /
-  *Excluded*, *Move to `<run>`*, *Start new run*, *Update from main*,
-  *Resolve with agent* — never `jj`, `megamerge`, `squash`, `rebase`,
+  project domain — _Workspace_, _Your changes_, _In workspace_ /
+  _Excluded_, _Move to `<run>`_, _Start new run_, _Update from main_,
+  _Resolve with agent_ — never `jj`, `megamerge`, `squash`, `rebase`,
   `@`, `M`, or raw storage paths.
 - **Motivated sidebar indicator only:** the **Workspace** sidebar row
   stays quiet when clean and shows a compact indicator only when `M` is
@@ -445,18 +445,18 @@ megamerge workspaces.
 ## Implementation slices
 
 0. **Slice 0 — Preparatory refactors (zero behavior change):**
-   - *Phase A (`heiko-vcs-host`):* shared `graph.rs` + per-path tree
+   - _Phase A (`heiko-vcs-host`):_ shared `graph.rs` + per-path tree
      pruning helper, `Head::Megamerge(ProjectId)`, path-parameterized
      `create_workspace_at`/`link_worktree_at`/`forget_workspace_at`,
      `session::mutate_host`, slimmed `checkout.rs`, and N-way
      `tests/common/merge.rs`.
-   - *Phase B (`heiko-ui/host`, `heiko-direnv`, `heiko-store*`):*
+   - _Phase B (`heiko-ui/host`, `heiko-direnv`, `heiko-store*`):_
      `HostConfig` project workspace paths (1-repo vs N-repo),
      `heiko-direnv` project whitelist, `Host::sweep` protection +
      detach-before-abandon seam + sorted multi-repo locks, `RunWorkspace`
      `on_commit` hook, unified active-run query, and SQLite
      `runs.megamerge_excluded`.
-   - *Phase C (`heiko-ui-*`, `heiko/main.rs`):* `Route::Workspace` +
+   - _Phase C (`heiko-ui-*`, `heiko/main.rs`):_ `Route::Workspace` +
      `ShellRoute`/`phone_tab_bar` cleanup, `&Theme` multi-file diff
      viewer + Flat Printed red-rule/dot primitives in
      `heiko-ui-kit-rune`, typed `DesktopAction` (`OpenUrl` /

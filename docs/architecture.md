@@ -154,7 +154,7 @@ first its home. Every repository belongs to exactly one project.
   (`Head::Megamerge(ProjectId)`, [0078](decisions/0078-always-on-project-megamerge-workspace.md)),
   merging all non-excluded active and in-review top-level runs above
   read-only local `main` and surfacing conflicts, drive-by local edits
-  (*Move to run* / *Start new run*), and the combined diff on the
+  (_Move to run_ / _Start new run_), and the combined diff on the
   top-level **Workspace** screen.
 - The catalog (`heiko-ui-state/src/catalog.rs`) carries the projects
   and the repositories to every interface, the phone's too. A removed
