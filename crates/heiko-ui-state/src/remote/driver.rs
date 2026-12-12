@@ -446,6 +446,15 @@ pub struct RemoteHandle {
 }
 
 impl RemoteHandle {
+    /// Runs frontend disk work on the driver's background runtime.
+    pub fn runtime_handle(&self) -> Option<tokio::runtime::Handle> {
+        self.inner
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .as_ref()
+            .map(|running| running.runtime.handle().clone())
+    }
+
     /// Stops all background tasks, closes active connections, flushes pending
     /// outbox/replica writes, and shuts down the driver runtime. Idempotent.
     pub fn stop(&self) {

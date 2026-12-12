@@ -3692,6 +3692,7 @@ dependencies = [
  "rune",
  "serde_json",
  "tempfile",
+ "tokio",
 ]
 
 [[package]]

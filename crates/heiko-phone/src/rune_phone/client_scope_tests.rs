@@ -44,7 +44,7 @@ use heiko_ui_state::{
 
 use super::*;
 
-fn credentials(host: u8, device: &str) -> Credentials {
+pub(super) fn credentials(host: u8, device: &str) -> Credentials {
     Credentials {
         version: 1,
         host_id: ReplicaId::from_bytes([host; 16]),
@@ -56,7 +56,7 @@ fn credentials(host: u8, device: &str) -> Credentials {
     }
 }
 
-fn operation(target: &str) -> Frozen {
+pub(super) fn operation(target: &str) -> Frozen {
     let contract = ServiceContract::parse_json(
         r#"{"tasks":{"version":1,"scope":"project","row":{"done":"boolean"},"commands":{"finish":{"target":"row","returns":"row","offline":"queue"}}}}"#,
     ).unwrap();

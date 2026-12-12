@@ -769,6 +769,7 @@ pub(crate) struct PrInput {
 pub struct RuneShellState {
     pub(crate) window_root: crate::shell::root::ActiveRoot,
     pub(crate) packaged_root_recovery: bool,
+    pub(crate) phone_native_requested: bool,
     pub(crate) phone_client_opt_in: bool,
     /// Authoritative toolkit-free workspace state (`heiko-ui-state`).
     pub workspace: Arc<Mutex<HeadlessWorkspace>>,
@@ -923,6 +924,7 @@ impl RuneShellState {
         Self {
             window_root: crate::shell::root::ActiveRoot::Bundled,
             packaged_root_recovery: false,
+            phone_native_requested: false,
             phone_client_opt_in: false,
             workspace: Arc::new(Mutex::new(HeadlessWorkspace::new(
                 ReplicaId::from_bytes([1; 16]),

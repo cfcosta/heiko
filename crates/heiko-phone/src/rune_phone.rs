@@ -51,6 +51,8 @@ use rune::{App, AppSpec, Tx, Waker};
 
 use crate::qr::{Frame, pairing_code};
 
+mod client_release;
+
 /// Standard phone viewport dimensions in logical pixels (`390×844`).
 pub const PHONE_VIEWPORT: (f32, f32) = (390.0, 844.0);
 const MIN_PHONE_SIZE: (f32, f32) = (320.0, 560.0);
@@ -73,6 +75,7 @@ pub struct PhoneRuneState {
     pub last_alert: Option<(String, String)>,
     pending_ups: Vec<PhoneUp>,
     client_read: Option<(MountId, ClientReadSelection)>,
+    client_release: Option<client_release::Activation>,
     remote: Option<PhoneRemote>,
 }
 
@@ -96,6 +99,7 @@ impl PhoneRuneState {
             last_alert: None,
             pending_ups: Vec::new(),
             client_read: None,
+            client_release: None,
             remote: None,
         }
     }
@@ -126,6 +130,7 @@ impl PhoneRuneState {
             last_alert: None,
             pending_ups: Vec::new(),
             client_read: None,
+            client_release: None,
             remote: None,
         }
     }
@@ -150,6 +155,7 @@ impl PhoneRuneState {
     }
 
     fn attach(mut self, platform: Platform) -> std::io::Result<Self> {
+        let dir = platform.dir.clone();
         let approvals =
             heiko_ui_rune::client_consent::DiskStore::at(&platform.dir);
         if let Err(error) =
@@ -191,6 +197,13 @@ impl PhoneRuneState {
                 }
             });
 
+        if let Some(runtime) = handle.runtime_handle() {
+            self.client_release = Some(client_release::Activation::new(
+                &dir,
+                runtime,
+                Arc::clone(&waker_slot),
+            ));
+        }
         self.remote = Some(PhoneRemote {
             events_tx,
             updates_rx: std_rx,
@@ -323,6 +336,10 @@ impl PhoneRuneState {
                 changed = true;
             }
         }
+        changed |= self.shell.poll_client_consent();
+        if let Some(activation) = &mut self.client_release {
+            changed |= activation.poll(&mut self.shell);
+        }
         if self.forward_events(send) {
             changed = true;
         }
@@ -333,6 +350,15 @@ impl PhoneRuneState {
     /// `HeadlessWorkspace`-backed phone shell, through the shared replica
     /// reducer ([`heiko_ui_state::workspace::HeadlessWorkspace::apply_remote`]).
     pub fn apply_remote_out(&mut self, out: RemoteOut) -> bool {
+        let changed = self.reduce_remote_out(out);
+        let activation_changed = self
+            .client_release
+            .as_mut()
+            .is_some_and(|activation| activation.observe(&mut self.shell));
+        changed || activation_changed
+    }
+
+    fn reduce_remote_out(&mut self, out: RemoteOut) -> bool {
         let now = now_nanos();
         if let RemoteOut::Host(update) = &out {
             // The shell's projection of a host update (pictures, plugin
@@ -347,6 +373,7 @@ impl PhoneRuneState {
             (applied, events)
         });
         if reset {
+            self.shell.client_scope = None;
             self.shell.set_legacy_page_connection(false);
             self.paired_computer = None;
             self.shell.composer_images.clear();
@@ -437,6 +464,7 @@ impl PhoneRuneState {
 
     /// Stops the attached remote driver and flushes pending CBOR persistence.
     pub fn stop(&mut self) {
+        self.client_release = None;
         if let Some(remote) = self.remote.take() {
             remote.handle.stop();
         }
@@ -592,15 +620,16 @@ fn poll_phone_bridge(
     _now: f64,
     tx: &mut Tx,
 ) -> bool {
-    let mut changed = false;
-    if let Ok(mut slot) = phone_bridge_slot().lock()
+    let mut changed = if let Ok(mut slot) = phone_bridge_slot().lock()
         && let Some(bridge) = slot.as_mut()
     {
         std::mem::swap(&mut bridge.state.shell, shell);
-        changed = bridge.state.poll();
+        let changed = bridge.state.poll();
         std::mem::swap(&mut bridge.state.shell, shell);
-    }
-    changed |= shell.poll_client_consent();
+        changed
+    } else {
+        shell.poll_client_consent()
+    };
     for text in shell.take_clipboard() {
         tx.copy(text);
         changed = true;
@@ -751,6 +780,9 @@ fn default_model_choice(state: &RuneShellState) -> ModelChoice {
 
 #[cfg(test)]
 mod client_phone_vm_tests;
+
+#[cfg(test)]
+mod client_release_tests;
 
 #[cfg(test)]
 mod tests {

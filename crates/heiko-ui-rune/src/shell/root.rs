@@ -189,7 +189,54 @@ pub(crate) enum ActiveRoot {
     },
 }
 
+/// A root that has rendered its first frame without gaining live callbacks.
+pub struct StagedRelease(ActiveRoot);
+
 impl RuneShellState {
+    pub fn stage_release_root(
+        &self,
+        verified: &heiko_ui_client::bundle::Verified,
+        notice: &heiko_ui_client::release::Notice,
+    ) -> Result<StagedRelease, String> {
+        use heiko_ui_client::release::Release;
+        let Release::Published {
+            digest, services, ..
+        } = &notice.release
+        else {
+            return Err("the client release was withdrawn".into());
+        };
+        let approval = heiko_ui_client_luau::bundle::Approval {
+            package: &notice.package,
+            digest,
+            pins: services,
+        };
+        let installation = NEXT_INSTALLATION.fetch_add(1, Ordering::Relaxed);
+        let (id, render) = super::luau_root::prepare_release(
+            self,
+            verified,
+            &approval,
+            installation,
+        )?;
+        Ok(StagedRelease(ActiveRoot::Installed {
+            id,
+            render,
+            shortcuts: None,
+            installation,
+        }))
+    }
+
+    pub fn publish_staged_release(&mut self, root: StagedRelease) {
+        self.window_root = root.0;
+        self.phone_client_opt_in = true;
+        self.packaged_root_recovery = false;
+    }
+
+    /// Returns to the trusted native root and expires installed callbacks.
+    pub fn recover_client_release(&mut self, failed: bool) {
+        self.window_root = ActiveRoot::Bundled;
+        self.packaged_root_recovery = failed;
+    }
+
     /// Adopts the packaged client only after its first valid local frame.
     pub fn install_default_luau_root(
         &mut self,

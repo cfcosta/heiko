@@ -216,6 +216,29 @@ impl Selection {
         self.preference.choice = choice;
     }
 
+    /// Checks a previously committed release against the current policy.
+    /// Follow may keep an eligible older root while its successor is staged.
+    pub fn may_restore(
+        &self,
+        host: &str,
+        notice: &Notice,
+        inspection: &Inspection,
+    ) -> bool {
+        let Some(identity) = Identity::from_notice(notice) else {
+            return false;
+        };
+        let chosen = match &self.preference.choice {
+            Choice::Bundled => false,
+            Choice::Pinned { release } => identity == *release,
+            Choice::Follow { host: followed } => host == followed,
+        };
+        chosen
+            && notice.validate(host).is_ok()
+            && self.review(&identity, Some(host), inspection).is_ok()
+            && inspection.consent == Consent::Approved
+            && inspection.installed == Install::Ready
+    }
+
     /// Records the ordered advertisement, including a withdrawal. The
     /// fingerprint lets a restart distinguish the same advertisement from
     /// different content claiming the same generation.

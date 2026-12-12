@@ -226,6 +226,7 @@ pub(crate) struct Consent {
     pub notice: Option<Notice>,
     pub offer: Option<Offer>,
     save: Option<Arc<std::sync::Mutex<mpsc::Receiver<SaveResult>>>>,
+    pending_denial: Option<Key>,
     pub error: Option<String>,
     pub waker: Option<rune::Waker>,
 }
@@ -251,9 +252,14 @@ impl Consent {
     }
 
     pub fn approval(&self) -> Option<Approval> {
-        self.notice
-            .as_ref()
-            .map(|notice| self.decisions.approval(notice))
+        self.notice.as_ref().map(|notice| self.approval_for(notice))
+    }
+
+    pub fn approval_for(&self, notice: &Notice) -> Approval {
+        if self.pending_denial.as_ref() == Some(&Key::from(notice)) {
+            return Approval::Denied;
+        }
+        self.decisions.approval(notice)
     }
 
     pub(super) fn review(&mut self) {
@@ -296,6 +302,9 @@ impl Consent {
         match worker {
             Ok(_) => {
                 self.save = Some(Arc::new(std::sync::Mutex::new(receiver)));
+                if matches!(choice, Choice::Deny | Choice::Revoke) {
+                    self.pending_denial = Some(Key::from(&offer.notice));
+                }
                 self.offer = None;
                 true
             }
@@ -321,6 +330,7 @@ impl Consent {
             }
         }
         self.save = None;
+        self.pending_denial = None;
         true
     }
 }

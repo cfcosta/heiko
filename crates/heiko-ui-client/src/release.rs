@@ -192,6 +192,8 @@ fn identity(value: &str) -> bool {
 pub struct NoticeHistory {
     host: Option<String>,
     latest: Option<Notice>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    withdrawals: BTreeMap<PackageId, NonZeroU64>,
 }
 
 impl NoticeHistory {
@@ -202,12 +204,29 @@ impl NoticeHistory {
     pub fn bind_host(&mut self, host: &str) {
         if self.host.as_deref() != Some(host) {
             self.latest = None;
+            self.withdrawals.clear();
             self.host = Some(host.to_owned());
         }
     }
 
     pub fn latest(&self) -> Option<&Notice> {
         self.latest.as_ref()
+    }
+
+    pub fn permits(&self, notice: &Notice) -> bool {
+        self.host.as_deref() == Some(notice.host.as_str())
+            && self.latest.as_ref().is_none_or(|latest| {
+                latest.generation != notice.generation || latest == notice
+            })
+            && !self
+                .withdrawals
+                .get(&notice.package)
+                .is_some_and(|generation| *generation >= notice.generation)
+            && !self.latest.as_ref().is_some_and(|latest| {
+                latest.package == notice.package
+                    && latest.generation >= notice.generation
+                    && latest.release == Release::Withdrawn
+            })
     }
 
     pub fn validate(&mut self) {
@@ -240,6 +259,10 @@ impl NoticeHistory {
                     "conflicting client releases at the same generation".into(),
                 );
             }
+        }
+        if notice.release == Release::Withdrawn {
+            self.withdrawals
+                .insert(notice.package.clone(), notice.generation);
         }
         self.latest = Some(notice);
         Ok(true)

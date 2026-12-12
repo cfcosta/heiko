@@ -38,6 +38,13 @@ impl RuneShellState {
         self.client_consent.approval()
     }
 
+    pub fn client_release_approval_for(
+        &self,
+        notice: &heiko_ui_client::release::Notice,
+    ) -> Approval {
+        self.client_consent.approval_for(notice)
+    }
+
     fn respond_to_client_offer(&mut self, shown: Uuid, choice: Choice) {
         if self.client_consent.respond(shown, choice)
             && matches!(choice, Choice::Deny | Choice::Revoke)

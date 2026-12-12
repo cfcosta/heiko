@@ -25,6 +25,7 @@ heiko-ui-plugin.workspace = true
 heiko-ui-rune.workspace = true
 heiko-ui-state.workspace = true
 rune.workspace = true
+tokio.workspace = true
 
 [target.'cfg(not(target_os = "android"))'.dependencies]
 rune = { workspace = true, features = ["tooling"] }

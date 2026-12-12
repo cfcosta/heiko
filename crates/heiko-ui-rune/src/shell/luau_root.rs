@@ -42,30 +42,42 @@ pub(super) fn prepare_verified(
     identity: &heiko_ui_client::ClientContribution,
     installation: u64,
 ) -> Result<Render, String> {
-    if !state.workspace_backed {
-        return Err("a client root requires a workspace".to_owned());
-    }
-    let input = Input::capture(state, state.window_size);
     let approval = heiko_ui_client_luau::bundle::Approval {
         package: &identity.package,
         digest: verified.digest(),
         pins: &std::collections::BTreeMap::new(),
     };
-    let (root, frame) = heiko_ui_client_luau::bundle::stage_root(
-        verified,
-        &approval,
-        &input.props(),
-    )
-    .map_err(|error| error.to_string())?;
-    if root.identity() != identity {
+    let (declared, renderer) =
+        prepare_release(state, verified, &approval, installation)?;
+    if declared != *identity {
         return Err(
             "the packaged root declares a different contribution".into()
         );
     }
+    Ok(renderer)
+}
+
+pub(super) fn prepare_release(
+    state: &RuneShellState,
+    verified: &heiko_ui_client::bundle::Verified,
+    approval: &heiko_ui_client_luau::bundle::Approval<'_>,
+    installation: u64,
+) -> Result<(heiko_ui_client::ClientContribution, Render), String> {
+    if !state.workspace_backed {
+        return Err("a client root requires a workspace".to_owned());
+    }
+    let input = Input::capture(state, state.window_size);
+    let (root, frame) = heiko_ui_client_luau::bundle::stage_root(
+        verified,
+        approval,
+        &input.props(),
+    )
+    .map_err(|error| error.to_string())?;
+    let identity = root.identity().clone();
     let mut live = Live::new(root, installation);
     live.install(&input, frame)?;
     live.input = Some(input);
-    Ok(live.into_renderer())
+    Ok((identity, live.into_renderer()))
 }
 
 #[derive(PartialEq)]
@@ -512,5 +524,50 @@ end }}
         runner.ime(Ime::Commit("日本".into()));
         assert_eq!(runner.state().composer_text(), "ab日本");
         assert_eq!(route(runner.state()), Route::Run(RunId("run-a".into())));
+    }
+
+    #[test]
+    fn client_release_activate_expires_an_already_captured_click() {
+        use heiko_ui_client_luau::Program;
+
+        let mut state = workspace(390.0);
+        let id = identity("downloaded");
+        let program = Program::v1(
+            id.package.clone(),
+            BTreeMap::from([(
+                "client".to_owned(),
+                r#"
+local ui = require("heiko").ui
+return ui.root { id = "window", render = function(_, nav)
+    return ui.button("Open alpha", nav.run("run-a"))
+end }
+"#
+                .to_owned(),
+            )]),
+        );
+        let mut old =
+            Live::new(Root::load(program, "client".into()).unwrap(), 9001);
+        old.refresh(Input::capture(&state, (390.0, 844.0))).unwrap();
+        let rendered = old.rendered.as_ref().unwrap();
+        assert_eq!(rendered.frame.bindings.len(), 1);
+        let key = rendered.frame.bindings.values().next().unwrap();
+        let captured = old.registry.handle(rendered.mount, key).unwrap();
+        state.window_root = ActiveRoot::Installed {
+            id,
+            render: Arc::new(|_, _| rune::text("Previous root")),
+            shortcuts: None,
+            installation: old.installation,
+        };
+        old.press(&mut state, captured);
+        assert_eq!(route(&state), Route::Run(RunId("run-a".into())));
+        state.navigate_workspace(Route::inbox());
+        state.take_workspace_events();
+
+        let mut next = Roots::default();
+        package(&mut next, "next", 1, "bar, body");
+        state.choose_root(&next, &choice("next")).unwrap();
+        old.press(&mut state, captured);
+        assert_eq!(route(&state), Route::inbox());
+        assert!(state.take_workspace_events().is_empty());
     }
 }

@@ -23,7 +23,7 @@ end })
 "#;
 const MARKER: &str = "Local phone layout";
 
-fn archive(api: u32, helper: &str) -> (Vec<u8>, String) {
+pub(super) fn archive(api: u32, helper: &str) -> (Vec<u8>, String) {
     fn field(output: &mut Vec<u8>, value: &[u8]) {
         output.extend_from_slice(&(value.len() as u64).to_be_bytes());
         output.extend_from_slice(value);
@@ -59,7 +59,7 @@ fn archive(api: u32, helper: &str) -> (Vec<u8>, String) {
     (output, digest)
 }
 
-fn visible(runner: &RuneScreenRunner, query: &str) -> bool {
+pub(super) fn visible(runner: &RuneScreenRunner, query: &str) -> bool {
     runner.elements().iter().any(|node| {
         !node.exiting
             && (node

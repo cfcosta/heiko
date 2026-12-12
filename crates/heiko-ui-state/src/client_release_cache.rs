@@ -117,16 +117,65 @@ impl Cache {
         .await
     }
 
-    /// Installed and explicitly approved rollback keys survive every eviction.
-    pub async fn protect(&self, keys: BTreeSet<Key>) -> io::Result<()> {
-        self.locked(move |cache| {
-            let data = serde_json::to_vec(&keys).map_err(invalid)?;
-            if data.len() > MAX_PROTECTED_BYTES {
-                return Err(invalid("too many protected releases"));
-            }
-            write_private(&cache.dir.join("protected.json"), &data)
+    pub(crate) async fn ready_for_notice(
+        &self,
+        key: Key,
+        notice: Notice,
+    ) -> io::Result<Option<Verified>> {
+        self.locked(move |cache| match cache.entry(&key) {
+            Ok(entry) => entry.verified_for(&notice),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+            Err(error) => Err(error),
         })
         .await
+    }
+
+    /// Installed and explicitly approved rollback keys survive every eviction.
+    pub async fn protect(&self, keys: BTreeSet<Key>) -> io::Result<()> {
+        self.locked(move |cache| cache.write_protected("protected.json", &keys))
+            .await
+    }
+
+    /// Checks the complete archive and protects it before a pointer can
+    /// refer to it. Existing active and rollback protections stay in place.
+    pub(crate) async fn protect_ready(
+        &self,
+        key: Key,
+        mut keep: BTreeSet<Key>,
+    ) -> io::Result<()> {
+        self.locked(move |cache| {
+            cache.entry(&key)?.verified()?.ok_or_else(|| {
+                io::Error::new(
+                    io::ErrorKind::NotFound,
+                    "release is still downloading",
+                )
+            })?;
+            keep.insert(key);
+            cache.write_protected("activation-protected.json", &keep)
+        })
+        .await
+    }
+
+    fn protected(&self, filename: &str) -> io::Result<BTreeSet<Key>> {
+        match bounded_read(&self.dir.join(filename), MAX_PROTECTED_BYTES) {
+            Ok(bytes) => serde_json::from_slice(&bytes).map_err(invalid),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                Ok(BTreeSet::new())
+            }
+            Err(error) => Err(error),
+        }
+    }
+
+    fn write_protected(
+        &self,
+        filename: &str,
+        keys: &BTreeSet<Key>,
+    ) -> io::Result<()> {
+        let data = serde_json::to_vec(keys).map_err(invalid)?;
+        if data.len() > MAX_PROTECTED_BYTES {
+            return Err(invalid("too many protected releases"));
+        }
+        write_private(&self.dir.join(filename), &data)
     }
 
     async fn locked<T: Send + 'static>(
@@ -184,16 +233,8 @@ impl Cache {
         let mut staged = 0;
         let mut reserved = 0;
         let mut evictable = Vec::new();
-        let protected: BTreeSet<Key> = match bounded_read(
-            &self.dir.join("protected.json"),
-            MAX_PROTECTED_BYTES,
-        ) {
-            Ok(bytes) => serde_json::from_slice(&bytes).map_err(invalid)?,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => {
-                BTreeSet::new()
-            }
-            Err(error) => return Err(error),
-        };
+        let mut protected = self.protected("protected.json")?;
+        protected.extend(self.protected("activation-protected.json")?);
         for item in fs::read_dir(&self.dir)? {
             let item = item?;
             if !item.file_type()?.is_dir() {
@@ -422,23 +463,40 @@ impl Entry {
     }
 
     fn verified(&self) -> io::Result<Option<Verified>> {
+        self.verified_for(&self.notice)
+    }
+
+    fn verified_for(&self, notice: &Notice) -> io::Result<Option<Verified>> {
         match bounded_read(&self.dir.join("release.bundle"), MAX_BUNDLE_BYTES) {
-            Ok(bytes) => self.verify(&bytes).map(Some),
+            Ok(bytes) => self.verify_for(&bytes, notice).map(Some),
             Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
             Err(error) => Err(error),
         }
     }
 
     fn verify(&self, bytes: &[u8]) -> io::Result<Verified> {
-        if bytes.len() as u64 != self.bytes() {
+        self.verify_for(bytes, &self.notice)
+    }
+
+    fn verify_for(
+        &self,
+        bytes: &[u8],
+        notice: &Notice,
+    ) -> io::Result<Verified> {
+        let Release::Published {
+            api,
+            services,
+            bytes: expected,
+            ..
+        } = &notice.release
+        else {
+            return Err(invalid("client release was withdrawn"));
+        };
+        if bytes.len() as u64 != *expected {
             return Err(invalid("client archive size does not match"));
         }
         let verified =
             Verified::verify(bytes, &self.key.digest).map_err(invalid)?;
-        let Release::Published { api, services, .. } = &self.notice.release
-        else {
-            unreachable!("cache entries always describe published archives")
-        };
         let pins =
             verified.pins().iter().filter_map(|(alias, pin)| match pin {
                 Pin::Available(pin) => Some((alias, pin.as_ref())),

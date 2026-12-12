@@ -26,6 +26,10 @@ impl RuneShellState {
         self.phone_client_opt_in
             && matches!(self.window_root, ActiveRoot::Installed { .. })
     }
+
+    pub fn take_phone_native_request(&mut self) -> bool {
+        std::mem::take(&mut self.phone_native_requested)
+    }
 }
 
 pub(super) fn controls(s: &RuneShellState, t: &Theme) -> Option<El> {
@@ -68,6 +72,7 @@ pub(super) fn controls(s: &RuneShellState, t: &Theme) -> Option<El> {
             .on_press(|state: &mut RuneShellState| {
                 state.window_root = ActiveRoot::Bundled;
                 state.packaged_root_recovery = false;
+                state.phone_native_requested = true;
             }),
         );
     } else if !unpaired && !pairing {

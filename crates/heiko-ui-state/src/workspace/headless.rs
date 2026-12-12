@@ -811,6 +811,10 @@ impl HeadlessWorkspace {
         self.client_release.latest()
     }
 
+    pub fn client_release_history(&self) -> &NoticeHistory {
+        &self.client_release
+    }
+
     pub fn bind_client_release_host(&mut self, host: Option<ReplicaId>) {
         self.client_release_host = host;
         if let Some(host) = host {
