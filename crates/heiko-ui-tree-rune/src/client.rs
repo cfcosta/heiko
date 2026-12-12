@@ -8,15 +8,26 @@ use std::{
 };
 
 use heiko_ui_client::{
+    RecordId,
     binding::{ControlKey, Handle, LocalControl, MountId, Registry},
-    plan::{BindingRef, MountToken, Node, Plan},
+    plan::{
+        BindingRef,
+        GraphTone,
+        MountToken,
+        Node,
+        NodeKey,
+        Plan,
+        graph_control_key,
+    },
 };
 use heiko_ui_data::theme::{Palette, Type, radius, size};
+use heiko_ui_plugin::tree::{GraphNode, Tone};
 use rune::{Cursor, El, col, el, row, text};
 
 use crate::{
     render::draw_badge,
     style::{sp, to_rune_color, to_text_style},
+    widgets::draw_graph_layout,
 };
 
 static CONTROL_IDS: LazyLock<(RandomState, RandomState)> =
@@ -41,6 +52,7 @@ pub struct Draw<'a, S, T> {
     pub on_press: OnPress<S>,
     pub child: &'a dyn Fn(MountToken) -> Option<El>,
     pub compact: bool,
+    pub width: f32,
 }
 
 pub struct Frame {
@@ -82,34 +94,83 @@ impl<S: 'static, T: Eq> Draw<'_, S, T> {
                     "client plan requested an unavailable child".to_owned()
                 })?
             }
+            Node::Graph {
+                key,
+                height,
+                nodes,
+                edges,
+            } => {
+                let mut actions = BTreeMap::new();
+                let mut points = Vec::with_capacity(nodes.len());
+                for node in nodes {
+                    if let Some(binding) = node.binding {
+                        let local = graph_control_key(key, &node.id);
+                        let entity = RecordId::new(node.id.0.clone());
+                        actions.insert(
+                            node.id.0.clone(),
+                            self.control(
+                                binding,
+                                &local,
+                                Some(&entity),
+                                controls,
+                            )?,
+                        );
+                    }
+                    points.push(GraphNode {
+                        id: node.id.0.clone(),
+                        label: Some(node.label.clone()),
+                        x: node.x.into(),
+                        y: node.y.into(),
+                        tone: match node.tone {
+                            GraphTone::Neutral => Tone::Neutral,
+                            GraphTone::Good => Tone::Good,
+                            GraphTone::Warn => Tone::Warn,
+                            GraphTone::Bad => Tone::Bad,
+                            GraphTone::Info => Tone::Info,
+                        },
+                        focus: node.focus,
+                        to: None,
+                    });
+                }
+                let edges = edges
+                    .iter()
+                    .map(|[from, to]| (from.0.clone(), to.0.clone()))
+                    .collect::<Vec<_>>();
+                draw_graph_layout(
+                    f32::from(*height),
+                    &points,
+                    &edges,
+                    self.width,
+                    palette,
+                    true,
+                    |_, node, item| {
+                        let Some((id, handle)) = actions.get(&node.id) else {
+                            return item.key(format!("graph-node-{}", node.id));
+                        };
+                        let handle = *handle;
+                        let press = Rc::clone(&self.on_press);
+                        item.key(id.clone())
+                            .role("button")
+                            .label(
+                                node.label
+                                    .clone()
+                                    .expect("client graph labels are required"),
+                            )
+                            .focusable(true)
+                            .press_on_return()
+                            .cursor(Cursor::Pointer)
+                            .on_press::<S>(move |state| press(state, handle))
+                    },
+                )
+                .key(key.0.clone())
+            }
             Node::Button {
                 key,
                 label,
                 binding,
             } => {
-                let local = self
-                    .bindings
-                    .get(binding)
-                    .filter(|local| &local.key == key)
-                    .ok_or_else(|| {
-                        "client button has no matching binding".to_owned()
-                    })?;
-                let identity = self
-                    .registry
-                    .control_key(self.mount, local)
-                    .ok_or_else(|| {
-                        "client button belongs to an inactive mount".to_owned()
-                    })?;
-                let handle = self
-                    .registry
-                    .handle(self.mount, local)
-                    .expect("live control");
-                let id = control_id(&identity);
-                if controls.insert(id.clone(), handle).is_some() {
-                    return Err(
-                        "client frame repeats a native control".to_owned()
-                    );
-                }
+                let (id, handle) =
+                    self.control(*binding, key, None, controls)?;
                 let press = Rc::clone(&self.on_press);
                 el().key(id)
                     .role("button")
@@ -137,6 +198,40 @@ impl<S: 'static, T: Eq> Draw<'_, S, T> {
                     .on_press::<S>(move |state| press(state, handle))
             }
         })
+    }
+
+    fn control(
+        &self,
+        binding: BindingRef,
+        key: &NodeKey,
+        entity: Option<&RecordId>,
+        controls: &mut BTreeMap<String, Handle>,
+    ) -> Result<(String, Handle), String> {
+        let local = self
+            .bindings
+            .get(&binding)
+            .filter(|local| {
+                &local.key == key
+                    && entity.is_none_or(|id| local.entity.as_ref() == Some(id))
+            })
+            .ok_or_else(|| {
+                "client control has no matching binding".to_owned()
+            })?;
+        let identity = self
+            .registry
+            .control_key(self.mount, local)
+            .ok_or_else(|| {
+                "client control belongs to an inactive mount".to_owned()
+            })?;
+        let handle = self
+            .registry
+            .handle(self.mount, local)
+            .expect("live control");
+        let id = control_id(&identity);
+        if controls.insert(id.clone(), handle).is_some() {
+            return Err("client frame repeats a native control".to_owned());
+        }
+        Ok((id, handle))
     }
 
     fn children(
@@ -258,6 +353,7 @@ mod tests {
                 }),
                 child: &|_| None,
                 compact: cx.window_size().0 < 720.0,
+                width: cx.window_size().0,
             }
             .render(&plan)
             .unwrap()
@@ -343,10 +439,233 @@ mod tests {
             on_press: Rc::new(|_: &mut (), _| {}),
             child: &|_| None,
             compact: false,
+            width: 800.0,
         }
         .render(&plan);
         assert!(
             matches!(result, Err(error) if error.contains("repeats a native control"))
+        );
+    }
+
+    struct GraphFixture {
+        registry: Registry<Target>,
+        mount: MountId,
+        width: f32,
+        plan: Plan,
+        bindings: BTreeMap<BindingRef, LocalControl>,
+        received: Vec<Target>,
+    }
+
+    fn graph_control(id: &str) -> LocalControl {
+        LocalControl {
+            key: graph_control_key(
+                &NodeKey("issue-map".into()),
+                &NodeKey(id.into()),
+            ),
+            entity: Some(RecordId::new(id)),
+        }
+    }
+
+    fn graph(nodes: &[&str], edges: &[(&str, &str)]) -> Node {
+        Node::Graph {
+            key: NodeKey("issue-map".into()),
+            height: 16,
+            nodes: nodes
+                .iter()
+                .map(|&id| heiko_ui_client::plan::GraphNode {
+                    id: NodeKey(id.into()),
+                    label: "Open issue".into(),
+                    x: (if id == "a" { 0.25f32 } else { 0.75f32 })
+                        .try_into()
+                        .unwrap(),
+                    y: 0.5f32.try_into().unwrap(),
+                    tone: GraphTone::Neutral,
+                    focus: false,
+                    binding: Some(BindingRef(if id == "a" { 1 } else { 2 })),
+                })
+                .collect(),
+            edges: edges
+                .iter()
+                .map(|&(from, to)| [NodeKey(from.into()), NodeKey(to.into())])
+                .collect(),
+        }
+    }
+
+    fn graph_press(state: &mut GraphFixture, handle: Handle) {
+        if let Some(target) = state.registry.resolve(&owner("graph"), handle) {
+            state.received.push(target.clone());
+        }
+    }
+
+    fn graph_view(state: &GraphFixture, _: &mut Cx<GraphFixture>) -> El {
+        Draw {
+            palette: &Palette::HEIKO,
+            registry: &state.registry,
+            mount: state.mount,
+            bindings: &state.bindings,
+            on_press: Rc::new(graph_press),
+            child: &|_| None,
+            compact: state.width < 720.0,
+            width: state.width,
+        }
+        .render(&state.plan)
+        .unwrap()
+        .view
+    }
+
+    fn graph_pixels(
+        runtime: &mut Runtime<GraphFixture>,
+    ) -> (u32, u32, Vec<u8>) {
+        runtime
+            .capture_subtree_pixels("graph-edges")
+            .unwrap()
+            .to_rgba()
+            .unwrap()
+    }
+
+    #[test]
+    fn client_graph_widget_paints_directed_edges_and_activates_stable_nodes() {
+        for width in [390.0, 1000.0] {
+            let mut registry = Registry::default();
+            let mount = registry.mount(owner("graph")).unwrap();
+            let a = graph_control("a");
+            let b = graph_control("b");
+            let target_a = Target {
+                id: "a",
+                revision: "r1",
+            };
+            let target_b = Target {
+                id: "b",
+                revision: "r1",
+            };
+            registry
+                .paint(
+                    mount,
+                    [
+                        (a.clone(), target_a.clone()),
+                        (b.clone(), target_b.clone()),
+                    ],
+                )
+                .unwrap();
+            let a_key = control_id(&registry.control_key(mount, &a).unwrap());
+            let b_key = control_id(&registry.control_key(mount, &b).unwrap());
+            let captured = registry.handle(mount, &a).unwrap();
+            let mut runtime = Runtime::new(
+                GraphFixture {
+                    registry,
+                    mount,
+                    width,
+                    plan: Plan::new(
+                        graph(&["a", "b"], &[("a", "b")]),
+                        Limits::default(),
+                    )
+                    .unwrap(),
+                    bindings: BTreeMap::from([
+                        (BindingRef(1), a),
+                        (BindingRef(2), b.clone()),
+                    ]),
+                    received: Vec::new(),
+                },
+                graph_view,
+                (width, 460.0),
+                Env::new(true, 1.0),
+            );
+            runtime.frame(0.0);
+            let (w, h, forward) = graph_pixels(&mut runtime);
+            assert_eq!(w, width as u32);
+            assert!(h > 100);
+            let middle = (h / 2) as usize;
+            let row = &forward
+                [(middle - 2) * w as usize * 4..(middle + 2) * w as usize * 4];
+            let opaque = row
+                .chunks_exact(4)
+                .enumerate()
+                .filter_map(|(index, rgba)| {
+                    (rgba[3] > 10).then_some(index % w as usize)
+                })
+                .collect::<Vec<_>>();
+            let first = *opaque.iter().min().expect("measurable rendered edge");
+            let last = *opaque.iter().max().unwrap();
+            assert!((first as f32 - width * 0.25).abs() < 3.0);
+            assert!((last as f32 - width * 0.75).abs() < 3.0);
+
+            runtime.try_click(&a_key).unwrap();
+            assert_eq!(runtime.state.received, [target_a.clone()]);
+            runtime.state.plan =
+                Plan::new(graph(&["b", "a"], &[("b", "a")]), Limits::default())
+                    .unwrap();
+            runtime.invalidate();
+            runtime.frame(1.0 / 60.0);
+            let (_, _, backward) = graph_pixels(&mut runtime);
+            assert_ne!(
+                forward, backward,
+                "the arrow must reverse along the same line"
+            );
+            assert!(runtime.accessibility_action(
+                &b_key,
+                rune::accesskit::Action::Click,
+                None
+            ));
+            runtime.frame(1.0 / 60.0);
+            assert_eq!(
+                runtime.state.received,
+                [target_a.clone(), target_b.clone()]
+            );
+            assert_eq!(
+                runtime.state.registry.resolve(&owner("graph"), captured),
+                Some(&target_a)
+            );
+
+            runtime
+                .state
+                .registry
+                .paint(mount, [(b, target_b.clone())])
+                .unwrap();
+            runtime.state.plan =
+                Plan::new(graph(&["b"], &[]), Limits::default()).unwrap();
+            runtime.invalidate();
+            runtime.frame(1.0 / 60.0);
+            graph_press(&mut runtime.state, captured);
+            assert_eq!(runtime.state.received, [target_a, target_b]);
+            assert!(runtime.find(&a_key).is_none());
+        }
+    }
+
+    #[test]
+    fn client_graph_widget_rejects_malformed_graphs_before_publishing() {
+        use heiko_ui_client::plan::Coordinate;
+        assert!(Coordinate::try_from(f32::NAN).is_err());
+        assert!(Coordinate::try_from(f32::INFINITY).is_err());
+        assert!(Coordinate::try_from(-0.5).is_err());
+        assert!(
+            Plan::new(graph(&["a", "a"], &[]), Limits::default())
+                .unwrap_err()
+                .message
+                .contains("duplicate")
+        );
+        assert!(
+            Plan::new(graph(&["a"], &[("a", "b")]), Limits::default())
+                .unwrap_err()
+                .message
+                .contains("endpoint")
+        );
+
+        let mut registry = Registry::<Target>::default();
+        let mount = registry.mount(owner("graph")).unwrap();
+        let valid = Plan::new(graph(&["a"], &[]), Limits::default()).unwrap();
+        let result = Draw::<(), _> {
+            palette: &Palette::HEIKO,
+            registry: &registry,
+            mount,
+            bindings: &BTreeMap::new(),
+            on_press: Rc::new(|_, _| panic!("an invalid frame cannot act")),
+            child: &|_| None,
+            compact: true,
+            width: 390.0,
+        }
+        .render(&valid);
+        assert!(
+            matches!(result, Err(error) if error.contains("no matching binding"))
         );
     }
 }

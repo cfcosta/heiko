@@ -243,6 +243,7 @@ impl Live {
                 }
             },
             compact: frame.layout.is_phone(),
+            width: frame.viewport.0,
         }
         .render(&current.frame.plan)
         .map(|frame| frame.view.key("luau-window-root").w_full().h_full())

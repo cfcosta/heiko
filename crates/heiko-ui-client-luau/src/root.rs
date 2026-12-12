@@ -105,31 +105,122 @@ impl Root {
                 return Err(Error::runtime("root changed its identity"));
             }
             let (sealed, mut lower) = Lower::seal(lua)?;
-            let value = render.call((snapshot(lua, view)?, navigation(lua)?, sealed))?;
+            let value = render.call((
+                snapshot(lua, view)?,
+                navigation(lua)?,
+                sealed,
+            ))?;
             let mut bindings = BTreeMap::new();
             let mut targets = BTreeMap::new();
-            let value = lower.with_buttons(lua, value, 1, &mut |node| {
-                if !matches!(node.raw_get::<Value>("piece")?, Value::String(piece) if piece == "button") {
-                    return Ok(None);
-                }
-                let raw: AnyUserData = node.raw_get("binding")?;
+            let mut bind = |raw: AnyUserData, local: LocalControl| {
                 let action = raw.borrow::<Navigation>()?;
-                let label: String = node.raw_get("label")?;
-                let key = node.raw_get::<Option<String>>("key")?.unwrap_or_else(|| action.key.clone());
-                let key = NodeKey(key);
-                let local = LocalControl { entity: None, key: key.clone() };
-                if targets.insert(local.clone(), action.effect.clone()).is_some() {
-                    return Err(Error::runtime("root repeats a navigation control key"));
+                if targets
+                    .insert(local.clone(), action.effect.clone())
+                    .is_some()
+                {
+                    return Err(Error::runtime(
+                        "root repeats a navigation control key",
+                    ));
                 }
                 let binding = BindingRef(bindings.len() as u64 + 1);
                 bindings.insert(binding, local);
-                lua.to_value(&Node::Button { key, label, binding }).map(Some)
+                Ok(binding)
+            };
+            let value = lower.with_buttons(lua, value, 1, &mut |node| {
+                let Value::String(piece) = node.raw_get::<Value>("piece")?
+                else {
+                    return Ok(None);
+                };
+                if piece == "graph" {
+                    return lower_graph(lua, node, &mut bind).map(Some);
+                }
+                if piece != "button" {
+                    return Ok(None);
+                }
+                let raw: AnyUserData = node.raw_get("binding")?;
+                let label: String = node.raw_get("label")?;
+                let key = node
+                    .raw_get::<Option<String>>("key")?
+                    .unwrap_or(raw.borrow::<Navigation>()?.key.clone());
+                let key = NodeKey(key);
+                let binding = bind(
+                    raw,
+                    LocalControl {
+                        entity: None,
+                        key: key.clone(),
+                    },
+                )?;
+                lua.to_value(&Node::Button {
+                    key,
+                    label,
+                    binding,
+                })
+                .map(Some)
             })?;
-            let root_node = serde_json::from_value(output(lua, value)?).map_err(Error::external)?;
-            let plan = Plan::new(root_node, Limits::default()).map_err(Error::external)?;
-            Ok(Frame { plan, body: lower.used_token(), bindings, targets })
+            let root_node = serde_json::from_value(output(lua, value)?)
+                .map_err(Error::external)?;
+            let plan = Plan::new(root_node, Limits::default())
+                .map_err(Error::external)?;
+            Ok(Frame {
+                plan,
+                body: lower.used_token(),
+                bindings,
+                targets,
+            })
         })
     }
+}
+
+fn lower_graph(
+    lua: &Lua,
+    graph: &Table,
+    bind: &mut impl FnMut(AnyUserData, LocalControl) -> mlua::Result<BindingRef>,
+) -> mlua::Result<Value> {
+    use heiko_ui_client::{RecordId, plan::graph_control_key};
+
+    let key = NodeKey(graph.raw_get("key")?);
+    let actual: Table = graph.raw_get("nodes")?;
+    let length = actual.raw_len();
+    if length > Limits::default().children
+        || actual.clone().pairs::<Value, Value>().count() != length
+    {
+        return Err(Error::runtime("graph nodes must be a bounded list"));
+    }
+    let nodes = lua.create_table()?;
+    nodes.set_metatable(Some(lua.array_metatable()))?;
+    for (index, node) in actual.sequence_values::<Table>().enumerate() {
+        let node = node?;
+        let id = NodeKey(node.raw_get("id")?);
+        let copy = lua.create_table()?;
+        for entry in node.pairs::<String, Value>() {
+            let (field, value) = entry?;
+            if field == "binding" {
+                let Value::UserData(raw) = value else {
+                    return Err(Error::runtime(
+                        "graph node needs a native action binding",
+                    ));
+                };
+                let local = LocalControl {
+                    entity: Some(RecordId::new(id.0.clone())),
+                    key: graph_control_key(&key, &id),
+                };
+                copy.raw_set(field, bind(raw, local)?.0)?;
+            } else {
+                copy.raw_set(field, value)?;
+            }
+        }
+        nodes.raw_set(index + 1, copy)?;
+    }
+    let copy = lua.create_table()?;
+    for entry in graph.clone().pairs::<String, Value>() {
+        let (field, value) = entry?;
+        if field == "nodes" {
+            copy.raw_set(field, nodes.clone())?;
+        } else {
+            copy.raw_set(field, value)?;
+        }
+    }
+    Ok(Value::Table(copy))
 }
 
 fn declaration(lua: &Lua, module: &str) -> mlua::Result<(String, Function)> {
@@ -199,4 +290,77 @@ fn navigation(lua: &Lua) -> mlua::Result<Table> {
     )?;
     nav.set_readonly(true);
     Ok(nav)
+}
+
+#[cfg(test)]
+mod graph_tests {
+    use heiko_ui_client::{
+        PackageId,
+        plan::{GraphNode, graph_control_key},
+    };
+
+    use super::*;
+
+    const ROOT: &str = r#"
+local ui = require("heiko").ui
+return ui.root { id = "window", render = function(state, nav)
+    local a = { id = "a", label = "Open issue", x = 0.2, y = 0.5, binding = nav.run("run-a") }
+    local b = { id = "b", label = "Open issue", x = 0.8, y = 0.5, tone = "good" }
+    if state.invalid == "position" then a.x = math.huge end
+    if state.invalid == "raw" then a.binding = 1 end
+    if state.invalid == "duplicate" then a.id = "b" end
+    local edges = state.invalid == "endpoint" and { { "a", "missing" } } or { { "a", "b" } }
+    return ui.graph { key = "issues", nodes = state.reverse and { b, a } or { a, b }, edges = edges }
+end }
+"#;
+
+    #[test]
+    fn client_graph_widget_sdk_lowers_only_native_stable_actions() {
+        let root = Root::load(
+            Program::v1(
+                PackageId::new("layout"),
+                BTreeMap::from([("main".into(), ROOT.into())]),
+            ),
+            "main".into(),
+        )
+        .unwrap();
+        for reverse in [false, true] {
+            let frame = root
+                .render(&serde_json::json!({ "reverse": reverse }))
+                .unwrap();
+            let Node::Graph {
+                key, nodes, edges, ..
+            } = frame.plan.root()
+            else {
+                panic!("graph plan")
+            };
+            assert_eq!(key, &NodeKey("issues".into()));
+            assert_eq!(edges, &[[NodeKey("a".into()), NodeKey("b".into())]]);
+            let a = nodes.iter().find(|node| node.id.0 == "a").unwrap();
+            let GraphNode {
+                binding: Some(reference),
+                ..
+            } = a
+            else {
+                panic!("native graph action")
+            };
+            let local = &frame.bindings[reference];
+            assert_eq!(local.key, graph_control_key(key, &a.id));
+            assert_eq!(local.entity.as_ref().unwrap().as_str(), "a");
+            assert_eq!(
+                frame.targets[local],
+                Effect::Navigate(Route::Run {
+                    run: "run-a".into()
+                })
+            );
+            assert_eq!(frame.bindings.len(), 1);
+        }
+        for mode in ["position", "raw", "duplicate", "endpoint"] {
+            assert!(
+                root.render(&serde_json::json!({ "invalid": mode }))
+                    .is_err(),
+                "{mode} published an invalid graph"
+            );
+        }
+    }
 }

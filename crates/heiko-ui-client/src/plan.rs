@@ -57,6 +57,12 @@ pub enum Node {
         label: String,
         binding: BindingRef,
     },
+    Graph {
+        key: NodeKey,
+        height: u16,
+        nodes: Vec<GraphNode>,
+        edges: Vec<[NodeKey; 2]>,
+    },
     Mount {
         key: NodeKey,
         token: MountToken,
@@ -70,9 +76,85 @@ impl Node {
             | Self::Badge { key, .. }
             | Self::Row { key, .. }
             | Self::Stack { key, .. } => key.as_ref(),
-            Self::Button { key, .. } | Self::Mount { key, .. } => Some(key),
+            Self::Button { key, .. }
+            | Self::Graph { key, .. }
+            | Self::Mount { key, .. } => Some(key),
         }
     }
+}
+
+/// A finite position in the graph's normalized coordinate space.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(try_from = "f64", into = "f64")]
+pub struct Coordinate(f64);
+
+// The constructor and deserializer reject NaN.
+impl Eq for Coordinate {}
+
+impl TryFrom<f64> for Coordinate {
+    type Error = &'static str;
+
+    fn try_from(value: f64) -> Result<Self, Self::Error> {
+        if (0.0..=1.0).contains(&value) {
+            Ok(Self(value))
+        } else {
+            Err("graph coordinates must be finite and between zero and one")
+        }
+    }
+}
+
+impl TryFrom<f32> for Coordinate {
+    type Error = &'static str;
+
+    fn try_from(value: f32) -> Result<Self, Self::Error> {
+        Self::try_from(f64::from(value))
+    }
+}
+
+impl From<Coordinate> for f64 {
+    fn from(value: Coordinate) -> Self {
+        value.0
+    }
+}
+
+impl From<Coordinate> for f32 {
+    fn from(value: Coordinate) -> Self {
+        value.0 as f32
+    }
+}
+
+#[derive(
+    Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum GraphTone {
+    #[default]
+    Neutral,
+    Good,
+    Warn,
+    Bad,
+    Info,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct GraphNode {
+    pub id: NodeKey,
+    pub label: String,
+    pub x: Coordinate,
+    pub y: Coordinate,
+    #[serde(default)]
+    pub tone: GraphTone,
+    #[serde(default)]
+    pub focus: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub binding: Option<BindingRef>,
+}
+
+/// A graph control's identity includes the graph and the node because
+/// separate graphs can contain the same node ID.
+pub fn graph_control_key(graph: &NodeKey, node: &NodeKey) -> NodeKey {
+    NodeKey(format!("graph:{}:{}{}", graph.0.len(), graph.0, node.0))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -172,6 +254,14 @@ impl Budget {
                     self.check(child, depth + 1, &child_path)?;
                 }
             }
+            Node::Graph {
+                height,
+                nodes,
+                edges,
+                ..
+            } => {
+                self.graph(*height, nodes, edges, path)?;
+            }
             Node::Mount { token, .. } => {
                 if !self.mounts.insert(*token) {
                     return Err(error(
@@ -180,6 +270,67 @@ impl Budget {
                     ));
                 }
             }
+        }
+        Ok(())
+    }
+
+    fn graph(
+        &mut self,
+        height: u16,
+        nodes: &[GraphNode],
+        edges: &[[NodeKey; 2]],
+        path: &str,
+    ) -> Result<(), ContractError> {
+        if !(4..=40).contains(&height) {
+            return Err(error(
+                &format!("{path}.height"),
+                "graph height must be between 4 and 40",
+            ));
+        }
+        if nodes.len() > self.limits.children
+            || edges.len() > self.limits.children
+        {
+            return Err(error(path, "graph exceeds its node or edge limit"));
+        }
+        if nodes.len() > self.limits.nodes - self.nodes {
+            return Err(error(path, "plan exceeds its node limit"));
+        }
+        self.nodes += nodes.len();
+        let mut ids = BTreeSet::new();
+        for (index, node) in nodes.iter().enumerate() {
+            let at = format!("{path}.nodes[{index}]");
+            if node.id.0.trim().is_empty() || node.id.0.contains('\0') {
+                return Err(error(
+                    &format!("{at}.id"),
+                    "invalid graph node ID",
+                ));
+            }
+            if node.label.trim().is_empty() {
+                return Err(error(
+                    &format!("{at}.label"),
+                    "graph nodes need an accessible label",
+                ));
+            }
+            if !ids.insert(&node.id) {
+                return Err(error(
+                    &format!("{at}.id"),
+                    "duplicate graph node ID",
+                ));
+            }
+            self.charge(&node.id.0, &format!("{at}.id"))?;
+            self.charge(&node.label, &format!("{at}.label"))?;
+        }
+        let mut directed = BTreeSet::new();
+        for (index, [from, to]) in edges.iter().enumerate() {
+            let at = format!("{path}.edges[{index}]");
+            if !ids.contains(from) || !ids.contains(to) {
+                return Err(error(&at, "graph edge has a missing endpoint"));
+            }
+            if !directed.insert((from, to)) {
+                return Err(error(&at, "duplicate directed graph edge"));
+            }
+            self.charge(&from.0, &at)?;
+            self.charge(&to.0, &at)?;
         }
         Ok(())
     }

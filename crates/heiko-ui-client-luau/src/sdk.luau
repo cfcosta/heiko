@@ -41,6 +41,16 @@ function heiko.ui.root(spec)
 	return { point = "root", id = spec.id, render = spec.render }
 end
 
+function heiko.ui.graph(spec)
+	return {
+		piece = "graph",
+		key = spec.key,
+		height = spec.height or 16,
+		nodes = array(spec.nodes or {}),
+		edges = array(spec.edges or {}),
+	}
+end
+
 function heiko.ui.button(label, binding, key)
 	if type(binding) ~= "userdata" then
 		error("ui.button needs a native action binding", 2)

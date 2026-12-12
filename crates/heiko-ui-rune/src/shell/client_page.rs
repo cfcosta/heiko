@@ -304,7 +304,7 @@ impl Mounted {
         })
     }
 
-    fn draw(self: &Arc<Self>, compact: bool) -> El {
+    fn draw(self: &Arc<Self>, compact: bool, width: f32) -> El {
         let live = self.live.lock().expect("mounted project page");
         let frame = live.frame.as_ref().expect("initial client page");
         let page = Arc::downgrade(self);
@@ -320,6 +320,7 @@ impl Mounted {
             }),
             child: &|_| None,
             compact,
+            width,
         }
         .render(&frame.plan)
         .map(|frame| {
@@ -535,7 +536,7 @@ impl RuneShellState {
         compact: bool,
     ) -> Option<El> {
         self.mounted_client_page(plugin, page)
-            .map(|mounted| mounted.draw(compact))
+            .map(|mounted| mounted.draw(compact, self.window_size.0))
     }
 
     pub(crate) fn mounted_client_page(

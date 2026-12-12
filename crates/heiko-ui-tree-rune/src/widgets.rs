@@ -96,6 +96,34 @@ pub fn draw_graph<S: 'static>(
     palette: &Palette,
     make_click: impl Fn(&GraphNode) -> Option<Box<dyn Fn(&mut S) + 'static>>,
 ) -> El {
+    draw_graph_layout(
+        height_rems,
+        nodes,
+        edges,
+        available_width,
+        palette,
+        false,
+        |index, node, item| {
+            let item = item.key(format!("{path}:node{index}"));
+            match make_click(node) {
+                Some(click) => item
+                    .cursor(rune::Cursor::Pointer)
+                    .on_press::<S>(move |state| click(state)),
+                None => item,
+            }
+        },
+    )
+}
+
+pub(crate) fn draw_graph_layout(
+    height_rems: f32,
+    nodes: &[GraphNode],
+    edges: &[(String, String)],
+    available_width: f32,
+    palette: &Palette,
+    directed: bool,
+    decorate: impl Fn(usize, &GraphNode, El) -> El,
+) -> El {
     let height_px = height_rems.clamp(4.0, 40.0) * REM;
     let width_px = available_width.max(40.0);
 
@@ -130,19 +158,18 @@ pub fn draw_graph<S: 'static>(
     let edge_canvas = canvas_with(move |[w, h], _scale| {
         let mut shape = Shape::new();
         for edge in &lines {
-            shape = shape.stroke(
-                vec![
-                    [edge.from.0 * w, edge.from.1 * h],
-                    [edge.to.0 * w, edge.to.1 * h],
-                ],
-                size::LINE,
-                edge.color,
-            );
+            let from = [edge.from.0 * w, edge.from.1 * h];
+            let to = [edge.to.0 * w, edge.to.1 * h];
+            shape = shape.stroke(vec![from, to], size::LINE, edge.color);
+            if directed && let Some(arrow) = edge_arrow(from, to) {
+                shape = shape.stroke(arrow.to_vec(), size::LINE, edge.color);
+            }
         }
         shape
     })
     .w_full()
     .h_full()
+    .key("graph-edges")
     .absolute(0.0, 0.0);
 
     let node_w = size::GRAPH_NODE.min(width_px);
@@ -191,19 +218,13 @@ pub fn draw_graph<S: 'static>(
                     .clamp(0.0, (width_px - node_w).max(0.0));
                 let top = (cy - node_h * 0.5)
                     .clamp(0.0, (height_px - node_h).max(0.0));
-                let mut item = el()
-                    .key(format!("{path}:node{idx}"))
+                let item = el()
                     .w(node_w)
                     .h(node_h)
                     .center()
                     .absolute(left, top)
                     .child(card);
-                if let Some(click) = make_click(node) {
-                    item = item
-                        .cursor(rune::Cursor::Pointer)
-                        .on_press::<S>(move |s| click(s));
-                }
-                item
+                decorate(idx, node, item)
             });
 
     el().w_full()
@@ -212,6 +233,25 @@ pub fn draw_graph<S: 'static>(
         .clip_soft(0.0)
         .child(edge_canvas)
         .children(drawn_nodes)
+}
+
+fn edge_arrow(from: [f32; 2], to: [f32; 2]) -> Option<[[f32; 2]; 3]> {
+    let [dx, dy] = [to[0] - from[0], to[1] - from[1]];
+    let length = dx.hypot(dy);
+    if length < 1.0 {
+        return None;
+    }
+    let [ux, uy] = [dx / length, dy / length];
+    let tip = [
+        (from[0] + to[0]) * 0.5 + ux * 4.0,
+        (from[1] + to[1]) * 0.5 + uy * 4.0,
+    ];
+    let tail = [tip[0] - ux * 8.0, tip[1] - uy * 8.0];
+    Some([
+        [tail[0] - uy * 4.0, tail[1] + ux * 4.0],
+        tip,
+        [tail[0] + uy * 4.0, tail[1] - ux * 4.0],
+    ])
 }
 
 /// Renders a crisp QR-style finder + data matrix box bounded to `available_width`.
