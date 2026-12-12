@@ -71,7 +71,7 @@ options:
   --allow-no-tests    test: exit 0 even when a filter or replay matches no tests
   --verbose           test: every test, also under packages that pass
   --bless             test: write the fixtures the tests make
-  --watch             test: run again each time a package changes
+  --watch             test: rerun after edits, preview: reload valid edits
   --jobs <n>          test: run n tests at once, else one a core
   --in <dir>          new: the folder to write it in, else the one it is run in
   --built-in          new: one of heiko's own, in the checkout's plugins/
@@ -266,9 +266,6 @@ fn parse(args: &[String]) -> Result<Cli, String> {
         if preview.click.is_some() && !preview.headless {
             return Err("--click requires --headless".to_owned());
         }
-        if asked.watch {
-            return Err("preview does not accept --watch".to_owned());
-        }
     } else if preview.fixture.is_some()
         || preview.viewport.is_some()
         || preview.connection.is_some()
@@ -319,6 +316,7 @@ fn main() -> ExitCode {
             options.connection.unwrap_or_default(),
             options.headless,
             options.click,
+            asked.watch,
         ) {
             Ok(()) => ExitCode::SUCCESS,
             Err(error) => {

@@ -52,6 +52,7 @@ pub struct Mounted {
 
 struct Live {
     frame: Option<Frame>,
+    active: bool,
     bindings: Registry<Target>,
     dispatcher: Dispatcher,
 }
@@ -106,6 +107,7 @@ impl Mounted {
             mount,
             live: Mutex::new(Live {
                 frame: None,
+                active: true,
                 bindings,
                 dispatcher: Dispatcher::default(),
             }),
@@ -143,6 +145,35 @@ impl Mounted {
         let mut live = self.live.lock().expect("mounted project page");
         let _ = live.bindings.paint(self.mount, []);
         live.frame = None;
+    }
+
+    /// Leaves the last rendered plan available while disabling all its actions.
+    pub fn disarm(&self) {
+        self.live.lock().expect("mounted project page").active = false;
+    }
+
+    /// Captures the same action a painted native control will send on press.
+    pub fn capture_press(
+        self: &Arc<Self>,
+        record: &RecordId,
+        key: &str,
+    ) -> Option<impl FnOnce(&mut RuneShellState) + use<>> {
+        let local = LocalControl {
+            entity: Some(record.clone()),
+            key: NodeKey(key.to_owned()),
+        };
+        let handle = self
+            .live
+            .lock()
+            .expect("mounted project page")
+            .bindings
+            .handle(self.mount, &local)?;
+        let page = Arc::downgrade(self);
+        Some(move |state: &mut RuneShellState| {
+            if let Some(page) = page.upgrade() {
+                page.press(state, handle);
+            }
+        })
     }
 
     pub fn publish(&self, read: &ReadState) -> Result<(), String> {
@@ -258,7 +289,10 @@ impl Mounted {
             compact,
         }
         .render(&frame.plan)
-        .map(|frame| frame.view.key("client-project-page").w_full().h_full())
+        .map(|frame| {
+            let body = frame.view.key("client-project-page").w_full().h_full();
+            if live.active { body } else { body.inert() }
+        })
         .unwrap_or_else(text)
     }
 
@@ -283,6 +317,9 @@ impl Mounted {
             return;
         };
         let mut live = self.live.lock().expect("mounted project page");
+        if !live.active {
+            return;
+        }
         let Live {
             dispatcher,
             bindings,
@@ -317,6 +354,34 @@ impl Mounted {
 }
 
 impl RuneShellState {
+    /// Swaps two checked versions at the same visual position.
+    pub fn replace_client_page(
+        &mut self,
+        before: &Arc<Mounted>,
+        after: Arc<Mounted>,
+    ) -> Result<(), String> {
+        let address = before.address();
+        if address != after.address() {
+            return Err(
+                "the replacement is a different project page".to_owned()
+            );
+        }
+        let Some(current) =
+            self.client_pages.get_mut(&(address.package, address.page))
+        else {
+            return Err(
+                "the previous project page is no longer mounted".to_owned()
+            );
+        };
+        if !Arc::ptr_eq(current, before) {
+            return Err(
+                "the previous project page has already changed".to_owned()
+            );
+        }
+        before.disarm();
+        *current = after;
+        Ok(())
+    }
     fn paired_client_page(&self, scope: &ClientScope) -> Option<&Arc<Mounted>> {
         self.with_workspace(|workspace| {
             let Route::Plugin { plugin, page, .. } = workspace.route() else {
@@ -408,6 +473,10 @@ impl RuneShellState {
 
     pub fn take_client_submissions(&mut self) -> Vec<Submission> {
         std::mem::take(&mut self.client_submissions)
+    }
+
+    pub fn pending_client_submissions(&self) -> &[Submission] {
+        &self.client_submissions
     }
 
     pub(crate) fn draw_client_page(

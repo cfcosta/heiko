@@ -71,6 +71,37 @@ impl Package {
             .ok_or("no client declaration")?;
         let entry = module_name(&client.entry)?;
         let package = PackageId::new(files.manifest.name.clone());
+        let pins = Self::declared_pins(files, folder)?;
+        let sources = client_import_graph::resolve(files)?.client.sources;
+        let mut modules = BTreeMap::new();
+        for (path, bytes) in files.to_paths() {
+            if sources.contains(&path) {
+                modules.insert(
+                    module_name(&path)?,
+                    String::from_utf8(bytes)
+                        .map_err(|error| error.to_string())?,
+                );
+            }
+        }
+        Ok(Self {
+            loaded: loaded.cloned(),
+            program: Program::v1(package, modules),
+            module: entry,
+            pins,
+        })
+    }
+
+    /// Resolves the approvals independently of the executable source graph.
+    pub fn declared_pins(
+        files: &Files,
+        folder: &Path,
+    ) -> Result<BTreeMap<String, PublicPin>, String> {
+        let client = files
+            .manifest
+            .client
+            .as_ref()
+            .ok_or("no client declaration")?;
+        let package = PackageId::new(files.manifest.name.clone());
         let lock = folder.join(PIN_FILE);
         let pins = if lock.try_exists().map_err(|error| error.to_string())? {
             SchemaPins::load(&lock, &client.imports)?
@@ -107,23 +138,11 @@ impl Package {
                 })
                 .collect()
         };
-        let sources = client_import_graph::resolve(files)?.client.sources;
-        let mut modules = BTreeMap::new();
-        for (path, bytes) in files.to_paths() {
-            if sources.contains(&path) {
-                modules.insert(
-                    module_name(&path)?,
-                    String::from_utf8(bytes)
-                        .map_err(|error| error.to_string())?,
-                );
-            }
-        }
-        Ok(Self {
-            loaded: loaded.cloned(),
-            program: Program::v1(package, modules),
-            module: entry,
-            pins,
-        })
+        Ok(pins)
+    }
+
+    pub fn pins(&self) -> &BTreeMap<String, PublicPin> {
+        &self.pins
     }
 
     pub fn source(&self) -> Result<ListPage, String> {
@@ -322,7 +341,7 @@ fn module_name(path: &str) -> Result<String, String> {
         .to_owned())
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Spec {
     pub project: String,
@@ -336,7 +355,7 @@ pub struct Spec {
     pub commands: BTreeMap<String, BTreeMap<String, BTreeMap<String, Value>>>,
 }
 
-#[derive(Debug, Clone, Copy, Default, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Scripted {
     #[default]

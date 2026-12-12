@@ -24,6 +24,10 @@ tokio-util.workspace = true
 
 tempfile.workspace = true
 
+[dev-dependencies]
+heiko-ui-rune.workspace = true
+rune.workspace = true
+
 [[test]]
 name = "tests"
 path = "tests/main.rs"

@@ -114,6 +114,8 @@ impl<S: 'static, T: Eq> Draw<'_, S, T> {
                 el().key(id)
                     .role("button")
                     .label(label.clone())
+                    .focusable(true)
+                    .press_on_return()
                     .cursor(Cursor::Pointer)
                     .min_h(if self.compact {
                         size::BUTTON_TOUCH

@@ -1,6 +1,6 @@
 //! An authoring window backed by disposable project records.
 
-use std::{cell::RefCell, sync::Arc};
+use std::{cell::RefCell, collections::BTreeMap, sync::Arc, time::Duration};
 
 use heiko_luau_plugins_host::client_fixture::{
     Fixture,
@@ -8,18 +8,50 @@ use heiko_luau_plugins_host::client_fixture::{
     Scripted,
     Spec,
 };
-use heiko_ui_client::operation::Outcome;
-use heiko_ui_kit_rune::assets::with_heiko_fonts;
+use heiko_ui_client::{
+    PackageId,
+    operation::{Frozen, Outcome},
+    resolve::PublicPin,
+};
+use heiko_ui_kit_rune::{
+    assets::with_heiko_fonts,
+    theme::{Theme, Type, sp, text_style},
+};
 use heiko_ui_rune::{
     RuneScreenRunner,
     RuneShellState,
     shell::{client_page::Mounted, root::Choice},
 };
-use rune::{App, AppSpec, Chrome, Tx};
+use rune::{App, AppSpec, Chrome, Cx, El, Tx, el, text};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use super::client_fixture::mount_shell;
+
+pub const WATCH_INTERVAL: Duration = Duration::from_millis(200);
+
+pub struct Approval {
+    pub package: PackageId,
+    pub project: String,
+    pub pins: BTreeMap<String, PublicPin>,
+}
+
+pub struct Reload {
+    pub still_approved: bool,
+    pub candidate: Result<(Package, Spec), String>,
+}
+
+pub type Watch = Box<dyn FnMut(&Approval) -> Option<Reload>>;
+
+impl Approval {
+    fn of(package: &Package, spec: &Spec) -> Self {
+        Self {
+            package: package.origin().package,
+            project: spec.project.clone(),
+            pins: package.pins().clone(),
+        }
+    }
+}
 
 #[derive(
     Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize,
@@ -54,10 +86,34 @@ pub struct Preview {
     runtime: tokio::runtime::Runtime,
     fixture: Fixture,
     mounted: Arc<Mounted>,
+    approval: Approval,
+    spec: Spec,
+    diagnostic: Option<String>,
+    approved: bool,
+    generation: u64,
+    window_key: u64,
+    watch: Option<Watch>,
+    checked: Option<f64>,
     connection: Connection,
     reads: usize,
     commands: usize,
     writes: usize,
+}
+
+fn shell(
+    mounted: &Arc<Mounted>,
+    project: &str,
+    viewport: (f32, f32),
+    connection: Connection,
+) -> Result<RuneShellState, String> {
+    let root = format!(
+        r#"local ui = require("heiko").ui
+return ui.root {{ id = "root", render = function(_, _, body)
+    return ui.stack({{ui.text("{}"), body}})
+end }}"#,
+        connection.label()
+    );
+    mount_shell(mounted, project, viewport, "heiko-preview", root)
 }
 
 impl Preview {
@@ -71,6 +127,7 @@ impl Preview {
             .enable_all()
             .build()
             .map_err(|error| error.to_string())?;
+        let original = spec.clone();
         package.set_connection(&mut spec, connection.fixtures());
         let fixture = runtime.block_on(package.seed(spec))?;
         let source = package.source()?;
@@ -82,24 +139,19 @@ impl Preview {
         )?;
         let read = runtime.block_on(fixture.read(mounted.query()))?;
         mounted.publish(&read)?;
-        let root = format!(
-            r#"local ui = require("heiko").ui
-return ui.root {{ id = "root", render = function(_, _, body)
-    return ui.stack({{ui.text("{}"), body}})
-end }}"#,
-            connection.label()
-        );
-        let state = mount_shell(
-            &mounted,
-            fixture.project(),
-            viewport,
-            "heiko-preview",
-            root,
-        )?;
+        let state = shell(&mounted, fixture.project(), viewport, connection)?;
         let preview = Self {
             runtime,
             fixture,
             mounted,
+            approval: Approval::of(package, &original),
+            spec: original,
+            diagnostic: None,
+            approved: true,
+            generation: 1,
+            window_key: 1,
+            watch: None,
+            checked: None,
             connection,
             reads: 1,
             commands: 0,
@@ -108,9 +160,143 @@ end }}"#,
         Ok((preview, state))
     }
 
-    fn dispatch(&mut self, state: &mut RuneShellState) -> Result<bool, String> {
+    pub fn mounted(&self) -> &Arc<Mounted> {
+        &self.mounted
+    }
+
+    pub fn diagnostic(&self) -> Option<&str> {
+        self.diagnostic.as_deref()
+    }
+
+    pub fn with_watch(mut self, watch: Watch) -> Self {
+        self.watch = Some(watch);
+        self
+    }
+
+    /// Runs before the next frame commits. A bad edit leaves the previous
+    /// view intact, with its actions disabled if the old approval was withdrawn.
+    pub fn reload(
+        &mut self,
+        state: &mut RuneShellState,
+        reload: Reload,
+    ) -> Vec<Frozen> {
+        if !reload.still_approved {
+            self.approved = false;
+            self.mounted.disarm();
+        }
+        let (accepted, dispatch_error) = match self.dispatch(state) {
+            Ok(accepted) => (accepted, None),
+            Err(error) => (Vec::new(), Some(error)),
+        };
+        self.diagnostic = reload
+            .candidate
+            .and_then(|(package, spec)| self.replace(state, &package, spec))
+            .err()
+            .or(dispatch_error);
+        accepted
+    }
+
+    fn replace(
+        &mut self,
+        state: &mut RuneShellState,
+        package: &Package,
+        spec: Spec,
+    ) -> Result<(), String> {
+        let next = self
+            .generation
+            .checked_add(1)
+            .ok_or("preview generation exhausted")?;
+        let source = package.source()?;
+        let compatible = self.approved
+            && self.spec == spec
+            && self.approval.package == package.origin().package
+            && self.approval.pins == *package.pins()
+            && self.mounted.address() == source.page().address();
+        let fixture = if compatible {
+            None
+        } else {
+            let mut preview_spec = spec.clone();
+            package
+                .set_connection(&mut preview_spec, self.connection.fixtures());
+            Some(self.runtime.block_on(package.seed(preview_spec))?)
+        };
+        let active_fixture = fixture.as_ref().unwrap_or(&self.fixture);
+        let viewport = state.window_size;
+        let mounted = Mounted::new(
+            source,
+            active_fixture.origin(),
+            active_fixture.project().to_owned(),
+            if compatible { self.window_key } else { next },
+        )?;
+        let read = self
+            .runtime
+            .block_on(active_fixture.read(mounted.query()))?;
+        mounted.publish(&read)?;
+        let replacement = shell(
+            &mounted,
+            active_fixture.project(),
+            viewport,
+            self.connection,
+        )?;
+        let candidate = RuneScreenRunner::new(replacement, viewport);
+        if !candidate
+            .elements()
+            .iter()
+            .any(|el| el.key.as_deref() == Some("client-project-page"))
+        {
+            return Err(
+                "the updated project page did not render in Rune".to_owned()
+            );
+        }
+        if let Some(fixture) = fixture {
+            self.mounted.disarm();
+            *state = candidate.state().clone();
+            self.fixture = fixture;
+            self.window_key = next;
+        } else {
+            state.replace_client_page(&self.mounted, mounted.clone())?;
+        }
+        self.generation = next;
+        self.reads += 1;
+        self.approval = Approval::of(package, &spec);
+        self.spec = spec;
+        self.mounted = mounted;
+        self.approved = true;
+        Ok(())
+    }
+
+    fn poll(&mut self, state: &mut RuneShellState, now: f64) -> bool {
+        if let Some(watch) = self.watch.as_mut()
+            && self
+                .checked
+                .is_none_or(|last| now - last >= WATCH_INTERVAL.as_secs_f64())
+        {
+            self.checked = Some(now);
+            if let Some(reload) = watch(&self.approval) {
+                self.reload(state, reload);
+                return true;
+            }
+        }
+        match self.dispatch(state) {
+            Ok(accepted) => !accepted.is_empty(),
+            Err(error) => {
+                self.diagnostic = Some(error);
+                true
+            }
+        }
+    }
+
+    fn dispatch(
+        &mut self,
+        state: &mut RuneShellState,
+    ) -> Result<Vec<Frozen>, String> {
         let submissions = state.take_client_submissions();
-        let changed = !submissions.is_empty();
+        if !self.approved && !submissions.is_empty() {
+            return Err(
+                "the previous fixture approval was withdrawn".to_owned()
+            );
+        }
+        let mut accepted = Vec::with_capacity(submissions.len());
         for submission in submissions {
             let id = submission.operation.request().id;
             self.mounted.finish(id);
@@ -138,8 +324,9 @@ end }}"#,
                 .block_on(self.fixture.read(self.mounted.query()))?;
             self.reads += 1;
             self.mounted.publish(&read)?;
+            accepted.push(submission.operation);
         }
-        Ok(changed)
+        Ok(accepted)
     }
 
     pub fn headless(
@@ -148,10 +335,23 @@ end }}"#,
         viewport: (f32, f32),
         click: Option<(f32, f32)>,
     ) -> Result<Value, String> {
+        let (runner, initial) = self.headless_frame(state, viewport, click)?;
+        if self.watch.is_some() {
+            return self.headless_watch(runner, viewport, initial);
+        }
+        Ok(initial)
+    }
+
+    fn headless_frame(
+        &mut self,
+        state: RuneShellState,
+        viewport: (f32, f32),
+        click: Option<(f32, f32)>,
+    ) -> Result<(RuneScreenRunner, Value), String> {
         let mut runner = RuneScreenRunner::new(state, viewport);
         if let Some((x, y)) = click {
             runner.click_xy(x, y);
-            if !self.dispatch(runner.state_mut())? {
+            if self.dispatch(runner.state_mut())?.is_empty() {
                 return Err(
                     "there is no active fixture control at the click point"
                         .to_owned(),
@@ -160,6 +360,40 @@ end }}"#,
             runner.invalidate();
             runner.settle();
         }
+        let report = self.report(&runner, viewport)?;
+        Ok((runner, report))
+    }
+
+    fn headless_watch(
+        &mut self,
+        mut runner: RuneScreenRunner,
+        viewport: (f32, f32),
+        initial: Value,
+    ) -> Result<Value, String> {
+        use std::io::Write as _;
+        let clock = std::time::Instant::now();
+        let mut out = std::io::stdout().lock();
+        writeln!(out, "{initial}")
+            .and_then(|_| out.flush())
+            .map_err(|error| error.to_string())?;
+        loop {
+            std::thread::sleep(WATCH_INTERVAL);
+            if self.poll(runner.state_mut(), clock.elapsed().as_secs_f64()) {
+                runner.invalidate();
+                runner.settle();
+                let report = self.report(&runner, viewport)?;
+                writeln!(out, "{report}")
+                    .and_then(|_| out.flush())
+                    .map_err(|error| error.to_string())?;
+            }
+        }
+    }
+
+    fn report(
+        &self,
+        runner: &RuneScreenRunner,
+        viewport: (f32, f32),
+    ) -> Result<Value, String> {
         let Choice::Installed(root) = runner.root() else {
             return Err("a preview must use its local root".to_owned());
         };
@@ -183,6 +417,8 @@ end }}"#,
                 "id": self.mounted.address().page.as_str(),
             },
             "connection": self.connection,
+            "generation": self.generation,
+            "diagnostic": self.diagnostic,
             "viewport": [viewport.0, viewport.1],
             "fixture": { "reads": self.reads, "commands": self.commands, "writes": self.writes },
             "elements": elements,
@@ -202,7 +438,7 @@ end }}"#,
                 "Heiko layout preview",
                 viewport,
                 || unreachable!("preview is supplied by the CLI"),
-                heiko_ui_rune::view,
+                view,
             )
         });
         let result = App::new(spec)
@@ -222,18 +458,50 @@ thread_local! {
     static SESSION: RefCell<Option<Preview>> = const { RefCell::new(None) };
 }
 
-fn poll(state: &mut RuneShellState, _now: f64, _tx: &mut Tx) -> bool {
+fn view(state: &RuneShellState, cx: &mut Cx<RuneShellState>) -> El {
+    let viewport = cx.window_size();
+    let body = heiko_ui_rune::view(state, cx);
+    SESSION.with(|slot| {
+        let slot = slot.borrow();
+        let Some(session) = slot.as_ref() else {
+            return body;
+        };
+        let mut frame = el()
+            .key(format!("preview-window-{}", session.window_key))
+            .w_full()
+            .h_full()
+            .child(body);
+        if let Some(diagnostic) = session.diagnostic() {
+            let theme = Theme::heiko();
+            frame = frame.child(
+                el().key("preview-diagnostic")
+                    .absolute(sp(3.0), sp(3.0))
+                    .max_w(viewport.0 - sp(6.0))
+                    .padding(sp(3.0))
+                    .fill(theme.card)
+                    .border(1.0, theme.red_border)
+                    .inert()
+                    .child(
+                        text(diagnostic)
+                            .font(text_style(Type::BODY))
+                            .color(theme.text)
+                            .wrap_anywhere(),
+                    ),
+            );
+        }
+        frame
+    })
+}
+
+fn poll(state: &mut RuneShellState, now: f64, tx: &mut Tx) -> bool {
     SESSION.with(|slot| {
         let mut slot = slot.borrow_mut();
         let Some(session) = slot.as_mut() else {
             return false;
         };
-        match session.dispatch(state) {
-            Ok(changed) => changed,
-            Err(error) => {
-                eprintln!("heiko-plugin preview: {error}");
-                true
-            }
+        if session.watch.is_some() {
+            tx.wake_after(WATCH_INTERVAL);
         }
+        session.poll(state, now)
     })
 }
