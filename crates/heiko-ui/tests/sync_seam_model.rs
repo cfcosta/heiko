@@ -336,7 +336,9 @@ impl SyncSeamHarness {
             return false;
         }
         self.log("phone save retry timer");
-        let step = self.phone_machine.handle(MachineEvent::OutboxRetryReady);
+        let step = self.phone_machine.handle(MachineEvent::OutboxRetryReady {
+            generation: self.phone_machine.save_retry_generation(),
+        });
         self.process_machine_step(step);
         true
     }

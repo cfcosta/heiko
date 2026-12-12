@@ -150,6 +150,10 @@ pub struct Operations {
 }
 
 impl Operations {
+    pub fn discard(&mut self, id: OperationId) {
+        self.pending.remove(&id);
+    }
+
     pub fn states(&self) -> impl Iterator<Item = (OperationId, &Pending)> {
         self.pending.iter().map(|(id, state)| (*id, state))
     }

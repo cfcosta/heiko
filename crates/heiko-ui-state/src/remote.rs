@@ -425,6 +425,9 @@ mod tests {
             operation: &Frozen,
         ) -> MachineStep {
             machine.handle(MachineEvent::ClientSubmit {
+                scope: ClientScope::from(
+                    machine.credentials().expect("paired fixture"),
+                ),
                 package: PackageId::new("layout"),
                 operation: operation.clone(),
             })
@@ -534,7 +537,9 @@ mod tests {
             });
             assert!(wire(&stale).is_empty());
             assert_eq!(machine.durability().durable_last(), 0);
-            let retry = machine.handle(MachineEvent::OutboxRetryReady);
+            let retry = machine.handle(MachineEvent::OutboxRetryReady {
+                generation: machine.save_retry_generation(),
+            });
             let [(retry_id, ref retry_snapshot)] = saves(&retry)[..] else {
                 panic!("retry saves both commands");
             };
@@ -1265,7 +1270,9 @@ mod tests {
             result: Err("disk full".into()),
         });
         assert_eq!(machine.durability().failures(), 1);
-        let retry = machine.handle(MachineEvent::OutboxRetryReady);
+        let retry = machine.handle(MachineEvent::OutboxRetryReady {
+            generation: machine.save_retry_generation(),
+        });
         let [(s2, _)] = saves(&retry)[..] else {
             panic!("retry writes again: {retry:?}");
         };
@@ -1277,7 +1284,11 @@ mod tests {
         assert_eq!(sent(&ok), vec![(1, 1)]);
         assert_eq!(machine.durability().failures(), 0);
         assert!(
-            machine.handle(MachineEvent::OutboxRetryReady).is_empty(),
+            machine
+                .handle(MachineEvent::OutboxRetryReady {
+                    generation: machine.save_retry_generation()
+                })
+                .is_empty(),
             "a retry with nothing failed writes nothing"
         );
     }
@@ -1475,7 +1486,9 @@ mod tests {
                 DurableOp::Reconnect => world.reconnect(),
                 DurableOp::RetryTimer => {
                     let step =
-                        world.machine.handle(MachineEvent::OutboxRetryReady);
+                        world.machine.handle(MachineEvent::OutboxRetryReady {
+                            generation: world.machine.save_retry_generation(),
+                        });
                     world.absorb(step);
                 }
                 DurableOp::Restart => {
@@ -1512,7 +1525,9 @@ mod tests {
 
         // Faults stop: every write succeeds, the host ACKs what it got.
         for _ in 0..4 {
-            let step = world.machine.handle(MachineEvent::OutboxRetryReady);
+            let step = world.machine.handle(MachineEvent::OutboxRetryReady {
+                generation: world.machine.save_retry_generation(),
+            });
             world.absorb(step);
             while !world.queued.is_empty() {
                 world.complete(false, true);

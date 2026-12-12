@@ -16,7 +16,8 @@ use std::{
 };
 
 use heiko_agent::tool::RunId as AgentRunId;
-use heiko_remote::PairingCode;
+use heiko_remote::{PairingCode, outbox::ClientScope};
+use heiko_ui_client::operation::OperationId;
 use heiko_ui_kit_rune::assets::with_heiko_fonts;
 use heiko_ui_plugin::ProjectId;
 use heiko_ui_rune::{
@@ -29,6 +30,7 @@ use heiko_ui_rune::{
     view,
 };
 use heiko_ui_state::{
+    client_operations::State as ClientOperationState,
     models::ModelChoice,
     pairing::{PairRequest, PairStep, PairingUpdate},
     phones::PhoneUp,
@@ -67,6 +69,7 @@ pub struct PhoneRuneState {
     pub connection_status: String,
     pub last_scanned_code: Option<String>,
     pub last_alert: Option<(String, String)>,
+    client_scope: Option<ClientScope>,
     pending_ups: Vec<PhoneUp>,
     remote: Option<PhoneRemote>,
 }
@@ -89,6 +92,7 @@ impl PhoneRuneState {
             connection_status: "Not paired".to_owned(),
             last_scanned_code: None,
             last_alert: None,
+            client_scope: None,
             pending_ups: Vec::new(),
             remote: None,
         }
@@ -108,6 +112,7 @@ impl PhoneRuneState {
             connection_status: "Connected".to_owned(),
             last_scanned_code: None,
             last_alert: None,
+            client_scope: None,
             pending_ups: Vec::new(),
             remote: None,
         }
@@ -215,6 +220,13 @@ impl PhoneRuneState {
         if let Some(remote) = &self.remote {
             remote.events_tx.forget();
         }
+    }
+
+    pub fn client_operation_state(
+        &self,
+        id: OperationId,
+    ) -> Option<&ClientOperationState> {
+        self.shell.client_operations.get(&id)
     }
 
     /// Drains any outbound anti-entropy [`PhoneUp`] requests produced while
@@ -330,6 +342,32 @@ impl PhoneRuneState {
             }
             RemoteOut::Alert { title, message } => {
                 self.last_alert = Some((title, message));
+            }
+            RemoteOut::ClientScopeChanged(scope) => {
+                self.client_scope = scope;
+                self.shell.client_operations.clear();
+            }
+            RemoteOut::ClientOperation {
+                origin,
+                operation,
+                state,
+                ..
+            } => {
+                if !self.client_scope.as_ref().is_some_and(|scope| {
+                    scope.host.to_string() == origin.host
+                        && scope.pairing == origin.principal
+                }) {
+                    return false;
+                }
+                self.shell.client_operations.insert(operation, state);
+            }
+            RemoteOut::ClientOperationDiscarded { scope, operation } => {
+                return self.client_scope.as_ref() == Some(&scope)
+                    && self
+                        .shell
+                        .client_operations
+                        .remove(&operation)
+                        .is_some();
             }
             _ => return false,
         }
@@ -2135,3 +2173,6 @@ mod tests {
         restarted.stop();
     }
 }
+
+#[cfg(test)]
+mod client_scope_tests;

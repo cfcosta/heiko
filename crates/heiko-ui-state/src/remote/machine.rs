@@ -329,6 +329,7 @@ pub enum MachineEvent {
     SendUp(PhoneUp),
     /// A command captured by the native client activation gate.
     ClientSubmit {
+        scope: ClientScope,
         package: PackageId,
         operation: Frozen,
     },
@@ -400,7 +401,9 @@ pub enum MachineEvent {
         result: Result<(), String>,
     },
     /// The timer of [`DriverCommand::WaitSaveRetry`] expired.
-    OutboxRetryReady,
+    OutboxRetryReady {
+        generation: u64,
+    },
 }
 
 /// Toolkit-free updates emitted by [`RemoteMachine`] and [`super::drive`] to an
@@ -456,12 +459,20 @@ pub enum RemoteOut {
     /// coalesced background persistence to `replica.cbor`.
     PersistReplica,
     /// User-facing alert dialog (`title`, `message`).
-    Alert { title: String, message: String },
+    Alert {
+        title: String,
+        message: String,
+    },
     ClientOperation {
         origin: Origin,
         project: String,
         operation: OperationId,
         state: OperationState,
+    },
+    ClientScopeChanged(Option<ClientScope>),
+    ClientOperationDiscarded {
+        scope: ClientScope,
+        operation: OperationId,
     },
 }
 
@@ -515,7 +526,7 @@ pub enum DriverCommand {
     SendUps { conn_id: u64, ups: Vec<Up> },
     /// Schedule [`MachineEvent::OutboxRetryReady`] after `delay`, to write
     /// the outbox again after a failed save.
-    WaitSaveRetry { delay: Duration },
+    WaitSaveRetry { generation: u64, delay: Duration },
     WaitClientLookup {
         conn_id: u64,
         token: u64,
@@ -1471,6 +1482,7 @@ pub struct OutboxDurability {
     failures: u32,
     /// A [`DriverCommand::WaitSaveRetry`] timer is running.
     retry_waiting: bool,
+    retry_generation: u64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1699,6 +1711,10 @@ impl RemoteMachine {
         &self.durability
     }
 
+    pub fn save_retry_generation(&self) -> u64 {
+        self.durability.retry_generation
+    }
+
     /// Active paired [`Credentials`], if paired.
     pub fn credentials(&self) -> Option<&Credentials> {
         match self.session.state() {
@@ -1863,7 +1879,25 @@ impl RemoteMachine {
                         self.run_session(&SessionInput::Retry, &mut step);
                     }
                     PairRequest::Discard(id) => {
-                        if self.outbox.discard(id) {
+                        if let Some(scope) = self.operations_scope.clone()
+                            && let Some(operation) =
+                                self.outbox.discard_client_delivery(&scope, id)
+                        {
+                            self.operations.discard(operation);
+                            self.lookup.discard(operation);
+                            if let Some(saved) =
+                                &mut self.durability.saved_terminal
+                            {
+                                saved.pending.remove(&operation);
+                            }
+                            self.request_save(&mut step);
+                            step.outs.push(
+                                RemoteOut::ClientOperationDiscarded {
+                                    scope,
+                                    operation,
+                                },
+                            );
+                        } else if self.outbox.discard(id) {
                             self.request_save(&mut step);
                         }
                         step.outs.push(unsent_changed());
@@ -1886,7 +1920,14 @@ impl RemoteMachine {
                 let emit_unsent = !up.is_ephemeral();
                 self.queue_up(up, emit_unsent, &mut step);
             }
-            MachineEvent::ClientSubmit { package, operation } => {
+            MachineEvent::ClientSubmit {
+                scope,
+                package,
+                operation,
+            } => {
+                if self.operations_scope.as_ref() != Some(&scope) {
+                    return step;
+                }
                 if let Err(reason) =
                     self.queue_client(package, operation, &mut step)
                 {
@@ -2007,7 +2048,10 @@ impl RemoteMachine {
             MachineEvent::OutboxSaved { save, result } => {
                 self.on_saved(save, result, &mut step);
             }
-            MachineEvent::OutboxRetryReady => {
+            MachineEvent::OutboxRetryReady { generation } => {
+                if generation != self.durability.retry_generation {
+                    return step;
+                }
                 self.durability.retry_waiting = false;
                 if self.durability.failures > 0
                     && self.durability.in_flight.is_empty()
@@ -2028,6 +2072,10 @@ impl RemoteMachine {
         let scope = self.credentials().map(ClientScope::from);
         if self.operations_scope != scope {
             self.operations = Operations::default();
+            self.durability.retry_generation += 1;
+            self.durability.failures = 0;
+            self.durability.retry_waiting = false;
+            step.outs.push(RemoteOut::ClientScopeChanged(scope.clone()));
             self.operations_scope = scope;
         }
         let Some(scope) = &self.operations_scope else {
@@ -2247,15 +2295,16 @@ impl RemoteMachine {
             return;
         };
         self.durability.in_flight.retain(|id, _| *id > save);
+        if saved.terminal.as_ref().map(|point| &point.scope)
+            != self.operations_scope.as_ref()
+        {
+            return;
+        }
         match result {
             Ok(()) => {
                 self.durability.durable_last =
                     self.durability.durable_last.max(saved.last);
-                if saved.terminal.as_ref().map(|point| &point.scope)
-                    == self.operations_scope.as_ref()
-                {
-                    self.durability.saved_terminal = saved.terminal;
-                }
+                self.durability.saved_terminal = saved.terminal;
                 self.durability.failures = 0;
             }
             Err(error) => {
@@ -2272,6 +2321,7 @@ impl RemoteMachine {
                 if !self.durability.retry_waiting {
                     self.durability.retry_waiting = true;
                     step.commands.push(DriverCommand::WaitSaveRetry {
+                        generation: self.durability.retry_generation,
                         delay: retry_backoff(self.durability.failures),
                     });
                 }

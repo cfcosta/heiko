@@ -10,7 +10,7 @@
 //! computer never lose or duplicate requests (ADR 0072).
 
 use std::{
-    collections::{BTreeMap, VecDeque},
+    collections::{BTreeMap, BTreeSet, VecDeque},
     io,
     path::Path,
 };
@@ -19,6 +19,7 @@ use heiko_crdt::{
     canonical,
     dot::{Dot, DotContext, ReplicaId},
 };
+use heiko_ui_client::operation::OperationId;
 use serde::{Deserialize, Serialize};
 
 use crate::wire::{Payload, Up};
@@ -54,6 +55,8 @@ pub struct Outbox {
     client_services_version: Option<u32>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     client_operations: BTreeMap<u64, PendingClientOperation>,
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    discarded_client_operations: BTreeSet<OperationId>,
 }
 
 impl Outbox {
@@ -77,6 +80,7 @@ impl Outbox {
             target_pairing: None,
             client_services_version: None,
             client_operations: BTreeMap::new(),
+            discarded_client_operations: BTreeSet::new(),
         }
     }
 

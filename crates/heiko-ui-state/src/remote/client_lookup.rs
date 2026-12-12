@@ -170,4 +170,9 @@ impl Lookups {
     pub fn terminal(&mut self, id: OperationId, work: Work) {
         self.attempts.remove(&(id, work));
     }
+
+    pub fn discard(&mut self, id: OperationId) {
+        self.attempts.retain(|(operation, _), _| *operation != id);
+        self.asked.retain(|_, ticket| ticket.id != id);
+    }
 }

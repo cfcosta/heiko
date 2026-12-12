@@ -151,6 +151,8 @@ impl HeadlessWorkspace {
             | RemoteOut::StartPairing(_)
             | RemoteOut::NavigateBack
             | RemoteOut::ClientOperation { .. }
+            | RemoteOut::ClientScopeChanged(_)
+            | RemoteOut::ClientOperationDiscarded { .. }
             | RemoteOut::Alert { .. }) => {
                 RemoteApplied::of(ReplicaOutcome::Frontend(Box::new(out)))
             }

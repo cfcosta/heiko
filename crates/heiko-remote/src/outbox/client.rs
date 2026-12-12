@@ -35,6 +35,8 @@ pub enum QueueClientError {
     WrongScope,
     #[error("this operation ID already has a different payload")]
     ChangedPayload,
+    #[error("this operation was discarded")]
+    Discarded,
     #[error("an operation could not be encoded")]
     Encoding,
     #[error("the outbox has no unused delivery number")]
@@ -128,8 +130,10 @@ impl Outbox {
     pub fn clear_client_scope(&mut self) -> bool {
         self.target_pairing = None;
         let changed = self.client_services_version.take().is_some()
-            || !self.client_operations.is_empty();
+            || !self.client_operations.is_empty()
+            || !self.discarded_client_operations.is_empty();
         self.client_operations.clear();
+        self.discarded_client_operations.clear();
         changed
     }
 
@@ -162,6 +166,19 @@ impl Outbox {
         self.client_operations.contains_key(&id)
     }
 
+    pub fn discard_client_delivery(
+        &mut self,
+        scope: &ClientScope,
+        delivery: u64,
+    ) -> Option<OperationId> {
+        if !self.matches_client_scope(scope) {
+            return None;
+        }
+        let record = self.client_operations.remove(&delivery)?;
+        self.discarded_client_operations.insert(record.id);
+        Some(record.id)
+    }
+
     pub fn client_operations<'a>(
         &'a self,
         scope: &ClientScope,
@@ -187,6 +204,9 @@ impl Outbox {
             return Err(QueueClientError::WrongScope);
         }
         let request = operation.request();
+        if self.discarded_client_operations.contains(&request.id) {
+            return Err(QueueClientError::Discarded);
+        }
         let body = Payload::encode_wire(&ClientRequest::Command {
             package: package.clone(),
             frozen: operation.bytes().to_vec(),
@@ -291,7 +311,9 @@ impl Outbox {
             }
             previous = *id;
         }
-        if self.client_operations.is_empty() {
+        if self.client_operations.is_empty()
+            && self.discarded_client_operations.is_empty()
+        {
             return Ok(());
         }
         if !self
@@ -306,6 +328,7 @@ impl Outbox {
                 || *delivery > self.last
                 || record.dot != Dot::new(self.replica, *delivery)
                 || !operations.insert(record.id)
+                || self.discarded_client_operations.contains(&record.id)
                 || (record.consumption_confirmed
                     && !matches!(record.outcome, Some(Status::Terminal { .. })))
                 || record.outcome.as_ref().is_some_and(|outcome| {

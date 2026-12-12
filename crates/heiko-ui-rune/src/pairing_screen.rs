@@ -654,7 +654,51 @@ pub(crate) fn pairing_screen(
     if unsent > 0 && matches!(step, PairStep::Paired | PairStep::Unreachable) {
         body = body.child(outbox_section(s, layout, t));
     }
+    if matches!(step, PairStep::Paired | PairStep::Unreachable) {
+        body = body.children(client_status_section(s, t));
+    }
     page_shell(layout, "Phones", body, t)
+}
+
+fn client_status_section(s: &RuneShellState, t: &Theme) -> Option<El> {
+    use heiko_ui_state::client_operations::State;
+
+    let mut rows = s
+        .client_operations
+        .iter()
+        .filter_map(|(id, state)| {
+            let status = match state {
+                State::Queued => return None,
+                State::Waiting => "Waiting for outcome",
+                State::AppliedAwaitingRefresh(_) => {
+                    "Applied, waiting for refresh"
+                }
+                State::Complete(_) => "Applied",
+                State::Rejected(_) => "Rejected",
+                State::Conflict(_) => "Conflict",
+                State::NeedsReview => "Needs review",
+            };
+            Some(
+                text(status)
+                    .key(format!("client-status-{id}"))
+                    .font(text_style(Type::ENTRY))
+                    .color(t.text),
+            )
+        })
+        .peekable();
+    rows.peek()?;
+    Some(
+        col()
+            .key("client-status")
+            .w_full()
+            .gap(sp(1.0))
+            .child(
+                text("Project changes")
+                    .font(text_style_weighted(Type::CONTROL, Weight::SEMIBOLD))
+                    .color(t.muted),
+            )
+            .children(rows),
+    )
 }
 
 /// What waits to be sent to the computer, oldest first, with Send now
@@ -749,7 +793,11 @@ fn outbox_section(s: &RuneShellState, layout: ShellLayout, t: &Theme) -> El {
                 .child(discard),
         );
     }
-    section
+    section.child(
+        text("Discarding a sent request cannot undo changes on the computer.")
+            .font(text_style(Type::CAPTION))
+            .color(t.dim),
+    )
 }
 
 #[cfg(test)]

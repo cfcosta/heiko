@@ -17,7 +17,13 @@ use std::{
 };
 
 use heiko_crdt::canonical;
-use heiko_remote::{ClientError, Credentials, Sender, client, outbox::Outbox};
+use heiko_remote::{
+    ClientError,
+    Credentials,
+    Sender,
+    client,
+    outbox::{ClientScope, Outbox},
+};
 use heiko_ui_client::{PackageId, operation::Frozen};
 use tokio::{
     runtime::Runtime,
@@ -318,6 +324,7 @@ enum RemoteIn {
     Event(WorkspaceEvent),
     SendUp(PhoneUp),
     ClientSubmit {
+        scope: ClientScope,
         package: PackageId,
         operation: Frozen,
     },
@@ -350,8 +357,17 @@ impl RemoteEventsTx {
         let _ = self.tx.send(RemoteIn::SendUp(up));
     }
 
-    pub fn submit_client(&self, package: PackageId, operation: Frozen) {
-        let _ = self.tx.send(RemoteIn::ClientSubmit { package, operation });
+    pub fn submit_client(
+        &self,
+        scope: ClientScope,
+        package: PackageId,
+        operation: Frozen,
+    ) {
+        let _ = self.tx.send(RemoteIn::ClientSubmit {
+            scope,
+            package,
+            operation,
+        });
     }
 
     pub fn observe_client(&self, observation: Observation) {
@@ -490,10 +506,16 @@ impl DriverActor {
                 let step = self.machine.handle(MachineEvent::SendUp(up));
                 self.apply_step(step).await;
             }
-            RemoteIn::ClientSubmit { package, operation } => {
-                let step = self
-                    .machine
-                    .handle(MachineEvent::ClientSubmit { package, operation });
+            RemoteIn::ClientSubmit {
+                scope,
+                package,
+                operation,
+            } => {
+                let step = self.machine.handle(MachineEvent::ClientSubmit {
+                    scope,
+                    package,
+                    operation,
+                });
                 self.apply_step(step).await;
             }
             RemoteIn::ClientObserved(observation) => {
@@ -592,10 +614,18 @@ impl DriverActor {
     }
 
     async fn apply_step(&mut self, step: MachineStep) {
+        let mut after_commands = Vec::new();
+        for out in step.outs {
+            if matches!(out, RemoteOut::ClientScopeChanged(_)) {
+                let _ = self.out_tx.send(out);
+            } else {
+                after_commands.push(out);
+            }
+        }
         for command in step.commands {
             self.execute_command(command).await;
         }
-        for out in step.outs {
+        for out in after_commands {
             let _ = self.out_tx.send(out);
         }
     }
@@ -798,7 +828,13 @@ impl DriverActor {
                 );
             }
             DriverCommand::DeleteCredentials => {
-                let _ = store_async(&self.platform.dir, None).await;
+                if let Err(error) = store_async(&self.platform.dir, None).await
+                {
+                    let _ = self.out_tx.send(RemoteOut::Alert {
+                        title: "Could not remove the stored pairing".to_owned(),
+                        message: error.to_string(),
+                    });
+                }
             }
             DriverCommand::DeleteReplica => {
                 if let Some(done) = self.disk.delete_replica() {
@@ -817,7 +853,7 @@ impl DriverActor {
                     }
                 }
             }
-            DriverCommand::WaitSaveRetry { delay } => {
+            DriverCommand::WaitSaveRetry { generation, delay } => {
                 if let Some(earlier) = self.save_retry_task.take() {
                     earlier.abort();
                 }
@@ -827,7 +863,7 @@ impl DriverActor {
                         .spawn(async move {
                             tokio::time::sleep(delay).await;
                             let _ = internal_tx.send(InternalEvent::Machine(
-                                MachineEvent::OutboxRetryReady,
+                                MachineEvent::OutboxRetryReady { generation },
                             ));
                         })
                         .abort_handle(),

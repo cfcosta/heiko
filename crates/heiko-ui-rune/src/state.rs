@@ -809,6 +809,11 @@ pub struct RuneShellState {
     /// Most recent host alert, shown on the run that was on screen when it
     /// came (a refused fork checkpoint, a message that could not be sent).
     pub run_alert: Option<RunAlert>,
+    /// Safe status from the current phone pairing, independent of its layout.
+    pub client_operations: BTreeMap<
+        heiko_ui_client::operation::OperationId,
+        heiko_ui_state::client_operations::State,
+    >,
     /// Collapsed root branches in the sidebar, shared with the phone drawer.
     pub(crate) collapsed_run_trees: HashSet<RunId>,
     /// Runs for which a `Cancel` request is currently in flight.
@@ -924,6 +929,7 @@ impl RuneShellState {
             next_steer_id: 1,
             settled_steers: HashMap::new(),
             run_alert: None,
+            client_operations: BTreeMap::new(),
             collapsed_run_trees: HashSet::new(),
             cancelling_runs: HashSet::new(),
             setup_project_name: SyncedEdit::default(),
