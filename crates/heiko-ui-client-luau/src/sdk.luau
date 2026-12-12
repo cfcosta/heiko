@@ -19,5 +19,13 @@ local function copy(value)
 end
 
 install_pure(heiko, array, copy)
+function heiko.ui.run_status(spec)
+	return { point = "run_status", id = spec.id, render = spec.render }
+end
+
+function heiko.ui.status_line(text, detail)
+	return { text = text, detail = detail }
+end
+
 table.freeze(heiko.ui)
 return table.freeze(heiko)

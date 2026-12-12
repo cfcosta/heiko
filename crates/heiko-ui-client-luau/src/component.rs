@@ -271,12 +271,12 @@ impl Budget {
     }
 }
 
-fn output(lua: &Lua, value: Value) -> mlua::Result<Data> {
+pub(crate) fn output(lua: &Lua, value: Value) -> mlua::Result<Data> {
     Budget::default().lua_value(&value, 1)?;
     lua.from_value(value)
 }
 
-fn snapshot(lua: &Lua, value: &Data) -> mlua::Result<Value> {
+pub(crate) fn snapshot(lua: &Lua, value: &Data) -> mlua::Result<Value> {
     fn freeze(value: &Value) -> mlua::Result<()> {
         if let Value::Table(table) = value {
             for pair in table.pairs::<Value, Value>() {
