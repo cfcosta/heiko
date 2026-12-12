@@ -1512,6 +1512,19 @@ impl RuneShellState {
         self.run_alert = None;
     }
 
+    fn keep_composing_on_fork_source(&mut self) {
+        if self
+            .pending_open_fork
+            .as_ref()
+            .is_some_and(|(source, _, _)| {
+                matches!(source, Route::Run(_))
+                    && self.with_workspace(|ws| ws.route() == source)
+            })
+        {
+            self.pending_open_fork = None;
+        }
+    }
+
     fn fork_active_run(&mut self, turn: Option<u32>) {
         let prompt = self.composer.text.trim().to_owned();
         if self.workspace_backed {
@@ -2111,6 +2124,7 @@ impl RuneShellState {
                 if prompt.is_empty() && self.composer_images.is_empty() {
                     return;
                 }
+                self.keep_composing_on_fork_source();
                 if let Some(rest) = prompt.strip_prefix('/') {
                     let mut parts = rest.splitn(2, char::is_whitespace);
                     let name = format!("/{}", parts.next().unwrap_or_default());
@@ -2385,14 +2399,19 @@ impl RuneShellState {
                 }
             }
             ShellAction::AttachComposerImage(image) => {
+                self.keep_composing_on_fork_source();
                 self.composer_images.push(image);
             }
             ShellAction::RemoveComposerImage(idx) => {
                 if idx < self.composer_images.len() {
+                    self.keep_composing_on_fork_source();
                     self.composer_images.remove(idx);
                 }
             }
             ShellAction::ClearComposerImages => {
+                if !self.composer_images.is_empty() {
+                    self.keep_composing_on_fork_source();
+                }
                 self.composer_images.clear();
             }
             ShellAction::ApplySlashCommand(cmd) => {
@@ -2890,6 +2909,7 @@ impl RuneShellState {
 
     /// Deterministic-clock variant of [`Self::sync_composer_edit_to_workspace`].
     pub fn sync_composer_edit_to_workspace_at(&mut self, now_nanos: u64) {
+        self.keep_composing_on_fork_source();
         if !self.workspace_backed {
             return;
         }
@@ -3178,6 +3198,9 @@ impl RuneShellState {
                 Some(img.size()),
             ));
             attached += 1;
+        }
+        if attached > 0 {
+            self.keep_composing_on_fork_source();
         }
         attached > 0
     }

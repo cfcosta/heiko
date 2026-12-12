@@ -196,7 +196,24 @@ fn fork_button_opens_only_the_requested_fork_and_hides_an_empty_prompt() {
     runner
         .state_mut()
         .apply_host_update(&arrival("late-fork", request), 4);
-    on(&runner, Route::Run(source));
+    on(&runner, Route::Run(source.clone()));
+
+    let request = request_fork(&mut runner);
+    runner.state_mut().set_composer_text("still editing");
+    for clock in [5, 6] {
+        runner.state_mut().apply_host_update(
+            &arrival("fork-during-edit", request.clone()),
+            clock,
+        );
+        on(&runner, Route::Run(source.clone()));
+        assert_eq!(runner.state().composer.text, "still editing");
+    }
+    assert!(runner.state().with_workspace(|ws| {
+        ws.synced
+            .runs
+            .iter()
+            .any(|run| run.id.0.as_ref() == "fork-during-edit")
+    }));
 }
 
 #[test]
