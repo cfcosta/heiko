@@ -8,7 +8,7 @@ use super::{
     phone_drawer_overlay,
     search_palette_overlay,
 };
-use crate::state::{RuneShellState, ShellLayout};
+use crate::state::{RuneShellState, ShellAction, ShellLayout};
 
 pub struct ContentFrame<'a> {
     pub layout: ShellLayout,
@@ -68,7 +68,7 @@ pub(super) fn render(
             phone_frame = phone_frame
                 .child(search_palette_overlay(s, 390.0, 844.0, layout, &t));
         }
-        return col()
+        let root = col()
             .key("shell-root")
             .w_full()
             .h_full()
@@ -76,6 +76,7 @@ pub(super) fn render(
             .fill(t.panel)
             .on_paste_content(paste)
             .child(phone_frame);
+        return escape(s, root);
     }
 
     let [safe_top, safe_right, safe_bottom, safe_left] = cx.safe_area();
@@ -108,7 +109,17 @@ pub(super) fn render(
         root = root.child(search_palette_overlay(s, width, height, layout, &t));
     }
 
-    root
+    escape(s, root)
+}
+
+fn escape(state: &RuneShellState, root: El) -> El {
+    if super::shortcuts::has_overlay(state) {
+        root.on_escape(|state: &mut RuneShellState, _| {
+            state.apply(ShellAction::DismissTopOverlay);
+        })
+    } else {
+        root
+    }
 }
 
 fn paste(state: &mut RuneShellState, content: &ClipboardContent, _tx: &mut Tx) {
@@ -130,10 +141,7 @@ mod tests {
     use rune::{ElementInfo, Env, Runtime};
 
     use super::*;
-    use crate::{
-        RuneScreenRunner,
-        state::{ShellAction, ShellRoute},
-    };
+    use crate::{RuneScreenRunner, state::ShellRoute};
 
     const WIDTHS: [f32; 7] =
         [390.0, 719.0, 720.0, 960.0, 1099.0, 1100.0, 1440.0];

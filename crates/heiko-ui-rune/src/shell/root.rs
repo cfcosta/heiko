@@ -6,13 +6,16 @@ use heiko_ui_client::{
     ClientContribution,
     points::{Availability, Contribution, Point, Registry},
 };
-use rune::El;
+use rune::{El, KeyEvent};
 
 use super::ContentFrame;
-use crate::state::RuneShellState;
+use crate::state::{RuneShellState, ShellAction};
 
 pub type Render =
     Arc<dyn Fn(&RuneShellState, ContentFrame<'_>) -> El + Send + Sync>;
+
+pub type Shortcuts =
+    Arc<dyn Fn(&KeyEvent) -> Option<ShellAction> + Send + Sync>;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Choice {
@@ -31,7 +34,13 @@ pub enum Error {
 
 #[derive(Default)]
 pub struct Catalog {
-    roots: Vec<(ClientContribution, Result<Render, String>)>,
+    roots: Vec<Entry>,
+}
+
+struct Entry {
+    id: ClientContribution,
+    render: Result<Render, String>,
+    shortcuts: Option<Shortcuts>,
 }
 
 impl Catalog {
@@ -40,7 +49,16 @@ impl Catalog {
         id: ClientContribution,
         render: Result<Render, String>,
     ) -> Result<(), Error> {
-        if self.roots.iter().any(|(registered, _)| registered == &id) {
+        self.register_with_shortcuts(id, render, None)
+    }
+
+    pub fn register_with_shortcuts(
+        &mut self,
+        id: ClientContribution,
+        render: Result<Render, String>,
+        shortcuts: Option<Shortcuts>,
+    ) -> Result<(), Error> {
+        if self.roots.iter().any(|entry| entry.id == id) {
             return Err(Error::Invalid {
                 root: id,
                 message: "duplicate window root".to_owned(),
@@ -55,7 +73,11 @@ impl Catalog {
             root: id.clone(),
             message: format!("{error:?}"),
         })?;
-        self.roots.push((id, render));
+        self.roots.push(Entry {
+            id,
+            render,
+            shortcuts,
+        });
         Ok(())
     }
 
@@ -63,19 +85,21 @@ impl Catalog {
         match choice {
             Choice::Bundled => Ok(ActiveRoot::Bundled),
             Choice::Installed(id) => {
-                let (_, render) = self
+                let entry = self
                     .roots
                     .iter()
-                    .find(|(entry, _)| entry == id)
+                    .find(|entry| &entry.id == id)
                     .ok_or_else(|| Error::Missing(id.clone()))?;
-                let render =
-                    render.as_ref().map_err(|message| Error::Invalid {
+                let render = entry.render.as_ref().map_err(|message| {
+                    Error::Invalid {
                         root: id.clone(),
                         message: message.clone(),
-                    })?;
+                    }
+                })?;
                 Ok(ActiveRoot::Installed {
                     id: id.clone(),
                     render: Arc::clone(render),
+                    shortcuts: entry.shortcuts.clone(),
                 })
             }
         }
@@ -88,6 +112,7 @@ pub(crate) enum ActiveRoot {
     Installed {
         id: ClientContribution,
         render: Render,
+        shortcuts: Option<Shortcuts>,
     },
 }
 

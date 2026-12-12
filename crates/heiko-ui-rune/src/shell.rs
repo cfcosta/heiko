@@ -43,6 +43,7 @@ use crate::{
 
 mod frame;
 pub mod root;
+mod shortcuts;
 
 pub use frame::ContentFrame;
 
@@ -74,40 +75,9 @@ fn legacy_contents(s: &RuneShellState, frame: ContentFrame<'_>) -> El {
     }
 }
 
-/// Global keyboard shortcuts (`Ctrl+K` search, `Ctrl+N` new run, `Escape` close overlays, `Alt+Left` back).
+/// Native Rune dispatch offers the focused control the key before this hook.
 pub fn handle_key(s: &mut RuneShellState, ev: &KeyEvent, _tx: &mut Tx) -> bool {
-    if ev.is_command('k')
-        || ((ev.mods.ctrl || ev.mods.cmd)
-            && matches!(&ev.key, Key::Text(t) if t.eq_ignore_ascii_case("k")))
-    {
-        s.apply(ShellAction::ToggleSearch);
-        return true;
-    }
-    if ev.is_command('n')
-        || ((ev.mods.ctrl || ev.mods.cmd)
-            && matches!(&ev.key, Key::Text(t) if t.eq_ignore_ascii_case("n")))
-    {
-        s.apply(ShellAction::Navigate(ShellRoute::NewRun));
-        return true;
-    }
-    match &ev.key {
-        Key::Escape => {
-            if s.composer_popover.is_open()
-                || !s.slash_suggestions().is_empty()
-                || s.overlay != crate::machines::ShellOverlay::None
-                || !s.transient_plugin_ui.is_empty()
-            {
-                s.apply(ShellAction::DismissTopOverlay);
-                return true;
-            }
-            false
-        }
-        Key::Left if ev.mods.alt => {
-            s.apply(ShellAction::GoBack);
-            true
-        }
-        _ => false,
-    }
+    shortcuts::handle(s, ev)
 }
 
 fn desktop_shell(

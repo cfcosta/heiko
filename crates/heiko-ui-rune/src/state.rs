@@ -2369,35 +2369,28 @@ impl RuneShellState {
                 }
                 self.composer_popover.toggle(target);
             }
-            ShellAction::DismissTopOverlay => {
-                let had_transient_ui = !self.transient_plugin_ui.is_empty();
-                self.clear_transient_plugin_ui();
-                if self.dismiss_slash_suggestions()
-                    || self.composer_popover.close()
-                {
-                    return;
+            ShellAction::DismissTopOverlay => match self.overlay.dismiss() {
+                Some(ShellOverlay::Search) => {
+                    self.events.push(ShellEvent::SearchChanged { open: false });
                 }
-                match self.overlay.dismiss() {
-                    Some(ShellOverlay::Search) => {
-                        self.events
-                            .push(ShellEvent::SearchChanged { open: false });
-                    }
-                    Some(ShellOverlay::PhoneDrawer) => {
-                        self.events.push(ShellEvent::PhoneDrawerChanged {
-                            open: false,
-                        });
-                    }
-                    Some(ShellOverlay::Inspector) => {
-                        self.events
-                            .push(ShellEvent::InspectorChanged { open: false });
-                    }
-                    None | Some(ShellOverlay::None) => {
-                        if !had_transient_ui {
-                            self.apply(ShellAction::GoBack);
-                        }
+                Some(ShellOverlay::PhoneDrawer) => {
+                    self.events
+                        .push(ShellEvent::PhoneDrawerChanged { open: false });
+                }
+                Some(ShellOverlay::Inspector) => {
+                    self.events
+                        .push(ShellEvent::InspectorChanged { open: false });
+                }
+                None | Some(ShellOverlay::None) => {
+                    if !self.transient_plugin_ui.is_empty() {
+                        self.clear_transient_plugin_ui();
+                    } else if !self.dismiss_slash_suggestions()
+                        && !self.composer_popover.close()
+                    {
+                        self.apply(ShellAction::GoBack);
                     }
                 }
-            }
+            },
             ShellAction::SelectProject(project_id) => {
                 if self.workspace_backed {
                     self.update_workspace(|ws| {
