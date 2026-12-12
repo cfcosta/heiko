@@ -404,7 +404,6 @@ impl RichDemoBridge {
     fn poll(&mut self, state: &mut RuneShellState, now_nanos: u64) -> bool {
         let events = state.take_workspace_events();
         let _ = state.drain_commands();
-        let _ = state.take_events();
         let mut changed = false;
         for event in events {
             match event {
@@ -1469,11 +1468,9 @@ fn build_rich_demo_state(
         bridge.poll(&mut state, now);
     }
 
-    state.take_events();
     state.drain_commands();
     state.take_workspace_events();
     warm_fetched_trees(&mut state, &mut bridge, viewport);
-    state.take_events();
     state.drain_commands();
 
     Ok((state, bridge))
@@ -1589,7 +1586,6 @@ fn build_demo_state(
         state.apply(ShellAction::SubmitPrompt);
         host.poll(&mut state, now_nanos());
     }
-    state.take_events();
     state.drain_commands();
     state.take_workspace_events();
     Ok((state, DemoDriver::Scripted(host)))
@@ -1633,7 +1629,6 @@ fn build_live_state(
             );
         }
     }
-    state.take_events();
     state.drain_commands();
     state.take_workspace_events();
     if let Some(prompt) = args.prompt.clone() {
@@ -1896,6 +1891,58 @@ mod tests {
 
     fn strings(slice: &[&str]) -> Vec<String> {
         slice.iter().map(|s| (*s).to_owned()).collect()
+    }
+
+    #[test]
+    fn shell_observation_lifetime_desktop_live_state_retains_no_action_history()
+    {
+        use heiko_ui_state::{catalog::Project, view::RunView};
+        let catalog = Catalog {
+            projects: vec![Project::new("workspace", "Workspace", [])],
+            ..Catalog::default()
+        };
+        let mut state = build_live_state(&Args::default(), Some(catalog), true);
+        for id in ["a", "b"] {
+            let run =
+                RunView::new(AgentRunId(id.into()), id, "coder", "fixture");
+            state.apply_host_update(&HostUpdate::Run(Box::new(run)), 1);
+        }
+        state.take_workspace_events();
+        let mut submissions = 0;
+        for step in 0..2048 {
+            let id = if step % 2 == 0 { "b" } else { "a" };
+            state.apply(ShellAction::Navigate(ShellRoute::Run(id.into())));
+            if step % 32 == 0 {
+                let prompt = if step % 64 == 0 {
+                    format!("ordinary {step}")
+                } else {
+                    format!("/plan synthetic {step}")
+                };
+                state.set_composer_text(prompt.clone());
+                state.apply(ShellAction::SubmitPrompt);
+                assert!(
+                    state.observed_events().is_empty(),
+                    "idle after submit"
+                );
+                submissions += 1;
+                if prompt.starts_with('/') {
+                    assert!(matches!(state.drain_commands().as_slice(),
+                        [ShellCommand::RunSlashCommand { name, args }]
+                            if name == "/plan" && args == &format!("synthetic {step}")));
+                } else {
+                    let events = state.take_workspace_events();
+                    assert_eq!(events.iter().filter(|event| matches!(event,
+                        WorkspaceEvent::Say { run, text, .. } if run.0.as_ref() == id && text == &prompt
+                    )).count(), 1);
+                }
+            }
+            state.take_workspace_events();
+            state.take_desktop_actions();
+            state.drain_commands();
+            assert!(state.observed_events().is_empty(), "step {step}");
+        }
+        assert_eq!(submissions, 64);
+        assert!(state.take_events().is_empty());
     }
 
     #[test]

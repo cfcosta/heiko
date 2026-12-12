@@ -610,6 +610,24 @@ pub enum ShellEvent {
     PromptSubmitted { route: ShellRoute, prompt: String },
 }
 
+#[derive(Default)]
+struct ShellObservation(Option<Vec<ShellEvent>>);
+
+impl ShellObservation {
+    fn record(&mut self, make: impl FnOnce() -> ShellEvent) {
+        if let Some(events) = &mut self.0 {
+            events.push(make());
+        }
+    }
+}
+
+impl Clone for ShellObservation {
+    fn clone(&self) -> Self {
+        // Each shell clone is a different instance, with its own observer.
+        Self::default()
+    }
+}
+
 /// Delivery state of a steering message sent while a run is active.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -889,7 +907,7 @@ pub struct RuneShellState {
     /// The search palette's active result (issue #107).
     pub search_cursor: crate::machines::SearchCursor,
     pub commands: Vec<ShellCommand>,
-    pub events: Vec<ShellEvent>,
+    observation: ShellObservation,
 }
 
 impl Default for RuneShellState {
@@ -983,7 +1001,7 @@ impl RuneShellState {
             search_input: TextEdit::default(),
             search_cursor: crate::machines::SearchCursor::default(),
             commands: Vec::new(),
-            events: Vec::new(),
+            observation: ShellObservation::default(),
         }
     }
 
@@ -2231,7 +2249,7 @@ impl RuneShellState {
                         crate::bridge::shell_route_to_workspace(&target);
                     self.navigate_workspace(ws_target);
                     if prev != target {
-                        self.events.push(ShellEvent::Navigated {
+                        self.observation.record(|| ShellEvent::Navigated {
                             from: prev,
                             to: target,
                         });
@@ -2249,24 +2267,26 @@ impl RuneShellState {
                     self.commands.push(ShellCommand::OpenRoute {
                         route: target.clone(),
                     });
-                    self.events.push(ShellEvent::Navigated {
+                    self.observation.record(|| ShellEvent::Navigated {
                         from: prev,
                         to: target,
                     });
                 }
                 match self.overlay.dismiss() {
                     Some(ShellOverlay::PhoneDrawer) => {
-                        self.events.push(ShellEvent::PhoneDrawerChanged {
-                            open: false,
+                        self.observation.record(|| {
+                            ShellEvent::PhoneDrawerChanged { open: false }
                         });
                     }
                     Some(ShellOverlay::Search) => {
-                        self.events
-                            .push(ShellEvent::SearchChanged { open: false });
+                        self.observation.record(|| ShellEvent::SearchChanged {
+                            open: false,
+                        });
                     }
                     Some(ShellOverlay::Inspector) => {
-                        self.events
-                            .push(ShellEvent::InspectorChanged { open: false });
+                        self.observation.record(|| {
+                            ShellEvent::InspectorChanged { open: false }
+                        });
                     }
                     None | Some(ShellOverlay::None) => {}
                 }
@@ -2281,7 +2301,8 @@ impl RuneShellState {
                     });
                     let to = self.route.clone();
                     if from != to {
-                        self.events.push(ShellEvent::Navigated { from, to });
+                        self.observation
+                            .record(|| ShellEvent::Navigated { from, to });
                     }
                     return;
                 }
@@ -2290,7 +2311,8 @@ impl RuneShellState {
                     self.commands.push(ShellCommand::OpenRoute {
                         route: prev.clone(),
                     });
-                    self.events.push(ShellEvent::Navigated { from, to: prev });
+                    self.observation
+                        .record(|| ShellEvent::Navigated { from, to: prev });
                 }
             }
             ShellAction::Resize(width) => {
@@ -2309,16 +2331,17 @@ impl RuneShellState {
                         .overlay
                         .on_resize(self.phone_preview || next.is_phone())
                     {
-                        self.events.push(ShellEvent::PhoneDrawerChanged {
-                            open: false,
+                        self.observation.record(|| {
+                            ShellEvent::PhoneDrawerChanged { open: false }
                         });
                     }
                     if next.allows_inspector() && self.overlay.close_inspector()
                     {
-                        self.events
-                            .push(ShellEvent::InspectorChanged { open: false });
+                        self.observation.record(|| {
+                            ShellEvent::InspectorChanged { open: false }
+                        });
                     }
-                    self.events.push(ShellEvent::Resized {
+                    self.observation.record(|| ShellEvent::Resized {
                         width: clamped.round() as u32,
                         layout: next,
                     });
@@ -2328,48 +2351,54 @@ impl RuneShellState {
                 if let Some(open) =
                     self.overlay.toggle_phone_drawer(self.is_compact())
                 {
-                    self.events.push(ShellEvent::PhoneDrawerChanged { open });
+                    self.observation
+                        .record(|| ShellEvent::PhoneDrawerChanged { open });
                 }
             }
             ShellAction::ClosePhoneDrawer => {
                 if self.overlay.close_phone_drawer() {
-                    self.events
-                        .push(ShellEvent::PhoneDrawerChanged { open: false });
+                    self.observation.record(|| {
+                        ShellEvent::PhoneDrawerChanged { open: false }
+                    });
                 }
             }
             ShellAction::ToggleInspector => {
                 if self.layout.allows_inspector() {
                     self.inspector_open = !self.inspector_open;
-                    self.events.push(ShellEvent::InspectorChanged {
+                    self.observation.record(|| ShellEvent::InspectorChanged {
                         open: self.inspector_open,
                     });
                 } else {
                     let open = self.overlay.toggle_inspector();
-                    self.events.push(ShellEvent::InspectorChanged { open });
+                    self.observation
+                        .record(|| ShellEvent::InspectorChanged { open });
                 }
             }
             ShellAction::CloseInspectorDrawer => {
                 if self.overlay.close_inspector() {
-                    self.events
-                        .push(ShellEvent::InspectorChanged { open: false });
+                    self.observation.record(|| ShellEvent::InspectorChanged {
+                        open: false,
+                    });
                 }
             }
             ShellAction::OpenSearch => {
                 let was_drawer = self.overlay.is_phone_drawer();
                 if self.overlay.open_search() {
                     if was_drawer {
-                        self.events.push(ShellEvent::PhoneDrawerChanged {
-                            open: false,
+                        self.observation.record(|| {
+                            ShellEvent::PhoneDrawerChanged { open: false }
                         });
                     }
                     self.search_input.clear();
                     self.search_cursor.reset();
-                    self.events.push(ShellEvent::SearchChanged { open: true });
+                    self.observation
+                        .record(|| ShellEvent::SearchChanged { open: true });
                 }
             }
             ShellAction::CloseSearch => {
                 if self.overlay.close_search() {
-                    self.events.push(ShellEvent::SearchChanged { open: false });
+                    self.observation
+                        .record(|| ShellEvent::SearchChanged { open: false });
                 }
             }
             ShellAction::ToggleSearch => {
@@ -2394,15 +2423,18 @@ impl RuneShellState {
             }
             ShellAction::DismissTopOverlay => match self.overlay.dismiss() {
                 Some(ShellOverlay::Search) => {
-                    self.events.push(ShellEvent::SearchChanged { open: false });
+                    self.observation
+                        .record(|| ShellEvent::SearchChanged { open: false });
                 }
                 Some(ShellOverlay::PhoneDrawer) => {
-                    self.events
-                        .push(ShellEvent::PhoneDrawerChanged { open: false });
+                    self.observation.record(|| {
+                        ShellEvent::PhoneDrawerChanged { open: false }
+                    });
                 }
                 Some(ShellOverlay::Inspector) => {
-                    self.events
-                        .push(ShellEvent::InspectorChanged { open: false });
+                    self.observation.record(|| ShellEvent::InspectorChanged {
+                        open: false,
+                    });
                 }
                 None | Some(ShellOverlay::None) => {
                     if !self.transient_plugin_ui.is_empty() {
@@ -2422,8 +2454,8 @@ impl RuneShellState {
                         ));
                         ((), events)
                     });
-                    self.events
-                        .push(ShellEvent::ProjectSelected { project_id });
+                    self.observation
+                        .record(|| ShellEvent::ProjectSelected { project_id });
                     return;
                 }
                 self.selected_project = Some(project_id.clone());
@@ -2431,7 +2463,8 @@ impl RuneShellState {
                 self.commands.push(ShellCommand::SelectProject {
                     project_id: project_id.clone(),
                 });
-                self.events.push(ShellEvent::ProjectSelected { project_id });
+                self.observation
+                    .record(|| ShellEvent::ProjectSelected { project_id });
             }
             ShellAction::SubmitPrompt => {
                 let prompt = self.composer.text.trim().to_owned();
@@ -2450,7 +2483,7 @@ impl RuneShellState {
                     self.clear_composer_draft_in_workspace();
                     self.commands
                         .push(ShellCommand::RunSlashCommand { name, args });
-                    self.events.push(ShellEvent::PromptSubmitted {
+                    self.observation.record(|| ShellEvent::PromptSubmitted {
                         route: self.route.clone(),
                         prompt,
                     });
@@ -2559,7 +2592,7 @@ impl RuneShellState {
                         });
                     }
                     self.composer_popover.close();
-                    self.events.push(ShellEvent::PromptSubmitted {
+                    self.observation.record(|| ShellEvent::PromptSubmitted {
                         route: self.route.clone(),
                         prompt,
                     });
@@ -2606,7 +2639,7 @@ impl RuneShellState {
                         prompt: prompt.clone(),
                         images: attached_images,
                     });
-                    self.events.push(ShellEvent::PromptSubmitted {
+                    self.observation.record(|| ShellEvent::PromptSubmitted {
                         route: self.route.clone(),
                         prompt,
                     });
@@ -2665,7 +2698,7 @@ impl RuneShellState {
                         prompt: prompt.clone(),
                         images: attached_images,
                     });
-                    self.events.push(ShellEvent::PromptSubmitted {
+                    self.observation.record(|| ShellEvent::PromptSubmitted {
                         route: self.route.clone(),
                         prompt,
                     });
@@ -3687,9 +3720,23 @@ impl RuneShellState {
         std::mem::take(&mut self.commands)
     }
 
-    /// Drains all recorded [`ShellEvent`]s.
+    /// Starts a fresh test observation or releases all captured events.
+    pub fn set_event_observation(&mut self, enabled: bool) {
+        self.observation.0 = enabled.then(Vec::new);
+    }
+
+    /// The events retained by an attached test observer.
+    pub fn observed_events(&self) -> &[ShellEvent] {
+        self.observation.0.as_deref().unwrap_or_default()
+    }
+
+    /// Drains all recorded [`ShellEvent`]s without detaching the observer.
     pub fn take_events(&mut self) -> Vec<ShellEvent> {
-        std::mem::take(&mut self.events)
+        self.observation
+            .0
+            .as_mut()
+            .map(std::mem::take)
+            .unwrap_or_default()
     }
 
     /// Serializable snapshot of the shell state.

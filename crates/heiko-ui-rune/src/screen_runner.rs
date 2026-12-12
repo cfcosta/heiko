@@ -83,7 +83,7 @@ impl RuneScreenRunner {
         let scale = 1.0;
         state.window_size = viewport;
         state.apply(ShellAction::Resize(viewport.0));
-        state.take_events();
+        state.set_event_observation(true);
         let env = Env::new(true, scale);
         let mut runtime = Runtime::new(state, view, viewport, env);
         register_fonts(&mut runtime);

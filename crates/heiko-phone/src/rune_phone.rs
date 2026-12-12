@@ -85,7 +85,6 @@ impl PhoneRuneState {
         shell.local_repo_folders_available = false;
         shell.window_size = PHONE_VIEWPORT;
         shell.apply(ShellAction::Resize(PHONE_VIEWPORT.0));
-        shell.take_events();
         shell.drain_commands();
         shell.take_workspace_events();
         Self {
@@ -117,7 +116,6 @@ impl PhoneRuneState {
         let mut shell = RuneShellState::sample();
         shell.local_repo_folders_available = false;
         shell.apply(ShellAction::Resize(PHONE_VIEWPORT.0));
-        shell.take_events();
         shell.drain_commands();
         Self {
             shell,
@@ -771,6 +769,63 @@ mod tests {
     use super::*;
 
     const SAMPLE_PAIRING_CODE: &str = "heiko-pair://100.84.12.7:7443?host=cfcosta-desk&fp=4f92d5185b9ee12467aaed3073b6f93c7fc205488bce115497da1d60a3e6296c&code=K7QM-2XPA";
+
+    #[test]
+    fn shell_observation_lifetime_phone_poll_drains_delivery_without_capturing_history()
+     {
+        let dir = tempfile::tempdir().unwrap();
+        let mut phone = PhoneRuneState::connect(Platform {
+            dir: dir.path().to_owned(),
+            scan: Arc::new(|| Ok(None)),
+            name: "Observation fixture".into(),
+        })
+        .unwrap();
+        phone.poll();
+        for id in ["a", "b"] {
+            phone.shell.apply_host_update(
+                &HostUpdate::Run(Box::new(test_run(
+                    id,
+                    id,
+                    "Synthetic output",
+                ))),
+                1,
+            );
+        }
+        phone.poll();
+        for step in 0..2048 {
+            let id = if step % 2 == 0 { "b" } else { "a" };
+            phone
+                .shell
+                .apply(ShellAction::Navigate(ShellRoute::Run(id.into())));
+            let prompt = match step {
+                0 => Some("ordinary phone prompt"),
+                1 => Some("/plan synthetic phone prompt"),
+                _ => None,
+            };
+            if let Some(prompt) = prompt {
+                phone.shell.set_composer_text(prompt);
+                phone.shell.apply(ShellAction::SubmitPrompt);
+                assert!(phone.shell.observed_events().is_empty());
+                if prompt.starts_with('/') {
+                    assert!(matches!(phone.shell.commands.as_slice(),
+                        [ShellCommand::RunSlashCommand { name, args }]
+                            if name == "/plan" && args == "synthetic phone prompt"));
+                } else {
+                    assert!(phone.shell.peek_workspace_events().iter().any(|event| matches!(event,
+                        WorkspaceEvent::Say { run, text, .. } if run.0.as_ref() == id && text == prompt
+                    )));
+                }
+            }
+            let polled = phone.poll();
+            if prompt.is_some() {
+                assert!(polled, "the live poll forwards the submission");
+            }
+            assert!(phone.shell.peek_workspace_events().is_empty());
+            assert!(phone.shell.commands.is_empty());
+            assert!(phone.shell.observed_events().is_empty(), "step {step}");
+        }
+        assert!(phone.shell.take_events().is_empty());
+    }
 
     fn render_qr_luma(payload: &str, scale: usize) -> (Vec<u8>, usize, usize) {
         let qr = qrcode::QrCode::new(payload.as_bytes()).expect("encode qr");
