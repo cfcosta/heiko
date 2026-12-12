@@ -56,11 +56,10 @@ use heiko_ui_kit_rune::{
         with_sentence,
         word,
     },
-    input::{ComposerInput, FieldInput},
     prose,
     theme::{IconSize, Theme, color, heiko_kit, sp},
 };
-use rune::{Color, Cx, El, Env, Runtime, TextEdit, col, row, text};
+use rune::{Color, Cx, El, Env, Runtime, col, row, text};
 
 fn probe_rect(presented: [f32; 4]) -> ProbeRect {
     ProbeRect {
@@ -413,67 +412,6 @@ pub fn answer() -> u32 {
     rt.frame(0.0);
 
     assert_within_width(&rt, &["prose-md", "code-block", "qr"], 390.0);
-}
-
-#[test]
-fn headless_inputs_render_cleanly() {
-    #[derive(Default)]
-    struct InputState {
-        name: TextEdit,
-        secret: TextEdit,
-        draft: TextEdit,
-        submitted: bool,
-    }
-
-    fn view(s: &InputState, _: &mut Cx<InputState>) -> El {
-        let t = Theme::heiko();
-        col()
-            .w(600.0)
-            .h(500.0)
-            .padding(sp(4.0))
-            .gap(sp(3.0))
-            .fill(t.bg)
-            .child(
-                FieldInput::new(&s.name)
-                    .placeholder("Project name")
-                    .on_edit(|s: &mut InputState| &mut s.name)
-                    .on_submit(|s: &mut InputState, _| s.submitted = true)
-                    .build(&t)
-                    .key("field-name"),
-            )
-            .child(
-                FieldInput::new(&s.secret)
-                    .placeholder("API key")
-                    .secret()
-                    .mono()
-                    .on_edit(|s: &mut InputState| &mut s.secret)
-                    .build(&t)
-                    .key("field-secret"),
-            )
-            .child(
-                ComposerInput::new(&s.draft)
-                    .placeholder("Write a message...")
-                    .on_edit(|s: &mut InputState| &mut s.draft)
-                    .on_submit(|s: &mut InputState, _| s.submitted = true)
-                    .build(&t)
-                    .key("composer-input"),
-            )
-    }
-
-    let mut rt = Runtime::new(
-        InputState::default(),
-        view,
-        (600.0, 500.0),
-        Env::new(true, 1.0),
-    );
-    register_fonts(&mut rt);
-    rt.frame(0.0);
-
-    assert_within_width(
-        &rt,
-        &["field-name", "field-secret", "composer-input"],
-        600.0,
-    );
 }
 
 // ── Hegel property tests ──────────────────────────────────────────────────────

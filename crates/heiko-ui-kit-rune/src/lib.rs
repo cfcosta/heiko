@@ -1,13 +1,11 @@
 //! heiko's flat-printed design language and shared interactive widgets in Rune.
 //!
 //! Converts toolkit-agnostic design tokens from [`heiko_ui_data`] into Rune
-//! colors, typography, icons, flat-printed components, markdown prose,
-//! terminal grids, and text inputs.
+//! colors, typography, icons, flat-printed components, and Markdown prose.
 
 pub mod assets;
 pub mod components;
 pub mod diff;
-pub mod input;
 pub mod pieces;
 pub mod prose;
 pub mod theme;

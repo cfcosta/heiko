@@ -702,6 +702,274 @@ fn settle_rt(rt: &mut Runtime<RuneShellState>) {
     rt.frame(1.0 / 60.0);
 }
 
+const EDITOR_OWNER: &str = "shared-editor";
+const SECRET_OWNER: &str = "secret-editor";
+const EDITOR_DRAFT: &str = "entry.draft";
+const EDITOR_KEY: &str = "plugin-input-shared-editor-entry.draft";
+const SECRET_EDITOR_KEY: &str = "plugin-input-secret-editor-entry.draft";
+
+fn live_field_view(
+    state: &RuneShellState,
+    _: &mut rune::Cx<RuneShellState>,
+) -> rune::El {
+    let mut body = col().w_full().h_full();
+    if state.route == ShellRoute::History {
+        return body;
+    }
+    let width = state.window_size.0;
+    for (owner, secret) in [(EDITOR_OWNER, false), (SECRET_OWNER, true)] {
+        let node = Node::Input {
+            id: "entry".into(),
+            placeholder: Some("Entry".into()),
+            multiline: false,
+            submit: Some("save_entry".into()),
+            keep: false,
+            secret,
+            local: false,
+            focus: None,
+        };
+        body = body.child(heiko_ui_rune::plugins::plugin_tree(
+            state,
+            owner,
+            owner,
+            &node,
+            heiko_ui_state::plugins::Origin::default(),
+            width,
+        ));
+    }
+    body
+}
+
+fn field_snapshot(
+    runtime: &Runtime<RuneShellState>,
+    key: &str,
+) -> rune::ElementInfo {
+    runtime
+        .elements()
+        .into_iter()
+        .find(|element| element.key.as_deref() == Some(key))
+        .unwrap_or_else(|| panic!("missing editor {key}"))
+}
+
+fn editor_resize(runtime: &mut Runtime<RuneShellState>, width: f32) {
+    runtime.state.window_size.0 = width;
+    runtime.set_viewport((width, 600.0), 1.0);
+    runtime.invalidate();
+    settle_rt(runtime);
+}
+
+fn assert_secret_absent(value: &impl serde::Serialize, secret: &str) {
+    let bytes = heiko_crdt::canonical::encode_wire(value).unwrap();
+    assert!(
+        !bytes
+            .windows(secret.len())
+            .any(|bytes| bytes == secret.as_bytes())
+    );
+}
+
+#[hegel::test(test_cases = 36)]
+fn live_native_field_scopes_focus_edits_and_ime_across_resize_and_remount(
+    tc: hegel::TestCase,
+) {
+    use hegel::generators as gs;
+
+    let width = tc.draw(gs::sampled_from(vec![390.0, 690.0, 1040.0]));
+    let suffix = tc.draw(gs::sampled_from(vec!["日本", "é!", "👩‍💻終"]));
+    let private =
+        tc.draw(gs::sampled_from(vec!["private-alpha-9", "private-beta-2"]));
+    let resize_before_commit = tc.draw(gs::booleans());
+    let secret_first = tc.draw(gs::booleans());
+    let submit = tc.draw(gs::booleans());
+    let mut state = new_workspace_state(800.0, 88);
+    state.window_size = (800.0, 600.0);
+    state.take_workspace_events();
+    let mut rt = Runtime::new(
+        state,
+        live_field_view,
+        (800.0, 600.0),
+        Env::new(true, 1.0),
+    );
+    heiko_ui_kit_rune::assets::register_fonts(&mut rt);
+    settle_rt(&mut rt);
+
+    for secret in [secret_first, !secret_first] {
+        if secret {
+            rt.try_click(SECRET_EDITOR_KEY).unwrap();
+            for character in private.chars() {
+                rt.key(key_char(character));
+                settle_rt(&mut rt);
+            }
+            let inspected = field_snapshot(&rt, SECRET_EDITOR_KEY);
+            assert!(inspected.focused);
+            assert!(inspected.text.is_none() && inspected.edit_range.is_none());
+            assert!(inspected.text_size.is_none());
+            assert!(rt.state.take_workspace_events().is_empty());
+        } else {
+            rt.try_click(EDITOR_KEY).unwrap();
+            for ch in "seed".chars() {
+                rt.key(key_char(ch));
+                settle_rt(&mut rt);
+            }
+            rt.key(KeyEvent {
+                key: Key::Command('a'),
+                mods: Mods {
+                    cmd: true,
+                    ..Mods::default()
+                },
+            });
+            settle_rt(&mut rt);
+            let range = field_snapshot(&rt, EDITOR_KEY).edit_range.unwrap();
+            assert_eq!(
+                (range[0].min(range[1]), range[0].max(range[1])),
+                (0, 4)
+            );
+            rt.ime(rune::Ime::Preedit("未".into(), Some((3, 3)), Vec::new()));
+            settle_rt(&mut rt);
+            if resize_before_commit {
+                editor_resize(&mut rt, width);
+            }
+            let edit = &rt.state.plugin_inputs
+                [&plugin_input_key(EDITOR_OWNER, EDITOR_DRAFT, false)];
+            assert!(edit.is_composing());
+            assert_eq!(edit.text, "seed");
+            rt.ime(rune::Ime::Commit(suffix.to_owned()));
+            settle_rt(&mut rt);
+            if !resize_before_commit {
+                editor_resize(&mut rt, width);
+            }
+            let element = field_snapshot(&rt, EDITOR_KEY);
+            assert!(element.focused);
+            assert_eq!(element.text.as_deref(), Some(suffix));
+            assert!(
+                element.rect[2] > 0.0
+                    && element.rect[0] + element.rect[2] <= width
+            );
+            let events = rt.state.take_workspace_events();
+            assert!(events.iter().any(|event| matches!(
+                event,
+                WorkspaceEvent::Ui { event, class_a: Some(_) } if event.plugin == EDITOR_OWNER
+                    && event.key == EDITOR_DRAFT
+                    && event.value.as_ref().and_then(serde_json::Value::as_str) == Some(suffix)
+            )));
+            assert_secret_absent(&events, private);
+        }
+    }
+
+    assert_eq!(
+        rt.state.plugin_inputs
+            [&plugin_input_key(SECRET_OWNER, EDITOR_DRAFT, true)]
+            .text,
+        private
+    );
+    rt.state.with_workspace(|ws| {
+        assert_eq!(
+            ws.synced.crdt.draft_value(EDITOR_OWNER, EDITOR_DRAFT),
+            Some(Some(suffix))
+        );
+        assert_eq!(
+            ws.synced.crdt.draft_value(SECRET_OWNER, EDITOR_DRAFT),
+            None
+        );
+        assert_secret_absent(&ws.synced.crdt, private);
+    });
+
+    rt.state.navigate_workspace(Route::History);
+    rt.invalidate();
+    settle_rt(&mut rt);
+    assert!(
+        !rt.elements()
+            .iter()
+            .any(|el| el.key.as_deref() == Some(EDITOR_KEY))
+    );
+    rt.state.navigate_workspace(Route::inbox());
+    rt.invalidate();
+    settle_rt(&mut rt);
+    assert_eq!(
+        field_snapshot(&rt, EDITOR_KEY).text.as_deref(),
+        Some(suffix)
+    );
+    rt.try_click(EDITOR_KEY).unwrap();
+    if submit {
+        rt.key(KeyEvent {
+            key: Key::Enter,
+            mods: Mods::default(),
+        });
+    } else {
+        rt.key(KeyEvent {
+            key: Key::Command('a'),
+            mods: Mods {
+                cmd: true,
+                ..Mods::default()
+            },
+        });
+        settle_rt(&mut rt);
+        rt.key(key_backspace());
+    }
+    settle_rt(&mut rt);
+    let events = rt.state.take_workspace_events();
+    assert!(events.iter().any(|event| matches!(
+        event,
+        WorkspaceEvent::Ui { event, class_a: Some(_) }
+            if event.plugin == EDITOR_OWNER && event.key == EDITOR_DRAFT && event.value.is_none()
+    )));
+    assert_secret_absent(&events, private);
+    assert!(
+        rt.state.plugin_inputs
+            [&plugin_input_key(EDITOR_OWNER, EDITOR_DRAFT, false)]
+            .text
+            .is_empty()
+    );
+    assert_eq!(
+        rt.state.plugin_inputs
+            [&plugin_input_key(SECRET_OWNER, EDITOR_DRAFT, true)]
+            .text,
+        private
+    );
+}
+
+#[test]
+fn live_native_field_multiline_composer_submits_the_exact_ime_commit_after_resize()
+ {
+    let (mut desktop, mut phone) = two_composers();
+    type_str(&mut desktop, "First line");
+    desktop.send_key(KeyEvent {
+        key: Key::Enter,
+        mods: Mods {
+            shift: true,
+            ..Mods::default()
+        },
+    });
+    desktop.ime(rune::Ime::Preedit("その".into(), Some((6, 6)), Vec::new()));
+    desktop.resize(690.0, 900.0);
+    assert!(desktop.state().composer.is_composing());
+    desktop.ime(rune::Ime::Commit("日本語 🦀".into()));
+    let expected = "First line\n日本語 🦀";
+    assert_eq!(desktop.state().composer_text(), expected);
+    send_deltas(&mut desktop, &mut phone, 15);
+    assert_eq!(phone.state().composer_text(), expected);
+    let field = desktop
+        .elements()
+        .into_iter()
+        .find(|element| element.key.as_deref() == Some("composer-input"))
+        .expect("real composer");
+    assert!(field.focused);
+    assert!(field.rect[2] > 0.0 && field.rect[0] + field.rect[2] <= 690.0);
+    desktop.send_key(KeyEvent {
+        key: Key::Enter,
+        mods: Mods::default(),
+    });
+    let events = desktop.state_mut().take_workspace_events();
+    let prompts: Vec<_> = events
+        .iter()
+        .filter_map(|event| match event {
+            WorkspaceEvent::NewRun { prompt, .. } => Some(prompt.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(prompts, [expected]);
+    assert!(desktop.state().composer_text().is_empty());
+}
+
 #[test]
 fn issue_58_non_secret_plugin_input_syncs_and_secret_stays_local() {
     let mut state_a = new_workspace_state(800.0, 50);
