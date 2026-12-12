@@ -1,4 +1,4 @@
-local heiko = { ui = {}, api = 1 }
+local heiko = { ui = {}, api = 1, services = __heiko_services }
 
 -- Machines copy the initial snapshot before invoking a transition.
 local function copy(value)
@@ -32,6 +32,10 @@ heiko.ui.replace = table.freeze({
 		return { point = "composer", id = spec.id, render = spec.render }
 	end,
 })
+
+function heiko.ui.project_page(spec)
+	return { point = "project_page", id = spec.id, title = spec.title, body = spec.body }
+end
 
 function heiko.ui.root(spec)
 	return { point = "root", id = spec.id, render = spec.render }

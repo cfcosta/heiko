@@ -22,6 +22,7 @@ use mlua::{
 mod budget;
 pub mod component;
 pub mod composer;
+pub mod list_page;
 pub mod record_patch;
 pub mod root;
 pub mod rows;
@@ -199,11 +200,24 @@ fn require(lua: &Lua, name: &str) -> Result<Value> {
         source
     };
     budget::entering_import(lua, name);
-    let result = lua
-        .load(source.as_bytes())
-        .set_name(format!("=src/{name}.luau"))
-        .set_mode(mlua::chunk::ChunkMode::Text)
-        .eval::<Value>();
+    let result = (|| {
+        let mut chunk = lua
+            .load(source.as_bytes())
+            .set_name(format!("=src/{name}.luau"))
+            .set_mode(mlua::chunk::ChunkMode::Text);
+        if name == "heiko" {
+            let environment = lua.create_table()?;
+            environment
+                .raw_set("__heiko_services", list_page::services(lua)?)?;
+            let meta = lua.create_table()?;
+            meta.raw_set("__index", lua.globals())?;
+            meta.set_readonly(true);
+            environment.set_metatable(Some(meta))?;
+            environment.set_readonly(true);
+            chunk = chunk.set_environment(environment);
+        }
+        chunk.eval::<Value>()
+    })();
     lua.app_data_mut::<Imports>()
         .expect("VM imports")
         .loading

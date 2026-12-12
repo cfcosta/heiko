@@ -1,0 +1,644 @@
+//! Project pages derived from one resolved list and a pure row renderer.
+
+use std::collections::BTreeMap;
+
+use heiko_ui_client::{
+    ClientContribution,
+    ContributionId,
+    RecordId,
+    binding::{LocalControl, MountId},
+    plan::{BindingRef, Limits, Node, NodeKey, Plan},
+    points::{Availability, Contribution, Point, Registry},
+    read::{QueryKey, QueryScope, ReadState},
+    resolve::{PublicPin, Resolution, Resolutions},
+    route::PageAddress,
+};
+use mlua::{
+    AnyUserData,
+    Error,
+    FromLua,
+    Function,
+    Lua,
+    LuaSerdeExt,
+    Table,
+    UserData,
+    UserDataMethods,
+    Value,
+};
+
+use crate::{
+    Cancellation,
+    ClientVm,
+    Failure,
+    Phase,
+    Program,
+    component::output,
+    composer::Lower,
+    require,
+    rows::{Binding, Rows},
+};
+
+type Pins = BTreeMap<String, PublicPin>;
+
+struct Imports(Pins);
+
+#[derive(Clone, PartialEq, Eq)]
+struct Query {
+    alias: String,
+    method: String,
+}
+
+impl UserData for Query {
+    fn add_methods<M: UserDataMethods<Self>>(methods: &mut M) {
+        methods.add_method("each", |lua, this, render: Function| {
+            lua.create_userdata(List {
+                query: this.clone(),
+                render,
+            })
+        });
+    }
+}
+
+struct List {
+    query: Query,
+    render: Function,
+}
+
+impl UserData for List {}
+
+impl UserData for Binding {}
+
+struct Rendering {
+    mount: MountId,
+    scope: QueryScope,
+    rows: Rows,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Page {
+    pub contribution: ClientContribution,
+    pub title: String,
+}
+
+impl Page {
+    pub fn address(&self) -> PageAddress {
+        PageAddress {
+            package: self.contribution.package.clone(),
+            page: self.contribution.contribution.clone(),
+            params: BTreeMap::new(),
+        }
+    }
+}
+
+pub struct ListPage {
+    program: Program,
+    module: String,
+    pins: Pins,
+    page: Page,
+    query: Query,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub enum Layout {
+    Stack,
+    Row,
+}
+
+pub struct Frame {
+    pub plan: Plan,
+    pub bindings: BTreeMap<BindingRef, LocalControl>,
+    pub targets: BTreeMap<LocalControl, Binding>,
+}
+
+impl ListPage {
+    pub fn load(
+        program: Program,
+        module: String,
+        resolutions: &Resolutions,
+    ) -> Result<Self, Failure> {
+        let pins = resolutions
+            .iter()
+            .filter_map(|(alias, resolved)| match resolved {
+                Resolution::Available(available) => {
+                    Some((alias.clone(), available.public.clone()))
+                }
+                Resolution::OptionalUnavailable(_) => None,
+            })
+            .collect::<Pins>();
+        let mut vm = ClientVm::new(program.clone())?;
+        let (page, query) = vm.evaluate(
+            &format!("src/{module}.luau"),
+            Phase::Load,
+            Cancellation::default(),
+            |lua| {
+                lua.set_app_data(Imports(pins.clone()));
+                let (page, list) = declaration(lua, &module, &program)?;
+                Ok((page, list.query))
+            },
+        )?;
+        Ok(Self {
+            program,
+            module,
+            pins,
+            page,
+            query,
+        })
+    }
+
+    pub fn page(&self) -> &Page {
+        &self.page
+    }
+
+    pub fn query(
+        &self,
+        host: String,
+        principal: String,
+        project: String,
+    ) -> QueryKey {
+        let pin = &self.pins[&self.query.alias];
+        QueryKey {
+            scope: QueryScope {
+                host,
+                principal,
+                project,
+                provider: pin.provider.clone(),
+                service: pin.name.clone(),
+                version: pin.version,
+                query: self.query.method.clone(),
+                arguments: BTreeMap::new(),
+            },
+            cursor: None,
+        }
+    }
+
+    pub fn render(
+        &self,
+        mount: MountId,
+        query: &QueryKey,
+        read: &ReadState,
+        layout: Layout,
+        cancellation: Cancellation,
+    ) -> Result<Frame, Failure> {
+        let source = format!(
+            "src/{}.luau contribution {:?}",
+            self.module,
+            self.page.contribution.contribution.as_str()
+        );
+        let mut vm = ClientVm::new(self.program.clone())?;
+        vm.evaluate(&source, Phase::View, cancellation, |lua| {
+            let scope = &query.scope;
+            if *query != self.query(scope.host.clone(), scope.principal.clone(), scope.project.clone()) {
+                return Err(Error::runtime("list page received a different query"));
+            }
+            if matches!(read, ReadState::Ready(page) | ReadState::Stale(page) if page.key() != query) {
+                return Err(Error::runtime("list page received rows from a different query"));
+            }
+            lua.set_app_data(Imports(self.pins.clone()));
+            let (page, list) = declaration(lua, &self.module, &self.program)?;
+            if page != self.page || list.query != self.query {
+                return Err(Error::runtime("list page changed its declaration"));
+            }
+
+            let mut bindings = BTreeMap::new();
+            let mut targets = BTreeMap::new();
+            let mut children = vec![Node::Text { key: None, text: page.title }];
+            match read {
+                ReadState::Ready(page) if !read.is_empty() => {
+                    let mut rows = Rows::new(mount);
+                    let tables = rows.issue(lua, page)?;
+                    lua.set_app_data(Rendering { mount, scope: scope.clone(), rows });
+                    let (_, mut lower) = Lower::seal(lua)?;
+                    for (record, table) in page.rows().iter().zip(tables) {
+                        let value = list.render.call(table)?;
+                        let value = lower.with_buttons(lua, value, 1, &mut |table| {
+                            lower_button(lua, table, &record.reference.id, &mut bindings, &mut targets)
+                        })?;
+                        let child = serde_json::from_value(output(lua, value)?)
+                            .map_err(Error::external)?;
+                        children.push(Node::Row {
+                            key: Some(NodeKey(format!("row:{}", record.reference.id.as_str()))),
+                            children: vec![child],
+                        });
+                    }
+                }
+                state => children.push(Node::Text {
+                    key: Some(NodeKey("read-state".to_owned())),
+                    text: match state {
+                        ReadState::Loading => "Loading records…",
+                        ReadState::Ready(_) => "No records",
+                        ReadState::Stale(_) => "Records are out of date",
+                        ReadState::Unavailable => "Records are unavailable",
+                        ReadState::Denied => "Access to records was denied",
+                        ReadState::Error(_) => "Could not read records",
+                    }.to_owned(),
+                }),
+            }
+            let node = match layout {
+                Layout::Stack => Node::Stack { key: None, children },
+                Layout::Row => Node::Row { key: None, children },
+            };
+            let plan = Plan::new(node, Limits::default()).map_err(Error::external)?;
+            Ok(Frame { plan, bindings, targets })
+        })
+    }
+}
+
+pub(crate) fn services(lua: &Lua) -> mlua::Result<Table> {
+    let services = lua.create_table()?;
+    let Some(imports) = lua.app_data_ref::<Imports>() else {
+        services.set_readonly(true);
+        return Ok(services);
+    };
+    for (alias, pin) in &imports.0 {
+        let service = lua.create_table()?;
+        for method in pin.queries.keys() {
+            let query = Query {
+                alias: alias.clone(),
+                method: method.clone(),
+            };
+            service.raw_set(
+                method.as_str(),
+                lua.create_function(move |lua, ()| {
+                    lua.create_userdata(query.clone())
+                })?,
+            )?;
+        }
+        for method in pin.commands.keys() {
+            let pin = pin.clone();
+            let command = method.clone();
+            service.raw_set(
+                method.as_str(),
+                lua.create_function(move |lua, row: Table| {
+                    let rendering =
+                        lua.app_data_ref::<Rendering>().ok_or_else(|| {
+                            Error::runtime("a command needs a current page row")
+                        })?;
+                    let binding = rendering
+                        .rows
+                        .bind(
+                            rendering.mount,
+                            &row,
+                            &rendering.scope,
+                            &pin,
+                            &command,
+                        )
+                        .map_err(|error| {
+                            Error::runtime(format!(
+                                "invalid command row: {error:?}"
+                            ))
+                        })?;
+                    lua.create_userdata(binding)
+                })?,
+            )?;
+        }
+        service.set_readonly(true);
+        services.raw_set(alias.as_str(), service)?;
+    }
+    services.set_readonly(true);
+    Ok(services)
+}
+
+fn declaration(
+    lua: &Lua,
+    module: &str,
+    program: &Program,
+) -> mlua::Result<(Page, List)> {
+    let value = Table::from_lua(require(lua, module)?, lua)?;
+    let id: String = value.raw_get("id")?;
+    let title: String = value.raw_get("title")?;
+    if value.raw_get::<String>("point")? != "project_page"
+        || value.pairs::<Value, Value>().count() != 4
+        || title.trim().is_empty()
+        || title.len() > 256
+        || title.chars().any(char::is_control)
+    {
+        return Err(Error::runtime(format!(
+            "contribution {id:?}: expected a project list page"
+        )));
+    }
+    let contribution = ClientContribution {
+        api: program.api,
+        package: program.package.clone(),
+        contribution: ContributionId::new(id),
+    };
+    Registry::new(vec![Contribution {
+        id: contribution.clone(),
+        point: Point::ProjectPage,
+        availability: Availability::Ready,
+    }])
+    .map_err(|error| Error::runtime(format!("{error:?}")))?;
+    let raw: AnyUserData = value.raw_get("body")?;
+    let list = raw.borrow::<List>()?;
+    Ok((
+        Page {
+            contribution,
+            title,
+        },
+        List {
+            query: list.query.clone(),
+            render: list.render.clone(),
+        },
+    ))
+}
+
+fn lower_button(
+    lua: &Lua,
+    table: &Table,
+    record: &RecordId,
+    bindings: &mut BTreeMap<BindingRef, LocalControl>,
+    targets: &mut BTreeMap<LocalControl, Binding>,
+) -> mlua::Result<Option<Value>> {
+    if !matches!(table.raw_get::<Value>("piece")?, Value::String(piece) if piece == "button")
+    {
+        return Ok(None);
+    }
+    let binding = table.raw_get::<AnyUserData>("binding")?;
+    let target = binding.borrow::<Binding>()?;
+    if &target.record.id != record {
+        return Err(Error::runtime("row control uses a different row"));
+    }
+    let key = NodeKey(
+        table
+            .raw_get::<Option<String>>("key")?
+            .unwrap_or_else(|| target.command.clone()),
+    );
+    let label = table.raw_get("label")?;
+    let local = LocalControl {
+        key: key.clone(),
+        entity: Some(record.clone()),
+    };
+    if targets.insert(local.clone(), target.clone()).is_some() {
+        return Err(Error::runtime("row repeats a control key"));
+    }
+    let binding = BindingRef(bindings.len() as u64 + 1);
+    bindings.insert(binding, local);
+    lua.to_value(&Node::Button {
+        key,
+        label,
+        binding,
+    })
+    .map(Some)
+}
+
+#[cfg(test)]
+mod tests {
+    use heiko_ui_client::{
+        PackageId,
+        Revision,
+        binding::{Owner, Registry as Bindings},
+        contract::ServiceContract,
+        imports::ServiceImport,
+        points::Preference,
+        read::{Failure as ReadFailure, Page as ReadPage, RawPage, RawRecord},
+        resolve::{PublishedService, resolve},
+    };
+    use serde_json::json;
+
+    use super::*;
+
+    const CHECKLIST: &str = r#"
+local h = require("heiko")
+local ui = h.ui
+local tasks = h.services.tasks
+return ui.project_page {
+    id = "checklist", title = "Checklist",
+    body = tasks.list():each(function(task)
+        if task.done then return ui.text("Completed " .. task.title) end
+        return ui.button("Finish " .. task.title, tasks.finish(task))
+    end),
+}
+"#;
+
+    fn fixture(source: &str) -> ListPage {
+        let package = PackageId::new("my-layout");
+        let service = ServiceContract::parse_json(
+            r#"{"tasks":{"version":1,"scope":"project","row":{"title":"string","done":"boolean"},"queries":{"list":{"returns":"rows","limit":50}},"commands":{"finish":{"target":"row","returns":"row"}}}}"#,
+        ).unwrap().0.remove("tasks").unwrap();
+        let inventory = [PublishedService {
+            provider: PackageId::new("tracker"),
+            name: "tracker.tasks".to_owned(),
+            schema: service.clone(),
+        }];
+        let request = ServiceImport {
+            service: "tracker.tasks".to_owned(),
+            version: service.version,
+            queries: ["list".to_owned()].into(),
+            commands: ["finish".to_owned()].into(),
+            optional: false,
+        };
+        let resolutions = resolve(
+            &package,
+            &[],
+            &inventory,
+            &BTreeMap::new(),
+            [("tasks".to_owned(), request)],
+            &BTreeMap::new(),
+        )
+        .unwrap();
+        ListPage::load(
+            Program::v1(
+                package,
+                [("layout".to_owned(), source.to_owned())].into(),
+            ),
+            "layout".to_owned(),
+            &resolutions,
+        )
+        .unwrap()
+    }
+
+    fn key(list: &ListPage) -> QueryKey {
+        list.query(
+            "host".to_owned(),
+            "principal".to_owned(),
+            "project".to_owned(),
+        )
+    }
+
+    fn mount(list: &ListPage) -> MountId {
+        let contribution = &list.page().contribution;
+        Bindings::<Binding>::default()
+            .mount(Owner {
+                window: 1,
+                surface: "page".to_owned(),
+                package: contribution.package.clone(),
+                contribution: contribution.contribution.clone(),
+                project: Some("project".to_owned()),
+            })
+            .unwrap()
+    }
+
+    fn page(
+        list: &ListPage,
+        rows: impl IntoIterator<Item = (&'static str, &'static str, bool)>,
+    ) -> ReadPage {
+        let pin = &list.pins["tasks"];
+        ReadPage::validate(
+            key(list),
+            RawPage {
+                snapshot: Revision::new("p-1"),
+                rows: rows
+                    .into_iter()
+                    .map(|(id, title, done)| RawRecord {
+                        id: RecordId::new(id),
+                        revision: Revision::new(if done {
+                            "r-2"
+                        } else {
+                            "r-1"
+                        }),
+                        fields: [
+                            ("title".to_owned(), json!(title)),
+                            ("done".to_owned(), json!(done)),
+                        ]
+                        .into(),
+                    })
+                    .collect(),
+                next: None,
+            },
+            &pin.queries["list"],
+            &pin.row,
+        )
+        .unwrap()
+    }
+
+    fn render(
+        list: &ListPage,
+        mount: MountId,
+        read: &ReadState,
+        layout: Layout,
+    ) -> Result<Frame, Failure> {
+        list.render(mount, &key(list), read, layout, Cancellation::default())
+    }
+
+    fn keys(frame: &Frame) -> Vec<&str> {
+        let (Node::Stack { children, .. } | Node::Row { children, .. }) =
+            frame.plan.root()
+        else {
+            panic!("expected list container")
+        };
+        children
+            .iter()
+            .filter_map(Node::key)
+            .map(|key| key.0.as_str())
+            .collect()
+    }
+
+    #[test]
+    fn client_list_page_derives_the_documented_query_and_stable_rows() {
+        let list = fixture(CHECKLIST);
+        let mount = mount(&list);
+        let query = key(&list);
+        assert_eq!(query.scope.query, "list");
+        assert_eq!(query.scope.provider.as_str(), "tracker");
+        let registry = Registry::new(vec![Contribution {
+            id: list.page().contribution.clone(),
+            point: Point::ProjectPage,
+            availability: Availability::Ready,
+        }])
+        .unwrap();
+        let pages = registry
+            .resolve(Point::ProjectPage, Preference::default())
+            .unwrap();
+        assert_eq!(pages.len(), 1);
+        assert_eq!(pages[0].id, list.page().contribution);
+        let address = list.page().address();
+        assert_eq!(address.package.as_str(), "my-layout");
+        assert_eq!(address.page.as_str(), "checklist");
+
+        let mail = ("mail", "Mail", false);
+        let invoice = ("invoice", "Invoice", false);
+        let first = ReadState::Ready(page(&list, [mail, invoice]));
+        let swapped = ReadState::Ready(page(&list, [invoice, mail]));
+        let start = render(&list, mount, &first, Layout::Stack).unwrap();
+        let repeat = render(&list, mount, &first, Layout::Stack).unwrap();
+        let moved = render(&list, mount, &swapped, Layout::Row).unwrap();
+        assert_eq!(start.plan, repeat.plan);
+        assert_eq!(start.targets, repeat.targets);
+        assert_eq!(start.bindings, repeat.bindings);
+        assert_eq!(keys(&start), ["row:mail", "row:invoice"]);
+        assert_eq!(keys(&moved), ["row:invoice", "row:mail"]);
+        assert_ne!(start.plan, moved.plan);
+        assert_eq!(start.targets, moved.targets);
+        assert!(
+            start
+                .targets
+                .values()
+                .all(|action| action.scope == query.scope)
+        );
+
+        let completed =
+            ReadState::Ready(page(&list, [("invoice", "Invoice", true), mail]));
+        let completed =
+            render(&list, mount, &completed, Layout::Stack).unwrap();
+        assert_eq!(keys(&completed), ["row:invoice", "row:mail"]);
+        assert_eq!(completed.targets.len(), 1);
+        let (control, action) = completed.targets.iter().next().unwrap();
+        assert_eq!(control.entity.as_ref().unwrap().as_str(), "mail");
+        assert_eq!(&start.targets[control], action);
+        let value = serde_json::to_value(completed.plan.root()).unwrap();
+        assert_eq!(
+            value["children"][1]["children"][0]["text"],
+            "Completed Invoice"
+        );
+    }
+
+    #[test]
+    fn client_list_page_rejects_forged_rows_and_distinguishes_read_outcomes() {
+        let list = fixture(CHECKLIST);
+        let mount_id = mount(&list);
+        let empty = page(&list, []);
+        let read = ReadState::Ready(page(&list, [("mail", "Mail", false)]));
+        let states = [
+            (ReadState::Loading, "Loading records…"),
+            (ReadState::Ready(empty.clone()), "No records"),
+            (ReadState::Stale(empty), "Records are out of date"),
+            (ReadState::Unavailable, "Records are unavailable"),
+            (ReadState::Denied, "Access to records was denied"),
+            (
+                ReadState::Error(ReadFailure::ReadFailed(
+                    "internal".to_owned(),
+                )),
+                "Could not read records",
+            ),
+        ];
+        for (state, expected) in states {
+            let frame = render(&list, mount_id, &state, Layout::Stack).unwrap();
+            assert!(frame.bindings.is_empty());
+            assert!(frame.targets.is_empty());
+            let value = serde_json::to_value(frame.plan.root()).unwrap();
+            assert_eq!(value["children"][1]["text"], expected);
+        }
+        for (old, new) in [
+            ("tasks.finish(task)", "\"finish\""),
+            ("tasks.finish(task)", "tasks.finish(table.clone(task))"),
+            (
+                "ui.button(\"Finish \" .. task.title, tasks.finish(task))",
+                "42",
+            ),
+            (
+                "ui.button(\"Finish \" .. task.title, tasks.finish(task))",
+                "{ piece = \"mount\", token = 1 }",
+            ),
+        ] {
+            let bad = fixture(&CHECKLIST.replace(old, new));
+            assert!(
+                render(&bad, mount_id, &read, Layout::Stack).is_err(),
+                "{new}"
+            );
+        }
+        let wrong = list.query(
+            "host".to_owned(),
+            "principal".to_owned(),
+            "wrong".to_owned(),
+        );
+        assert!(
+            list.render(
+                mount_id,
+                &wrong,
+                &read,
+                Layout::Stack,
+                Cancellation::default()
+            )
+            .is_err()
+        );
+    }
+}
