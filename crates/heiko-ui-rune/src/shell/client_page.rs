@@ -302,6 +302,21 @@ impl RuneShellState {
         Ok(())
     }
 
+    pub fn unmount_client_page(&mut self, mounted: &Arc<Mounted>) -> bool {
+        let address = mounted.address();
+        let key = (address.package, address.page);
+        if self
+            .client_pages
+            .get(&key)
+            .is_some_and(|active| Arc::ptr_eq(active, mounted))
+        {
+            self.client_pages.remove(&key);
+            true
+        } else {
+            false
+        }
+    }
+
     pub fn take_client_submissions(&mut self) -> Vec<Submission> {
         std::mem::take(&mut self.client_submissions)
     }

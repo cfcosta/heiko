@@ -29,6 +29,10 @@ use crate::{
     store::{Kv, Stores},
 };
 
+mod execution;
+
+pub use execution::Committed;
+
 pub const PIN_FILE: &str = "heiko.client.lock.json";
 
 pub struct Package {
@@ -126,7 +130,12 @@ impl Package {
         {
             return Err("fixture.project: expected a project ID".to_owned());
         }
-        for alias in spec.records.keys().chain(spec.reads.keys()) {
+        for alias in spec
+            .records
+            .keys()
+            .chain(spec.reads.keys())
+            .chain(spec.commands.keys())
+        {
             if !self.pins.contains_key(alias) {
                 return Err(format!(
                     "fixture.services.{alias}: undeclared or unavailable service"
@@ -147,6 +156,16 @@ impl Package {
                 }
                 Record::validate(record.clone(), &pin.row, &at)
                     .map_err(|error| format!("{error:?}"))?;
+            }
+        }
+        for (alias, commands) in &spec.commands {
+            for (command, patch) in commands {
+                execution::validate_patch(
+                    &self.pins[alias],
+                    alias,
+                    command,
+                    patch,
+                )?;
             }
         }
         let directory =
@@ -246,6 +265,11 @@ impl Package {
                     prefix,
                     native,
                     read: spec.reads.get(alias).copied().unwrap_or_default(),
+                    commands: spec
+                        .commands
+                        .get(alias)
+                        .cloned()
+                        .unwrap_or_default(),
                 },
             );
         }
@@ -278,6 +302,8 @@ pub struct Spec {
     pub reads: BTreeMap<String, Scripted>,
     #[serde(default)]
     pub reverse: bool,
+    #[serde(default)]
+    pub commands: BTreeMap<String, BTreeMap<String, BTreeMap<String, Value>>>,
 }
 
 #[derive(Debug, Clone, Copy, Default, Deserialize)]
@@ -307,9 +333,14 @@ struct Service {
     prefix: String,
     native: bool,
     read: Scripted,
+    commands: BTreeMap<String, BTreeMap<String, Value>>,
 }
 
 impl Fixture {
+    pub fn origin(&self) -> Caller {
+        self.caller.clone()
+    }
+
     pub fn project(&self) -> &str {
         &self.project
     }

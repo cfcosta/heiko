@@ -30,6 +30,9 @@ use serde_json::{Value, json};
 
 use super::{DEFAULT_HEIGHT, DEFAULT_WIDTH, start_worker};
 
+mod delivery;
+use delivery::Delivery;
+
 const FIXTURE_ROOT: &str = r#"
 local ui = require("heiko").ui
 return ui.root { id = "root", render = function(_, _, body) return ui.stack({body}) end }
@@ -73,6 +76,7 @@ struct View {
     instance: u64,
     mounted: Arc<Mounted>,
     requests: BTreeMap<OperationId, Frozen>,
+    delivery: Delivery,
 }
 
 impl Session {
@@ -135,6 +139,7 @@ impl Session {
             instance: next,
             mounted,
             requests: BTreeMap::new(),
+            delivery: Delivery::default(),
         });
         self.issued = next;
         Ok(json!({"mount": next}))
@@ -168,6 +173,15 @@ impl Session {
             .ok_or("mount a client page with t.mount first")?;
         match operation {
             "client_press" => view.press(&request),
+            "client_deliver"
+            | "client_advance"
+            | "client_release"
+            | "client_stats"
+            | "client_state"
+            | "client_replace_record"
+            | "client_detach" => {
+                view.delivery_command(&self.runtime, operation, &request)
+            }
             "key" => {
                 match request["keystrokes"].as_str() {
                     Some("ctrl+k" | "cmd+k") => {
@@ -317,6 +331,13 @@ impl View {
             || operation.target != control.record
         {
             return Err("the click produced a command for a different record or fixture".to_owned());
+        }
+        if !self.delivery.operations.submit(
+            submission.origin.clone(),
+            &submission.operation,
+            Some(submission.initiator),
+        ) {
+            return Err("the click repeated a native operation ID".to_owned());
         }
         self.requests
             .insert(operation.id, submission.operation.clone());

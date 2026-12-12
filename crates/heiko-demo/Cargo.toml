@@ -18,6 +18,7 @@ test-harness = [
   "dep:heiko-ui-rune",
   "dep:heiko-ui-tree-rune",
   "dep:rune",
+  "dep:serde",
 ]
 
 [dependencies]
@@ -32,6 +33,7 @@ heiko-ui-kit-rune = { workspace = true, optional = true }
 heiko-ui-rune = { workspace = true, optional = true }
 heiko-ui-tree-rune = { workspace = true, optional = true }
 rune = { workspace = true, features = ["tooling"], optional = true }
+serde = { workspace = true, optional = true }
 serde_json.workspace = true
 tempfile.workspace = true
 tokio = { workspace = true, features = ["fs", "rt-multi-thread", "time"] }

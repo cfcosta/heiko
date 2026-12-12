@@ -2,6 +2,7 @@ return function(test, app_calls)
 	local fixture_services = {}
 	local fixture_aliases = setmetatable({}, { __mode = "k" })
 	local fixture_operations = setmetatable({}, { __mode = "k" })
+	local captured_requests = setmetatable({}, { __mode = "k" })
 
 	function test.service(alias)
 		if type(alias) ~= "string" or alias == "" then
@@ -50,6 +51,7 @@ return function(test, app_calls)
 			records = {},
 			reads = {},
 			reverse = options.reverse or false,
+			commands = {},
 		}
 		for ref, rows in pairs(options.records or {}) do
 			local alias = service_alias(ref, "fixture.records")
@@ -60,6 +62,9 @@ return function(test, app_calls)
 		end
 		for ref, state in pairs(options.reads or {}) do
 			fixture.reads[service_alias(ref, "fixture.reads")] = state
+		end
+		for ref, commands in pairs(options.commands or {}) do
+			fixture.commands[service_alias(ref, "fixture.commands")] = commands
 		end
 		local mounted = call("client_mount", { fixture = fixture })
 		local page = {}
@@ -78,13 +83,49 @@ return function(test, app_calls)
 			if target == nil or type(id) ~= "string" or id == "" then
 				error("page:press needs a declared operation and exact string record ID", 2)
 			end
-			return table.freeze(call("client_press", {
+			local captured = table.freeze(call("client_press", {
 				mount = mounted.mount,
 				service = target.service,
 				method = target.method,
 				record = id,
 				instance = options and options.instance or nil,
 			}))
+			captured_requests[captured] = { mount = mounted.mount, id = captured.id }
+			return captured
+		end
+		local function request_id(request)
+			local known = captured_requests[request]
+			if known == nil or known.mount ~= mounted.mount then
+				error("request belongs to a different fixture or has expired", 3)
+			end
+			return known.id
+		end
+		function page:deliver(request, options)
+			return call("client_deliver", {
+				mount = mounted.mount, request = request_id(request), options = options or {},
+			})
+		end
+		function page:state(request)
+			return call("client_state", { mount = mounted.mount, request = request_id(request) })
+		end
+		function page:release(request, effect)
+			return call("client_release", {
+				mount = mounted.mount, request = request_id(request), effect = effect,
+			})
+		end
+		function page:advance(milliseconds)
+			return call("client_advance", { mount = mounted.mount, milliseconds = milliseconds })
+		end
+		function page:stats()
+			return call("client_stats", { mount = mounted.mount })
+		end
+		function page:replace_record(ref, row)
+			return call("client_replace_record", {
+				mount = mounted.mount, service = service_alias(ref, "page:replace_record"), row = row,
+			})
+		end
+		function page:detach()
+			return call("client_detach", { mount = mounted.mount })
 		end
 		return table.freeze(page)
 	end

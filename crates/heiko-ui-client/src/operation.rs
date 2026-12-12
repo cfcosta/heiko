@@ -55,16 +55,26 @@ impl Serialize for OperationId {
     }
 }
 
+impl std::str::FromStr for OperationId {
+    type Err = &'static str;
+
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        let id =
+            Uuid::parse_str(value).map_err(|_| "invalid operation UUID")?;
+        if id.is_nil() || id.to_string() != value {
+            return Err("expected a canonical nonzero UUID");
+        }
+        Ok(Self(id))
+    }
+}
+
 impl<'de> Deserialize<'de> for OperationId {
     fn deserialize<D: de::Deserializer<'de>>(
         deserializer: D,
     ) -> Result<Self, D::Error> {
-        let value = String::deserialize(deserializer)?;
-        let id = Uuid::parse_str(&value).map_err(de::Error::custom)?;
-        if id.is_nil() || id.to_string() != value {
-            return Err(de::Error::custom("expected a canonical nonzero UUID"));
-        }
-        Ok(Self(id))
+        String::deserialize(deserializer)?
+            .parse()
+            .map_err(de::Error::custom)
     }
 }
 

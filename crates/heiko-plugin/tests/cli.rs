@@ -1299,3 +1299,158 @@ end)
         text(&bad)
     );
 }
+
+const FIXTURE_DELIVERY: &str = r#"
+local t = require("heiko").test
+local tasks = t.service("tasks")
+local A = {id = "a", revision = "r4", title = "Mail", done = false}
+local B = {id = "b", revision = "r7", title = "Invoice", done = false}
+local visible = "__DONE_LABEL__"
+
+local function mount(app)
+    return t.mount(app, {
+        project = "garden",
+        records = {[tasks] = {A, B}},
+        commands = {[tasks] = {finish = {done = true}}},
+    })
+end
+
+local function proof(page, expected_writes)
+    t.equal(page:record(tasks, "a"), A)
+    local stored = page:record(tasks, "b")
+    t.equal(stored.done, true)
+    assert(stored.revision ~= B.revision)
+    t.equal(page:stats().writes, expected_writes)
+end
+
+t.screen("delivery converges in both orders", function(app)
+    for _, order in ipairs({"answer_first", "data_first"}) do
+        local page = mount(app)
+        local request = page:press(tasks.finish, "b")
+        t.equal(request.expected, "r7")
+        t.equal(page:stats().operations, 1)
+        t.equal(page:stats().writes, 0)
+        t.equal(page:state(request), "queued")
+        if order == "answer_first" then
+            t.equal(page:deliver(request, {hold_refresh = true}).status, "ok")
+            proof(page, 1)
+            t.equal(page:state(request), "applied_awaiting_refresh")
+            app:assert_text("Finish Invoice")
+            page:release(request, "refresh")
+        else
+            local pending = page:deliver(request, {order = order, hold_answer = true})
+            t.equal(pending.status, "waiting")
+            proof(page, 1)
+            app:assert_text(visible)
+            t.equal(page:state(request), "waiting")
+            page:release(request, "answer")
+        end
+        t.equal(page:state(request), "complete")
+        t.equal(page:stats().notifications, 1)
+        app:assert_text(visible)
+        t.equal(page:deliver(request).status, "ok")
+        t.equal(page:stats().notifications, 1)
+        proof(page, 1)
+    end
+end)
+
+t.screen("delivery isolates delays, drop, conflict and detachment", function(app)
+    local page = mount(app)
+    local original = page:press(tasks.finish, "b")
+    local attempt = page:deliver(original, {drop_answer = true, delay_ms = 15})
+    t.equal(attempt.status, "waiting")
+    t.equal(page:state(original), "waiting")
+    proof(page, 1)
+    app:assert_text("Finish Invoice")
+    t.equal(page:advance(14).time, 14)
+    app:assert_text("Finish Invoice")
+    page:advance(1)
+    app:assert_text(visible)
+    t.equal(page:state(original), "waiting")
+    t.equal(page:deliver(original).id, original.id)
+    t.equal(page:state(original), "complete")
+    proof(page, 1)
+
+    page = mount(app)
+    local stale = page:press(tasks.finish, "b")
+    local newer = table.clone(B)
+    newer.revision = "opaque-newer"
+    page:replace_record(tasks, newer)
+    t.equal(page:deliver(stale).status, "conflict")
+    t.equal(page:state(stale), "conflict")
+    t.equal(page:record(tasks, "b"), newer)
+    t.equal(page:stats().writes, 0)
+    local other = page:press(tasks.finish, "a")
+    t.equal(page:deliver(other, {reject = true}).status, "denied")
+    t.equal(page:deliver(other).status, "denied")
+    t.equal(page:record(tasks, "a"), A)
+    t.equal(page:stats().writes, 0)
+
+    page = mount(app)
+    local foreign = pcall(function() page:deliver(stale) end)
+    assert(not foreign, "foreign request accepted")
+    local current = page:press(tasks.finish, "b")
+    local imitation = pcall(function() page:deliver(table.clone(current)) end)
+    assert(not imitation, "copied request accepted")
+    page:detach()
+    t.equal(page:deliver(current).status, "ok")
+    t.equal(page:state(current), "complete")
+    t.equal(page:stats().notifications, 0)
+    proof(page, 1)
+end)
+"#;
+
+#[test]
+fn client_scripted_delivery_exercises_the_real_and_layout_only_fixture() {
+    let dir = tempfile::tempdir().unwrap();
+    let fixture = checklist_source();
+    for (name, label) in [
+        ("provider", "Completed Invoice"),
+        ("layout", "Done Invoice"),
+    ] {
+        let package = dir.path().join(name);
+        copy(&fixture.join(name), &package);
+        if name == "layout" {
+            checklist_pin(&fixture.join("provider"), &package);
+        }
+        fs::create_dir_all(package.join("tests")).unwrap();
+        fs::write(
+            package.join("tests/delivery.luau"),
+            FIXTURE_DELIVERY.replace("__DONE_LABEL__", label),
+        )
+        .unwrap();
+        let result = heiko_plugin(
+            &["test", package.to_str().unwrap(), "--verbose"],
+            &source(),
+        );
+        assert!(result.status.success(), "{}", text(&result));
+        assert!(text(&result).contains("delivery converges in both orders"));
+        assert!(text(&result).contains(
+            "delivery isolates delays, drop, conflict and detachment"
+        ));
+    }
+    let package = dir.path().join("provider");
+    let path = package.join("src/plugin.luau");
+    let implementation = fs::read_to_string(&path).unwrap();
+    let false_success =
+        implementation.replace("return { done = true }", "return {}");
+    assert_ne!(implementation, false_success);
+    fs::write(path, false_success).unwrap();
+    let negative = heiko_plugin(
+        &[
+            "test",
+            package.to_str().unwrap(),
+            "--filter",
+            "delivery converges in both orders",
+            "--verbose",
+        ],
+        &source(),
+    );
+    assert_eq!(negative.status.code(), Some(1), "{}", text(&negative));
+    let failure = text(&negative);
+    assert!(
+        failure.contains("delivery converges in both orders")
+            && failure.contains("true"),
+        "{failure}"
+    );
+}
