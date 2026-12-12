@@ -2,6 +2,12 @@
 //! bar and on the phone's tab bar.
 
 use heiko_agent::tool::RunId;
+use heiko_ui_client::{
+    ContractError,
+    ContributionId,
+    PackageId,
+    route as client,
+};
 
 use crate::{pairing::PairStep, setup::SetupStep};
 
@@ -245,11 +251,336 @@ impl Route {
     }
 }
 
+impl From<&Route> for client::Route {
+    fn from(route: &Route) -> Self {
+        match route {
+            Route::Inbox { done, item } => Self::Inbox {
+                done: *done,
+                item: item.clone(),
+            },
+            Route::Run(run) => Self::Run {
+                run: run.0.to_string(),
+            },
+            Route::NewRun => Self::NewRun,
+            Route::Runs => Self::Runs,
+            Route::More => Self::More,
+            Route::Compare { main, fork } => Self::Compare {
+                main: main.0.to_string(),
+                fork: fork.0.to_string(),
+            },
+            Route::History => Self::History,
+            Route::Plugins => Self::Plugins,
+            Route::Plan(run) => Self::Plan {
+                run: run.0.to_string(),
+            },
+            Route::Setup(step) => Self::Setup {
+                step: match step {
+                    SetupStep::Welcome => client::SetupStep::Welcome,
+                    SetupStep::Repos => client::SetupStep::Repos,
+                    SetupStep::Ready => client::SetupStep::Ready,
+                    SetupStep::Plugin { plugin, step } => {
+                        client::SetupStep::Plugin {
+                            package: PackageId::new(*plugin),
+                            step: (*step).to_owned(),
+                        }
+                    }
+                },
+            },
+            Route::Pair(step) => Self::Pair {
+                step: match step {
+                    PairStep::Welcome => client::PairStep::Welcome,
+                    PairStep::Scan => client::PairStep::Scan,
+                    PairStep::Address => client::PairStep::Address,
+                    PairStep::Paired => client::PairStep::Paired,
+                    PairStep::Unreachable => client::PairStep::Unreachable,
+                },
+            },
+            Route::PullRequest(run) => Self::PullRequest {
+                run: run.0.to_string(),
+            },
+            Route::Models => Self::Models,
+            Route::Repositories => Self::Repositories,
+            Route::Active => Self::Active,
+            Route::Workspace => Self::Workspace,
+            Route::Issues {
+                view,
+                column,
+                filters,
+            } => Self::Issues {
+                view: match view {
+                    IssuesView::Board => client::IssuesView::Board,
+                    IssuesView::List => client::IssuesView::List,
+                    IssuesView::Page(index) => {
+                        client::IssuesView::Page { index: *index }
+                    }
+                },
+                column: column.clone(),
+                filters: filters.clone(),
+            },
+            Route::Issue { issue } => Self::Issue {
+                issue: issue.clone(),
+            },
+            Route::Plugin {
+                plugin,
+                page,
+                params,
+            } => Self::Plugin {
+                address: client::PageAddress {
+                    package: PackageId::new(plugin.clone()),
+                    page: ContributionId::new(page.clone()),
+                    params: params.clone(),
+                },
+            },
+        }
+    }
+}
+
+impl Route {
+    /// Resolves a client address against the setup steps known to this window.
+    pub fn from_client(
+        route: client::Route,
+        setup: &[SetupStep],
+    ) -> Result<Self, ContractError> {
+        fn id(value: &str, path: &str) -> Result<(), ContractError> {
+            if value.trim().is_empty() || value.chars().any(char::is_control) {
+                return Err(ContractError {
+                    path: path.to_owned(),
+                    message: "invalid route identifier".to_owned(),
+                });
+            }
+            Ok(())
+        }
+        let run_id = |value: String, path: &str| {
+            id(&value, path)?;
+            Ok::<_, ContractError>(RunId(value.into()))
+        };
+        Ok(match route {
+            client::Route::Inbox { done, item } => {
+                if let Some(value) = &item {
+                    id(value, "item")?;
+                }
+                Self::Inbox { done, item }
+            }
+            client::Route::Run { run } => Self::Run(run_id(run, "run")?),
+            client::Route::NewRun => Self::NewRun,
+            client::Route::Runs => Self::Runs,
+            client::Route::More => Self::More,
+            client::Route::Compare { main, fork } => Self::Compare {
+                main: run_id(main, "main")?,
+                fork: run_id(fork, "fork")?,
+            },
+            client::Route::History => Self::History,
+            client::Route::Plugins => Self::Plugins,
+            client::Route::Plan { run } => Self::Plan(run_id(run, "run")?),
+            client::Route::Setup { step } => Self::Setup(match step {
+                client::SetupStep::Welcome => SetupStep::Welcome,
+                client::SetupStep::Repos => SetupStep::Repos,
+                client::SetupStep::Ready => SetupStep::Ready,
+                client::SetupStep::Plugin { package, step } => {
+                    id(package.as_str(), "step.package")?;
+                    id(&step, "step.step")?;
+                    setup.iter().copied().find(|entry| {
+                        matches!(entry, SetupStep::Plugin { plugin, step: name } if *plugin == package.as_str() && *name == step)
+                    }).ok_or_else(|| ContractError {
+                        path: "step.step".to_owned(),
+                        message: "unknown plugin setup step".to_owned(),
+                    })?
+                }
+            }),
+            client::Route::Pair { step } => Self::Pair(match step {
+                client::PairStep::Welcome => PairStep::Welcome,
+                client::PairStep::Scan => PairStep::Scan,
+                client::PairStep::Address => PairStep::Address,
+                client::PairStep::Paired => PairStep::Paired,
+                client::PairStep::Unreachable => PairStep::Unreachable,
+            }),
+            client::Route::PullRequest { run } => {
+                Self::PullRequest(run_id(run, "run")?)
+            }
+            client::Route::Models => Self::Models,
+            client::Route::Repositories => Self::Repositories,
+            client::Route::Active => Self::Active,
+            client::Route::Workspace => Self::Workspace,
+            client::Route::Issues {
+                view,
+                column,
+                filters,
+            } => {
+                if let Some(value) = &column {
+                    id(value, "column")?;
+                }
+                for filter in &filters {
+                    id(filter, "filters")?;
+                }
+                Self::Issues {
+                    view: match view {
+                        client::IssuesView::Board => IssuesView::Board,
+                        client::IssuesView::List => IssuesView::List,
+                        client::IssuesView::Page { index } => {
+                            IssuesView::Page(index)
+                        }
+                    },
+                    column,
+                    filters,
+                }
+            }
+            client::Route::Issue { issue } => {
+                id(&issue, "issue")?;
+                Self::Issue { issue }
+            }
+            client::Route::Plugin { address } => {
+                id(address.package.as_str(), "address.package")?;
+                id(address.page.as_str(), "address.page")?;
+                for name in address.params.keys() {
+                    id(name, "address.params")?;
+                }
+                Self::Plugin {
+                    plugin: address.package.as_str().to_owned(),
+                    page: address.page.as_str().to_owned(),
+                    params: address.params,
+                }
+            }
+        })
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use std::sync::Arc;
+    use std::{
+        collections::{BTreeMap, BTreeSet},
+        sync::Arc,
+    };
+
+    use hegel::{TestCase, generators as gs};
 
     use super::*;
+
+    const KNOWN: &[SetupStep] = &[
+        SetupStep::Plugin {
+            plugin: "forge",
+            step: "sign-in",
+        },
+        SetupStep::Plugin {
+            plugin: "other",
+            step: "sign-in",
+        },
+    ];
+
+    #[hegel::test(test_cases = 32)]
+    fn client_route_roundtrip_preserves_every_workspace_variant(tc: TestCase) {
+        let suffix = tc.draw(gs::integers::<u64>());
+        let identifier = format!("réunion-中-{suffix}");
+        let run = RunId(identifier.clone().into());
+        let fork = RunId(format!("{identifier}-fork").into());
+        let item = tc.draw(gs::booleans()).then(|| identifier.clone());
+        let column = tc.draw(gs::booleans()).then(|| "未完了".to_owned());
+        let mut routes = vec![
+            Route::Inbox {
+                done: tc.draw(gs::booleans()),
+                item,
+            },
+            Route::Run(run.clone()),
+            Route::NewRun,
+            Route::Runs,
+            Route::More,
+            Route::Compare {
+                main: run.clone(),
+                fork,
+            },
+            Route::History,
+            Route::Plugins,
+            Route::Plan(run.clone()),
+            Route::PullRequest(run),
+            Route::Models,
+            Route::Repositories,
+            Route::Active,
+            Route::Workspace,
+            Route::issue(identifier.clone()),
+            Route::Plugin {
+                plugin: "checklist".to_owned(),
+                page: "tasks".to_owned(),
+                params: BTreeMap::from([
+                    ("project".to_owned(), identifier),
+                    ("flag".to_owned(), String::new()),
+                ]),
+            },
+        ];
+        routes.extend(
+            [SetupStep::Welcome, SetupStep::Repos, SetupStep::Ready]
+                .into_iter()
+                .chain(KNOWN.iter().copied())
+                .map(Route::Setup),
+        );
+        routes.extend(
+            [
+                PairStep::Welcome,
+                PairStep::Scan,
+                PairStep::Address,
+                PairStep::Paired,
+                PairStep::Unreachable,
+            ]
+            .into_iter()
+            .map(Route::Pair),
+        );
+        routes.extend(
+            [
+                IssuesView::Board,
+                IssuesView::List,
+                IssuesView::Page(tc.draw(gs::integers::<u16>()) as usize),
+            ]
+            .into_iter()
+            .map(|view| Route::Issues {
+                view,
+                column: column.clone(),
+                filters: BTreeSet::from(["mine".to_owned(), "open".to_owned()]),
+            }),
+        );
+        for route in routes {
+            let wire =
+                serde_json::to_string(&client::Route::from(&route)).unwrap();
+            let decoded = heiko_ui_client::decode_json(&wire).unwrap();
+            assert_eq!(
+                Route::from_client(decoded, KNOWN).unwrap(),
+                route,
+                "{wire}"
+            );
+        }
+    }
+
+    #[test]
+    fn client_route_roundtrip_rejects_invalid_routes_and_unknown_setup_steps() {
+        for wire in [
+            r#"{"route":"unknown"}"#,
+            r#"{"route":"run","run":12345}"#,
+            r#"{"route":"pair","step":"unknown"}"#,
+            r#"{"route":"issues","view":{"kind":"unknown"},"filters":[]}"#,
+        ] {
+            assert!(
+                heiko_ui_client::decode_json::<client::Route>(wire).is_err()
+            );
+        }
+        for (wire, path) in [
+            (
+                r#"{"route":"compare","main":"valid","fork":"\u0000"}"#,
+                "fork",
+            ),
+            (r#"{"route":"inbox","done":true,"item":"  "}"#, "item"),
+            (
+                r#"{"route":"setup","step":{"kind":"plugin","package":"forge","step":"unknown"}}"#,
+                "step.step",
+            ),
+            (
+                r#"{"route":"setup","step":{"kind":"plugin","package":"missing","step":"sign-in"}}"#,
+                "step.step",
+            ),
+        ] {
+            let route = heiko_ui_client::decode_json(wire).unwrap();
+            assert_eq!(
+                Route::from_client(route, KNOWN).unwrap_err().path,
+                path
+            );
+        }
+    }
 
     /// Every screen knows its run, its project, its tab, and whether
     /// it is top-level or focused: the table lists each kind of screen.

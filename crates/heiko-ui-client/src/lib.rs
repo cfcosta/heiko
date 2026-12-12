@@ -6,6 +6,7 @@ pub mod imports;
 pub mod plan;
 pub mod read;
 pub mod resolve;
+pub mod route;
 
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 

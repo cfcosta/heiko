@@ -4082,6 +4082,7 @@ dependencies = [
  "heiko-crdt",
  "heiko-remote",
  "heiko-store",
+ "heiko-ui-client",
  "heiko-ui-data",
  "heiko-ui-plugin",
  "lru",
