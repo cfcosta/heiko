@@ -4038,6 +4038,9 @@ fn plugin_page_screen(
     {
         return page;
     }
+    if s.remote_legacy_pages.is_some() {
+        return remote_plugin_page(s, plugin_name, page, params, layout, t);
+    }
     let Some(erased) = registry().get(plugin_name) else {
         return page_shell(
             layout,
@@ -4071,13 +4074,7 @@ fn plugin_page_screen(
         run: None,
         params: params.clone(),
     };
-    let width = if framed {
-        content_width(s, layout)
-    } else if layout.is_phone() {
-        s.screen_width()
-    } else {
-        (s.screen_width() - size::SIDEBAR).max(320.0)
-    };
+    let width = plugin_page_width(s, layout, framed);
     let tree_el = crate::plugins::plugin_tree_with_modals(
         s,
         name,
@@ -4087,10 +4084,82 @@ fn plugin_page_screen(
         width,
         Some(mount_modal),
     );
+    plugin_page_frame(layout, &title, tree_el, framed, t)
+}
+
+fn remote_plugin_page(
+    s: &RuneShellState,
+    plugin: &str,
+    page: &str,
+    params: &std::collections::BTreeMap<String, String>,
+    layout: ShellLayout,
+    t: &Theme,
+) -> El {
+    use heiko_ui_plugin::wire::{Built, Layout};
+
+    let [body, title] = crate::legacy_pages::keys(
+        plugin,
+        page,
+        params,
+        Layout::of(layout.is_phone(), s.screen_width()),
+    );
+    s.with_workspace(|workspace| {
+        let title = match workspace.views.get(&title) {
+            Some(Built::Title { title }) => title.as_str(),
+            _ => page,
+        };
+        let (tree, framed) = match workspace.views.get(&body) {
+            Some(Built::Page { tree, framed }) => (tree, *framed),
+            answer => {
+                let message = match answer {
+                    Some(_) => "This page is unavailable on the phone.",
+                    None => "Waiting for the page from your computer.",
+                };
+                return page_shell(
+                    layout,
+                    title,
+                    text(message).font(text_style(Type::BODY)).color(t.muted),
+                    t,
+                );
+            }
+        };
+        let rendered = heiko_ui_tree_rune::Draw::<RuneShellState>::new(
+            &heiko_ui_data::theme::Palette::HEIKO,
+            format!("remote-page-{plugin}-{page}"),
+        )
+        .width(plugin_page_width(s, layout, framed))
+        .compact(layout.is_phone())
+        .draw(&tree.clone().into_read_only());
+        plugin_page_frame(layout, title, rendered, framed, t)
+    })
+}
+
+fn plugin_page_width(
+    s: &RuneShellState,
+    layout: ShellLayout,
+    framed: bool,
+) -> f32 {
     if framed {
-        page_shell(layout, &title, tree_el, t)
+        content_width(s, layout)
+    } else if layout.is_phone() {
+        s.screen_width()
+    } else {
+        (s.screen_width() - size::SIDEBAR).max(320.0)
+    }
+}
+
+fn plugin_page_frame(
+    layout: ShellLayout,
+    title: &str,
+    body: El,
+    framed: bool,
+    t: &Theme,
+) -> El {
+    if framed {
+        page_shell(layout, title, body, t)
     } else {
         col()
+            .label(title)
             .w_full()
             .h_full()
             .min_w(0.0)
@@ -4098,7 +4167,7 @@ fn plugin_page_screen(
             .scroll(ScrollSpec {
                 stick_bottom: false,
             })
-            .child(tree_el)
+            .child(body)
     }
 }
 

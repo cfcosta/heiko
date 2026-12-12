@@ -534,6 +534,15 @@ impl RuneShellState {
         page: &str,
         compact: bool,
     ) -> Option<El> {
+        self.mounted_client_page(plugin, page)
+            .map(|mounted| mounted.draw(compact))
+    }
+
+    pub(crate) fn mounted_client_page(
+        &self,
+        plugin: &str,
+        page: &str,
+    ) -> Option<&std::sync::Arc<Mounted>> {
         let mounted = self
             .client_pages
             .get(&(PackageId::new(plugin), ContributionId::new(page)))?;
@@ -548,6 +557,6 @@ impl RuneShellState {
             self.with_workspace(|workspace| workspace.active_project_id());
         (project.as_ref().map(|id| id.as_str())
             == mounted.owner.project.as_deref())
-        .then(|| mounted.draw(compact))
+        .then_some(mounted)
     }
 }

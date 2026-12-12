@@ -3,6 +3,7 @@
 mod active_screen;
 pub mod bridge;
 mod issues_screen;
+mod legacy_pages;
 pub mod machines;
 mod pairing_screen;
 mod pending_changes;

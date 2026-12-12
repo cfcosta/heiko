@@ -758,6 +758,8 @@ pub struct RuneShellState {
     /// Outgoing [`WorkspaceEvent`]s produced by UI interactions for `Host::drive`
     /// or `remote::drive` (and inspected by Luau `t.screen` tests).
     pub pending_workspace_events: Vec<WorkspaceEvent>,
+    pub(crate) remote_legacy_pages:
+        Option<crate::legacy_pages::RemoteLegacyPages>,
     pub(crate) client_pages: BTreeMap<
         (heiko_ui_client::PackageId, heiko_ui_client::ContributionId),
         std::sync::Arc<crate::shell::client_page::Mounted>,
@@ -904,6 +906,7 @@ impl RuneShellState {
             ))),
             workspace_backed: false,
             pending_workspace_events: Vec::new(),
+            remote_legacy_pages: None,
             client_pages: BTreeMap::new(),
             client_submissions: Vec::new(),
             fetched_trees: Arc::new(Mutex::new(HashMap::new())),
@@ -1461,6 +1464,7 @@ impl RuneShellState {
     /// Drains pending [`WorkspaceEvent`]s produced by the UI.
     pub fn take_workspace_events(&mut self) -> Vec<WorkspaceEvent> {
         let mut events = std::mem::take(&mut self.pending_workspace_events);
+        events.extend(self.legacy_page_events());
         if let Ok(mut fetches) = self.pending_fetches.lock() {
             events.extend(fetches.drain(..).map(plugin_fetch_event));
         }

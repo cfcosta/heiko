@@ -81,6 +81,7 @@ impl PhoneRuneState {
     /// [`PHONE_VIEWPORT`].
     pub fn new(phone_name: impl Into<String>) -> Self {
         let mut shell = RuneShellState::new_workspace(PHONE_VIEWPORT.0);
+        shell.use_remote_legacy_pages();
         shell.local_repo_folders_available = false;
         shell.window_size = PHONE_VIEWPORT;
         shell.apply(ShellAction::Resize(PHONE_VIEWPORT.0));
@@ -301,6 +302,7 @@ impl PhoneRuneState {
             (applied, events)
         });
         if reset {
+            self.shell.set_legacy_page_connection(false);
             self.paired_computer = None;
             self.shell.composer_images.clear();
         }
@@ -325,6 +327,7 @@ impl PhoneRuneState {
                 self.phone_name = name;
             }
             RemoteOut::StartPairing(step) => {
+                self.shell.set_legacy_page_connection(false);
                 self.shell.navigate_workspace(Route::Pair(step));
                 self.connection_status = "Pairing required".to_owned();
             }
@@ -637,14 +640,17 @@ fn apply_pairing_update(state: &mut PhoneRuneState, update: PairingUpdate) {
             state.connection_status = format!("{progress:?}");
         }
         PairingUpdate::Reaching { address } => {
+            state.shell.set_legacy_page_connection(false);
             state.connection_status = format!("Reaching {address}");
         }
         PairingUpdate::Paired(computer)
         | PairingUpdate::Connected(computer) => {
+            state.shell.set_legacy_page_connection(true);
             state.paired_computer = Some(computer.name.clone());
             state.connection_status = format!("Connected to {}", computer.name);
         }
         PairingUpdate::Unreachable { computer, tries } => {
+            state.shell.set_legacy_page_connection(false);
             state.paired_computer = Some(computer.name.clone());
             state.connection_status =
                 format!("Unreachable: {} (attempt {tries})", computer.name);
@@ -652,6 +658,7 @@ fn apply_pairing_update(state: &mut PhoneRuneState, update: PairingUpdate) {
         PairingUpdate::Rejected {
             computer, reason, ..
         } => {
+            state.shell.set_legacy_page_connection(false);
             state.paired_computer = Some(computer.name.clone());
             state.connection_status = format!("Rejected: {reason}");
         }
