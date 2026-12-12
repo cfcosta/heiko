@@ -585,6 +585,8 @@ struct NavigationEntry {
 
 /// The workspace's state without a toolkit (see the module's docs).
 pub struct HeadlessWorkspace {
+    /// Subscriptions of the device-local client presentation.
+    pub client_reads: crate::client_reads::Subscriptions,
     /// What every interface of one heiko shows alike.
     pub synced: Synced,
     /// Cached ADR 0046 plugin views replicated from the host (Class B `views`).
@@ -670,6 +672,7 @@ impl HeadlessWorkspace {
     /// Class A edits carry `replica`.
     pub fn new(replica: ReplicaId) -> Self {
         let mut workspace = Self {
+            client_reads: crate::client_reads::Subscriptions::default(),
             synced: Synced::default(),
             views: BTreeMap::new(),
             flows: RunFlows::default(),
@@ -842,6 +845,7 @@ impl HeadlessWorkspace {
     /// state and cached plugin views, composer draft, and causal HLC clock)
     /// when forgetting or switching paired computers.
     pub fn reset_replica(&mut self) {
+        self.client_reads.forget_host();
         self.synced = Synced::default();
         self.flows = RunFlows::default();
         self.hlc = HlcClock::new(ReplicaId::random());
