@@ -23,6 +23,7 @@ mod budget;
 pub mod component;
 pub mod composer;
 pub mod record_patch;
+pub mod rows;
 pub mod status;
 pub use budget::{Cancellation, Clock, Failure, FailureKind, Limits, Phase};
 
