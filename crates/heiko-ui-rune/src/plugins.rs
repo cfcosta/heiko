@@ -280,6 +280,37 @@ pub(crate) fn plugin_tree_with_modals(
     width: f32,
     mount: Option<&dyn Fn(El)>,
 ) -> El {
+    draw_plugin_tree(state, plugin, id, node, origin, width, mount, None)
+}
+
+pub(crate) struct TreeScope {
+    pub permits: Rc<dyn Fn(&RuneShellState) -> bool>,
+    pub fetch_prefix: String,
+}
+
+pub(crate) fn plugin_tree_scoped(
+    state: &RuneShellState,
+    plugin: &'static str,
+    id: &str,
+    node: &Node,
+    origin: Origin,
+    width: f32,
+    mount: Option<&dyn Fn(El)>,
+    scope: TreeScope,
+) -> El {
+    draw_plugin_tree(state, plugin, id, node, origin, width, mount, Some(scope))
+}
+
+fn draw_plugin_tree(
+    state: &RuneShellState,
+    plugin: &'static str,
+    id: &str,
+    node: &Node,
+    origin: Origin,
+    width: f32,
+    mount: Option<&dyn Fn(El)>,
+    scope: Option<TreeScope>,
+) -> El {
     let palette = &Palette::HEIKO;
     let mut ui_snapshot =
         state.with_workspace(|ws| ws.synced.ui_state.of(plugin).clone());
@@ -292,10 +323,14 @@ pub(crate) fn plugin_tree_with_modals(
     } else {
         state.window_size
     };
+    let permits = scope.as_ref().map(|scope| scope.permits.clone());
     let on_act = {
         let origin = origin.clone();
+        let permits = permits.clone();
         Rc::new(move |s: &mut RuneShellState, act: Act| {
-            handle_plugin_act(s, plugin, &origin, act);
+            if permits.as_ref().is_none_or(|allows| allows(s)) {
+                handle_plugin_act(s, plugin, &origin, act);
+            }
         })
     };
     let t = Theme::heiko();
@@ -321,6 +356,7 @@ pub(crate) fn plugin_tree_with_modals(
         let plugin_for_edit = plugin.to_owned();
         let draft_key_for_edit = spec.key.clone();
         let on_submit = spec.on_submit.clone();
+        let may_edit = permits.clone();
         let mut ti = text_input(edit_ref, text_style(Type::BODY))
             .key(format!("plugin-input-{plugin}-{}", spec.key))
             .color(t.text)
@@ -328,6 +364,9 @@ pub(crate) fn plugin_tree_with_modals(
             .w_full()
             .min_w(0.0)
             .on_edit(edit_access(move |s: &mut RuneShellState| {
+                if may_edit.as_ref().is_some_and(|allows| !allows(s)) {
+                    return s.client_editors.ignore();
+                }
                 if shared {
                     s.synced_plugin_inputs
                         .entry(edit_key.clone())
@@ -350,7 +389,11 @@ pub(crate) fn plugin_tree_with_modals(
         if shared {
             let plugin_for_change = plugin.to_owned();
             let draft_key_for_change = spec.key.clone();
+            let may_change = permits.clone();
             ti = ti.on_input_change(move |s: &mut RuneShellState, _tx| {
+                if may_change.as_ref().is_some_and(|allows| !allows(s)) {
+                    return;
+                }
                 s.sync_plugin_input_to_workspace(
                     &plugin_for_change,
                     &draft_key_for_change,
@@ -370,7 +413,11 @@ pub(crate) fn plugin_tree_with_modals(
             let plugin_for_submit = plugin.to_owned();
             let draft_key_for_submit = spec.key.clone();
             let keep = spec.keep;
+            let may_submit = permits.clone();
             ti = ti.on_submit(move |s: &mut RuneShellState, _tx| {
+                if may_submit.as_ref().is_some_and(|allows| !allows(s)) {
+                    return;
+                }
                 let submitted = s
                     .plugin_inputs
                     .get(&key)
@@ -397,10 +444,13 @@ pub(crate) fn plugin_tree_with_modals(
 
     let fetched_trees = std::sync::Arc::clone(&state.fetched_trees);
     let pending_fetches = std::sync::Arc::clone(&state.pending_fetches);
+    let fetch_prefix =
+        scope.map(|scope| scope.fetch_prefix).unwrap_or_default();
     let fetch_hook = move |key: &str,
                            fetch: &Value|
           -> Option<Result<std::sync::Arc<Node>, String>> {
-        let cache_key = (plugin.to_owned(), key.to_owned());
+        let key = format!("{fetch_prefix}{key}");
+        let cache_key = (plugin.to_owned(), key.clone());
         let mut cache = fetched_trees
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
@@ -409,7 +459,7 @@ pub(crate) fn plugin_tree_with_modals(
         }
         cache.insert(cache_key, None);
         if let Ok(mut pending) = pending_fetches.lock() {
-            pending.push((plugin.to_owned(), key.to_owned(), fetch.clone()));
+            pending.push((plugin.to_owned(), key, fetch.clone()));
         }
         None
     };

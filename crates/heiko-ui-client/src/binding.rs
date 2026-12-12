@@ -34,6 +34,18 @@ pub struct ControlKey {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub struct MountId(u64);
 
+impl MountId {
+    /// Creates a unique identity for a mount whose owner tracks its lifetime.
+    pub fn allocate() -> Result<Self, BindingError> {
+        NEXT_MOUNT
+            .try_update(Ordering::Relaxed, Ordering::Relaxed, |id| {
+                id.checked_add(1)
+            })
+            .map(Self)
+            .map_err(|_| BindingError::Exhausted)
+    }
+}
+
 /// A native event holds this exact handle from the frame it was rendered in.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Handle {
@@ -90,12 +102,7 @@ impl<T> Default for Registry<T> {
 impl<T: Eq> Registry<T> {
     /// Starts or replaces a native mount, expiring the old surface's handles.
     pub fn mount(&mut self, owner: Owner) -> Result<MountId, BindingError> {
-        let next = NEXT_MOUNT
-            .try_update(Ordering::Relaxed, Ordering::Relaxed, |id| {
-                id.checked_add(1)
-            })
-            .map_err(|_| BindingError::Exhausted)?;
-        let mount = MountId(next);
+        let mount = MountId::allocate()?;
         self.mounts.retain(|_, entry| {
             entry.owner.window != owner.window
                 || entry.owner.surface != owner.surface

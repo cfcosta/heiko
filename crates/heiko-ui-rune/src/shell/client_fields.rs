@@ -351,7 +351,7 @@ impl LocalEditors {
         &mut editor.native
     }
 
-    pub(super) fn ignore(&mut self) -> &mut TextEdit {
+    pub(crate) fn ignore(&mut self) -> &mut TextEdit {
         self.ignored = TextEdit::default();
         &mut self.ignored
     }

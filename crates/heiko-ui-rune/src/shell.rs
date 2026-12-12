@@ -45,6 +45,7 @@ mod client_consent;
 pub(crate) mod client_fields;
 pub mod client_page;
 mod frame;
+pub mod legacy_child;
 mod luau_root;
 pub mod navigation;
 pub mod packaged_root;

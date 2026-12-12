@@ -57,6 +57,16 @@ Client actions retain the package and contribution ID of the mounted owner. Addi
 | `composer` | `Composer` | `PlanWithBaseMount` | single |  | heiko.run.composer |
 | `root` | `Window` | `WindowPlan` | single | Navigate, Back, SelectProject | Client-only |
 
+### Native plugin children in a Luau root
+
+The fourth argument to a root's `render` callback contains optional placement
+slots published by the native window. For example, a window that publishes
+`details` lets the root return
+`ui.stack({body, children.details or ui.text("Details unavailable")})`.
+A placement can appear once per frame. The provider retains its action
+handlers, request arguments, draft and fetch state. If the provider fails, its
+slot displays a local error and the rest of the root stays interactive.
+
 ## Registration paths outside the legacy point list
 
 - **Pages**. Owned page, title and named actions registered by the provider.

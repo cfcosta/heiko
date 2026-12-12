@@ -64,10 +64,19 @@ pub fn stage_root(
     approval: &Approval<'_>,
     view: &Value,
 ) -> Result<(root::Root, root::Frame), Failure> {
+    stage_root_with_children(verified, approval, view, &BTreeMap::new())
+}
+
+pub fn stage_root_with_children(
+    verified: &Verified,
+    approval: &Approval<'_>,
+    view: &Value,
+    children: &BTreeMap<String, MountId>,
+) -> Result<(root::Root, root::Frame), Failure> {
     let collection =
         load_contributions(verified, approval, &Cancellation::default())?;
     let root = root::Root::from_collection(collection, None)?;
-    let frame = root.render(view)?;
+    let frame = root.render_with_children(view, children)?;
     Ok((root, frame))
 }
 

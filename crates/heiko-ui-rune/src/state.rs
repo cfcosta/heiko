@@ -786,6 +786,7 @@ pub struct RuneShellState {
         (heiko_ui_client::PackageId, heiko_ui_client::ContributionId),
         std::sync::Arc<crate::shell::client_page::Mounted>,
     >,
+    pub(crate) legacy_children: crate::shell::legacy_child::Children,
     pub(crate) client_submissions: Vec<crate::shell::client_page::Submission>,
     /// Cached [`heiko_ui_plugin::tree::Node::Fetched`] subtrees keyed by
     /// `(plugin, key)`. `None` means a fetch is currently in flight.
@@ -935,6 +936,7 @@ impl RuneShellState {
             pending_workspace_events: Vec::new(),
             remote_legacy_pages: None,
             client_pages: BTreeMap::new(),
+            legacy_children: Default::default(),
             client_submissions: Vec::new(),
             fetched_trees: Arc::new(Mutex::new(HashMap::new())),
             pending_fetches: Arc::new(Mutex::new(Vec::new())),
@@ -1189,7 +1191,9 @@ impl RuneShellState {
                 error.as_deref(),
             );
         }
-        if let HostUpdate::PluginFetched { plugin, key, reply } = update {
+        if let HostUpdate::PluginFetched { plugin, key, reply } = update
+            && self.accepts_legacy_child_fetch(plugin, key)
+        {
             let decoded = if let Some(err) =
                 reply.get("error").and_then(serde_json::Value::as_str)
             {

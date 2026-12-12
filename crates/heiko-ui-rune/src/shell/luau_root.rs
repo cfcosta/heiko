@@ -1,6 +1,7 @@
 //! Connects a local Luau root to the native frame and navigation reducer.
 
 use std::{
+    collections::BTreeMap,
     num::NonZeroUsize,
     rc::Rc,
     sync::{Arc, Mutex},
@@ -78,10 +79,11 @@ pub(super) fn prepare_release(
         return Err("a client root requires a workspace".to_owned());
     }
     let input = Input::capture(state, state.window_size, None);
-    let (root, frame) = heiko_ui_client_luau::bundle::stage_root(
+    let (root, frame) = heiko_ui_client_luau::bundle::stage_root_with_children(
         verified,
         approval,
         &input.props(),
+        &input.legacy_slots,
     )
     .map_err(|error| error.to_string())?;
     let identity = root.identity().clone();
@@ -97,6 +99,7 @@ struct Input {
     issues_graph: Option<Page>,
     run_header: Option<heiko_ui_client::run_header::Read>,
     project_pages: Vec<PageEntry>,
+    legacy_slots: BTreeMap<String, MountId>,
     viewport: (f32, f32),
     fields: Option<Context>,
 }
@@ -107,44 +110,54 @@ impl Input {
         viewport: (f32, f32),
         mounting: Option<(&heiko_ui_client::ClientContribution, u64)>,
     ) -> Self {
-        let (navigation, issues_graph, run_header, project_pages, fields) =
-            state.with_workspace(|workspace| {
-                let navigation = workspace
-                    .client_navigation(
-                        NonZeroUsize::new(MAX_RUN_PAGE).unwrap(),
-                        None,
-                    )
-                    .expect("initial navigation snapshot");
-                let graph = workspace.route().issues_graph().map(|address| {
-                    workspace.client_graph_page(
-                        address.project,
-                        address.epic.as_ref(),
-                        state.remote_page_connection(),
-                    )
-                });
-                let fields = mounting.and_then(|(identity, installation)| {
-                    let owner = client_fields::owner(
-                        identity,
-                        installation,
-                        navigation.project.clone(),
-                    );
-                    state
-                        .client_editors
-                        .context
-                        .as_ref()
-                        .filter(|context| {
-                            context.applicable(workspace.route(), &owner)
-                                && context.accepts_peer(state)
-                        })
-                        .cloned()
-                });
-                let run_header = workspace.client_run_header(
-                    state.remote_page_connection().unwrap_or(true),
-                );
-                let pages = state
-                    .client_page_entries_for(navigation.project.as_deref());
-                (navigation, graph, run_header, pages, fields)
+        let (
+            navigation,
+            issues_graph,
+            run_header,
+            project_pages,
+            legacy_slots,
+            fields,
+        ) = state.with_workspace(|workspace| {
+            let navigation = workspace
+                .client_navigation(
+                    NonZeroUsize::new(MAX_RUN_PAGE).unwrap(),
+                    None,
+                )
+                .expect("initial navigation snapshot");
+            let graph = workspace.route().issues_graph().map(|address| {
+                workspace.client_graph_page(
+                    address.project,
+                    address.epic.as_ref(),
+                    state.remote_page_connection(),
+                )
             });
+            let fields = mounting.and_then(|(identity, installation)| {
+                let owner = client_fields::owner(
+                    identity,
+                    installation,
+                    navigation.project.clone(),
+                );
+                state
+                    .client_editors
+                    .context
+                    .as_ref()
+                    .filter(|context| {
+                        context.applicable(workspace.route(), &owner)
+                            && context.accepts_peer(state)
+                    })
+                    .cloned()
+            });
+            let run_header = workspace.client_run_header(
+                state.remote_page_connection().unwrap_or(true),
+            );
+            let pages =
+                state.client_page_entries_for(navigation.project.as_deref());
+            let slots = state.legacy_child_slots(
+                workspace.route(),
+                navigation.project.as_deref(),
+            );
+            (navigation, graph, run_header, pages, slots, fields)
+        });
         let viewport = if state.phone_preview {
             (390.0, 844.0)
         } else {
@@ -155,6 +168,7 @@ impl Input {
             issues_graph,
             run_header,
             project_pages,
+            legacy_slots,
             viewport,
             fields,
         }
@@ -200,6 +214,7 @@ struct Rendered {
     mount: MountId,
     frame: Frame,
     shortcuts: Vec<ShortcutBinding>,
+    children: BTreeMap<MountId, Arc<()>>,
 }
 
 impl Live {
@@ -267,7 +282,7 @@ impl Live {
     fn replace(&mut self, input: &Input) -> Result<(), String> {
         let frame = self
             .root
-            .render(&input.props())
+            .render_with_children(&input.props(), &input.legacy_slots)
             .map_err(|error| error.to_string())?;
         self.install(input, frame)
     }
@@ -316,11 +331,25 @@ impl Live {
                 })
             })
             .collect();
+        let children = frame
+            .children
+            .values()
+            .map(|mount| {
+                let placement = self
+                    .rendered
+                    .as_ref()
+                    .and_then(|previous| previous.children.get(mount))
+                    .cloned()
+                    .unwrap_or_else(|| Arc::new(()));
+                (*mount, placement)
+            })
+            .collect();
         self.rendered = Some(Rendered {
             owner,
             mount,
             frame,
             shortcuts,
+            children,
         });
         Ok(())
     }
@@ -352,7 +381,14 @@ impl Live {
                 if current.frame.body == Some(token) {
                     frame.mount_legacy_body(state).ok()
                 } else {
-                    None
+                    let mount = current.frame.children.get(&token)?;
+                    let placement = current.children.get(mount)?;
+                    Some(state.draw_legacy_child(
+                        *mount,
+                        self.installation,
+                        placement,
+                        &frame,
+                    ))
                 }
             },
             compact: frame.layout.is_phone(),
