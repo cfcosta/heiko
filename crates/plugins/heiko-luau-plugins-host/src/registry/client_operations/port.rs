@@ -94,6 +94,27 @@ impl ClientServices for Provider {
                 .map_err(ledger_error)
         })
     }
+
+    fn consume<'a>(
+        &'a self,
+        origin: Origin,
+        project: String,
+        operation: OperationId,
+        status: Status,
+    ) -> HostFuture<'a, Result<bool, Error>> {
+        Box::pin(async move {
+            let host = self.0.upgrade().ok_or(Error::Unavailable)?;
+            host.confirm_records_consumption(
+                &origin,
+                &project,
+                operation,
+                status,
+                super::retention::now_seconds(),
+            )
+            .await
+            .map_err(ledger_error)
+        })
+    }
 }
 
 fn read_error(error: client_records::Error) -> Error {

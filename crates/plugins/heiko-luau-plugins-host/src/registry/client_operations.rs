@@ -17,6 +17,7 @@ use super::{
 use crate::store::client_receipts::{Admission, Completion, Error};
 
 mod port;
+mod retention;
 mod status;
 
 impl Registry {
@@ -42,12 +43,7 @@ impl Registry {
                 return Ok(());
             }
             for (origin, id) in pending {
-                if self.execute_records_operation(&origin, id).await?.is_none()
-                {
-                    return Err(Error::Storage(
-                        "a durable client request disappeared".to_owned(),
-                    ));
-                }
+                self.execute_records_operation(&origin, id).await?;
             }
         }
     }

@@ -69,6 +69,16 @@ pub trait ClientServices: Send + Sync {
         project: String,
         operation: OperationId,
     ) -> HostFuture<'a, Result<Status, Error>>;
+
+    fn consume<'a>(
+        &'a self,
+        _origin: Origin,
+        _project: String,
+        _operation: OperationId,
+        _status: Status,
+    ) -> HostFuture<'a, Result<bool, Error>> {
+        Box::pin(async { Ok(false) })
+    }
 }
 
 pub type Port = Arc<dyn ClientServices>;

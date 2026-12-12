@@ -862,6 +862,19 @@ mod remote_lookup {
                 )
             })
         }
+
+        fn consume<'a>(
+            &'a self,
+            origin: Origin,
+            project: String,
+            id: OperationId,
+            status: Status,
+        ) -> HostFuture<'a, Result<bool, Error>> {
+            Box::pin(async move {
+                Ok(matches!(status, Status::Terminal { .. })
+                    && self.status(origin, project, id).await? == status)
+            })
+        }
     }
 
     #[derive(Default)]
@@ -981,13 +994,24 @@ mod remote_lookup {
             operation: OperationId,
             correlation: u64,
         ) -> (ClientReplyTarget, ClientOrigin, Vec<u8>) {
-            let body = Payload::encode_wire(&ClientRequest::Lookup {
-                correlation,
-                package: PackageId::new("layout"),
-                project: "garden".into(),
-                operation,
-            })
-            .unwrap();
+            self.capture_request(
+                phone,
+                ClientRequest::Lookup {
+                    correlation,
+                    package: PackageId::new("layout"),
+                    project: "garden".into(),
+                    operation,
+                },
+            )
+            .await
+        }
+
+        async fn capture_request(
+            &mut self,
+            phone: &sockets::Connection,
+            request: ClientRequest,
+        ) -> (ClientReplyTarget, ClientOrigin, Vec<u8>) {
+            let body = Payload::encode_wire(&request).unwrap();
             phone
                 .sender()
                 .send(Up::Client {
@@ -1238,6 +1262,65 @@ mod remote_lookup {
                 bytes,
                 "lookup changed the domain or ledger"
             );
+        });
+    }
+
+    #[test]
+    fn client_receipt_retention_consumes_only_on_the_authenticated_pairing() {
+        use heiko_ui_client::remote::ClientConsumedReply;
+
+        let root = tempfile::tempdir().unwrap();
+        let private = root.path().join("receipts.json");
+        let (origin, pin) = fixture();
+        let frozen = operation(&key(&origin, &pin), &pin, "private");
+        let id = frozen.request().id;
+        let result = applied(&frozen);
+        let (_host_dir, host) =
+            socket_host(Arc::new(LookupStore(private.clone())));
+        let driver = driver(&host);
+        heiko_testing::block_on_io(async {
+            let mut wire = Loopback::start(root.path()).await;
+            let (mut owner, creds, _, _) = wire.pair().await;
+            let (mut stranger, _, _, _) = wire.pair().await;
+            let persisted = Durable {
+                host: wire.server.host_id().to_string(),
+                owner: creds.device,
+                operation: id,
+                outcome: result.clone(),
+                domain_writes: 1,
+                receipts: 1,
+            };
+            std::fs::write(&private, serde_json::to_vec(&persisted).unwrap())
+                .unwrap();
+            for expected in [false, true, true] {
+                let phone = if expected { &mut owner } else { &mut stranger };
+                let consume = ClientRequest::Consume {
+                    correlation: 8,
+                    package: PackageId::new("layout"),
+                    project: "garden".into(),
+                    operation: id,
+                    status: Status::Terminal {
+                        version: 1,
+                        outcome: result.clone(),
+                    },
+                };
+                let request = wire.capture_request(phone, consume).await;
+                wire.dispatch(&driver, request).await.unwrap();
+                let Down::ClientReply { correlation, body } = recv(phone).await
+                else {
+                    panic!("expected a private confirmation");
+                };
+                assert_eq!(correlation, 8);
+                let reply: ClientConsumedReply = body.decode().unwrap();
+                assert_eq!(
+                    reply,
+                    ClientConsumedReply {
+                        operation: id,
+                        project: "garden".into(),
+                        consumed: expected
+                    }
+                );
+            }
         });
     }
 }

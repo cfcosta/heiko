@@ -19,7 +19,7 @@ use heiko_crdt::{
     dot::{DotContext, HlcClock},
     merkle::RootDigest,
 };
-use heiko_ui_client::operation::{Frozen, OperationId};
+use heiko_ui_client::operation::{Frozen, OperationId, Outcome, Status};
 use heiko_ui_plugin::{
     app::{
         App,
@@ -114,37 +114,63 @@ pub enum RemoteClientService {
         project: String,
         operation: OperationId,
     },
+    Consume {
+        correlation: u64,
+        project: String,
+        operation: OperationId,
+        status: Status,
+    },
 }
 
 impl RemoteClientRequest {
     fn decode(up: ClientUp) -> Option<Self> {
-        let (package, request) =
-            match canonical::decode::<ClientRequest>(&up.body).ok()? {
-                ClientRequest::Command { package, frozen }
-                    if up.delivery.is_some() =>
-                {
-                    (
-                        package,
-                        RemoteClientService::Command(
-                            Frozen::decode(&frozen).ok()?,
-                        ),
-                    )
-                }
-                ClientRequest::Lookup {
-                    correlation,
+        let (package, request) = match canonical::decode::<ClientRequest>(
+            &up.body,
+        )
+        .ok()?
+        {
+            ClientRequest::Command { package, frozen }
+                if up.delivery.is_some() =>
+            {
+                (
                     package,
+                    RemoteClientService::Command(Frozen::decode(&frozen).ok()?),
+                )
+            }
+            ClientRequest::Lookup {
+                correlation,
+                package,
+                project,
+                operation,
+            } if up.delivery.is_none() => (
+                package,
+                RemoteClientService::Lookup {
+                    correlation,
                     project,
                     operation,
-                } if up.delivery.is_none() => (
+                },
+            ),
+            ClientRequest::Consume {
+                correlation,
+                package,
+                project,
+                operation,
+                status,
+            } if up.delivery.is_none()
+                && matches!(&status, Status::Terminal { version: 1, outcome } if *outcome != Outcome::Accepted) =>
+            {
+                (
                     package,
-                    RemoteClientService::Lookup {
+                    RemoteClientService::Consume {
                         correlation,
                         project,
                         operation,
+                        status,
                     },
-                ),
-                _ => return None,
-            };
+                )
+            }
+            _ => return None,
+        };
         Some(Self {
             origin: Origin {
                 host: up.origin.host,

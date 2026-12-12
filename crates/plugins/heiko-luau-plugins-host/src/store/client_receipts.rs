@@ -10,6 +10,8 @@ use sqlx::{Row, SqliteConnection, sqlite::SqliteRow};
 use super::{Kv, decode, validate_put, write};
 use crate::registry::client_authority::Caller;
 
+mod retention;
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Receipt {
     pub operation: Frozen,
@@ -87,6 +89,9 @@ pub(super) async fn create(pool: &sqlx::SqlitePool) -> Result<(), String> {
         .await
         .map_err(|error| error.to_string())?;
     }
+    retention::create(&mut tx)
+        .await
+        .map_err(|error| error.to_string())?;
     tx.commit().await.map_err(|error| error.to_string())
 }
 
@@ -168,6 +173,14 @@ impl Kv {
         let _turn = self.turn.lock().await;
         let id = operation.request().id;
         let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
+        if retention::retired(&mut tx, origin, id, operation.hash()).await? {
+            tx.commit().await?;
+            return Ok(Receipt {
+                operation: operation.clone(),
+                outcome: Outcome::NeedsReview,
+                provider_digest: None,
+            });
+        }
         if let Some(existing) = find(&mut tx, origin, id).await? {
             if existing.operation.hash() != operation.hash() {
                 return Err(Error::ChangedPayload);
@@ -198,6 +211,17 @@ impl Kv {
         check_origin(origin)?;
         let turn = self.turn.lock().await;
         let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
+        if retention::retired(
+            &mut tx,
+            origin,
+            index.operation.request().id,
+            index.operation.hash(),
+        )
+        .await?
+        {
+            tx.commit().await?;
+            return Ok(Outcome::NeedsReview);
+        }
         if let Some(existing) =
             find(&mut tx, origin, index.operation.request().id).await?
         {

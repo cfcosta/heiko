@@ -6,6 +6,7 @@ use std::sync::{Arc, Weak};
 use heiko_ui_client::{
     operation::{Frozen, OperationId, Outcome, Status},
     read::Failure,
+    remote::ClientConsumedReply,
     resolve::PublicPin,
 };
 use heiko_ui_plugin::{
@@ -86,6 +87,33 @@ impl HostEventsTx {
                         operation,
                         project,
                         answer,
+                    };
+                    if let Ok(body) = heiko_crdt::canonical::encode(&response) {
+                        let _ = (remote.reply)(correlation, body).await;
+                    }
+                }
+                RemoteClientService::Consume {
+                    correlation,
+                    project,
+                    operation,
+                    status,
+                } if remote.delivery.is_none() => {
+                    let consumed = match service {
+                        Ok(service) => service
+                            .consume(
+                                remote.origin,
+                                project.clone(),
+                                operation,
+                                status,
+                            )
+                            .await
+                            .unwrap_or(false),
+                        Err(_) => false,
+                    };
+                    let response = ClientConsumedReply {
+                        operation,
+                        project,
+                        consumed,
                     };
                     if let Ok(body) = heiko_crdt::canonical::encode(&response) {
                         let _ = (remote.reply)(correlation, body).await;

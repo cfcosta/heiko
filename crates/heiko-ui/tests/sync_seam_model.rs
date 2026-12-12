@@ -554,6 +554,11 @@ impl SyncSeamHarness {
                 DriverCommand::WaitSaveRetry { .. } => {
                     self.phone_save_retry = true;
                 }
+                DriverCommand::WaitClientLookup { .. } => {
+                    panic!(
+                        "the legacy sync model never requests client status"
+                    );
+                }
                 DriverCommand::SendEphemeral { conn_id, up } => {
                     self.up_wire.push_back((ConnId::new(conn_id), up));
                 }
