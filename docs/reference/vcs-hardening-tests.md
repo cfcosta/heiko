@@ -69,12 +69,12 @@ updates.
 ## Rust Code
 
 The complete implementations are in
-[`sub_agent_finalization.rs`](../../crates/plugins/heiko-vcs-host/tests/sub_agent_finalization.rs),
-[`conflict_snapshots.rs`](../../crates/plugins/heiko-vcs-host/tests/conflict_snapshots.rs),
-[`runs_model.rs`](../../crates/plugins/heiko-vcs-host/tests/runs_model.rs), and
-[`diff.rs`](../../crates/plugins/heiko-vcs-host/src/diff.rs).
+[`sub_agent_finalization.rs`](../../crates/plugins/heiko-vcs/tests/sub_agent_finalization.rs),
+[`conflict_snapshots.rs`](../../crates/plugins/heiko-vcs/tests/conflict_snapshots.rs),
+[`runs_model.rs`](../../crates/plugins/heiko-vcs/tests/runs_model.rs), and
+[`diff.rs`](../../crates/plugins/heiko-vcs/src/diff.rs).
 The independent history algebra is in
-[`common/merge.rs`](../../crates/plugins/heiko-vcs-host/tests/common/merge.rs).
+[`common/merge.rs`](../../crates/plugins/heiko-vcs/tests/common/merge.rs).
 
 ### Native implementation boundary
 
@@ -105,9 +105,9 @@ tests now check both paths and conflict state.
 ### Execution and replay
 
 ```sh
-nix develop -c cargo nextest run --release -p heiko-vcs-host --lib tree_values_match_the_signed_term_model
-nix develop -c cargo nextest run --release -p heiko-vcs-host sub_agent_finalization::
-nix develop -c cargo nextest run --release -p heiko-vcs-host conflict_snapshots:: runs_model::
+nix develop -c cargo nextest run --release -p heiko-vcs --lib tree_values_match_the_signed_term_model
+nix develop -c cargo nextest run --release -p heiko-vcs sub_agent_finalization::
+nix develop -c cargo nextest run --release -p heiko-vcs conflict_snapshots:: runs_model::
 nix develop -c cargo nextest run --release -p heiko-ui host:: workspace::
 ```
 
@@ -118,7 +118,7 @@ an additional fixed-seed local run:
 
 ```sh
 HEGEL_DERANDOMIZE=true HEGEL_DATABASE=disabled \
-  nix develop -c cargo nextest run --release -p heiko-vcs-host sub_agent_finalization::
+  nix develop -c cargo nextest run --release -p heiko-vcs sub_agent_finalization::
 ```
 
 The owned Agent/Store/jj property has 12 cases because each history runs
@@ -135,5 +135,5 @@ settings do not reduce property cases or change the shipped CI profiles.
 When this hardening pass landed, the combined fixes passed 438 tests
 (139 VCS, 146 UI, and 153 Agent tests, with 7 opt-in tests ignored).
 Current test counts grow as new VCS and Workspace suites are added; run
-the commands above (plus `-p heiko-vcs-host megamerge_model::` and
+the commands above (plus `-p heiko-vcs megamerge_model::` and
 `-p heiko-ui megamerge::`) to verify the current tree.

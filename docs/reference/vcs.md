@@ -1,7 +1,7 @@
 # Version-control tools (`heiko-vcs`, optional)
 
-- Status: implemented in `crates/plugins/heiko-vcs-host`, on `jj-lib` 0.47.0,
-  with its cards in `crates/plugins/heiko-vcs`.
+- Status: implemented in `crates/plugins/heiko-vcs`, on `jj-lib` 0.47.0,
+  with its cards in the same crate.
 - Design study: [jj-lib.md](../research/jj-lib.md). Decisions:
   [0009](../decisions/0009-child-runs-land-on-their-parent.md) (child
   runs land on their parent),
@@ -67,7 +67,7 @@ let agent = Agent::new(llm).plugin(VcsPlugin::new(vcs));
 ## Identity and jj config
 
 heiko follows the person's jj config exactly as the jj CLI (0.47.0) would
-in the same workspace. heiko-vcs-host's `config` module ports jj-cli's
+in the same workspace. heiko-vcs's `config` module ports jj-cli's
 loading:
 
 - Layers, lowest first: jj-lib's defaults; heiko's `Identity` (`user.name`
@@ -236,7 +236,7 @@ on, says it is heiko's (ADR 0043, decision 6), so heiko can tell the
 person's own `jj` commands from its own in the operation log:
 
 - It carries the operation attribute `heiko.op` (`HEIKO_OP_ATTRIBUTE`),
-  whose value is the version of heiko-vcs-host that wrote it.
+  whose value is the version of heiko-vcs that wrote it.
 - Its description starts `heiko: ` (`DESCRIPTION_PREFIX`), so
   `jj op log` shows whose it is:
 

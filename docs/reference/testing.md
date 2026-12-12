@@ -333,7 +333,7 @@ loop:
 - An explicit test case has no `event()`, so a property that calls
   `tc.event` cannot carry one. Move the body into a helper and run the
   regression once through `hegel::Hegel::new(..)` with
-  `Settings::new().test_cases(1)`, as `heiko-vcs-host`'s `turns_model.rs`
+  `Settings::new().test_cases(1)`, as `heiko-vcs`'s `turns_model.rs`
   does, or drop the events.
 - `#[hegel::reproduce_failure("…")]` is for local debugging only. The
   blob depends on the Hegel version, so never commit it.
@@ -770,7 +770,7 @@ Seed the suite with these cases from pi at `2b0a123`:
 
 ## Reflinks on real filesystems
 
-The reflink tests in `heiko-vcs-host` (ADR 0061) clone with a plain
+The reflink tests in `heiko-vcs` (ADR 0061) clone with a plain
 copy as a stand-in, unless `HEIKO_TEST_REFLINK_DIR` names a directory
 on a filesystem that shares blocks; then two of them make real clones.
 `scripts/test-reflink.sh` runs them on Btrfs, XFS and ext4, each a
@@ -846,8 +846,8 @@ after a change to heiko-ai went from 205 s to 115 s on one machine.
 | Check   | every push | `nix fmt` check, `cargo clippy --all-targets -D warnings`, `cargo nextest run --cargo-profile release-tests --profile ci` (all but the model tests), `cargo sqlx prepare --check`, `cargo deny check` |
 | Nightly | once a day | `cargo nextest run --cargo-profile release-tests --profile models` (the model tests), then the same with `--run-ignored only` (nightly properties)                                                    |
 
-The model tests are the tests in `*_model` modules, in heiko-vcs-host's
-`model`, and heiko-vcs-host's tests that check parity with the jj or git
+The model tests are the tests in `*_model` modules, in heiko-vcs's
+`model`, and heiko-vcs's tests that check parity with the jj or git
 CLI (the ones that compare with `jj_cli::matching_jj` or with what `git`
 reports): `.config/nextest.toml` names them in the `ci` and `models`
 profiles. A new model test goes in a module so named, a `tests/*_model.rs`
