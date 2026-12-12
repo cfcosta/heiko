@@ -141,21 +141,6 @@ impl Transition<'_> {
                 "selected run in Move button",
             );
         }
-        if let Some(key) = id.strip_prefix("ws-combined-file-") {
-            let (repo, path) = match key {
-                "1" => ("heiko-agent", "crates/heiko-ai/src/ws/io/driver.rs"),
-                "2" => ("heiko-agent", "crates/heiko-ai/tests/retry_after.rs"),
-                "3" => ("heiko-plugins", "plugins/heiko-checks/init.luau"),
-                _ => return Ok(None),
-            };
-            let load = &event["LoadProjectWorkspaceFileDiff"];
-            return command(
-                "LoadProjectWorkspaceFileDiff",
-                load["project"] == "heiko-agent"
-                    && load["repo"] == repo
-                    && load["path"] == path,
-            );
-        }
         match id {
             "pair-retry-btn" | "outbox-send-now" => {
                 command("Pair", event["Pair"] == "Retry")

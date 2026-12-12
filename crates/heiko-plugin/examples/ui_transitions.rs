@@ -17,6 +17,8 @@ mod platform;
 mod plugins;
 #[path = "ui_transitions/setup.rs"]
 mod setup;
+#[path = "ui_transitions/workspace.rs"]
+mod workspace;
 
 type App = dyn ScreenSession;
 
@@ -493,6 +495,10 @@ fn explore(app: &mut App, screen: &str, mode: &str) -> Result<Value, String> {
             events: &events,
         };
         let checked = match requests.check(&transition, &id, &commands) {
+            Ok(None) if workspace::applies(&id) => {
+                let selected = app.call(json!({"op":"workspace_selection"}))?;
+                transition.workspace_action(&id, &commands, &selected)
+            }
             Ok(None) => transition.check(&id, &commands),
             result => result,
         };
