@@ -2429,6 +2429,7 @@ fn handle_workspace_event(
         } => {
             let (job_project, job_repo, job_path) =
                 (project.clone(), repo.clone(), path.clone());
+            let job_diff_key = diff_key.clone();
             let (ok_project, ok_repo, ok_path) =
                 (project.clone(), repo.clone(), path.clone());
             let (err_project, err_repo, err_path, err_diff_key) = (
@@ -2441,12 +2442,18 @@ fn handle_workspace_event(
                 handler,
                 out,
                 async move |host| {
-                    host.load_project_workspace_file_diff(
-                        &job_project,
-                        &job_repo,
-                        &job_path,
-                    )
-                    .await
+                    let (loaded_key, diff) = host
+                        .load_project_workspace_file_diff(
+                            &job_project,
+                            &job_repo,
+                            &job_path,
+                        )
+                        .await?;
+                    anyhow::ensure!(
+                        loaded_key == job_diff_key,
+                        "The Workspace revision changed while this diff was loading."
+                    );
+                    Ok((loaded_key, diff))
                 },
                 move |(diff_key, diff), out| {
                     send_update(

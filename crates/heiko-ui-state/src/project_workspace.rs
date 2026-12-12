@@ -644,6 +644,9 @@ pub struct ProjectWorkspaceViewState {
     /// `(repo, path)` and validated against `snapshot.repo_revisions`.
     #[serde(default, with = "tuple_key_map")]
     pub loaded_combined_diffs: BTreeMap<(String, String), CachedCombinedDiff>,
+    /// Reads still in flight, keyed by file and the revision requested.
+    #[serde(default, with = "tuple_key_map")]
+    pending_combined_diffs: BTreeMap<(String, String), (String, String)>,
     /// Terminal non-loaded outcomes (`Unavailable` or `Failed`) for on-demand
     /// `CombinedDiff` requests, keyed by `(repo, path)` and validated against
     /// `snapshot.repo_revisions`.
@@ -895,6 +898,14 @@ impl ProjectWorkspaceViewState {
         );
         match snapshot {
             Some(snap) => {
+                self.pending_combined_diffs
+                    .retain(|(repo, path), revision| {
+                        *revision == snap.diff_key_for(repo)
+                            && snap
+                                .combined_files
+                                .iter()
+                                .any(|f| &f.repo == repo && &f.path == path)
+                    });
                 self.loaded_combined_diffs.retain(|(repo, path), cached| {
                     cached.diff_key == snap.diff_key_for(repo)
                         && snap.combined_files.iter().any(|f| {
@@ -939,6 +950,7 @@ impl ProjectWorkspaceViewState {
             None => {
                 self.optimistic_excluded.clear();
                 self.loaded_combined_diffs.clear();
+                self.pending_combined_diffs.clear();
                 self.combined_diff_outcomes.clear();
                 self.confirming_discard = None;
                 self.local_notice = None;
@@ -1048,34 +1060,48 @@ impl ProjectWorkspaceViewState {
             self.had_dirty_or_queued = false;
         }
 
-        let had_cached_selection =
+        let had_requested_selection =
             self.selected_file.as_ref().is_some_and(|key| {
                 self.loaded_combined_diffs.contains_key(key)
+                    || self.pending_combined_diffs.contains_key(key)
                     || self.combined_diff_outcomes.contains_key(key)
             });
 
         self.sanitize(Some(snapshot));
 
         let mut events = Vec::new();
-        if had_cached_selection
+        if had_requested_selection
             && surface_of(Some(snapshot))
                 == ProjectWorkspaceSurface::CombinedDiff
-            && let Some((repo, path)) = &self.selected_file
-            && !self
-                .loaded_combined_diffs
-                .contains_key(&(repo.clone(), path.clone()))
-            && !self
-                .combined_diff_outcomes
-                .contains_key(&(repo.clone(), path.clone()))
+            && let Some(key) = self.selected_file.clone()
+            && !self.combined_diff_outcomes.contains_key(&key)
         {
-            events.push(WorkspaceEvent::LoadProjectWorkspaceFileDiff {
-                project: snapshot.project.clone(),
-                repo: repo.clone(),
-                path: path.clone(),
-                diff_key: snapshot.diff_key_for(repo),
-            });
+            events.extend(self.request_combined_diff(snapshot, key));
         }
         events
+    }
+
+    fn request_combined_diff(
+        &mut self,
+        snap: &ProjectWorkspaceSnapshot,
+        key: (String, String),
+    ) -> Option<WorkspaceEvent> {
+        if self.loaded_combined_diffs.contains_key(&key)
+            || self.pending_combined_diffs.contains_key(&key)
+        {
+            return None;
+        }
+        self.combined_diff_outcomes.remove(&key);
+        let diff_key = snap.diff_key_for(&key.0);
+        self.pending_combined_diffs
+            .insert(key.clone(), diff_key.clone());
+        let (repo, path) = key;
+        Some(WorkspaceEvent::LoadProjectWorkspaceFileDiff {
+            project: snap.project.clone(),
+            repo,
+            path,
+            diff_key,
+        })
     }
 
     /// Records a host failure for an in-flight `Move to run` request, clearing
@@ -1164,28 +1190,41 @@ impl ProjectWorkspaceViewState {
         diff: Option<FileDiff>,
         error: Option<String>,
     ) {
+        let key = (repo, path);
         let Some(snap) = snapshot else {
-            self.loaded_combined_diffs
-                .remove(&(repo.clone(), path.clone()));
-            self.combined_diff_outcomes.remove(&(repo, path));
+            self.pending_combined_diffs.remove(&key);
+            self.loaded_combined_diffs.remove(&key);
+            self.combined_diff_outcomes.remove(&key);
             return;
         };
-        let expected_key = snap.diff_key_for(&repo);
+        let expected_key = snap.diff_key_for(&key.0);
         if diff_key != expected_key {
             // Stale out-of-order reply for a previous revision: ignore without
             // disturbing any newer cached diff or status.
             return;
         }
-        let key = (repo.clone(), path.clone());
+        self.pending_combined_diffs.remove(&key);
         let matching_entry = snap
             .combined_files
             .iter()
-            .find(|f| f.repo == repo && f.path == path);
+            .find(|f| f.repo == key.0 && f.path == key.1);
         let Some(entry) = matching_entry else {
             self.loaded_combined_diffs.remove(&key);
             self.combined_diff_outcomes.remove(&key);
             return;
         };
+        let matches_entry = |diff: &FileDiff| {
+            diff.path == key.1
+                && entry.kind == diff.kind
+                && entry.added == diff.added
+                && entry.removed == diff.removed
+        };
+        if self.loaded_combined_diffs.get(&key).is_some_and(|cached| {
+            cached.diff_key == diff_key && matches_entry(&cached.diff)
+        }) {
+            return;
+        }
+
         if let Some(message) = error {
             self.loaded_combined_diffs.remove(&key);
             self.combined_diff_outcomes.insert(
@@ -1198,11 +1237,7 @@ impl ProjectWorkspaceViewState {
             return;
         }
         match diff {
-            Some(file_diff)
-                if entry.kind == file_diff.kind
-                    && entry.added == file_diff.added
-                    && entry.removed == file_diff.removed =>
-            {
+            Some(file_diff) if matches_entry(&file_diff) => {
                 self.combined_diff_outcomes.remove(&key);
                 self.loaded_combined_diffs.insert(
                     key,
@@ -1270,20 +1305,9 @@ impl ProjectWorkspaceViewState {
                         self.selected_file = Some((repo.clone(), path.clone()));
                         if surface == ProjectWorkspaceSurface::CombinedDiff
                             && let Some(snap) = snapshot
-                            && !self
-                                .loaded_combined_diffs
-                                .contains_key(&(repo.clone(), path.clone()))
                         {
-                            self.combined_diff_outcomes
-                                .remove(&(repo.clone(), path.clone()));
-                            let diff_key = snap.diff_key_for(&repo);
-                            events.push(
-                                WorkspaceEvent::LoadProjectWorkspaceFileDiff {
-                                    project: snap.project.clone(),
-                                    repo,
-                                    path,
-                                    diff_key,
-                                },
+                            events.extend(
+                                self.request_combined_diff(snap, (repo, path)),
                             );
                         }
                     }
@@ -1318,17 +1342,9 @@ impl ProjectWorkspaceViewState {
                         &path,
                     )
                 {
-                    let key = (repo.clone(), path.clone());
+                    let key = (repo, path);
                     self.selected_file = Some(key.clone());
-                    self.loaded_combined_diffs.remove(&key);
-                    self.combined_diff_outcomes.remove(&key);
-                    let diff_key = snap.diff_key_for(&repo);
-                    events.push(WorkspaceEvent::LoadProjectWorkspaceFileDiff {
-                        project: snap.project.clone(),
-                        repo,
-                        path,
-                        diff_key,
-                    });
+                    events.extend(self.request_combined_diff(snap, key));
                 }
             }
             ProjectWorkspaceIntent::EditCommitTitle(title) => {
@@ -3996,6 +4012,172 @@ mod tests {
         assert_eq!(cleared.visible_combined_files.len(), 1);
         assert_eq!(cleared.repo_filter, None);
         assert_eq!(cleared.run_filter, None);
+    }
+
+    #[hegel::test(test_cases = 100)]
+    fn combined_diff_requests_coalesce_and_current_success_wins(tc: TestCase) {
+        let steps: Vec<usize> =
+            tc.draw(gs::vecs(gs::integers().max_value(19)).max_size(50));
+        let (repo, path) = ("api".to_owned(), "src/auth.rs".to_owned());
+        let file = (repo.clone(), path.clone());
+        let mut snapshots = [base_snapshot(1), base_snapshot(1)];
+        snapshots[1].project = ProjectId("proj-beta".into());
+        let mut views = [
+            ProjectWorkspaceViewState::default(),
+            ProjectWorkspaceViewState::default(),
+        ];
+        let mut selected = [false, false];
+        let mut hidden = [false, false];
+        let mut pending = BTreeSet::new();
+        let mut outcomes = BTreeMap::new();
+
+        for choice in steps {
+            let project = choice % 2;
+            let step = choice / 2;
+            let view = &mut views[project];
+            let snap = &mut snapshots[project];
+            let current = snap.diff_key_for(&repo);
+            let key = (snap.project.clone(), file.clone(), current.clone());
+            let mut requested = false;
+            let events = match step {
+                0 | 1 | 2 => {
+                    let intent = match step {
+                        0 => ProjectWorkspaceIntent::SelectFile(Some(
+                            file.clone(),
+                        )),
+                        1 => ProjectWorkspaceIntent::RetryFileDiff {
+                            repo: repo.clone(),
+                            path: path.clone(),
+                        },
+                        _ => ProjectWorkspaceIntent::SelectFile(None),
+                    };
+                    if step == 2 {
+                        selected[project] = false;
+                    } else if !hidden[project] {
+                        selected[project] = true;
+                        if !matches!(
+                            outcomes.get(&key),
+                            Some(CombinedDiffLoadState::Loaded(_))
+                        ) && pending.insert(key.clone())
+                        {
+                            outcomes.remove(&key);
+                            requested = true;
+                        }
+                    }
+                    view.reduce(Some(snap), intent)
+                }
+                3 => {
+                    hidden[project] = !hidden[project];
+                    selected[project] = false;
+                    let filter = hidden[project].then(|| "web".to_owned());
+                    view.reduce(
+                        Some(snap),
+                        ProjectWorkspaceIntent::SetRepoFilter(filter),
+                    )
+                }
+                4 => {
+                    let observed =
+                        pending.remove(&key) || outcomes.remove(&key).is_some();
+                    let project_id = snap.project.clone();
+                    *snap = base_snapshot(snap.revision + 1);
+                    snap.project = project_id;
+                    if selected[project] && observed {
+                        pending.insert((
+                            snap.project.clone(),
+                            file.clone(),
+                            snap.diff_key_for(&repo),
+                        ));
+                        requested = true;
+                    }
+                    view.on_snapshot(snap)
+                }
+                5..=8 => {
+                    let incoming = if step == 8 {
+                        base_snapshot(snap.revision.saturating_sub(1))
+                            .diff_key_for(&repo)
+                    } else {
+                        current
+                    };
+                    let diff = (step == 5).then(|| {
+                        let mut diff =
+                            sample_diff(&path, ChangeKind::Modified, 4, 1);
+                        diff.hunks[0].lines[0].text = format!(
+                            "{} revision {}",
+                            snap.project.0, snap.revision
+                        );
+                        diff
+                    });
+                    let error = (step == 6 || step == 8)
+                        .then(|| "read failed".to_owned());
+                    view.on_file_diff(
+                        Some(snap),
+                        repo.clone(),
+                        path.clone(),
+                        incoming,
+                        diff.clone(),
+                        error.clone(),
+                    );
+                    if step != 8 {
+                        pending.remove(&key);
+                        if !matches!(
+                            outcomes.get(&key),
+                            Some(CombinedDiffLoadState::Loaded(_))
+                        ) {
+                            let outcome = match (diff, error) {
+                                (Some(diff), _) => {
+                                    CombinedDiffLoadState::Loaded(diff)
+                                }
+                                (None, Some(message)) => {
+                                    CombinedDiffLoadState::Failed { message }
+                                }
+                                (None, None) => {
+                                    CombinedDiffLoadState::Unavailable {
+                                        reason: None,
+                                    }
+                                }
+                            };
+                            outcomes.insert(key, outcome);
+                        }
+                    }
+                    Vec::new()
+                }
+                _ => view.on_snapshot(snap),
+            };
+            let reply_key = snap.diff_key_for(&repo);
+            let expected_events = requested.then(|| {
+                WorkspaceEvent::LoadProjectWorkspaceFileDiff {
+                    project: snap.project.clone(),
+                    repo: repo.clone(),
+                    path: path.clone(),
+                    diff_key: reply_key,
+                }
+            });
+            assert_eq!(events, expected_events.into_iter().collect::<Vec<_>>());
+
+            for (index, (view, snap)) in
+                views.iter().zip(&snapshots).enumerate()
+            {
+                let revision = snap.diff_key_for(&repo);
+                let key =
+                    (snap.project.clone(), file.clone(), revision.clone());
+                assert_eq!(
+                    view.pending_combined_diffs.get(&file),
+                    pending.contains(&key).then_some(&revision),
+                );
+                let model = view.view_model(Some(snap));
+                assert_eq!(
+                    model.selected_file,
+                    selected[index].then(|| file.clone())
+                );
+                let expected = selected[index].then(|| {
+                    outcomes
+                        .get(&key)
+                        .cloned()
+                        .unwrap_or(CombinedDiffLoadState::Loading)
+                });
+                assert_eq!(model.selected_diff_state, expected);
+            }
+        }
     }
 
     #[test]
