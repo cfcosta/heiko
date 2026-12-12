@@ -31,22 +31,41 @@ pub(super) fn prepare(
     if !state.workspace_backed {
         return Err("a client root requires a workspace".to_owned());
     }
-    let mut live = Live {
-        root,
-        installation,
-        input: None,
-        rendered: None,
-        failure: None,
-        registry: Registry::default(),
-        dispatcher: Dispatcher::default(),
-    };
+    let mut live = Live::new(root, installation);
     live.refresh(Input::capture(state, state.window_size))?;
-    let live = Arc::new(Mutex::new(live));
-    Ok(Arc::new(move |state, frame| {
-        let mut current = live.lock().expect("client root");
-        let _ = current.refresh(Input::capture(state, frame.viewport));
-        current.draw(state, frame, &live)
-    }))
+    Ok(live.into_renderer())
+}
+
+pub(super) fn prepare_verified(
+    state: &RuneShellState,
+    verified: &heiko_ui_client::bundle::Verified,
+    identity: &heiko_ui_client::ClientContribution,
+    installation: u64,
+) -> Result<Render, String> {
+    if !state.workspace_backed {
+        return Err("a client root requires a workspace".to_owned());
+    }
+    let input = Input::capture(state, state.window_size);
+    let approval = heiko_ui_client_luau::bundle::Approval {
+        package: &identity.package,
+        digest: verified.digest(),
+        pins: &std::collections::BTreeMap::new(),
+    };
+    let (root, frame) = heiko_ui_client_luau::bundle::stage_root(
+        verified,
+        &approval,
+        &input.props(),
+    )
+    .map_err(|error| error.to_string())?;
+    if root.identity() != identity {
+        return Err(
+            "the packaged root declares a different contribution".into()
+        );
+    }
+    let mut live = Live::new(root, installation);
+    live.install(&input, frame)?;
+    live.input = Some(input);
+    Ok(live.into_renderer())
 }
 
 #[derive(PartialEq)]
@@ -75,6 +94,14 @@ impl Input {
             viewport,
         }
     }
+
+    fn props(&self) -> serde_json::Value {
+        let (width, height) = self.viewport;
+        serde_json::json!({
+            "navigation": self.navigation,
+            "viewport": { "width": width, "height": height },
+        })
+    }
 }
 
 struct Live {
@@ -94,6 +121,27 @@ struct Rendered {
 }
 
 impl Live {
+    fn new(root: Root, installation: u64) -> Self {
+        Self {
+            root,
+            installation,
+            input: None,
+            rendered: None,
+            failure: None,
+            registry: Registry::default(),
+            dispatcher: Dispatcher::default(),
+        }
+    }
+
+    fn into_renderer(self) -> Render {
+        let live = Arc::new(Mutex::new(self));
+        Arc::new(move |state, frame| {
+            let mut current = live.lock().expect("client root");
+            let _ = current.refresh(Input::capture(state, frame.viewport));
+            current.draw(state, frame, &live)
+        })
+    }
+
     fn refresh(&mut self, input: Input) -> Result<(), String> {
         if self.input.as_ref() == Some(&input) {
             return Ok(());
@@ -105,6 +153,14 @@ impl Live {
     }
 
     fn replace(&mut self, input: &Input) -> Result<(), String> {
+        let frame = self
+            .root
+            .render(&input.props())
+            .map_err(|error| error.to_string())?;
+        self.install(input, frame)
+    }
+
+    fn install(&mut self, input: &Input, frame: Frame) -> Result<(), String> {
         let project = &input.navigation.project;
         if self
             .rendered
@@ -122,14 +178,6 @@ impl Live {
             contribution: identity.contribution.clone(),
             project: project.clone(),
         };
-        let (width, height) = input.viewport;
-        let frame = self
-            .root
-            .render(&serde_json::json!({
-                "navigation": input.navigation,
-                "viewport": { "width": width, "height": height },
-            }))
-            .map_err(|error| error.to_string())?;
         let mount = match &self.rendered {
             Some(current) => current.mount,
             None => self

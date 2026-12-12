@@ -190,6 +190,28 @@ pub(crate) enum ActiveRoot {
 }
 
 impl RuneShellState {
+    /// Adopts the packaged client only after its first valid local frame.
+    pub fn install_default_luau_root(
+        &mut self,
+        verified: &heiko_ui_client::bundle::Verified,
+    ) -> Result<(), String> {
+        let id = super::packaged_root::identity();
+        let installation = NEXT_INSTALLATION.fetch_add(1, Ordering::Relaxed);
+        let render = super::luau_root::prepare_verified(
+            self,
+            verified,
+            &id,
+            installation,
+        )?;
+        self.window_root = ActiveRoot::Installed {
+            id,
+            render,
+            shortcuts: None,
+            installation,
+        };
+        Ok(())
+    }
+
     pub fn choose_root(
         &mut self,
         catalog: &Catalog,

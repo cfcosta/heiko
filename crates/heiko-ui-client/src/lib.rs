@@ -7,6 +7,7 @@ pub mod bundle;
 pub mod contract;
 pub mod diagnostic;
 pub mod imports;
+pub mod luau_sdk;
 pub mod operation;
 pub mod plan;
 pub mod points;

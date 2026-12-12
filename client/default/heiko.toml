@@ -1,0 +1,6 @@
+name = "heiko-default-root"
+version = "0.1.0"
+description = "The bundled Luau window layout"
+
+[client]
+api = 1

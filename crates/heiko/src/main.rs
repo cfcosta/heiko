@@ -72,6 +72,7 @@ options:
   -h, --help            show this help message and exit
   -V, --version         print version and exit
   --demo                open the demo workspace without starting a live host
+  --luau-root           enable the packaged Luau window layout
   --demo-script <path>  run a custom Luau demo script (implies --demo)
   --finished            open the demo session already finished
   --steps <n>           stop the demo script after n updates
@@ -116,6 +117,7 @@ enum CliOutcome {
 #[derive(Debug, Default, PartialEq)]
 struct Args {
     demo: bool,
+    luau_root: bool,
     demo_script: Option<PathBuf>,
     finished: bool,
     steps: Option<usize>,
@@ -233,6 +235,7 @@ fn parse_args(raw: &[String]) -> Result<CliOutcome, String> {
             "-h" | "--help" => return Ok(CliOutcome::Help),
             "-V" | "--version" => return Ok(CliOutcome::Version),
             "--demo" => parsed.demo = true,
+            "--luau-root" => parsed.luau_root = true,
             "--demo-script" => {
                 let val = next("--demo-script", &mut i)?;
                 parsed.demo = true;
@@ -1787,7 +1790,7 @@ fn main() {
     let viewport = args.viewport_size();
     let rune_args = args.rune_tooling_args();
 
-    let initial_state = if args.demo {
+    let mut initial_state = if args.demo {
         match build_demo_state(&args) {
             Ok((state, driver)) => {
                 install_demo_driver(driver);
@@ -1861,6 +1864,13 @@ fn main() {
             }
         }
     };
+
+    if args.luau_root
+        && let Err(error) =
+            heiko_ui_rune::shell::packaged_root::activate(&mut initial_state)
+    {
+        eprintln!("heiko: native recovery after a Luau root failure: {error}");
+    }
 
     let spec = desktop_app_spec(viewport);
     let chrome = rune::Chrome {

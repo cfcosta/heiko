@@ -43,6 +43,7 @@ use heiko_luau_plugins_host::{
 use serde_json::json;
 use tokio_util::sync::CancellationToken;
 
+mod packaged_root;
 mod preview;
 mod ui_starter;
 
@@ -58,6 +59,8 @@ commands:
   test     run each package's tests
   types    write Luau type declarations or a package role map
   preview  open a layout with disposable fixture records
+  pack-client  pack a self-contained client layout with --out <file.bundle>
+  check-root   render the configured packaged Luau root headlessly
 
 options:
   -h, --help          show this help message and exit
@@ -309,9 +312,46 @@ fn main() -> ExitCode {
     };
     if !matches!(
         asked.command.as_str(),
-        "new" | "install" | "check" | "test" | "types" | "preview"
+        "new"
+            | "install"
+            | "check"
+            | "test"
+            | "types"
+            | "preview"
+            | "pack-client"
+            | "check-root"
     ) {
         return asked_wrongly(&format!("{} is not a command", asked.command));
+    }
+    if matches!(asked.command.as_str(), "pack-client" | "check-root") {
+        let result = match (
+            asked.command.as_str(),
+            asked.folders.as_slice(),
+            asked.out.as_deref(),
+        ) {
+            ("pack-client", [folder], Some(out))
+                if out
+                    .extension()
+                    .is_some_and(|extension| extension == "bundle") =>
+            {
+                packaged_root::pack(folder, out)
+            }
+            ("check-root", [], None) => packaged_root::check()
+                .map(|digest| println!("Rendered packaged Luau root {digest}")),
+            ("pack-client", _, _) => {
+                return asked_wrongly(
+                    "pack-client takes one package folder and --out <file.bundle>",
+                );
+            }
+            _ => return asked_wrongly("check-root takes no paths"),
+        };
+        return match result {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(error) => {
+                eprintln!("heiko-plugin: {error}");
+                ExitCode::FAILURE
+            }
+        };
     }
     if asked.command == "preview" {
         let [folder] = asked.folders.as_slice() else {

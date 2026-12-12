@@ -3489,6 +3489,7 @@ dependencies = [
  "hegeltest",
  "heiko-agent",
  "heiko-decide",
+ "heiko-ui-client",
  "heiko-ui-data",
  "heiko-ui-plugin",
  "serde",

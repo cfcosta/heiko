@@ -67,6 +67,46 @@
             type == "regular" && builtins.match ".*[.](json|luau|md|toml)" name != null;
       };
 
+      clientSource =
+        let
+          root = ./client/default;
+          assetList = root + "/client-assets.txt";
+          assets =
+            if builtins.pathExists assetList then
+              builtins.map (name: builtins.head (builtins.match "[[:space:]]*(.*[^[:space:]])[[:space:]]*" name))
+                (
+                  builtins.filter (name: builtins.isString name && builtins.match "[[:space:]]*" name == null) (
+                    builtins.split "\n" (builtins.readFile assetList)
+                  )
+                )
+            else
+              [ ];
+          prefix = builtins.stringLength (toString root) + 1;
+        in
+        builtins.path {
+          path = root;
+          name = "heiko-client-source";
+          filter =
+            path: type:
+            let
+              relative = builtins.substring prefix (-1) path;
+            in
+            if type == "directory" then
+              relative == "" || relative == "src" || builtins.match "assets(/.*)?" relative != null
+            else
+              type == "regular"
+              && (
+                builtins.elem relative (
+                  [
+                    "heiko.toml"
+                    "client-assets.txt"
+                  ]
+                  ++ assets
+                )
+                || builtins.match "src/[^/]+[.]luau" relative != null
+              );
+        };
+
       forEachSupportedSystem =
         f:
         eachSystem (
@@ -346,8 +386,13 @@
                 };
               };
 
+              clientBundle = pkgs.runCommand "heiko-default-client" { } ''
+                mkdir -p "$out"
+                "${heikoBin}/bin/heiko-plugin" pack-client ${clientSource} --out "$out/default.bundle"
+              '';
+
               heikoApp = pkgs.callPackage ./nix/heiko-app.nix {
-                inherit heikoBin pluginBundle;
+                inherit heikoBin pluginBundle clientBundle;
                 icon = ./crates/heiko/assets/heiko-ui.svg;
               };
 
@@ -360,6 +405,7 @@
                 postBuild = ''
                   mkdir -p "$out/share/heiko"
                   ln -s ${pluginBundle} "$out/share/heiko/plugins"
+                  ln -s ${clientBundle} "$out/share/heiko/client"
                   ln -s ${pluginBundle}/heiko-fast-compaction/THIRD_PARTY_NOTICES.md \
                     "$out/share/licenses/heiko/THIRD_PARTY_NOTICES-fast-compaction.md"
 
@@ -368,12 +414,15 @@
                     rm "$out/bin/$program"
                     makeWrapper "${heikoBin}/bin/$program" "$out/bin/$program" \
                       --run 'if [[ -z $HEIKO_PLUGINS_DIR ]]; then unset HEIKO_PLUGINS_DIR; fi' \
-                      --set-default HEIKO_PLUGINS_DIR "$out/share/heiko/plugins"
+                      --run 'if [[ -z $HEIKO_CLIENT_BUNDLE ]]; then unset HEIKO_CLIENT_BUNDLE; fi' \
+                      --set-default HEIKO_PLUGINS_DIR "$out/share/heiko/plugins" \
+                      --set-default HEIKO_CLIENT_BUNDLE "$out/share/heiko/client/default.bundle"
                   done
 
-                  unset HEIKO_PLUGINS_DIR
+                  unset HEIKO_PLUGINS_DIR HEIKO_CLIENT_BUNDLE
                   "$out/bin/heiko" --version
                   "$out/bin/heiko-plugin" check
+                  "$out/bin/heiko-plugin" check-root
                   test -f "$out/share/heiko/plugins/heiko-goal/fixtures/working.json"
                   test -f "$out/share/heiko/plugins/examples/word-count/heiko.toml"
                   test -f "$out/share/licenses/heiko/LICENSE"
@@ -439,6 +488,7 @@
               inherit
                 androidRust
                 androidSdk
+                clientBundle
                 formatter
                 ghosttyVendor
                 guiLibs
@@ -466,6 +516,7 @@
       packages = forEachSupportedSystem (
         {
           phone,
+          clientBundle,
           system,
           heiko,
           heikoBin,
@@ -474,6 +525,7 @@
         {
           inherit heiko;
           heiko-bin = heikoBin;
+          heiko-client-bundle = clientBundle;
           default = heiko;
         }
         // (

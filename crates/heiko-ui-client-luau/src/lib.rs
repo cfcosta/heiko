@@ -42,7 +42,11 @@ pub struct Program {
 
 impl Program {
     pub fn v1(package: PackageId, modules: BTreeMap<String, String>) -> Self {
-        let sdk = concat!(include_str!("pure.luau"), include_str!("sdk.luau"));
+        const ROLE: &str = include_str!("sdk.luau");
+        const SOURCE: [u8; heiko_ui_client::luau_sdk::PURE.len() + ROLE.len()] =
+            heiko_ui_client::luau_sdk::with_prelude(ROLE);
+        let sdk =
+            std::str::from_utf8(&SOURCE).expect("the client SDK is UTF-8");
         Self {
             package,
             api: ApiVersion::V1,

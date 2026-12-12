@@ -43,10 +43,15 @@ pub const SKILL: &str = "heiko-plugins";
 
 /// The `heiko` module every plugin requires: the declaration, the
 /// answers hooks give, the view pieces.
-pub const HEIKO_MODULE: &str = concat!(
-    include_str!("../../../heiko-ui-client-luau/src/pure.luau"),
-    include_str!("heiko.luau"),
-);
+pub const HEIKO_MODULE: &str = {
+    const ROLE: &str = include_str!("heiko.luau");
+    const SOURCE: [u8; heiko_ui_client::luau_sdk::PURE.len() + ROLE.len()] =
+        heiko_ui_client::luau_sdk::with_prelude(ROLE);
+    match std::str::from_utf8(&SOURCE) {
+        Ok(source) => source,
+        Err(_) => panic!("the host SDK is UTF-8"),
+    }
+};
 /// Commands, awaiting them, and a plugin's actor (ADR 0056), which
 /// `heiko` installs into itself.
 pub const HEIKO_ACTOR_MODULE: &str = include_str!("heiko_actor.luau");

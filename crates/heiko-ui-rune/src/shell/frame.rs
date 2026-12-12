@@ -80,6 +80,23 @@ pub(super) fn render(
         },
     );
 
+    if s.packaged_root_recovery {
+        use heiko_ui_kit_rune::theme::{Type, text_style};
+
+        base = col()
+            .w_full()
+            .h_full()
+            .child(
+                row().w_full().px(sp(3.0)).py(sp(2.0)).fill(t.panel).child(
+                    rune::text("The Luau interface could not start. The native interface is active.")
+                        .key("packaged-root-recovery")
+                        .font(text_style(Type::BODY))
+                        .color(t.text),
+                ),
+            )
+            .child(el().w_full().min_h(0.0).grow(1.0).child(base));
+    }
+
     if layout.is_phone()
         && let Some(entry) = crate::pending_changes::entry(s, &t)
     {

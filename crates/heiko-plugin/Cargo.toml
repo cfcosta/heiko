@@ -18,6 +18,7 @@ heiko-demo = { workspace = true, features = ["test-harness"] }
 heiko-luau-plugins.workspace = true
 heiko-luau-plugins-host.workspace = true
 heiko-ui-client.workspace = true
+heiko-ui-rune.workspace = true
 heiko-vcs.workspace = true
 tokio.workspace = true
 tokio-util.workspace = true
@@ -25,7 +26,6 @@ tokio-util.workspace = true
 tempfile.workspace = true
 
 [dev-dependencies]
-heiko-ui-rune.workspace = true
 rune.workspace = true
 
 [[test]]

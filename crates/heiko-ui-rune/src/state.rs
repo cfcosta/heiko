@@ -750,6 +750,7 @@ pub(crate) struct PrInput {
 #[derive(Clone)]
 pub struct RuneShellState {
     pub(crate) window_root: crate::shell::root::ActiveRoot,
+    pub(crate) packaged_root_recovery: bool,
     /// Authoritative toolkit-free workspace state (`heiko-ui-state`).
     pub workspace: Arc<Mutex<HeadlessWorkspace>>,
     /// When `true`, views read live state from `workspace` and plugin points
@@ -901,6 +902,7 @@ impl RuneShellState {
     pub fn new(viewport_width: f32) -> Self {
         Self {
             window_root: crate::shell::root::ActiveRoot::Bundled,
+            packaged_root_recovery: false,
             workspace: Arc::new(Mutex::new(HeadlessWorkspace::new(
                 ReplicaId::from_bytes([1; 16]),
             ))),
