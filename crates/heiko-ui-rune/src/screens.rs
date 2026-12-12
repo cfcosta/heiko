@@ -2617,6 +2617,18 @@ fn workspace_run_screen(
         feed_items.push(render_pending_steer(run.id.0.as_ref(), steer, t));
     }
 
+    if let Some(intent) = s.forks.get(run.id.0.as_ref())
+        && let Some(error) = intent.error.as_deref()
+    {
+        feed_items.push(render_fork_failure(
+            run.id.0.as_ref(),
+            intent,
+            error,
+            is_phone,
+            t,
+        ));
+    }
+
     if let Some(alert) =
         s.run_alert.as_ref().filter(|alert| *run.id.0 == *alert.run)
     {
@@ -2848,6 +2860,72 @@ fn render_pending_steer(run_id: &str, steer: &PendingSteer, t: &Theme) -> El {
                         .child(meta),
                 ),
         )
+}
+
+fn render_fork_failure(
+    source: &str,
+    intent: &crate::state::ForkIntent,
+    error: &str,
+    is_phone: bool,
+    t: &Theme,
+) -> El {
+    let retry = source.to_owned();
+    let edit = source.to_owned();
+    let dismiss = source.to_owned();
+    let controls = row()
+        .gap(sp(1.0))
+        .child(
+            pieces::btn("Retry", BtnKind::Secondary, BtnSize::Small, t)
+                .key("fork-retry-btn")
+                .on_press(move |state: &mut RuneShellState| {
+                    state.retry_fork(&retry)
+                }),
+        )
+        .child(
+            pieces::btn("Edit draft", BtnKind::Secondary, BtnSize::Small, t)
+                .key("fork-edit-btn")
+                .disabled(intent.prompt.is_empty() && intent.images.is_empty())
+                .on_press(move |state: &mut RuneShellState| {
+                    state.edit_fork(&edit)
+                }),
+        )
+        .child(
+            pieces::btn("Dismiss", BtnKind::Secondary, BtnSize::Small, t)
+                .key("fork-dismiss-btn")
+                .on_press(move |state: &mut RuneShellState| {
+                    state.dismiss_fork(&dismiss)
+                }),
+        );
+    let mut detail = col().min_w(0.0).gap(sp(1.0)).child(
+        text(error)
+            .font(text_style(Type::CAPTION))
+            .color(t.text_soft)
+            .wrap_anywhere(),
+    );
+    if !intent.prompt.is_empty() {
+        detail = detail.child(
+            text(&intent.prompt)
+                .font(text_style(Type::CAPTION))
+                .color(t.text_soft)
+                .wrap_anywhere()
+                .selectable(true),
+        );
+    }
+    detail = detail.child(controls);
+    col()
+        .key("fork-failed-banner")
+        .w_full()
+        .min_w(0.0)
+        .child(pieces::feed_line(true, t))
+        .child(pieces::feed_row_of(
+            pieces::feed_icon(Icon::Warning, t),
+            text("Could not fork the run")
+                .font(text_style_weighted(Type::CONTROL, Weight::SEMIBOLD))
+                .color(t.red),
+            None,
+            t,
+        ))
+        .child(pieces::feed_said(detail, is_phone, t))
 }
 
 /// A host alert about this run (a refused fork checkpoint, a message that

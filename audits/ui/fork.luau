@@ -54,9 +54,45 @@ t.screen("#149 pending Fork keeps typing on the parent", function(app)
 end)
 
 t.screen("#150 failed Fork retains the prompt for recovery", function(app)
-	start(app)
-	app:host_update({ Alert = { title = "Could not fork the run", message = "offline" } })
+	local x = start(app)
+	click(app, "composer-input")
+	app:type("newer draft")
+	click(app, "nav-history")
+	app:host_update({ LaunchFailed = { request = x.request, error = "offline" } })
+	t.equal(pcall(function() app:assert_present("fork-failed-banner") end), false)
+	app:open("run")
 	app:assert_text("inspect index")
+	app:assert_text("newer draft")
+	click(app, "fork-edit-btn")
+	t.equal(pcall(function() app:assert_present("fork-failed-banner") end), false)
+	app:take_events()
+	click(app, "composer-submit")
+	for _, event in ipairs(app:take_events()) do
+		if event.Say then
+			t.equal(event.Say.text, "newer draft\n\ninspect index")
+			return
+		end
+	end
+	error("missing recovered parent message")
+end)
+
+t.screen("#150 retry resends the original intent and leaves newer input alone", function(app)
+	local x = start(app)
+	click(app, "composer-input")
+	app:type("newer draft")
+	app:host_update({ LaunchFailed = { request = x.request, error = "offline" } })
+	app:take_events()
+	click(app, "fork-retry-btn")
+	local events = app:take_events()
+	t.equal(#events, 1)
+	local retry = events[1].Fork
+	t.equal(retry.request == x.request, false)
+	x.request = retry.request
+	t.equal(retry, x)
+	answer(app, retry)
+	app:assert_route('Run(RunId("retry-after"))')
+	app:assert_text("newer draft")
+	t.equal(pcall(function() app:assert_present("fork-failed-banner") end), false)
 end)
 
 t.screen("#151 a repeated Fork cannot replace the first request", function(app)

@@ -635,6 +635,17 @@ pub struct RunAlert {
     pub message: String,
 }
 
+/// The source composer input consumed by a fork, held until success or dismissal.
+#[derive(Clone, Debug)]
+pub(crate) struct ForkIntent {
+    request: String,
+    turn: Option<u32>,
+    pub(crate) prompt: String,
+    model: ModelChoice,
+    pub(crate) images: Vec<ComposerImage>,
+    pub(crate) error: Option<String>,
+}
+
 /// One steering message waiting to be read (or retained after an unread stop).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PendingSteer {
@@ -732,6 +743,7 @@ pub struct RuneShellState {
     pub pending_fetches: Arc<Mutex<Vec<(String, String, serde_json::Value)>>>,
     /// The source run and request ID of the fork to open on completion.
     pending_open_fork: Option<(Route, Option<ProjectId>, String)>,
+    pub(crate) forks: HashMap<RunId, ForkIntent>,
     pub(crate) transcript_pictures: HashMap<String, PicturePreview>,
     /// Typed desktop host actions requested by the UI or plugins (URLs, editor, terminal, file reveal).
     pub desktop_actions: Vec<DesktopAction>,
@@ -837,6 +849,7 @@ impl RuneShellState {
             fetched_trees: Arc::new(Mutex::new(HashMap::new())),
             pending_fetches: Arc::new(Mutex::new(Vec::new())),
             pending_open_fork: None,
+            forks: HashMap::new(),
             transcript_pictures: HashMap::new(),
             desktop_actions: Vec::new(),
             pending_clipboard: Vec::new(),
@@ -1108,6 +1121,26 @@ impl RuneShellState {
                 title: title.clone(),
                 message: message.clone(),
             });
+        }
+        if let HostUpdate::LaunchFailed { request, error } = update
+            && let Some(intent) = self
+                .forks
+                .values_mut()
+                .find(|intent| &intent.request == request)
+        {
+            intent.error = Some(error.clone());
+            if self
+                .pending_open_fork
+                .as_ref()
+                .is_some_and(|(_, _, id)| id == request)
+            {
+                self.pending_open_fork = None;
+            }
+        }
+        if let HostUpdate::Run(view) = update
+            && let Some(request) = view.fork_request.as_ref()
+        {
+            self.forks.retain(|_, intent| &intent.request != request);
         }
         if let HostUpdate::Run(view) = update
             && self.pending_open_fork.as_ref().is_some_and(
@@ -1528,33 +1561,97 @@ impl RuneShellState {
     fn fork_active_run(&mut self, turn: Option<u32>) {
         let prompt = self.composer.text.trim().to_owned();
         if self.workspace_backed {
-            if let Some(run) =
-                self.with_workspace(|ws| ws.composer_target_run())
-            {
-                if !prompt.is_empty() {
-                    self.clear_composer_draft_in_workspace();
-                }
-                let model = self.active_model_choice();
-                let wire_images = std::mem::take(&mut self.composer_images)
-                    .into_iter()
-                    .map(ComposerImage::into_image_content)
-                    .collect();
-                let request = uuid::Uuid::new_v4().to_string();
-                self.run_alert = None;
-                self.pending_open_fork =
-                    Some((Route::Run(run.clone()), None, request.clone()));
-                self.pending_workspace_events.push(WorkspaceEvent::Fork {
-                    run,
-                    turn,
-                    request: Some(request),
-                    prompt,
-                    model,
-                    images: wire_images,
-                });
+            let Some(run) = self.with_workspace(|ws| ws.composer_target_run())
+            else {
+                return;
+            };
+            if self.forks.contains_key(run.0.as_ref()) {
+                return;
             }
+            if !prompt.is_empty() {
+                self.clear_composer_draft_in_workspace();
+            }
+            let intent = ForkIntent {
+                request: uuid::Uuid::new_v4().to_string(),
+                turn,
+                prompt,
+                model: self.active_model_choice(),
+                images: std::mem::take(&mut self.composer_images),
+                error: None,
+            };
+            self.run_alert = None;
+            self.send_fork(run, intent);
         } else if !prompt.is_empty() {
             self.composer.clear();
         }
+    }
+
+    fn send_fork(&mut self, run: heiko_agent::tool::RunId, intent: ForkIntent) {
+        let request = intent.request.clone();
+        self.pending_open_fork =
+            Some((Route::Run(run.clone()), None, request.clone()));
+        self.pending_workspace_events.push(WorkspaceEvent::Fork {
+            run: run.clone(),
+            turn: intent.turn,
+            request: Some(request),
+            prompt: intent.prompt.clone(),
+            model: intent.model.clone(),
+            images: intent
+                .images
+                .iter()
+                .cloned()
+                .map(ComposerImage::into_image_content)
+                .collect(),
+        });
+        self.forks.insert(run.0.to_string(), intent);
+    }
+
+    fn take_failed_fork(&mut self, source: &str) -> Option<ForkIntent> {
+        if self.forks.get(source)?.error.is_some() {
+            return self.forks.remove(source);
+        }
+        None
+    }
+
+    pub(crate) fn retry_fork(&mut self, source: &str) {
+        if !self.with_workspace(|ws| {
+            matches!(ws.route(), Route::Run(run) if run.0.as_ref() == source)
+        }) {
+            return;
+        }
+        if let Some(mut intent) = self.take_failed_fork(source) {
+            intent.request = uuid::Uuid::new_v4().to_string();
+            intent.error = None;
+            self.send_fork(heiko_agent::tool::RunId(source.into()), intent);
+            if !self.composer.text.is_empty()
+                || !self.composer_images.is_empty()
+            {
+                self.keep_composing_on_fork_source();
+            }
+        }
+    }
+
+    pub(crate) fn edit_fork(&mut self, source: &str) {
+        if !self.with_workspace(|ws| {
+            matches!(ws.route(), Route::Run(run) if run.0.as_ref() == source)
+        }) {
+            return;
+        }
+        if let Some(intent) = self.take_failed_fork(source) {
+            if !intent.prompt.is_empty() {
+                let mut text = self.composer.text.clone();
+                if !text.is_empty() {
+                    text.push_str("\n\n");
+                }
+                text.push_str(&intent.prompt);
+                self.set_composer_text(text);
+            }
+            self.composer_images.extend(intent.images);
+        }
+    }
+
+    pub(crate) fn dismiss_fork(&mut self, source: &str) {
+        self.take_failed_fork(source);
     }
 
     /// Selects a project in `workspace` when workspace-backed.

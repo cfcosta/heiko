@@ -1642,6 +1642,7 @@ fn handle_workspace_event(
         } => {
             let job_prompt = Prompt::new(prompt).images(images.clone());
             let (run, turn, model) = (run.clone(), *turn, model.clone());
+            let failed_request = request.clone();
             start_on_host(
                 handler,
                 prompt,
@@ -1649,7 +1650,16 @@ fn handle_workspace_event(
                 async move |host| {
                     host.fork(&run, turn, job_prompt, &model).await
                 },
-                alert_handler("Could not fork the run"),
+                move |error, out| {
+                    if let Some(request) = failed_request {
+                        send_update(
+                            out,
+                            HostUpdate::LaunchFailed { request, error },
+                        );
+                    } else {
+                        send_alert(out, "Could not fork the run", error);
+                    }
+                },
                 out,
                 commit.take(),
             );
@@ -2876,12 +2886,8 @@ mod tests {
     use super::*;
     use crate::accounts::Credentials;
 
-    #[test]
-    #[allow(
-        clippy::disallowed_methods,
-        reason = "test entry point driving an in-memory host"
-    )]
-    fn push_record_while_unshown_is_buffered_until_run_view_arrives() {
+    #[allow(clippy::disallowed_methods, reason = "in-memory host for tests")]
+    fn test_host() -> (tempfile::TempDir, Arc<Host>) {
         let dir = tempfile::tempdir().unwrap();
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_all()
@@ -2904,7 +2910,51 @@ mod tests {
             store,
             config,
         );
-        let host = Arc::new(host);
+        (dir, Arc::new(host))
+    }
+
+    #[test]
+    fn fork_failure_echoes_its_request_without_alerting_other_runs() {
+        let (_dir, host) = test_host();
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        let out = OutTx {
+            tx,
+            host: Arc::downgrade(&host),
+        };
+        let request = "fork-from-missing-run";
+        handle_workspace_event(
+            &host,
+            WorkspaceEvent::Fork {
+                run: RunId("missing".into()),
+                turn: Some(2),
+                request: Some(request.into()),
+                prompt: "preserve this".into(),
+                model: ModelChoice::default(),
+                images: Vec::new(),
+            },
+            &out,
+            None,
+        );
+        let received = host.runtime.block_on(async {
+            tokio::time::timeout(std::time::Duration::from_secs(5), rx.recv())
+                .await
+                .expect("fork failure update")
+        });
+        assert!(matches!(
+            received,
+            Some((HostOut::Update(HostUpdate::LaunchFailed { request: id, error }), _))
+                if id == request && !error.is_empty()
+        ));
+        assert!(rx.try_recv().is_err());
+    }
+
+    #[test]
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "test entry point driving an in-memory host"
+    )]
+    fn push_record_while_unshown_is_buffered_until_run_view_arrives() {
+        let (_dir, host) = test_host();
 
         let run = RunId("run-unshown-push".into());
         {

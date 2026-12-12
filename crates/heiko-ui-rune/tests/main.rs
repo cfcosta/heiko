@@ -4779,9 +4779,9 @@ fn turn_checkpoints_expose_per_turn_fork_and_surface_unavailable_errors() {
 
     // Unavailable checkpoint error from host is surfaced without falling back to latest.
     runner.state_mut().apply_host_update(
-        &HostUpdate::Alert {
-            title: "Could not fork the run".into(),
-            message: "Turn 1 has no commit to fork from".into(),
+        &HostUpdate::LaunchFailed {
+            request: req_id.clone(),
+            error: "Turn 1 has no commit to fork from".into(),
         },
         6,
     );
@@ -4791,7 +4791,7 @@ fn turn_checkpoints_expose_per_turn_fork_and_surface_unavailable_errors() {
         runner
             .elements()
             .iter()
-            .any(|el| el.key.as_deref() == Some("run-alert-banner"))
+            .any(|el| el.key.as_deref() == Some("fork-failed-banner"))
     );
     assert!(
         runner
@@ -4802,7 +4802,9 @@ fn turn_checkpoints_expose_per_turn_fork_and_surface_unavailable_errors() {
     );
 
     // Now simulate a successful fork from turn 1 and verify the child run's starting checkpoint.
-    runner.click("fork-turn-1").expect("retry fork from turn 1");
+    runner
+        .click("fork-retry-btn")
+        .expect("retry fork from turn 1");
     let retry_events = runner.state_mut().take_workspace_events();
     let retry_req = retry_events
         .iter()
@@ -4815,7 +4817,8 @@ fn turn_checkpoints_expose_per_turn_fork_and_surface_unavailable_errors() {
             } if run == &run_id => request.clone(),
             _ => None,
         })
-        .unwrap_or(req_id);
+        .expect("retried original turn");
+    assert_ne!(retry_req, req_id);
 
     let child_id = AgentRunId("run-turns-fork-1".into());
     let mut child =

@@ -174,9 +174,7 @@ pub enum HostUpdate {
     },
     /// A run asked to go on could not.
     ResumeFailed(RunId),
-    /// The host could not start the run of the launch `request`
-    /// ([`crate::workspace::WorkspaceEvent::NewRun::request`]), for
-    /// `error`.
+    /// The host could not start the run of a New Run or Fork `request`.
     LaunchFailed {
         request: String,
         error: String,
