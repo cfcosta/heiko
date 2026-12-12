@@ -1,0 +1,409 @@
+//! Enumerate single clicks from the demo fixtures through the same headless
+//! driver as Luau. Emit a JSON report with per-fixture edges.
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    sync::atomic::{AtomicUsize, Ordering},
+};
+
+use heiko_demo::screen_harness::screen_runner;
+use heiko_luau_plugins_host::runtime::ScreenSession;
+use serde_json::{Value, json};
+
+type App = dyn ScreenSession;
+
+fn open(app: &mut App, screen: &str, mode: &str) -> Result<(), String> {
+    app.call(json!({"op":"reset"}))?;
+    if mode == "phone" {
+        app.call(json!({"op":"resize","width":390,"height":844}))?;
+    }
+    app.call(json!({"op":"open","screen":screen}))?;
+    app.call(json!({"op":"take_events"}))?;
+    Ok(())
+}
+
+fn controls(elements: &Value) -> Result<BTreeMap<String, usize>, String> {
+    let mut found = BTreeMap::new();
+    for el in elements.as_array().ok_or("missing elements")? {
+        if matches!(
+            el["kind"].as_str(),
+            Some(
+                "button"
+                    | "tab"
+                    | "link"
+                    | "segment"
+                    | "checkbox"
+                    | "switch"
+                    | "radio"
+            )
+        ) {
+            let id = el["id"].as_str().ok_or("missing id")?.to_owned();
+            *found.entry(id).or_default() += 1;
+        }
+    }
+    Ok(found)
+}
+
+// A contract is deliberately narrower than a snapshot. A stable selector
+// predicts a destination, a visible overlay, or a single workspace command.
+fn contract(
+    id: &str,
+    from: &str,
+    to: &str,
+    commands: &[&str],
+    after: &Value,
+) -> Result<Option<&'static str>, String> {
+    let destination = |expected: &str| {
+        if to == expected {
+            Ok(Some("route"))
+        } else {
+            Err(format!("expected {expected}, got {to}"))
+        }
+    };
+    for prefix in [
+        "nav-run-",
+        "active-run-",
+        "history-run-",
+        "runs-row-",
+        "ws-open-run-",
+        "issue-run-",
+    ] {
+        if let Some(run) = id.strip_prefix(prefix) {
+            return destination(&format!("Run(RunId({run:?}))"));
+        }
+    }
+    if let Some(issue) = id
+        .strip_prefix("issue-is-")
+        .or_else(|| id.strip_prefix("issue-dep-is-"))
+    {
+        return destination(&format!("Issue {{ issue: \"is-{issue}\" }}"));
+    }
+    let route = match id {
+        "btn-back" | "nav-inbox" | "tab-inbox" | "inbox-tab-waiting"
+        | "pair-done-btn" | "setup-ready-skip" => {
+            "Inbox { done: false, item: None }"
+        }
+        "inbox-tab-done" => "Inbox { done: true, item: None }",
+        "nav-issues" | "tab-issues" | "issues-view-board" => {
+            "Issues { view: Board, column: None, filters: {} }"
+        }
+        "issues-view-list" => {
+            "Issues { view: List, column: None, filters: {} }"
+        }
+        "nav-new-run" | "inbox-new-run" | "phone-new-run-btn" => "NewRun",
+        "nav-active" | "more-active" => "Active",
+        "nav-history" | "more-history" => "History",
+        "nav-models" | "more-models" => "Models",
+        "nav-plugins" | "more-plugins" => "Plugins",
+        "nav-repositories" | "more-repos" => "Repositories",
+        "nav-workspace" | "more-workspace" => "Workspace",
+        "tab-runs" => "Runs",
+        "pair-address-btn" => "Pair(Address)",
+        "pair-back-btn" | "pair-unpair-btn" => "Pair(Welcome)",
+        "pair-scan-btn" => "Pair(Scan)",
+        "setup-skip" if from.contains("heiko-github/sign-in") => "Setup(Repos)",
+        "setup-skip" if from.contains("step: \"import\"") => {
+            r#"Setup(Plugin { plugin: "heiko-luau-plugins", step: "heiko-memory/memories" })"#
+        }
+        "btn-add-project" => "Setup(Repos)",
+        "get-started" => {
+            r#"Setup(Plugin { plugin: "heiko-chatgpt", step: "sign-in" })"#
+        }
+        "setup-provider-heiko-openrouter" => {
+            r#"Setup(Plugin { plugin: "heiko-openrouter", step: "sign-in" })"#
+        }
+        "nav-pairing" => {
+            r#"Plugin { plugin: "heiko-phones", page: "phones", params: {} }"#
+        }
+        "plan-back-run-btn" | "pr-back-run-btn" => {
+            r#"Run(RunId("retry-after"))"#
+        }
+        _ => "",
+    };
+    if !route.is_empty() {
+        return destination(route);
+    }
+    let overlay = match id {
+        "btn-search" => "search-palette",
+        "phone-drawer-btn" | "tab-more" => "phone-drawer-panel",
+        "composer-mention-btn" => "mention-popover",
+        "composer-slash-btn" => "slash-popover",
+        "composer-effort-picker" => "effort-picker-popover",
+        "composer-issue-picker" => "issue-picker-popover",
+        "composer-model-picker" => "model-picker-popover",
+        _ => "",
+    };
+    if !overlay.is_empty() {
+        if from != to
+            || !after
+                .as_array()
+                .is_some_and(|els| els.iter().any(|el| el["id"] == overlay))
+        {
+            return Err(format!("expected {overlay} over {from}, got {to}"));
+        }
+        return Ok(Some("overlay"));
+    }
+    let command = match id {
+        "ship-write" => "PreparePullRequest",
+        "ship-open" => "CreatePullRequest",
+        "ship-merge" => "MergePullRequest",
+        "plan-approve-btn" => "Say",
+        "compare-drop-fork" => "DropChild",
+        "compare-keep-main" | "compare-keep-fork" => "KeepBranch",
+        "models-refresh" => "RefreshModels",
+        "run-stop-btn" => "Cancel",
+        "btn-fork" => "Fork",
+        "ws-btn-open-editor" => "OpenProjectInEditor",
+        "ws-btn-move-to-run" => "MoveWorkspaceToRun",
+        "ws-btn-update-main" => "UpdateProjectFromMain",
+        "ws-btn-start-new-run" => "StartRunFromWorkspace",
+        _ if id.starts_with("model-gpt-") => "SetDefaultModel",
+        _ if id.starts_with("active-stop-") => "Cancel",
+        _ if id.starts_with("fork-turn-") => "Fork",
+        _ => return Ok(None),
+    };
+    if commands != [command] {
+        return Err(format!("expected one {command}, got {commands:?}"));
+    }
+    Ok(Some("command"))
+}
+
+fn selection(elements: &Value) -> Option<u32> {
+    elements.as_array()?.iter().find_map(|el| {
+        let (n, total) = el["text"].as_str()?.split_once(" of ")?;
+        total.parse::<u32>().ok()?;
+        n.parse().ok()
+    })
+}
+
+fn explore(app: &mut App, screen: &str, mode: &str) -> Result<Value, String> {
+    open(app, screen, mode)?;
+    let from = app.call(json!({"op":"route"}))?;
+    let before = app.call(json!({"op":"elements"}))?;
+    let controls = controls(&before)?;
+    let mut excluded = BTreeMap::new();
+    let mut actions = BTreeSet::new();
+    for (id, count) in controls {
+        if count != 1 {
+            excluded.insert(id, "ambiguous");
+        } else if let Err(e) =
+            app.call(json!({"op":"assert_hittable","selector":id}))
+        {
+            if e.contains("has its click center outside") {
+                excluded.insert(id, "offscreen");
+            } else if e.contains("does not receive a click") {
+                excluded.insert(id, "occluded");
+            } else {
+                return Err(e);
+            }
+        } else {
+            actions.insert(id);
+        }
+    }
+    let mut edges = BTreeMap::new();
+    for id in actions {
+        open(app, screen, mode)?;
+        if app.call(json!({"op":"route"}))? != from {
+            return Err(format!("unstable source route for {id}"));
+        }
+        app.call(json!({"op":"assert_hittable","selector":id}))?;
+        app.call(json!({"op":"click","selector":id}))?;
+        let to = app.call(json!({"op":"route"}))?;
+        let events = app.call(json!({"op":"take_events"}))?;
+        let commands: Vec<_> = events
+            .as_array()
+            .ok_or("missing events")?
+            .iter()
+            .filter_map(|e| {
+                e.as_str().or_else(|| {
+                    e.as_object()?.keys().next().map(String::as_str)
+                })
+            })
+            .collect();
+        let after = app.call(json!({"op":"elements"}))?;
+        let checked = if id.starts_with("setup-repo-") {
+            match (selection(&before), selection(&after)) {
+                (Some(a), Some(b))
+                    if a.abs_diff(b) == 1
+                        && from == to
+                        && commands.is_empty() =>
+                {
+                    Ok(Some("selection"))
+                }
+                _ => Err("expected a single local selection change".into()),
+            }
+        } else if screen == "mcp-add" {
+            let label = before
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|el| el["id"] == id)
+                .and_then(|el| el["text"].as_str());
+            let elements = after.as_array().ok_or("missing elements")?;
+            let dialog = elements
+                .iter()
+                .any(|el| el["kind"] == "dialog" && el["text"] == "Add server");
+            let invalid = elements.iter().any(|el| {
+                el["text"]
+                    .as_str()
+                    .is_some_and(|text| text.contains("The entry is not JSON"))
+            });
+            match label {
+                Some("Cancel")
+                    if !dialog && from == to && commands.is_empty() =>
+                {
+                    Ok(Some("overlay"))
+                }
+                Some("Save")
+                    if dialog
+                        && invalid
+                        && from == to
+                        && commands.is_empty() =>
+                {
+                    Ok(Some("overlay"))
+                }
+                Some("Cancel" | "Save") => {
+                    Err("incorrect MCP editor dismissal or validation".into())
+                }
+                _ => Ok(None),
+            }
+        } else {
+            contract(
+                &id,
+                from.as_str().ok_or("missing route")?,
+                to.as_str().ok_or("missing destination")?,
+                &commands,
+                &after,
+            )
+        };
+        let changed = after != before;
+        let layout = app.call(json!({"op":"assert_layout_clean"})).err();
+        let (kind, error) = match checked {
+            Ok(kind) => (kind, None),
+            Err(err) => (None, Some(err)),
+        };
+        edges.insert(
+            id,
+            json!({
+                "to":to, "events":commands, "changed":changed,
+                "layout":layout, "contract":kind, "error":error,
+            }),
+        );
+    }
+    Ok(
+        json!({"screen":screen,"mode":mode,"from":from,"excluded":excluded,"edges":edges}),
+    )
+}
+
+fn main() -> Result<(), String> {
+    let jobs: Vec<_> = heiko_demo::SCREENS
+        .iter()
+        .flat_map(|(name, _)| ["desktop", "phone"].map(|mode| (*name, mode)))
+        .collect();
+    let rows = std::sync::Mutex::new(BTreeMap::new());
+    let next = AtomicUsize::new(0);
+    std::thread::scope(|scope| {
+        let workers: Vec<_> = (0..6)
+            .map(|_| {
+                scope.spawn(|| -> Result<(), String> {
+                    let mut app = screen_runner().start()?;
+                    while let Some(&(screen, mode)) =
+                        jobs.get(next.fetch_add(1, Ordering::Relaxed))
+                    {
+                        let row = explore(&mut *app, screen, mode)
+                            .map_err(|err| format!("{mode}/{screen}: {err}"))?;
+                        rows.lock().unwrap().insert((screen, mode), row);
+                    }
+                    Ok(())
+                })
+            })
+            .collect();
+        for w in workers {
+            w.join().map_err(|_| "screen worker panicked")??;
+        }
+        Ok::<_, String>(())
+    })?;
+    let rows = rows.into_inner().unwrap();
+    if rows.len() != jobs.len() || rows.is_empty() {
+        return Err("incomplete fixture inventory".into());
+    }
+    let mut counts = BTreeMap::<&str, usize>::new();
+    let mut pairs = BTreeSet::new();
+    for ((screen, mode), row) in &rows {
+        let edges = row["edges"].as_object().ok_or("missing edges")?;
+        if edges.is_empty() {
+            return Err(format!("no actions for {screen}/{mode}"));
+        }
+        for reason in row["excluded"].as_object().unwrap().values() {
+            *counts.entry(reason.as_str().unwrap()).or_default() += 1;
+        }
+        for (id, edge) in edges {
+            *counts.entry("clicked").or_default() += 1;
+            if edge["to"] != row["from"] {
+                *counts.entry("navigated").or_default() += 1;
+                let family = |v: &Value| {
+                    v.as_str()
+                        .unwrap()
+                        .split([' ', '('])
+                        .next()
+                        .unwrap()
+                        .to_owned()
+                };
+                pairs.insert((family(&row["from"]), family(&edge["to"])));
+            }
+            if !edge["error"].is_null() || !edge["layout"].is_null() {
+                eprintln!("{mode}/{screen}/{id} {edge}");
+                *counts.entry("failed").or_default() += 1;
+            } else {
+                *counts
+                    .entry(edge["contract"].as_str().unwrap_or("unmodeled"))
+                    .or_default() += 1;
+            }
+        }
+    }
+    eprintln!(
+        "{} starts, {} route family pairs, {counts:?}",
+        rows.len(),
+        pairs.len()
+    );
+    let report = json!({"counts":counts,"navigation_pairs":pairs,"starts":rows.values().collect::<Vec<_>>()});
+    serde_json::to_writer(std::io::stdout(), &report)
+        .map_err(|e| e.to_string())?;
+    if counts.contains_key("failed") {
+        return Err("transition failures".into());
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reject_wrong_target_missing_overlay_and_duplicate_write() {
+        let empty = json!([]);
+        assert!(
+            contract(
+                "nav-run-backoff",
+                "Active",
+                r#"Run(RunId("retry-after"))"#,
+                &[],
+                &empty
+            )
+            .is_err()
+        );
+        assert!(
+            contract("btn-search", "Models", "Models", &[], &empty).is_err()
+        );
+        assert!(
+            contract(
+                "ship-merge",
+                "PR",
+                "PR",
+                &["MergePullRequest"; 2],
+                &empty
+            )
+            .is_err()
+        );
+        assert_eq!(contract("unknown", "A", "B", &[], &empty), Ok(None));
+    }
+}
