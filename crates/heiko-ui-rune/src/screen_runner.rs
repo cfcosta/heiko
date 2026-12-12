@@ -180,6 +180,14 @@ impl RuneScreenRunner {
         self.settle();
     }
 
+    /// Dispatches a synthetic input-method event (composition, commit,
+    /// reconversion) through Rune's IME routing and renders. It reaches the
+    /// focused field as a platform IME would, but no input method runs.
+    pub fn ime(&mut self, ev: rune::Ime) {
+        self.runtime.ime(ev);
+        self.settle();
+    }
+
     /// Attaches a headless [`rune::clipboard::MemoryClipboard`] to the runtime.
     pub fn use_clipboard(
         &mut self,

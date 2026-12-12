@@ -1180,3 +1180,219 @@ fn live_rune_draft_sync_state_machine_invariants(tc: hegel::TestCase) {
         .steps(40)
         .run(tc);
 }
+
+// ── Issue #88: real editor gestures while remote draft edits arrive ──
+//
+// Each test drives the composer through Rune's own event path (keys,
+// paste, IME, selection), sends the causal deltas it emits to a second
+// replica, and applies the other replica's concurrent deltas while the
+// local editor is mid-gesture. IME here is synthetic: `Ime` events reach
+// the focused field as a platform input method's would, but no input
+// method runs, so this is not a platform-native IME smoke test.
+
+/// Two composers on one draft, desktop and phone, both on New Run.
+fn two_composers() -> (RuneScreenRunner, RuneScreenRunner) {
+    let catalog = make_catalog(&[("alpha", "Alpha")]);
+    let mut desktop =
+        make_workspace_runner(60, (1440.0, 900.0), &catalog, Route::NewRun);
+    let mut phone =
+        make_workspace_runner(61, (390.0, 844.0), &catalog, Route::NewRun);
+    desktop.click("composer-input").expect("focus desktop composer");
+    phone.click("composer-input").expect("focus phone composer");
+    (desktop, phone)
+}
+
+/// Sends every draft delta `from` emitted since the last call to `to`.
+fn send_deltas(
+    from: &mut RuneScreenRunner,
+    to: &mut RuneScreenRunner,
+    now: u64,
+) {
+    let deltas =
+        extract_class_a_deltas(&from.state_mut().take_workspace_events());
+    for delta in deltas {
+        to.state_mut()
+            .apply_host_update(&HostUpdate::ClassADelta(Box::new(delta)), now);
+    }
+    to.invalidate();
+    to.settle();
+    assert!(
+        to.state_mut().take_workspace_events().is_empty(),
+        "applying a remote draft must never echo"
+    );
+}
+
+fn undo_key() -> KeyEvent {
+    KeyEvent {
+        key: Key::Command('z'),
+        mods: Mods {
+            cmd: true,
+            ..Mods::default()
+        },
+    }
+}
+
+fn assert_converged(desktop: &RuneScreenRunner, phone: &RuneScreenRunner) {
+    assert_eq!(desktop.state().composer_text(), phone.state().composer_text());
+    let root = |r: &RuneScreenRunner| {
+        r.state().with_workspace(|ws| ws.synced.crdt.root_hash())
+    };
+    assert_eq!(root(desktop), root(phone));
+}
+
+/// Undo is a local editor gesture like any other: what it restores is a
+/// draft edit that reaches the other replica.
+#[test]
+fn issue_88_undo_emits_a_draft_edit_the_other_replica_applies() {
+    let (mut desktop, mut phone) = two_composers();
+    type_str(&mut desktop, "hello");
+    send_deltas(&mut desktop, &mut phone, 10);
+    desktop.paste_content(ClipboardContent::new(" world"));
+    send_deltas(&mut desktop, &mut phone, 11);
+    assert_eq!(phone.state().composer_text(), "hello world");
+
+    desktop.send_key(undo_key());
+    assert_eq!(
+        desktop.state().composer_text(),
+        "hello",
+        "undo takes back the paste"
+    );
+    send_deltas(&mut desktop, &mut phone, 12);
+    assert_eq!(phone.state().composer_text(), "hello");
+    assert_converged(&desktop, &phone);
+}
+
+/// Undo never deletes another replica's text. The editor's history holds
+/// whole-text snapshots, so a remote edit ends the local undo history:
+/// undo then covers only what was typed after it arrived. Before, the
+/// remote edit was folded into the newest local step and undo removed it.
+#[test]
+fn issue_88_undo_after_a_remote_edit_keeps_the_remote_text() {
+    let (mut desktop, mut phone) = two_composers();
+    type_str(&mut desktop, "hello");
+    send_deltas(&mut desktop, &mut phone, 10);
+    desktop.paste_content(ClipboardContent::new(" world"));
+    send_deltas(&mut desktop, &mut phone, 11);
+
+    phone.state_mut().composer.set_caret(0);
+    type_str(&mut phone, "> ");
+    send_deltas(&mut phone, &mut desktop, 12);
+    assert_eq!(desktop.state().composer_text(), "> hello world");
+
+    desktop.send_key(undo_key());
+    assert_eq!(
+        desktop.state().composer_text(),
+        "> hello world",
+        "nothing typed here since the remote edit: undo has nothing to take"
+    );
+
+    desktop.state_mut().composer.set_caret("> hello world".len());
+    type_str(&mut desktop, "!");
+    desktop.send_key(undo_key());
+    assert_eq!(desktop.state().composer_text(), "> hello world");
+    send_deltas(&mut desktop, &mut phone, 13);
+    assert_eq!(phone.state().composer_text(), "> hello world");
+    assert_converged(&desktop, &phone);
+}
+
+/// A remote edit arriving mid-composition leaves the composition alone:
+/// the marked text is not part of the draft until committed, stays drawn
+/// at the caret, and the commit lands where the user was composing.
+#[test]
+fn issue_88_remote_edit_during_ime_composition_keeps_the_composition() {
+    let (mut desktop, mut phone) = two_composers();
+    type_str(&mut desktop, "ab");
+    send_deltas(&mut desktop, &mut phone, 10);
+
+    desktop.ime(rune::Ime::Preedit("にほ".into(), Some((6, 6)), Vec::new()));
+    assert!(desktop.state().composer.is_composing());
+    assert_eq!(desktop.state().composer_text(), "ab");
+    assert!(
+        extract_class_a_deltas(&desktop.state_mut().take_workspace_events())
+            .is_empty(),
+        "marked text is not a draft edit"
+    );
+
+    // The phone edits before the caret while the desktop composes.
+    phone.state_mut().composer.set_caret(0);
+    type_str(&mut phone, "Z");
+    send_deltas(&mut phone, &mut desktop, 11);
+    assert_eq!(desktop.state().composer_text(), "Zab");
+    assert!(desktop.state().composer.is_composing(), "composition survives");
+    assert_eq!(
+        desktop.state().composer.preedit().map(|(text, _)| text),
+        Some("にほ")
+    );
+
+    desktop.ime(rune::Ime::Commit("日本".into()));
+    assert!(!desktop.state().composer.is_composing());
+    assert_eq!(desktop.state().composer_text(), "Zab日本");
+    send_deltas(&mut desktop, &mut phone, 12);
+    assert_eq!(phone.state().composer_text(), "Zab日本");
+    assert_converged(&desktop, &phone);
+}
+
+/// A selection keeps covering the same text when a remote edit lands
+/// before it, and typing over it replaces exactly that text everywhere.
+#[test]
+fn issue_88_selection_follows_its_text_across_a_remote_insert() {
+    let (mut desktop, mut phone) = two_composers();
+    type_str(&mut desktop, "hello world");
+    send_deltas(&mut desktop, &mut phone, 10);
+
+    desktop.state_mut().composer.set_selection(6, 11);
+    assert_eq!(desktop.state().composer.selected(), "world");
+
+    phone.state_mut().composer.set_caret(0);
+    type_str(&mut phone, "Oh ");
+    send_deltas(&mut phone, &mut desktop, 11);
+    assert_eq!(desktop.state().composer_text(), "Oh hello world");
+    assert_eq!(
+        desktop.state().composer.selected(),
+        "world",
+        "the selection moves with its text"
+    );
+
+    type_str(&mut desktop, "there");
+    send_deltas(&mut desktop, &mut phone, 12);
+    assert_eq!(desktop.state().composer_text(), "Oh hello there");
+    assert_eq!(phone.state().composer_text(), "Oh hello there");
+    assert_converged(&desktop, &phone);
+}
+
+/// #72 at the editor: one edit that changes two separate characters
+/// (`[abc]` to `[AbC]`, as a whole-text rewrite) against the other
+/// replica deleting the untouched middle with Backspace. The deletion
+/// wins on both: the rewrite keeps `b`'s identity instead of re-inserting
+/// it.
+#[test]
+fn issue_88_disjoint_rewrite_against_concurrent_backspace_keeps_the_delete() {
+    let (mut desktop, mut phone) = two_composers();
+    type_str(&mut desktop, "[abc]");
+    send_deltas(&mut desktop, &mut phone, 10);
+
+    desktop.set_composer("[AbC]");
+    phone.state_mut().composer.set_caret(3);
+    phone.send_key(key_backspace());
+    assert_eq!(phone.state().composer_text(), "[ac]");
+
+    let from_desktop =
+        extract_class_a_deltas(&desktop.state_mut().take_workspace_events());
+    let from_phone =
+        extract_class_a_deltas(&phone.state_mut().take_workspace_events());
+    for (to, deltas) in
+        [(&mut phone, from_desktop), (&mut desktop, from_phone)]
+    {
+        for delta in deltas {
+            to.state_mut().apply_host_update(
+                &HostUpdate::ClassADelta(Box::new(delta)),
+                11,
+            );
+        }
+        to.invalidate();
+        to.settle();
+    }
+    assert_eq!(desktop.state().composer_text(), "[AC]");
+    assert_eq!(phone.state().composer_text(), "[AC]");
+    assert_converged(&desktop, &phone);
+}

@@ -1202,7 +1202,7 @@ impl RuneShellState {
                     .and_then(serde_json::Value::as_str)
                     .unwrap_or("");
                 if edit.text != projected {
-                    edit.amend_text(projected.to_owned());
+                    merge_remote_text(edit, projected.to_owned());
                 }
             }
         }
@@ -2954,7 +2954,10 @@ impl RuneShellState {
             if key_changed {
                 self.composer.replace_text(workspace_text.to_owned());
             } else {
-                self.composer.amend_text(workspace_text.to_owned());
+                merge_remote_text(
+                    &mut self.composer,
+                    workspace_text.to_owned(),
+                );
             }
         }
     }
@@ -3074,6 +3077,18 @@ impl RuneShellState {
             pending_commands: self.commands.len(),
         }
     }
+}
+
+/// Merges another replica's edit into a live field without echoing it:
+/// carets, selection and an IME composition are remapped across the change
+/// (`amend_text`), and the local undo history ends here (#88). The editor's
+/// history holds whole-text snapshots, so undoing a step that a remote edit
+/// was folded into, or that predates it, would restore text without that
+/// edit and delete another replica's typing. Undo covers only what was
+/// typed since the last remote edit arrived.
+fn merge_remote_text(edit: &mut TextEdit, text: String) {
+    edit.amend_text(text);
+    edit.clear_history();
 }
 
 #[cfg(test)]
