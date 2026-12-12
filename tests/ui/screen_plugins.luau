@@ -22,6 +22,102 @@ local function probed(app, kind, prefix)
 	return found
 end
 
+local provider_slot = "heiko.provider"
+local chatgpt = "heiko-chatgpt"
+local openrouter = "heiko-openrouter"
+local alternate = "heiko-test-provider"
+local function role_id(plugin)
+	return "role:" .. provider_slot .. ":" .. plugin
+end
+
+local function publish_roles(app, names)
+	local empty = json.decode("[]")
+	app:host_update({ Catalog = {
+		agent = "coder",
+		plugins = {
+			{ name = chatgpt, description = "Provider", ui = true },
+			{ name = openrouter, description = "Provider", ui = true },
+			{ name = alternate, description = "Provider", ui = true },
+		},
+		slots = {{ name = provider_slot, candidates = if #names == 0 then empty else names }},
+		repos = empty, open_projects = empty, closed_runs = empty,
+		store = { path = "", size = "", sample_query = "" },
+		pull_requests = false, checkout = "Unknown",
+		models = { options = empty, settings = { hidden = empty }, agents = empty,
+			access = { label = "", signed_in = false } },
+	} })
+end
+
+local function press_role(app, name)
+	app:take_events()
+	app:assert_hittable(role_id(name))
+	app:click(role_id(name))
+	local events = app:take_events()
+	t.equal(#events, 1)
+	local ui = events[1].Ui
+	t.equal(ui.event, { plugin = "heiko.slots", key = provider_slot, value = name })
+	t.equal(type(ui.class_a.stamp), "table")
+	return ui.event
+end
+
+local function assert_roles(app, names, preferred)
+	for _, plugin in ipairs({ chatgpt, openrouter, alternate }) do
+		local elt = find_element(app, role_id(plugin))
+		if #names >= 2 and table.find(names, plugin) then
+			t.equal(elt.text, if plugin == preferred then plugin .. ", preferred" else plugin)
+		else
+			t.equal(elt, nil)
+		end
+	end
+	app:assert_layout_clean()
+end
+
+for _, mode in ipairs({ "desktop", "phone" }) do
+	t.screen("plugin_role_choices " .. mode .. " syncs the chosen provider", function(app)
+		app[mode](app)
+		app:open("plugins")
+		publish_roles(app, { chatgpt })
+		assert_roles(app, { chatgpt }, chatgpt)
+		publish_roles(app, { chatgpt, openrouter })
+		assert_roles(app, { chatgpt, openrouter }, chatgpt)
+
+		local echo = press_role(app, openrouter)
+		app:host_update({ Ui = echo })
+		publish_roles(app, { openrouter, chatgpt })
+		assert_roles(app, { openrouter, chatgpt }, openrouter)
+		publish_roles(app, { chatgpt, openrouter })
+		app:open("repositories")
+		app:open("plugins")
+		assert_roles(app, { chatgpt, openrouter }, openrouter)
+	end)
+end
+
+t.screen_property("plugin_role_choices follow the ordered membership model", function(draw, app)
+	local g = t.gen
+	app[if draw(g.booleans()) then "phone" else "desktop"](app)
+	app:open("plugins")
+	local names = { chatgpt, openrouter, alternate }
+	local function generated_order()
+		local order = {}
+		local shift = draw(g.integers({ min = 0, max = 2 }))
+		local count = draw(g.integers({ min = 0, max = 3 }))
+		for i = 1, count do table.insert(order, names[1 + (i - 1 + shift) % 3]) end
+		return order
+	end
+	local first = generated_order()
+	publish_roles(app, first)
+	assert_roles(app, first, first[1])
+	local pick = nil
+	if #first >= 2 then
+		pick = first[draw(g.integers({ min = 1, max = #first }))]
+		press_role(app, pick)
+		assert_roles(app, first, pick)
+	end
+	local next_order = generated_order()
+	publish_roles(app, next_order)
+	assert_roles(app, next_order, if pick and table.find(next_order, pick) then pick else next_order[1])
+end, { cases = 24 })
+
 t.screen("plugins screen toggles a plugin without navigating away and opens plugin page on left click", function(app)
 	app:desktop()
 	app:open("plugins")

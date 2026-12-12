@@ -2,7 +2,7 @@
 //! [`heiko_ui_tree_rune::Draw`], and `remote::drive` channels to
 //! [`RuneShellState`] for the Rune frontend (ADR 0028, ADR 0045, ADR 0075).
 
-use std::time::Duration;
+use std::{collections::HashSet, time::Duration};
 
 use heiko_agent::{
     event::{LimitKind, RunEvent, StopReason},
@@ -10,7 +10,7 @@ use heiko_agent::{
 };
 use heiko_crdt::dot::ReplicaId;
 use heiko_ui_data::theme::{Accent, Palette, ToolKind};
-use heiko_ui_plugin::{ProjectId, tree::Node};
+use heiko_ui_plugin::{ProjectId, slots, tree::Node};
 use heiko_ui_state::{
     attention::Attention,
     catalog::Catalog,
@@ -538,6 +538,68 @@ impl RuneAppBridge {
             })
             .unwrap_or_default()
     }
+}
+
+/// The choices a plugin directory can show for a contested host slot.
+pub(crate) struct PluginRole {
+    pub slot: String,
+    pub candidates: Vec<String>,
+    pub preferred: String,
+}
+
+pub(crate) fn plugin_roles(ws: &HeadlessWorkspace) -> Vec<PluginRole> {
+    ws.synced
+        .catalog
+        .slots
+        .iter()
+        .filter_map(|slot| {
+            let mut seen = HashSet::new();
+            let candidates: Vec<_> = slot
+                .candidates
+                .iter()
+                .filter(|name| seen.insert(name.as_str()))
+                .cloned()
+                .collect();
+            if candidates.len() < 2 {
+                return None;
+            }
+            let pick = ws
+                .synced
+                .ui_state
+                .get(slots::PICKS, &slot.name)
+                .and_then(serde_json::Value::as_str);
+            let preferred = slots::chosen(&candidates, pick)?.to_owned();
+            Some(PluginRole {
+                slot: slot.name.clone(),
+                candidates,
+                preferred,
+            })
+        })
+        .collect()
+}
+
+/// A control can survive a catalog update between rendering and pressing.
+pub(crate) fn choose_plugin_role(
+    ws: &mut HeadlessWorkspace,
+    slot: &str,
+    candidate: &str,
+    now: u64,
+) -> Option<WorkspaceEvent> {
+    let candidates = &ws
+        .synced
+        .catalog
+        .slots
+        .iter()
+        .find(|item| item.name == slot)?
+        .candidates;
+    let value = serde_json::Value::String(candidate.to_owned());
+    if !candidates.iter().any(|name| name == candidate)
+        || !candidates.iter().any(|name| name != candidate)
+        || ws.synced.ui_state.get(slots::PICKS, slot) == Some(&value)
+    {
+        return None;
+    }
+    Some(ws.set_plugin_ui(slots::PICKS, slot, Some(value), now))
 }
 
 /// Projects a toolkit-free [`HeadlessWorkspace`] into [`RuneShellState`].
@@ -1173,6 +1235,105 @@ mod tests {
 
     fn test_replica() -> ReplicaId {
         ReplicaId::from_bytes([7u8; 16])
+    }
+
+    #[hegel::test(test_cases = 24)]
+    fn plugin_role_choices_survive_class_a_and_reject_stale_clicks(
+        tc: TestCase,
+    ) {
+        use heiko_ui_plugin::slots::{Fills, Slot};
+        use heiko_ui_state::{catalog::SlotInfo, workspace::ClassAStamp};
+
+        const SLOT: Slot<()> = Slot::new("heiko.provider");
+        let orders = vec![
+            vec![],
+            vec!["alpha"],
+            vec!["alpha", "alpha"],
+            vec!["alpha", "beta"],
+            vec!["beta", "alpha"],
+            vec!["gamma", "alpha", "beta"],
+            vec!["gamma", "alpha"],
+        ];
+        let removed = tc.draw(gs::sampled_from(orders));
+        let clicked = tc.draw(gs::sampled_from(vec!["alpha", "beta", "gamma"]));
+        let mut workspace = HeadlessWorkspace::new(test_replica());
+        let mut peer = HeadlessWorkspace::new(ReplicaId::from_bytes([8; 16]));
+        let publish = |ws: &mut HeadlessWorkspace, names: &[&str]| {
+            ws.apply(
+                &HostUpdate::Catalog(Box::new(Catalog {
+                    slots: vec![SlotInfo {
+                        name: SLOT.name().into(),
+                        candidates: names
+                            .iter()
+                            .map(|name| (*name).into())
+                            .collect(),
+                    }],
+                    ..Catalog::default()
+                })),
+                1,
+            );
+        };
+        publish(&mut workspace, &["alpha", "beta", "gamma"]);
+        // Capture the candidate the control represented before catalog refresh.
+        let captured = plugin_roles(&workspace)[0]
+            .candidates
+            .iter()
+            .find(|name| *name == clicked)
+            .unwrap()
+            .clone();
+        publish(&mut workspace, &removed);
+        publish(&mut peer, &removed);
+        let mut distinct = Vec::new();
+        for name in &removed {
+            if !distinct.contains(name) {
+                distinct.push(*name);
+            }
+        }
+        let approved = distinct.len() > 1 && distinct.contains(&clicked);
+        let output =
+            choose_plugin_role(&mut workspace, SLOT.name(), &captured, 2);
+        assert_eq!(output.is_some(), approved);
+        if let Some(WorkspaceEvent::Ui {
+            event,
+            class_a:
+                Some(ClassAStamp {
+                    delta: Some(delta), ..
+                }),
+        }) = output
+        {
+            assert_eq!(event.plugin, slots::PICKS);
+            assert_eq!(event.key, SLOT.name());
+            assert_eq!(event.value, Some(json!(clicked)));
+            peer.apply(&HostUpdate::ClassADelta(delta), 3);
+            assert!(
+                choose_plugin_role(&mut workspace, SLOT.name(), &captured, 4)
+                    .is_none()
+            );
+        } else {
+            assert!(!approved);
+        }
+        let mut priority = distinct;
+        if approved {
+            priority.retain(|name| *name != clicked);
+            priority.insert(0, clicked);
+        }
+        for replica in [&workspace, &peer] {
+            let mut fills = Fills::default();
+            fills.declare(SLOT.name(), &removed);
+            for name in &removed {
+                fills.filling(name, &[SLOT.name().into()]);
+                fills.fill(&SLOT, Arc::new(()));
+            }
+            fills.picks_from(&replica.synced.ui_state);
+            let actual: Vec<_> =
+                fills.all(&SLOT).into_iter().map(|(name, _)| name).collect();
+            assert_eq!(actual, priority);
+            let roles = plugin_roles(replica);
+            assert_eq!(roles.len(), usize::from(priority.len() > 1));
+            if let Some(role) = roles.first() {
+                assert_eq!(role.preferred, priority[0]);
+            }
+        }
     }
 
     fn sample_catalog() -> Catalog {

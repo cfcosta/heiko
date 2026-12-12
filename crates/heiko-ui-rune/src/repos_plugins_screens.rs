@@ -16,6 +16,7 @@ use heiko_ui_state::{
 use rune::{Cursor, El, FileDialogOptions, col, row, text};
 
 use crate::{
+    bridge::{choose_plugin_role, plugin_roles},
     plugins::plugin_setup_meta,
     screens::page_shell,
     state::{
@@ -156,6 +157,74 @@ pub(crate) fn plugins_screen(
 ) -> El {
     let p = Palette::HEIKO;
     let mut rows = col().w_full().min_w(0.0).gap(sp(2.0));
+
+    let roles = s.with_workspace(plugin_roles);
+    if !roles.is_empty() {
+        rows = rows.child(pieces::sub_heading("Roles", t));
+        for role in roles {
+            let mut choices = col()
+                .w_full()
+                .min_w(0.0)
+                .gap(sp(0.5))
+                .px(sp(3.5))
+                .py(sp(2.0))
+                .radius(radius::CARD)
+                .fill(t.card)
+                .border(size::LINE, t.border)
+                .child(
+                    text(&role.slot)
+                        .font(text_style(Type::CAPTION))
+                        .color(t.muted)
+                        .wrap(),
+                );
+            for candidate in role.candidates {
+                let slot = role.slot.clone();
+                let preferred = candidate == role.preferred;
+                let label = if preferred {
+                    format!("{candidate}, preferred")
+                } else {
+                    candidate.clone()
+                };
+                choices = choices.child(
+                    row()
+                        .key(format!("role:{slot}:{candidate}"))
+                        .role("radio")
+                        .label(label)
+                        .checked(preferred)
+                        .focusable(true)
+                        .cursor(Cursor::Pointer)
+                        .w_full()
+                        .min_w(0.0)
+                        .min_h(size::PILL)
+                        .center_y()
+                        .gap(sp(2.0))
+                        .child(
+                            text(&candidate)
+                                .grow(1.0)
+                                .min_w(0.0)
+                                .font(text_style(Type::BODY))
+                                .color(t.text)
+                                .wrap(),
+                        )
+                        .children(preferred.then(|| {
+                            text("Preferred")
+                                .font(text_style(Type::CAPTION))
+                                .color(t.green)
+                        }))
+                        .on_press(move |state: &mut RuneShellState| {
+                            let now = heiko_ui_state::class_a::now_nanos();
+                            state.update_workspace(|ws| {
+                                let event = choose_plugin_role(
+                                    ws, &slot, &candidate, now,
+                                );
+                                ((), event.into_iter().collect())
+                            });
+                        }),
+                );
+            }
+            rows = rows.child(choices);
+        }
+    }
 
     let has_rust = s.plugins.iter().any(|plugin| !plugin.is_luau);
     let has_luau = s.plugins.iter().any(|plugin| plugin.is_luau);
