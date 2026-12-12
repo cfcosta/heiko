@@ -1930,19 +1930,13 @@ fn handle_workspace_event(
             run,
             excluded,
         } => {
-            handler
-                .project_state(project)
-                .desired_excluded
-                .lock()
-                .expect("not poisoned")
-                .insert(run.clone(), *excluded);
-            let (project, run, excluded) =
-                (project.clone(), run.clone(), *excluded);
+            handler.want_run_workspace_excluded(project, run, *excluded);
+            let (project, run) = (project.clone(), run.clone());
             spawn_host_job(
                 handler,
                 out,
                 async move |host| {
-                    host.set_run_workspace_excluded(&project, &run, excluded)
+                    host.apply_run_workspace_exclusion(&project, &run)
                         .await
                         .map(drop)
                 },

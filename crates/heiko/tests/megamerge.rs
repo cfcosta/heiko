@@ -764,6 +764,40 @@ fn layer2_concurrent_commits_excludes_and_refreshes_coalesce_without_stale_wc()
     assert!(snap.conflicts.is_empty());
 }
 
+/// The race behind the flaky burst test: exclude, then include, a run
+/// faster than the host applies them. Each event records its wish and
+/// spawns a job; the include's job can take the project lock first and
+/// apply the newest wish, and the exclude's job then ran with its own,
+/// stale value and left the run excluded, its files gone from Workspace.
+/// A job now applies only the newest wish still waiting, so the late one
+/// changes nothing.
+#[test]
+fn exclusion_jobs_that_run_out_of_order_keep_the_newest_wish() {
+    let mut h = DrivenHarness::single_repo();
+    let run = h.start_root_run("«write repo-a/a1.rs::fn a1() {}»", REPO_A);
+    h.settle();
+    let project = h.project.clone();
+
+    // The exclude's event, then the include's, in event order.
+    h.host.want_run_workspace_excluded(&project, &run, true);
+    h.host.want_run_workspace_excluded(&project, &run, false);
+    // The include's job runs first and applies the newest wish; the
+    // exclude's job runs second.
+    for _ in 0..2 {
+        h.host
+            .block_on(h.host.apply_run_workspace_exclusion(&project, &run))
+            .unwrap();
+    }
+    h.send(WorkspaceEvent::RefreshProjectWorkspace {
+        project: project.clone(),
+    });
+    h.settle();
+
+    assert!(h.alerts.is_empty(), "{:?}", h.alerts);
+    assert!(h.snapshot().runs.iter().all(|r| !r.excluded));
+    assert!(h.repo_workspace(REPO_A).join("a1.rs").exists());
+}
+
 #[test]
 fn layer2_mid_turn_queued_route_drains_on_run_end_and_handles_collision_and_cancel()
  {

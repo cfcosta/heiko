@@ -168,8 +168,11 @@ pub(crate) struct ProjectState {
     pub(crate) tracked_ignored_paths: Mutex<BTreeMap<String, Vec<String>>>,
     /// Exponential backoff / pause state for persistent refresh failures.
     pub(crate) backoff: Mutex<RefreshBackoff>,
-    /// Latest FIFO-ordered desired exclusion state recorded synchronously by the
-    /// host event loop before spawning async SQLite/refresh jobs.
+    /// The newest exclusion asked for each run and not yet applied,
+    /// recorded in event order by the host event loop before it spawns the
+    /// job that applies it. A job applies what is here, never what it was
+    /// spawned with, so jobs that run out of order cannot apply a stale
+    /// value.
     pub(crate) desired_excluded: Mutex<HashMap<RunId, bool>>,
 }
 
@@ -1876,25 +1879,56 @@ impl Host {
         let _ = tokio::fs::remove_dir_all(&dir).await;
     }
 
-    /// Toggles `runs.megamerge_excluded` for `run` and refreshes `project`'s
-    /// megamerge workspace under `ProjectState::op_lock` so rapid consecutive
-    /// toggles never reorder in SQLite or VCS.
+    /// Sets `runs.megamerge_excluded` for `run` and refreshes `project`'s
+    /// megamerge workspace ([`Self::want_run_workspace_excluded`], then
+    /// [`Self::apply_run_workspace_exclusion`]).
     pub async fn set_run_workspace_excluded(
         &self,
         project: &ProjectId,
         run: &RunId,
         excluded: bool,
     ) -> anyhow::Result<ProjectWorkspaceSnapshot> {
-        let state = self.project_state(project);
-        let _op = state.op_lock.lock().await;
-        let effective = state
+        self.want_run_workspace_excluded(project, run, excluded);
+        self.apply_run_workspace_exclusion(project, run).await
+    }
+
+    /// Records that `run` should be `excluded`, replacing any earlier wish
+    /// not yet applied. Call in event order.
+    pub fn want_run_workspace_excluded(
+        &self,
+        project: &ProjectId,
+        run: &RunId,
+        excluded: bool,
+    ) {
+        self.project_state(project)
             .desired_excluded
             .lock()
             .expect("not poisoned")
-            .remove(run)
-            .unwrap_or(excluded);
-        self.store.set_megamerge_excluded(&run.0, effective).await?;
-        if effective {
+            .insert(run.clone(), excluded);
+    }
+
+    /// Applies the newest recorded exclusion for `run`, if one is waiting,
+    /// and refreshes `project`'s megamerge workspace under
+    /// `ProjectState::op_lock`. With none waiting, a job that ran earlier
+    /// already applied the newest wish, so membership is left alone; this
+    /// keeps rapid toggles whose jobs run out of order from ending on a
+    /// stale value.
+    pub async fn apply_run_workspace_exclusion(
+        &self,
+        project: &ProjectId,
+        run: &RunId,
+    ) -> anyhow::Result<ProjectWorkspaceSnapshot> {
+        let state = self.project_state(project);
+        let _op = state.op_lock.lock().await;
+        let wanted = state
+            .desired_excluded
+            .lock()
+            .expect("not poisoned")
+            .remove(run);
+        if let Some(excluded) = wanted {
+            self.store.set_megamerge_excluded(&run.0, excluded).await?;
+        }
+        if wanted == Some(true) {
             let cleared = state
                 .queued_route
                 .lock()
