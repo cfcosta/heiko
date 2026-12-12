@@ -334,6 +334,7 @@ impl ClassAState {
                 plugin.as_str(),
                 crate::client_preferences::NAMESPACE
                     | crate::client_edit_sessions::NAMESPACE
+                    | crate::client_field_upgrade::NAMESPACE
             ) {
                 continue;
             }
@@ -348,6 +349,7 @@ impl ClassAState {
                 plugin.as_str(),
                 crate::client_preferences::NAMESPACE
                     | crate::client_edit_sessions::NAMESPACE
+                    | crate::client_field_upgrade::NAMESPACE
             ) {
                 continue;
             }
