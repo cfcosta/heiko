@@ -788,6 +788,8 @@ pub struct RuneShellState {
     >,
     pub(crate) legacy_children: crate::shell::legacy_child::Children,
     pub(crate) public_children: crate::shell::client_children::Children,
+    pub(crate) desktop_layouts:
+        Option<crate::shell::desktop_layout::DesktopLayouts>,
     pub(crate) client_submissions: Vec<crate::shell::client_page::Submission>,
     /// Cached [`heiko_ui_plugin::tree::Node::Fetched`] subtrees keyed by
     /// `(plugin, key)`. `None` means a fetch is currently in flight.
@@ -939,6 +941,7 @@ impl RuneShellState {
             client_pages: BTreeMap::new(),
             legacy_children: Default::default(),
             public_children: Default::default(),
+            desktop_layouts: None,
             client_submissions: Vec::new(),
             fetched_trees: Arc::new(Mutex::new(HashMap::new())),
             pending_fetches: Arc::new(Mutex::new(Vec::new())),
@@ -1473,6 +1476,8 @@ impl RuneShellState {
                 }
             }
         }
+        drop(ws);
+        self.revalidate_desktop_layouts();
     }
 
     /// Returns the debug representation of the active workspace [`Route`],

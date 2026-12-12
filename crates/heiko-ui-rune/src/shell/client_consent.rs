@@ -31,7 +31,11 @@ impl RuneShellState {
     }
 
     pub fn poll_client_consent(&mut self) -> bool {
-        self.client_consent.poll()
+        let changed = self.client_consent.poll();
+        if changed {
+            self.revalidate_desktop_layouts();
+        }
+        changed
     }
 
     pub fn client_release_approval(&self) -> Option<Approval> {

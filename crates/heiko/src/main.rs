@@ -1848,6 +1848,13 @@ fn main() {
                         "heiko: could not read local client approvals: {error}"
                     );
                 }
+                if let Err(error) = state
+                    .configure_desktop_layouts(&data_dir, host_id.to_string())
+                {
+                    eprintln!(
+                        "heiko: could not read installed desktop layouts: {error}"
+                    );
+                }
                 state
             }
             Err(error) => {

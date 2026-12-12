@@ -98,7 +98,7 @@ impl Decisions {
         }
     }
 
-    fn record(&mut self, notice: &Notice, choice: Choice) -> bool {
+    pub(crate) fn record(&mut self, notice: &Notice, choice: Choice) -> bool {
         let Release::Published {
             digest, services, ..
         } = &notice.release

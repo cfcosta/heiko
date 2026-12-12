@@ -97,6 +97,14 @@ pub(super) fn render(
         },
     );
 
+    if let Some(controls) = super::desktop_layout::controls(s, &t) {
+        base = col()
+            .w_full()
+            .h_full()
+            .child(el().w_full().min_h(0.0).grow(1.0).child(base))
+            .child(controls);
+    }
+
     if let Some(controls) = super::phone_client::controls(s, &t) {
         base = col()
             .w_full()

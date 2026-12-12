@@ -138,6 +138,62 @@ impl Cache {
         .await
     }
 
+    /// Device-local candidates from this host. Approval and component staging
+    /// are separate from finding an archive in the cache.
+    pub fn installed_notices(&self, host: &str) -> io::Result<Vec<Notice>> {
+        let entries = match fs::read_dir(&self.dir) {
+            Ok(entries) => entries,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                return Ok(Vec::new());
+            }
+            Err(error) => return Err(error),
+        };
+        let mut notices = Vec::new();
+        for path in entries {
+            let path = path?;
+            if !path.file_type()?.is_dir()
+                || !path.path().join("release.bundle").is_file()
+            {
+                continue;
+            }
+            let Ok(entry) = Entry::load(path.path()) else {
+                continue;
+            };
+            if entry.notice.host == host {
+                notices.push(entry.notice);
+            }
+            if notices.len() > 128 {
+                return Err(invalid("too many installed client releases"));
+            }
+        }
+        notices.sort_by(|a, b| {
+            (&a.package, &a.publisher, b.generation).cmp(&(
+                &b.package,
+                &b.publisher,
+                a.generation,
+            ))
+        });
+        Ok(notices)
+    }
+
+    /// Opens the exact promoted archive named by an authenticated local
+    /// notice. Verification also covers its pinned service contracts.
+    pub fn installed_archive(
+        &self,
+        host: &str,
+        notice: &Notice,
+    ) -> io::Result<Option<Verified>> {
+        notice.validate(host).map_err(invalid)?;
+        let key = Key::for_notice(notice)
+            .ok_or_else(|| invalid("a withdrawn release has no archive"))?;
+        match self.entry(&key) {
+            Ok(entry) if &entry.notice == notice => entry.verified(),
+            Ok(_) => Err(invalid("the installed client notice has changed")),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+            Err(error) => Err(error),
+        }
+    }
+
     /// Installed and explicitly approved rollback keys survive every eviction.
     pub async fn protect(&self, keys: BTreeSet<Key>) -> io::Result<()> {
         self.locked(move |cache| cache.write_protected("protected.json", &keys))

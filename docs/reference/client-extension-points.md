@@ -79,6 +79,14 @@ offers **Retry layout** and **Use native interface**. A rejected replacement
 leaves the current layout active. Runtime diagnostics identify the package,
 source and evaluation phase while keeping exception text and live inputs private.
 
+### Desktop layout choices
+
+**Desktop layouts** becomes available when this computer has cached client
+archives. Choose an approved archive for the window root or composer. Root and
+composer choices are saved for new windows. Windows that are already open retain
+their own choices. **Use default composer** removes the override and selects the
+chosen root package's composer if it provides one.
+
 ## Registration paths outside the legacy point list
 
 - **Pages**. Owned page, title and named actions registered by the provider.

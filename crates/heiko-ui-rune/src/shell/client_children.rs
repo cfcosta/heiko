@@ -28,7 +28,7 @@ use rune::{El, col, el, text};
 use serde::Serialize;
 
 use super::{ContentFrame, client_page::PageEntry, root::ActiveRoot};
-use crate::RuneShellState;
+use crate::{RuneShellState, ShellLayout, screens::ComposerAuthority};
 
 #[derive(Clone)]
 struct Package {
@@ -438,47 +438,14 @@ impl RuneShellState {
                     _ => el(),
                 }
             }
-            View::Composer(wrapper) => {
-                let project = self.with_workspace(|workspace| {
-                    workspace.active_project_id().map(|project| project.0)
-                });
-                let base = Base {
-                    owner: Owner {
-                        window: installation,
-                        surface: "composer".to_owned(),
-                        package: PackageId::new("heiko-native"),
-                        contribution: heiko_ui_client::ContributionId::new(
-                            "composer",
-                        ),
-                        project,
-                    },
-                    control: LocalControl {
-                        entity: None,
-                        key: NodeKey("composer-input".to_owned()),
-                    },
-                };
-                let props = Props {
-                    compact: frame.layout.is_phone(),
-                };
-                let wrapped = match wrapper.compose(
-                    props,
-                    &base,
-                    &[],
-                    &Cancellation::default(),
-                ) {
-                    Ok(wrapped) => wrapped,
-                    Err(error) => return unavailable(error.safe_summary()),
-                };
-                // A composer wrapper can place its base and contains no effect bindings.
-                let bindings = Bindings::<()>::default();
-                let draw = Draw {
-                    palette: &Palette::HEIKO,
-                    registry: &bindings,
-                    mount: slot.mount,
-                    bindings: &Default::default(),
-                    on_press: Rc::new(|_: &mut RuneShellState, _| {}),
-                    child: &|token| {
-                        wrapped.mounted.filter(|(known, _)| token == *known)?;
+            View::Composer(wrapper) => self
+                .draw_composer_wrapper(
+                    wrapper,
+                    slot.mount,
+                    installation,
+                    frame.layout,
+                    frame.viewport.0,
+                    || {
                         crate::screens::draw_scoped_composer(
                             self,
                             frame.layout,
@@ -486,17 +453,182 @@ impl RuneShellState {
                             Rc::clone(&check),
                         )
                     },
-                    compact: props.compact,
-                    width: frame.viewport.0,
-                };
-                draw.render(&wrapped.plan)
-                    .map(|drawn| {
-                        drawn.view.key("client-composer-slot").w_full()
-                    })
-                    .unwrap_or_else(|_| {
-                        unavailable("The composer plan is unavailable".into())
-                    })
+                )
+                .unwrap_or_else(unavailable),
+        }
+    }
+
+    fn draw_composer_wrapper(
+        &self,
+        wrapper: &Wrapper,
+        mount: MountId,
+        window: u64,
+        layout: ShellLayout,
+        width: f32,
+        native: impl Fn() -> Option<El>,
+    ) -> Result<El, String> {
+        let project = self.with_workspace(|workspace| {
+            workspace.active_project_id().map(|project| project.0)
+        });
+        let id = native_composer();
+        let base = Base {
+            owner: Owner {
+                window,
+                surface: "composer".to_owned(),
+                package: id.package,
+                contribution: id.contribution,
+                project,
+            },
+            control: LocalControl {
+                entity: None,
+                key: NodeKey("composer-input".to_owned()),
+            },
+        };
+        let props = Props {
+            compact: layout.is_phone(),
+        };
+        let wrapped = wrapper
+            .compose(props, &base, &[], &Cancellation::default())
+            .map_err(|error| error.safe_summary())?;
+        let bindings = Bindings::<()>::default();
+        Draw {
+            palette: &Palette::HEIKO,
+            registry: &bindings,
+            mount,
+            bindings: &Default::default(),
+            on_press: Rc::new(|_: &mut RuneShellState, _| {}),
+            child: &|token| {
+                wrapped.mounted.filter(|(known, _)| token == *known)?;
+                native()
+            },
+            compact: props.compact,
+            width,
+        }
+        .render(&wrapped.plan)
+        .map(|drawn| drawn.view.key("client-composer-slot").w_full())
+        .map_err(|_| {
+            format!(
+                "Composer {} has an invalid view",
+                wrapper.identity().package.as_str()
+            )
+        })
+    }
+
+    pub(super) fn has_client_composer_override(
+        &self,
+        package: &PackageId,
+    ) -> bool {
+        self.public_children
+            .composer_override
+            .as_ref()
+            .is_some_and(|(identity, _)| &identity.package == package)
+    }
+
+    pub(super) fn stage_client_composer_override(
+        &mut self,
+        package: &PackageId,
+    ) -> Result<(), String> {
+        let mut composers = self
+            .public_children
+            .packages
+            .iter()
+            .filter(|entry| &entry.id == package && entry.available(self))
+            .flat_map(|entry| &entry.entries)
+            .filter_map(|entry| match &entry.view {
+                View::Composer(wrapper) => Some((entry.mount, wrapper)),
+                _ => None,
+            });
+        let (Some((mount, wrapper)), None) =
+            (composers.next(), composers.next())
+        else {
+            return Err(format!(
+                "{} must declare one selectable composer",
+                package.as_str()
+            ));
+        };
+        self.draw_composer_wrapper(
+            wrapper,
+            mount,
+            0,
+            self.layout,
+            self.screen_width(),
+            || Some(el()),
+        )?;
+        self.set_client_composer_override(Some(wrapper.identity().clone()))
+    }
+
+    pub(crate) fn wrap_legacy_composer(
+        &self,
+        layout: ShellLayout,
+        native: impl Fn(Option<ComposerAuthority>) -> El,
+    ) -> El {
+        if !self.workspace_backed
+            || self.public_children.packages.is_empty()
+                && self.public_children.composer_override.is_none()
+        {
+            return native(None);
+        }
+        let (selected, installation) = self.root_composer_selection();
+        let slot = self.with_workspace(|workspace| {
+            self.selected_public_children(&selected, workspace, &[])
+                .into_iter()
+                .find(|slot| slot.point == Point::Composer)
+        });
+        let Some(slot) = slot else {
+            return native(None);
+        };
+        if slot.unavailable {
+            return text(format!(
+                "Composer {} is unavailable",
+                slot.owner.package.as_str()
+            ));
+        }
+        let Some((mount, wrapper)) = self
+            .public_children
+            .packages
+            .iter()
+            .filter(|package| package.available(self))
+            .flat_map(|package| &package.entries)
+            .find_map(|entry| match &entry.view {
+                View::Composer(wrapper) if entry.mount == slot.mount => {
+                    Some((entry.mount, wrapper))
+                }
+                _ => None,
+            })
+        else {
+            return native(None);
+        };
+        let route = self.with_workspace(|workspace| workspace.route().clone());
+        let authority: ComposerAuthority = Rc::new(move |state| {
+            if state.client_consent.offer.is_some()
+                || state.root_composer_selection().1 != installation
+            {
+                return false;
             }
+            state.with_workspace(|workspace| {
+                workspace.route() == &route
+                    && state
+                        .selected_public_children(&selected, workspace, &[])
+                        .contains(&slot)
+            })
+        });
+        self.draw_composer_wrapper(
+            wrapper,
+            mount,
+            installation,
+            layout,
+            self.screen_width(),
+            || Some(native(Some(Rc::clone(&authority)))),
+        )
+        .unwrap_or_else(|error| text(error))
+    }
+
+    fn root_composer_selection(&self) -> (PackageId, u64) {
+        match &self.window_root {
+            ActiveRoot::Bundled => (native_composer().package, 0),
+            ActiveRoot::Installed {
+                id, installation, ..
+            } => (id.package.clone(), *installation),
         }
     }
 

@@ -1676,7 +1676,7 @@ fn render_spine_step(step: &SpineStep, is_phone: bool, t: &Theme) -> El {
 
 // ── Composer ──────────────────────────────────────────────────────────────────
 
-type ComposerAuthority = Rc<dyn Fn(&RuneShellState) -> bool>;
+pub(crate) type ComposerAuthority = Rc<dyn Fn(&RuneShellState) -> bool>;
 
 pub(crate) fn draw_scoped_composer(
     state: &RuneShellState,
@@ -1717,7 +1717,9 @@ fn composer_bar(
     look: ComposerLook,
     theme: &Theme,
 ) -> El {
-    draw_composer(state, layout, verb, placeholder, look, theme, None)
+    state.wrap_legacy_composer(layout, |authority| {
+        draw_composer(state, layout, verb, placeholder, look, theme, authority)
+    })
 }
 
 fn draw_composer(
