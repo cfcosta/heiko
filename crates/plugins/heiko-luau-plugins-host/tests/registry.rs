@@ -16,7 +16,7 @@ use std::sync::{
 use heiko_luau_plugins::Standing;
 use heiko_luau_plugins_host::{
     registry::Registry,
-    runtime::{Files, Loaded, Manifest, load},
+    runtime::{Files, Loaded, Manifest, PLUGIN, load},
 };
 use heiko_testing::block_on_io;
 use heiko_vcs::{Checkout, CheckoutRepo, Identity, JjRepository, JjVcs};
@@ -212,6 +212,228 @@ fn what_was_allowed_is_kept() {
     let second = Registry::at(home.path().join("x"), allowed, || {});
     block_on_io(second.reload(&v1, &trunk));
     assert_eq!(standing(&second), Standing::Active);
+}
+
+fn publication_files(label: &str, host: &str) -> Vec<(String, String)> {
+    vec![
+        (
+            "layout/heiko.toml".into(),
+            format!(
+                "{}\n[client]\napi = 1\n",
+                Manifest::text("layout", "Release fixture")
+            ),
+        ),
+        ("layout/src/plugin.luau".into(), host.into()),
+        (
+            "layout/src/client.luau".into(),
+            format!(
+                r#"local h = require("heiko")
+return h.ui.root {{
+    id = "window",
+    render = function(window, nav, body)
+        return h.ui.stack({{ h.ui.text("{label}"), body }})
+    end,
+}}"#
+            ),
+        ),
+        ("layout/tests/release.luau".into(), PASSING.into()),
+    ]
+}
+
+fn publication_checkout(
+    path: &std::path::Path,
+    label: &str,
+    host: &str,
+) -> (JjRepository, String) {
+    let repo = CheckoutRepo::init(
+        path,
+        Identity::default(),
+        &publication_files(label, host),
+    )
+    .unwrap();
+    let trunk = repo.trunk().unwrap();
+    (
+        JjRepository::new(Checkout::from(repo), Identity::default()),
+        trunk,
+    )
+}
+
+#[test]
+fn client_publish_selection_freezes_only_the_active_version_and_reopens_the_head()
+ {
+    use heiko_luau_plugins_host::registry::client_authority::{Caller, Policy};
+    use heiko_ui_client::{PackageId, bundle::Verified};
+
+    let home = tempfile::tempdir().unwrap();
+    let dir = home.path();
+    let caller = Caller {
+        host: "desktop-host".into(),
+        principal: "owner".into(),
+        package: PackageId::new("layout"),
+    };
+    let open = || {
+        let registry =
+            Registry::at(dir.join("registry"), dir.join("allowed.json"), || {});
+        registry.set_client_service_policy(Policy {
+            host: caller.host.clone(),
+            approved_clients: [(
+                caller.principal.clone(),
+                caller.package.clone(),
+            )]
+            .into(),
+            ..Policy::default()
+        });
+        registry
+    };
+    let release = |registry: &Registry, generation, marker| {
+        let published =
+            block_on_io(registry.publish_client(caller.clone())).unwrap();
+        assert_eq!(published.generation.get(), generation);
+        let file = dir
+            .join("client-releases/archives")
+            .join(format!("{}.bundle", published.digest));
+        let buffer = std::fs::read(file).unwrap();
+        assert_eq!(published.bytes, buffer.len() as u64);
+        let archive = Verified::verify(&buffer, &published.digest).unwrap();
+        assert!(
+            std::str::from_utf8(archive.file("src/client.luau").unwrap())
+                .unwrap()
+                .contains(marker)
+        );
+        assert_eq!(archive.files().count(), 1);
+        assert_eq!(
+            block_on_io(registry.client_publication(&caller.host)).unwrap(),
+            Some(published.clone())
+        );
+        published
+    };
+    let registry = open();
+    let (original, original_trunk) =
+        publication_checkout(&dir.join("v1"), "bundled-v1", TOOL_ONLY);
+    block_on_io(registry.reload(&original, &original_trunk));
+    let first = release(&registry, 1, "bundled-v1");
+    let private = dir.join("private");
+    for (relative, content) in publication_files("private-only", TOOL_ONLY) {
+        let path = private.join(relative);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, content).unwrap();
+    }
+    let scoped = block_on_io(registry.in_workspace(&private));
+    assert!(
+        scoped[0]
+            .loaded
+            .files
+            .client
+            .as_ref()
+            .unwrap()
+            .source
+            .contains("private-only")
+    );
+    assert_eq!(release(&registry, 2, "bundled-v1").digest, first.digest);
+
+    let (v2, v2_trunk) =
+        publication_checkout(&dir.join("v2"), "approved-v2", BLOCKING);
+    block_on_io(registry.reload(&v2, &v2_trunk));
+    assert!(matches!(standing(&registry), Standing::Waiting { .. }));
+    assert!(block_on_io(registry.allow("layout", &[])).is_err());
+    assert_eq!(release(&registry, 3, "bundled-v1").digest, first.digest);
+    block_on_io(registry.allow("layout", &shown(&registry))).unwrap();
+    let second = release(&registry, 4, "approved-v2");
+    assert_ne!(second.digest, first.digest);
+    drop(registry);
+
+    let registry = open();
+    assert_eq!(
+        block_on_io(registry.client_publication(&caller.host)).unwrap(),
+        Some(second)
+    );
+    assert!(
+        block_on_io(registry.client_publication("unrelated"))
+            .unwrap()
+            .is_none()
+    );
+    block_on_io(registry.reload(&original, &original_trunk));
+    assert_eq!(release(&registry, 5, "bundled-v1").digest, first.digest);
+}
+
+#[test]
+fn client_publish_selection_follows_built_in_override_policy() {
+    use heiko_luau_plugins_host::registry::client_authority::{Caller, Policy};
+    use heiko_ui_client::PackageId;
+
+    let home = tempfile::tempdir().unwrap();
+    let dir = home.path();
+    let paths: Vec<_> = publication_files("shipped", TOOL_ONLY)
+        .into_iter()
+        .map(|(path, source)| {
+            (
+                path.strip_prefix("layout/").unwrap().into(),
+                source.into_bytes(),
+            )
+        })
+        .collect();
+    let files = Files::from_paths(&paths, PLUGIN).unwrap();
+    let shipped = block_on_io(load("layout", files)).unwrap();
+    let caller = Caller {
+        host: "host".into(),
+        principal: "owner".into(),
+        package: PackageId::new("layout"),
+    };
+    let registry =
+        Registry::at(dir.join("plugins"), dir.join("allowed.json"), || {})
+            .with_vcs(jj_vcs())
+            .with_built_in(vec![shipped]);
+    registry.set_client_service_policy(Policy {
+        host: caller.host.clone(),
+        approved_clients: [(caller.principal.clone(), caller.package.clone())]
+            .into(),
+        ..Policy::default()
+    });
+    block_on_io(registry.load_built_in());
+    let base = block_on_io(registry.publish_client(caller.clone())).unwrap();
+    let shadow = dir.join("shadow");
+    for (relative, source) in publication_files("unapproved shadow", TOOL_ONLY)
+    {
+        let path = shadow.join(relative);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, source).unwrap();
+    }
+    let active = block_on_io(registry.in_workspace(&shadow));
+    assert!(
+        active[0]
+            .loaded
+            .files
+            .client
+            .as_ref()
+            .unwrap()
+            .source
+            .contains("shipped")
+    );
+    assert_eq!(
+        block_on_io(registry.publish_client(caller.clone()))
+            .unwrap()
+            .digest,
+        base.digest
+    );
+
+    block_on_io(registry.fork_built_in("layout")).unwrap();
+    let (broken, trunk) = publication_checkout(
+        &dir.join("broken"),
+        "broken override",
+        "return {",
+    );
+    block_on_io(registry.reload(&broken, &trunk));
+    assert!(matches!(standing(&registry), Standing::Broken { .. }));
+    assert!(block_on_io(registry.active()).is_empty());
+    assert!(block_on_io(registry.publish_client(caller.clone())).is_err());
+    assert_eq!(
+        block_on_io(registry.client_publication(&caller.host))
+            .unwrap()
+            .unwrap()
+            .generation
+            .get(),
+        2,
+    );
 }
 
 /// A plugin's own settings page is drawn on the host, of the settings it

@@ -44,9 +44,11 @@ use crate::{
 pub mod client_authority;
 pub mod client_operations;
 mod client_patch;
+mod client_publication;
 pub mod client_records;
 mod title_policy;
 
+pub use client_publication::ClientPublication;
 pub use title_policy::{TitlePolicy, UnavailableTitlePolicy};
 
 /// How often trunk is read for a change.
