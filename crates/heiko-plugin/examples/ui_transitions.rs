@@ -379,16 +379,22 @@ fn explore(app: &mut App, screen: &str, mode: &str) -> Result<Value, String> {
         app.call(json!({"op":"click","selector":id}))?;
         let to = app.call(json!({"op":"route"}))?;
         let events = app.call(json!({"op":"take_events"}))?;
-        let commands: Vec<_> = events
+        let commands = events
             .as_array()
             .ok_or("missing events")?
             .iter()
-            .filter_map(|e| {
-                e.as_str().or_else(|| {
-                    e.as_object()?.keys().next().map(String::as_str)
-                })
+            .map(|event| {
+                event
+                    .as_str()
+                    .or_else(|| {
+                        let tagged = event.as_object()?;
+                        (tagged.len() == 1)
+                            .then(|| tagged.keys().next().map(String::as_str))
+                            .flatten()
+                    })
+                    .ok_or_else(|| format!("invalid event projection for {id}"))
             })
-            .collect();
+            .collect::<Result<Vec<_>, _>>()?;
         let after = app.call(json!({"op":"elements"}))?;
         let checked = if id.starts_with("setup-repo-") {
             match (selection(&before), selection(&after)) {
@@ -419,7 +425,7 @@ fn explore(app: &mut App, screen: &str, mode: &str) -> Result<Value, String> {
             });
             match label {
                 Some("Cancel")
-                    if !dialog && from == to && commands.is_empty() =>
+                    if !dialog && from == to && commands == ["Ui", "Ui"] =>
                 {
                     Ok(Some("overlay"))
                 }

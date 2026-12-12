@@ -1950,6 +1950,8 @@ local function make_app()
 		return call("route")
 	end
 
+	-- Observe the entire workspace queue, including local Pair and Ui events.
+	-- Pairing secrets and binary CRDT deltas are omitted from the projection.
 	function app:events()
 		return call("events")
 	end

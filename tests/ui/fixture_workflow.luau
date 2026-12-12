@@ -78,6 +78,14 @@ local function exercise(app, name, family)
 	if name == "mcp-add" then
 		click(app, "Cancel")
 		app:assert_route(route)
+		local events = app:take_events()
+		t.equal(#events, 2)
+		for i, key in ipairs({ "editor", "removing" }) do
+			local event = events[i].Ui.event
+			t.equal(event.plugin, "heiko-mcp")
+			t.equal(event.key, key)
+			t.equal(event.value, json.null)
+		end
 	end
 	click(app, "btn-search")
 	app:assert_visible("search-palette")

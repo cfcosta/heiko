@@ -41,6 +41,59 @@ use rune::{
 };
 use serde_json::{Value, json};
 
+/// Observe the test queue independently of the transport's CBOR schema.
+fn project_event(event: &WorkspaceEvent) -> Result<Value, serde_json::Error> {
+    let mut event = match event {
+        WorkspaceEvent::Pair(pair) => {
+            let request = match pair {
+                PairRequest::Scan => json!("Scan"),
+                PairRequest::Typed { address, .. } => {
+                    json!({"Typed": {"address": address.to_string()}})
+                }
+                PairRequest::Trust(_) => json!("Trust"),
+                PairRequest::Name(name) => json!({"Name": name}),
+                PairRequest::Retry => json!("Retry"),
+                PairRequest::Discard(id) => json!({"Discard": id}),
+                PairRequest::Cancel => json!("Cancel"),
+            };
+            return Ok(json!({"Pair": request}));
+        }
+        WorkspaceEvent::SyncClassA(state) => {
+            return Ok(json!({"SyncClassA": {"empty": state.is_empty()}}));
+        }
+        event => event.clone(),
+    };
+    // Scalar stamps describe causality. The binary delta may have non-string
+    // map keys. Tests read the actual edit from the containing Ui command.
+    let class_a = match &mut event {
+        WorkspaceEvent::Ui { class_a, .. }
+        | WorkspaceEvent::PluginRecord { class_a, .. }
+        | WorkspaceEvent::CloseRun { class_a, .. }
+        | WorkspaceEvent::Say { class_a, .. }
+        | WorkspaceEvent::SetDefaultModel { class_a, .. }
+        | WorkspaceEvent::HideModel { class_a, .. }
+        | WorkspaceEvent::HideProject { class_a, .. } => class_a.as_mut(),
+        _ => None,
+    };
+    if let Some(class_a) = class_a {
+        class_a.delta = None;
+    }
+    serde_json::to_value(event)
+}
+
+fn project_events(events: &[WorkspaceEvent]) -> Result<Value, String> {
+    events
+        .iter()
+        .enumerate()
+        .map(|(index, event)| {
+            project_event(event).map_err(|error| {
+                format!("could not project workspace event {index}: {error}")
+            })
+        })
+        .collect::<Result<Vec<_>, _>>()
+        .map(Value::Array)
+}
+
 const DEFAULT_WIDTH: f32 = 1440.0;
 const DEFAULT_HEIGHT: f32 = 900.0;
 
@@ -837,23 +890,15 @@ impl RuneSession {
             }
             "route" => Ok(json!(self.runner.state().route_debug())),
             "events" => {
-                let events: Vec<Value> = self
-                    .runner
-                    .state()
-                    .pending_workspace_events
-                    .iter()
-                    .filter_map(|event| serde_json::to_value(event).ok())
-                    .collect();
-                Ok(Value::Array(events))
+                project_events(&self.runner.state().pending_workspace_events)
             }
             "take_events" => {
-                let drained = self.runner.state_mut().take_workspace_events();
+                let events = project_events(
+                    &self.runner.state().pending_workspace_events,
+                )?;
+                self.runner.state_mut().take_workspace_events();
                 self.pairing_events_seen = 0;
-                let events: Vec<Value> = drained
-                    .iter()
-                    .filter_map(|event| serde_json::to_value(event).ok())
-                    .collect();
-                Ok(Value::Array(events))
+                Ok(events)
             }
             "answer_pairing" => {
                 // Answer only the live typed attempt. Inspecting or draining the
@@ -1038,6 +1083,72 @@ impl RuneSession {
                 Ok(Value::String(out))
             }
             other => Err(format!("unknown tools.ui op {other:?}")),
+        }
+    }
+}
+
+#[cfg(test)]
+mod event_tests {
+    use super::*;
+
+    #[test]
+    fn mixed_observations_match_the_raw_queue_across_peek_drain_and_reset() {
+        ensure_plugins_installed();
+        let mut session = RuneSession::new().unwrap();
+        let expected = json!([
+            {"Pair": {"Discard": 41}},
+            {"CloseRun": {"run": "parent"}},
+            "RefreshRepos",
+        ]);
+        let raw = [
+            WorkspaceEvent::Pair(PairRequest::Discard(41)),
+            WorkspaceEvent::CloseRun {
+                run: heiko_agent::tool::RunId("parent".into()),
+                class_a: None,
+            },
+            WorkspaceEvent::RefreshRepos,
+        ];
+        let ops = ["events", "take_events", "reset"];
+        for first in ops {
+            for second in ops {
+                for third in ops {
+                    session.handle(json!({"op": "reset"})).unwrap();
+                    let mut model = json!([]);
+                    let mut raw_model = Vec::new();
+                    for op in [first, second, third] {
+                        if op != "reset" {
+                            session
+                                .runner
+                                .state_mut()
+                                .pending_workspace_events
+                                .extend(raw.iter().cloned());
+                            raw_model.extend(raw.iter().cloned());
+                            model.as_array_mut().unwrap().extend(
+                                expected.as_array().unwrap().iter().cloned(),
+                            );
+                        }
+                        assert_eq!(
+                            session.runner.state().pending_workspace_events,
+                            raw_model,
+                        );
+                        let observed =
+                            session.handle(json!({"op": op})).unwrap();
+                        if op == "reset" {
+                            assert!(observed.is_null());
+                        } else {
+                            assert_eq!(observed, model);
+                        }
+                        if op != "events" {
+                            raw_model.clear();
+                            model = json!([]);
+                        }
+                        assert_eq!(
+                            session.runner.state().pending_workspace_events,
+                            raw_model,
+                        );
+                    }
+                }
+            }
         }
     }
 }

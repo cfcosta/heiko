@@ -28,7 +28,12 @@ t.screen("reset discards unanswered launches between generated cases", function(
 	app:type("left pending")
 	app:take_events()
 	app:click("composer-submit")
-	local request = app:take_events()[1].NewRun.request
+	local launches = {}
+	for _, event in ipairs(app:take_events()) do
+		if event.NewRun then table.insert(launches, event.NewRun) end
+	end
+	t.equal(#launches, 1)
+	local request = launches[1].request
 	app:assert_visible("launch-state-" .. request)
 
 	app:reset()
