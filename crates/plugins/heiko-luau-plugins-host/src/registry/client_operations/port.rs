@@ -3,7 +3,10 @@ use std::sync::Arc;
 use heiko_ui_client::{
     operation::{Frozen, OperationId, Outcome, Status},
     read::{Failure, Page},
-    release::Notice,
+    release::{
+        Notice,
+        chunks::{ChunkAnswer, ChunkRequest},
+    },
 };
 use heiko_ui_plugin::{
     client_services::{ClientServices, Error, Origin, Port, Read, Submission},
@@ -27,6 +30,19 @@ impl Registry {
 }
 
 impl ClientServices for Provider {
+    fn release_chunk(
+        &self,
+        origin: Origin,
+        request: ChunkRequest,
+    ) -> HostFuture<'_, ChunkAnswer> {
+        Box::pin(async move {
+            let Some(registry) = self.0.upgrade() else {
+                return ChunkAnswer::Unavailable;
+            };
+            registry.read_client_chunk(origin, request).await
+        })
+    }
+
     fn release_notice(
         &self,
         host: String,

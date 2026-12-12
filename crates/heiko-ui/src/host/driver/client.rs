@@ -6,6 +6,7 @@ use std::sync::{Arc, Weak};
 use heiko_ui_client::{
     operation::{Frozen, OperationId, Outcome, Status},
     read::Failure,
+    release::chunks::{ChunkAnswer, ChunkReply},
     remote::{
         ClientConsumedReply,
         ClientQuery,
@@ -60,6 +61,34 @@ impl HostEventsTx {
             let _guard = guard;
             let service = port(&host);
             match remote.request {
+                RemoteClientService::ReleaseChunk {
+                    correlation,
+                    request,
+                    advertised,
+                } if remote.delivery.is_none() => {
+                    let answer = match (advertised, service) {
+                        (Err(error), _) => error,
+                        (Ok(total), Ok(service)) => {
+                            let answer = service
+                                .release_chunk(remote.origin, request.clone())
+                                .await;
+                            match &answer {
+                                ChunkAnswer::Ready { chunk }
+                                    if chunk.total != total
+                                        || !request.matches_chunk(chunk) =>
+                                {
+                                    ChunkAnswer::Unavailable
+                                }
+                                _ => answer,
+                            }
+                        }
+                        (Ok(_), Err(_)) => ChunkAnswer::Unavailable,
+                    };
+                    let response = ChunkReply { request, answer };
+                    if let Ok(body) = heiko_crdt::canonical::encode(&response) {
+                        let _ = (remote.reply)(correlation, body).await;
+                    }
+                }
                 RemoteClientService::Command(operation)
                     if remote.delivery.is_some() =>
                 {

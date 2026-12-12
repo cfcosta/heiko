@@ -4,7 +4,7 @@
 //! host fills it from its agents and plugin crates; `heiko_demo` has
 //! an example.
 
-use heiko_ui_client::release::{CATALOG_KEY, Notice};
+use heiko_ui_client::release::{CATALOG_KEY, Notice, Release};
 use heiko_ui_plugin::{PluginValue, ProjectId, RepoId};
 use serde::{Deserialize, Serialize};
 
@@ -102,6 +102,21 @@ impl Catalog {
                 Notice::decode(encoded)
             })
             .transpose()
+    }
+
+    /// A validated release visible to paired phones.
+    pub fn client_release_for_phones(&self) -> Option<Notice> {
+        use crate::update::computer_only;
+
+        let notice = self.client_release().ok()??;
+        if notice.validate(&notice.host).is_err()
+            || computer_only(notice.package.as_str())
+            || matches!(&notice.release, Release::Published { services, .. }
+                if services.values().any(|pin| computer_only(pin.provider.as_str())))
+        {
+            return None;
+        }
+        Some(notice)
     }
 
     /// `plugin`'s settings in `scope`, a project's id: the project's own

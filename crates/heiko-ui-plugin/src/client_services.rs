@@ -6,7 +6,10 @@ use heiko_ui_client::{
     PackageId,
     operation::{Frozen, OperationId, Outcome, Status},
     read::{Cursor, FieldValue, Page},
-    release::Notice,
+    release::{
+        Notice,
+        chunks::{ChunkAnswer, ChunkRequest},
+    },
     resolve::PublicPin,
 };
 
@@ -48,6 +51,14 @@ pub enum Submission {
 }
 
 pub trait ClientServices: Send + Sync {
+    fn release_chunk(
+        &self,
+        _origin: Origin,
+        _request: ChunkRequest,
+    ) -> HostFuture<'_, ChunkAnswer> {
+        Box::pin(async { ChunkAnswer::Unavailable })
+    }
+
     fn release_notice(
         &self,
         _host: String,

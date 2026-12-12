@@ -8,6 +8,7 @@ use crate::{
     PackageId,
     operation::{OperationId, Status},
     read::{Cursor, FieldValue, QueryKey, QueryScope, RawPage},
+    release::chunks::ChunkRequest,
     resolve::PublicPin,
 };
 
@@ -36,6 +37,10 @@ pub enum ClientRequest {
         project: String,
         operation: OperationId,
         status: Status,
+    },
+    ReleaseChunk {
+        correlation: u64,
+        request: ChunkRequest,
     },
 }
 

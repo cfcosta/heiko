@@ -93,6 +93,7 @@ struct Shared {
     idle: std::sync::Mutex<Vec<(RunPlugin, Arc<Idle>)>>,
     state: RwLock<State>,
     client_service_policy: RwLock<client_authority::Policy>,
+    client_archive: std::sync::Mutex<Option<heiko_ui_client::bundle::Verified>>,
     title_policy: RwLock<Option<String>>,
     title_policy_settings: Option<heiko_ui_plugin::SavedSettings>,
     /// Versions read from runs' workspaces, by their files' digest: how
@@ -398,6 +399,7 @@ impl Registry {
             idle: Default::default(),
             state: RwLock::default(),
             client_service_policy: RwLock::default(),
+            client_archive: std::sync::Mutex::default(),
             title_policy: RwLock::default(),
             title_policy_settings: None,
             tried: std::sync::Mutex::default(),

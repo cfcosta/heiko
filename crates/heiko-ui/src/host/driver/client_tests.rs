@@ -833,6 +833,10 @@ mod remote_lookup {
     use std::{path::Path, time::Duration};
 
     use heiko_crdt::dot::ReplicaId;
+    use heiko_luau_plugins_host::{
+        registry::{Registry as PluginRegistry, client_authority::Policy},
+        runtime::{Files, PLUGIN, load},
+    };
     use heiko_remote::{
         Address,
         ClientReplyTarget,
@@ -846,6 +850,15 @@ mod remote_lookup {
         SystemClock,
         client as sockets,
         wire::Up,
+    };
+    use heiko_ui_client::{
+        bundle::bundle_digest,
+        release::chunks::{
+            ChunkAnswer,
+            ChunkReply,
+            ChunkRequest,
+            MAX_CHUNK_BYTES,
+        },
     };
     use heiko_ui_plugin::app::{
         App,
@@ -1185,6 +1198,286 @@ mod remote_lookup {
         let (directory, host) = super::super::tests::test_host_on(runtime);
         let host = Arc::into_inner(host).unwrap().with_service(service);
         (directory, Arc::new(host))
+    }
+
+    struct ReleaseReader(PluginRegistry);
+
+    impl ClientServices for ReleaseReader {
+        fn release_chunk(
+            &self,
+            origin: Origin,
+            request: ChunkRequest,
+        ) -> HostFuture<'_, ChunkAnswer> {
+            Box::pin(self.0.read_client_chunk(origin, request))
+        }
+
+        fn read(
+            &self,
+            _: Origin,
+            _: Read,
+        ) -> HostFuture<'_, Result<Page, Error>> {
+            Box::pin(async { Err(Error::Unavailable) })
+        }
+
+        fn submit(
+            &self,
+            _: Origin,
+            _: Frozen,
+        ) -> HostFuture<'_, Result<Submission, Error>> {
+            Box::pin(async { Err(Error::Unavailable) })
+        }
+
+        fn status(
+            &self,
+            _: Origin,
+            _: String,
+            _: OperationId,
+        ) -> HostFuture<'_, Result<Status, Error>> {
+            Box::pin(async { Err(Error::Unavailable) })
+        }
+    }
+
+    async fn release_fixture(
+        package: &str,
+        marker: &str,
+        repetitions: usize,
+    ) -> heiko_luau_plugins_host::runtime::Loaded {
+        let files = [
+            ("heiko.toml".into(), format!("name = {package:?}\nversion = \"0.1.0\"\ndescription = \"Release fixture\"\n[client]\napi = 1\n").into_bytes()),
+            ("src/plugin.luau".into(), b"return require(\"heiko\").plugin {}".to_vec()),
+            ("src/client.luau".into(), format!(
+                "--[=[{}]=]\nreturn require(\"heiko\").ui.root {{ id = \"window\", render = function(view, nav, body) return body end }}",
+                marker.repeat(repetitions),
+            ).into_bytes()),
+        ];
+        load(package, Files::from_paths(&files, PLUGIN).unwrap())
+            .await
+            .unwrap()
+    }
+
+    async fn receive_chunk(
+        phone: &mut sockets::Connection,
+        expected: u64,
+        request: &ChunkRequest,
+    ) -> ChunkAnswer {
+        let Down::ClientReply { correlation, body } = recv(phone).await else {
+            panic!("expected a private release range");
+        };
+        assert_eq!(correlation, expected);
+        assert!(body.len() <= heiko_remote::wire::MAX_CLIENT_REPLY);
+        let reply: ChunkReply = body.decode().unwrap();
+        assert_eq!(&reply.request, request);
+        if let ChunkAnswer::Ready { chunk } = &reply.answer {
+            assert!(request.matches_chunk(chunk));
+            assert!(chunk.bytes.len() <= MAX_CHUNK_BYTES as usize);
+            assert!(
+                !chunk
+                    .bytes
+                    .windows(UNRELATED_CANARY.len())
+                    .any(|part| part == UNRELATED_CANARY.as_bytes())
+            );
+        }
+        reply.answer
+    }
+
+    const UNRELATED_CANARY: &str =
+        "this package belongs to a different advertised release";
+
+    #[test]
+    fn client_release_chunks_follow_the_authenticated_socket_and_immutable_archive()
+     {
+        let root = tempfile::tempdir().unwrap();
+        let built_in = heiko_testing::block_on_io(async {
+            vec![
+                release_fixture(
+                    "layout",
+                    "present in the published bytes\n",
+                    5000,
+                )
+                .await,
+                release_fixture("private", UNRELATED_CANARY, 5).await,
+            ]
+        });
+        let registry = PluginRegistry::at(
+            root.path().join("plugins"),
+            root.path().join("allowed.json"),
+            || {},
+        )
+        .with_built_in(built_in);
+        let (_host_dir, host) =
+            socket_host(Arc::new(ReleaseReader(registry.clone())));
+        let worker = driver(&host);
+
+        heiko_testing::block_on_io(async {
+            registry.load_built_in().await;
+            let transport = root.path().join("wire");
+            let mut wire = Loopback::start(&transport).await;
+            let (mut a, a_creds, _, cursor) = wire.pair().await;
+            let (mut b, b_creds, _, _) = wire.pair().await;
+            let host_id = wire.server.host_id().to_string();
+            let layout = PackageId::new("layout");
+            let private = PackageId::new("private");
+            let owner = "publisher".to_owned();
+            let policy = |b_allowed: bool| Policy {
+                host: host_id.clone(),
+                approved_clients: [
+                    Some((owner.clone(), layout.clone())),
+                    Some((owner.clone(), private.clone())),
+                    Some((a_creds.device.clone(), layout.clone())),
+                    b_allowed.then(|| (b_creds.device.clone(), layout.clone())),
+                ]
+                .into_iter()
+                .flatten()
+                .collect(),
+                ..Policy::default()
+            };
+            let origin = |package| Origin {
+                host: host_id.clone(),
+                principal: owner.clone(),
+                package,
+            };
+            registry.set_client_service_policy(policy(true));
+            let hidden = registry
+                .publish_client(origin(private.clone()))
+                .await
+                .unwrap();
+            let released = registry
+                .publish_client(origin(layout.clone()))
+                .await
+                .unwrap();
+            wire.target.0.catalog.set_client_release(
+                &host_id,
+                registry.client_release_notice(&host_id).await.unwrap(),
+            );
+            let archive_path = root
+                .path()
+                .join("client-releases/archives")
+                .join(format!("{}.bundle", released.digest));
+            let archive = std::fs::read(&archive_path).unwrap();
+            assert!(archive.len() > (MAX_CHUNK_BYTES * 2) as usize);
+            let request = |offset: u64, length| ChunkRequest {
+                generation: released.generation,
+                package: released.package.clone(),
+                digest: released.digest.clone(),
+                offset,
+                length,
+            };
+            let frame = |correlation, request| ClientRequest::ReleaseChunk {
+                correlation,
+                request,
+            };
+            let ranges: Vec<_> = (0..released.bytes)
+                .step_by(MAX_CHUNK_BYTES as usize)
+                .map(|offset| {
+                    request(
+                        offset,
+                        (released.bytes - offset)
+                            .min(u64::from(MAX_CHUNK_BYTES))
+                            as u32,
+                    )
+                })
+                .collect();
+            let mut copies = [vec![0; archive.len()], vec![0; archive.len()]];
+            for (i, range) in
+                ranges.iter().rev().chain(ranges.last()).enumerate()
+            {
+                let ca = 12 + i as u64;
+                let cb = 30 + i as u64;
+                let held_a =
+                    wire.capture_request(&a, frame(ca, range.clone())).await;
+                let held_b =
+                    wire.capture_request(&b, frame(cb, range.clone())).await;
+                wire.dispatch(&worker, held_b).await.unwrap();
+                wire.dispatch(&worker, held_a).await.unwrap();
+                let ChunkAnswer::Ready { chunk: first } =
+                    receive_chunk(&mut a, ca, range).await
+                else {
+                    panic!("authorized first device");
+                };
+                let ChunkAnswer::Ready { chunk: second } =
+                    receive_chunk(&mut b, cb, range).await
+                else {
+                    panic!("authorized second device");
+                };
+                assert_eq!(first.total, released.bytes);
+                assert_eq!(first, second);
+                let start = range.offset as usize;
+                copies[0][start..start + first.bytes.len()]
+                    .copy_from_slice(&first.bytes);
+                copies[1][start..start + second.bytes.len()]
+                    .copy_from_slice(&second.bytes);
+                if i == 0 {
+                    std::fs::write(&archive_path, UNRELATED_CANARY).unwrap();
+                }
+            }
+            for bytes in copies {
+                assert_eq!(bundle_digest(&bytes), released.digest);
+                assert_eq!(bytes, archive);
+            }
+            std::fs::write(&archive_path, &archive).unwrap();
+
+            let unseen = ChunkRequest {
+                generation: hidden.generation,
+                package: hidden.package,
+                digest: hidden.digest,
+                offset: 0,
+                length: 10,
+            };
+            for (i, (invalid, expected)) in [
+                (unseen, ChunkAnswer::Unavailable),
+                (request(u64::MAX, 2), ChunkAnswer::Invalid),
+                (request(0, 0), ChunkAnswer::Invalid),
+                (request(0, MAX_CHUNK_BYTES + 1), ChunkAnswer::Invalid),
+                (request(released.bytes, 1), ChunkAnswer::Invalid),
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                let correlation = 50 + i as u64;
+                let captured = wire
+                    .capture_request(&a, frame(correlation, invalid.clone()))
+                    .await;
+                wire.dispatch(&worker, captured).await.unwrap();
+                assert_eq!(
+                    receive_chunk(&mut a, correlation, &invalid).await,
+                    expected
+                );
+            }
+
+            registry.set_client_service_policy(policy(false));
+            let valid = request(0, 16);
+            let captured =
+                wire.capture_request(&b, frame(60, valid.clone())).await;
+            wire.dispatch(&worker, captured).await.unwrap();
+            assert_eq!(
+                receive_chunk(&mut b, 60, &valid).await,
+                ChunkAnswer::Denied
+            );
+            let late = wire.capture_request(&b, frame(61, valid.clone())).await;
+            assert!(wire.server.revoke(b.device()).await.unwrap());
+            let (mut replacement, _, _, _) = wire.pair().await;
+            assert!(wire.dispatch(&worker, late).await.is_err());
+
+            let marker = Payload::from(b"public feed marker".to_vec());
+            wire.server.broadcast(marker.clone());
+            let public = Down::Message {
+                seq: cursor + 1,
+                body: marker,
+            };
+            assert_eq!(recv(&mut a).await, public);
+            assert_eq!(recv(&mut replacement).await, public);
+            for body in wire.reactor.snapshot(&wire.target.0) {
+                assert!(
+                    !body
+                        .windows(UNRELATED_CANARY.len())
+                        .any(|part| part == UNRELATED_CANARY.as_bytes())
+                );
+            }
+            let closed = tokio::time::timeout(Duration::from_secs(5), b.recv())
+                .await
+                .unwrap();
+            assert!(matches!(closed, Ok(None) | Err(_)));
+        });
     }
 
     async fn answer(

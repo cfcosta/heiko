@@ -19,7 +19,10 @@ use heiko_crdt::{
     dot::{DotContext, HlcClock},
     merkle::RootDigest,
 };
-use heiko_ui_client::operation::{Frozen, OperationId, Outcome, Status};
+use heiko_ui_client::{
+    operation::{Frozen, OperationId, Outcome, Status},
+    release::chunks::{ChunkAnswer, ChunkRequest},
+};
 use heiko_ui_plugin::{
     app::{
         App,
@@ -114,6 +117,11 @@ pub struct RemoteClientRequest {
 }
 
 pub enum RemoteClientService {
+    ReleaseChunk {
+        correlation: u64,
+        request: ChunkRequest,
+        advertised: Result<u64, ChunkAnswer>,
+    },
     Read {
         correlation: u64,
         query: Box<heiko_ui_client::remote::ClientQuery>,
@@ -139,6 +147,17 @@ impl RemoteClientRequest {
         )
         .ok()?
         {
+            ClientRequest::ReleaseChunk {
+                correlation,
+                request,
+            } if up.delivery.is_none() && request.has_identity_shape() => (
+                request.package.clone(),
+                RemoteClientService::ReleaseChunk {
+                    correlation,
+                    request,
+                    advertised: Err(ChunkAnswer::Unavailable),
+                },
+            ),
             ClientRequest::Command { package, frozen }
                 if up.delivery.is_some() =>
             {
@@ -907,7 +926,23 @@ impl MirrorReactor {
                 step.page_reply = delivery;
                 step.events.extend(event.map(|event| (event, None)));
             }
-            Ask::ClientService(request) => step.client_service = Some(request),
+            Ask::ClientService(mut request) => {
+                if let RemoteClientService::ReleaseChunk {
+                    request: chunk,
+                    advertised,
+                    ..
+                } = &mut request.request
+                {
+                    *advertised = target
+                        .synced()
+                        .catalog
+                        .client_release_for_phones()
+                        .filter(|notice| notice.host == request.origin.host)
+                        .ok_or(ChunkAnswer::Unavailable)
+                        .and_then(|notice| chunk.advertised_size(&notice));
+                }
+                step.client_service = Some(request);
+            }
             Ask::Seen(device) => self.phones.see(&device),
             Ask::Event {
                 device,

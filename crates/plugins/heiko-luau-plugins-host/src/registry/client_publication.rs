@@ -1,5 +1,7 @@
 //! Immutable client releases from the host's active, approved selection.
 
+mod download;
+
 use std::{
     collections::BTreeMap,
     fs::File,

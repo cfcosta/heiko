@@ -133,6 +133,10 @@ impl Verified {
         &self.digest
     }
 
+    pub fn as_bytes(&self) -> &[u8] {
+        &self.bytes
+    }
+
     pub fn metadata(&self) -> &Metadata {
         &self.metadata
     }
