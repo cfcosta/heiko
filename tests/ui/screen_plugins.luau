@@ -157,34 +157,20 @@ t.screen("fetched plugin pages emit PluginFetch and render PluginFetched trees c
 	app:desktop()
 	app:open("memory")
 	app:assert_layout_clean()
-
-	-- Verify the broken fallback text never appears.
-	for _, el in ipairs(app:elements()) do
-		if el.text ~= nil and string.find(el.text, "a fetched tree", 1, true) ~= nil then
-			error("broken fetched-tree placeholder rendered: " .. el.text)
-		end
-	end
-
-	-- If a PluginFetch was queued, respond with PluginFetched and verify the resolved tree renders.
-	local events = app:take_events()
-	for _, ev in ipairs(events) do
-		if type(ev) == "table" and ev.PluginFetch ~= nil then
-			app:host_update({
-				PluginFetched = {
-					plugin = ev.PluginFetch.plugin,
-					key = ev.PluginFetch.key,
-					reply = {
-						tree = {
-							piece = "text",
-							text = "Fetched memory content loaded",
-						},
-					},
-				},
-			})
-			app:assert_text("Fetched memory content loaded")
-			app:assert_layout_clean()
-		end
-	end
+	local events = app:events()
+	t.equal(#events, 1)
+	local fetch = events[1].PluginFetch
+	t.equal(fetch.plugin, "heiko-luau-plugins")
+	t.equal(fetch.action.act, "page")
+	t.equal(fetch.action.plugin, "heiko-memory")
+	t.equal(app:take_events(), events)
+	app:host_update({ PluginFetched = {
+		plugin = fetch.plugin, key = fetch.key,
+		reply = { tree = { piece = "text", text = "Fetched memory content loaded" } },
+	} })
+	app:assert_text("Fetched memory content loaded")
+	app:assert_layout_clean()
+	t.equal(#app:take_events(), 0)
 end)
 
 t.screen("a test's name stays beside its mark on a phone", function(app)

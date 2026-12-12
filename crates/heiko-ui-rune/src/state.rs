@@ -1425,20 +1425,22 @@ impl RuneShellState {
         }
     }
 
-    /// Drains pending [`WorkspaceEvent`]s produced by UI interactions.
-    pub fn take_workspace_events(&mut self) -> Vec<WorkspaceEvent> {
-        if let Ok(mut fetches) = self.pending_fetches.lock() {
-            for (plugin, key, action) in fetches.drain(..) {
-                self.pending_workspace_events.push(
-                    WorkspaceEvent::PluginFetch {
-                        plugin,
-                        key,
-                        action,
-                    },
-                );
-            }
+    /// Inspects the ordered queue without consuming any interaction or fetch.
+    pub fn peek_workspace_events(&self) -> Vec<WorkspaceEvent> {
+        let mut events = self.pending_workspace_events.clone();
+        if let Ok(fetches) = self.pending_fetches.lock() {
+            events.extend(fetches.iter().cloned().map(plugin_fetch_event));
         }
-        std::mem::take(&mut self.pending_workspace_events)
+        events
+    }
+
+    /// Drains pending [`WorkspaceEvent`]s produced by the UI.
+    pub fn take_workspace_events(&mut self) -> Vec<WorkspaceEvent> {
+        let mut events = std::mem::take(&mut self.pending_workspace_events);
+        if let Ok(mut fetches) = self.pending_fetches.lock() {
+            events.extend(fetches.drain(..).map(plugin_fetch_event));
+        }
+        events
     }
 
     /// Queues a host-local [`DesktopAction`] (e.g. open URL, editor, or terminal).
@@ -3678,6 +3680,16 @@ impl RuneShellState {
             selected_project: self.selected_project.clone(),
             pending_commands: self.commands.len(),
         }
+    }
+}
+
+fn plugin_fetch_event(
+    (plugin, key, action): (String, String, serde_json::Value),
+) -> WorkspaceEvent {
+    WorkspaceEvent::PluginFetch {
+        plugin,
+        key,
+        action,
     }
 }
 

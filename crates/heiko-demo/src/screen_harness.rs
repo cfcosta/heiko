@@ -890,11 +890,11 @@ impl RuneSession {
             }
             "route" => Ok(json!(self.runner.state().route_debug())),
             "events" => {
-                project_events(&self.runner.state().pending_workspace_events)
+                project_events(&self.runner.state().peek_workspace_events())
             }
             "take_events" => {
                 let events = project_events(
-                    &self.runner.state().pending_workspace_events,
+                    &self.runner.state().peek_workspace_events(),
                 )?;
                 self.runner.state_mut().take_workspace_events();
                 self.pairing_events_seen = 0;
@@ -1124,6 +1124,64 @@ impl RuneSession {
 #[cfg(test)]
 mod event_tests {
     use super::*;
+
+    #[test]
+    fn plugin_fetch_is_observed_in_order_and_follows_the_settings_scope() {
+        ensure_plugins_installed();
+        let mut session = RuneSession::new().unwrap();
+        session
+            .handle(json!({"op":"open","screen":"plugins-memory"}))
+            .unwrap();
+        let first = session.handle(json!({"op":"take_events"})).unwrap();
+        let original = &first[0]["PluginFetch"];
+        assert_eq!(original["action"]["act"], "settings_view");
+
+        let route = session
+            .runner
+            .state()
+            .with_workspace(|ws| ws.route().clone());
+        let heiko_ui_state::route::Route::Plugin {
+            plugin,
+            page,
+            mut params,
+        } = route
+        else {
+            panic!("expected plugin settings");
+        };
+        params.insert("scope".to_owned(), "docbert".to_owned());
+        let state = session.runner.state_mut();
+        state
+            .pending_workspace_events
+            .push(WorkspaceEvent::RefreshRepos);
+        state.navigate_workspace(heiko_ui_state::route::Route::Plugin {
+            plugin,
+            page,
+            params,
+        });
+        session.settle();
+        let changed = session.handle(json!({"op":"events"})).unwrap();
+        assert_eq!(changed[0], "RefreshRepos");
+        let fetch = &changed[1]["PluginFetch"];
+        assert_eq!(fetch["action"]["act"], "settings_view");
+        assert_eq!(fetch["action"]["plugin"], original["action"]["plugin"]);
+        assert_ne!(fetch["key"], original["key"]);
+        assert!(
+            fetch["action"]["fields"]
+                .as_str()
+                .unwrap()
+                .contains("/docbert/")
+        );
+        assert_eq!(changed.as_array().unwrap().len(), 2);
+        assert_eq!(session.handle(json!({"op":"events"})).unwrap(), changed);
+        assert_eq!(
+            session.handle(json!({"op":"take_events"})).unwrap(),
+            changed
+        );
+        assert_eq!(
+            session.handle(json!({"op":"take_events"})).unwrap(),
+            json!([])
+        );
+    }
 
     #[test]
     fn mixed_observations_match_the_raw_queue_across_peek_drain_and_reset() {

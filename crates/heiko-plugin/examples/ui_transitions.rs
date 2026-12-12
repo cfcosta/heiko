@@ -478,7 +478,47 @@ fn explore(app: &mut App, screen: &str, mode: &str) -> Result<Value, String> {
         app.call(json!({"op":"assert_hittable","selector":id}))?;
         app.call(json!({"op":"click","selector":id}))?;
         let to = app.call(json!({"op":"route"}))?;
-        let events = app.call(json!({"op":"take_events"}))?;
+        let observed = app.call(json!({"op":"take_events"}))?;
+        let mut writes = Vec::new();
+        let mut read_keys = BTreeSet::new();
+        let mut reads = Vec::new();
+        for event in observed.as_array().ok_or("missing events")? {
+            let Some(fetch) = event.get("PluginFetch") else {
+                writes.push(event.clone());
+                continue;
+            };
+            let key = fetch["key"]
+                .as_str()
+                .filter(|key| !key.is_empty())
+                .ok_or_else(|| format!("{id} emitted a fetch without a key"))?;
+            let action = &fetch["action"];
+            let valid_action = match action["act"].as_str() {
+                Some("settings_view") => {
+                    action["fields"].is_string()
+                        && action["settings"].is_object()
+                }
+                Some("page") => {
+                    action["page"].is_string() && action["params"].is_object()
+                }
+                Some("setup") => action["picked"].is_array(),
+                _ => false,
+            };
+            if fetch["plugin"] != "heiko-luau-plugins"
+                || !action["plugin"]
+                    .as_str()
+                    .is_some_and(|plugin| !plugin.is_empty())
+                || !valid_action
+                || !read_keys.insert(key)
+            {
+                return Err(format!(
+                    "{id} emitted an invalid or duplicate plugin read"
+                ));
+            }
+            reads.push(
+                json!({"act": action["act"], "plugin": action["plugin"]}),
+            );
+        }
+        let events = Value::Array(writes);
         let commands = events
             .as_array()
             .ok_or("missing events")?
@@ -526,7 +566,7 @@ fn explore(app: &mut App, screen: &str, mode: &str) -> Result<Value, String> {
         edges.insert(
             id,
             json!({
-                "to":to, "events":commands, "changed":changed,
+                "to":to, "events":commands, "reads":reads, "changed":changed,
                 "layout":layout, "contract":kind, "error":error,
                 "desktop_actions":requests.kinds(), "copies":requests.clipboard.len(),
             }),
