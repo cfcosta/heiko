@@ -1257,7 +1257,7 @@ impl Host {
             .or_else(|| std::env::var("USER").ok())
             .or_else(|| std::env::var("LOGNAME").ok())
             .unwrap_or_default();
-        Catalog {
+        let mut catalog = Catalog {
             person,
             plugin_data,
             plugin_settings,
@@ -1290,7 +1290,15 @@ impl Host {
             update: last_update,
             models: self.models(),
             jobs: self.plugin_jobs.running(),
-        }
+        };
+        let host = self.replica_id().to_string();
+        let services = self.provided(Services::default());
+        let notice = match heiko_ui_plugin::client_services::port(&services) {
+            Ok(port) => port.release_notice(host.clone()).await.ok().flatten(),
+            Err(_) => None,
+        };
+        catalog.set_client_release(&host, notice);
+        catalog
     }
 
     /// The agent for one run, with its tools on the run's workspace, and

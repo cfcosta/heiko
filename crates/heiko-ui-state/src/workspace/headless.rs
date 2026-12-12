@@ -22,6 +22,7 @@ use heiko_crdt::{
     merkle::{NibblePrefix, NodeSummary, RootDigest},
     sync::{Domain, MerkleChunk, VerifiedReconciler},
 };
+use heiko_ui_client::release::{Notice, NoticeHistory};
 use heiko_ui_plugin::{
     ProjectId,
     UiEvent,
@@ -587,6 +588,8 @@ struct NavigationEntry {
 pub struct HeadlessWorkspace {
     /// Subscriptions of the device-local client presentation.
     pub client_reads: crate::client_reads::Subscriptions,
+    client_release: NoticeHistory,
+    client_release_host: Option<ReplicaId>,
     /// What every interface of one heiko shows alike.
     pub synced: Synced,
     /// Cached ADR 0046 plugin views replicated from the host (Class B `views`).
@@ -673,6 +676,8 @@ impl HeadlessWorkspace {
     pub fn new(replica: ReplicaId) -> Self {
         let mut workspace = Self {
             client_reads: crate::client_reads::Subscriptions::default(),
+            client_release: NoticeHistory::default(),
+            client_release_host: None,
             synced: Synced::default(),
             views: BTreeMap::new(),
             flows: RunFlows::default(),
@@ -793,7 +798,32 @@ impl HeadlessWorkspace {
     /// Snapshots this workspace into a [`PersistedReplica`] for atomic CBOR
     /// persistence (`replica.cbor`).
     pub fn persisted_replica(&self) -> PersistedReplica {
-        PersistedReplica::new(self.hlc, self.synced.clone(), self.views.clone())
+        let mut replica = PersistedReplica::new(
+            self.hlc,
+            self.synced.clone(),
+            self.views.clone(),
+        );
+        replica.client_release = self.client_release.clone();
+        replica
+    }
+
+    pub fn client_release(&self) -> Option<&Notice> {
+        self.client_release.latest()
+    }
+
+    pub fn bind_client_release_host(&mut self, host: Option<ReplicaId>) {
+        self.client_release_host = host;
+        if let Some(host) = host {
+            self.client_release.bind_host(&host.to_string());
+        } else {
+            self.client_release = NoticeHistory::default();
+        }
+    }
+
+    fn observe_client_release(&mut self) {
+        if let Ok(notice) = self.synced.catalog.client_release() {
+            let _ = self.client_release.observe(notice);
+        }
     }
 
     /// Restores a persisted offline phone replica (`replica.cbor`), replacing
@@ -805,8 +835,17 @@ impl HeadlessWorkspace {
         now: u64,
     ) -> Vec<WorkspaceEvent> {
         let PersistedReplica {
-            hlc, synced, views, ..
+            hlc,
+            synced,
+            views,
+            mut client_release,
+            ..
         } = replica;
+        client_release.validate();
+        if let Some(host) = self.client_release_host {
+            client_release.bind_host(&host.to_string());
+        }
+        self.client_release = client_release;
         self.hlc = hlc;
         self.synced = Synced::default();
         self.flows = RunFlows::default();
@@ -846,6 +885,8 @@ impl HeadlessWorkspace {
     /// when forgetting or switching paired computers.
     pub fn reset_replica(&mut self) {
         self.client_reads.forget_host();
+        self.client_release = NoticeHistory::default();
+        self.bind_client_release_host(self.client_release_host);
         self.synced = Synced::default();
         self.flows = RunFlows::default();
         self.hlc = HlcClock::new(ReplicaId::random());
@@ -1222,6 +1263,7 @@ impl HeadlessWorkspace {
             }
             HostUpdate::Setup(setup) => self.setup.update(setup.clone()),
             HostUpdate::Catalog(_) => {
+                self.observe_client_release();
                 // The query box starts from the store's sample, until
                 // typed in.
                 let typed = self.fields.query.text();
@@ -1238,6 +1280,7 @@ impl HeadlessWorkspace {
                 }
             }
             HostUpdate::Snapshot(_) => {
+                self.observe_client_release();
                 self.restore_projects();
                 for (project, snapshot) in &self.synced.project_workspaces {
                     events.extend(

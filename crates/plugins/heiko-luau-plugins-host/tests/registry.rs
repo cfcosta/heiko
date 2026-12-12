@@ -354,6 +354,39 @@ fn client_publish_selection_freezes_only_the_active_version_and_reopens_the_head
     );
     block_on_io(registry.reload(&original, &original_trunk));
     assert_eq!(release(&registry, 5, "bundled-v1").digest, first.digest);
+    let notice = block_on_io(registry.client_release_notice(&caller.host))
+        .unwrap()
+        .unwrap();
+    assert_eq!(notice.generation.get(), 5);
+    assert_eq!(notice.package, caller.package);
+    assert!(
+        matches!(notice.release, heiko_ui_client::release::Release::Published {
+        digest, bytes, api, services, grants,
+    } if digest == first.digest && bytes == first.bytes && api == first.api && services.is_empty() && grants.is_empty())
+    );
+    let withdrawal =
+        block_on_io(registry.withdraw_client(caller.clone())).unwrap();
+    assert_eq!(withdrawal.generation.get(), 6);
+    assert_eq!(
+        withdrawal.release,
+        heiko_ui_client::release::Release::Withdrawn
+    );
+    drop(registry);
+    let registry = open();
+    assert_eq!(
+        block_on_io(registry.client_publication(&caller.host)).unwrap(),
+        None
+    );
+    assert_eq!(
+        block_on_io(registry.client_release_notice(&caller.host)).unwrap(),
+        Some(withdrawal.clone())
+    );
+    assert_eq!(
+        block_on_io(registry.withdraw_client(caller.clone())).unwrap(),
+        withdrawal
+    );
+    block_on_io(registry.reload(&original, &original_trunk));
+    assert_eq!(release(&registry, 7, "bundled-v1").digest, first.digest);
 }
 
 #[test]

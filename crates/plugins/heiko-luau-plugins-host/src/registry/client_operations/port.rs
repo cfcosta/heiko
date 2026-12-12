@@ -3,6 +3,7 @@ use std::sync::Arc;
 use heiko_ui_client::{
     operation::{Frozen, OperationId, Outcome, Status},
     read::{Failure, Page},
+    release::Notice,
 };
 use heiko_ui_plugin::{
     client_services::{ClientServices, Error, Origin, Port, Read, Submission},
@@ -26,6 +27,19 @@ impl Registry {
 }
 
 impl ClientServices for Provider {
+    fn release_notice(
+        &self,
+        host: String,
+    ) -> HostFuture<'_, Result<Option<Notice>, Error>> {
+        Box::pin(async move {
+            let registry = self.0.upgrade().ok_or(Error::Unavailable)?;
+            registry
+                .client_release_notice(&host)
+                .await
+                .map_err(|_| Error::Storage)
+        })
+    }
+
     fn recover(&self) -> HostFuture<'_, Result<(), Error>> {
         Box::pin(async {
             let host = self.0.upgrade().ok_or(Error::Unavailable)?;

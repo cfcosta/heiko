@@ -6,6 +6,7 @@ use heiko_ui_client::{
     PackageId,
     operation::{Frozen, OperationId, Outcome, Status},
     read::{Cursor, FieldValue, Page},
+    release::Notice,
     resolve::PublicPin,
 };
 
@@ -47,6 +48,13 @@ pub enum Submission {
 }
 
 pub trait ClientServices: Send + Sync {
+    fn release_notice(
+        &self,
+        _host: String,
+    ) -> HostFuture<'_, Result<Option<Notice>, Error>> {
+        Box::pin(async { Ok(None) })
+    }
+
     /// Resumes work durable at the previous shutdown.
     fn recover(&self) -> HostFuture<'_, Result<(), Error>> {
         Box::pin(async { Ok(()) })

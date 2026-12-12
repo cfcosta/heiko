@@ -1166,6 +1166,11 @@ pub struct PersistedReplica {
     pub hlc: HlcClock,
     pub synced: Synced,
     pub views: BTreeMap<ViewKey, Built>,
+    #[serde(
+        default,
+        skip_serializing_if = "heiko_ui_client::release::NoticeHistory::is_empty"
+    )]
+    pub client_release: heiko_ui_client::release::NoticeHistory,
 }
 
 impl PersistedReplica {
@@ -1180,6 +1185,7 @@ impl PersistedReplica {
             hlc,
             synced,
             views,
+            client_release: Default::default(),
         }
     }
 
@@ -1199,6 +1205,7 @@ impl PersistedReplica {
             }
         };
         persisted.hlc = persisted.hlc.with_fresh_replica();
+        persisted.client_release.validate();
         Some(persisted)
     }
 
@@ -1224,6 +1231,9 @@ impl PersistedReplica {
         merkle.root_digest(&self.synced.crdt, executed_intents)
     }
 }
+
+#[cfg(test)]
+mod release_tests;
 
 #[cfg(test)]
 mod tests {
@@ -1337,6 +1347,7 @@ mod tests {
             hlc,
             synced,
             views,
+            client_release: Default::default(),
         };
         persisted.store(dir.path()).unwrap();
         let loaded = PersistedReplica::load(dir.path()).unwrap();
@@ -1529,6 +1540,7 @@ mod tests {
             hlc: HlcClock::new(replica),
             synced: synced_out,
             views: views_out,
+            client_release: Default::default(),
         };
         persisted.store(dir.path()).unwrap();
         let loaded = PersistedReplica::load(dir.path()).unwrap();

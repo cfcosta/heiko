@@ -13,7 +13,8 @@ use heiko_ai::files::{AccountLock, write_private};
 use heiko_ui_client::{
     ApiVersion,
     PackageId,
-    bundle::{MAX_BUNDLE_BYTES, Verified, bundle_digest},
+    bundle::{MAX_BUNDLE_BYTES, Pin, Verified, bundle_digest},
+    release::{FORMAT, Notice, Release, required_grants},
     resolve::{PublishedService, Resolutions, resolve},
 };
 use serde::{Deserialize, Serialize};
@@ -40,6 +41,22 @@ pub struct ClientPublication {
     pub digest: String,
     pub bytes: u64,
     pub api: ApiVersion,
+}
+
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum Head {
+    Published(ClientPublication),
+    Withdrawn(Notice),
+}
+
+impl Head {
+    fn generation(&self) -> NonZeroU64 {
+        match self {
+            Self::Published(publication) => publication.generation,
+            Self::Withdrawn(notice) => notice.generation,
+        }
+    }
 }
 
 struct Selection {
@@ -94,27 +111,81 @@ impl Registry {
         let dir = self.publication_dir();
         let host = host.to_owned();
         tokio::task::spawn_blocking(move || {
-            let Some(publication) = read_head(&dir, &host)? else {
+            let Some(Head::Published(publication)) = read_head(&dir, &host)?
+            else {
                 return Ok(None);
             };
-            let data = bounded_read(
-                &archive_path(&dir, &publication.digest),
-                MAX_BUNDLE_BYTES,
-            )?;
-            ensure!(
-                data.len() as u64 == publication.bytes,
-                "published client byte count changed"
-            );
-            let archive = Verified::verify(&data, &publication.digest)
-                .map_err(anyhow::Error::msg)?;
-            ensure!(
-                archive.metadata().package == publication.package
-                    && archive.metadata().api == publication.api,
-                "published client identity changed"
-            );
+            verify_archive(&dir, &publication)?;
             Ok(Some(publication))
         })
         .await?
+    }
+
+    pub async fn client_release_notice(
+        &self,
+        host: &str,
+    ) -> anyhow::Result<Option<Notice>> {
+        let dir = self.publication_dir();
+        let host = host.to_owned();
+        tokio::task::spawn_blocking(move || match read_head(&dir, &host)? {
+            None => Ok(None),
+            Some(Head::Published(publication)) => {
+                let archive = verify_archive(&dir, &publication)?;
+                Ok(Some(notice(&publication, &archive)?))
+            }
+            Some(Head::Withdrawn(notice)) => Ok(Some(notice)),
+        })
+        .await?
+    }
+
+    pub async fn withdraw_client(
+        &self,
+        caller: Caller,
+    ) -> anyhow::Result<Notice> {
+        let dir = self.publication_dir();
+        let lock = AccountLock::acquire(&dir.join("publish.lock")).await?;
+        let registry = self.clone();
+        let notice = tokio::task::spawn_blocking(move || {
+            let _lock = lock;
+            let policy = registry
+                .0
+                .client_service_policy
+                .read()
+                .expect("not poisoned");
+            authorize(&caller, &policy)?;
+            let current = read_head(&dir, &caller.host)?
+                .context("no release to withdraw")?;
+            let publication = match &current {
+                Head::Published(publication)
+                    if publication.package == caller.package =>
+                {
+                    publication
+                }
+                Head::Withdrawn(notice) if notice.package == caller.package => {
+                    return Ok(notice.clone());
+                }
+                _ => anyhow::bail!(
+                    "client publisher cannot withdraw another package"
+                ),
+            };
+            let notice = Notice {
+                format: FORMAT,
+                host: caller.host.clone(),
+                generation: next_generation(Some(&current))?,
+                package: publication.package.clone(),
+                publisher: caller.principal.clone(),
+                release: Release::Withdrawn,
+            };
+            notice.validate(&caller.host).map_err(anyhow::Error::msg)?;
+            write_private(
+                &head_path(&dir, &caller.host),
+                &serde_json::to_vec(&notice)?,
+            )?;
+            Ok::<_, anyhow::Error>(notice)
+        })
+        .await??;
+        (self.0.refresh)();
+        Ok(notice)
     }
 
     fn publication_dir(&self) -> PathBuf {
@@ -151,13 +222,8 @@ impl Registry {
             "publication selection changed"
         );
         let dir = self.publication_dir();
-        let generation = match read_head(&dir, &caller.host)? {
-            Some(old) => old
-                .generation
-                .checked_add(1)
-                .context("publication generation exhausted")?,
-            None => NonZeroU64::MIN,
-        };
+        let generation =
+            next_generation(read_head(&dir, &caller.host)?.as_ref())?;
         let publication = ClientPublication {
             host: caller.host.clone(),
             publisher: caller.principal.clone(),
@@ -167,6 +233,7 @@ impl Registry {
             bytes: bytes as u64,
             api: archive.metadata().api,
         };
+        notice(&publication, archive)?;
         let data = serde_json::to_vec(&publication)?;
         ensure!(
             data.len() <= MAX_HEAD_BYTES,
@@ -178,11 +245,7 @@ impl Registry {
     }
 }
 
-fn select(
-    caller: &Caller,
-    policy: &Policy,
-    state: &State,
-) -> anyhow::Result<Selection> {
+fn authorize(caller: &Caller, policy: &Policy) -> anyhow::Result<()> {
     ensure!(
         !caller.host.is_empty()
             && caller.host == policy.host
@@ -192,6 +255,15 @@ fn select(
                 .contains(&(caller.principal.clone(), caller.package.clone())),
         "client publisher is not authorized"
     );
+    Ok(())
+}
+
+fn select(
+    caller: &Caller,
+    policy: &Policy,
+    state: &State,
+) -> anyhow::Result<Selection> {
+    authorize(caller, policy)?;
     let package = caller.package.as_str();
     ensure!(
         !state.disabled.contains(package),
@@ -276,10 +348,71 @@ fn keep_archive(dir: &Path, bundle: &Bundle) -> anyhow::Result<()> {
     Ok(())
 }
 
-fn read_head(
+fn next_generation(head: Option<&Head>) -> anyhow::Result<NonZeroU64> {
+    match head {
+        Some(old) => old
+            .generation()
+            .checked_add(1)
+            .context("publication generation exhausted"),
+        None => Ok(NonZeroU64::MIN),
+    }
+}
+
+fn notice(
+    publication: &ClientPublication,
+    archive: &Verified,
+) -> anyhow::Result<Notice> {
+    let services: BTreeMap<_, _> = archive
+        .pins()
+        .iter()
+        .filter_map(|(alias, pin)| match pin {
+            Pin::Available(pin) => Some((alias.clone(), pin.as_ref().clone())),
+            Pin::OptionalUnavailable(_) => None,
+        })
+        .collect();
+    let notice = Notice {
+        format: FORMAT,
+        host: publication.host.clone(),
+        generation: publication.generation,
+        package: publication.package.clone(),
+        publisher: publication.publisher.clone(),
+        release: Release::Published {
+            digest: publication.digest.clone(),
+            bytes: publication.bytes,
+            api: publication.api,
+            grants: required_grants(&services),
+            services,
+        },
+    };
+    notice
+        .validate(&publication.host)
+        .map_err(anyhow::Error::msg)?;
+    Ok(notice)
+}
+
+fn verify_archive(
     dir: &Path,
-    host: &str,
-) -> anyhow::Result<Option<ClientPublication>> {
+    publication: &ClientPublication,
+) -> anyhow::Result<Verified> {
+    let data = bounded_read(
+        &archive_path(dir, &publication.digest),
+        MAX_BUNDLE_BYTES,
+    )?;
+    ensure!(
+        data.len() as u64 == publication.bytes,
+        "published client byte count changed"
+    );
+    let archive = Verified::verify(&data, &publication.digest)
+        .map_err(anyhow::Error::msg)?;
+    ensure!(
+        archive.metadata().package == publication.package
+            && archive.metadata().api == publication.api,
+        "published client identity changed"
+    );
+    Ok(archive)
+}
+
+fn read_head(dir: &Path, host: &str) -> anyhow::Result<Option<Head>> {
     let data = match bounded_read(&head_path(dir, host), MAX_HEAD_BYTES) {
         Ok(data) => data,
         Err(error) if error.kind() == io::ErrorKind::NotFound => {
@@ -289,19 +422,26 @@ fn read_head(
             return Err(error).context("could not read publication head");
         }
     };
-    let head: ClientPublication =
+    let head: Head =
         serde_json::from_slice(&data).context("invalid publication head")?;
+    let Head::Published(publication) = &head else {
+        if let Head::Withdrawn(notice) = &head {
+            ensure!(notice.release == Release::Withdrawn, "invalid withdrawal");
+            notice.validate(host).map_err(anyhow::Error::msg)?;
+        }
+        return Ok(Some(head));
+    };
     ensure!(
-        head.host == host,
+        publication.host == host,
         "publication head belongs to a different host"
     );
     ensure!(
-        head.digest.len() == 64
-            && head.digest.bytes().all(|b| b.is_ascii_hexdigit()),
+        publication.digest.len() == 64
+            && publication.digest.bytes().all(|b| b.is_ascii_hexdigit()),
         "invalid publication digest"
     );
     ensure!(
-        head.bytes > 0 && head.bytes <= MAX_BUNDLE_BYTES as u64,
+        publication.bytes > 0 && publication.bytes <= MAX_BUNDLE_BYTES as u64,
         "invalid publication size"
     );
     Ok(Some(head))

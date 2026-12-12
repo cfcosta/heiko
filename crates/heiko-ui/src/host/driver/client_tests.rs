@@ -189,9 +189,25 @@ struct Pending {
 struct Controlled {
     captured: mpsc::UnboundedSender<Pending>,
     row: Mutex<RawRecord>,
+    notice: Option<heiko_ui_client::release::Notice>,
 }
 
 impl ClientServices for Controlled {
+    fn release_notice(
+        &self,
+        host: String,
+    ) -> HostFuture<'_, Result<Option<heiko_ui_client::release::Notice>, Error>>
+    {
+        Box::pin(async move {
+            Ok(self.notice.clone().map(|mut notice| {
+                if notice.host.is_empty() {
+                    notice.host = host;
+                }
+                notice
+            }))
+        })
+    }
+
     fn read<'a>(
         &'a self,
         origin: Origin,
@@ -240,6 +256,49 @@ fn ticket(requests: &[ReadRequest]) -> Ticket {
 }
 
 #[test]
+fn client_release_descriptor_host_producer_uses_its_replica_identity() {
+    use heiko_ui_client::{
+        PackageId,
+        release::{CATALOG_KEY, FORMAT, Notice, Release},
+    };
+
+    for claimed_host in ["", "forged-host"] {
+        let (tx, _) = mpsc::unbounded_channel();
+        let notice = Notice {
+            format: FORMAT,
+            host: claimed_host.into(),
+            generation: 1u64.try_into().unwrap(),
+            package: PackageId::new("layout"),
+            publisher: "owner".into(),
+            release: Release::Withdrawn,
+        };
+        let (_dir, host) = with_port(Arc::new(Controlled {
+            captured: tx,
+            row: Mutex::new(RawRecord {
+                id: RecordId::new("unused"),
+                revision: Revision::new("unused"),
+                fields: BTreeMap::new(),
+            }),
+            notice: Some(notice.clone()),
+        }));
+        let catalog = host.runtime.block_on(host.catalog());
+        if claimed_host.is_empty() {
+            let encoded =
+                catalog.plugin_data[CATALOG_KEY].json().as_str().unwrap();
+            assert_eq!(
+                Notice::decode(encoded).unwrap(),
+                Notice {
+                    host: host.replica_id().to_string(),
+                    ..notice
+                }
+            );
+        } else {
+            assert!(!catalog.plugin_data.contains_key(CATALOG_KEY));
+        }
+    }
+}
+
+#[test]
 fn client_local_driver_correlates_reverse_answers_and_refreshes_the_window() {
     let (origin, pin) = fixture();
     let key = key(&origin, &pin);
@@ -248,6 +307,7 @@ fn client_local_driver_correlates_reverse_answers_and_refreshes_the_window() {
     let (tx, mut captured) = mpsc::unbounded_channel();
     let port = Arc::new(Controlled {
         captured: tx,
+        notice: None,
         row: Mutex::new(RawRecord {
             id: RecordId::new("mail"),
             revision: Revision::new("r-before"),

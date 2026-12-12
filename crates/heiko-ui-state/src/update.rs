@@ -537,6 +537,20 @@ impl Catalog {
     pub fn strip_for_phones(&mut self) {
         let kept = |plugin: &String, _: &mut _| !computer_only(plugin);
         self.plugin_data.retain(kept);
+        let strip_notice = match self.client_release() {
+            Err(_) => true,
+            Ok(None) => false,
+            Ok(Some(notice)) => {
+                notice.validate(&notice.host).is_err()
+                    || computer_only(notice.package.as_str())
+                    || matches!(notice.release, heiko_ui_client::release::Release::Published { services, .. }
+                        if services.values().any(|pin| computer_only(pin.provider.as_str())))
+            }
+        };
+        if strip_notice {
+            self.plugin_data
+                .remove(heiko_ui_client::release::CATALOG_KEY);
+        }
         self.plugin_settings.retain(kept);
         for settings in self.project_plugin_settings.values_mut() {
             settings.retain(kept);

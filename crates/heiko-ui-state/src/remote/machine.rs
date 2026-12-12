@@ -1678,7 +1678,14 @@ impl RemoteMachine {
         }
         let replica_to_restore =
             (!switched).then_some(persisted_replica).flatten();
-        if let Some(replica) = replica_to_restore {
+        if let Some(mut replica) = replica_to_restore {
+            if let Some(credentials) = &credentials {
+                replica
+                    .client_release
+                    .bind_host(&credentials.host_id.to_string());
+            } else {
+                replica.client_release = Default::default();
+            }
             step.outs.push(RemoteOut::RestoreReplica(Box::new(replica)));
         } else {
             step.outs.push(RemoteOut::RestoreClassA(Box::new(

@@ -141,6 +141,14 @@ impl HeadlessWorkspace {
                 persist_replica: true,
                 ..RemoteApplied::of(ReplicaOutcome::Unchanged)
             },
+            out @ RemoteOut::ClientScopeChanged(_) => {
+                if let RemoteOut::ClientScopeChanged(scope) = &out {
+                    self.bind_client_release_host(
+                        scope.as_ref().map(|scope| scope.host),
+                    );
+                }
+                RemoteApplied::of(ReplicaOutcome::Frontend(Box::new(out)))
+            }
             RemoteOut::Pairing(update) => RemoteApplied {
                 events: self.apply_pairing(update.clone()),
                 ..RemoteApplied::of(ReplicaOutcome::Frontend(Box::new(
@@ -151,7 +159,6 @@ impl HeadlessWorkspace {
             | RemoteOut::StartPairing(_)
             | RemoteOut::NavigateBack
             | RemoteOut::ClientOperation { .. }
-            | RemoteOut::ClientScopeChanged(_)
             | RemoteOut::LegacyPageReply { .. }
             | RemoteOut::LegacyPageDisconnected
             | RemoteOut::ClientRead { .. }

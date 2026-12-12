@@ -4,6 +4,7 @@
 //! host fills it from its agents and plugin crates; `heiko_demo` has
 //! an example.
 
+use heiko_ui_client::release::{CATALOG_KEY, Notice};
 use heiko_ui_plugin::{PluginValue, ProjectId, RepoId};
 use serde::{Deserialize, Serialize};
 
@@ -78,6 +79,31 @@ pub struct Catalog {
 }
 
 impl Catalog {
+    /// Installs the host's notice after ordinary plugin projection.
+    pub fn set_client_release(&mut self, host: &str, notice: Option<Notice>) {
+        self.plugin_data.remove(CATALOG_KEY);
+        if let Some(notice) = notice
+            && notice.validate(host).is_ok()
+            && let Ok(encoded) = serde_json::to_string(&notice)
+        {
+            self.plugin_data
+                .insert(CATALOG_KEY.into(), PluginValue::typed(encoded));
+        }
+    }
+
+    pub(crate) fn client_release(&self) -> Result<Option<Notice>, String> {
+        self.plugin_data
+            .get(CATALOG_KEY)
+            .map(|value| {
+                let encoded = value
+                    .json()
+                    .as_str()
+                    .ok_or("invalid client release value")?;
+                Notice::decode(encoded)
+            })
+            .transpose()
+    }
+
     /// `plugin`'s settings in `scope`, a project's id: the project's own
     /// copy when it has one, else the value everywhere.
     pub fn settings_in(
