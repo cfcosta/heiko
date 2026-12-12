@@ -98,3 +98,10 @@ t.screen("inbox renders plugin INBOX items and dispatches their action buttons",
 	end
 	app:assert_layout_clean()
 end)
+
+-- Pin: the layout sweep found the Done tab overflowing a 720-wide desktop.
+t.screen("done inbox stays inside a 720-wide desktop", function(app)
+	app:resize(720, 600)
+	app:open("inbox-done")
+	app:assert_layout_clean()
+end)

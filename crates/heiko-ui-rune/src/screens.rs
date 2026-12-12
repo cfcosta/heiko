@@ -1456,10 +1456,14 @@ fn render_ended_run_bar(
 /// Renders one ADR 0060 / ADR 0075 spine step directly on the continuous 1px vertical spine.
 fn render_spine_step(step: &SpineStep, is_phone: bool, t: &Theme) -> El {
     let hang = if is_phone { Hang::Phone } else { Hang::Feed };
+    // A long receipt is cut short rather than pushing the row past a
+    // narrow pane, such as the Done inbox's preview on a 720-wide desktop.
     let receipt_el = (!step.receipt.is_empty()).then(|| {
         text(&step.receipt)
             .font(text_style(Type::CAPTION))
             .color(t.dim)
+            .truncate()
+            .min_w(0.0)
     });
 
     if step.state == SpineStepState::WaitsOnYou {
