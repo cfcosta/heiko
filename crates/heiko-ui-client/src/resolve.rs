@@ -1,13 +1,13 @@
 //! Pure resolution of explicitly requested operations against a public inventory.
 
-use std::{collections::BTreeMap, num::NonZeroU32};
+use std::{collections::BTreeMap, num::NonZeroU32, ops::Deref};
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use crate::{
     PackageId,
-    contract::{Command, FieldType, Query, Scope, Service},
+    contract::{Command, FieldType, Query, Scope, Service, unique_names},
     imports::{ServiceImport, valid_alias},
 };
 
@@ -19,21 +19,62 @@ pub struct PublishedService {
 }
 
 /// The exact public operations pinned for this alias. This conveys no grant.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct ResolvedService {
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PublicPin {
     pub provider: PackageId,
     pub name: String,
     pub version: NonZeroU32,
     pub scope: Scope,
+    #[serde(deserialize_with = "unique_names")]
     pub row: BTreeMap<String, FieldType>,
+    #[serde(deserialize_with = "unique_names")]
     pub queries: BTreeMap<String, Query>,
+    #[serde(deserialize_with = "unique_names")]
     pub commands: BTreeMap<String, Command>,
     pub fingerprint: String,
+}
+
+impl PublicPin {
+    pub fn matches_import(&self, request: &ServiceImport) -> bool {
+        self.name == request.service
+            && self.version == request.version
+            && self.queries.keys().eq(&request.queries)
+            && self.commands.keys().eq(&request.commands)
+    }
+
+    pub fn fingerprints_match(&self) -> bool {
+        self.fingerprint == self.canonical_fingerprint()
+    }
+
+    fn canonical_fingerprint(&self) -> String {
+        let mut shape = self.clone();
+        shape.fingerprint.clear();
+        let canonical = serde_json::to_vec(&shape)
+            .expect("public contract is serializable");
+        Sha256::digest(canonical)
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect()
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ResolvedService {
+    #[serde(flatten)]
+    pub public: PublicPin,
     #[serde(skip)]
     published: Service,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+impl Deref for ResolvedService {
+    type Target = PublicPin;
+    fn deref(&self) -> &PublicPin {
+        &self.public
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Unavailable {
     Missing,
@@ -194,7 +235,7 @@ fn pin(
         .iter()
         .map(|name| Some((name.clone(), schema.commands.get(name)?.clone())))
         .collect::<Option<BTreeMap<_, _>>>()?;
-    let mut pinned = ResolvedService {
+    let mut public = PublicPin {
         provider: service.provider.clone(),
         name: request.service.clone(),
         version: schema.version,
@@ -203,15 +244,12 @@ fn pin(
         queries,
         commands,
         fingerprint: String::new(),
-        published: schema.clone(),
     };
-    let canonical =
-        serde_json::to_vec(&pinned).expect("public contract is serializable");
-    pinned.fingerprint = Sha256::digest(canonical)
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect();
-    Some(pinned)
+    public.fingerprint = public.canonical_fingerprint();
+    Some(ResolvedService {
+        public,
+        published: schema.clone(),
+    })
 }
 
 #[cfg(test)]

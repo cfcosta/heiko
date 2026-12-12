@@ -165,7 +165,7 @@ fn check_identifier(name: &str, path: &str) -> Result<(), ContractError> {
     }
 }
 
-fn unique_names<'de, D, T>(
+pub fn unique_names<'de, D, T>(
     deserializer: D,
 ) -> Result<BTreeMap<String, T>, D::Error>
 where
