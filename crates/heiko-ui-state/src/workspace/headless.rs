@@ -498,6 +498,37 @@ impl ClassBReconcileSession {
         ups
     }
 
+    /// Every request this session still waits on, to ask again when the
+    /// host repeats the heartbeat it is pinned to.
+    fn outstanding_requests(&self) -> Vec<PhoneUp> {
+        let mut ups = Vec::new();
+        for (domain, rec) in [
+            (Domain::Catalog, &self.catalog),
+            (Domain::Runs, &self.runs),
+            (Domain::Views, &self.views),
+        ] {
+            let (prefixes, keys) = rec.outstanding();
+            let target_root = self.target_root(domain);
+            if !prefixes.is_empty() {
+                ups.push(PhoneUp::MerkleProbe {
+                    generation: self.generation,
+                    domain,
+                    target_root,
+                    prefixes,
+                });
+            }
+            if !keys.is_empty() {
+                ups.push(PhoneUp::MerkleFetch {
+                    generation: self.generation,
+                    domain,
+                    target_root,
+                    keys,
+                });
+            }
+        }
+        ups
+    }
+
     fn is_converged(&self) -> bool {
         self.catalog.is_converged()
             && self.runs.is_converged()
@@ -774,7 +805,10 @@ impl HeadlessWorkspace {
             && !existing.live_stream_mutated
         {
             // Keep the in-flight session for this exact generation/root
-            // intact so pending deeper probes/fetches can complete.
+            // and ask again for what it still waits on: a repeated
+            // heartbeat means the host has not moved, and a request lost
+            // on the way would otherwise stall the session for good.
+            ups.extend(existing.outstanding_requests());
             return ups;
         }
         let session =

@@ -2220,6 +2220,123 @@ mod tests {
         assert_eq!(phone.synced.runs, vec![newer_run]);
     }
 
+    /// The case the moving-host model found: one run appears, the phone
+    /// probes, one answer arrives and every follow-up request is lost.
+    /// The host does not move, so its next heartbeat repeats the same
+    /// generation; the phone must ask again for what it still waits on
+    /// instead of holding a session that can never finish.
+    #[test]
+    fn repeated_heartbeat_reasks_requests_lost_mid_reconcile() {
+        use crate::{phones::PhoneUp, workspace::headless::HeadlessWorkspace};
+
+        let mut host_synced = Synced::default();
+        host_synced.runs.push(sample_run("r-0", "s-2"));
+        let mut host_index = ClassBMerkleIndex::new();
+        let digests = |index: &mut ClassBMerkleIndex, synced: &Synced| {
+            index.root_digests_for_devices(
+                synced,
+                &synced.crdt,
+                vec![("phone".into(), DotContext::new(), BTreeMap::new())],
+            )
+            .swap_remove(0)
+        };
+        let (_, generation, root) = digests(&mut host_index, &host_synced);
+        let mut phone = HeadlessWorkspace::new(ReplicaId::from_bytes([12; 16]));
+
+        let answer = |index: &ClassBMerkleIndex,
+                      phone: &mut HeadlessWorkspace,
+                      up: PhoneUp|
+         -> Vec<PhoneUp> {
+            match up {
+                PhoneUp::MerkleProbe {
+                    generation,
+                    domain,
+                    target_root,
+                    prefixes,
+                } => {
+                    let ans = index
+                        .answer_probe_pinned(
+                            "phone",
+                            generation,
+                            domain,
+                            target_root,
+                            &prefixes,
+                        )
+                        .unwrap();
+                    phone
+                        .apply_merkle_reply(
+                            generation,
+                            domain,
+                            target_root,
+                            &ans,
+                            1,
+                        )
+                        .ups
+                }
+                PhoneUp::MerkleFetch {
+                    generation,
+                    domain,
+                    target_root,
+                    keys,
+                } => {
+                    let (batches, deleted) = index
+                        .answer_fetch_pinned(
+                            "phone",
+                            generation,
+                            domain,
+                            target_root,
+                            &keys,
+                            512,
+                        )
+                        .unwrap();
+                    let mut ups = Vec::new();
+                    for b in batches {
+                        ups.extend(
+                            phone
+                                .apply_merkle_put(
+                                    generation,
+                                    domain,
+                                    target_root,
+                                    b.entries,
+                                    &b.chunks,
+                                    &deleted,
+                                    1,
+                                )
+                                .ups,
+                        );
+                    }
+                    ups
+                }
+                _ => Vec::new(),
+            }
+        };
+
+        let mut first = phone.reconcile_heartbeat(generation, &root);
+        assert!(!first.is_empty());
+        // One answer arrives; everything else, and what it asks next, is lost.
+        let _lost = answer(&host_index, &mut phone, first.remove(0));
+        drop(first);
+
+        let (_, same_generation, same_root) =
+            digests(&mut host_index, &host_synced);
+        assert_eq!((same_generation, same_root), (generation, root));
+        let mut ups = phone.reconcile_heartbeat(generation, &root);
+        assert!(!ups.is_empty(), "the repeated heartbeat asks again");
+        for _ in 0..64 {
+            if ups.is_empty() {
+                break;
+            }
+            ups = ups
+                .into_iter()
+                .flat_map(|up| answer(&host_index, &mut phone, up))
+                .collect();
+        }
+        assert!(ups.is_empty(), "reconcile terminates");
+        assert_eq!(phone.root_digest(), root);
+        assert_eq!(phone.synced, host_synced);
+        assert_eq!(phone.confirmed_generation(), generation);
+    }
+
     #[hegel::test(test_cases = 80)]
     fn moving_host_schedule_never_publishes_hybrid_and_converges_when_quiescent(
         tc: TestCase,

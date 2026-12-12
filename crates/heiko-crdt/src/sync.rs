@@ -375,6 +375,17 @@ impl VerifiedReconciler {
             && self.staged.root() == self.target_root
     }
 
+    /// Returns what this session still waits for: the probes not yet
+    /// answered and the keys not yet fetched whole. A request may be lost
+    /// on the way (a dropped connection, a host restart); asking again is
+    /// safe because duplicate answers are idempotent.
+    pub fn outstanding(&self) -> (Vec<NibblePrefix>, Vec<Vec<u8>>) {
+        (
+            self.pending_probes.keys().cloned().collect(),
+            self.expected_fetches.keys().cloned().collect(),
+        )
+    }
+
     /// Returns a reference to the staged map (for inspection/testing).
     pub fn staged(&self) -> &MerkleMap {
         &self.staged
