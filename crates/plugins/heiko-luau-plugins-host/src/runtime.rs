@@ -349,9 +349,43 @@ impl Files {
         &self,
         std_sources: &[(String, String)],
     ) -> Result<Modules, String> {
-        if self.client.is_some() {
-            return Err("client activation is not supported yet".to_owned());
-        }
+        let graph = if let Some(client) = &self.client {
+            if !client.has_host {
+                return Err("client activation is not supported yet".to_owned());
+            }
+            Some(
+                crate::client_import_graph::resolve(self)?
+                    .host
+                    .expect("declared host"),
+            )
+        } else {
+            None
+        };
+        let reachable;
+        let libs = if let Some(graph) = &graph {
+            reachable = self
+                .libs
+                .iter()
+                .filter(|(name, _)| {
+                    graph.sources.contains(&format!("src/{name}.luau"))
+                })
+                .map(|(name, text)| (name.clone(), text.clone()))
+                .collect();
+            &reachable
+        } else {
+            &self.libs
+        };
+        let required_libs = |name: &str, source: &str| {
+            graph.as_ref().map_or_else(
+                || required(source, libs),
+                |graph| {
+                    graph.dependencies[&format!("src/{name}.luau")]
+                        .iter()
+                        .cloned()
+                        .collect()
+                },
+            )
+        };
         let entry = self.entry().to_owned();
         let (file, module) = (entry.as_str(), self.root.module);
         let actor = Definition::new(
@@ -389,7 +423,7 @@ impl Files {
         let mut modules = BTreeMap::new();
         let mut plugin_deps =
             BTreeMap::from([("heiko".to_owned(), heiko.version().to_owned())]);
-        for name in self.libs.keys() {
+        for name in libs.keys() {
             // `heiko`, and every part of it, are heiko's own.
             if name == "heiko" || name.starts_with("heiko_") || name == module {
                 return Err(format!("src/{name}.luau: `{name}` is taken"));
@@ -397,16 +431,15 @@ impl Files {
         }
         // Each lib once the libs it requires are: their versions pin it.
         let mut versions: BTreeMap<String, String> = BTreeMap::new();
-        while versions.len() < self.libs.len() {
-            let ready = self.libs.iter().find(|(name, source)| {
+        while versions.len() < libs.len() {
+            let ready = libs.iter().find(|(name, source)| {
                 !versions.contains_key(*name)
-                    && required(source, &self.libs)
+                    && required_libs(name, source)
                         .iter()
                         .all(|dep| versions.contains_key(dep))
             });
             let Some((name, source)) = ready else {
-                let left: Vec<String> = self
-                    .libs
+                let left: Vec<String> = libs
                     .keys()
                     .filter(|name| !versions.contains_key(*name))
                     .map(|name| format!("src/{name}.luau"))
@@ -420,14 +453,18 @@ impl Files {
                 "heiko".to_owned(),
                 heiko.version().to_owned(),
             )]);
-            for dep in required(source, &self.libs) {
+            for dep in required_libs(name, source) {
                 deps.insert(dep.clone(), versions[&dep].clone());
             }
             let lib =
                 Definition::new(name.clone(), source.clone(), json!({}), deps)
                     .map_err(|error| format!("src/{name}.luau: {error}"))?;
             versions.insert(name.clone(), lib.version().to_owned());
-            plugin_deps.insert(name.clone(), lib.version().to_owned());
+            if graph.as_ref().is_none_or(|graph| {
+                graph.dependencies[entry.as_str()].contains(name)
+            }) {
+                plugin_deps.insert(name.clone(), lib.version().to_owned());
+            }
             modules.insert(name.clone(), lib);
         }
         let root = Definition::new(
