@@ -53,11 +53,21 @@ pub struct Files {
     pub manifest: Manifest,
     /// Its entry.
     pub source: String,
+    /// The opted-in client entry. Its source is never installed as a host module.
+    pub client: Option<ClientSource>,
+    /// Literal provider contract source, separate from executable modules.
+    pub contract: Option<String>,
     /// `src/<name>.luau`, each file beside the entry, by name.
     pub libs: BTreeMap<String, String>,
     /// `tests/<name>.luau`, by name.
     pub tests: BTreeMap<String, String>,
     pub readme: Option<String>,
+}
+
+#[derive(Debug, Clone)]
+pub struct ClientSource {
+    pub source: String,
+    pub has_host: bool,
 }
 
 impl Files {
@@ -129,10 +139,27 @@ impl Files {
     /// Serializes this package back into `(relative_path, bytes)` entries for
     /// writing into a repository (e.g. forking a built-in, ADR 0066).
     pub fn to_paths(&self) -> Vec<(String, Vec<u8>)> {
-        let mut paths = vec![
-            (MANIFEST.to_owned(), self.manifest.to_toml().into_bytes()),
-            (self.entry().to_owned(), self.source.as_bytes().to_vec()),
-        ];
+        let mut paths =
+            vec![(MANIFEST.to_owned(), self.manifest.to_toml().into_bytes())];
+        if self.client.as_ref().is_none_or(|client| client.has_host) {
+            paths.push((
+                self.entry().to_owned(),
+                self.source.as_bytes().to_vec(),
+            ));
+        }
+        if let (Some(client), Some(manifest)) =
+            (&self.client, &self.manifest.client)
+        {
+            paths.push((
+                manifest.entry.clone(),
+                client.source.as_bytes().to_vec(),
+            ));
+        }
+        if let (Some(path), Some(contract)) =
+            (&self.manifest.contract, &self.contract)
+        {
+            paths.push((path.clone(), contract.as_bytes().to_vec()));
+        }
         for (stem, body) in &self.libs {
             paths.push((format!("src/{stem}.luau"), body.as_bytes().to_vec()));
         }
@@ -206,21 +233,30 @@ impl Files {
         else {
             return Err(format!("the folder has no {MANIFEST}"));
         };
+        let manifest = Manifest::parse(&text(MANIFEST, manifest)?)?;
+        let roles = crate::source_roles::SourceRoles::classify(
+            &manifest,
+            root,
+            paths.iter().map(|(path, _)| path.as_str()),
+        )?;
         let mut files = Self {
             root,
-            manifest: Manifest::parse(&text(MANIFEST, manifest)?)?,
             ..Self::default()
         };
-        let entry = files.entry().to_owned();
-        let mut has_entry = false;
         for (path, bytes) in paths {
             let luau = |sub: &str| {
                 path.strip_prefix(sub)
                     .and_then(|rest| rest.strip_suffix(".luau"))
             };
-            if path == &entry {
+            if roles.host == Some(path.as_str()) {
                 files.source = text(path, bytes)?;
-                has_entry = true;
+            } else if roles.client == Some(path.as_str()) {
+                files.client = Some(ClientSource {
+                    source: text(path, bytes)?,
+                    has_host: roles.host.is_some(),
+                });
+            } else if roles.contract == Some(path.as_str()) {
+                files.contract = Some(text(path, bytes)?);
             } else if path == "README.md" {
                 files.readme = Some(text(path, bytes)?);
             } else if let Some(stem) = luau("src/") {
@@ -239,9 +275,7 @@ impl Files {
                 files.tests.insert(stem.to_owned(), text(path, bytes)?);
             }
         }
-        if !has_entry {
-            return Err(format!("the folder has no {entry}"));
-        }
+        files.manifest = manifest;
         Ok(files)
     }
 
@@ -266,7 +300,19 @@ impl Files {
                 self.entry()
             ),
         );
-        add(self.entry(), &self.source);
+        if self.client.as_ref().is_none_or(|client| client.has_host) {
+            add(self.entry(), &self.source);
+        }
+        if let (Some(client), Some(manifest)) = (&self.client, &manifest.client)
+        {
+            add("[client]", &u32::from(manifest.api).to_string());
+            add(&manifest.entry, &client.source);
+        }
+        if let (Some(path), Some(contract)) =
+            (&manifest.contract, &self.contract)
+        {
+            add(path, contract);
+        }
         for (name, text) in &self.libs {
             add(&format!("src/{name}.luau"), text);
         }
@@ -303,6 +349,9 @@ impl Files {
         &self,
         std_sources: &[(String, String)],
     ) -> Result<Modules, String> {
+        if self.client.is_some() {
+            return Err("client activation is not supported yet".to_owned());
+        }
         let entry = self.entry().to_owned();
         let (file, module) = (entry.as_str(), self.root.module);
         let actor = Definition::new(

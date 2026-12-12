@@ -35,6 +35,7 @@ pub mod runtime;
 pub mod scaffold;
 pub mod skill;
 pub mod slots;
+pub mod source_roles;
 pub mod store;
 pub mod testing;
 
