@@ -390,6 +390,101 @@ commands = ["finish"]"#,
     }
 
     #[test]
+    fn client_issue_service_read_only_pin_round_trips_archive_release_and_lock()
+    {
+        use heiko_ui_client::{
+            bundle::{Pin, Verified},
+            release::{self, Notice, Release},
+        };
+
+        use crate::client_pins::SchemaPins;
+
+        let provider = crate::built_in::files("heiko-issues").unwrap();
+        let (_, services) = public_exports(&provider).unwrap();
+        let layout = Files::from_paths(
+            &[
+                (
+                    "heiko.toml".into(),
+                    br#"name = "layout"
+version = "1.0.0"
+description = "Read an issue"
+[client]
+api = 1
+[client.imports.issue]
+service = "heiko-issues.issue_edit"
+version = 1
+queries = ["read"]
+"#
+                    .to_vec(),
+                ),
+                ("src/client.luau".into(), b"return {}".to_vec()),
+            ],
+            PLUGIN,
+        )
+        .unwrap();
+        let package = PackageId::new("layout");
+        let imports = &layout.manifest.client.as_ref().unwrap().imports;
+        let approvals = resolve(
+            &package,
+            &[],
+            &services,
+            &BTreeMap::new(),
+            imports.clone(),
+            &Resolutions::new(),
+        )
+        .unwrap();
+        let Resolution::Available(approved) = &approvals["issue"] else {
+            panic!("authorized read must resolve");
+        };
+        assert!(approved.commands.is_empty());
+        let mut broken = provider.public_contract().unwrap().unwrap().schema;
+        broken.0.get_mut("issue_edit").unwrap().commands.clear();
+        assert!(
+            broken.validate().is_err(),
+            "the full provider must declare the edit"
+        );
+
+        let archive = pack(&layout, &approvals, &[], &[]).unwrap();
+        let checked =
+            Verified::verify(&archive.bytes, &archive.digest).unwrap();
+        let Pin::Available(pin) = &checked.pins()["issue"] else {
+            panic!("expected verified pin");
+        };
+        assert_eq!(pin.as_ref(), &approved.public);
+        assert!(pin.commands.is_empty());
+
+        let root = tempfile::tempdir().unwrap();
+        let lock = root.path().join("heiko.client.lock.json");
+        let pins = SchemaPins::from_resolutions(&approvals);
+        pins.save(&lock, imports).unwrap();
+        assert_eq!(SchemaPins::load(&lock, imports).unwrap(), pins);
+
+        let services =
+            BTreeMap::from([("issue".into(), approved.public.clone())]);
+        let grants = release::required_grants(&services);
+        assert_eq!(grants.len(), 1);
+        assert_eq!(
+            grants[0].operation,
+            release::Operation::Query("read".into())
+        );
+        let notice = Notice {
+            format: release::FORMAT,
+            host: "desk".into(),
+            generation: 1u64.try_into().unwrap(),
+            package,
+            publisher: "owner".into(),
+            release: Release::Published {
+                digest: archive.digest,
+                bytes: archive.bytes.len() as u64,
+                api: heiko_ui_client::ApiVersion::V1,
+                services,
+                grants,
+            },
+        };
+        notice.validate("desk").unwrap();
+    }
+
+    #[test]
     fn client_bundle_reader_round_trips_the_real_producer() {
         let files = Files::from_paths(&fixture(), PLUGIN).unwrap();
         let contracts = contracts(&files, 50);

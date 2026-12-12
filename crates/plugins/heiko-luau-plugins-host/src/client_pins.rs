@@ -166,7 +166,7 @@ impl SchemaPins {
                     commands: pin.commands.clone(),
                 };
                 ServiceContract(BTreeMap::from([(name.to_owned(), service)]))
-                    .validate()
+                    .validate_pin()
                     .map_err(|error| format!("{alias}: {error}"))?;
                 if !pin.fingerprints_match() {
                     return Err(format!(

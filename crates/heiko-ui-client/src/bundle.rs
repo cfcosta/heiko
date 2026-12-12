@@ -232,7 +232,7 @@ fn check_pins(
                         commands: pin.commands.clone(),
                     },
                 )]))
-                .validate()
+                .validate_pin()
                 .map_err(|error| format!("{alias}: {error}"))?;
             }
             _ => {

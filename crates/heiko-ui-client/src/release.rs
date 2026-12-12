@@ -158,7 +158,7 @@ impl Notice {
                         commands: pin.commands.clone(),
                     },
                 )]))
-                .validate()
+                .validate_pin()
                 .map_err(|error| format!("{alias}: {error}"))?;
             }
             if *grants != required_grants(services) {

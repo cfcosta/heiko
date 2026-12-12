@@ -363,6 +363,16 @@ impl ServiceContract {
     }
 
     pub fn validate(&self) -> Result<(), ContractError> {
+        self.validate_operations(false)
+    }
+
+    /// Validates the operations a client imported. A record read can use
+    /// the provider's edit revision even when this client cannot edit.
+    pub fn validate_pin(&self) -> Result<(), ContractError> {
+        self.validate_operations(true)
+    }
+
+    fn validate_operations(&self, subset: bool) -> Result<(), ContractError> {
         for (name, service) in &self.0 {
             check_identifier(name, name)?;
             for field in service.row.keys() {
@@ -380,14 +390,18 @@ impl ServiceContract {
             }
             for (query, result) in &service.queries {
                 if let QueryResult::Record(record) = &result.returns {
-                    if u32::from(result.limit) != 1
-                        || service.commands.get(&record.edit).is_none_or(
-                            |edit| {
-                                edit.handler != CommandHandler::Transaction
-                                    || edit.row_revision != RowRevision::Project
-                            },
-                        )
-                    {
+                    check_identifier(
+                        &record.edit,
+                        &format!("{name}.queries.{query}.returns.record.edit"),
+                    )?;
+                    let edit_is_valid = service
+                        .commands
+                        .get(&record.edit)
+                        .map_or(subset, |edit| {
+                            edit.handler == CommandHandler::Transaction
+                                && edit.row_revision == RowRevision::Project
+                        });
+                    if u32::from(result.limit) != 1 || !edit_is_valid {
                         return Err(ContractError {
                             path: format!("{name}.queries.{query}"),
                             message: "a record read requires limit one and a declared project edit".to_owned(),
