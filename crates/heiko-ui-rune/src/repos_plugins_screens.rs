@@ -20,10 +20,12 @@ use crate::{
     state::{PluginEntry, RuneShellState, ShellAction, ShellLayout},
 };
 
-fn plugin_card(plugin: &PluginEntry, p: &Palette, t: &Theme) -> El {
-    let open_name = plugin.name.clone();
-    let toggle_name = plugin.name.clone();
-    let is_luau = plugin.is_luau;
+fn plugin_card(
+    plugin: &PluginEntry,
+    workspace_backed: bool,
+    p: &Palette,
+    t: &Theme,
+) -> El {
     let accent = p
         .roles
         .plugin_with(&plugin.name, plugin.accent)
@@ -35,43 +37,11 @@ fn plugin_card(plugin: &PluginEntry, p: &Palette, t: &Theme) -> El {
         (_, None) => plugin.summary.clone(),
     };
 
-    let open_area = col()
+    let mut open_area = col()
         .key(format!("plugin-{}", plugin.name))
-        .role("button")
-        .label(plugin.name.clone())
-        .focusable(true)
         .grow(1.0)
         .min_w(0.0)
         .gap(sp(0.5))
-        .cursor(Cursor::Pointer)
-        .on_press(move |state: &mut RuneShellState| {
-            if state.workspace_backed {
-                if is_luau {
-                    let mut params = BTreeMap::new();
-                    params.insert(
-                        heiko_ui_plugin::ENTRY.to_owned(),
-                        open_name.clone(),
-                    );
-                    state.navigate_workspace(Route::Plugin {
-                        plugin: "heiko-luau-plugins".to_owned(),
-                        page: "luau-plugins".to_owned(),
-                        params,
-                    });
-                    return;
-                }
-                if let Some(erased) = registry().get(&open_name)
-                    && let Some(first_page) = erased.pages().first()
-                {
-                    state.navigate_workspace(Route::Plugin {
-                        plugin: open_name.clone(),
-                        page: first_page.name.to_owned(),
-                        params: Default::default(),
-                    });
-                    return;
-                }
-            }
-            state.apply(ShellAction::TogglePlugin(open_name.clone()));
-        })
         .child(
             text(&plugin.name)
                 .font(text_style(Type::NAME))
@@ -85,11 +55,39 @@ fn plugin_card(plugin: &PluginEntry, p: &Palette, t: &Theme) -> El {
                 .wrap(),
         );
 
-    let toggle_pill = row()
-        .key(format!("plugin-toggle-{}", plugin.name))
-        .role("button")
-        .label(status_label)
-        .focusable(true)
+    let page = if !workspace_backed {
+        None
+    } else if plugin.is_luau {
+        Some(Route::Plugin {
+            plugin: "heiko-luau-plugins".to_owned(),
+            page: "luau-plugins".to_owned(),
+            params: BTreeMap::from([(
+                heiko_ui_plugin::ENTRY.to_owned(),
+                plugin.name.clone(),
+            )]),
+        })
+    } else {
+        registry()
+            .get(&plugin.name)
+            .and_then(|entry| entry.pages().first().map(|page| page.name))
+            .map(|page| Route::Plugin {
+                plugin: plugin.name.clone(),
+                page: page.to_owned(),
+                params: Default::default(),
+            })
+    };
+    if let Some(page) = page {
+        open_area = open_area
+            .role("button")
+            .label(plugin.name.clone())
+            .focusable(true)
+            .cursor(Cursor::Pointer)
+            .on_press(move |state: &mut RuneShellState| {
+                state.navigate_workspace(page.clone());
+            });
+    }
+
+    let mut status = row()
         .center()
         .h(size::PILL)
         .min_w(sp(9.0))
@@ -104,16 +102,29 @@ fn plugin_card(plugin: &PluginEntry, p: &Palette, t: &Theme) -> El {
                 t.border_strong
             },
         )
-        .hover_fill(t.raised)
-        .cursor(Cursor::Pointer)
-        .on_press(move |state: &mut RuneShellState| {
-            state.apply(ShellAction::TogglePlugin(toggle_name.clone()));
-        })
         .child(
             text(status_label)
                 .font(text_style(Type::COUNT))
                 .color(if plugin.enabled { t.green } else { t.dim }),
         );
+    if plugin.is_luau {
+        let name = plugin.name.clone();
+        status = status
+            .key(format!("plugin-toggle-{}", plugin.name))
+            .role("button")
+            .label(status_label)
+            .focusable(true)
+            .hover_fill(t.raised)
+            .cursor(Cursor::Pointer)
+            .on_press(move |state: &mut RuneShellState| {
+                state.apply(ShellAction::TogglePlugin(name.clone()));
+            });
+    } else {
+        status = status
+            .key(format!("plugin-status-{}", plugin.name))
+            .role("text")
+            .label(status_label);
+    }
 
     row()
         .w_full()
@@ -128,7 +139,7 @@ fn plugin_card(plugin: &PluginEntry, p: &Palette, t: &Theme) -> El {
         .fill(t.card)
         .border(size::LINE, t.border)
         .child(open_area)
-        .child(toggle_pill)
+        .child(status)
 }
 
 pub(crate) fn plugins_screen(
@@ -145,7 +156,7 @@ pub(crate) fn plugins_screen(
     if has_rust && has_luau {
         rows = rows.child(pieces::sub_heading("Built-in", t));
         for plugin in s.plugins.iter().filter(|plugin| !plugin.is_luau) {
-            rows = rows.child(plugin_card(plugin, &p, t));
+            rows = rows.child(plugin_card(plugin, s.workspace_backed, &p, t));
         }
         rows = rows.child(
             row()
@@ -154,11 +165,11 @@ pub(crate) fn plugins_screen(
                 .child(pieces::sub_heading("Luau plugins", t)),
         );
         for plugin in s.plugins.iter().filter(|plugin| plugin.is_luau) {
-            rows = rows.child(plugin_card(plugin, &p, t));
+            rows = rows.child(plugin_card(plugin, s.workspace_backed, &p, t));
         }
     } else {
         for plugin in &s.plugins {
-            rows = rows.child(plugin_card(plugin, &p, t));
+            rows = rows.child(plugin_card(plugin, s.workspace_backed, &p, t));
         }
     }
 

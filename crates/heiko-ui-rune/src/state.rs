@@ -2515,19 +2515,17 @@ impl RuneShellState {
                 self.composer_popover.close();
             }
             ShellAction::TogglePlugin(plugin_name) => {
-                let mut luau_toggle: Option<(String, bool)> = None;
-                if let Some(plugin) =
-                    self.plugins.iter_mut().find(|p| p.name == plugin_name)
-                {
-                    plugin.enabled = !plugin.enabled;
-                    if plugin.is_luau {
-                        luau_toggle =
-                            Some((plugin.name.clone(), plugin.enabled));
-                    }
-                }
-                if let Some((name, enabled)) = luau_toggle
-                    && self.workspace_backed
-                {
+                let Some(plugin) = self
+                    .plugins
+                    .iter_mut()
+                    .find(|p| p.name == plugin_name && p.is_luau)
+                else {
+                    return;
+                };
+                plugin.enabled = !plugin.enabled;
+                let enabled = plugin.enabled;
+                if self.workspace_backed {
+                    let name = plugin_name;
                     if heiko_ui_state::plugins::registry()
                         .get("heiko-luau-plugins")
                         .is_some()
