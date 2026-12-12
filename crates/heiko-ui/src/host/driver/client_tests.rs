@@ -469,3 +469,145 @@ fn client_local_driver_recovers_a_lost_answer_and_resends_the_exact_operation()
         );
     });
 }
+
+#[test]
+fn client_authenticated_origin_mirror_checks_delivery_and_ignores_claimed_identity()
+ {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    use heiko_crdt::canonical;
+    use heiko_ui_plugin::app::{
+        App,
+        ClientDelivery,
+        ClientOrigin,
+        ClientRequest,
+        ClientUp,
+        Commit,
+    };
+
+    use crate::mirror::{Ask, Mirror, RemoteClientService};
+
+    let (mirror, mut window) = Mirror::new();
+    let (fixture_origin, pin) = fixture();
+    let frozen = operation(&key(&fixture_origin, &pin), &pin, "invoice");
+    let command = ClientRequest::Command {
+        package: fixture_origin.package.clone(),
+        frozen: frozen.bytes().to_vec(),
+    };
+    let delivered = ClientDelivery {
+        replica: "phone-replica".into(),
+        counter: 71,
+    };
+    let make = |pairing: &str, delivery, body, commit| ClientUp {
+        origin: ClientOrigin {
+            host: "paired-host".into(),
+            pairing: pairing.to_owned(),
+            connection: 34,
+        },
+        delivery,
+        body,
+        commit,
+        reply: Arc::new(|_, _| {
+            Box::pin(async { panic!("validation must not send a reply") })
+        }),
+    };
+
+    mirror.client_up(make(
+        "paired-a",
+        None,
+        canonical::encode(&command).unwrap(),
+        Commit::noop(),
+    ));
+    assert!(
+        window.asked.try_recv().is_err(),
+        "ephemeral command escaped the boundary"
+    );
+
+    let calls = Arc::new(AtomicUsize::new(0));
+    let record = calls.clone();
+    mirror.client_up(make(
+        "paired-a",
+        Some(delivered.clone()),
+        canonical::encode(&command).unwrap(),
+        Commit::new(move |ok| {
+            record.store(if ok { 1 } else { 2 }, Ordering::SeqCst)
+        }),
+    ));
+    let Ask::ClientService(command) = window.asked.try_recv().unwrap() else {
+        panic!("expected a trusted service command");
+    };
+    assert_eq!(
+        command.origin,
+        Origin {
+            host: "paired-host".into(),
+            principal: "paired-a".into(),
+            package: fixture_origin.package.clone(),
+        }
+    );
+    assert_eq!(command.connection, 34);
+    assert_eq!(command.delivery, Some(delivered.clone()));
+    let RemoteClientService::Command(scoped) = command.request else {
+        panic!("expected a frozen command");
+    };
+    assert_eq!(scoped.bytes(), frozen.bytes());
+    assert_eq!(calls.load(Ordering::SeqCst), 0);
+    drop(command.commit);
+    assert_eq!(
+        calls.load(Ordering::SeqCst),
+        2,
+        "unhandled commands reject transport delivery"
+    );
+
+    let request = ClientRequest::Lookup {
+        correlation: 7,
+        package: fixture_origin.package.clone(),
+        project: "garden".into(),
+        operation: frozen.request().id,
+    };
+    let body = canonical::encode(&request).unwrap();
+    mirror.client_up(make(
+        "paired-b",
+        Some(delivered),
+        body.clone(),
+        Commit::noop(),
+    ));
+    assert!(
+        window.asked.try_recv().is_err(),
+        "durable read bypassed the ephemeral path"
+    );
+    let forged = canonical::encode(&json!({
+        "lookup": {
+            "correlation": 7,
+            "package": "layout",
+            "project": "garden",
+            "operation": frozen.request().id,
+            "principal": "paired-a",
+        }
+    }))
+    .unwrap();
+    mirror.client_up(make("paired-b", None, forged, Commit::noop()));
+    assert!(
+        window.asked.try_recv().is_err(),
+        "claimed identity survived decoding"
+    );
+
+    for pairing in ["paired-a", "paired-b"] {
+        mirror.client_up(make(pairing, None, body.clone(), Commit::noop()));
+        let Ask::ClientService(lookup) = window.asked.try_recv().unwrap()
+        else {
+            panic!("expected a trusted service lookup");
+        };
+        assert_eq!(lookup.origin.principal, pairing);
+        let RemoteClientService::Lookup {
+            correlation,
+            project,
+            operation,
+        } = lookup.request
+        else {
+            panic!("expected a read-only status lookup");
+        };
+        assert_eq!(correlation, 7);
+        assert_eq!(project, "garden");
+        assert_eq!(operation, frozen.request().id);
+    }
+}

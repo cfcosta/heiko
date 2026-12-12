@@ -28,7 +28,15 @@ use heiko_remote::{
     SystemClock,
     devices::SECRET_LIFETIME,
 };
-use heiko_ui_plugin::app::{App, Feed, Up};
+use heiko_ui_plugin::app::{
+    App,
+    ClientDelivery,
+    ClientOrigin,
+    ClientReplyError,
+    ClientUp,
+    Feed,
+    Up,
+};
 use serde::{Deserialize, Serialize};
 use tokio::{runtime::Handle, sync::mpsc, task::JoinHandle};
 
@@ -469,7 +477,11 @@ impl Phones {
                 }));
             }
             ServerEvent::Up {
-                dot, device, body, ..
+                conn,
+                dot,
+                device,
+                body,
+                client,
             } => {
                 let commit = match dot {
                     Some(dot) => {
@@ -484,6 +496,35 @@ impl Phones {
                     }
                     None => heiko_ui_plugin::app::Commit::noop(),
                 };
+                if let Some(target) = client {
+                    let reply_server = server.clone();
+                    window.client_up(ClientUp {
+                        origin: ClientOrigin {
+                            host: server.host_id().to_string(),
+                            pairing: device.id,
+                            connection: conn.0,
+                        },
+                        delivery: dot.map(|dot| ClientDelivery {
+                            replica: dot.replica.to_string(),
+                            counter: dot.counter,
+                        }),
+                        body: body.into_vec(),
+                        commit,
+                        reply: Arc::new(move |correlation, body| {
+                            let server = reply_server.clone();
+                            let target = target.clone();
+                            Box::pin(async move {
+                                server.send_client_reply(target, correlation, Payload::new(body)).await
+                                    .map_err(|failure| match failure {
+                                        heiko_remote::ClientReplyError::Unavailable => ClientReplyError::Unavailable,
+                                        heiko_remote::ClientReplyError::TooLarge { size, limit } =>
+                                            ClientReplyError::TooLarge { size, limit },
+                                    })
+                            })
+                        }),
+                    });
+                    return;
+                }
                 if let Up::Renamed { name, commit } =
                     window.up(&device.id, body.into_vec(), commit)
                 {
@@ -897,6 +938,189 @@ mod tests {
         }
 
         fn left(&self, _device: &str) {}
+    }
+
+    struct ObservedApp {
+        trusted: mpsc::UnboundedSender<ClientUp>,
+    }
+
+    impl App for ObservedApp {
+        fn mirror(&self, _sink: Option<heiko_ui_plugin::app::Sink>) {}
+        fn snapshot(&self, reply: heiko_ui_plugin::app::Reply) {
+            reply(Vec::new());
+        }
+        fn up(
+            &self,
+            _device: &str,
+            _body: Vec<u8>,
+            commit: heiko_ui_plugin::app::Commit,
+        ) -> Up {
+            commit.confirm();
+            Up::Taken
+        }
+        fn client_up(&self, request: ClientUp) {
+            let _ = self.trusted.send(request);
+        }
+        fn left(&self, _device: &str) {}
+    }
+
+    #[test]
+    fn client_authenticated_origin_follows_the_pairing_and_confirms_the_exact_dot()
+     {
+        use std::time::Duration;
+
+        use heiko_remote::{Down, ReplicaId, client, wire};
+
+        let directory = tempfile::tempdir().unwrap();
+        heiko_testing::block_on_io(async {
+            let (trusted, mut window) = mpsc::unbounded_channel();
+            let notify = Arc::new(tokio::sync::Notify::new());
+            let changed = notify.clone();
+            let phones = Phones::open(
+                directory.path().to_owned(),
+                Arc::new(ObservedApp { trusted }),
+                Arc::new(move || changed.notify_waiters()),
+            )
+            .await;
+            phones
+                .act(Act::Listen {
+                    ip: "127.0.0.1".into(),
+                    port: 0,
+                })
+                .await;
+            phones.act(Act::Allow { allow: true }).await;
+            let address = wait_for_listening(&phones, &notify).await;
+            let server = phones.state().server.clone().unwrap();
+            let replica = ReplicaId::random();
+            let code = server.pairing_code(address.clone());
+            let (mut phone, pairing) = client::pair(
+                &address,
+                code.fingerprint,
+                &code.secret,
+                "phone",
+                replica,
+            )
+            .await
+            .unwrap();
+            assert!(matches!(
+                phone.recv().await.unwrap(),
+                Some(Down::Snapshot { .. })
+            ));
+            let forged = Payload::encode_wire(&serde_json::json!({
+                "command": {
+                    "package": "layout",
+                    "frozen": [7],
+                    "principal": "someone-else",
+                    "host": "different-host"
+                }
+            }))
+            .unwrap();
+            let command = wire::Up::Client {
+                id: Some(1),
+                body: forged.clone(),
+            };
+            phone.sender().send(command.clone()).unwrap();
+            let seen =
+                tokio::time::timeout(Duration::from_secs(5), window.recv())
+                    .await
+                    .unwrap()
+                    .unwrap();
+            assert_eq!(seen.origin.host, server.host_id().to_string());
+            assert_eq!(seen.origin.pairing, pairing.device);
+            assert_eq!(seen.body, forged.into_vec());
+            assert_eq!(
+                seen.delivery,
+                Some(ClientDelivery {
+                    replica: replica.to_string(),
+                    counter: 1
+                })
+            );
+            let exact = heiko_remote::Dot::new(replica, 1);
+            assert!(
+                !server.executed_for_device(&pairing.device).contains(exact)
+            );
+            seen.commit.confirm();
+            assert_eq!(phone.recv().await.unwrap(), Some(Down::Ack { up: 1 }));
+            let executed = server.executed_for_device(&pairing.device);
+            assert!(executed.contains(exact));
+            assert!(!executed.contains(heiko_remote::Dot::new(replica, 2)));
+            phone.sender().send(command).unwrap();
+            assert_eq!(phone.recv().await.unwrap(), Some(Down::Ack { up: 1 }));
+            assert!(
+                window.try_recv().is_err(),
+                "a replay redispatched to the app"
+            );
+            drop(phone);
+
+            let lookup = wire::Up::Client {
+                id: None,
+                body: Payload::encode_wire(&serde_json::json!({
+                    "lookup": {
+                        "package": "layout",
+                        "project": "sample",
+                        "operation": "01234567-89ab-cdef-0123-456789abcdef",
+                        "correlation": 12
+                    }
+                }))
+                .unwrap(),
+            };
+            let mut resumed =
+                client::resume(&pairing, replica, None).await.unwrap();
+            assert!(matches!(
+                resumed.recv().await.unwrap(),
+                Some(Down::Snapshot { .. })
+            ));
+            resumed.sender().send(lookup.clone()).unwrap();
+            let read =
+                tokio::time::timeout(Duration::from_secs(5), window.recv())
+                    .await
+                    .unwrap()
+                    .unwrap();
+            assert_eq!(read.origin.host, seen.origin.host);
+            assert_eq!(read.origin.pairing, seen.origin.pairing);
+            assert_ne!(read.origin.connection, seen.origin.connection);
+            assert_eq!(read.delivery, None);
+            assert_eq!(read.body, lookup.body().clone().into_vec());
+            let answer = vec![9];
+            (read.reply)(12, answer.clone()).await.unwrap();
+            assert_eq!(
+                resumed.recv().await.unwrap(),
+                Some(Down::ClientReply {
+                    correlation: 12,
+                    body: Payload::new(answer),
+                })
+            );
+
+            assert!(server.revoke(&pairing.device).await.unwrap());
+            let code = server.pairing_code(address.clone());
+            let (mut replacement, new_pairing) = client::pair(
+                &address,
+                code.fingerprint,
+                &code.secret,
+                "phone",
+                replica,
+            )
+            .await
+            .unwrap();
+            assert!(matches!(
+                replacement.recv().await.unwrap(),
+                Some(Down::Snapshot { .. })
+            ));
+            replacement.sender().send(lookup).unwrap();
+            let new_read =
+                tokio::time::timeout(Duration::from_secs(5), window.recv())
+                    .await
+                    .unwrap()
+                    .unwrap();
+            assert_eq!(new_read.origin.host, seen.origin.host);
+            assert_eq!(new_read.origin.pairing, new_pairing.device);
+            assert_ne!(new_read.origin.pairing, seen.origin.pairing);
+            assert_eq!(
+                (read.reply)(12, vec![1]).await,
+                Err(ClientReplyError::Unavailable)
+            );
+            phones.stop();
+        });
     }
 
     async fn wait_for_listening(

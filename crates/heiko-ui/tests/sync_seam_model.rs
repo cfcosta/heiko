@@ -840,6 +840,9 @@ impl SyncSeamHarness {
             Up::Ephemeral { body } => {
                 self.server.ephemeral(conn, body, &self.devices)
             }
+            Up::Client { id, body } => {
+                self.server.client_up(conn, id, body, &self.devices)
+            }
         };
         self.dispatch_server_actions(actions);
         true

@@ -85,6 +85,8 @@ pub enum ServerEvent {
         dot: Option<Dot>,
         device: Device,
         body: Payload,
+        /// Present only for traffic classified at the authenticated wire seam.
+        client: Option<ClientReplyTarget>,
     },
     /// A phone paired, connected, was renamed or revoked.
     DevicesChanged(Vec<Device>),
@@ -544,6 +546,37 @@ impl ServerCore {
         body: Payload,
         devices: &Devices,
     ) -> Vec<ServerAction> {
+        self.up_with(conn, up, body, devices, None)
+    }
+
+    pub fn client_up(
+        &mut self,
+        conn: ConnId,
+        up: Option<u64>,
+        body: Payload,
+        devices: &Devices,
+    ) -> Vec<ServerAction> {
+        let Some(entry) = self.conns.get(&conn) else {
+            return Vec::new();
+        };
+        let Ok(target) = self.client_reply_target(conn, &entry.device, devices)
+        else {
+            return Vec::new();
+        };
+        match up {
+            Some(id) => self.up_with(conn, id, body, devices, Some(target)),
+            None => self.ephemeral_with(conn, body, devices, Some(target)),
+        }
+    }
+
+    fn up_with(
+        &mut self,
+        conn: ConnId,
+        up: u64,
+        body: Payload,
+        devices: &Devices,
+        client: Option<ClientReplyTarget>,
+    ) -> Vec<ServerAction> {
         let Some(CoreConn {
             device: id,
             replica,
@@ -576,6 +609,7 @@ impl ServerCore {
             dot: Some(dot),
             device,
             body,
+            client,
         })]
     }
 
@@ -631,6 +665,16 @@ impl ServerCore {
         body: Payload,
         devices: &Devices,
     ) -> Vec<ServerAction> {
+        self.ephemeral_with(conn, body, devices, None)
+    }
+
+    fn ephemeral_with(
+        &self,
+        conn: ConnId,
+        body: Payload,
+        devices: &Devices,
+        client: Option<ClientReplyTarget>,
+    ) -> Vec<ServerAction> {
         let Some(CoreConn { device: id, .. }) = self.conns.get(&conn) else {
             return Vec::new();
         };
@@ -642,6 +686,7 @@ impl ServerCore {
             dot: None,
             device,
             body,
+            client,
         })]
     }
 

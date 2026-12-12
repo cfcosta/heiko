@@ -19,8 +19,21 @@ use heiko_crdt::{
     dot::{DotContext, HlcClock},
     merkle::RootDigest,
 };
+use heiko_ui_client::operation::{Frozen, OperationId};
 use heiko_ui_plugin::{
-    app::{App, Commit, ExecutedLookup, Reply, Sink, Up},
+    app::{
+        App,
+        ClientDelivery,
+        ClientReply,
+        ClientRequest,
+        ClientUp,
+        Commit,
+        ExecutedLookup,
+        Reply,
+        Sink,
+        Up,
+    },
+    client_services::Origin,
     wire::{Built, ViewKey},
 };
 use heiko_ui_state::{
@@ -48,6 +61,7 @@ pub(crate) enum Ask {
     Mirrored(Option<Sink>),
     ExecutedLookup(Option<ExecutedLookup>),
     Snapshot(Reply),
+    ClientService(RemoteClientRequest),
     Event {
         device: String,
         event: WorkspaceEvent,
@@ -82,6 +96,68 @@ pub(crate) enum Ask {
     },
     Seen(String),
     Left(String),
+}
+
+pub struct RemoteClientRequest {
+    pub origin: Origin,
+    pub connection: u64,
+    pub delivery: Option<ClientDelivery>,
+    pub request: RemoteClientService,
+    pub commit: Commit,
+    pub reply: ClientReply,
+}
+
+pub enum RemoteClientService {
+    Command(Frozen),
+    Lookup {
+        correlation: u64,
+        project: String,
+        operation: OperationId,
+    },
+}
+
+impl RemoteClientRequest {
+    fn decode(up: ClientUp) -> Option<Self> {
+        let (package, request) =
+            match canonical::decode::<ClientRequest>(&up.body).ok()? {
+                ClientRequest::Command { package, frozen }
+                    if up.delivery.is_some() =>
+                {
+                    (
+                        package,
+                        RemoteClientService::Command(
+                            Frozen::decode(&frozen).ok()?,
+                        ),
+                    )
+                }
+                ClientRequest::Lookup {
+                    correlation,
+                    package,
+                    project,
+                    operation,
+                } if up.delivery.is_none() => (
+                    package,
+                    RemoteClientService::Lookup {
+                        correlation,
+                        project,
+                        operation,
+                    },
+                ),
+                _ => return None,
+            };
+        Some(Self {
+            origin: Origin {
+                host: up.origin.host,
+                principal: up.origin.pairing,
+                package,
+            },
+            connection: up.origin.connection,
+            delivery: up.delivery,
+            request,
+            commit: up.commit,
+            reply: up.reply,
+        })
+    }
 }
 
 /// The window's half of a [`Mirror`]: what it was asked, and where what
@@ -179,6 +255,12 @@ impl App for Mirror {
 
     fn left(&self, device: &str) {
         self.ask(Ask::Left(device.to_owned()));
+    }
+
+    fn client_up(&self, up: ClientUp) {
+        if let Some(request) = RemoteClientRequest::decode(up) {
+            self.ask(Ask::ClientService(request));
+        }
     }
 }
 
@@ -333,6 +415,8 @@ pub struct MirrorStep {
     /// Workspace events (with optional durability [`Commit`] handles) to
     /// forward to the host driver.
     pub events: Vec<(WorkspaceEvent, Option<Commit>)>,
+    /// A service request whose origin came from the authenticated carrier.
+    pub client_service: Option<RemoteClientRequest>,
 }
 
 /// Pure, toolkit-free, Tokio-free reactor unifying phone mirroring across
@@ -703,6 +787,7 @@ impl MirrorReactor {
                 let bytes = self.snapshot(target.synced());
                 step.snapshot = Some((reply, bytes));
             }
+            Ask::ClientService(request) => step.client_service = Some(request),
             Ask::Seen(device) => self.phones.see(&device),
             Ask::Event {
                 device,

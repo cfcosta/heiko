@@ -7,6 +7,9 @@
 
 use std::sync::Arc;
 
+use heiko_ui_client::{PackageId, operation::OperationId};
+use serde::{Deserialize, Serialize};
+
 /// One pre-encoded binary CBOR body for phones: what the window applied, or
 /// an answer to a phone's request.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -99,6 +102,64 @@ pub enum Up {
     Renamed { name: String, commit: Commit },
 }
 
+/// Identity assigned to negotiated traffic by the authenticated carrier.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ClientOrigin {
+    pub host: String,
+    pub pairing: String,
+    pub connection: u64,
+}
+
+/// The carrier's durable delivery identifier. It is independent of the
+/// operation ID in the request body.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ClientDelivery {
+    pub replica: String,
+    pub counter: u64,
+}
+
+/// The carrier can send through only the connection which accepted the request.
+pub type ClientReply = Arc<
+    dyn Fn(
+            u64,
+            Vec<u8>,
+        ) -> futures_util::future::BoxFuture<
+            'static,
+            Result<(), ClientReplyError>,
+        > + Send
+        + Sync,
+>;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ClientReplyError {
+    Unavailable,
+    TooLarge { size: usize, limit: usize },
+}
+
+/// The service body carries no host or pairing identity.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "snake_case")]
+pub enum ClientRequest {
+    Command {
+        package: PackageId,
+        frozen: Vec<u8>,
+    },
+    Lookup {
+        correlation: u64,
+        package: PackageId,
+        project: String,
+        operation: OperationId,
+    },
+}
+
+pub struct ClientUp {
+    pub origin: ClientOrigin,
+    pub delivery: Option<ClientDelivery>,
+    pub body: Vec<u8>,
+    pub commit: Commit,
+    pub reply: ClientReply,
+}
+
 /// The computer's window, as a plugin that carries it to phones sees it.
 pub trait App: Send + Sync {
     /// Sends what the window applies, and its answers to phones, to
@@ -118,6 +179,10 @@ pub trait App: Send + Sync {
     /// [`Commit`] handle that must be confirmed only once the change is
     /// durably recoverable on the host.
     fn up(&self, device: &str, body: Vec<u8>, commit: Commit) -> Up;
+
+    /// Receives an authenticated service request. Dropping an unhandled
+    /// command rejects durable delivery through its commit handle.
+    fn client_up(&self, _request: ClientUp) {}
 
     /// The phone `device` left: nothing is built for it any more.
     fn left(&self, device: &str);

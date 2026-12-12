@@ -422,8 +422,19 @@ impl ChunkReassembler {
 /// `Outbox` and `phones.cbor` `fsync`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Up {
-    Up { id: u64, body: Payload },
-    Ephemeral { body: Payload },
+    Up {
+        id: u64,
+        body: Payload,
+    },
+    Ephemeral {
+        body: Payload,
+    },
+    /// Traffic for a negotiated client service connection. Mutations
+    /// carry a durable delivery number. Reads are retried on demand.
+    Client {
+        id: Option<u64>,
+        body: Payload,
+    },
 }
 
 impl Up {
@@ -431,18 +442,23 @@ impl Up {
         match self {
             Self::Up { id, .. } => Some(*id),
             Self::Ephemeral { .. } => None,
+            Self::Client { id, .. } => *id,
         }
     }
 
     pub fn body(&self) -> &Payload {
         match self {
-            Self::Up { body, .. } | Self::Ephemeral { body } => body,
+            Self::Up { body, .. }
+            | Self::Ephemeral { body }
+            | Self::Client { body, .. } => body,
         }
     }
 
     pub fn into_body(self) -> Payload {
         match self {
-            Self::Up { body, .. } | Self::Ephemeral { body } => body,
+            Self::Up { body, .. }
+            | Self::Ephemeral { body }
+            | Self::Client { body, .. } => body,
         }
     }
 }

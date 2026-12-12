@@ -360,6 +360,11 @@ enum Command {
         conn: ConnId,
         body: Payload,
     },
+    ClientUp {
+        conn: ConnId,
+        id: Option<u64>,
+        body: Payload,
+    },
     Closed(ConnId),
 }
 
@@ -445,6 +450,13 @@ impl State {
                     let actions = {
                         let devices = self.devices.lock();
                         self.core.ephemeral(conn, body, &devices)
+                    };
+                    self.dispatch(actions);
+                }
+                Command::ClientUp { conn, id, body } => {
+                    let actions = {
+                        let devices = self.devices.lock();
+                        self.core.client_up(conn, id, body, &devices)
                     };
                     self.dispatch(actions);
                 }
@@ -886,6 +898,10 @@ async fn serve(
                         Ok(Up::Ephemeral { body }) => {
                             let _ =
                                 commands.send(Command::Ephemeral { conn, body });
+                        }
+                        Ok(Up::Client { id, body }) => {
+                            let _ =
+                                commands.send(Command::ClientUp { conn, id, body });
                         }
                         Err(error) => {
                             eprintln!(
