@@ -308,6 +308,183 @@ fn projection_error(error: impl std::fmt::Display) -> Error {
     Error::Projection(error.to_string())
 }
 
+/// A request configured on the trusted host for a project that may be
+/// shared with all paired devices. Remote query handlers keep using
+/// `query_client_graph` directly and never configure a broadcast.
+#[derive(Clone)]
+pub struct SharedRequest {
+    pub author: Caller,
+    pub call: Call,
+    pub access_revision: std::num::NonZeroU64,
+}
+
+#[derive(Clone)]
+pub(super) struct SharedEntry {
+    request: SharedRequest,
+    id: uuid::Uuid,
+    last: Option<heiko_ui_client::graph::shared::Published>,
+}
+
+impl Registry {
+    pub fn configure_shared_graph(
+        &self,
+        project: &str,
+        request: Option<SharedRequest>,
+    ) -> Result<(), Error> {
+        let accepted = request
+            .map(|request| {
+                let item = &request.call;
+                if item.project != project {
+                    return Err(Error::InvalidArguments);
+                }
+                self.with_authorized(
+                    &request.author,
+                    item,
+                    None,
+                    |authorized| {
+                        let Operation::Query(method) = &item.operation else {
+                            return Err(Error::InvalidArguments);
+                        };
+                        if !matches!(
+                            authorized.service.schema.queries[method].returns,
+                            QueryResult::Graph(_)
+                        ) {
+                            return Err(Error::InvalidArguments);
+                        }
+                        arguments(&item.arguments)?;
+                        Ok(())
+                    },
+                )
+                .map_err(Error::Refused)??;
+                Ok(SharedEntry {
+                    request,
+                    id: uuid::Uuid::new_v4(),
+                    last: None,
+                })
+            })
+            .transpose()?;
+        let mut shared = self
+            .0
+            .shared_client_graphs
+            .write()
+            .expect("shared graph policy");
+        if let Some(mut accepted) = accepted {
+            if let Some(old) = shared.get(project) {
+                if old.request.access_revision
+                    > accepted.request.access_revision
+                {
+                    return Err(Error::InvalidArguments);
+                }
+                if old.request.access_revision
+                    == accepted.request.access_revision
+                {
+                    if old.request.author != accepted.request.author
+                        || old.request.call.pin != accepted.request.call.pin
+                        || old.request.call.operation
+                            != accepted.request.call.operation
+                    {
+                        return Err(Error::InvalidArguments);
+                    }
+                    accepted.last = old.last.clone();
+                }
+            }
+            shared.insert(project.to_owned(), accepted);
+        } else {
+            shared.remove(project);
+        }
+        drop(shared);
+        (self.0.refresh)();
+        Ok(())
+    }
+
+    pub(crate) async fn client_shared_graphs(
+        &self,
+        host: &str,
+    ) -> Vec<heiko_ui_client::graph::shared::Published> {
+        use heiko_ui_client::graph::shared::{Access, Published};
+
+        let requests = self
+            .0
+            .shared_client_graphs
+            .read()
+            .expect("shared graph policy")
+            .iter()
+            .filter(|(_, entry)| entry.request.author.host == host)
+            .map(|(project, entry)| {
+                (project.clone(), entry.id, entry.request.clone())
+            })
+            .collect::<Vec<_>>();
+        let mut output = Vec::new();
+        for (project, id, request) in requests {
+            let call = &request.call;
+            let Ok(graph) = self
+                .query_client_graph(request.author.clone(), call.clone())
+                .await
+            else {
+                continue;
+            };
+            let Operation::Query(method) = &call.operation else {
+                continue;
+            };
+            let access = Access {
+                host: host.to_owned(),
+                project: project.clone(),
+                pin: call.pin.clone(),
+                method: method.clone(),
+                revision: request.access_revision,
+            };
+            let requested = call
+                .arguments
+                .get("epic")
+                .and_then(Value::as_str)
+                .map(RecordId::new);
+            let Ok(publication) =
+                self.with_authorized(&request.author, call, None, |_| {
+                    let mut shared = self
+                        .0
+                        .shared_client_graphs
+                        .write()
+                        .expect("shared graph policy");
+                    let entry = shared.get_mut(&project)?;
+                    if entry.id != id {
+                        return None;
+                    }
+                    if let Some(last) = &entry.last
+                        && last.requested() == requested.as_ref()
+                        && (last.graph() == &graph
+                            || source_revision(last.graph())
+                                > source_revision(&graph))
+                    {
+                        return Some(last.clone());
+                    }
+                    let generation = match &entry.last {
+                        Some(last) => last.generation().checked_add(1)?,
+                        None => std::num::NonZeroU64::MIN,
+                    };
+                    let published =
+                        Published::share(access, generation, requested, graph)
+                            .ok()?;
+                    entry.last = Some(published.clone());
+                    Some(published)
+                })
+            else {
+                continue;
+            };
+            output.extend(publication);
+        }
+        output
+    }
+}
+
+fn source_revision(graph: &GraphResult) -> Option<u64> {
+    match graph {
+        GraphResult::Complete { snapshot, .. }
+        | GraphResult::Incomplete { snapshot, .. } => {
+            snapshot.as_str().parse().ok()
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::{
@@ -717,5 +894,82 @@ return {
                 reason: Incomplete::Bounds
             },
         );
+    }
+
+    #[tokio::test]
+    async fn client_graph_replica_publication_excludes_private_port_results_and_checks_live_authority()
+     {
+        use heiko_ui_plugin::client_services::Read;
+
+        let (_root, registry, _, pin) = registry().await;
+        seed(&registry, "work", 17, &fixture()).await;
+        let mut private = fixture();
+        private.get_mut("A").unwrap()["title"] =
+            json!("PRIVATE_TARGETED_RESULT");
+        seed(&registry, "home", 42, &private).await;
+        let mut access = policy();
+        let mut grant = access.grants.iter().next().unwrap().clone();
+        grant.project = "home".into();
+        access.grants.insert(grant);
+        registry.set_client_service_policy(access);
+
+        let port = registry.client_service_port();
+        let read = |project: &str| Read {
+            project: project.into(),
+            pin: pin.clone(),
+            method: GRAPH.into(),
+            arguments: BTreeMap::from([(
+                "epic".into(),
+                FieldValue::String("E".into()),
+            )]),
+            cursor: None,
+        };
+        let targeted = port
+            .read_graph(caller("owner"), read("home"))
+            .await
+            .unwrap();
+        assert!(
+            serde_json::to_string(&targeted)
+                .unwrap()
+                .contains("PRIVATE_TARGETED_RESULT")
+        );
+        assert!(port.shared_graphs("desk".into()).await.is_empty());
+
+        let sharing = |epic: &str| SharedRequest {
+            author: caller("owner"),
+            call: query(&pin, "work", epic),
+            access_revision: std::num::NonZeroU64::MIN,
+        };
+        registry
+            .configure_shared_graph("work", Some(sharing("E")))
+            .unwrap();
+        let public = port.shared_graphs("desk".into()).await;
+        assert_eq!(public.len(), 1);
+        assert_eq!(public[0].access().project, "work");
+        assert!(
+            !public[0]
+                .encode()
+                .unwrap()
+                .contains("PRIVATE_TARGETED_RESULT")
+        );
+        assert_eq!(
+            port.shared_graphs("desk".into()).await,
+            public,
+            "unchanged catalogs keep the same graph generation"
+        );
+        assert!(port.shared_graphs("other".into()).await.is_empty());
+
+        registry
+            .configure_shared_graph("work", Some(sharing("Z")))
+            .unwrap();
+        let switched = port.shared_graphs("desk".into()).await;
+        assert_eq!(switched.len(), 1);
+        assert_eq!(switched[0].requested().unwrap().as_str(), "Z");
+        assert!(switched[0].generation() > public[0].generation());
+
+        let mut withdrawn = policy();
+        withdrawn.grants.clear();
+        registry.set_client_service_policy(withdrawn);
+        assert!(port.shared_graphs("desk".into()).await.is_empty());
     }
 }

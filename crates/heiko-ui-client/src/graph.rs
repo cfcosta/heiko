@@ -1,5 +1,7 @@
 //! Bounded graph results have their own read projection and no row bindings.
 
+pub mod shared;
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};

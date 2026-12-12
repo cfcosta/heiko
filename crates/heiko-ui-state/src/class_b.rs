@@ -1171,6 +1171,11 @@ pub struct PersistedReplica {
         skip_serializing_if = "heiko_ui_client::release::NoticeHistory::is_empty"
     )]
     pub client_release: heiko_ui_client::release::NoticeHistory,
+    #[serde(
+        default,
+        skip_serializing_if = "crate::client_graph_replica::Replica::is_empty"
+    )]
+    pub client_graph: crate::client_graph_replica::Replica,
 }
 
 impl PersistedReplica {
@@ -1186,6 +1191,7 @@ impl PersistedReplica {
             synced,
             views,
             client_release: Default::default(),
+            client_graph: Default::default(),
         }
     }
 
@@ -1206,6 +1212,7 @@ impl PersistedReplica {
         };
         persisted.hlc = persisted.hlc.with_fresh_replica();
         persisted.client_release.validate();
+        persisted.client_graph.validate();
         Some(persisted)
     }
 
@@ -1348,6 +1355,7 @@ mod tests {
             synced,
             views,
             client_release: Default::default(),
+            client_graph: Default::default(),
         };
         persisted.store(dir.path()).unwrap();
         let loaded = PersistedReplica::load(dir.path()).unwrap();
@@ -1541,6 +1549,7 @@ mod tests {
             synced: synced_out,
             views: views_out,
             client_release: Default::default(),
+            client_graph: Default::default(),
         };
         persisted.store(dir.path()).unwrap();
         let loaded = PersistedReplica::load(dir.path()).unwrap();

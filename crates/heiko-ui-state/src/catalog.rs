@@ -119,6 +119,51 @@ impl Catalog {
         Some(notice)
     }
 
+    /// Adds only the host's explicitly shared projections. Project plugin
+    /// contributions cannot install values under this reserved key.
+    pub fn set_shared_client_graphs(
+        &mut self,
+        host: &str,
+        graphs: impl IntoIterator<Item = heiko_ui_client::graph::shared::Published>,
+    ) {
+        use heiko_ui_client::graph::shared::KEY;
+
+        for project in &mut self.projects {
+            project.plugins.remove(KEY);
+        }
+        for graph in graphs {
+            let access = graph.access();
+            let Some(project) = self.projects.iter_mut().find(|project| {
+                !project.hidden && project.id.as_str() == access.project
+            }) else {
+                continue;
+            };
+            if access.host == host
+                && let Ok(encoded) = graph.encode()
+            {
+                project
+                    .plugins
+                    .insert(KEY.into(), PluginValue::typed(encoded));
+            }
+        }
+    }
+
+    pub fn shared_client_graph(
+        &self,
+        project: &str,
+    ) -> Option<heiko_ui_client::graph::shared::Published> {
+        use heiko_ui_client::graph::shared::{KEY, Published};
+
+        let project = self
+            .projects
+            .iter()
+            .find(|item| !item.hidden && item.id.as_str() == project)?;
+        let value = project.plugins.get(KEY)?;
+        let encoded = value.json().as_str()?;
+        let graph = Published::decode(encoded).ok()?;
+        (graph.access().project == project.id.as_str()).then_some(graph)
+    }
+
     /// `plugin`'s settings in `scope`, a project's id: the project's own
     /// copy when it has one, else the value everywhere.
     pub fn settings_in(

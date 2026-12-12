@@ -590,6 +590,8 @@ pub struct HeadlessWorkspace {
     pub client_reads: crate::client_reads::Subscriptions,
     client_release: NoticeHistory,
     client_release_host: Option<ReplicaId>,
+    client_graph: crate::client_graph_replica::Replica,
+    client_graph_peer: Option<heiko_remote::outbox::ClientScope>,
     /// What every interface of one heiko shows alike.
     pub synced: Synced,
     /// Cached ADR 0046 plugin views replicated from the host (Class B `views`).
@@ -678,6 +680,8 @@ impl HeadlessWorkspace {
             client_reads: crate::client_reads::Subscriptions::default(),
             client_release: NoticeHistory::default(),
             client_release_host: None,
+            client_graph: crate::client_graph_replica::Replica::default(),
+            client_graph_peer: None,
             synced: Synced::default(),
             views: BTreeMap::new(),
             flows: RunFlows::default(),
@@ -804,7 +808,52 @@ impl HeadlessWorkspace {
             self.views.clone(),
         );
         replica.client_release = self.client_release.clone();
+        replica.client_graph = self.client_graph.clone();
         replica
+    }
+
+    pub fn bind_client_graph_peer(
+        &mut self,
+        peer: Option<heiko_remote::outbox::ClientScope>,
+    ) {
+        self.client_graph.retain_peer(peer.as_ref());
+        self.client_graph_peer = peer;
+    }
+
+    /// Sets the authority for the selected graph independently of its catalog values.
+    pub fn bind_client_graph_access(
+        &mut self,
+        access: Option<heiko_ui_client::graph::shared::Access>,
+    ) {
+        if let Some(peer) = &self.client_graph_peer {
+            self.client_graph.bind(peer, access);
+            self.observe_shared_client_graph();
+        }
+    }
+
+    pub fn client_graph_view(
+        &self,
+        epic: Option<&heiko_ui_client::RecordId>,
+        offline: bool,
+    ) -> crate::client_graph_replica::View<'_> {
+        if self.client_graph_peer.is_none() {
+            return crate::client_graph_replica::View::Waiting;
+        }
+        self.client_graph.view(epic, offline)
+    }
+
+    fn observe_shared_client_graph(&mut self) {
+        let Some(access) = self.client_graph.scope() else {
+            return;
+        };
+        match self.synced.catalog.shared_client_graph(&access.project) {
+            Some(graph) if graph.access() == access => {
+                self.client_graph.observe(graph);
+            }
+            Some(_) | None => {
+                self.client_graph.remove();
+            }
+        }
     }
 
     pub fn client_release(&self) -> Option<&Notice> {
@@ -843,8 +892,14 @@ impl HeadlessWorkspace {
             synced,
             views,
             mut client_release,
+            mut client_graph,
             ..
         } = replica;
+        client_graph.validate();
+        if let Some(peer) = &self.client_graph_peer {
+            client_graph.retain_peer(Some(peer));
+        }
+        self.client_graph = client_graph;
         client_release.validate();
         if let Some(host) = self.client_release_host {
             client_release.bind_host(&host.to_string());
@@ -891,6 +946,7 @@ impl HeadlessWorkspace {
         self.client_reads.forget_host();
         self.client_release = NoticeHistory::default();
         self.bind_client_release_host(self.client_release_host);
+        self.client_graph = Default::default();
         self.synced = Synced::default();
         self.flows = RunFlows::default();
         self.hlc = HlcClock::new(ReplicaId::random());
@@ -1268,6 +1324,7 @@ impl HeadlessWorkspace {
             HostUpdate::Setup(setup) => self.setup.update(setup.clone()),
             HostUpdate::Catalog(_) => {
                 self.observe_client_release();
+                self.observe_shared_client_graph();
                 // The query box starts from the store's sample, until
                 // typed in.
                 let typed = self.fields.query.text();
@@ -1285,6 +1342,7 @@ impl HeadlessWorkspace {
             }
             HostUpdate::Snapshot(_) => {
                 self.observe_client_release();
+                self.observe_shared_client_graph();
                 self.restore_projects();
                 for (project, snapshot) in &self.synced.project_workspaces {
                     events.extend(

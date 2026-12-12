@@ -74,6 +74,7 @@ pub struct Authorized<'a> {
 impl Registry {
     pub fn set_client_service_policy(&self, policy: Policy) {
         *self.0.client_service_policy.write().expect("not poisoned") = policy;
+        (self.0.refresh)();
     }
 
     pub fn reserve_client_service(

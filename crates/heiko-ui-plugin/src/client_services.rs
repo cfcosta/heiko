@@ -66,6 +66,23 @@ pub trait ClientServices: Send + Sync {
         Box::pin(async { Ok(None) })
     }
 
+    fn shared_graphs(
+        &self,
+        _host: String,
+    ) -> HostFuture<'_, Vec<heiko_ui_client::graph::shared::Published>> {
+        Box::pin(async { Vec::new() })
+    }
+
+    /// Reads a graph for this authorized caller only.
+    fn read_graph(
+        &self,
+        _origin: Origin,
+        _call: Read,
+    ) -> HostFuture<'_, Result<heiko_ui_client::graph::GraphResult, Error>>
+    {
+        Box::pin(async { Err(Error::Unavailable) })
+    }
+
     /// Resumes work durable at the previous shutdown.
     fn recover(&self) -> HostFuture<'_, Result<(), Error>> {
         Box::pin(async { Ok(()) })

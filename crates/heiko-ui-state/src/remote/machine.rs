@@ -1679,6 +1679,8 @@ impl RemoteMachine {
         let replica_to_restore =
             (!switched).then_some(persisted_replica).flatten();
         if let Some(mut replica) = replica_to_restore {
+            let peer = credentials.as_ref().map(ClientScope::from);
+            replica.client_graph.retain_peer(peer.as_ref());
             if let Some(credentials) = &credentials {
                 replica
                     .client_release

@@ -146,6 +146,7 @@ impl HeadlessWorkspace {
                     self.bind_client_release_host(
                         scope.as_ref().map(|scope| scope.host),
                     );
+                    self.bind_client_graph_peer(scope.clone());
                 }
                 RemoteApplied::of(ReplicaOutcome::Frontend(Box::new(out)))
             }

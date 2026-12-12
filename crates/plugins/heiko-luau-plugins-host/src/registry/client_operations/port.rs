@@ -56,6 +56,59 @@ impl ClientServices for Provider {
         })
     }
 
+    fn shared_graphs(
+        &self,
+        host: String,
+    ) -> HostFuture<'_, Vec<heiko_ui_client::graph::shared::Published>> {
+        Box::pin(async move {
+            match self.0.upgrade() {
+                Some(registry) => registry.client_shared_graphs(&host).await,
+                None => Vec::new(),
+            }
+        })
+    }
+
+    fn read_graph(
+        &self,
+        origin: Origin,
+        call: Read,
+    ) -> HostFuture<'_, Result<heiko_ui_client::graph::GraphResult, Error>>
+    {
+        Box::pin(async move {
+            use super::super::client_graph;
+
+            let registry = self.0.upgrade().ok_or(Error::Unavailable)?;
+            if call.cursor.is_some() {
+                return Err(Error::Invalid);
+            }
+            registry
+                .query_client_graph(
+                    origin,
+                    Call {
+                        project: call.project,
+                        pin: call.pin,
+                        operation: Operation::Query(call.method),
+                        arguments: serde_json::to_value(call.arguments)
+                            .expect("typed query"),
+                    },
+                )
+                .await
+                .map_err(|error| match error {
+                    client_graph::Error::Refused(
+                        Refusal::ProviderUnavailable
+                        | Refusal::ProviderDisabled,
+                    ) => Error::Unavailable,
+                    client_graph::Error::Refused(_) => Error::Denied,
+                    client_graph::Error::InvalidArguments
+                    | client_graph::Error::Projection(_) => Error::Invalid,
+                    client_graph::Error::Storage(_)
+                    | client_graph::Error::InvalidRecord { .. } => {
+                        Error::Storage
+                    }
+                })
+        })
+    }
+
     fn recover(&self) -> HostFuture<'_, Result<(), Error>> {
         Box::pin(async {
             let host = self.0.upgrade().ok_or(Error::Unavailable)?;
