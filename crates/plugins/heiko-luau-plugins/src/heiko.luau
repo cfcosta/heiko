@@ -7,6 +7,13 @@ local heiko = {}
 local ui = {}
 heiko.ui = ui
 
+-- The host registers this marker as a bounded, read-only records query.
+heiko.records = table.freeze({
+	list = function()
+		error("records.list is available through the client service port", 2)
+	end,
+})
+
 -- A plugin: its table, checked.
 function heiko.plugin(spec)
 	if type(spec) ~= "table" then

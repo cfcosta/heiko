@@ -17,6 +17,7 @@ pub mod chats;
 pub mod client_bundle;
 pub mod client_contract;
 pub mod client_import_graph;
+pub mod client_services;
 pub mod desktop;
 pub mod files;
 pub mod forms;

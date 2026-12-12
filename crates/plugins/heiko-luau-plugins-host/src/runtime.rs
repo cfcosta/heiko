@@ -1060,6 +1060,7 @@ pub struct Loaded {
     /// [`Files::digest`].
     pub digest: String,
     pub declaration: Declaration,
+    pub services: crate::client_services::Registered,
     pub(crate) modules: Arc<Modules>,
 }
 
@@ -1081,19 +1082,38 @@ pub async fn load(folder: &str, files: Files) -> Result<Loaded, String> {
             files.manifest.name
         ));
     }
+    let contract = files
+        .public_contract()
+        .map_err(|error| format!("{folder}/{error}"))?;
     let modules = Arc::new(files.modules_async().await?);
     let entry = files.entry().to_owned();
     let script = "local heiko = require(\"heiko\")\n\
                   local p = require(\"plugin\")\n\
                   return heiko._describe(p)\n";
-    let value = evaluate(
+    let describe = if contract.is_some() {
+        crate::client_services::DESCRIBE
+    } else {
+        script
+    };
+    let result = evaluate(
         folder,
         modules.clone(),
-        script.into(),
+        describe.into(),
         Duration::from_secs(2),
         CancellationToken::new(),
     )
-    .await?;
+    .await;
+    let (value, services) = if let Some(contract) = contract {
+        let checked = |message| format!("{folder}/{entry}: {message}");
+        let description: crate::client_services::Description =
+            serde_json::from_value(result.map_err(checked)?)
+                .map_err(|error| checked(error.to_string()))?;
+        let services =
+            description.validate(&contract.schema).map_err(checked)?;
+        (description.declaration, services)
+    } else {
+        (result?, BTreeMap::new())
+    };
     let mut declaration: Declaration = serde_json::from_value(value)
         .map_err(|error| format!("{entry}: {error}"))?;
     declaration.name.clone_from(&files.manifest.name);
@@ -1256,6 +1276,7 @@ pub async fn load(folder: &str, files: Files) -> Result<Loaded, String> {
         digest: files.digest(),
         files,
         declaration,
+        services,
         modules,
     })
 }

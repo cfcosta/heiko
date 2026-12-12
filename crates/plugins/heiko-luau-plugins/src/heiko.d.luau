@@ -724,6 +724,7 @@ type Heiko = {
 	count: HeikoCount,
 	values: HeikoValues,
 	store: HeikoStore,
+	records: { list: () -> never },
 	files: HeikoFiles,
 	http: HeikoHttp,
 	time: HeikoTime,
