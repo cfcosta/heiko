@@ -64,23 +64,25 @@ type GraphNode = {
     tone: ("neutral" | "good" | "warn" | "bad" | "info")?, focus: boolean?, binding: Action?,
 }
 type GraphLayout = { nodes: { GraphNode }, edges: { { string } }, done: number, total: number }
-type IssueGraph = {
+export type IssueGraphRecord = {
+    read fields: { read title: string, read column: string, read type: string },
+    read links: { read [number]: { read id: string, read kind: string } },
+}
+export type IssueGraphProjection = {
+    read status: "complete", read epic: string?, read picker: { read [number]: string },
+    read records: { read [string]: IssueGraphRecord },
+}
+export type IssueGraph = {
     read project: string,
     read edge_limit: number,
     read requested: string?,
     read state: "missing" | "loading" | "denied" | "ready" | "cached" | "stale" | "incomplete",
-    read projection: {
-        read status: "complete", read epic: string?, read picker: { string },
-        read records: { read [string]: {
-            read fields: { read title: string, read column: string, read type: string },
-            read links: { read [number]: { read id: string, read kind: string } },
-        } },
-    }?,
+    read projection: IssueGraphProjection?,
 }
-type Window = {
+export type Window = {
     read viewport: { read width: number, read height: number },
     read navigation: {
-        read route: { read route: string },
+        read route: Route,
         read project: string?,
         read projects: { read [number]: { read id: string, read name: string, read repositories: number } },
         read runs: { read [number]: { read id: string, read title: string, read status: string, read started: string, read selected: boolean } },
@@ -88,12 +90,12 @@ type Window = {
     read issues_graph: IssueGraph?,
     read text_fields: { read [number]: string }?,
 }
-type Navigation = {
+export type Navigation = {
     read back: () -> Action,
     read run: (string) -> Action,
     read project: (string) -> Action,
-    read tab: ("inbox" | "issues" | "runs" | "more") -> Action,
-    read go: ({ read route: string, [string]: unknown }) -> Action,
+    read tab: (Tab) -> Action,
+    read go: (Route) -> Action,
 }
 type UI = {
     read replace: { read composer: ({ id: string, render: (ComposerProps, ComposerBase) -> ComposerView }) -> ComposerContribution },
@@ -101,8 +103,8 @@ type UI = {
     read status_line: (string, string?) -> StatusLine,
     read text: (string) -> Piece,
     read badge: (string, boolean?) -> Piece,
-    read row: ({ Child }) -> Piece,
-    read stack: ({ Child }) -> Piece,
+    read row: ({ read [number]: Child }) -> Piece,
+    read stack: ({ read [number]: Child }) -> Piece,
     read button: (string, Action, string?) -> Piece,
     read input: (string, string, string) -> Piece,
     read graph: ({ key: string, height: number?, nodes: { GraphNode }, edges: { { string } } }) -> Piece,
@@ -115,6 +117,9 @@ type UI = {
 
 fn client(pins: std::collections::BTreeMap<&str, &PublicPin>) -> String {
     let mut source = CLIENT.to_owned();
+    for definition in heiko_ui_client::route::LUAU_TYPES {
+        source.push_str(definition);
+    }
     let mut aliases = String::new();
     for (alias, service) in pins {
         let identity = format!(

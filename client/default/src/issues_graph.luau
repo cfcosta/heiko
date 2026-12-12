@@ -3,7 +3,7 @@ local ui = heiko.ui
 
 local graph = {}
 
-local messages = {
+local messages: { [string]: string? } = {
 	missing = "There is no shared graph for this project.",
 	loading = "Waiting for this epic’s graph.",
 	denied = "Graph access is unavailable.",
@@ -12,7 +12,7 @@ local messages = {
 	cached = "Showing a saved graph.",
 }
 
-local function epic_route(project, id)
+local function epic_route(project: string, id: string): heiko.Route
 	return {
 		route = "plugin",
 		address = {
@@ -23,10 +23,10 @@ local function epic_route(project, id)
 	}
 end
 
-local function links(record, kind)
+local function links(record: heiko.IssueGraphRecord, kind: string): { string }
 	local ids = {}
 	local seen = {}
-	for _, link in ipairs(record.links) do
+	for _, link in record.links do
 		if link.kind == kind and not seen[link.id] then
 			seen[link.id] = true
 			table.insert(ids, link.id)
@@ -35,10 +35,16 @@ local function links(record, kind)
 	return ids
 end
 
-local function add_picker(children, projection, project, width, navigation)
-	local line = {}
+local function add_picker(
+	children: { heiko.Piece },
+	projection: heiko.IssueGraphProjection,
+	project: string,
+	width: number,
+	navigation: heiko.Navigation
+)
+	local line: { heiko.Piece } = {}
 	local columns = math.clamp(math.floor(width / 140), 1, 8)
-	for _, id in ipairs(projection.picker) do
+	for _, id in projection.picker do
 		local binding = navigation.go(epic_route(project, id))
 		table.insert(line, ui.button(id, binding, "epic-" .. id))
 		if #line == columns then
@@ -51,7 +57,7 @@ local function add_picker(children, projection, project, width, navigation)
 	end
 end
 
-function graph.render(view, width, navigation)
+function graph.render(view: heiko.IssueGraph, width: number, navigation: heiko.Navigation): heiko.Piece
 	local children = { ui.text("Issues graph"), ui.button("Back", navigation.back(), "issues-graph-back") }
 	local message = messages[view.state]
 	if message then
@@ -75,7 +81,7 @@ function graph.render(view, width, navigation)
 
 	local records = projection.records
 	local members = {}
-	for id, record in pairs(records) do
+	for id, record in records do
 		for _, parent in ipairs(links(record, "parent")) do
 			if parent == epic then
 				table.insert(members, id)

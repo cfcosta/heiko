@@ -159,3 +159,65 @@ fn client_composer_types_check_the_literal_wrapper_and_keep_the_base_sealed() {
         );
     }
 }
+
+#[test]
+fn client_route_types_require_fields_and_exact_tags_at_the_authored_call_site()
+{
+    const SPECIMENS: &str = include_str!(
+        "../../heiko-ui-client-luau/tests/fixtures/route-types.luau"
+    );
+    let root = tempfile::tempdir().unwrap();
+    let name = "route-layout";
+    let package = root.path().join(name);
+    prepare(&package, name, SPECIMENS);
+    let arg = package.to_str().unwrap();
+    for args in [vec!["types", arg], vec!["check", arg, "--json"]] {
+        let output = run(root.path(), &sdk(), &args);
+        assert!(output.status.success(), "{}", report(&output));
+    }
+
+    let bundled =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../client/default");
+    let bundled = run(
+        root.path(),
+        &sdk(),
+        &["check", bundled.to_str().unwrap(), "--json"],
+    );
+    assert!(bundled.status.success(), "{}", report(&bundled));
+
+    for (marker, correct, wrong) in [
+        ("Compare", ", fork = \"B\"", ""),
+        ("History", "route = \"history\"", "route = \"invented\""),
+        (
+            "Run",
+            "run = \"9007199254740993\"",
+            "run = 9007199254740993",
+        ),
+        ("Setup repos", "kind = \"repos\"", "kind = \"inventory\""),
+        (
+            "Plugin page",
+            ", address = {package = \"calendar\", page = \"agenda\", params = {day = \"Monday\"}}",
+            "",
+        ),
+    ] {
+        let offending_line = SPECIMENS
+            .lines()
+            .position(|line| line.contains(&format!("ui.button({marker:?}")))
+            .unwrap()
+            + 1;
+        let source = SPECIMENS.replacen(correct, wrong, 1);
+        assert_ne!(source, SPECIMENS);
+        let diagnostics = checked(root.path(), &package, &source);
+        assert!(
+            diagnostics.iter().any(|d| {
+                d["code"] == "client_type_error"
+                    && d["span"]["file"] == "src/client.luau"
+                    && d["span"]["line"] == offending_line
+                    && d["span"]["column"]
+                        .as_u64()
+                        .is_some_and(|column| column > 1)
+            }),
+            "{marker}: {diagnostics:#?}"
+        );
+    }
+}

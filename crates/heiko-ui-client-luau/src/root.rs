@@ -364,3 +364,183 @@ end }
         }
     }
 }
+
+#[cfg(test)]
+mod route_type_tests {
+    use heiko_ui_client::{
+        PackageId,
+        route::{IssuesView, PageAddress, PairStep, SetupStep},
+    };
+    use serde_json::json;
+
+    use super::*;
+
+    const SPECIMENS: &str = include_str!("../tests/fixtures/route-types.luau");
+
+    #[test]
+    fn client_route_types_bind_every_documented_variant_to_the_exact_native_route()
+     {
+        let page = Root::load(
+            Program::v1(
+                PackageId::new("route-layout"),
+                BTreeMap::from([("client".into(), SPECIMENS.into())]),
+            ),
+            "client".into(),
+        )
+        .unwrap();
+        let input = json!({"navigation": {"route": {"route": "compare", "main": "left", "fork": "right"}}});
+        let frame = page.render(&input).unwrap();
+        let expected = BTreeMap::from([
+            (
+                "inbox",
+                Route::Inbox {
+                    done: false,
+                    item: None,
+                },
+            ),
+            (
+                "done",
+                Route::Inbox {
+                    done: true,
+                    item: Some("entry".into()),
+                },
+            ),
+            (
+                "run",
+                Route::Run {
+                    run: "9007199254740993".into(),
+                },
+            ),
+            ("new_run", Route::NewRun),
+            ("runs", Route::Runs),
+            ("more", Route::More),
+            (
+                "compare",
+                Route::Compare {
+                    main: "A".into(),
+                    fork: "B".into(),
+                },
+            ),
+            ("history", Route::History),
+            ("plugins", Route::Plugins),
+            ("plan", Route::Plan { run: "P".into() }),
+            (
+                "setup_welcome",
+                Route::Setup {
+                    step: SetupStep::Welcome,
+                },
+            ),
+            (
+                "setup_repos",
+                Route::Setup {
+                    step: SetupStep::Repos,
+                },
+            ),
+            (
+                "setup_plugin",
+                Route::Setup {
+                    step: SetupStep::Plugin {
+                        package: PackageId::new("config"),
+                        step: "ready".into(),
+                    },
+                },
+            ),
+            (
+                "setup_ready",
+                Route::Setup {
+                    step: SetupStep::Ready,
+                },
+            ),
+            (
+                "pair_welcome",
+                Route::Pair {
+                    step: PairStep::Welcome,
+                },
+            ),
+            (
+                "pair_scan",
+                Route::Pair {
+                    step: PairStep::Scan,
+                },
+            ),
+            (
+                "pair_address",
+                Route::Pair {
+                    step: PairStep::Address,
+                },
+            ),
+            (
+                "pair_paired",
+                Route::Pair {
+                    step: PairStep::Paired,
+                },
+            ),
+            (
+                "pair_unreachable",
+                Route::Pair {
+                    step: PairStep::Unreachable,
+                },
+            ),
+            ("pull_request", Route::PullRequest { run: "PR".into() }),
+            ("models", Route::Models),
+            ("repositories", Route::Repositories),
+            ("active", Route::Active),
+            ("workspace", Route::Workspace),
+            (
+                "issues_board",
+                Route::Issues {
+                    view: IssuesView::Board,
+                    column: None,
+                    filters: ["ready".to_owned()].into(),
+                },
+            ),
+            (
+                "issues_list",
+                Route::Issues {
+                    view: IssuesView::List,
+                    column: Some("ready".into()),
+                    filters: ["bugs".to_owned()].into(),
+                },
+            ),
+            (
+                "issues_page",
+                Route::Issues {
+                    view: IssuesView::Page { index: 2 },
+                    column: None,
+                    filters: ["done".to_owned()].into(),
+                },
+            ),
+            (
+                "issue",
+                Route::Issue {
+                    issue: "ISS-71".into(),
+                },
+            ),
+            (
+                "plugin",
+                Route::Plugin {
+                    address: PageAddress {
+                        package: PackageId::new("calendar"),
+                        page: ContributionId::new("agenda"),
+                        params: [("day".into(), "Monday".into())].into(),
+                    },
+                },
+            ),
+        ]);
+        assert_eq!(frame.targets.len(), expected.len());
+        for (control, effect) in frame.targets {
+            assert_eq!(
+                effect,
+                Effect::Navigate(expected[control.key.0.as_str()].clone()),
+                "{}",
+                control.key.0
+            );
+        }
+        let Node::Stack { children, .. } = frame.plan.root() else {
+            panic!("root stack")
+        };
+        assert!(
+            matches!(&children[0], Node::Text { text, .. } if text == "left:right")
+        );
+    }
+}
