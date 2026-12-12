@@ -1941,7 +1941,13 @@ fn composer_bar(
             .scroll(ScrollSpec {
                 stick_bottom: false,
             });
-        let none_active = s.selected_issue.is_none();
+        let (picked, project) = s.with_workspace(|ws| {
+            (
+                ws.new_run_issue().map(str::to_owned),
+                ws.active_project_id(),
+            )
+        });
+        let none_active = picked.is_none();
         picker = picker.child(
             row()
                 .key("pick-issue-none")
@@ -1971,15 +1977,13 @@ fn composer_bar(
                     ),
                 ),
         );
-        if let Some(proj_id) = s.selected_project.clone() {
-            let at = AtProject {
-                project: proj_id.into(),
-            };
+        // Only the active project's issues: a pick is that project's.
+        if let Some(project) = project {
+            let at = AtProject { project };
             for (_, book) in contributions_by(s, points::ISSUES, &at) {
                 for issue in book.issues.iter().take(16) {
                     let id = issue.id.clone();
-                    let active =
-                        s.selected_issue.as_deref() == Some(id.as_str());
+                    let active = picked.as_deref() == Some(id.as_str());
                     picker = picker.child(
                         row()
                             .key(format!("pick-issue-{}", issue.id))
@@ -2196,8 +2200,7 @@ fn composer_bar(
         });
 
     let issue_label = s
-        .selected_issue
-        .clone()
+        .with_workspace(|ws| ws.new_run_issue().map(str::to_owned))
         .unwrap_or_else(|| "no issue".to_owned());
     let issue_btn = pieces::word(&issue_label, t)
         .key("composer-issue-picker")

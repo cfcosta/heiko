@@ -1315,7 +1315,6 @@ fn apply_shell_open(state: &mut RuneShellState, screen: &str) -> bool {
                         prompt.to_owned(),
                         Vec::new(),
                         model.clone(),
-                        None,
                         now,
                     );
                     (events.clone(), events)

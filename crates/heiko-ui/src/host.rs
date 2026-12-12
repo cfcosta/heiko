@@ -1583,6 +1583,9 @@ impl Host {
                 .next()
                 .map(|listed| listed.name.clone())
         };
+        if let Some(id) = &issue {
+            self.ensure_issue_in(project, id).await?;
+        }
         if let Some(repo) = first_repo {
             return self.start_on(prompt, choice, &repo, issue).await;
         }

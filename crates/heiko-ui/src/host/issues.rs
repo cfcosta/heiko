@@ -236,6 +236,30 @@ impl Host {
         self.catalog_changed();
     }
 
+    /// Fails unless `project`'s issues (as its plugins keep them) have
+    /// `issue`, so a run never starts bound to another project's issue
+    /// or a deleted one (issue #103).
+    pub(super) async fn ensure_issue_in(
+        &self,
+        project: &ProjectId,
+        issue: &str,
+    ) -> anyhow::Result<()> {
+        let found = match self.project_ctx(project) {
+            Some(ctx) => find_issue_in_project_data(
+                &self.registered_project_data(&ctx).await,
+                issue,
+            )
+            .is_some(),
+            None => false,
+        };
+        anyhow::ensure!(
+            found,
+            "{issue} is not an issue of this project (it may have been \
+             deleted or moved): the run was not started"
+        );
+        Ok(())
+    }
+
     /// Reads the [`heiko_ui_plugin::points::IssueHead`] of `run` from its
     /// project's issue plugin (`heiko-issues`), if `run` works on an issue.
     pub async fn issue_head_of(

@@ -203,3 +203,47 @@ fn a_successful_launch_consumes_the_draft_once() {
     assert_eq!(a.state().composer_text(), "", "the draft stays consumed");
     assert!(!has_key(&a, &format!("launch-{ra}")));
 }
+
+fn issue_label(runner: &RuneScreenRunner) -> Option<String> {
+    runner
+        .elements()
+        .into_iter()
+        .find(|el| el.key.as_deref() == Some("composer-issue-picker"))
+        .and_then(|el| el.label)
+}
+
+#[test]
+fn an_issue_picked_for_one_project_is_not_sent_from_another() {
+    let mut a = client(1);
+    a.state_mut()
+        .apply(heiko_ui_rune::ShellAction::SelectIssue(Some(
+            "is-14cd".into(),
+        )));
+    a.settle();
+    assert_eq!(issue_label(&a).as_deref(), Some("is-14cd"));
+
+    a.state_mut().update_workspace(|ws| {
+        ((), ws.select_project(&ProjectId::from("docbert")))
+    });
+    a.state_mut().navigate_workspace(Route::NewRun);
+    a.settle();
+    assert_eq!(issue_label(&a).as_deref(), Some("no issue"));
+    a.set_composer("docbert work");
+    a.click("composer-submit").expect("submit");
+    let events = a.state_mut().take_workspace_events();
+    assert!(
+        events.iter().any(|e| matches!(
+            e,
+            WorkspaceEvent::NewRun { project, issue: None, .. }
+                if project.as_str() == "docbert"
+        )),
+        "{events:?}"
+    );
+
+    a.state_mut().update_workspace(|ws| {
+        ((), ws.select_project(&ProjectId::from("heiko")))
+    });
+    a.state_mut().navigate_workspace(Route::NewRun);
+    a.settle();
+    assert_eq!(issue_label(&a).as_deref(), Some("is-14cd"));
+}

@@ -57,7 +57,6 @@ fn launch(ws: &mut HeadlessWorkspace, prompt: &str, now: u64) -> String {
         prompt.to_owned(),
         Vec::new(),
         ModelChoice::default(),
-        None,
         now,
     );
     events
@@ -175,6 +174,29 @@ fn editing_a_rejected_launch_keeps_a_newer_draft() {
     assert!(ws.edit_launch(&request, 14).is_none());
 }
 
+#[test]
+fn an_issue_picked_in_one_project_stays_there() {
+    let mut ws = interface(1);
+    ws.navigate(Route::NewRun);
+    ws.select_new_run_issue(Some("is-14cd".into()));
+    ws.select_project(&ProjectId::from("beta"));
+    ws.navigate(Route::NewRun);
+    assert_eq!(ws.new_run_issue(), None);
+    let events =
+        ws.launch_new_run("go".into(), Vec::new(), ModelChoice::default(), 20);
+    assert!(
+        events.iter().any(|e| matches!(
+            e,
+            WorkspaceEvent::NewRun { project, issue: None, .. }
+                if project.as_str() == "beta"
+        )),
+        "{events:?}"
+    );
+    ws.select_project(&ProjectId::from("alpha"));
+    ws.navigate(Route::NewRun);
+    assert_eq!(ws.new_run_issue(), Some("is-14cd"), "alpha keeps its own");
+}
+
 /// What one interface asked for and was answered, as the model sees it.
 #[derive(Default)]
 struct Asked {
@@ -182,6 +204,10 @@ struct Asked {
     pending: BTreeMap<String, String>,
     /// The requests the host could not start, not sent again since.
     failed: HashSet<String>,
+    /// Project → the issue its New run starts on (issue #103).
+    issues: BTreeMap<String, String>,
+    /// Request → the issue it was launched on.
+    launched_on: BTreeMap<String, Option<String>>,
 }
 
 struct LaunchModel {
@@ -256,6 +282,10 @@ impl LaunchModel {
         let launch = ws.launches.get(&request).expect("kept until answered");
         assert_eq!(launch.project, project);
         assert_eq!(launch.prompt, "do the work");
+        let issue = self.asked[n].issues.remove(project.as_str());
+        assert_eq!(launch.issue, issue, "only this project's pick goes");
+        assert_eq!(ws.new_run_issue(), None, "the launch took the pick");
+        self.asked[n].launched_on.insert(request.clone(), issue);
         self.asked[n]
             .pending
             .insert(request.clone(), project.0.to_string());
@@ -397,6 +427,12 @@ impl LaunchModel {
         drop(ws.edit_composer(now, |field| field.set_text(newer)));
         let (launch, _) = ws.edit_launch(&request, now + 1).expect("edits");
         assert_eq!(launch.request, request);
+        let on = self.asked[n].launched_on.remove(&request).flatten();
+        let picked = self.asked[n].issues.get(&project).cloned().or(on);
+        if let Some(issue) = &picked {
+            self.asked[n].issues.insert(project.clone(), issue.clone());
+        }
+        assert_eq!(ws.new_run_issue(), picked.as_deref(), "a newer pick wins");
         let want = if newer.is_empty() {
             "do the work".to_owned()
         } else {
@@ -406,6 +442,26 @@ impl LaunchModel {
         assert!(ws.launches.get(&request).is_none(), "taken back once");
         self.asked[n].failed.remove(&request);
         self.asked[n].pending.remove(&request);
+    }
+
+    #[rule]
+    fn pick_issue(&mut self, tc: TestCase) {
+        let n = tc.draw(gs::integers::<usize>().min_value(0).max_value(1));
+        let issue =
+            tc.draw(gs::sampled_from(vec![None, Some("is-1"), Some("is-2")]));
+        let ws = &mut self.interfaces[n];
+        let project = ws.active_project_id().unwrap_or_default();
+        ws.select_new_run_issue(issue.map(str::to_owned));
+        match issue {
+            Some(issue) => {
+                self.asked[n]
+                    .issues
+                    .insert(project.0.to_string(), issue.to_owned());
+            }
+            None => {
+                self.asked[n].issues.remove(project.as_str());
+            }
+        }
     }
 
     #[rule]
@@ -446,6 +502,12 @@ impl LaunchModel {
             let mut kept_sorted = kept.clone();
             kept_sorted.sort_unstable();
             assert_eq!(kept_sorted, pending);
+            let project = ws.active_project_id().unwrap_or_default();
+            assert_eq!(
+                ws.new_run_issue(),
+                asked.issues.get(project.as_str()).map(String::as_str),
+                "the shown pick is the active project's own"
+            );
             for launch in ws.launches.all() {
                 assert_eq!(
                     asked.failed.contains(&launch.request),

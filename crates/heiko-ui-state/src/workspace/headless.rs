@@ -624,6 +624,9 @@ pub struct HeadlessWorkspace {
     /// The new runs this interface asked for that the host has not
     /// started (issue #102).
     pub launches: Launches,
+    /// The issue each project's New run starts on, picked there (issue
+    /// #103): a pick in one project never follows into another.
+    new_run_issues: BTreeMap<ProjectId, String>,
 }
 
 impl HeadlessWorkspace {
@@ -654,6 +657,7 @@ impl HeadlessWorkspace {
             merkle_session: None,
             confirmed_generation: 0,
             launches: Launches::default(),
+            new_run_issues: BTreeMap::new(),
         };
         workspace.composer_draft_key_loaded = workspace.composer_draft_key();
         workspace
@@ -1243,16 +1247,38 @@ impl HeadlessWorkspace {
     /// the composer's draft, which the launch now holds (issue #102).
     /// The run opens when the host starts it, if the person is still on
     /// this project's New run screen then.
+    /// It starts on the issue picked on this project's New run, which
+    /// the launch takes.
     pub fn launch_new_run(
         &mut self,
         prompt: String,
         images: Vec<heiko_ai::message::ImageContent>,
         model: crate::models::ModelChoice,
-        issue: Option<String>,
         now: u64,
     ) -> Vec<WorkspaceEvent> {
         let project = self.active_project_id().unwrap_or_default();
+        let issue = self.new_run_issues.remove(&project);
         self.launch_into(project, prompt, images, model, issue, now)
+    }
+
+    /// The issue the active project's New run starts on, if one is
+    /// picked there (issue #103).
+    pub fn new_run_issue(&self) -> Option<&str> {
+        let project = self.active_project_id().unwrap_or_default();
+        self.new_run_issues.get(&project).map(String::as_str)
+    }
+
+    /// Picks the issue the active project's New run starts on, or none.
+    pub fn select_new_run_issue(&mut self, issue: Option<String>) {
+        let project = self.active_project_id().unwrap_or_default();
+        match issue {
+            Some(issue) => {
+                self.new_run_issues.insert(project, issue);
+            }
+            None => {
+                self.new_run_issues.remove(&project);
+            }
+        }
     }
 
     /// [`Self::launch_new_run`] into `project`, whichever is active.
@@ -1286,8 +1312,8 @@ impl HeadlessWorkspace {
     /// Takes the failed launch `request` back into the composer, at
     /// `now`, to edit (issue #101): its prompt goes after whatever the
     /// composer holds now, so a newer draft is never written over. The
-    /// launch is answered: what else it asked with (its images, its
-    /// issue) is the caller's to put back.
+    /// launch is answered: its issue is picked again unless another is
+    /// picked now; its images are the caller's to put back.
     pub fn edit_launch(
         &mut self,
         request: &str,
@@ -1311,6 +1337,11 @@ impl HeadlessWorkspace {
         };
         self.fields.composer.set_text(text);
         let event = self.composer_changed(now);
+        if let Some(issue) = &launch.issue {
+            self.new_run_issues
+                .entry(launch.project.clone())
+                .or_insert_with(|| issue.clone());
+        }
         Some((launch, event))
     }
 

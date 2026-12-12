@@ -111,3 +111,25 @@ fn a_rejected_launch_is_answered_by_request_and_can_be_retried() {
     host.cancel_all();
     host.detach();
 }
+
+#[test]
+fn a_launch_on_another_projects_issue_is_rejected_not_bound() {
+    let (host, mut channels, project) = driven(1);
+    channels.events_tx.send(new_run(
+        &project,
+        "req-issue",
+        Some("is-elsewhere"),
+    ));
+    let seen = updates(&host, &mut channels, Duration::from_secs(3));
+    assert!(started(&seen).is_empty(), "{seen:#?}");
+    assert!(
+        seen.iter().any(|u| matches!(
+            u,
+            HostUpdate::LaunchFailed { request, error }
+                if request == "req-issue" && error.contains("is-elsewhere")
+        )),
+        "{seen:#?}"
+    );
+    host.cancel_all();
+    host.detach();
+}

@@ -734,8 +734,6 @@ pub struct RuneShellState {
     /// Selected reasoning effort for new/steered/forked runs.
     pub selected_effort: heiko_ui_state::models::Effort,
     pub selected_speed: Speed,
-    /// Selected issue ID attached to a new run (`None` = no issue).
-    pub selected_issue: Option<String>,
     /// Whether the Inspector's Events section is expanded.
     pub inspector_events_open: bool,
     /// Expanded tool cards `(run_id, call_id)` on run/inbox screens.
@@ -821,7 +819,6 @@ impl RuneShellState {
             composer_popover: ComposerPopover::Closed,
             selected_effort: heiko_ui_state::models::Effort::Medium,
             selected_speed: Speed::Standard,
-            selected_issue: None,
             inspector_events_open: false,
             expanded_cards: HashSet::new(),
             pending_steers: HashMap::new(),
@@ -2165,14 +2162,12 @@ impl RuneShellState {
                             );
                         }
                     } else {
-                        let issue = self.selected_issue.take();
                         let now = heiko_ui_state::class_a::now_nanos();
                         self.update_workspace(|ws| {
                             let events = ws.launch_new_run(
                                 prompt.clone(),
                                 wire_images,
                                 model_choice,
-                                issue,
                                 now,
                             );
                             ((), events)
@@ -2488,7 +2483,10 @@ impl RuneShellState {
                 }
             }
             ShellAction::SelectIssue(issue) => {
-                self.selected_issue = issue;
+                self.update_workspace(|ws| {
+                    ws.select_new_run_issue(issue);
+                    ((), Vec::new())
+                });
                 self.composer_popover.close();
             }
             ShellAction::TogglePlugin(plugin_name) => {
@@ -2866,9 +2864,6 @@ impl RuneShellState {
                 format!("Image {}", self.composer_images.len() + n + 1),
                 image,
             ));
-        }
-        if self.selected_issue.is_none() {
-            self.selected_issue = launch.issue;
         }
     }
 
