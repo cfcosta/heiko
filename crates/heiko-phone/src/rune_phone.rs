@@ -295,6 +295,13 @@ impl PhoneRuneState {
     ///
     /// Returns `true` when any update mutated the state.
     pub fn poll(&mut self) -> bool {
+        self.poll_to(RemoteEventsTx::send)
+    }
+
+    fn poll_to(
+        &mut self,
+        send: impl FnMut(&RemoteEventsTx, WorkspaceEvent),
+    ) -> bool {
         let mut drained = Vec::new();
         if let Some(remote) = &mut self.remote {
             while let Ok(out) = remote.updates_rx.try_recv() {
@@ -307,7 +314,7 @@ impl PhoneRuneState {
                 changed = true;
             }
         }
-        if self.forward_events() {
+        if self.forward_events(send) {
             changed = true;
         }
         changed
@@ -426,7 +433,10 @@ impl PhoneRuneState {
         }
     }
 
-    fn forward_events(&mut self) -> bool {
+    fn forward_events(
+        &mut self,
+        mut send: impl FnMut(&RemoteEventsTx, WorkspaceEvent),
+    ) -> bool {
         let ws_events = self.shell.take_workspace_events();
         let commands = self.shell.drain_commands();
         let Some(remote) = &self.remote else {
@@ -462,7 +472,7 @@ impl PhoneRuneState {
             }
         }
         for ev in ws_events {
-            remote.events_tx.send(ev);
+            send(&remote.events_tx, ev);
             forwarded = true;
         }
         if let Some(scope) = self.shell.client_scope.clone()
@@ -486,7 +496,7 @@ impl PhoneRuneState {
                         .or_else(|| self.shell.selected_project.clone())
                         .map(ProjectId)
                         .unwrap_or_default();
-                    remote.events_tx.send(WorkspaceEvent::NewRun {
+                    send(&remote.events_tx, WorkspaceEvent::NewRun {
                         prompt,
                         model: choice.clone(),
                         project,
@@ -504,7 +514,7 @@ impl PhoneRuneState {
                     prompt,
                     images,
                 } => {
-                    remote.events_tx.send(WorkspaceEvent::Say {
+                    send(&remote.events_tx, WorkspaceEvent::Say {
                         run: AgentRunId(run_id.into()),
                         text: prompt,
                         model: choice.clone(),
@@ -518,51 +528,25 @@ impl PhoneRuneState {
                     forwarded = true;
                 }
                 ShellCommand::StopRun { run_id } => {
-                    remote.events_tx.send(WorkspaceEvent::Cancel {
-                        run: AgentRunId(run_id.into()),
-                    });
+                    send(
+                        &remote.events_tx,
+                        WorkspaceEvent::Cancel {
+                            run: AgentRunId(run_id.into()),
+                        },
+                    );
                     forwarded = true;
                 }
                 ShellCommand::SelectProject { project_id } => {
-                    remote.events_tx.send(WorkspaceEvent::OpenProjects(vec![
-                        ProjectId(project_id),
-                    ]));
+                    send(
+                        &remote.events_tx,
+                        WorkspaceEvent::OpenProjects(vec![ProjectId(
+                            project_id,
+                        )]),
+                    );
                     forwarded = true;
                 }
-                ShellCommand::RunSlashCommand { name, args } => {
-                    let text = if args.is_empty() {
-                        name
-                    } else {
-                        format!("{name} {args}")
-                    };
-                    if let ShellRoute::Run(run_id) = &self.shell.route {
-                        remote.events_tx.send(WorkspaceEvent::Say {
-                            run: AgentRunId(run_id.as_str().into()),
-                            text,
-                            model: choice.clone(),
-                            images: Vec::new(),
-                            request: None,
-                            class_a: None,
-                        });
-                    } else {
-                        let project = self
-                            .shell
-                            .selected_project
-                            .clone()
-                            .map(ProjectId)
-                            .unwrap_or_default();
-                        remote.events_tx.send(WorkspaceEvent::NewRun {
-                            prompt: text,
-                            model: choice.clone(),
-                            project,
-                            images: Vec::new(),
-                            issue: None,
-                            request: None,
-                        });
-                    }
-                    forwarded = true;
-                }
-                ShellCommand::OpenRoute { .. } => {}
+                ShellCommand::RunSlashCommand { .. }
+                | ShellCommand::OpenRoute { .. } => {}
             }
         }
         forwarded
@@ -806,15 +790,9 @@ mod tests {
                 phone.shell.set_composer_text(prompt);
                 phone.shell.apply(ShellAction::SubmitPrompt);
                 assert!(phone.shell.observed_events().is_empty());
-                if prompt.starts_with('/') {
-                    assert!(matches!(phone.shell.commands.as_slice(),
-                        [ShellCommand::RunSlashCommand { name, args }]
-                            if name == "/plan" && args == "synthetic phone prompt"));
-                } else {
-                    assert!(phone.shell.peek_workspace_events().iter().any(|event| matches!(event,
-                        WorkspaceEvent::Say { run, text, .. } if run.0.as_ref() == id && text == prompt
-                    )));
-                }
+                assert!(phone.shell.peek_workspace_events().iter().any(|event| matches!(event,
+                    WorkspaceEvent::Say { run, text, .. } if run.0.as_ref() == id && text == prompt
+                )));
             }
             let polled = phone.poll();
             if prompt.is_some() {
@@ -825,6 +803,69 @@ mod tests {
             assert!(phone.shell.observed_events().is_empty(), "step {step}");
         }
         assert!(phone.shell.take_events().is_empty());
+    }
+
+    #[test]
+    fn slash_submission_target_phone_poll_keeps_the_original_run() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut phone = PhoneRuneState::connect(Platform {
+            dir: dir.path().to_owned(),
+            scan: Arc::new(|| Ok(None)),
+            name: "Slash fixture".into(),
+        })
+        .unwrap();
+        phone.poll();
+        for id in ["a", "b"] {
+            phone.shell.apply_host_update(
+                &HostUpdate::Run(Box::new(test_run(
+                    id,
+                    id,
+                    "Synthetic output",
+                ))),
+                1,
+            );
+        }
+        for prompt in ["/plan phone", "ordinary phone"] {
+            phone
+                .shell
+                .navigate_workspace(Route::Run(AgentRunId("a".into())));
+            phone
+                .shell
+                .apply(ShellAction::ActivateModel("before".into()));
+            phone.shell.set_composer_text(prompt);
+            phone.shell.take_workspace_events();
+            phone.shell.apply(ShellAction::SubmitPrompt);
+            phone
+                .shell
+                .navigate_workspace(Route::Run(AgentRunId("b".into())));
+            phone
+                .shell
+                .apply(ShellAction::ActivateModel("after".into()));
+            let (sender, receiver) = std::sync::mpsc::channel();
+            phone.poll_to(|remote, event| {
+                sender.send(event.clone()).unwrap();
+                remote.send(event);
+            });
+            let observed: Vec<_> = receiver
+                .try_iter()
+                .filter(|event| {
+                    matches!(
+                        event,
+                        WorkspaceEvent::Say { .. }
+                            | WorkspaceEvent::NewRun { .. }
+                    )
+                })
+                .collect();
+            assert!(
+                matches!(observed.as_slice(),
+                    [WorkspaceEvent::Say { run, text, model, request: Some(_), .. }]
+                        if run.0.as_ref() == "a" && text == prompt && model.model == "before"
+                ),
+                "{observed:?}"
+            );
+            phone.poll_to(|_, event| sender.send(event).unwrap());
+            assert!(receiver.try_recv().is_err());
+        }
     }
 
     fn render_qr_luma(payload: &str, scale: usize) -> (Vec<u8>, usize, usize) {

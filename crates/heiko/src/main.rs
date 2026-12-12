@@ -373,14 +373,8 @@ impl LiveBridge {
                 changed = true;
             }
         }
-        for event in state.take_workspace_events() {
-            self.events_tx.send(event);
-            changed = true;
-        }
-        for action in state.take_desktop_actions() {
-            execute_desktop_action(&action);
-        }
-        forward_shell_commands(state, &self.events_tx);
+        changed |=
+            forward_desktop_events(state, |event| self.events_tx.send(event));
         changed
     }
 
@@ -680,9 +674,26 @@ fn default_model_choice(state: &RuneShellState) -> ModelChoice {
         .with_speed(state.selected_speed)
 }
 
+/// Sends the desktop queues in poll order.
+fn forward_desktop_events(
+    state: &mut RuneShellState,
+    mut send: impl FnMut(WorkspaceEvent),
+) -> bool {
+    let events = state.take_workspace_events();
+    let changed = !events.is_empty();
+    for event in events {
+        send(event);
+    }
+    for action in state.take_desktop_actions() {
+        execute_desktop_action(&action);
+    }
+    forward_shell_commands(state, send);
+    changed
+}
+
 fn forward_shell_commands(
     state: &mut RuneShellState,
-    events_tx: &HostEventsTx,
+    mut send: impl FnMut(WorkspaceEvent),
 ) {
     let commands = state.drain_commands();
     if commands.is_empty() {
@@ -700,7 +711,7 @@ fn forward_shell_commands(
                     .or_else(|| state.selected_project.clone())
                     .map(ProjectId)
                     .unwrap_or_default();
-                events_tx.send(WorkspaceEvent::NewRun {
+                send(WorkspaceEvent::NewRun {
                     prompt,
                     model: choice.clone(),
                     project,
@@ -717,7 +728,7 @@ fn forward_shell_commands(
                 prompt,
                 images,
             } => {
-                events_tx.send(WorkspaceEvent::Say {
+                send(WorkspaceEvent::Say {
                     run: AgentRunId(run_id.into()),
                     text: prompt,
                     model: choice.clone(),
@@ -730,47 +741,15 @@ fn forward_shell_commands(
                 });
             }
             ShellCommand::StopRun { run_id } => {
-                events_tx.send(WorkspaceEvent::Cancel {
+                send(WorkspaceEvent::Cancel {
                     run: AgentRunId(run_id.into()),
                 });
             }
             ShellCommand::SelectProject { project_id } => {
-                events_tx.send(WorkspaceEvent::OpenProjects(vec![ProjectId(
-                    project_id,
-                )]));
+                send(WorkspaceEvent::OpenProjects(vec![ProjectId(project_id)]));
             }
-            ShellCommand::RunSlashCommand { name, args } => {
-                let text = if args.is_empty() {
-                    name
-                } else {
-                    format!("{name} {args}")
-                };
-                if let ShellRoute::Run(run_id) = &state.route {
-                    events_tx.send(WorkspaceEvent::Say {
-                        run: AgentRunId(run_id.as_str().into()),
-                        text,
-                        model: choice.clone(),
-                        images: Vec::new(),
-                        request: None,
-                        class_a: None,
-                    });
-                } else {
-                    let project = state
-                        .selected_project
-                        .clone()
-                        .map(ProjectId)
-                        .unwrap_or_default();
-                    events_tx.send(WorkspaceEvent::NewRun {
-                        prompt: text,
-                        model: choice.clone(),
-                        project,
-                        images: Vec::new(),
-                        issue: None,
-                        request: None,
-                    });
-                }
-            }
-            ShellCommand::OpenRoute { .. } => {}
+            ShellCommand::RunSlashCommand { .. }
+            | ShellCommand::OpenRoute { .. } => {}
         }
     }
 }
@@ -1925,16 +1904,11 @@ mod tests {
                     "idle after submit"
                 );
                 submissions += 1;
-                if prompt.starts_with('/') {
-                    assert!(matches!(state.drain_commands().as_slice(),
-                        [ShellCommand::RunSlashCommand { name, args }]
-                            if name == "/plan" && args == &format!("synthetic {step}")));
-                } else {
-                    let events = state.take_workspace_events();
-                    assert_eq!(events.iter().filter(|event| matches!(event,
-                        WorkspaceEvent::Say { run, text, .. } if run.0.as_ref() == id && text == &prompt
-                    )).count(), 1);
-                }
+                let mut sent = Vec::new();
+                forward_desktop_events(&mut state, |event| sent.push(event));
+                assert_eq!(sent.iter().filter(|event| matches!(event,
+                    WorkspaceEvent::Say { run, text, .. } if run.0.as_ref() == id && text == &prompt
+                )).count(), 1);
             }
             state.take_workspace_events();
             state.take_desktop_actions();
@@ -1943,6 +1917,104 @@ mod tests {
         }
         assert_eq!(submissions, 64);
         assert!(state.take_events().is_empty());
+    }
+
+    #[test]
+    fn slash_submission_target_desktop_dispatch_keeps_the_clicked_preview_and_run()
+     {
+        use heiko_ui_state::{
+            catalog::Project,
+            models::Effort,
+            view::{Item, RunView},
+        };
+        let mut catalog = Catalog {
+            projects: vec![Project::new("project", "Project", [])],
+            ..Catalog::default()
+        };
+        catalog
+            .models
+            .settings
+            .set_default("coder", ModelChoice::new("before", Effort::Medium));
+        let mut state = build_live_state(&Args::default(), Some(catalog), true);
+        for id in ["a", "b"] {
+            let mut run =
+                RunView::new(AgentRunId(id.into()), id, "coder", "before");
+            run.project = ProjectId::from("project");
+            run.items.push(Item::Text("Waiting for an answer.".into()));
+            state.apply_host_update(&HostUpdate::Run(Box::new(run)), 1);
+        }
+        for (route, prompt, via_key) in [
+            (
+                Route::Inbox {
+                    done: false,
+                    item: Some("inbox-a".into()),
+                },
+                "/plan preview",
+                false,
+            ),
+            (Route::Run(AgentRunId("a".into())), "/plan  switch", true),
+            (Route::Run(AgentRunId("a".into())), "ordinary", false),
+        ] {
+            state.navigate_workspace(route);
+            state.apply(ShellAction::ActivateModel("before".into()));
+            assert_eq!(
+                state.with_workspace(|ws| ws.composer_target_run()),
+                Some(AgentRunId("a".into()))
+            );
+            let mut runner = RuneScreenRunner::new(state, (1440.0, 900.0));
+            runner.click("composer-input").unwrap();
+            runner.set_composer(prompt);
+            let image = heiko_ui_rune::ComposerImage::from_bytes(
+                "fixture.png",
+                "image/png",
+                &heiko_demo::upload_bytes(),
+                None,
+            );
+            if via_key {
+                runner
+                    .state_mut()
+                    .apply(ShellAction::AttachComposerImage(image.clone()));
+            }
+            runner.state_mut().take_workspace_events();
+            if via_key {
+                runner.send_key(rune::KeyEvent {
+                    key: rune::Key::Enter,
+                    mods: rune::Mods::default(),
+                });
+            } else {
+                runner.click("composer-submit").unwrap();
+            }
+            let state_ref = runner.state_mut();
+            state_ref.navigate_workspace(Route::Run(AgentRunId("b".into())));
+            state_ref.apply(ShellAction::ActivateModel("after".into()));
+            let (sender, receiver) = std::sync::mpsc::channel();
+            forward_desktop_events(state_ref, |event| {
+                sender.send(event).unwrap()
+            });
+            let observed: Vec<_> = receiver
+                .try_iter()
+                .filter(|event| {
+                    matches!(
+                        event,
+                        WorkspaceEvent::Say { .. }
+                            | WorkspaceEvent::NewRun { .. }
+                    )
+                })
+                .collect();
+            assert!(
+                matches!(observed.as_slice(),
+                [WorkspaceEvent::Say { run, text, model, request: Some(_), images, .. }]
+                    if run.0.as_ref() == "a" && text == prompt && model.model == "before"
+                        && images.len() == usize::from(via_key)
+                        && images.iter().all(|sent| sent.data == image.data && sent.mime_type == image.mime_type)),
+                "{observed:?}"
+            );
+            forward_desktop_events(state_ref, |event| {
+                sender.send(event).unwrap()
+            });
+            assert!(receiver.try_recv().is_err());
+            state = state_ref.clone();
+        }
     }
 
     #[test]

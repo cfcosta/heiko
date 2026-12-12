@@ -2472,37 +2472,45 @@ impl RuneShellState {
                     return;
                 }
                 self.keep_composing_on_fork_source();
+                let is_slash = prompt.starts_with('/');
                 if let Some(rest) = prompt.strip_prefix('/') {
                     let mut parts = rest.splitn(2, char::is_whitespace);
                     let name = format!("/{}", parts.next().unwrap_or_default());
-                    let args =
-                        parts.next().unwrap_or_default().trim().to_owned();
                     if self.consume_builtin_slash_command(&name) {
                         return;
                     }
-                    self.clear_composer_draft_in_workspace();
-                    self.commands
-                        .push(ShellCommand::RunSlashCommand { name, args });
-                    self.observation.record(|| ShellEvent::PromptSubmitted {
-                        route: self.route.clone(),
-                        prompt,
-                    });
-                    return;
+                    if !self.workspace_backed {
+                        let args =
+                            parts.next().unwrap_or_default().trim().to_owned();
+                        self.clear_composer_draft_in_workspace();
+                        self.commands
+                            .push(ShellCommand::RunSlashCommand { name, args });
+                        self.observation.record(|| {
+                            ShellEvent::PromptSubmitted {
+                                route: self.route.clone(),
+                                prompt,
+                            }
+                        });
+                        return;
+                    }
                 }
                 if self.workspace_backed {
-                    let (ws_route, target_run, target_ended) = self
+                    let (ws_route, target_run, target_unavailable) = self
                         .with_workspace(|ws| {
                             let target = ws.composer_target_run();
-                            let ended = target.as_ref().is_some_and(|id| {
-                                ws.synced
-                                    .runs
-                                    .iter()
-                                    .find(|r| &r.id == id)
-                                    .is_some_and(|r| r.ending.is_some())
-                            });
-                            (ws.route().clone(), target, ended)
+                            let unavailable =
+                                target.as_ref().is_some_and(|id| {
+                                    ws.synced
+                                        .runs
+                                        .iter()
+                                        .find(|r| &r.id == id)
+                                        .map_or(is_slash, |r| {
+                                            r.ending.is_some()
+                                        })
+                                });
+                            (ws.route().clone(), target, unavailable)
                         });
-                    if target_ended {
+                    if target_unavailable {
                         return;
                     }
                     if matches!(ws_route, Route::Inbox { .. })

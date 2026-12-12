@@ -1094,7 +1094,7 @@ mod tests {
         };
         use rune::{Key, KeyEvent, Mods};
 
-        use crate::{RuneScreenRunner, ShellAction, ShellCommand, ShellRoute};
+        use crate::{RuneScreenRunner, ShellAction, ShellRoute};
 
         let in_chat = tc.draw(gs::booleans());
         let existing_draft = tc.draw(gs::booleans());
@@ -1202,23 +1202,44 @@ mod tests {
         );
 
         runner.state_mut().apply(ShellAction::SubmitPrompt);
-        let commands = runner.state_mut().drain_commands();
-        let submitted: Vec<_> = commands
+        assert!(runner.state_mut().drain_commands().is_empty());
+        let submitted: Vec<_> = runner
+            .state_mut()
+            .take_workspace_events()
             .into_iter()
-            .filter_map(|command| match command {
-                ShellCommand::RunSlashCommand { name, args } => {
-                    Some((name, args))
-                }
-                _ => None,
+            .filter(|event| {
+                matches!(
+                    event,
+                    WorkspaceEvent::Say { .. } | WorkspaceEvent::NewRun { .. }
+                )
             })
             .collect();
-        assert_eq!(
-            submitted,
-            [(
-                "/plugin".to_owned(),
-                format!("{existing} details").trim().to_owned()
-            )]
-        );
+        let prompt = format!("{expected} details");
+        match submitted.as_slice() {
+            [
+                WorkspaceEvent::Say {
+                    run,
+                    text,
+                    request: Some(_),
+                    ..
+                },
+            ] if in_chat => {
+                assert_eq!(run.0.as_ref(), "test-chat");
+                assert_eq!(text, &prompt);
+            }
+            [
+                WorkspaceEvent::NewRun {
+                    project: target,
+                    prompt: text,
+                    request: Some(_),
+                    ..
+                },
+            ] if !in_chat => {
+                assert_eq!(target.as_str(), project);
+                assert_eq!(text, &prompt);
+            }
+            _ => panic!("unexpected plugin composer submission {submitted:?}"),
+        }
         for (id, text) in [
             (
                 project,

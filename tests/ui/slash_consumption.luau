@@ -68,3 +68,44 @@ t.screen("inserting the goal command keeps it editable and shared", function(app
 	app:click("nav-new-run")
 	t.equal(draft(app), "/goal ")
 end)
+
+for _, mode in ipairs({ "desktop", "phone" }) do
+	t.screen("slash_submission_target " .. mode .. " forwards one command with the exact prompt", function(app)
+		app[mode](app)
+		local target
+		if mode == "desktop" then
+			app:open("inbox")
+			for _, element in ipairs(app:elements()) do
+				target = string.match(element.id, "^inbox%-item%-inbox%-(.+)$")
+				if target then
+					app:assert_hittable(element.id)
+					app:click(element.id)
+					break
+				end
+			end
+		else
+			app:open("run")
+			target = string.match(app:route(), '^Run%(RunId%("(.-)"%)%)$')
+		end
+		t.equal(type(target), "string")
+		local prompt = "/plan  preserve café"
+		app:click("composer-input")
+		app:type(prompt)
+		app:take_events()
+		if mode == "desktop" then
+			app:click("composer-submit")
+		else
+			app:key("enter")
+		end
+		local sends = {}
+		for _, event in ipairs(app:take_events()) do
+			t.equal(event.NewRun, nil)
+			if event.Say then table.insert(sends, event.Say) end
+		end
+		t.equal(#sends, 1)
+		t.equal(sends[1].run, target)
+		t.equal(sends[1].text, prompt)
+		t.equal(type(sends[1].request), "string")
+		t.equal(#app:take_events(), 0)
+	end)
+end

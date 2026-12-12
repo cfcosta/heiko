@@ -8,6 +8,7 @@ mod outbox;
 mod pull_request;
 mod search;
 mod shell_observation;
+mod slash_submission;
 
 use hegel::{TestCase, generators as gs};
 use heiko_ui_data::theme::{NARROW_MAX_PX, PHONE_MAX_PX};
