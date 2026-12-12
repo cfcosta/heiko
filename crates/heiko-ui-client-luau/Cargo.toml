@@ -10,3 +10,5 @@ publish.workspace = true
 [dependencies]
 heiko-ui-client.workspace = true
 mlua.workspace = true
+serde.workspace = true
+serde_json.workspace = true

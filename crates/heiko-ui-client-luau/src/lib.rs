@@ -20,6 +20,7 @@ use mlua::{
 };
 
 mod budget;
+pub mod component;
 pub use budget::{Cancellation, Clock, Failure, FailureKind, Limits, Phase};
 
 /// Sources already selected for one client bundle and its local SDK.
