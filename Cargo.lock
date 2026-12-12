@@ -3982,6 +3982,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "heiko-ui-client-luau"
+version = "0.1.0"
+dependencies = [
+ "heiko-ui-client",
+ "mlua",
+]
+
+[[package]]
 name = "heiko-ui-data"
 version = "0.1.0"
 dependencies = [

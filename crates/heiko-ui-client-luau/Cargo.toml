@@ -1,0 +1,12 @@
+[package]
+name = "heiko-ui-client-luau"
+description = "Local Luau evaluation for the Heiko UI client."
+version.workspace = true
+edition.workspace = true
+repository.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+heiko-ui-client.workspace = true
+mlua.workspace = true
