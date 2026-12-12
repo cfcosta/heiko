@@ -188,6 +188,39 @@ end }
     }
 
     #[test]
+    fn client_status_types_load_the_documented_example() {
+        let source =
+            include_str!("../../../docs/research/luau-plugin-authoring.md")
+                .split_once("## Add a status line")
+                .unwrap()
+                .1
+                .split_once("```luau\n")
+                .unwrap()
+                .1
+                .split_once("```")
+                .unwrap()
+                .0;
+        let statuses = load(source).unwrap();
+        let cancel = Cancellation::default();
+        let linked = RunStatus {
+            issue: Some("ISS-71".into()),
+        };
+        let lines = statuses.render(&linked, &cancel);
+        assert_eq!(lines.len(), 1);
+        assert_eq!(lines[0].0.contribution.as_str(), "linked-issue");
+        assert_eq!(
+            *lines[0].1.as_ref().unwrap(),
+            Some(StatusLine {
+                text: "Issue".into(),
+                detail: Some("ISS-71".into()),
+            })
+        );
+        let empty = statuses.render(&RunStatus { issue: None }, &cancel);
+        assert_eq!(empty.len(), 1);
+        assert!(empty[0].1.as_ref().unwrap().is_none());
+    }
+
+    #[test]
     fn client_run_status_uses_only_the_current_issue() {
         let statuses = load(FIXTURE).unwrap();
         let cancel = Cancellation::default();

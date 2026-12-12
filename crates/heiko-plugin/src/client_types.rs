@@ -50,6 +50,9 @@ const CLIENT: &str = r#"--!strict
 export type Action = { read __heiko_action: "native" }
 export type Piece = { read piece: string }
 type Child = Piece | string
+export type RunStatusProps = { read issue: string? }
+export type StatusLine = { read text: string, read detail: string? }
+type StatusContribution = { read point: "run_status", read id: string, read render: (RunStatusProps) -> StatusLine? }
 type List = { read __heiko_list: "native" }
 type Page = { read point: "project_page", read id: string, read title: string, read body: List }
 type GraphNode = {
@@ -89,6 +92,8 @@ type Navigation = {
     read go: ({ read route: string, [string]: unknown }) -> Action,
 }
 type UI = {
+    read run_status: ({ id: string, render: (RunStatusProps) -> StatusLine? }) -> StatusContribution,
+    read status_line: (string, string?) -> StatusLine,
     read text: (string) -> Piece,
     read badge: (string, boolean?) -> Piece,
     read row: ({ Child }) -> Piece,
