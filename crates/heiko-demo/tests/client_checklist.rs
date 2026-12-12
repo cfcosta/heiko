@@ -29,11 +29,16 @@ use heiko_ui_client::{
     ContributionId,
     PackageId,
     RecordId,
+    binding::{Owner, Registry as Bindings},
+    bundle::Verified,
     operation::{Frozen, Outcome, Status},
     read::{Page, RawPage, RawRecord, ReadState},
     resolve::{PublicPin, PublishedService, Resolution, Resolutions, resolve},
 };
-use heiko_ui_client_luau::{Program, list_page::ListPage};
+use heiko_ui_client_luau::{
+    bundle::{Approval, PageInput, stage_list_page},
+    list_page::Layout,
+};
 use heiko_ui_plugin::{
     ProjectCtx,
     Services,
@@ -105,6 +110,16 @@ impl Drop for World {
 
 impl World {
     fn setup(path: &Path, prefix: &str, seed: bool, identical: bool) -> Self {
+        Self::with_client_sources(path, prefix, seed, identical, false)
+    }
+
+    fn with_client_sources(
+        path: &Path,
+        prefix: &str,
+        seed: bool,
+        identical: bool,
+        same_source: bool,
+    ) -> Self {
         let runtime = tokio::runtime::Builder::new_multi_thread()
             .worker_threads(2)
             .enable_all()
@@ -116,7 +131,20 @@ impl World {
         let mut provider =
             Files::read(&fixture.join("provider"), PLUGIN).unwrap();
         provider.source = provider.source.replace("test-record/", prefix);
-        let other = Files::read(&fixture.join("layout"), PLUGIN).unwrap();
+        let mut other = Files::read(&fixture.join("layout"), PLUGIN).unwrap();
+        if same_source {
+            let client = provider.manifest.client.as_mut().unwrap();
+            client.imports.clear();
+            let source = &provider.client.as_ref().unwrap().source;
+            let alternate = other.client.as_mut().unwrap();
+            assert!(!alternate.has_host);
+            alternate.source.clone_from(source);
+        }
+        let (second_row, base) = if same_source {
+            ("B", "r7")
+        } else {
+            (INVOICE, INVOICE_BASE)
+        };
         let schema = provider.public_contract().unwrap().unwrap().schema;
         let export = PublishedService {
             provider: PackageId::new(PROVIDER),
@@ -145,7 +173,7 @@ impl World {
                 let mail = if identical { "Identical" } else { "Mail" };
                 let invoice = if identical { "Identical" } else { "Invoice" };
                 tx.put(&format!("{prefix}{MAIL}"), json!({"id":MAIL,"revision":"r-a","title":mail,"done":false}));
-                tx.put(&format!("{prefix}{INVOICE}"), json!({"id":INVOICE,"revision":INVOICE_BASE,"title":invoice,"done":false}));
+                tx.put(&format!("{prefix}{second_row}"), json!({"id":second_row,"revision":base,"title":invoice,"done":false}));
                 tx.commit().await.unwrap();
                 let counter = pool(&database).await;
                 sqlx::query("CREATE TABLE effect_count (id TEXT NOT NULL)").execute(&counter).await.unwrap();
@@ -343,16 +371,11 @@ fn presentation(
     provider: &PublishedService,
     window: u64,
 ) -> PageFixture {
-    let package = PackageId::new(files.manifest.name.clone());
+    let (package, exports) = client_bundle::public_exports(files).unwrap();
     let client = files.manifest.client.as_ref().unwrap();
-    let exports = if package == provider.provider {
-        std::slice::from_ref(provider)
-    } else {
-        &[]
-    };
     let resolved = resolve(
         &package,
-        exports,
+        &exports,
         std::slice::from_ref(provider),
         &BTreeMap::new(),
         client.imports.clone(),
@@ -365,24 +388,32 @@ fn presentation(
     let pin = service.public.clone();
     let bundle = client_bundle::pack(files, &resolved, &[], &[]).unwrap();
     assert_eq!(bundle.files, ["src/client.luau"]);
-    let paths = files.to_paths();
-    let modules = paths
-        .into_iter()
-        .filter_map(|(path, bytes)| {
-            bundle.files.contains(&path).then(|| {
-                let module = path
-                    .strip_prefix("src/")
-                    .unwrap()
-                    .strip_suffix(".luau")
-                    .unwrap();
-                (module.to_owned(), String::from_utf8(bytes).unwrap())
-            })
-        })
-        .collect();
-    let source = ListPage::load(
-        Program::v1(package.clone(), modules),
-        "client".to_owned(),
-        &resolved,
+    let verified = Verified::verify(&bundle.bytes, &bundle.digest).unwrap();
+    let approved = BTreeMap::from([("tasks".into(), pin.clone())]);
+    let owner = Owner {
+        window,
+        surface: "checklist".into(),
+        package: package.clone(),
+        contribution: ContributionId::new("tasks"),
+        project: Some(PROJECT.into()),
+    };
+    let mount = Bindings::<()>::default().mount(owner.clone()).unwrap();
+    let (source, _) = stage_list_page(
+        &verified,
+        &Approval {
+            package: &package,
+            digest: &bundle.digest,
+            pins: &approved,
+        },
+        PageInput {
+            mount,
+            owner: &owner,
+            host: "desk",
+            principal: "owner",
+            project: PROJECT,
+            read: &ReadState::Loading,
+            layout: Layout::Stack,
+        },
     )
     .unwrap();
     let origin = Origin {
@@ -445,6 +476,48 @@ fn shows(runner: &RuneScreenRunner, label: &str) -> bool {
     runner.elements().into_iter().any(|element| {
         !element.exiting && element.text.as_deref() == Some(label)
     })
+}
+
+#[test]
+fn client_export_execution_runs_the_same_verified_page_against_the_real_provider()
+ {
+    let mut requests = Vec::new();
+    for (index, prefix, width) in
+        [(0, "test-record/", 1440.0), (1, "private-alt/", 390.0)]
+    {
+        let directory = tempfile::tempdir().unwrap();
+        let world = World::with_client_sources(
+            directory.path(),
+            prefix,
+            true,
+            false,
+            true,
+        );
+        world.refresh(index);
+        let mut runner = world.window(width);
+        click_label(
+            &mut runner,
+            ["Provider layout", "Alternate layout"][index],
+        );
+        assert!(shows(&runner, "Checklist"));
+        let frozen = press(&world, &mut runner, index, "B");
+        let request = frozen.request();
+        assert_eq!(request.pin.version.get(), 1);
+        assert_eq!(request.target.revision.as_str(), "r7");
+        assert_eq!(request.method, "finish");
+        assert!(request.arguments.is_empty());
+        let applied = world.submit(index, frozen.clone(), Admission::Accepted);
+        let Outcome::Applied { resource } = &applied else {
+            panic!("verified control refused: {applied:?}");
+        };
+        assert_eq!(resource.record.id.as_str(), "B");
+        assert_eq!(world.effects(), [format!("{prefix}B")]);
+        assert_eq!(world.row("B")["done"], true);
+        assert_eq!(world.row(MAIL)["done"], false);
+        requests.push(request.clone());
+    }
+    requests[1].id = requests[0].id;
+    assert_eq!(requests[0], requests[1]);
 }
 
 #[test]

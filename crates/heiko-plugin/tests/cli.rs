@@ -2251,3 +2251,170 @@ return {{ tasks = {{ version = {version}, scope = "project", row = {{title = "{f
     assert_eq!(fs::read(&lock).unwrap(), fs::read(&redundant).unwrap());
     assert_ne!(fs::read(&lock).unwrap(), original_pin);
 }
+
+#[test]
+fn client_export_execution_reuses_one_checklist_page_in_tests_preview_and_editor()
+ {
+    use serde_json::{Value, json};
+
+    let root = tempfile::tempdir().unwrap();
+    let fixture = checklist_source();
+    let provider = root.path().join("garden-records");
+    let layout = root.path().join("garden-layout");
+    copy(&fixture.join("provider"), &provider);
+    copy(&fixture.join("layout"), &layout);
+    let provider_manifest = provider.join("heiko.toml");
+    let original = fs::read_to_string(&provider_manifest).unwrap();
+    fs::write(
+        &provider_manifest,
+        original.split("[client.imports.tasks]").next().unwrap(),
+    )
+    .unwrap();
+    let source_path = provider.join("src/client.luau");
+    let page = fs::read(&source_path).unwrap();
+    fs::write(layout.join("src/client.luau"), &page).unwrap();
+    assert!(!layout.join("src/plugin.luau").exists());
+    checklist_pin(&provider, &layout);
+    let case = "one checklist control writes B at r7";
+    let workflow = r#"--!strict
+local t = require("heiko").test
+local tasks = t.service("tasks")
+t.screen("one checklist control writes B at r7", function(app)
+    local page = t.mount(app, {
+        project = "garden",
+        records = {[tasks] = {
+            {id = "a", revision = "r4", title = "Mail", done = false},
+            {id = "b", revision = "r7", title = "Invoice", done = false},
+        }},
+        commands = {[tasks] = {finish = {done = true}}},
+    })
+    local request = page:press(tasks.finish, "b")
+    t.equal(request.provider, "garden-records")
+    t.equal(request.project, "garden")
+    t.equal(request.command, "finish")
+    t.equal(request.expected, "r7")
+    t.equal(page:stats().writes, 0)
+    t.equal(page:deliver(request).status, "ok")
+    t.equal(page:stats().writes, 1)
+    t.equal(page:stats().operations, 1)
+    local a = assert(page:record(tasks, "a"))
+    local b = assert(page:record(tasks, "b"))
+    assert(a.done == false and b.done == true)
+    app:assert_text("Completed Invoice")
+end)
+"#;
+    let plugin = |verb: &str, package: &Path, flags: &[&str]| {
+        let mut args = vec![verb, package.to_str().unwrap()];
+        args.extend_from_slice(flags);
+        heiko_plugin(&args, &source())
+    };
+    for package in [&provider, &layout] {
+        fs::create_dir_all(package.join("tests")).unwrap();
+        fs::write(package.join("tests/checklist.luau"), workflow).unwrap();
+        for (verb, flags) in [("types", &[][..]), ("check", &["--json"][..])] {
+            let output = plugin(verb, package, flags);
+            assert!(output.status.success(), "{}", text(&output));
+        }
+        let tested = plugin(
+            "test",
+            package,
+            &["--filter", case, "--jobs", "1", "--json"],
+        );
+        assert!(tested.status.success(), "{}", text(&tested));
+        let tested: Value = serde_json::from_slice(&tested.stdout).unwrap();
+        let [check] = tested[0]["tests"].as_array().unwrap().as_slice() else {
+            panic!("one selected native checklist case");
+        };
+        assert_eq!(check["name"], case);
+        assert_eq!(check["passed"], true);
+
+        fs::create_dir_all(package.join("preview")).unwrap();
+        let preview = json!({
+            "project": "garden",
+            "records": {"tasks": [
+                {"id":"a","title":"Mail","done":false,"revision":"r4"},
+                {"id":"b","title":"Invoice","done":false,"revision":"r7"},
+            ]},
+            "commands": {"tasks": {"finish": {"done": true}}}
+        });
+        fs::write(
+            package.join("preview/default.json"),
+            serde_json::to_vec(&preview).unwrap(),
+        )
+        .unwrap();
+        let preview = plugin("preview", package, &["--headless"]);
+        assert!(preview.status.success(), "{}", text(&preview));
+        let frame: Value = serde_json::from_slice(&preview.stdout).unwrap();
+        assert!(
+            frame["elements"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|element| element["text"] == "Finish Invoice")
+        );
+        assert_eq!(frame["fixture"]["reads"], 1);
+        assert_eq!(frame["fixture"]["writes"], 0);
+    }
+
+    let lock = layout.join(heiko_plugin::client_editor::PIN_FILE);
+    let layout_manifest = layout.join("heiko.toml");
+    let original = fs::read_to_string(&layout_manifest).unwrap();
+    fs::remove_file(&lock).unwrap();
+    fs::write(
+        &layout_manifest,
+        original.split("[client.imports.tasks]").next().unwrap(),
+    )
+    .unwrap();
+    let absent = plugin("check", &layout, &["--json"]);
+    assert!(!absent.status.success(), "{}", text(&absent));
+    let diagnostics: Value = serde_json::from_slice(&absent.stdout).unwrap();
+    assert_eq!(
+        diagnostics[0]["diagnostics"][0]["span"]["file"],
+        "src/client.luau"
+    );
+
+    fs::write(
+        &layout_manifest,
+        original.replace("commands = [\"finish\"]", "commands = []"),
+    )
+    .unwrap();
+    let made = plugin(
+        "pin-client",
+        &layout,
+        &["--provider", provider.to_str().unwrap()],
+    );
+    assert!(made.status.success(), "{}", text(&made));
+    let narrowed = plugin("check", &layout, &["--json"]);
+    assert!(!narrowed.status.success(), "{}", text(&narrowed));
+    let diagnostics: Value = serde_json::from_slice(&narrowed.stdout).unwrap();
+    assert_eq!(
+        diagnostics[0]["diagnostics"][0]["span"]["file"],
+        "src/client.luau"
+    );
+    let tested = plugin(
+        "test",
+        &layout,
+        &["--filter", case, "--jobs", "1", "--json"],
+    );
+    assert!(!tested.status.success(), "{}", text(&tested));
+    let diagnostics: Value = serde_json::from_slice(&tested.stdout).unwrap();
+    assert_eq!(diagnostics[0]["tests"][0]["name"], case);
+    assert_eq!(diagnostics[0]["tests"][0]["passed"], false);
+
+    fs::write(&layout_manifest, original).unwrap();
+    fs::remove_file(&lock).unwrap();
+    checklist_pin(&provider, &layout);
+    fs::write(
+        layout.join("src/client.luau"),
+        [
+            b"local host = require(\"plugin\")\n".as_slice(),
+            page.as_slice(),
+        ]
+        .concat(),
+    )
+    .unwrap();
+    let escaped = plugin("check", &layout, &["--json"]);
+    assert!(!escaped.status.success(), "{}", text(&escaped));
+    let diagnostics: Value = serde_json::from_slice(&escaped.stdout).unwrap();
+    assert_eq!(diagnostics[0]["diagnostics"][0]["code"], "client_import");
+}
