@@ -8,6 +8,7 @@ pub mod blobs;
 pub mod catalog;
 pub mod class_a;
 pub mod class_b;
+pub mod client_navigation;
 pub mod client_reads;
 pub mod crew;
 pub mod launch;
