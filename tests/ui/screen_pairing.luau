@@ -36,13 +36,21 @@ local function run_pairing_flow(app, mode)
 	app:assert_text("Enter both a computer address and a pairing code.")
 	app:assert_layout_clean()
 
-	-- Type address and code, then Connect -> Paired.
+	-- Type address and code, then Connect: the phone reaches for the
+	-- computer and stays on Address until its driver answers.
 	app:click("input-pair-address")
 	app:type("192.168.1.10:7443")
 	app:click("input-pair-code")
 	app:type("K7QM-2XPA")
 	app:click("pair-connect-btn")
-	t.equal(app:route(), "Pair(Paired)", mode .. ": valid Connect navigates to Pair(Paired)")
+	t.equal(app:route(), "Pair(Address)", mode .. ": valid Connect waits on Pair(Address)")
+	app:assert_text("Connecting to 192.168.1.10:7443")
+	app:assert_visible("pair-cancel-btn")
+	app:assert_layout_clean()
+
+	-- The driver pairs with the typed address -> Paired.
+	app:answer_pairing()
+	t.equal(app:route(), "Pair(Paired)", mode .. ": a finished pairing navigates to Pair(Paired)")
 	app:assert_text("192.168.1.10:7443")
 	app:assert_visible("pair-done-btn")
 	app:assert_visible("pair-unpair-btn")
@@ -70,21 +78,22 @@ local function run_paired_and_unreachable_actions(app, mode)
 	)
 	app:assert_layout_clean()
 
-	-- Unreachable -> Try again -> Address
+	-- Unreachable -> Try again reaches for the saved computer again, in place.
 	app:open("pair-unreachable")
 	t.equal(app:route(), "Pair(Unreachable)", mode .. ": opens Pair(Unreachable)")
 	app:assert_visible("pair-retry-btn")
-	app:assert_visible("pair-back-btn")
+	app:assert_visible("pair-address-btn")
 	app:assert_layout_clean()
 
 	app:click("pair-retry-btn")
-	t.equal(app:route(), "Pair(Address)", mode .. ": Try again navigates to Pair(Address)")
+	t.equal(app:route(), "Pair(Unreachable)", mode .. ": Try again stays on Pair(Unreachable)")
+	app:assert_visible("pair-retry-progress")
 	app:assert_layout_clean()
 
-	-- Unreachable -> Back -> Welcome
+	-- Unreachable -> Enter address -> Address
 	app:open("pair-unreachable")
-	app:click("pair-back-btn")
-	t.equal(app:route(), "Pair(Welcome)", mode .. ": Back from Unreachable returns to Pair(Welcome)")
+	app:click("pair-address-btn")
+	t.equal(app:route(), "Pair(Address)", mode .. ": Enter address navigates to Pair(Address)")
 	app:assert_layout_clean()
 end
 

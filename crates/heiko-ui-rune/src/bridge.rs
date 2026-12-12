@@ -446,19 +446,7 @@ impl RuneAppBridge {
                     outgoing.extend(self.workspace.navigate(Route::Pair(step)));
                 }
                 RemoteOut::Pairing(update) => {
-                    let paired = matches!(
-                        update,
-                        heiko_ui_state::pairing::PairingUpdate::Paired(_)
-                    );
-                    self.workspace.pairing.update(update);
-                    if paired
-                        && matches!(self.workspace.route(), Route::Pair(_))
-                    {
-                        outgoing.extend(
-                            self.workspace
-                                .navigate(Route::Pair(PairStep::Paired)),
-                        );
-                    }
+                    outgoing.extend(self.workspace.apply_pairing(update));
                 }
                 RemoteOut::NavigateBack => {
                     outgoing.extend(self.workspace.go_back());

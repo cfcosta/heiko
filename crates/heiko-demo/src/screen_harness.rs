@@ -20,6 +20,7 @@ use heiko_ui_kit_rune::assets::register_fonts;
 use heiko_ui_plugin::tree::{Act as TreeAct, Node};
 use heiko_ui_rune::{RuneScreenRunner, RuneShellState};
 use heiko_ui_state::{
+    pairing::{PairRequest, PairingUpdate},
     update::HostUpdate,
     workspace::{WorkspaceEvent, headless::HeadlessWorkspace},
 };
@@ -816,6 +817,33 @@ impl RuneSession {
                     .filter_map(|e| serde_json::to_value(e).ok())
                     .collect();
                 Ok(Value::Array(events))
+            }
+            "answer_pairing" => {
+                // The phone's driver pairs with the address the person
+                // typed, as the demo's computer.
+                let address = self
+                    .runner
+                    .state()
+                    .pending_workspace_events
+                    .iter()
+                    .rev()
+                    .find_map(|event| match event {
+                        WorkspaceEvent::Pair(PairRequest::Typed {
+                            address,
+                            ..
+                        }) => Some(address.clone()),
+                        _ => None,
+                    })
+                    .ok_or("no typed pairing request to answer")?;
+                let computer = heiko_ui_state::pairing::Computer {
+                    address,
+                    ..crate::computer()
+                };
+                self.runner.state_mut().update_workspace(|ws| {
+                    ((), ws.apply_pairing(PairingUpdate::Paired(computer)))
+                });
+                self.settle();
+                Ok(Value::Null)
             }
             "take_clipboard" => {
                 let items = self.runner.state_mut().take_clipboard();

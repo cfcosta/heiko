@@ -43,7 +43,7 @@ use crate::{
     attention::{Attention, Facts, Status as AttentionStatus},
     class_a::{COMPOSER_DRAFT_PLUGIN, ClassAState, PersistedClassA},
     class_b::{ClassBMerkle, PersistedReplica},
-    pairing::{PairRequest, PairStep, Pairing},
+    pairing::{PairRequest, PairStep, Pairing, PairingUpdate},
     phones::PhoneUp,
     project_workspace::{
         ProjectWorkspaceIntent,
@@ -1203,6 +1203,21 @@ impl HeadlessWorkspace {
             self.flows.steer(run, text);
         }
         open
+    }
+
+    /// Takes what the phone's pairing driver says. A pairing that finishes
+    /// while a pairing step is open shows the computer it paired with.
+    pub fn apply_pairing(
+        &mut self,
+        update: PairingUpdate,
+    ) -> Vec<WorkspaceEvent> {
+        let paired = matches!(update, PairingUpdate::Paired(_));
+        self.pairing.update(update);
+        if paired && matches!(self.route(), Route::Pair(_)) {
+            self.navigate(Route::Pair(PairStep::Paired))
+        } else {
+            Vec::new()
+        }
     }
 
     pub fn navigate(&mut self, route: Route) -> Vec<WorkspaceEvent> {

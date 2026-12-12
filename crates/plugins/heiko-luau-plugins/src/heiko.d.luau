@@ -635,6 +635,8 @@ export type ScreenApp = {
 	key: (self: ScreenApp, keystrokes: string) -> (),
 	host_update: (self: ScreenApp, update: { [string]: any }) -> (),
 	run_event: (self: ScreenApp, event: { [string]: any }) -> (),
+	-- The phone's driver pairs with the address last typed, as the demo's computer.
+	answer_pairing: (self: ScreenApp) -> (),
 	seed_catalog: (self: ScreenApp, spec: { [string]: any }) -> (),
 	seed_run: (self: ScreenApp, spec: { [string]: any }) -> (),
 	elements: (self: ScreenApp) -> { ProbedElement },

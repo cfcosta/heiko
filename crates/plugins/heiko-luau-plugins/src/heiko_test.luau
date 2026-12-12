@@ -1910,6 +1910,10 @@ local function make_app()
 		return call("run_event", { event = event })
 	end
 
+	function app:answer_pairing()
+		return call("answer_pairing")
+	end
+
 	function app:seed_catalog(spec)
 		return call("seed_catalog", { spec = spec })
 	end
