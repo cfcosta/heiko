@@ -161,6 +161,7 @@ fn tree_sandbox_view(
 struct RuneSession {
     runner: RuneScreenRunner,
     host: Arc<crate::DemoHost>,
+    initial: Arc<crate::Catalog>,
     tree: Option<Runtime<TreeSandboxState>>,
     in_tree: bool,
     width: f32,
@@ -176,11 +177,17 @@ impl RuneSession {
             crate::DemoHost::new(&base_catalog)
                 .map_err(|e| format!("failed to start DemoHost: {e:#}"))?,
         );
-        let full_catalog = host.catalog(base_catalog);
+        let initial = Arc::new(host.catalog(base_catalog));
+        Ok(Self::from_catalog(host, initial))
+    }
 
+    fn from_catalog(
+        host: Arc<crate::DemoHost>,
+        initial: Arc<crate::Catalog>,
+    ) -> Self {
         let mut ws = HeadlessWorkspace::new(ReplicaId::from_bytes([1; 16]));
         let _ = ws.apply(&HostUpdate::History(crate::history()), 0);
-        let _ = ws.apply(&HostUpdate::Catalog(Box::new(full_catalog)), 0);
+        let _ = ws.apply(&HostUpdate::Catalog(Box::new((*initial).clone())), 0);
 
         let mut state = RuneShellState::from_workspace(ws, DEFAULT_WIDTH);
         state.window_size = (DEFAULT_WIDTH, DEFAULT_HEIGHT);
@@ -191,15 +198,16 @@ impl RuneSession {
         let runner =
             RuneScreenRunner::new(state, (DEFAULT_WIDTH, DEFAULT_HEIGHT));
 
-        Ok(Self {
+        Self {
             runner,
+            initial,
             host,
             tree: None,
             in_tree: false,
             width: DEFAULT_WIDTH,
             height: DEFAULT_HEIGHT,
             screen: (0.0, DEFAULT_WIDTH),
-        })
+        }
     }
 
     fn ensure_tree(&mut self) -> &mut Runtime<TreeSandboxState> {
@@ -533,7 +541,10 @@ impl RuneSession {
             "reset" => {
                 // Shrinking and replay must start from the same state as
                 // an isolated case, including launches, drafts and host data.
-                *self = Self::new()?;
+                // Reuse the expensive plugin runtime and immutable catalog.
+                self.host.reset_screen_overrides();
+                *self =
+                    Self::from_catalog(self.host.clone(), self.initial.clone());
                 self.settle();
                 Ok(Value::Null)
             }

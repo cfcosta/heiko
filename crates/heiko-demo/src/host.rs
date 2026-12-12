@@ -217,6 +217,15 @@ impl DemoHost {
         })
     }
 
+    /// Undo the two host overrides that demo screens can set. The screen
+    /// harness captures UI commands instead of dispatching them to the host.
+    #[cfg(feature = "test-harness")]
+    pub(crate) fn reset_screen_overrides(&self) {
+        self.pinned.lock().expect("not poisoned").clear();
+        self.landed
+            .store(false, std::sync::atomic::Ordering::Relaxed);
+    }
+
     /// Shows `info` and `data` for its plugin from now on, in place of
     /// what its host half has: a screen's plugin in a state the demo's
     /// host never reaches.
