@@ -632,6 +632,8 @@ pub struct HeadlessWorkspace {
     /// The new runs this interface asked for that the host has not
     /// started (issue #102).
     pub launches: Launches,
+    /// The New Run request that may still take the composer to its reply.
+    composer_launch_to_open: Option<String>,
     /// The issue each project's New run starts on, picked there (issue
     /// #103): a pick in one project never follows into another.
     new_run_issues: BTreeMap<ProjectId, String>,
@@ -690,6 +692,7 @@ impl HeadlessWorkspace {
             merkle_session: None,
             confirmed_generation: 0,
             launches: Launches::default(),
+            composer_launch_to_open: None,
             new_run_issues: BTreeMap::new(),
             first_run: None,
         };
@@ -1406,6 +1409,9 @@ impl HeadlessWorkspace {
 
     /// Picks the issue the active project's New run starts on, or none.
     pub fn select_new_run_issue(&mut self, issue: Option<String>) {
+        if self.new_run_issue() != issue.as_deref() {
+            self.keep_composing();
+        }
         let project = self.active_project_id().unwrap_or_default();
         match issue {
             Some(issue) => {
@@ -1437,7 +1443,7 @@ impl HeadlessWorkspace {
             issue,
             from_issue_detail: false,
         };
-        events.push(self.launches.submit(self.hlc.replica(), now, ask));
+        events.push(self.submit_composer_launch(now, ask));
         events
     }
 
@@ -1539,13 +1545,44 @@ impl HeadlessWorkspace {
             issue: None,
             from_issue_detail: false,
         };
-        events.push(self.launches.submit(self.hlc.replica(), now, ask));
+        events.push(self.submit_composer_launch(now, ask));
         events
+    }
+
+    fn submit_composer_launch(
+        &mut self,
+        now: u64,
+        ask: LaunchAsk,
+    ) -> WorkspaceEvent {
+        let event = self.launches.submit(self.hlc.replica(), now, ask);
+        if let WorkspaceEvent::NewRun { request, .. } = &event {
+            self.composer_launch_to_open.clone_from(request);
+        }
+        event
+    }
+
+    /// Keeps a pending run from taking over a composer the user has reused.
+    pub fn keep_composing(&mut self) {
+        self.composer_launch_to_open = None;
     }
 
     /// Sends the failed launch `request` again, as it was (issue #101).
     pub fn retry_launch(&mut self, request: &str) -> Vec<WorkspaceEvent> {
-        self.launches.retry(request).into_iter().collect()
+        let Some(event) = self.launches.retry(request) else {
+            return Vec::new();
+        };
+        if self.route == Route::NewRun
+            && self.fields.composer.text().is_empty()
+            && self.new_run_issue().is_none()
+            && self.launches.get(request).is_some_and(|launch| {
+                !launch.from_issue_detail
+                    && self.active_project_id().as_ref()
+                        == Some(&launch.project)
+            })
+        {
+            self.composer_launch_to_open = Some(request.to_owned());
+        }
+        vec![event]
     }
 
     /// Takes the failed launch `request` back into the composer, at
@@ -1592,7 +1629,12 @@ impl HeadlessWorkspace {
     /// Opens a correlated run only from the launch's original screen and project.
     fn opens_launched(&self, launch: &Launch) -> bool {
         let same_screen = match &self.route {
-            Route::NewRun => !launch.from_issue_detail,
+            Route::NewRun => {
+                !launch.from_issue_detail
+                    && self.composer_launch_to_open.as_deref()
+                        == Some(&launch.request)
+                    && self.fields.composer.text().is_empty()
+            }
             Route::Issue { issue } => {
                 launch.from_issue_detail && launch.issue.as_ref() == Some(issue)
             }
@@ -2467,6 +2509,9 @@ impl HeadlessWorkspace {
     pub fn sync_composer_draft(&mut self) {
         let key = self.composer_draft_key();
         let route_changed = key != self.composer_draft_key_loaded;
+        if route_changed {
+            self.keep_composing();
+        }
         self.composer_draft_key_loaded = key.clone();
         let Some(key) = key else {
             return;
@@ -2483,6 +2528,7 @@ impl HeadlessWorkspace {
         }
         self.composer_draft_shown = target.clone();
         if self.fields.composer.text() != target {
+            self.keep_composing();
             if route_changed {
                 self.fields.composer.set_text(target);
             } else {
@@ -2511,6 +2557,7 @@ impl HeadlessWorkspace {
         if text == self.composer_draft_shown {
             return None;
         }
+        self.keep_composing();
         self.composer_draft_shown = text.clone();
         self.composer_draft_key_loaded = Some(key.clone());
         self.set_composer_draft(key, text, now)

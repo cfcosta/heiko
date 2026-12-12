@@ -202,6 +202,7 @@ fn an_issue_picked_in_one_project_stays_there() {
 struct Asked {
     /// Request → project, until answered.
     pending: BTreeMap<String, String>,
+    opens: Option<String>,
     /// The requests the host could not start, not sent again since.
     failed: HashSet<String>,
     /// Project → the issue its New run starts on (issue #103).
@@ -255,9 +256,12 @@ impl LaunchModel {
                 .and_then(|req| self.asked[n].pending.remove(req));
             ws.apply(&HostUpdate::Run(Box::new(run.clone())), now);
             let opens = own.as_deref().is_some_and(|project| {
-                before == Route::NewRun && active.as_str() == project
+                before == Route::NewRun
+                    && active.as_str() == project
+                    && run.fork_request == self.asked[n].opens
             });
             if opens {
+                self.asked[n].opens = None;
                 assert_eq!(ws.route(), &Route::Run(run.id.clone()));
             } else {
                 assert_eq!(ws.route(), &before, "{n} moved for {:?}", run.id);
@@ -285,6 +289,7 @@ impl LaunchModel {
         let issue = self.asked[n].issues.remove(project.as_str());
         assert_eq!(launch.issue, issue, "only this project's pick goes");
         assert_eq!(ws.new_run_issue(), None, "the launch took the pick");
+        self.asked[n].opens = Some(request.clone());
         self.asked[n].launched_on.insert(request.clone(), issue);
         self.asked[n]
             .pending
@@ -392,7 +397,16 @@ impl LaunchModel {
         let Some(request) = self.asked[n].failed.iter().next().cloned() else {
             return;
         };
-        let events = self.interfaces[n].retry_launch(&request);
+        let ws = &mut self.interfaces[n];
+        let project = &self.asked[n].pending[&request];
+        if ws.route() == &Route::NewRun
+            && ws.active_project_id().unwrap_or_default().as_str() == project
+            && ws.fields.composer.text().is_empty()
+            && !self.asked[n].issues.contains_key(project)
+        {
+            self.asked[n].opens = Some(request.clone());
+        }
+        let events = ws.retry_launch(&request);
         let [
             WorkspaceEvent::NewRun {
                 request: Some(sent),
@@ -418,6 +432,7 @@ impl LaunchModel {
         let Some(request) = self.asked[n].failed.iter().next().cloned() else {
             return;
         };
+        self.asked[n].opens = None;
         let newer = tc.draw(gs::sampled_from(vec!["", "newer idea"]));
         let project = self.asked[n].pending[&request].clone();
         let now = self.tick();
@@ -451,6 +466,14 @@ impl LaunchModel {
             tc.draw(gs::sampled_from(vec![None, Some("is-1"), Some("is-2")]));
         let ws = &mut self.interfaces[n];
         let project = ws.active_project_id().unwrap_or_default();
+        if self.asked[n]
+            .issues
+            .get(project.as_str())
+            .map(String::as_str)
+            != issue
+        {
+            self.asked[n].opens = None;
+        }
         ws.select_new_run_issue(issue.map(str::to_owned));
         match issue {
             Some(issue) => {
@@ -477,6 +500,7 @@ impl LaunchModel {
         let n = tc.draw(gs::integers::<usize>().min_value(0).max_value(1));
         let to = tc.draw(gs::integers::<u8>().min_value(0).max_value(3));
         let ws = &mut self.interfaces[n];
+        let before = ws.composer_draft_key();
         match to {
             0 => drop(ws.navigate(Route::NewRun)),
             1 => drop(ws.navigate(Route::History)),
@@ -485,6 +509,21 @@ impl LaunchModel {
                 let project = tc.draw(gs::sampled_from(PROJECTS.to_vec()));
                 drop(ws.select_project(&ProjectId::from(project)));
             }
+        }
+        if before != ws.composer_draft_key() {
+            self.asked[n].opens = None;
+        }
+    }
+
+    #[rule]
+    fn edit_new_draft(&mut self, tc: TestCase) {
+        let n = tc.draw(gs::integers::<usize>().min_value(0).max_value(1));
+        let now = self.tick();
+        let ws = &mut self.interfaces[n];
+        if ws.route() == &Route::NewRun {
+            let text = format!("new idea {now}");
+            drop(ws.edit_composer(now, |field| field.set_text(text)));
+            self.asked[n].opens = None;
         }
     }
 

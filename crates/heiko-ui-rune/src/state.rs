@@ -1023,6 +1023,9 @@ impl RuneShellState {
                 .workspace
                 .lock()
                 .unwrap_or_else(|poisoned| poisoned.into_inner());
+            if !self.composer_images.is_empty() {
+                ws.keep_composing();
+            }
             let applied = ws.apply(update, now_nanos);
             (applied.events, applied.mirror_updates)
         };

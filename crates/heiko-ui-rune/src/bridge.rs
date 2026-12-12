@@ -111,6 +111,9 @@ impl RuneAppBridge {
             self.alerts.push((title.clone(), message.clone()));
             self.shell.cancelling_runs.clear();
         }
+        if !self.shell.composer_images.is_empty() {
+            self.workspace.keep_composing();
+        }
         let applied = self.workspace.apply(update, now_nanos);
         self.sync_shell();
         applied.events
@@ -431,6 +434,9 @@ impl RuneAppBridge {
             if let RemoteOut::Host(HostUpdate::Alert { title, message }) = &out
             {
                 self.alerts.push((title.clone(), message.clone()));
+            }
+            if !self.shell.composer_images.is_empty() {
+                self.workspace.keep_composing();
             }
             let applied = self.workspace.apply_remote(out, now_nanos);
             outgoing.extend(applied.events);
