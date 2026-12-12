@@ -270,41 +270,37 @@ pub(crate) fn repositories_screen(
                     ),
                 );
 
-            if s.projects.len() > 1 {
-                let current_project = if s.workspace_backed {
-                    s.with_workspace(|ws| {
-                        ws.synced
-                            .catalog
-                            .listed()
-                            .find(|r| r.name == repo.name)
-                            .map(|r| r.project.0.clone())
-                    })
-                    .or_else(|| s.selected_project.clone())
-                } else {
-                    s.selected_project.clone()
-                };
-
-                if let Some(other) = s
-                    .projects
-                    .iter()
-                    .find(|p| Some(p.id.as_str()) != current_project.as_deref())
+            let owner = if s.workspace_backed {
+                s.with_workspace(|ws| {
+                    ws.synced
+                        .catalog
+                        .listed()
+                        .find(|entry| entry.name == repo.name)
+                        .map(|entry| entry.project.0.clone())
+                })
+            } else {
+                s.selected_project.clone()
+            };
+            if let Some(owner) = owner {
+                for project in
+                    s.projects.iter().filter(|project| project.id != owner)
                 {
                     let move_repo = repo.name.clone();
-                    let proj_id = other.id.clone();
+                    let project_id = project.id.clone();
                     actions = actions.child(
                         pieces::btn(
-                            format!("Move to {}", other.name),
+                            format!("Move to {}", project.name),
                             BtnKind::Secondary,
                             BtnSize::Small,
                             t,
                         )
-                        .key(format!("repo-move-{}-{}", repo.name, other.id))
+                        .key(format!("repo-move-{}-{}", repo.name, project.id))
                         .on_press(
                             move |state: &mut RuneShellState| {
                                 state.pending_workspace_events.push(
                                     WorkspaceEvent::MoveRepo {
                                         repo: move_repo.clone(),
-                                        project: proj_id.clone().into(),
+                                        project: project_id.clone().into(),
                                     },
                                 );
                             },

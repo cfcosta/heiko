@@ -115,3 +115,19 @@ t.screen("repositories screen expands row details and Add a repository enters se
 	t.equal(string.sub(app:route(), 1, 6), "Setup(", "Add a repository enters Setup flow")
 	app:assert_layout_clean()
 end)
+
+for _, mode in ipairs({ "desktop", "phone" }) do
+	t.screen(mode .. " can move a repository to the third project", function(app)
+		app[mode](app)
+		app:open("repositories")
+		app:click("repo-heiko-agent")
+		app:assert_hittable("repo-move-heiko-agent-docbert")
+		app:assert_hittable("repo-move-heiko-agent-homelab")
+		for _, el in ipairs(app:elements()) do
+			t.equal(el.id ~= "repo-move-heiko-agent-heiko-agent", true)
+		end
+		app:take_events()
+		app:click("repo-move-heiko-agent-homelab")
+		t.equal(app:take_events(), { { MoveRepo = { repo = "heiko-agent", project = "homelab" } } })
+	end)
+end
