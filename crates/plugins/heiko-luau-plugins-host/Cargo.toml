@@ -40,8 +40,10 @@ saphyr.workspace = true
 heiko-luau-plugins.workspace = true
 heiko-ui-data.workspace = true
 heiko-ui-plugin.workspace = true
-# A forge's repository from a Git URL in any form Git takes.
-gix.workspace = true
+# A forge's repository from a Git URL in any form Git takes. gix is
+# built without default features, and gix-hash refuses to build
+# without a hash, so this crate names one itself.
+gix = { workspace = true, features = ["sha1"] }
 # `built_in::runtime`: heiko-plugin and the app start one before anything else.
 tokio = { workspace = true, features = ["rt-multi-thread"] }
 tokio-util.workspace = true
