@@ -1,18 +1,6 @@
 //! Headless Rune layout, probe, and Hegel property tests for `heiko-ui-kit-rune`.
 
-use hegel::{Generator, TestCase, generators as gs};
-use heiko_terminal::{
-    Color as TermColor,
-    Cursor,
-    CursorShape,
-    Line,
-    Rgb,
-    Screen,
-    Scroller,
-    Style,
-    TextRun,
-    Underline,
-};
+use hegel::{TestCase, generators as gs};
 use heiko_ui_data::{
     assets::Icon,
     probe::{ProbeRect, runs_out_rect},
@@ -70,7 +58,6 @@ use heiko_ui_kit_rune::{
     },
     input::{ComposerInput, FieldInput},
     prose,
-    terminal::{terminal_grid, terminal_panel},
     theme::{IconSize, Theme, color, heiko_kit, sp},
 };
 use rune::{Color, Cx, El, Env, Runtime, TextEdit, col, row, text};
@@ -429,7 +416,7 @@ pub fn answer() -> u32 {
 }
 
 #[test]
-fn headless_terminal_snapshot_and_inputs_render_cleanly() {
+fn headless_inputs_render_cleanly() {
     #[derive(Default)]
     struct InputState {
         name: TextEdit,
@@ -438,81 +425,14 @@ fn headless_terminal_snapshot_and_inputs_render_cleanly() {
         submitted: bool,
     }
 
-    fn sample_screen() -> Screen {
-        let t = Theme::heiko();
-        Screen {
-            cols: 40,
-            rows: 3,
-            lines: vec![
-                Line {
-                    runs: vec![TextRun {
-                        col: 0,
-                        cells: 12,
-                        text: "$ cargo test".into(),
-                        style: Style {
-                            fg: Some(TermColor::Palette(2)),
-                            bold: true,
-                            ..Style::default()
-                        },
-                    }],
-                    wrapped: false,
-                },
-                Line {
-                    runs: vec![
-                        TextRun {
-                            col: 0,
-                            cells: 2,
-                            text: "漢".into(),
-                            style: Style {
-                                fg: Some(TermColor::Rgb(Rgb {
-                                    r: 0x86,
-                                    g: 0xd5,
-                                    b: 0xe6,
-                                })),
-                                ..Style::default()
-                            },
-                        },
-                        TextRun {
-                            col: 3,
-                            cells: 2,
-                            text: "ok".into(),
-                            style: Style {
-                                inverse: true,
-                                underline: Underline::Single,
-                                ..Style::default()
-                            },
-                        },
-                    ],
-                    wrapped: false,
-                },
-                Line::default(),
-            ],
-            cursor: Some(Cursor {
-                col: 5,
-                row: 1,
-                shape: CursorShape::Block,
-                visible: true,
-                at_wide_tail: false,
-            }),
-            foreground: t.term.palette.foreground,
-            background: t.term.palette.background,
-        }
-    }
-
     fn view(s: &InputState, _: &mut Cx<InputState>) -> El {
         let t = Theme::heiko();
-        let screen = sample_screen();
-        let scroller = Scroller::new(3);
         col()
             .w(600.0)
             .h(500.0)
             .padding(sp(4.0))
             .gap(sp(3.0))
             .fill(t.bg)
-            .child(
-                terminal_panel(&screen, Some(&scroller), &t.term, &t)
-                    .key("term-panel"),
-            )
             .child(
                 FieldInput::new(&s.name)
                     .placeholder("Project name")
@@ -551,7 +471,7 @@ fn headless_terminal_snapshot_and_inputs_render_cleanly() {
 
     assert_within_width(
         &rt,
-        &["term-panel", "field-name", "field-secret", "composer-input"],
+        &["field-name", "field-secret", "composer-input"],
         600.0,
     );
 }
@@ -626,129 +546,6 @@ fn qr_matrix_geometry_is_square_and_matches_rendered_element(tc: TestCase) {
     let rect = rt.presented("qr").expect("qr presented").0;
     assert!((rect[2] - expected_side).abs() < 0.5);
     assert!((rect[3] - expected_side).abs() < 0.5);
-}
-
-#[hegel::test(test_cases = 80)]
-fn arbitrary_terminal_screen_renders_without_panic(tc: TestCase) {
-    let cols: u16 = tc.draw(gs::integers::<u16>().min_value(1).max_value(40));
-    let rows: u16 = tc.draw(gs::integers::<u16>().min_value(1).max_value(12));
-
-    let mut lines = Vec::with_capacity(usize::from(rows));
-    for _ in 0..rows {
-        let run_count: usize =
-            tc.draw(gs::integers::<usize>().min_value(0).max_value(4));
-        let mut runs = Vec::with_capacity(run_count);
-        let mut next_col: u16 = 0;
-        for _ in 0..run_count {
-            if next_col >= cols {
-                break;
-            }
-            let gap: u16 =
-                tc.draw(gs::integers::<u16>().min_value(0).max_value(3));
-            let col = next_col.saturating_add(gap);
-            if col >= cols {
-                break;
-            }
-            let max_cells = (cols - col).min(8);
-            let cells: u16 = tc
-                .draw(gs::integers::<u16>().min_value(1).max_value(max_cells));
-            let ch = tc.draw(gs::sampled_from(vec!['a', 'Z', '0', '-', ' ']));
-            let text: String =
-                std::iter::repeat_n(ch, usize::from(cells)).collect();
-            let fg_idx: Option<u8> =
-                tc.draw(gs::optional(gs::integers::<u8>()));
-            let bg_idx: Option<u8> =
-                tc.draw(gs::optional(gs::integers::<u8>()));
-            let bold: bool = tc.draw(gs::booleans());
-            let italic: bool = tc.draw(gs::booleans());
-            let inverse: bool = tc.draw(gs::booleans());
-            let faint: bool = tc.draw(gs::booleans());
-            let invisible: bool = tc.draw(gs::booleans());
-            let strikethrough: bool = tc.draw(gs::booleans());
-            let underline = if tc.draw(gs::booleans()) {
-                Underline::Single
-            } else {
-                Underline::None
-            };
-            runs.push(TextRun {
-                col,
-                cells,
-                text,
-                style: Style {
-                    fg: fg_idx.map(TermColor::Palette),
-                    bg: bg_idx.map(TermColor::Palette),
-                    bold,
-                    faint,
-                    italic,
-                    underline,
-                    strikethrough,
-                    overline: false,
-                    inverse,
-                    invisible,
-                    blink: false,
-                },
-            });
-            next_col = col.saturating_add(cells);
-        }
-        let wrapped = tc.draw(gs::booleans());
-        lines.push(Line { runs, wrapped });
-    }
-
-    let show_cursor = tc.draw(gs::booleans());
-    let cursor = show_cursor.then(|| {
-        let shape = tc.draw(
-            gs::sampled_from(vec![
-                CursorShape::Block,
-                CursorShape::BlockHollow,
-                CursorShape::Bar,
-                CursorShape::Underline,
-            ])
-            .print_as_debug(),
-        );
-        Cursor {
-            col: tc
-                .draw(gs::integers::<u16>().min_value(0).max_value(cols - 1)),
-            row: tc
-                .draw(gs::integers::<u16>().min_value(0).max_value(rows - 1)),
-            shape,
-            visible: true,
-            at_wide_tail: false,
-        }
-    });
-
-    let t = Theme::heiko();
-    let screen = Screen {
-        cols,
-        rows,
-        lines,
-        cursor,
-        foreground: t.term.palette.foreground,
-        background: t.term.palette.background,
-    };
-
-    let mut rt = Runtime::new(
-        screen,
-        |s: &Screen, _| {
-            let t = Theme::heiko();
-            col()
-                .w(480.0)
-                .h(320.0)
-                .child(terminal_grid(s, &t.term).key("grid"))
-                .child(terminal_panel(s, None, &t.term, &t).key("panel"))
-        },
-        (480.0, 320.0),
-        Env::new(true, 1.0),
-    );
-    rt.frame(0.0);
-
-    let g = rt.presented("grid").expect("grid presented").0;
-    assert!(g[2] > 0.0 && g[3] > 0.0);
-    let p = rt.presented("panel").expect("panel presented").0;
-    assert!(p[2] > 0.0 && p[3] > 0.0);
-    assert!(
-        !runs_out_rect("box", probe_rect(p), [], 480.0),
-        "terminal panel overflowed 480pt: {p:?}"
-    );
 }
 
 #[test]

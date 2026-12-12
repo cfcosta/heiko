@@ -43,17 +43,6 @@ pub fn color(c: data::Color) -> Color {
     }
 }
 
-/// Converts a 24-bit [`heiko_terminal::Rgb`] to an opaque Rune [`Color`].
-pub fn rgb(c: heiko_terminal::Rgb) -> Color {
-    let ch = |byte: u8| srgb_decode(f32::from(byte) / 255.0);
-    Color {
-        r: ch(c.r),
-        g: ch(c.g),
-        b: ch(c.b),
-        a: 1.0,
-    }
-}
-
 /// `steps` steps of spacing ([`UNIT`]), in logical points (`sp_rems(steps) * 16.0`).
 /// `sp(2.0)` is 8.0 pt.
 pub const fn sp(steps: f32) -> f32 {
@@ -96,67 +85,6 @@ pub type Roles = data::RoleColors<Color>;
 
 /// Syntax highlight colors ([`data::SyntaxColors`]), in Rune [`Color`].
 pub type SyntaxLook = data::SyntaxColors<Color>;
-
-/// Terminal appearance inside a command card, in Rune colors.
-#[derive(Debug, Clone)]
-pub struct TermLook {
-    /// The colors programs pick, and the screen's ground and text.
-    pub palette: heiko_terminal::Palette,
-    /// Around the screen.
-    pub border: Color,
-    /// Under the strip on top of the screen.
-    pub divider: Color,
-    /// The strip's text.
-    pub label: Color,
-    /// Behind the selected tab of the strip.
-    pub tab: Color,
-    /// The text the terminal is set in.
-    pub text: Type,
-    /// A row's height, as a multiple of the text size.
-    pub leading: f32,
-    /// Rows a closed screen shows at most.
-    pub rows: usize,
-}
-
-const fn term_rgb(c: data::Color) -> heiko_terminal::Rgb {
-    heiko_terminal::Rgb {
-        r: c.red(),
-        g: c.green(),
-        b: c.blue(),
-    }
-}
-
-impl TermLook {
-    pub fn from_data(look: &data::TermLook) -> Self {
-        Self {
-            palette: heiko_terminal::Palette {
-                ansi: look.ansi.map(term_rgb),
-                foreground: term_rgb(look.foreground),
-                background: term_rgb(look.background),
-                cursor: term_rgb(look.cursor),
-                selection: term_rgb(look.selection),
-                scrollbar: term_rgb(look.scrollbar),
-            },
-            border: color(look.border),
-            divider: color(look.divider),
-            label: color(look.label),
-            tab: color(look.tab),
-            text: look.text,
-            leading: look.leading,
-            rows: look.rows,
-        }
-    }
-
-    /// Cell height in logical points (`text.size * leading`).
-    pub fn cell_height(&self) -> f32 {
-        self.text.size * self.leading
-    }
-
-    /// Approximate monospace cell width in logical points for JetBrains Mono (~0.6em).
-    pub fn cell_width(&self) -> f32 {
-        (self.text.size * 0.6).max(1.0)
-    }
-}
 
 /// The interface's colors: [`Theme::heiko`].
 #[derive(Debug, Clone)]
@@ -208,7 +136,6 @@ pub struct Theme {
     pub primary_hover: Color,
     pub shadow: Color,
     pub marks: [Color; 6],
-    pub term: TermLook,
     pub syntax: SyntaxLook,
     pub roles: Roles,
 }
@@ -269,7 +196,6 @@ impl Theme {
             primary_hover: color(p.primary_hover),
             shadow: color(p.shadow),
             marks: p.marks.map(color),
-            term: TermLook::from_data(&p.term),
             syntax: p.syntax.map(color),
             roles: p.roles.map(color),
         }

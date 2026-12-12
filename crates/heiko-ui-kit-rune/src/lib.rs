@@ -10,7 +10,6 @@ pub mod diff;
 pub mod input;
 pub mod pieces;
 pub mod prose;
-pub mod terminal;
 pub mod theme;
 
 pub use heiko_ui_data::{format, markdown, probe, selection, syntax, ticker};

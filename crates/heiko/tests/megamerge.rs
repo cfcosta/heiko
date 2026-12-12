@@ -1083,6 +1083,21 @@ fn layer2_external_editor_saves_and_ignored_dir_churn_wake_debounced_watcher() {
 // ============================================================================
 
 #[test]
+fn live_terminal_snapshot_desktop_launch_resolves_only_the_requested_repository()
+ {
+    let mut h = DrivenHarness::two_repos();
+    assert!(h.opened_terminals.is_empty());
+
+    h.send(WorkspaceEvent::OpenProjectTerminal {
+        project: h.project.clone(),
+        repo: Some(REPO_B.into()),
+    });
+    h.settle();
+
+    assert_eq!(h.opened_terminals, [h.repo_workspace(REPO_B)]);
+}
+
+#[test]
 fn golden_1_parallel_multi_repo_runs_converge_live_while_uncommitted_wip_stays_isolated()
  {
     let mut h = DrivenHarness::two_repos();

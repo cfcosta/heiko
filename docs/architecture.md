@@ -94,11 +94,10 @@ Dependency direction:
   enabled it exposes `SqliteUi` and `SqliteHost` (plugin ID
   `"heiko-sqlite"`), which fills the `heiko.store` slot for the host.
 - `heiko-testing` depends on `heiko-ai`.
-- `heiko-ui-kit-rune` depends on Rune, `heiko-ui-data`, and `heiko-terminal`
-  (the theme's terminal palette).
+- `heiko-ui-kit-rune` depends on Rune and `heiko-ui-data`.
 - `heiko-terminal` depends on no heiko crate. `heiko-terminal-pty` adds the
   PTY command runner (`heiko-tools-host` uses it to run commands under a
-  pseudo-terminal), while `heiko-ui-kit-rune` and `heiko-ui-tree-rune` render
+  pseudo-terminal), while `heiko-ui-tree-rune` renders
   styled terminal snapshots ([0010](decisions/0010-terminal-rendering.md),
   [0038](decisions/0038-commands-run-in-the-background.md)).
 - `heiko-ui-state` holds toolkit-free workspace state, view models, CRDTs,

@@ -423,3 +423,42 @@ fn render_terminal_lines(
     }
     out
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn live_terminal_snapshot_styles_utf8_byte_ranges() {
+        let palette = to_terminal_palette(&Palette::HEIKO);
+        let rows = render_terminal_lines(
+            "\x1b[1;3;38;2;134;213;230;48;2;30;40;50m漢\x1b[0m ok\x1b[31"
+                .as_bytes(),
+            20,
+            4,
+            None,
+            &palette,
+        );
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].0, "漢 ok");
+        let styled = &rows[0].1[0];
+        assert_eq!((styled.start, styled.end), (0, "漢".len() as u32));
+        assert!(styled.italic && styled.weight.is_some());
+        assert_eq!(
+            styled.color,
+            Some(rgb_to_rune_color(Rgb {
+                r: 134,
+                g: 213,
+                b: 230
+            }))
+        );
+        assert_eq!(
+            styled.bg,
+            Some(rgb_to_rune_color(Rgb {
+                r: 30,
+                g: 40,
+                b: 50
+            }))
+        );
+    }
+}

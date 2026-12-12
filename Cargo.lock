@@ -4048,7 +4048,6 @@ name = "heiko-ui-kit-rune"
 version = "0.1.0"
 dependencies = [
  "hegeltest",
- "heiko-terminal",
  "heiko-ui-data",
  "qrcode",
  "rune",

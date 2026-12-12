@@ -1464,11 +1464,13 @@ fn workspace_screen_renders_all_states_with_zero_overflow_zero_jargon_and_dispat
                 .click("ws-terminal-repo-heiko-plugins")
                 .expect("pick heiko-plugins repo terminal");
             let events = runner.state_mut().take_workspace_events();
-            assert!(events.iter().any(|ev| matches!(
-                ev,
-                WorkspaceEvent::OpenProjectTerminal { project: p, repo: Some(r) }
-                    if p == &project && r == "heiko-plugins"
-            )));
+            assert_eq!(
+                events,
+                [WorkspaceEvent::OpenProjectTerminal {
+                    project: project.clone(),
+                    repo: Some("heiko-plugins".into()),
+                }]
+            );
             assert!(
                 !runner
                     .probed_boxes()

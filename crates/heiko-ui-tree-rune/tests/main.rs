@@ -7,7 +7,7 @@ use heiko_ui_data::{
     probe::{ProbeRect, SCROLLER, runs_out_rect},
     theme::{Palette, ToolKind},
 };
-use heiko_ui_plugin::Link;
+use heiko_ui_plugin::{Link, tree::FOLDED_ROWS};
 use heiko_ui_tree_rune::{
     Act,
     BarLabel,
@@ -41,6 +41,7 @@ struct Harness {
     acts: Vec<Act>,
     width: f32,
     height: f32,
+    owner: Option<String>,
 }
 
 impl Harness {
@@ -51,6 +52,7 @@ impl Harness {
             acts: Vec::new(),
             width,
             height,
+            owner: None,
         }
     }
 }
@@ -75,6 +77,10 @@ fn render_harness(state: &Harness, _cx: &mut Cx<Harness>) -> El {
         .on_act(on_act)
         .width(state.width)
         .window((state.width, state.height));
+    let draw = match &state.owner {
+        Some(owner) => draw.prefix(owner.clone()),
+        None => draw,
+    };
 
     let child = state.tree.as_ref().map_or_else(col, |node| draw.draw(node));
 
@@ -764,6 +770,134 @@ fn section_fold_and_terminal_fold_dispatch_ui_acts() {
             },
         ]
     );
+}
+
+fn terminal_snapshot(
+    width: f32,
+    content: String,
+    cols: u16,
+    rows: u16,
+    fold: bool,
+) -> Runtime<Harness> {
+    let mut state = Harness::new(
+        Node::Terminal {
+            id: "build".into(),
+            text: content,
+            cols,
+            rows,
+            live: false,
+            fold,
+        },
+        width,
+        780.0,
+    );
+    state.owner = Some("original".into());
+    let mut runtime = Runtime::new(
+        state,
+        render_harness,
+        (width, 780.0),
+        Env::new(true, 1.0),
+    );
+    runtime.frame(0.0);
+    runtime
+}
+
+fn terminal_text(runtime: &Runtime<Harness>) -> Vec<String> {
+    runtime
+        .elements()
+        .into_iter()
+        .filter(|element| !element.exiting)
+        .filter_map(|element| element.text)
+        .collect()
+}
+
+#[test]
+fn live_terminal_snapshot_folds_styled_unicode_and_partial_input_for_its_owner()
+{
+    for width in [320.0, 900.0] {
+        let first = "$ cargo test";
+        let second = "漢 ok";
+        let mut text = format!(
+            "\x1b[1;32m{first}\x1b[0m\r\n\x1b[38;2;134;213;230m漢\x1b[0m ok"
+        );
+        let mut lines = vec![first.to_owned(), second.to_owned()];
+        for n in 2..=FOLDED_ROWS + 1 {
+            let line = format!("output-{n:02}");
+            text.push_str("\r\n");
+            text.push_str(&line);
+            lines.push(line);
+        }
+        text.push_str("\x1b[31");
+        let mut runtime = terminal_snapshot(width, text, 80, 22, true);
+        let mut folded = lines[..usize::from(FOLDED_ROWS)].to_vec();
+        folded.push("show all".into());
+        assert_eq!(terminal_text(&runtime), folded);
+        assert_layout_within_bounds(&runtime, width);
+        assert!(runtime.state.acts.is_empty());
+
+        runtime.try_click("root:expand").unwrap();
+        lines.push("show less".into());
+        assert_eq!(terminal_text(&runtime), lines);
+        assert_eq!(
+            runtime.state.acts,
+            [Act::Ui {
+                key: "original/build.expanded".into(),
+                value: Some(Value::Bool(true))
+            },]
+        );
+        assert_layout_within_bounds(&runtime, width);
+        assert_eq!(
+            terminal_text(&terminal_snapshot(
+                width,
+                String::new(),
+                80,
+                22,
+                false
+            )),
+            [" "]
+        );
+    }
+}
+
+#[hegel::test(test_cases = 80)]
+fn live_terminal_snapshot_generated_rows_match_an_independent_wrap_model(
+    tc: TestCase,
+) {
+    let cols = tc.draw(gs::integers::<u16>().min_value(10).max_value(38));
+    let width = f32::from(
+        tc.draw(gs::integers::<u16>().min_value(320).max_value(1060)),
+    );
+    let sizes = tc.draw(
+        gs::vecs(gs::integers::<usize>().min_value(1).max_value(66))
+            .min_size(1)
+            .max_size(4),
+    );
+    let mut wire = String::new();
+    let mut expected = Vec::new();
+    for (index, len) in sizes.into_iter().enumerate() {
+        if index != 0 {
+            wire.push_str("\r\n");
+        }
+        let row = std::iter::repeat_n(char::from(b'a' + index as u8), len)
+            .collect::<String>();
+        wire.push_str("\x1b[1m");
+        wire.push_str(&row);
+        wire.push_str("\x1b[0m");
+        expected.extend(
+            row.as_bytes()
+                .chunks(usize::from(cols))
+                .map(|bytes| std::str::from_utf8(bytes).unwrap().to_owned()),
+        );
+    }
+    let mut runtime = terminal_snapshot(width, wire, cols, 36, false);
+    assert_eq!(terminal_text(&runtime), expected);
+    assert_layout_within_bounds(&runtime, width);
+    runtime.state.width = 390.0;
+    runtime.set_viewport((390.0, 780.0), 1.0);
+    runtime.frame(1.0 / 60.0);
+    assert_eq!(terminal_text(&runtime), expected);
+    assert_layout_within_bounds(&runtime, 390.0);
+    assert!(runtime.state.acts.is_empty());
 }
 
 #[test]
