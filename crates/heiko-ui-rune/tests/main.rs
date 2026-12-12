@@ -2648,15 +2648,15 @@ fn cancel_reflects_run_state_prevents_duplicates_and_has_44px_phone_target() {
         "pending Cancel must prevent repeated Cancel requests"
     );
 
-    // 3. Host rejection (Alert) clears pending state while run is still live.
+    // 3. An unrelated alert cannot establish cancellation failure.
     phone_runner.state_mut().apply_host_update(
         &HostUpdate::Alert {
-            title: "Cancel failed".into(),
+            title: "Could not refresh models".into(),
             message: "Host busy".into(),
         },
         3,
     );
-    assert!(!phone_runner.state().is_cancelling_active_run());
+    assert!(phone_runner.state().is_cancelling_active_run());
     assert!(phone_runner.state().can_cancel_active_run());
 
     // 4. Delivering RunEnd(Cancelled) hides Cancel and prevents emitting Cancel.
@@ -2671,6 +2671,7 @@ fn cancel_reflects_run_state_prevents_duplicates_and_has_44px_phone_target() {
     );
     phone_runner.invalidate();
     phone_runner.settle();
+    assert!(!phone_runner.state().is_cancelling_active_run());
     assert!(!phone_runner.state().can_cancel_active_run());
     assert!(
         !phone_runner

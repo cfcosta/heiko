@@ -1061,9 +1061,6 @@ impl RuneShellState {
             };
             events.extend(forge_events);
         }
-        if matches!(update, HostUpdate::Alert { .. }) {
-            self.cancelling_runs.clear();
-        }
         if let HostUpdate::PluginReply { plugin, reply, .. } = update {
             crate::plugins::dispatch_plugin_reply(self, plugin, reply.clone());
         }
@@ -2547,9 +2544,7 @@ impl RuneShellState {
                     if let Route::Run(run) =
                         self.with_workspace(|ws| ws.route().clone())
                     {
-                        self.cancelling_runs.insert(run.0.to_string());
-                        self.pending_workspace_events
-                            .push(WorkspaceEvent::Cancel { run });
+                        self.stop_run(&run);
                     }
                     return;
                 }
@@ -2797,6 +2792,20 @@ impl RuneShellState {
         self.runs.iter().find(|r| &r.id == id).is_some_and(|r| {
             matches!(r.status, RunStatus::Running | RunStatus::Waiting)
         })
+    }
+
+    /// Requests a stop once for a live run, from any shell control.
+    pub(crate) fn stop_run(&mut self, run: &heiko_agent::tool::RunId) {
+        let live = self.with_workspace(|ws| {
+            ws.synced
+                .runs
+                .iter()
+                .any(|view| view.id == *run && view.status.is_live())
+        });
+        if live && self.cancelling_runs.insert(run.0.to_string()) {
+            self.pending_workspace_events
+                .push(WorkspaceEvent::Cancel { run: run.clone() });
+        }
     }
 
     /// Whether a `Cancel` request is currently in flight for the active run.

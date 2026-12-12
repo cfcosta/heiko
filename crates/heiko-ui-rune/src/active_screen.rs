@@ -8,10 +8,7 @@ use heiko_ui_kit_rune::{
     pieces::{self, BtnKind, BtnSize},
     theme::{Theme, Type, Weight, size, sp, text_style, text_style_weighted},
 };
-use heiko_ui_state::{
-    active::{ActiveRun, ActiveWork, Lane},
-    workspace::WorkspaceEvent,
-};
+use heiko_ui_state::active::{ActiveRun, ActiveWork, Lane};
 use rune::{Cursor, El, col, row, text};
 
 use crate::{
@@ -151,12 +148,17 @@ fn active_row(
         ));
     }
     let run = item.run.clone();
-    let control = if item.live {
+    let control = if item.live
+        && s.cancelling_runs.contains(item.run.0.as_ref())
+    {
+        pieces::btn_disabled("Cancelling…", BtnKind::Ghost, BtnSize::Small, t)
+            .key(format!("active-stop-{}", item.run))
+    } else if item.live {
         pieces::btn("Stop", BtnKind::Ghost, BtnSize::Small, t)
             .key(format!("active-stop-{}", item.run))
             .focusable(true)
             .on_press(move |state: &mut RuneShellState| {
-                stop_active(state, &run);
+                state.stop_run(&run);
             })
     } else {
         pieces::btn("Close", BtnKind::Ghost, BtnSize::Small, t)
@@ -173,14 +175,6 @@ fn active_row(
 pub(crate) fn open_active(state: &mut RuneShellState, run: &RunId) {
     let run = run.clone();
     state.update_workspace(|ws| ((), ws.open_active(&run)));
-}
-
-/// Stops `run`: it finishes its turn's tool and stays open.
-pub(crate) fn stop_active(state: &mut RuneShellState, run: &RunId) {
-    state.cancelling_runs.insert(run.0.to_string());
-    state
-        .pending_workspace_events
-        .push(WorkspaceEvent::Cancel { run: run.clone() });
 }
 
 /// Closes `run`: it leaves the sidebar and Active work on every device.

@@ -109,7 +109,6 @@ impl RuneAppBridge {
     ) -> Vec<WorkspaceEvent> {
         if let HostUpdate::Alert { title, message } = update {
             self.alerts.push((title.clone(), message.clone()));
-            self.shell.cancelling_runs.clear();
         }
         if !self.shell.composer_images.is_empty() {
             self.workspace.keep_composing();
