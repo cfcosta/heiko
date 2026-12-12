@@ -145,7 +145,8 @@ pub fn pack(
     })
 }
 
-fn public_exports(
+/// Reads only the public contract exported by a package.
+pub fn public_exports(
     files: &Files,
 ) -> Result<(PackageId, Vec<PublishedService>), String> {
     let package = PackageId::new(&files.manifest.name);

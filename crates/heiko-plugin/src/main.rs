@@ -44,6 +44,7 @@ use serde_json::json;
 use tokio_util::sync::CancellationToken;
 
 mod packaged_root;
+mod pin_client;
 mod preview;
 mod ui_starter;
 
@@ -65,6 +66,7 @@ commands:
   test     run each package's tests
   types    write Luau type declarations or a package role map
   preview  open a layout with disposable fixture records
+  pin-client   resolve a package's public schema lock
   pack-client  pack a self-contained client layout with --out <file.bundle>
   check-root   render the configured packaged Luau root headlessly
 
@@ -97,6 +99,8 @@ options:
   --headless          preview: print the rendered elements as JSON
   --click <X,Y>       preview --headless: click at window coordinates
   --inspect           preview --headless: report a control and any refusal
+  --provider <folder> pin-client: use this provider's public contract (repeatable)
+  --update            pin-client: replace an existing schema lock after reporting changes
   --out <path>        types: write declarations to a file or package SDKs to a folder
 
 With no folder: every plugin package (and, for test, every Luau test suite)
@@ -106,6 +110,8 @@ under the current folder.";
 struct Asked {
     command: String,
     folders: Vec<PathBuf>,
+    providers: Vec<PathBuf>,
+    update: bool,
     json: bool,
     verbose: bool,
     bless: bool,
@@ -154,6 +160,8 @@ fn parse(args: &[String]) -> Result<Cli, String> {
     let mut asked = Asked {
         command,
         folders: Vec::new(),
+        providers: Vec::new(),
+        update: false,
         json: false,
         verbose: false,
         bless: false,
@@ -179,6 +187,12 @@ fn parse(args: &[String]) -> Result<Cli, String> {
             "-h" | "--help" => return Ok(Cli::Help),
             "-V" | "--version" => return Ok(Cli::Version),
             "--json" => asked.json = true,
+            "--provider" => {
+                asked.providers.push(PathBuf::from(
+                    args.next().ok_or("--provider takes a folder")?,
+                ));
+            }
+            "--update" => asked.update = true,
             "--verbose" | "-v" => asked.verbose = true,
             "--bless" => asked.bless = true,
             "--watch" => asked.watch = true,
@@ -325,6 +339,11 @@ fn parse(args: &[String]) -> Result<Cli, String> {
         return Err("--screen-contribution requires an explicit screen bundle"
             .to_owned());
     }
+    if asked.command != "pin-client"
+        && (!asked.providers.is_empty() || asked.update)
+    {
+        return Err("--provider and --update require pin-client".to_owned());
+    }
     let preview = &asked.preview;
     if asked.command == "preview" {
         if preview.click.is_some() && !preview.headless {
@@ -376,10 +395,28 @@ fn main() -> ExitCode {
             | "test"
             | "types"
             | "preview"
+            | "pin-client"
             | "pack-client"
             | "check-root"
     ) {
         return asked_wrongly(&format!("{} is not a command", asked.command));
+    }
+    if asked.command == "pin-client" {
+        let [folder] = asked.folders.as_slice() else {
+            return asked_wrongly("pin-client takes one package folder");
+        };
+        return match pin_client::run(
+            folder,
+            &asked.providers,
+            asked.update,
+            asked.json,
+        ) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(error) => {
+                eprintln!("heiko-plugin: {error}");
+                ExitCode::FAILURE
+            }
+        };
     }
     if matches!(asked.command.as_str(), "pack-client" | "check-root") {
         let result = match (

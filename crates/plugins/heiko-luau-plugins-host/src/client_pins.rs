@@ -112,18 +112,41 @@ impl SchemaPins {
         path: &Path,
         requested: &BTreeMap<String, ServiceImport>,
     ) -> Result<Vec<String>, String> {
+        self.save_reviewed(path, requested, |_, _| Ok(()))
+    }
+
+    /// Gives the caller the exact diff while holding the same directory lock
+    /// that protects the atomic replacement.
+    pub fn save_reviewed(
+        &self,
+        path: &Path,
+        requested: &BTreeMap<String, ServiceImport>,
+        review: impl FnOnce(Option<&Self>, &[String]) -> Result<(), String>,
+    ) -> Result<Vec<String>, String> {
         self.check(requested)?;
+        let parent = path
+            .parent()
+            .filter(|parent| !parent.as_os_str().is_empty())
+            .unwrap_or_else(|| Path::new("."));
+        let directory = File::open(parent)
+            .map_err(|e| format!("{}: {e}", parent.display()))?;
+        directory
+            .lock()
+            .map_err(|e| format!("{}: {e}", parent.display()))?;
         let previous = match read(path) {
-            Ok(previous) => previous,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => Self {
-                format: FORMAT,
-                imports: BTreeMap::new(),
-            },
+            Ok(previous) => Some(previous),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => None,
             Err(error) => return Err(format!("{}: {error}", path.display())),
         };
-        self.check_same_version(&previous)?;
-        let changed = previous.changed(self);
-        if !changed.is_empty() || !path.exists() {
+        let changed = match &previous {
+            Some(previous) => {
+                self.check_same_version(previous)?;
+                previous.changed(self)
+            }
+            None => self.imports.keys().cloned().collect(),
+        };
+        review(previous.as_ref(), &changed)?;
+        if !changed.is_empty() || previous.is_none() {
             let bytes = serde_json::to_vec(self).map_err(|e| e.to_string())?;
             if bytes.len() > MAX_PIN_BYTES {
                 return Err("schema pin exceeds its size limit".to_owned());
@@ -410,5 +433,29 @@ mod tests {
                 .unwrap_err()
                 .contains("fingerprint")
         );
+    }
+
+    #[test]
+    fn client_pin_command_keeps_the_committed_lock_if_a_replacement_is_interrupted()
+     {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("heiko.client.lock.json");
+        let requested = requested(false);
+        let resolutions = resolve_pins(&requested, from_contract(), false);
+        let pins = SchemaPins::from_resolutions(&resolutions);
+        pins.save(&path, &requested).unwrap();
+        let before = fs::read(&path).unwrap();
+        let aborted = atomic_write(&path, |temp| {
+            temp.write_all(br#"{"format":"#)?;
+            Err(io::Error::new(
+                io::ErrorKind::Interrupted,
+                "interrupted replacement",
+            ))
+        })
+        .unwrap_err();
+        assert_eq!(aborted.kind(), io::ErrorKind::Interrupted);
+        assert_eq!(fs::read(&path).unwrap(), before);
+        assert_eq!(SchemaPins::load(&path, &requested).unwrap(), pins);
+        assert_eq!(fs::read_dir(root.path()).unwrap().count(), 1);
     }
 }

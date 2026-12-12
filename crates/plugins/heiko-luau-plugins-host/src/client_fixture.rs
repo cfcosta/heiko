@@ -146,7 +146,7 @@ impl Package {
             &Resolutions::new(),
         )
         .map_err(|error| {
-            format!("{error}. Pin external service schemas in {PIN_FILE}")
+            format!("{error}. Create {PIN_FILE} with heiko-plugin pin-client . --provider <provider-folder>")
         })?;
         for (alias, resolution) in resolved {
             let pin = match resolution {

@@ -2049,3 +2049,205 @@ queries = ["list"]
         "heiko.toml"
     );
 }
+
+#[cfg(unix)]
+#[test]
+fn client_pin_command_creates_and_explicitly_updates_deterministic_offline_pins()
+ {
+    use std::os::unix::fs::PermissionsExt;
+
+    use serde_json::Value;
+
+    let root = tempfile::tempdir().unwrap();
+    let first = root.path().join("first/pin-layout");
+    let second = root.path().join("second/pin-layout");
+    let first_provider = root.path().join("providers/checklist");
+    let alternate = root.path().join("alternates/checklist");
+    let original = r#"name = "pin-layout"
+version = "1.0.0"
+description = "Pinned checklist"
+[client]
+api = 1
+[client.imports.tasks]
+service = "checklist.tasks"
+version = 1
+queries = ["list"]
+[client.imports.optional]
+service = "elsewhere.list"
+version = 1
+queries = ["list"]
+optional = true
+"#;
+    for package in [&first, &second] {
+        fs::create_dir_all(package.join("src")).unwrap();
+        fs::write(package.join("heiko.toml"), original).unwrap();
+        fs::write(package.join("src/client.luau"), r#"
+local h = require("heiko")
+return h.ui.project_page {
+    id = "checklist", title = "Checklist",
+    body = h.services.tasks.list():each(function(task) return h.ui.text(task.title) end),
+}
+"#).unwrap();
+    }
+    let provider = |folder: &Path, version: u32, field: &str| {
+        fs::create_dir_all(folder.join("src")).unwrap();
+        fs::write(
+            folder.join("heiko.toml"),
+            r#"name = "checklist"
+version = "1.0.0"
+description = "PRIVATE-PROVIDER-METADATA"
+contract = "src/contract.luau"
+"#,
+        )
+        .unwrap();
+        fs::write(
+            folder.join("src/plugin.luau"),
+            "error('PRIVATE-PROVIDER-EVALUATED')",
+        )
+        .unwrap();
+        fs::write(folder.join("src/contract.luau"), format!(r#"
+return {{ tasks = {{ version = {version}, scope = "project", row = {{title = "{field}"}},
+    queries = {{list = {{returns = "rows", limit = 20}}}},
+    commands = {{finish = {{target = "row", returns = "row"}}}},
+}} }}
+"#)).unwrap();
+    };
+    provider(&first_provider, 1, "string");
+    provider(&alternate, 1, "string");
+    let cli = |command: &str, package: &Path, flags: &[&str]| {
+        let mut args = vec![command, package.to_str().unwrap()];
+        args.extend_from_slice(flags);
+        heiko_plugin(&args, &source())
+    };
+    let requested = first_provider.to_str().unwrap();
+    let alternate_path = alternate.to_str().unwrap();
+    let pin_file =
+        |folder: &Path| folder.join(heiko_plugin::client_editor::PIN_FILE);
+    let lock = pin_file(&first);
+    let redundant = pin_file(&second);
+    let missing = cli("check", &first, &["--json"]);
+    assert!(!missing.status.success());
+    assert!(
+        text(&missing)
+            .contains("heiko-plugin pin-client . --provider <provider-folder>")
+    );
+    assert!(!lock.exists());
+
+    let ambiguous = cli(
+        "pin-client",
+        &first,
+        &["--provider", requested, "--provider", alternate_path],
+    );
+    assert!(!ambiguous.status.success());
+    assert!(
+        text(&ambiguous).to_lowercase().contains("ambiguous"),
+        "{}",
+        text(&ambiguous)
+    );
+    assert!(!lock.exists());
+
+    let same = ["--provider", requested, "--json"];
+    for package in [&first, &second] {
+        let created = cli("pin-client", package, &same);
+        assert!(created.status.success(), "{}", text(&created));
+        assert!(!text(&created).contains("PRIVATE-PROVIDER"));
+        let report: Value = serde_json::from_slice(&created.stdout).unwrap();
+        assert_eq!(
+            report["imports"]["tasks"],
+            serde_json::json!({
+                "status": "available",
+                "provider": "checklist",
+                "service": "checklist.tasks",
+                "version": 1,
+                "queries": ["list"],
+                "commands": [],
+            })
+        );
+        assert_eq!(
+            report["imports"]["optional"],
+            serde_json::json!({
+                "status": "optional_unavailable",
+                "reason": "missing",
+            })
+        );
+        assert_eq!(report["changes"].as_array().unwrap().len(), 2);
+    }
+    let original_pin = fs::read(&lock).unwrap();
+    assert_eq!(fs::read(&redundant).unwrap(), original_pin);
+    let created_at = fs::metadata(&lock).unwrap().modified().unwrap();
+    let held = root.path().join("offline-provider");
+    fs::rename(&first_provider, &held).unwrap();
+    for (command, opts) in [("types", &[][..]), ("check", &["--json"][..])] {
+        let offline = cli(command, &first, opts);
+        assert!(offline.status.success(), "{}", text(&offline));
+    }
+    let generated =
+        fs::read_to_string(first.join(".heiko/heiko-client.luau")).unwrap();
+    assert!(generated.contains("read list:"));
+    assert!(!generated.contains("read finish:"));
+    assert_eq!(fs::metadata(&lock).unwrap().modified().unwrap(), created_at);
+    assert_eq!(fs::read(&lock).unwrap(), original_pin);
+    fs::rename(held, &first_provider).unwrap();
+
+    let missing_update_flag = cli("pin-client", &first, &same);
+    assert!(!missing_update_flag.status.success());
+    assert!(
+        text(&missing_update_flag).contains("--update"),
+        "{}",
+        text(&missing_update_flag)
+    );
+    let update = ["--provider", requested, "--update"];
+    provider(&first_provider, 1, "boolean");
+    let incompatible = cli("pin-client", &first, &update);
+    assert!(!incompatible.status.success());
+    assert!(
+        text(&incompatible).contains("changed at the same version"),
+        "{}",
+        text(&incompatible)
+    );
+    assert_eq!(fs::read(&lock).unwrap(), original_pin);
+    provider(&first_provider, 1, "string");
+    let widened = original.replace(
+        "queries = [\"list\"]",
+        "queries = [\"list\"]\ncommands = [\"delete\"]",
+    );
+    fs::write(first.join("heiko.toml"), widened).unwrap();
+    let refused = cli("pin-client", &first, &update);
+    assert!(!refused.status.success());
+    assert_eq!(fs::read(&lock).unwrap(), original_pin);
+
+    provider(&first_provider, 2, "string");
+    let v2 = original.replace("version = 1\nqueries", "version = 2\nqueries");
+    for package in [&first, &second] {
+        fs::write(package.join("heiko.toml"), &v2).unwrap();
+    }
+    let mode = fs::metadata(&first).unwrap().permissions();
+    fs::set_permissions(&first, fs::Permissions::from_mode(0o500)).unwrap();
+    let readonly = cli("pin-client", &first, &update);
+    fs::set_permissions(&first, mode).unwrap();
+    assert!(!readonly.status.success(), "{}", text(&readonly));
+    assert!(
+        text(&readonly).contains("Permission denied"),
+        "{}",
+        text(&readonly)
+    );
+    assert_eq!(fs::read(&lock).unwrap(), original_pin);
+
+    let human = cli("pin-client", &first, &update);
+    assert!(human.status.success(), "{}", text(&human));
+    assert!(text(&human).contains("tasks changes from checklist.tasks v1"));
+    assert!(text(&human).contains("to checklist.tasks v2"));
+    let json = cli(
+        "pin-client",
+        &second,
+        &["--provider", requested, "--update", "--json"],
+    );
+    assert!(json.status.success(), "{}", text(&json));
+    let changed: Value = serde_json::from_slice(&json.stdout).unwrap();
+    assert_eq!(changed["changes"].as_array().unwrap().len(), 1);
+    assert_eq!(changed["changes"][0]["alias"], "tasks");
+    assert_eq!(changed["changes"][0]["before"]["version"], 1);
+    assert_eq!(changed["changes"][0]["after"]["version"], 2);
+    assert_eq!(fs::read(&lock).unwrap(), fs::read(&redundant).unwrap());
+    assert_ne!(fs::read(&lock).unwrap(), original_pin);
+}

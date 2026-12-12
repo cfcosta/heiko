@@ -112,7 +112,7 @@ fn project_failure(files: &Files, error: Error) -> Diagnostic {
                 "A client import has no matching public schema";
             diagnostic.expected_type = "the exact service, version, and operations declared in client.imports".to_owned();
             diagnostic.suggestion = format!(
-                "Check the import declaration and {}",
+                "Check the import declaration and {}. Run heiko-plugin pin-client . --provider <provider-folder>",
                 crate::client_editor::PIN_FILE
             );
         }
