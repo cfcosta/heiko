@@ -1,6 +1,6 @@
 //! What a Luau plugin reaches of the kernel (ADR 0045, step 10): every
-//! seam, slot, point and service is a hook or field a Luau plugin writes,
-//! or is left out, with why. `tests/parity.rs` checks the table against
+//! seam, slot, point and service records how a Luau plugin reaches it.
+//! `tests/parity.rs` checks the table against
 //! the kernel's own lists, so a seam, slot, point or service added
 //! without a word on Luau fails.
 
@@ -11,7 +11,11 @@ use heiko_ui_plugin::{Seam, points, services::names, slots};
 pub enum Luau {
     /// Through this hook or field, as the skill names it.
     Hook(&'static str),
-    /// Not at all, for this reason.
+    /// Adapted from these declarations or kept application values.
+    Derived(&'static [&'static str]),
+    /// A hook available to built-in plugins during trusted setup.
+    BuiltInHook(&'static str),
+    /// Unavailable to Luau plugins for this reason.
     Excluded(&'static str),
 }
 
@@ -85,6 +89,17 @@ pub fn slot(name: &str) -> Option<Luau> {
 /// table does not know.
 pub fn point(name: &str) -> Option<Luau> {
     use points::*;
+    match name {
+        n if n == MODELS.name => return Some(Luau::Derived(&["models"])),
+        n if n == SETUP.name => return Some(Luau::BuiltInHook("setup")),
+        n if n == SIDEBAR_PROJECT.name => {
+            return Some(Luau::Derived(&["project_nav"]));
+        }
+        n if n == PROJECT_MENU.name => {
+            return Some(Luau::Derived(&["project_menu", "menu"]));
+        }
+        _ => {}
+    }
     let hooks = [
         (STATUS.name, "status"),
         (TRANSCRIPT.name, "note"),
@@ -125,17 +140,10 @@ pub fn point(name: &str) -> Option<Luau> {
             CONTEXT_TRIGGER.name,
             "a typed answer the kernel reads, not a tree",
         ),
-        (
-            SETUP.name,
-            "onboarding runs before the person's plugins load",
-        ),
         (EVERYWHERE.name, outside),
         (SEARCH.name, outside),
-        (SIDEBAR_PROJECT.name, outside),
-        (PROJECT_MENU.name, outside),
         (PROJECT_ACTIONS.name, outside),
         (ACTIVITY.name, outside),
-        (MODELS.name, outside),
         (CONTEXT.name, NOT_YET),
         (CHANGES.name, NOT_YET),
     ];

@@ -12,10 +12,19 @@ const SKILL: &str = include_str!("../skill/SKILL.md");
 /// Each is reached by a hook the skill names, or left out with a reason.
 fn holds(what: &str, luau: Luau) {
     match luau {
-        Luau::Hook(field) => assert!(
+        Luau::Hook(field) | Luau::BuiltInHook(field) => assert!(
             SKILL.contains(&format!("`{field}`")),
             "{what}: the skill never names `{field}`"
         ),
+        Luau::Derived(fields) => {
+            assert!(!fields.is_empty(), "{what}: missing placement source");
+            for field in fields {
+                assert!(
+                    SKILL.contains(&format!("`{field}`")),
+                    "{what}: the skill never names `{field}`"
+                );
+            }
+        }
         Luau::Excluded(why) => {
             assert!(!why.trim().is_empty(), "{what}: left out with no reason")
         }
@@ -60,6 +69,58 @@ fn every_point_is_drawn_from_luau_or_left_out() {
         let luau = parity::point(point)
             .unwrap_or_else(|| panic!("{point}: not in Luau's table"));
         holds(point, luau);
+    }
+}
+
+#[test]
+fn legacy_point_reach_matches_the_live_luau_provider_set() {
+    let registry = heiko_plugins::plugins();
+    let live = points::ALL
+        .iter()
+        .copied()
+        .filter(|name| {
+            registry
+                .plugins_for_point(name)
+                .any(|(_, provider)| provider.name() == "heiko-luau-plugins")
+        })
+        .collect::<BTreeSet<_>>();
+    let described = points::ALL
+        .iter()
+        .copied()
+        .filter(|name| {
+            matches!(
+                parity::point(name),
+                Some(Luau::Hook(_) | Luau::Derived(_) | Luau::BuiltInHook(_))
+            )
+        })
+        .collect::<BTreeSet<_>>();
+    let missing = live.difference(&described).copied().collect::<Vec<_>>();
+    let unregistered = described.difference(&live).copied().collect::<Vec<_>>();
+    assert_eq!(
+        live, described,
+        "live Luau points missing from parity {missing:?}, unregistered points described as reachable {unregistered:?}"
+    );
+    assert_eq!(
+        parity::point(points::MODELS.name),
+        Some(Luau::Derived(&["models"]))
+    );
+    assert_eq!(
+        parity::point(points::SETUP.name),
+        Some(Luau::BuiltInHook("setup"))
+    );
+    assert_eq!(
+        parity::point(points::SIDEBAR_PROJECT.name),
+        Some(Luau::Derived(&["project_nav"]))
+    );
+    assert_eq!(
+        parity::point(points::PROJECT_MENU.name),
+        Some(Luau::Derived(&["project_menu", "menu"]))
+    );
+    for point in [points::EVERYWHERE.name, points::CHANGES.name] {
+        assert!(
+            matches!(parity::point(point), Some(Luau::Excluded(_))),
+            "{point}"
+        );
     }
 }
 

@@ -2037,6 +2037,134 @@ fn a_declaration_names_its_project_entries() {
     assert_eq!(entries[0].to, project_page_link("todo", "board", "p-1"));
 }
 
+#[hegel::test(test_cases = 64)]
+fn legacy_point_reach_draws_only_the_active_and_allowed_placements(
+    tc: hegel::TestCase,
+) {
+    use hegel::generators as gs;
+    use heiko_ui_plugin::points::SetupAt;
+
+    let entry = Entry {
+        name: "fixture".into(),
+        description: String::new(),
+        version: String::new(),
+        standing: Standing::Active,
+        declaration: Some(
+            serde_json::from_value(json!({
+                "name": "fixture",
+                "pages": ["board"],
+                "project_nav": { "label": "Project fixture", "page": "board" },
+                "project_menu": { "label": "Menu fixture", "page": "board" }
+            }))
+            .unwrap(),
+        ),
+        tests: Vec::new(),
+        keeps_earlier: false,
+        built_in: true,
+        overrides_built_in: false,
+        app: Some(crate::AppView {
+            value: json!({
+                "menu": {
+                    "piece": "button", "kind": "plain", "label": "App item",
+                    "action": "chosen", "args": { "selection": "app" }
+                }
+            }),
+            models: Some(json!({ "piece": "text", "text": "Model fixture" })),
+            setup: Some(json!({
+                "step": "step",
+                "at": "before_repositories",
+                "title": "Setup fixture",
+                "heading": "Setup heading",
+                "detail": "Setup detail",
+                "body": { "piece": "text", "text": "Setup content" }
+            })),
+            ..crate::AppView::default()
+        }),
+    };
+    let mut overview = Overview {
+        plugins: vec![entry],
+        ..Overview::default()
+    };
+    let first_project = tc.draw(gs::sampled_from(vec![
+        "p-1",
+        "project/with:separators",
+        "工房",
+    ]));
+    let other_project =
+        tc.draw(gs::sampled_from(vec!["p-2", "repo:secondary", "42"]));
+    let fixed = [
+        (Standing::Active, true, first_project),
+        (Standing::Active, false, other_project),
+        (Standing::Failing, false, first_project),
+    ];
+    let generated =
+        (0..tc.draw(gs::integers::<u8>().max_value(10))).map(|_| {
+            let standing = match tc.draw(gs::integers::<u8>().max_value(4)) {
+                0 => Standing::Active,
+                1 => Standing::Waiting {
+                    grown: vec!["tools".into()],
+                },
+                2 => Standing::Failing,
+                3 => Standing::Broken {
+                    error: "invalid".into(),
+                },
+                _ => Standing::Disabled,
+            };
+            let built_in = tc.draw(gs::booleans());
+            let project =
+                tc.draw(gs::sampled_from(vec![first_project, other_project]));
+            (standing, built_in, project)
+        });
+    for (standing, built_in, project) in fixed.into_iter().chain(generated) {
+        let active = matches!(standing, Standing::Active);
+        overview.plugins[0].standing = standing;
+        overview.plugins[0].built_in = built_in;
+
+        let nav =
+            project_nav_entries(&overview, None, project).collect::<Vec<_>>();
+        let menu = project_menu(&overview, project).collect::<Vec<_>>();
+        let models = models_section(&overview);
+        let setup = setup_steps(&overview, &[]);
+        assert_eq!(nav.len(), usize::from(active));
+        assert_eq!(menu.len(), 2 * usize::from(active));
+        assert_eq!(setup.len(), usize::from(active && built_in));
+        if active {
+            let expected_link = Link::page("luau-plugins")
+                .param("entry", "fixture")
+                .param("page", "board")
+                .param("project", project);
+            assert_eq!(nav[0].label, "Project fixture");
+            assert_eq!(nav[0].to, expected_link);
+            assert!(matches!(
+                &menu[0],
+                Node::Row { children } if matches!(
+                    children.last(),
+                    Some(Node::Link { label, to }) if label == "Menu fixture" && to == &expected_link
+                )
+            ));
+            assert!(matches!(
+                &menu[1],
+                Node::Button { label, action, args, .. }
+                    if label == "App item" && action == &format!("{LUAU_APP}fixture/chosen")
+                        && args == &json!({ "selection": "app" })
+            ));
+            assert_eq!(
+                models,
+                Some(Node::stack([Node::text("Model fixture")]))
+            );
+        } else {
+            assert_eq!(models, None);
+        }
+        if active && built_in {
+            assert_eq!(setup[0].step, "fixture/step");
+            assert_eq!(setup[0].at, SetupAt::BeforeRepositories);
+            assert_eq!(setup[0].title, "Setup fixture");
+            assert_eq!(setup[0].heading, "Setup heading");
+            assert_eq!(setup[0].body, Node::text("Setup content"));
+        }
+    }
+}
+
 /// ADR 0075, the plugins repository's own project and a setting's
 /// scope: a project's id says neither its name nor which project the
 /// plugins repository is, so the host says both (`Overview::projects`,
