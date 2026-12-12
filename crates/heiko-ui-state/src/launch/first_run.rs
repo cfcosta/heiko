@@ -126,7 +126,9 @@ fn the_first_run_waits_for_the_new_project_not_the_existing_one() {
 
 struct FirstRunModel {
     ws: HeadlessWorkspace,
-    asked: bool,
+    visible: String,
+    armed: Option<String>,
+    left_setup: bool,
     cloned: bool,
     listed: bool,
     started: usize,
@@ -140,32 +142,74 @@ impl FirstRunModel {
     }
 
     fn check(&mut self, events: &[WorkspaceEvent]) {
-        for (project, prompt) in new_runs(events) {
-            assert_eq!(project, "p-fresh", "only the project being set up");
-            assert_eq!(prompt, TASK);
-            assert!(self.cloned && self.listed, "never before it is ready");
+        let expected = if self.cloned && self.listed {
+            self.armed
+                .take()
+                .map(|prompt| ("p-fresh".to_owned(), prompt.trim().to_owned()))
+        } else {
+            None
+        };
+        assert_eq!(
+            new_runs(events),
+            expected.iter().cloned().collect::<Vec<_>>()
+        );
+        if expected.is_some() {
             self.started += 1;
+            self.visible.clear();
+            self.left_setup = true;
         }
         assert!(self.started <= 1, "the first run starts once");
-        if self.asked && self.started == 0 {
-            let first = self.ws.first_run.as_ref().expect("still waiting");
-            assert_eq!(first.prompt, TASK, "the task is kept");
-        }
+        assert_eq!(self.ws.fields.first_task.text(), self.visible);
+        assert_eq!(
+            self.ws.first_run.as_ref().map(|first| &first.prompt),
+            self.armed.as_ref()
+        );
     }
 }
 
 #[hegel::state_machine]
 impl FirstRunModel {
     #[rule]
-    fn start(&mut self, _tc: TestCase) {
-        if self.started > 0 {
+    fn edit(&mut self, tc: TestCase) {
+        if self.left_setup {
             return;
         }
-        self.asked = true;
+        let next = tc
+            .draw(gs::sampled_from(vec![
+                TASK,
+                "replace the task",
+                " with spaces ",
+                "",
+            ]))
+            .to_owned();
+        if self.visible != next {
+            self.visible = next.clone();
+            self.armed = None;
+        }
+        self.ws.edit_first_task(next);
+        self.check(&[]);
+    }
+
+    #[rule]
+    fn start(&mut self, _tc: TestCase) {
+        if self.left_setup {
+            return;
+        }
+        let prompt = self.visible.clone();
+        if !prompt.trim().is_empty() {
+            self.armed = Some(prompt.clone());
+        }
         let now = self.tick();
         let events =
-            self.ws
-                .start_first_run(TASK.into(), ModelChoice::default(), now);
+            self.ws.start_first_run(prompt, ModelChoice::default(), now);
+        self.check(&events);
+    }
+
+    #[rule]
+    fn skip(&mut self, _tc: TestCase) {
+        self.left_setup = true;
+        self.armed = None;
+        let events = self.ws.finish_setup();
         self.check(&events);
     }
 
@@ -213,7 +257,9 @@ impl FirstRunModel {
 fn the_first_run_starts_once_in_the_project_being_set_up(tc: TestCase) {
     hegel::stateful::machine(FirstRunModel {
         ws: onboarding(),
-        asked: false,
+        visible: String::new(),
+        armed: None,
+        left_setup: false,
         cloned: false,
         listed: false,
         started: 0,

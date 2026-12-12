@@ -1457,6 +1457,14 @@ impl HeadlessWorkspace {
         events
     }
 
+    /// Edits the first task. A changed field needs a new explicit Start.
+    pub fn edit_first_task(&mut self, text: String) {
+        if self.fields.first_task.text() != text {
+            self.fields.first_task.set_text(text);
+            self.first_run = None;
+        }
+    }
+
     /// Asks for the first run of onboarding, on `prompt` (issue #109): in
     /// the project being set up, never another. It starts as soon as
     /// that project is listed and its repositories cloned; until then
@@ -1470,6 +1478,7 @@ impl HeadlessWorkspace {
         if prompt.trim().is_empty() {
             return Vec::new();
         }
+        self.fields.first_task.set_text(prompt.clone());
         let into = self.adding_into().unwrap_or_else(|| self.adding_to.clone());
         self.first_run = Some(FirstRun {
             prompt,
@@ -1534,6 +1543,13 @@ impl HeadlessWorkspace {
     /// onboarding for the New run screen of its project, where the run
     /// opens once the host starts it.
     fn dispatch_first_run(&mut self, now: u64) -> Vec<WorkspaceEvent> {
+        if self
+            .first_run
+            .as_ref()
+            .is_some_and(|first| first.prompt != self.fields.first_task.text())
+        {
+            self.first_run = None;
+        }
         if self.first_run.is_none() || self.first_run_wait().is_some() {
             return Vec::new();
         }
@@ -1549,7 +1565,7 @@ impl HeadlessWorkspace {
         events.extend(self.navigate(Route::NewRun));
         let ask = LaunchAsk {
             project,
-            prompt: first.prompt,
+            prompt: first.prompt.trim().to_owned(),
             images: Vec::new(),
             model: first.model,
             issue: None,

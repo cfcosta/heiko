@@ -977,7 +977,7 @@ impl RuneShellState {
             self.setup_repo_filter
                 .push_to_workspace(|v| ws.fields.repo_filter.set_text(v));
             self.setup_first_task
-                .push_to_workspace(|v| ws.fields.first_task.set_text(v));
+                .push_to_workspace(|v| ws.edit_first_task(v));
             self.pair_address
                 .push_to_workspace(|v| ws.fields.pair_address.set_text(v));
             self.pair_code
@@ -1059,6 +1059,8 @@ impl RuneShellState {
             if !self.composer_images.is_empty() {
                 ws.keep_composing();
             }
+            self.setup_first_task
+                .push_to_workspace(|v| ws.edit_first_task(v));
             let applied = ws.apply(update, now_nanos);
             (applied.events, applied.mirror_updates)
         };

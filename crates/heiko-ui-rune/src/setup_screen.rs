@@ -1053,7 +1053,7 @@ fn repos(s: &RuneShellState, compact: bool, t: &Theme) -> El {
 /// once when it is cloned, else once it is; the task stays typed while
 /// it waits.
 fn submit_first_run(state: &mut RuneShellState) {
-    let prompt = state.setup_first_task.text().trim().to_owned();
+    let prompt = state.setup_first_task.text().to_owned();
     let model = state.active_model_choice();
     let now = heiko_ui_state::class_a::now_nanos();
     state.update_workspace(|ws| ((), ws.start_first_run(prompt, model, now)));
@@ -1201,6 +1201,10 @@ fn ready(s: &RuneShellState, compact: bool, t: &Theme) -> El {
             .on_edit(edit_access(|st: &mut RuneShellState| {
                 &mut st.setup_first_task.edit
             }))
+            .on_input_change(|state: &mut RuneShellState, _tx| {
+                // An edit must disarm the launch before clone/catalog replies.
+                state.update_workspace(|_| ((), Vec::new()));
+            })
             .on_submit(|state: &mut RuneShellState, _tx| {
                 submit_first_run(state);
             });
