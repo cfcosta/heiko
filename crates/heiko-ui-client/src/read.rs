@@ -1,0 +1,420 @@
+//! Scoped reads and validation of project service pages.
+
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    num::NonZeroU32,
+};
+
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+use crate::{
+    ContractError,
+    PackageId,
+    RecordId,
+    RecordRef,
+    Revision,
+    contract::{FieldType, Query},
+};
+
+/// A read is shared only by consumers with the same authorization and scope.
+#[derive(
+    Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize,
+)]
+#[serde(deny_unknown_fields)]
+pub struct QueryScope {
+    pub host: String,
+    pub principal: String,
+    pub provider: PackageId,
+    pub service: String,
+    pub project: String,
+    pub version: NonZeroU32,
+    pub query: String,
+    pub arguments: BTreeMap<String, FieldValue>,
+}
+
+#[derive(
+    Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize,
+)]
+#[serde(deny_unknown_fields)]
+pub struct Cursor {
+    pub scope: QueryScope,
+    pub snapshot: Revision,
+    pub token: String,
+}
+
+#[derive(
+    Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize,
+)]
+#[serde(deny_unknown_fields)]
+pub struct QueryKey {
+    pub scope: QueryScope,
+    pub cursor: Option<Cursor>,
+}
+
+#[derive(
+    Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize,
+)]
+#[serde(untagged)]
+pub enum FieldValue {
+    Boolean(bool),
+    String(String),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RawRecord {
+    pub id: RecordId,
+    pub revision: Revision,
+    #[serde(flatten)]
+    pub fields: BTreeMap<String, Value>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RawPage {
+    pub snapshot: Revision,
+    pub rows: Vec<RawRecord>,
+    pub next: Option<Cursor>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Record {
+    pub reference: RecordRef,
+    pub fields: BTreeMap<String, FieldValue>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Page {
+    key: QueryKey,
+    snapshot: Revision,
+    rows: Vec<Record>,
+    next: Option<Cursor>,
+    limit: usize,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Failure {
+    Overflow { limit: usize },
+    Invalid(ContractError),
+    ReadFailed(String),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ReadState {
+    Loading,
+    Ready(Page),
+    Stale(Page),
+    Unavailable,
+    Denied,
+    Error(Failure),
+}
+
+impl ReadState {
+    /// Only a successful first page with a complete, empty result is empty.
+    pub fn is_empty(&self) -> bool {
+        matches!(self, Self::Ready(page) if page.key.cursor.is_none() && page.rows.is_empty() && page.next.is_none())
+    }
+
+    pub fn visible_rows(&self) -> &[Record] {
+        match self {
+            Self::Ready(page) | Self::Stale(page) => page.rows(),
+            Self::Loading
+            | Self::Unavailable
+            | Self::Denied
+            | Self::Error(_) => &[],
+        }
+    }
+}
+
+impl Page {
+    pub fn validate(
+        key: QueryKey,
+        page: RawPage,
+        query: &Query,
+        schema: &BTreeMap<String, FieldType>,
+    ) -> Result<Self, Failure> {
+        let limit = u32::from(query.limit) as usize;
+        if page.rows.len() > limit {
+            return Err(Failure::Overflow { limit });
+        }
+        if page.snapshot.as_str().is_empty() {
+            return Err(invalid("snapshot", "missing snapshot revision"));
+        }
+        for (path, cursor) in [("cursor", &key.cursor), ("next", &page.next)] {
+            if let Some(cursor) = cursor
+                && (cursor.scope != key.scope
+                    || cursor.snapshot != page.snapshot
+                    || cursor.token.is_empty())
+            {
+                return Err(invalid(
+                    path,
+                    "cursor does not match the query scope and snapshot",
+                ));
+            }
+        }
+        if page.next.is_some()
+            && (page.next == key.cursor || page.rows.is_empty())
+        {
+            return Err(invalid(
+                "next",
+                "cursor must advance to a page of results",
+            ));
+        }
+        let mut ids = BTreeSet::new();
+        let mut rows = Vec::with_capacity(page.rows.len());
+        for (index, raw) in page.rows.into_iter().enumerate() {
+            let path = format!("rows[{index}]");
+            if raw.id.as_str().is_empty() || !ids.insert(raw.id.clone()) {
+                return Err(invalid(
+                    format!("{path}.id"),
+                    "missing or repeated record ID",
+                ));
+            }
+            if raw.revision.as_str().is_empty() {
+                return Err(invalid(
+                    format!("{path}.revision"),
+                    "missing record revision",
+                ));
+            }
+            let mut fields = BTreeMap::new();
+            for (name, value) in raw.fields {
+                let value = match (schema.get(&name), value) {
+                    (Some(FieldType::String), Value::String(value)) => {
+                        FieldValue::String(value)
+                    }
+                    (Some(FieldType::Boolean), Value::Bool(value)) => {
+                        FieldValue::Boolean(value)
+                    }
+                    (Some(_), _) => {
+                        return Err(invalid(
+                            format!("{path}.{name}"),
+                            "wrong record field type",
+                        ));
+                    }
+                    (None, _) => {
+                        return Err(invalid(
+                            format!("{path}.{name}"),
+                            "unknown record field",
+                        ));
+                    }
+                };
+                fields.insert(name, value);
+            }
+            if let Some(missing) =
+                schema.keys().find(|name| !fields.contains_key(*name))
+            {
+                return Err(invalid(
+                    format!("{path}.{missing}"),
+                    "missing record field",
+                ));
+            }
+            rows.push(Record {
+                reference: RecordRef {
+                    id: raw.id,
+                    revision: raw.revision,
+                },
+                fields,
+            });
+        }
+        Ok(Self {
+            key,
+            snapshot: page.snapshot,
+            rows,
+            next: page.next,
+            limit,
+        })
+    }
+
+    pub fn rows(&self) -> &[Record] {
+        &self.rows
+    }
+
+    pub fn key(&self) -> &QueryKey {
+        &self.key
+    }
+
+    pub fn snapshot(&self) -> &Revision {
+        &self.snapshot
+    }
+
+    pub fn next(&self) -> Option<&Cursor> {
+        self.next.as_ref()
+    }
+
+    /// Commits an entire page after confirming that it follows this snapshot.
+    pub fn append(&mut self, page: Self) -> Result<(), Failure> {
+        if self.next.is_none()
+            || self.next != page.key.cursor
+            || self.key.scope != page.key.scope
+            || self.snapshot != page.snapshot
+            || self.limit != page.limit
+        {
+            return Err(invalid(
+                "cursor",
+                "page does not continue this result",
+            ));
+        }
+        if page.rows.len() > self.limit - self.rows.len() {
+            return Err(Failure::Overflow { limit: self.limit });
+        }
+        let ids: BTreeSet<_> =
+            self.rows.iter().map(|row| &row.reference.id).collect();
+        if let Some(index) = page
+            .rows
+            .iter()
+            .position(|row| ids.contains(&row.reference.id))
+        {
+            return Err(invalid(
+                format!("rows[{index}].id"),
+                "record already appeared in this result",
+            ));
+        }
+        self.rows.extend(page.rows);
+        self.next = page.next;
+        Ok(())
+    }
+}
+
+fn invalid(path: impl Into<String>, message: &str) -> Failure {
+    Failure::Invalid(ContractError {
+        path: path.into(),
+        message: message.to_owned(),
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use hegel::{TestCase, generators as gs};
+    use serde_json::json;
+
+    use super::*;
+    use crate::contract::QueryResult;
+
+    fn key(project: &str) -> QueryKey {
+        QueryKey {
+            scope: QueryScope {
+                host: "host".to_owned(),
+                principal: "owner".to_owned(),
+                provider: PackageId::new("checklist"),
+                service: "checklist.tasks".to_owned(),
+                project: project.to_owned(),
+                version: NonZeroU32::MIN,
+                query: "list".to_owned(),
+                arguments: BTreeMap::new(),
+            },
+            cursor: None,
+        }
+    }
+
+    fn raw(count: usize) -> RawPage {
+        RawPage {
+            snapshot: Revision::new("0007"),
+            rows: (0..count)
+                .map(|index| RawRecord {
+                    id: RecordId::new(format!("9007199254740993-{index}")),
+                    revision: Revision::new("0009"),
+                    fields: BTreeMap::from([
+                        ("title".to_owned(), json!("Write tests")),
+                        ("done".to_owned(), json!(false)),
+                    ]),
+                })
+                .collect(),
+            next: None,
+        }
+    }
+
+    fn validate(key: QueryKey, page: RawPage) -> Result<Page, Failure> {
+        Page::validate(
+            key,
+            page,
+            &Query {
+                returns: QueryResult::Rows,
+                limit: 50.try_into().unwrap(),
+            },
+            &BTreeMap::from([
+                ("title".to_owned(), FieldType::String),
+                ("done".to_owned(), FieldType::Boolean),
+            ]),
+        )
+    }
+
+    #[hegel::test(test_cases = 48)]
+    fn client_read_states_only_show_successful_empty(tc: TestCase) {
+        let count = tc.draw(gs::sampled_from(vec![0, 2, 50]));
+        let variant = tc.draw(gs::integers::<u8>().max_value(5));
+        let ready = validate(key("work"), raw(count)).unwrap();
+        let state = match variant {
+            0 => ReadState::Ready(ready),
+            1 => ReadState::Stale(ready),
+            2 => ReadState::Loading,
+            3 => ReadState::Unavailable,
+            4 => ReadState::Denied,
+            _ => ReadState::Error(Failure::ReadFailed("lost".to_owned())),
+        };
+        assert_eq!(state.is_empty(), variant == 0 && count == 0);
+        assert_eq!(
+            state.visible_rows().len(),
+            if variant <= 1 { count } else { 0 }
+        );
+        if let Some(first) = state.visible_rows().first() {
+            assert_eq!(first.reference.id.as_str(), "9007199254740993-0");
+            assert_eq!(first.reference.revision.as_str(), "0009");
+        }
+        let revoked = ReadState::Denied;
+        assert!(revoked.visible_rows().is_empty());
+        assert!(!revoked.is_empty());
+    }
+
+    #[test]
+    fn client_read_states_reject_invalid_pages_atomically() {
+        assert_eq!(
+            validate(key("work"), raw(51)),
+            Err(Failure::Overflow { limit: 50 })
+        );
+        let mut duplicate = raw(2);
+        duplicate.rows[1].id = duplicate.rows[0].id.clone();
+        let mut unknown = raw(2);
+        unknown.rows[1]
+            .fields
+            .insert("private".to_owned(), json!(true));
+        let mut wrong = raw(2);
+        wrong.rows[1]
+            .fields
+            .insert("done".to_owned(), json!("false"));
+        for (page, path) in [
+            (duplicate, "rows[1].id"),
+            (unknown, "rows[1].private"),
+            (wrong, "rows[1].done"),
+        ] {
+            let Err(Failure::Invalid(error)) = validate(key("work"), page)
+            else {
+                panic!("expected invalid page")
+            };
+            assert_eq!(error.path, path);
+        }
+        let mut first = raw(1);
+        let cursor = Cursor {
+            scope: key("work").scope,
+            snapshot: first.snapshot.clone(),
+            token: "after-one".to_owned(),
+        };
+        first.next = Some(cursor.clone());
+        let mut accepted = validate(key("work"), first.clone()).unwrap();
+        let original = accepted.clone();
+        assert!(validate(key("home"), first.clone()).is_err());
+        first.snapshot = Revision::new("0008");
+        assert!(validate(key("work"), first).is_err());
+        let following = QueryKey {
+            cursor: Some(cursor),
+            ..key("work")
+        };
+        let duplicate = validate(following.clone(), raw(1)).unwrap();
+        assert!(accepted.append(duplicate).is_err());
+        assert_eq!(accepted, original);
+        let mut page = raw(2);
+        page.rows.remove(0);
+        accepted.append(validate(following, page).unwrap()).unwrap();
+        assert_eq!(accepted.rows().len(), 2);
+        assert!(accepted.next().is_none());
+    }
+}
