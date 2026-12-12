@@ -1206,7 +1206,9 @@ fn apply_host_out(
                 eprintln!("heiko: {title}: {message}");
             }
             let derived = state.apply_host_update(&update, now);
-            publisher.update(&update, derived);
+            state.with_workspace(|ws| {
+                publisher.update(&ws.synced, &update, derived)
+            });
             true
         }
         HostOut::Streamed(event) => {

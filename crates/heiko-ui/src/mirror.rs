@@ -393,18 +393,25 @@ impl PhoneViewSubscriptions {
         &mut self,
         mut build: impl FnMut(&ViewKey) -> Built,
     ) -> Option<HostUpdate> {
-        let answers: Vec<(ViewKey, Built)> = self
-            .views
-            .iter_mut()
-            .filter_map(|(key, (kept, _))| {
-                let built = build(key);
-                (*kept != built).then(|| {
-                    kept.clone_from(&built);
-                    (key.clone(), built)
-                })
-            })
+        let answers: Vec<_> = self
+            .changed_views(|key| Some(build(key)))
+            .map(|(key, built, _)| (key.clone(), built))
             .collect();
         (!answers.is_empty()).then_some(HostUpdate::Views { answers })
+    }
+
+    fn changed_views<'a>(
+        &'a mut self,
+        mut build: impl FnMut(&ViewKey) -> Option<Built> + 'a,
+    ) -> impl Iterator<Item = (&'a ViewKey, Built, &'a BTreeSet<String>)> + 'a
+    {
+        self.views.iter_mut().filter_map(move |(key, (kept, by))| {
+            let built = build(key)?;
+            (*kept != built).then(|| {
+                kept.clone_from(&built);
+                (key, built, &*by)
+            })
+        })
     }
 
     /// The views `device` draws, as last built, without what plugins
@@ -581,12 +588,14 @@ impl MirrorReactor {
     /// the desktop window, `Host::attach_headless` — publishes through this,
     /// so phones see the same frames whichever one runs.
     pub fn publish_update(
-        &self,
+        &mut self,
+        synced: &Synced,
         update: &HostUpdate,
         derived: Vec<HostUpdate>,
     ) -> Vec<heiko_ui_plugin::app::Feed> {
         let mut feeds: Vec<_> = self.feed_update(update).into_iter().collect();
         feeds.extend(self.encode_mirror_updates(derived));
+        feeds.extend(self.refresh_legacy_pages(synced));
         feeds
     }
 
@@ -608,7 +617,7 @@ impl MirrorReactor {
     /// ([`Self::publish_update`]) plus any `close_run` event produced by
     /// `Synced::apply_update`.
     pub fn apply_update(
-        &self,
+        &mut self,
         synced: &mut Synced,
         flows: &mut RunFlows,
         hlc: &mut HlcClock,
@@ -617,7 +626,7 @@ impl MirrorReactor {
     ) -> (Vec<heiko_ui_plugin::app::Feed>, Option<WorkspaceEvent>) {
         let out = synced.apply_update(flows, hlc, now, update);
         (
-            self.publish_update(update, out.mirror_updates),
+            self.publish_update(synced, update, out.mirror_updates),
             out.close_run,
         )
     }
@@ -750,7 +759,7 @@ impl MirrorReactor {
         let mut step = MirrorStep::default();
         match up {
             PhoneUp::Event(WorkspaceEvent::AskViews(keys)) => {
-                self.push_views_reply(device, keys, &mut step);
+                self.push_views_reply(target.synced(), device, keys, &mut step);
                 if let Some(commit) = commit {
                     commit.confirm();
                 }
@@ -849,7 +858,12 @@ impl MirrorReactor {
                 step.events.push((event, commit));
             }
             Ask::Views { device, keys } => {
-                self.push_views_reply(&device, keys, &mut step);
+                self.push_views_reply(
+                    target.synced(),
+                    &device,
+                    keys,
+                    &mut step,
+                );
             }
             Ask::DropViews { device, keys } => {
                 self.phones.drop_views(&device, &keys);
@@ -904,18 +918,55 @@ impl MirrorReactor {
 
     fn push_views_reply(
         &mut self,
+        synced: &Synced,
         device: &str,
         keys: Vec<ViewKey>,
         step: &mut MirrorStep,
     ) {
-        let answers = self.phones.ask(device, keys, |_| Built::Nothing);
-        if let Some(body) = to_phones(&answers) {
-            step.feeds.push(heiko_ui_plugin::app::Feed {
-                body,
-                transient: true,
-                target: Some(device.to_owned()),
-            });
+        let update = self
+            .phones
+            .ask(device, keys, |key| crate::legacy_page::build(synced, key));
+        step.feeds
+            .extend(Self::view_feed(device.to_owned(), update));
+    }
+
+    fn refresh_legacy_pages(
+        &mut self,
+        synced: &Synced,
+    ) -> Vec<heiko_ui_plugin::app::Feed> {
+        let mut devices = BTreeMap::<_, Vec<_>>::new();
+        for (key, built, subscribers) in self.phones.changed_views(|key| {
+            matches!(
+                key.view,
+                heiko_ui_plugin::wire::View::Page { .. }
+                    | heiko_ui_plugin::wire::View::Title { .. }
+            )
+            .then(|| crate::legacy_page::build(synced, key))
+        }) {
+            for device in subscribers {
+                devices
+                    .entry(device.clone())
+                    .or_default()
+                    .push((key.clone(), built.clone()));
+            }
         }
+        devices
+            .into_iter()
+            .filter_map(|(device, answers)| {
+                Self::view_feed(device, HostUpdate::Views { answers })
+            })
+            .collect()
+    }
+
+    fn view_feed(
+        device: String,
+        update: HostUpdate,
+    ) -> Option<heiko_ui_plugin::app::Feed> {
+        to_phones_owned(update).map(|body| heiko_ui_plugin::app::Feed {
+            body,
+            transient: true,
+            target: Some(device),
+        })
     }
 
     fn push_fresh_heartbeat(
@@ -1058,6 +1109,8 @@ impl MirrorReactor {
         step.events
             .push((WorkspaceEvent::SyncClassA(state.clone()), commit));
         target.apply_class_a(state);
+        step.feeds
+            .extend(self.refresh_legacy_pages(target.synced()));
         if let Some(body) = to_phones_owned(HostUpdate::ClassADelta(Box::new(
             target.synced().crdt.clone(),
         ))) {

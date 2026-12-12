@@ -1207,7 +1207,7 @@ mod tests {
             let hl_close = self.headless.apply_update_inner(&update);
             let (feeds, events) = crate::host::attach::apply_and_publish(
                 &mut self.ws,
-                &self.ws_mirror,
+                &mut self.ws_mirror,
                 &update,
                 now,
             );

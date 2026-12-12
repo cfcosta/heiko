@@ -920,6 +920,168 @@ fn table_rows<'de, D: Deserializer<'de>>(
 }
 
 impl Node {
+    /// Keeps display content without dispatching actions, opening links, or
+    /// requesting more data when an approved legacy page is drawn on a phone.
+    pub fn into_read_only(mut self) -> Self {
+        fn project(nodes: &mut Vec<Node>) {
+            *nodes = std::mem::take(nodes)
+                .into_iter()
+                .map(Node::into_read_only)
+                .collect();
+        }
+        match &mut self {
+            Self::Header { meta, actions, .. } => {
+                project(meta);
+                actions.clear();
+            }
+            Self::Server {
+                command,
+                children,
+                actions,
+                ..
+            } => {
+                command.clear();
+                project(children);
+                actions.clear();
+            }
+            Self::RuleRow { actions, .. } => actions.clear(),
+            Self::Table { rows, .. } => rows.iter_mut().for_each(project),
+            Self::List { items } => project(items),
+            Self::Stack { children }
+            | Self::Row { children }
+            | Self::Line { children }
+            | Self::Scroll { children, .. }
+            | Self::Card { children }
+            | Self::Setting { children, .. } => project(children),
+            Self::Ask {
+                children, answers, ..
+            } => {
+                project(children);
+                answers.clear();
+            }
+            Self::Change {
+                to,
+                action,
+                args,
+                trailing,
+                ..
+            } => {
+                *to = None;
+                *action = None;
+                *args = Value::Null;
+                project(trailing);
+            }
+            Self::Note {
+                to, action, args, ..
+            } => {
+                *to = None;
+                *action = None;
+                *args = Value::Null;
+            }
+            Self::Graph { nodes, .. } => {
+                for node in nodes {
+                    node.to = None;
+                }
+            }
+            Self::Section {
+                title,
+                lead,
+                children,
+                open,
+                ..
+            } => {
+                let mut pieces = vec![Self::Heading {
+                    text: std::mem::take(title),
+                }];
+                pieces.append(lead);
+                if *open {
+                    pieces.append(children);
+                }
+                project(&mut pieces);
+                return Self::Stack { children: pieces };
+            }
+            Self::Keys { children, .. } => {
+                project(children);
+                return Self::Stack {
+                    children: std::mem::take(children),
+                };
+            }
+            Self::Tabs { tabs, before, .. } => {
+                let mut children = std::mem::take(before);
+                if let Some(tab) = tabs.first_mut() {
+                    children.push(Self::Heading {
+                        text: std::mem::take(&mut tab.label),
+                    });
+                    children.append(&mut tab.children);
+                }
+                project(&mut children);
+                return Self::Stack { children };
+            }
+            Self::Markdown { text } | Self::Link { label: text, .. } => {
+                return Self::Text {
+                    text: std::mem::take(text),
+                };
+            }
+            Self::Button { label, .. } | Self::Switch { label, .. } => {
+                if !label.is_empty() {
+                    return Self::Toned {
+                        text: std::mem::take(label),
+                        tone: Tone::Neutral,
+                        mono: false,
+                    };
+                }
+                return Self::Stack {
+                    children: Vec::new(),
+                };
+            }
+            Self::Modal { .. }
+            | Self::Image { .. }
+            | Self::Qr { .. }
+            | Self::Fetched { .. }
+            | Self::Terminal { .. }
+            | Self::Board { .. }
+            | Self::Input { .. }
+            | Self::Search { .. }
+            | Self::Segments { .. }
+            | Self::Toggle { .. }
+            | Self::Choice { .. }
+            | Self::Field { .. }
+            | Self::Invalid { .. } => {
+                return Self::Stack {
+                    children: Vec::new(),
+                };
+            }
+            Self::Text { .. }
+            | Self::Rich { .. }
+            | Self::Mono { .. }
+            | Self::Num { .. }
+            | Self::Say { .. }
+            | Self::Heading { .. }
+            | Self::Icon { .. }
+            | Self::Badge { .. }
+            | Self::Pill { .. }
+            | Self::Status { .. }
+            | Self::Rows { .. }
+            | Self::Title { .. }
+            | Self::Code { .. }
+            | Self::Toned { .. }
+            | Self::Rule
+            | Self::Gap { .. }
+            | Self::Tool { .. }
+            | Self::Diff { .. }
+            | Self::Marked { .. }
+            | Self::Ticker { .. }
+            | Self::Due { .. }
+            | Self::Ago { .. }
+            | Self::Spacer
+            | Self::Empty { .. }
+            | Self::Bars { .. }
+            | Self::Step { .. }
+            | Self::Figure { .. } => {}
+        }
+        self
+    }
+
     /// Reads a tree, never failing: what does not read becomes
     /// [`Node::Invalid`] where it stands.
     pub fn read(value: &Value) -> Self {

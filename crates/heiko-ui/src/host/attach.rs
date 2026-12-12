@@ -443,12 +443,17 @@ impl MirrorPublisher {
 
     /// Sends phones what the window's applying `update` published:
     /// `derived` is what applying it gave back (`Applied::mirror_updates`).
-    pub fn update(&self, update: &HostUpdate, derived: Vec<HostUpdate>) {
+    pub fn update(
+        &self,
+        synced: &Synced,
+        update: &HostUpdate,
+        derived: Vec<HostUpdate>,
+    ) {
         let feeds = self
             .reactor
             .lock()
             .expect("mirror reactor")
-            .publish_update(update, derived);
+            .publish_update(synced, update, derived);
         self.send(feeds);
     }
 
@@ -462,7 +467,7 @@ impl MirrorPublisher {
     ) -> Vec<WorkspaceEvent> {
         let (feeds, events) = apply_and_publish(
             ws,
-            &self.reactor.lock().expect("mirror reactor"),
+            &mut self.reactor.lock().expect("mirror reactor"),
             update,
             now,
         );
@@ -504,13 +509,13 @@ impl MirrorPublisher {
 /// The live adapters and the desktop/headless parity test share it.
 pub fn apply_and_publish(
     ws: &mut HeadlessWorkspace,
-    reactor: &MirrorReactor,
+    reactor: &mut MirrorReactor,
     update: &HostUpdate,
     now: u64,
 ) -> (Vec<Feed>, Vec<WorkspaceEvent>) {
     let applied = ws.apply(update, now);
     (
-        reactor.publish_update(update, applied.mirror_updates),
+        reactor.publish_update(&ws.synced, update, applied.mirror_updates),
         applied.events,
     )
 }

@@ -550,6 +550,9 @@ impl UiPlugin for AgentsUi {
         Manifest::new()
             .page(
                 Page::new(OVERVIEW, page::overview)
+                    .phone_read(|params| {
+                        params.keys().all(|key| key == "project")
+                    })
                     .framed()
                     .title(page::title),
             )
