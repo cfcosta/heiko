@@ -3,6 +3,7 @@
 use std::fmt;
 pub mod activation;
 pub mod binding;
+pub mod bundle;
 pub mod contract;
 pub mod diagnostic;
 pub mod imports;

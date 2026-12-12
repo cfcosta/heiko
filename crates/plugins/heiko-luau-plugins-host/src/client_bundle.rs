@@ -6,33 +6,21 @@ use std::{
     path::Path,
 };
 
+pub use heiko_ui_client::bundle::MAX_BUNDLE_BYTES;
 use heiko_ui_client::{
-    ApiVersion,
-    imports::ServiceImport,
+    PackageId,
+    bundle::{HEADER, Metadata, bundle_digest, normalized_path},
     resolve::Resolutions,
 };
-use serde::Serialize;
 use sha2::{Digest, Sha256};
 
 use crate::{client_import_graph, runtime::Files};
-
-pub const MAX_BUNDLE_BYTES: usize = 4 * 1024 * 1024;
-const HEADER: &[u8] = b"heiko-client-bundle\0v1";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Bundle {
     pub files: Vec<String>,
     pub digest: String,
     pub bytes: Vec<u8>,
-}
-
-#[derive(Serialize)]
-struct ClientMetadata<'a> {
-    package: &'a str,
-    version: &'a str,
-    api: ApiVersion,
-    entry: &'a str,
-    imports: &'a BTreeMap<String, ServiceImport>,
 }
 
 /// Packs memory-backed sources and explicit assets. The resulting bytes
@@ -55,10 +43,7 @@ pub fn pack(
     for (alias, requested) in &manifest.imports {
         match &contracts[alias] {
             heiko_ui_client::resolve::Resolution::Available(pin)
-                if pin.name == requested.service
-                    && pin.version == requested.version
-                    && pin.queries.keys().eq(&requested.queries)
-                    && pin.commands.keys().eq(&requested.commands) => {}
+                if pin.matches_import(requested) => {}
             heiko_ui_client::resolve::Resolution::OptionalUnavailable(_)
                 if requested.optional => {}
             _ => {
@@ -68,12 +53,12 @@ pub fn pack(
             }
         }
     }
-    let metadata = ClientMetadata {
-        package: &files.manifest.name,
-        version: &files.manifest.version,
+    let metadata = Metadata {
+        package: PackageId::new(&files.manifest.name),
+        version: files.manifest.version.clone(),
         api: manifest.api,
-        entry: &manifest.entry,
-        imports: &manifest.imports,
+        entry: manifest.entry.clone(),
+        imports: manifest.imports.clone(),
     };
     let paths = files.to_paths();
     let mut contents = BTreeMap::new();
@@ -107,10 +92,7 @@ pub fn pack(
         field(&mut bytes, &Sha256::digest(content))?;
         field(&mut bytes, content)?;
     }
-    let digest = Sha256::digest(&bytes)
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect();
+    let digest = bundle_digest(&bytes);
     Ok(Bundle {
         files: entries.into_iter().collect(),
         digest,
@@ -125,7 +107,7 @@ fn bundle_paths(
     let mut entries = client_import_graph::resolve(files)?.client.sources;
     for path in assets {
         if !path.starts_with("assets/")
-            || !normalized(path)
+            || !normalized_path(path)
             || !entries.insert(path.clone())
         {
             return Err(format!("invalid or duplicate asset path {path:?}"));
@@ -134,17 +116,12 @@ fn bundle_paths(
     Ok(entries)
 }
 
-fn normalized(path: &str) -> bool {
-    !path.contains(['\\', ':', '\0'])
-        && path.split('/').all(|part| !matches!(part, "" | "." | ".."))
-}
-
 fn insert_file<'a>(
     contents: &mut BTreeMap<&'a str, &'a [u8]>,
     path: &'a str,
     bytes: &'a [u8],
 ) -> Result<(), String> {
-    if !normalized(path) || contents.insert(path, bytes).is_some() {
+    if !normalized_path(path) || contents.insert(path, bytes).is_some() {
         return Err(format!("invalid or duplicate bundle path {path:?}"));
     }
     Ok(())
@@ -199,7 +176,6 @@ pub fn pack_from_directory(
 #[cfg(test)]
 mod tests {
     use heiko_ui_client::{
-        PackageId,
         contract::ServiceContract,
         resolve::{PublishedService, resolve},
     };
@@ -234,6 +210,36 @@ mod tests {
             &Resolutions::new(),
         )
         .unwrap()
+    }
+
+    #[test]
+    fn client_bundle_reader_round_trips_the_real_producer() {
+        let files = Files::from_paths(&fixture(), PLUGIN).unwrap();
+        let contracts = contracts(&files, 50);
+        let asset = "assets/logo.txt".to_owned();
+        let packed = pack(
+            &files,
+            &contracts,
+            std::slice::from_ref(&asset),
+            &[(asset.clone(), b"Layout logo".to_vec())],
+        )
+        .unwrap();
+        let verified = heiko_ui_client::bundle::Verified::verify(
+            &packed.bytes,
+            &packed.digest,
+        )
+        .unwrap();
+        assert_eq!(
+            packed.bytes,
+            include_bytes!(
+                "../../../heiko-ui-client/tests/fixtures/client-v1.bundle"
+            )
+        );
+        assert_eq!(
+            verified.files().map(|(path, _)| path).collect::<Vec<_>>(),
+            packed.files
+        );
+        assert_eq!(verified.file(&asset), Some(&b"Layout logo"[..]));
     }
 
     #[test]
