@@ -2,8 +2,8 @@
 
 use std::cell::Cell;
 
-use heiko_ui_kit_rune::theme::{Theme, radius, size};
-use rune::{ClipboardContent, Cx, El, Tx, col, el};
+use heiko_ui_kit_rune::theme::{Theme, radius, size, sp};
+use rune::{ClipboardContent, Cx, El, Tx, col, el, row};
 
 use super::{
     inspector_drawer_overlay,
@@ -68,7 +68,7 @@ pub(super) fn render(
     let modals = std::cell::RefCell::new(Vec::new());
     let mount_modal = |modal| modals.borrow_mut().push(modal);
     let body_mounted = Cell::new(false);
-    let base = contents(
+    let mut base = contents(
         s,
         ContentFrame {
             layout,
@@ -79,6 +79,23 @@ pub(super) fn render(
             body_mounted: &body_mounted,
         },
     );
+
+    if layout.is_phone()
+        && let Some(entry) = crate::pending_changes::entry(s, &t)
+    {
+        base = col()
+            .w_full()
+            .h_full()
+            .child(el().w_full().min_h(0.0).grow(1.0).child(base))
+            .child(
+                row()
+                    .w_full()
+                    .justify_end()
+                    .px(sp(2.0))
+                    .py(sp(1.0))
+                    .child(entry),
+            );
+    }
 
     if s.phone_preview {
         let mut phone_frame = el()

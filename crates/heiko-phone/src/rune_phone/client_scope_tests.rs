@@ -28,7 +28,7 @@ use heiko_ui_client::{
 use heiko_ui_plugin::client_services::Origin;
 use heiko_ui_rune::RuneScreenRunner;
 use heiko_ui_state::{
-    client_operations::State,
+    client_operations::{Notice, State, Target},
     remote::{
         DriverCommand,
         From,
@@ -427,9 +427,17 @@ fn client_forget_operations_never_crosses_pairing_or_host_boundaries() {
                 principal: first_scope.pairing.clone(),
                 package: PackageId::new("layout"),
             },
-            project: "garden".into(),
-            operation: id,
-            state: State::Waiting,
+            notice: Notice {
+                id,
+                delivery: 1,
+                target: Target {
+                    provider: PackageId::new("tracker"),
+                    service: "tracker.tasks".into(),
+                    project: "garden".into(),
+                    record: RecordId::new("shared-record"),
+                },
+                state: State::Waiting,
+            },
         }));
         phone
             .shell
@@ -471,4 +479,151 @@ fn client_forget_operations_never_crosses_pairing_or_host_boundaries() {
     assert!(sent(&negotiate(&mut recovered, 11)).is_empty());
     assert!(recovered.outbox().is_empty());
     assert_eq!(phone.client_operation_state(id), None);
+}
+
+#[test]
+fn client_native_pending_review_targets_one_operation_without_resubmission() {
+    use heiko_ui_state::pairing::ClientAction;
+
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path();
+    let creds = credentials(1, "current-pairing");
+    let scope = ClientScope::from(&creds);
+    let (mut machine, _) = RemoteMachine::boot(
+        "phone".into(),
+        Some(creds),
+        Outbox::with_replica(ReplicaId::from_bytes([9; 16])),
+        None,
+    );
+    let from = From::Session(machine.session_gen());
+    machine.handle(MachineEvent::SessionConnected {
+        from,
+        conn_id: 7,
+        executed: DotContext::new(),
+    });
+    negotiate(&mut machine, 7);
+    let first = operation("private-target");
+    let second = operation("private-target");
+    let first_id = first.request().id;
+    let second_id = second.request().id;
+    for frozen in [&first, &second] {
+        let queued = send(&mut machine, &scope, frozen);
+        assert!(matches!(
+            sent(&finish_save(&mut machine, root, saved(&queued))).as_slice(),
+            [Up::Client { id: Some(_), .. }]
+        ));
+    }
+    let delivery = machine
+        .outbox()
+        .client_operations(&scope)
+        .last()
+        .unwrap()
+        .dot()
+        .counter;
+    let ack = machine.handle(MachineEvent::SessionDown {
+        from,
+        cursor: None,
+        down: Down::Ack { up: delivery },
+    });
+    let lookups = |step: &MachineStep| -> BTreeMap<OperationId, u64> {
+        sent(step)
+            .into_iter()
+            .map(|up| {
+                let Up::Client { id: None, body } = up else {
+                    panic!("expected an ephemeral lookup")
+                };
+                let ClientRequest::Lookup {
+                    correlation,
+                    operation,
+                    ..
+                } = body.decode().unwrap()
+                else {
+                    panic!("manual review can only query status")
+                };
+                (operation, correlation)
+            })
+            .collect()
+    };
+    let automatic = lookups(&ack);
+    assert_eq!(automatic.len(), 2);
+    let _ = finish_save(&mut machine, root, saved(&ack));
+
+    let action = |scope, operation, action| {
+        MachineEvent::Workspace(WorkspaceEvent::Pair(PairRequest::Client {
+            scope,
+            operation,
+            action,
+        }))
+    };
+    let mut old_scope = scope.clone();
+    old_scope.pairing = "old-pairing".into();
+    let stale =
+        machine.handle(action(old_scope, second_id, ClientAction::Lookup));
+    assert!(stale.is_empty());
+    let review =
+        machine.handle(action(scope.clone(), second_id, ClientAction::Lookup));
+    let selected = lookups(&review);
+    assert_eq!(selected.len(), 1);
+    assert_ne!(selected[&second_id], automatic[&second_id]);
+    assert!(
+        machine
+            .handle(response(7, automatic[&second_id], second_id))
+            .is_empty()
+    );
+    assert!(
+        machine
+            .handle(response(7, selected[&second_id], first_id))
+            .is_empty()
+    );
+
+    let needs_review = ClientStatusReply {
+        operation: second_id,
+        project: "garden".into(),
+        answer: ClientStatus::Report {
+            status: Status::NeedsReview,
+        },
+    };
+    let ambiguous = machine.handle(MachineEvent::ClientReply {
+        conn_id: 7,
+        correlation: selected[&second_id],
+        body: Payload::encode_wire(&needs_review).unwrap(),
+    });
+    assert!(sent(&ambiguous).is_empty());
+    assert_eq!(
+        machine.client_operation_state(second_id),
+        Some(&State::NeedsReview)
+    );
+    assert_eq!(
+        machine.client_operation_state(first_id),
+        Some(&State::Waiting)
+    );
+    let review_again =
+        machine.handle(action(scope.clone(), second_id, ClientAction::Lookup));
+    let selected = lookups(&review_again);
+    assert_eq!(selected.len(), 1);
+    let rejected = machine.handle(response(7, selected[&second_id], second_id));
+    assert_eq!(
+        machine.client_operation_state(second_id),
+        Some(&State::Rejected(
+            heiko_ui_state::client_operations::Rejection::Denied
+        ))
+    );
+    assert!(sent(&rejected).is_empty());
+    assert_eq!(
+        machine.client_operation_state(first_id),
+        Some(&State::Waiting)
+    );
+
+    let discarded =
+        machine.handle(action(scope.clone(), first_id, ClientAction::Discard));
+    assert!(discarded.outs.iter().any(|out| matches!(
+        out, RemoteOut::ClientOperationDiscarded { scope: actual, operation }
+        if actual == &scope && *operation == first_id
+    )));
+    assert!(sent(&discarded).is_empty());
+    assert!(
+        machine
+            .handle(response(7, automatic[&first_id], first_id))
+            .is_empty()
+    );
 }

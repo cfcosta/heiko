@@ -1,9 +1,15 @@
 //! Coalesced private receipt lookups for one negotiated connection.
 
-use std::{collections::BTreeMap, time::Duration};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    time::Duration,
+};
 
 use heiko_remote::outbox::PendingClientOperation;
-use heiko_ui_client::{operation::OperationId, remote::ClientRequest};
+use heiko_ui_client::{
+    operation::{OperationId, Status},
+    remote::ClientRequest,
+};
 
 const MAX_PER_ROUND: usize = 8;
 const MAX_ATTEMPTS: u8 = 5;
@@ -14,6 +20,7 @@ pub(super) struct Lookups {
     next_token: u64,
     attempts: BTreeMap<(OperationId, Work), u8>,
     asked: BTreeMap<u64, Ticket>,
+    manual: BTreeSet<OperationId>,
     timer: Option<u64>,
 }
 
@@ -48,7 +55,7 @@ impl Lookups {
 
     pub fn ask<'a>(
         &mut self,
-        operations: impl Iterator<Item = &'a PendingClientOperation>,
+        operations: impl Iterator<Item = &'a PendingClientOperation> + Clone,
         can_consume: impl Fn(OperationId) -> bool,
     ) -> (Vec<ClientRequest>, Option<Retry>) {
         let mut requests = Vec::new();
@@ -59,14 +66,25 @@ impl Lookups {
             .collect::<Vec<_>>();
         let remaining = MAX_PER_ROUND.saturating_sub(self.asked.len());
         let mut retry_count = 1;
-        for operation in
-            operations.filter(|operation| operation.delivery_confirmed())
-        {
+        let manual = self.manual.clone();
+        let operations =
+            operations.filter(|record| record.delivery_confirmed());
+        let priority = operations
+            .clone()
+            .filter(|record| manual.contains(&record.id));
+        let automatic =
+            operations.filter(|record| !manual.contains(&record.id));
+        for operation in priority.chain(automatic) {
             if requests.len() == remaining {
                 break;
             }
             let selected = match &operation.outcome {
                 None => Work::Lookup,
+                Some(Status::NeedsReview)
+                    if self.manual.contains(&operation.id) =>
+                {
+                    Work::Lookup
+                }
                 Some(_)
                     if can_consume(operation.id)
                         && operation.outcome_to_confirm().is_some() =>
@@ -84,6 +102,7 @@ impl Lookups {
                 continue;
             }
             *attempts += 1;
+            self.manual.remove(&operation.id);
             retry_count = retry_count.max(*attempts);
             self.next_token = self
                 .next_token
@@ -171,7 +190,20 @@ impl Lookups {
         self.attempts.remove(&(id, work));
     }
 
+    pub fn request(&mut self, id: OperationId) {
+        self.asked
+            .retain(|_, ticket| ticket.id != id || ticket.work != Work::Lookup);
+        self.attempts.remove(&(id, Work::Lookup));
+        self.manual.insert(id);
+    }
+
+    pub fn reset(&mut self) {
+        self.connect(None);
+        self.manual.clear();
+    }
+
     pub fn discard(&mut self, id: OperationId) {
+        self.manual.remove(&id);
         self.attempts.retain(|(operation, _), _| *operation != id);
         self.asked.retain(|_, ticket| ticket.id != id);
     }

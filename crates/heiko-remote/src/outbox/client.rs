@@ -182,7 +182,7 @@ impl Outbox {
     pub fn client_operations<'a>(
         &'a self,
         scope: &ClientScope,
-    ) -> impl Iterator<Item = &'a PendingClientOperation> + 'a {
+    ) -> impl Iterator<Item = &'a PendingClientOperation> + Clone + 'a {
         let matches = self.matches_client_scope(scope);
         self.client_operations.values().filter(move |_| matches)
     }

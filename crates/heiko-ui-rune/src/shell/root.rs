@@ -201,7 +201,7 @@ impl RuneShellState {
 
     /// The exact root that this window's frame draws.
     pub fn root(&self) -> Choice {
-        if super::native_setup(self) {
+        if super::uses_native_route(self) {
             return Choice::Bundled;
         }
         match &self.window_root {

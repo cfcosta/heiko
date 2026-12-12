@@ -53,16 +53,22 @@ pub use frame::ContentFrame;
 /// Top-level Rune view function for Heiko's shell.
 pub fn view(s: &RuneShellState, cx: &mut Cx<RuneShellState>) -> El {
     frame::render(s, cx, |state, frame| match &state.window_root {
-        root::ActiveRoot::Installed { render, .. } if !native_setup(state) => {
+        root::ActiveRoot::Installed { render, .. }
+            if !uses_native_route(state) =>
+        {
             render(state, frame)
         }
         _ => legacy_contents(state, frame),
     })
 }
 
-fn native_setup(state: &RuneShellState) -> bool {
+fn uses_native_route(state: &RuneShellState) -> bool {
     state.workspace_backed
-        && state.with_workspace(|ws| matches!(ws.route(), Route::Setup(_)))
+        && state.with_workspace(|ws| match ws.route() {
+            Route::Setup(_) => true,
+            Route::Pair(_) => state.client_scope.is_some(),
+            _ => false,
+        })
 }
 
 fn legacy_contents(s: &RuneShellState, frame: ContentFrame<'_>) -> El {

@@ -57,6 +57,15 @@ pub enum State {
     NeedsReview,
 }
 
+/// Native view of a pending change. The submission and payload stay in the outbox.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Notice {
+    pub id: OperationId,
+    pub delivery: u64,
+    pub target: Target,
+    pub state: State,
+}
+
 impl State {
     fn unsettled(&self) -> bool {
         matches!(self, Self::Queued | Self::Waiting)
@@ -211,12 +220,34 @@ impl Operations {
         id: OperationId,
         outcome: Outcome,
     ) -> Option<Notification> {
+        self.apply_outcome(origin, id, outcome, false)
+    }
+
+    pub(crate) fn review(
+        &mut self,
+        origin: &Origin,
+        id: OperationId,
+        outcome: Outcome,
+    ) -> Option<Notification> {
+        self.apply_outcome(origin, id, outcome, true)
+    }
+
+    fn apply_outcome(
+        &mut self,
+        origin: &Origin,
+        id: OperationId,
+        outcome: Outcome,
+        reviewed: bool,
+    ) -> Option<Notification> {
         let entry = self.pending.get_mut(&id)?;
-        if entry.submission.origin != *origin || !entry.state.unsettled() {
+        if entry.submission.origin != *origin
+            || !(entry.state.unsettled()
+                || (reviewed && entry.state == State::NeedsReview))
+        {
             return None;
         }
         entry.state = match outcome {
-            Outcome::Accepted => State::Waiting,
+            Outcome::Accepted if entry.state.unsettled() => State::Waiting,
             Outcome::Applied { resource }
                 if entry.submission.target.matches(&resource)
                     && resource.record.revision != entry.submission.base =>

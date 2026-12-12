@@ -812,8 +812,9 @@ pub struct RuneShellState {
     /// Safe status from the current phone pairing, independent of its layout.
     pub client_operations: BTreeMap<
         heiko_ui_client::operation::OperationId,
-        heiko_ui_state::client_operations::State,
+        heiko_ui_state::client_operations::Notice,
     >,
+    pub client_scope: Option<heiko_ui_state::pairing::ClientScope>,
     /// Collapsed root branches in the sidebar, shared with the phone drawer.
     pub(crate) collapsed_run_trees: HashSet<RunId>,
     /// Runs for which a `Cancel` request is currently in flight.
@@ -930,6 +931,7 @@ impl RuneShellState {
             settled_steers: HashMap::new(),
             run_alert: None,
             client_operations: BTreeMap::new(),
+            client_scope: None,
             collapsed_run_trees: HashSet::new(),
             cancelling_runs: HashSet::new(),
             setup_project_name: SyncedEdit::default(),

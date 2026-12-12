@@ -65,8 +65,20 @@ use super::client_lookup::{Lookups, Work};
 use crate::{
     class_a::PersistedClassA,
     class_b::PersistedReplica,
-    client_operations::{Observation, Operations, State as OperationState},
-    pairing::{Computer, PairRequest, PairStep, PairingUpdate, Waiting},
+    client_operations::{
+        Notice,
+        Observation,
+        Operations,
+        State as OperationState,
+    },
+    pairing::{
+        ClientAction,
+        Computer,
+        PairRequest,
+        PairStep,
+        PairingUpdate,
+        Waiting,
+    },
     phones::PhoneUp,
     update::HostUpdate,
     workspace::WorkspaceEvent,
@@ -465,9 +477,7 @@ pub enum RemoteOut {
     },
     ClientOperation {
         origin: Origin,
-        project: String,
-        operation: OperationId,
-        state: OperationState,
+        notice: Notice,
     },
     ClientScopeChanged(Option<ClientScope>),
     ClientOperationDiscarded {
@@ -1883,24 +1893,18 @@ impl RemoteMachine {
                             && let Some(operation) =
                                 self.outbox.discard_client_delivery(&scope, id)
                         {
-                            self.operations.discard(operation);
-                            self.lookup.discard(operation);
-                            if let Some(saved) =
-                                &mut self.durability.saved_terminal
-                            {
-                                saved.pending.remove(&operation);
-                            }
-                            self.request_save(&mut step);
-                            step.outs.push(
-                                RemoteOut::ClientOperationDiscarded {
-                                    scope,
-                                    operation,
-                                },
-                            );
+                            self.client_discarded(scope, operation, &mut step);
                         } else if self.outbox.discard(id) {
                             self.request_save(&mut step);
                         }
                         step.outs.push(unsent_changed());
+                    }
+                    PairRequest::Client {
+                        scope,
+                        operation,
+                        action,
+                    } => {
+                        self.client_action(scope, operation, action, &mut step);
                     }
                     PairRequest::Cancel => {
                         self.run_pairing(&PairingInput::Cancel, &mut step);
@@ -2072,6 +2076,7 @@ impl RemoteMachine {
         let scope = self.credentials().map(ClientScope::from);
         if self.operations_scope != scope {
             self.operations = Operations::default();
+            self.lookup.reset();
             self.durability.retry_generation += 1;
             self.durability.failures = 0;
             self.durability.retry_waiting = false;
@@ -2107,14 +2112,78 @@ impl RemoteMachine {
             if let Some(entry) = self.operations.get(record.id)
                 && Some(entry.state()) != before.as_ref()
             {
-                step.outs.push(RemoteOut::ClientOperation {
-                    origin,
-                    project: record.project.clone(),
-                    operation: record.id,
-                    state: entry.state().clone(),
-                });
+                self.emit_client_notice(record.id, record.dot().counter, step);
             }
         }
+    }
+
+    fn emit_client_notice(
+        &self,
+        id: OperationId,
+        delivery: u64,
+        step: &mut MachineStep,
+    ) {
+        if let Some(entry) = self.operations.get(id) {
+            step.outs.push(RemoteOut::ClientOperation {
+                origin: entry.submission.origin.clone(),
+                notice: Notice {
+                    id,
+                    delivery,
+                    target: entry.submission.target.clone(),
+                    state: entry.state().clone(),
+                },
+            });
+        }
+    }
+
+    fn client_action(
+        &mut self,
+        scope: ClientScope,
+        id: OperationId,
+        action: ClientAction,
+        step: &mut MachineStep,
+    ) {
+        if self.operations_scope.as_ref() != Some(&scope)
+            || !self
+                .operations
+                .get(id)
+                .is_some_and(|entry| action.allowed(entry.state()))
+        {
+            return;
+        }
+        match action {
+            ClientAction::Lookup => self.lookup.request(id),
+            ClientAction::Discard => {
+                let delivery = self
+                    .outbox
+                    .client_operations(&scope)
+                    .find(|record| record.id == id)
+                    .map(|record| record.dot().counter);
+                if let Some(delivery) = delivery
+                    && let Some(operation) =
+                        self.outbox.discard_client_delivery(&scope, delivery)
+                {
+                    self.client_discarded(scope, operation, step);
+                    step.outs.push(unsent_changed());
+                }
+            }
+        }
+    }
+
+    fn client_discarded(
+        &mut self,
+        scope: ClientScope,
+        operation: OperationId,
+        step: &mut MachineStep,
+    ) {
+        self.operations.discard(operation);
+        self.lookup.discard(operation);
+        if let Some(saved) = &mut self.durability.saved_terminal {
+            saved.pending.remove(&operation);
+        }
+        self.request_save(step);
+        step.outs
+            .push(RemoteOut::ClientOperationDiscarded { scope, operation });
     }
 
     fn advance_client_lookups(&mut self, step: &mut MachineStep) {
@@ -2188,7 +2257,7 @@ impl RemoteMachine {
         };
         let origin = entry.submission.origin.clone();
         let before = entry.state().clone();
-        self.operations.answer(&origin, reply.operation, outcome);
+        self.operations.review(&origin, reply.operation, outcome);
         let after = self
             .operations
             .get(reply.operation)
@@ -2197,12 +2266,17 @@ impl RemoteMachine {
         if *after == before {
             return;
         }
-        step.outs.push(RemoteOut::ClientOperation {
-            origin,
-            project: reply.project,
-            operation: reply.operation,
-            state: after.clone(),
-        });
+        if let Some(record) = self
+            .outbox
+            .client_operations(scope)
+            .find(|record| record.id == reply.operation)
+        {
+            self.emit_client_notice(
+                reply.operation,
+                record.dot().counter,
+                step,
+            );
+        }
         self.lookup.terminal(reply.operation, Work::Lookup);
         if self
             .outbox
@@ -2259,13 +2333,13 @@ impl RemoteMachine {
         for (operation, before) in before {
             if let Some(entry) = self.operations.get(operation)
                 && *entry.state() != before
+                && let Some(scope) = &self.operations_scope
+                && let Some(record) = self
+                    .outbox
+                    .client_operations(scope)
+                    .find(|record| record.id == operation)
             {
-                step.outs.push(RemoteOut::ClientOperation {
-                    origin: observation.origin.clone(),
-                    project: observation.target.project.clone(),
-                    operation,
-                    state: entry.state().clone(),
-                });
+                self.emit_client_notice(operation, record.dot().counter, step);
             }
         }
     }

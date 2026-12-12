@@ -5,6 +5,7 @@ pub mod bridge;
 mod issues_screen;
 pub mod machines;
 mod pairing_screen;
+mod pending_changes;
 pub mod plugins;
 mod repos_plugins_screens;
 mod review_screens;

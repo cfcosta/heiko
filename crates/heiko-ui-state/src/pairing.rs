@@ -5,7 +5,9 @@
 //! [`Workspace::update_pairing`](crate::Workspace::update_pairing).
 
 use heiko_agent::tool::RunId;
+pub use heiko_remote::outbox::ClientScope;
 use heiko_remote::{Address, Fingerprint, PairingSecret};
+use heiko_ui_client::operation::OperationId;
 use statig::{
     Outcome::{self, Handled, Super, Transition},
     blocking::StateMachine,
@@ -454,8 +456,31 @@ pub enum PairRequest {
     /// Give up the waiting request with this number: it is never sent
     /// (ADR 0081).
     Discard(u64),
+    Client {
+        scope: ClientScope,
+        operation: OperationId,
+        action: ClientAction,
+    },
     /// Stop pairing.
     Cancel,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ClientAction {
+    Lookup,
+    Discard,
+}
+
+impl ClientAction {
+    pub fn allowed(self, state: &crate::client_operations::State) -> bool {
+        use crate::client_operations::State;
+        match self {
+            Self::Lookup => {
+                matches!(state, State::Waiting | State::NeedsReview)
+            }
+            Self::Discard => matches!(state, State::Queued | State::Waiting),
+        }
+    }
 }
 
 impl PairRequest {
