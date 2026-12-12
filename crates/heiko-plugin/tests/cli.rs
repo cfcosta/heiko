@@ -738,3 +738,41 @@ end
     assert_eq!(cases.len(), 2, "{}", text(&clicked));
     assert!(cases.iter().all(|case| case["passed"] == true));
 }
+
+#[test]
+fn client_editor_resolver_types_command_preserves_legacy_output() {
+    let dir = tempfile::tempdir().unwrap();
+    let package = dir.path().join("garden");
+    let out = dir.path().join(".heiko");
+    fs::create_dir_all(package.join("src")).unwrap();
+    fs::write(
+        package.join("heiko.toml"),
+        "name = \"garden\"\nversion = \"1.0.0\"\ndescription = \"Local layout\"\n[client]\napi = 1\n",
+    ).unwrap();
+    fs::write(
+        package.join("src/client.luau"),
+        "local h = require(\"heiko\")\nreturn h.ui.root { id = \"main\", render = function(_, _, body) return body end }\n",
+    ).unwrap();
+    let run = heiko_plugin(
+        &[
+            "types",
+            package.to_str().unwrap(),
+            "--out",
+            out.to_str().unwrap(),
+        ],
+        &source(),
+    );
+    assert!(run.status.success(), "{}", text(&run));
+    let map: serde_json::Value =
+        serde_json::from_slice(&fs::read(out.join("resolution.json")).unwrap())
+            .unwrap();
+    assert_eq!(map["package"], "garden");
+    assert_eq!(
+        map["sources"]["src/client.luau"]["imports"][0]["target"],
+        "heiko-client.luau"
+    );
+    assert!(out.join("heiko-provider.luau").is_file());
+    let legacy = heiko_plugin(&["types"], &source());
+    assert!(legacy.status.success(), "{}", text(&legacy));
+    assert_eq!(legacy.stdout, heiko_luau_plugins::HEIKO_TYPES.as_bytes());
+}

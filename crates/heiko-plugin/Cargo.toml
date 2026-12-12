@@ -12,6 +12,7 @@ autotests = false
 # Packages tested at once.
 futures-util.workspace = true
 rustix.workspace = true
+serde.workspace = true
 serde_json.workspace = true
 heiko-demo = { workspace = true, features = ["test-harness"] }
 heiko-luau-plugins.workspace = true
@@ -21,7 +22,6 @@ heiko-vcs.workspace = true
 tokio.workspace = true
 tokio-util.workspace = true
 
-[dev-dependencies]
 tempfile.workspace = true
 
 [[test]]

@@ -1,6 +1,9 @@
 //! Resolves static local imports among explicitly declared package roles.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    ops::Range,
+};
 
 use crate::{
     client_contract::{children, literal_string, syntax},
@@ -139,10 +142,23 @@ impl Resolver<'_> {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ImportSite {
+    pub name: String,
+    pub source: Range<usize>,
+}
+
+fn static_requires(source: &str) -> Result<BTreeSet<String>, String> {
+    Ok(import_sites(source)?
+        .into_iter()
+        .map(|site| site.name)
+        .collect())
+}
+
 /// Collect the permitted call sites before rejecting references that could
 /// pass or alias the import function. Work from the syntax tree so interpolated
 /// expressions are checked and comments or ordinary string bodies are ignored.
-fn static_requires(source: &str) -> Result<BTreeSet<String>, String> {
+pub fn import_sites(source: &str) -> Result<Vec<ImportSite>, String> {
     let tree = syntax(source).ok_or("cannot parse source")?;
     let root = tree.root_node();
     if root.has_error() {
@@ -151,7 +167,7 @@ fn static_requires(source: &str) -> Result<BTreeSet<String>, String> {
     let mut nodes = vec![root];
     let mut calls = BTreeSet::new();
     let mut references = BTreeSet::new();
-    let mut modules = BTreeSet::new();
+    let mut modules = Vec::new();
     while let Some(node) = nodes.pop() {
         let text = |node: tree_sitter::Node<'_>| &source[node.byte_range()];
         if node.kind() == "identifier" && text(node) == "require" {
@@ -182,7 +198,10 @@ fn static_requires(source: &str) -> Result<BTreeSet<String>, String> {
                 .ok_or_else(|| {
                     format!("line {line}: require needs a literal module name")
                 })?;
-            modules.insert(name);
+            modules.push(ImportSite {
+                name,
+                source: argument.byte_range(),
+            });
             calls.insert(callee.start_byte());
         }
         nodes.extend(children(node));
@@ -197,6 +216,7 @@ fn static_requires(source: &str) -> Result<BTreeSet<String>, String> {
             "line {line}: aliasing or shadowing require is not supported"
         ));
     }
+    modules.sort_unstable_by_key(|site| site.source.start);
     Ok(modules)
 }
 

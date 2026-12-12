@@ -2,7 +2,7 @@
 
 use std::{
     collections::{BTreeMap, BTreeSet},
-    fs::{self, File},
+    fs::File,
     io::{self, Write},
     path::Path,
 };
@@ -259,6 +259,8 @@ fn atomic_write(
 
 #[cfg(test)]
 mod tests {
+    use std::fs;
+
     use heiko_ui_client::{
         PackageId,
         contract::FieldType,

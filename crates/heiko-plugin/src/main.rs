@@ -51,7 +51,7 @@ commands:
   install  test a package, then commit it to your plugins repository
   check    load each package and say what it declares and reaches
   test     run each package's tests
-  types    print Luau type declarations (`heiko.d.luau`), or write with --out
+  types    write Luau type declarations or a package role map
 
 options:
   -h, --help          show this help message and exit
@@ -69,7 +69,7 @@ options:
   --jobs <n>          test: run n tests at once, else one a core
   --in <dir>          new: the folder to write it in, else the one it is run in
   --built-in          new: one of heiko's own, in the checkout's plugins/
-  --out <file>        types: write `heiko.d.luau` to <file> instead of stdout
+  --out <path>        types: write declarations to a file or package SDKs to a folder
 
 With no folder: every plugin package (and, for test, every Luau test suite)
 under the current folder.";
@@ -221,10 +221,23 @@ fn main() -> ExitCode {
         return asked_wrongly(&format!("{} is not a command", asked.command));
     }
     if asked.command == "types" {
-        if !asked.folders.is_empty() {
-            return asked_wrongly("types takes no folders; use --out <file>");
-        }
-        return match write_types(asked.out.as_deref()) {
+        let result = match asked.folders.as_slice() {
+            [] => write_types(asked.out.as_deref()),
+            [folder] => {
+                let default = folder.join(".heiko");
+                let out = asked.out.as_deref().unwrap_or(&default);
+                heiko_plugin::client_editor::Project::read(folder)
+                    .and_then(|project| project.write(out))
+                    .map(|()| {
+                        println!("wrote package SDKs to {}", out.display())
+                    })
+                    .map_err(|error| error.to_string())
+            }
+            _ => {
+                return asked_wrongly("types takes at most one package folder");
+            }
+        };
+        return match result {
             Ok(()) => ExitCode::SUCCESS,
             Err(error) => {
                 eprintln!("heiko-plugin: {error}");
