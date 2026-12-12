@@ -251,10 +251,23 @@ impl Summary {
     }
 }
 
-/// Loads `files` as starting does, and says what it declares.
+/// Reports the declarations of a package. Host entries are loaded as at startup.
 pub async fn summary(files: Files) -> Result<Summary, String> {
     let name = files.manifest.name.clone();
     let version = files.manifest.version.clone();
+    if files.client.as_ref().is_some_and(|client| !client.has_host) {
+        return Ok(Summary {
+            declaration: Declaration {
+                name: name.clone(),
+                description: files.manifest.description.clone(),
+                ..Declaration::default()
+            },
+            name,
+            version,
+            digest: files.digest(),
+            reaches: Vec::new(),
+        });
+    }
     let loaded = load(&name, files)
         .await
         .map_err(|error| format!("{name} does not load: {error}"))?;
@@ -311,16 +324,7 @@ pub async fn test_with(
     let loaded = if options.screen_runner.is_some()
         && files.client.as_ref().is_some_and(|client| !client.has_host)
     {
-        // Give the test VM a harmless subject. The layout and its helpers
-        // are still loaded only in the isolated client presentation VM.
-        let mut subject = files.clone();
-        subject.client.as_mut().expect("layout package").has_host = true;
-        subject.source = "return require('heiko').plugin({})".to_owned();
-        load(&name, subject).await.map(|mut loaded| {
-            loaded.digest = files.digest();
-            loaded.files = files;
-            loaded
-        })
+        crate::runtime::layout_test_subject(files).await
     } else {
         load(&name, files).await
     }

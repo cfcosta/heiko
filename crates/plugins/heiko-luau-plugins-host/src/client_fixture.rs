@@ -171,13 +171,22 @@ impl Package {
         let directory =
             tempfile::tempdir().map_err(|error| error.to_string())?;
         let stores = Arc::new(Stores::at(directory.path().join("stores")));
+        let providers = self
+            .loaded
+            .files
+            .client
+            .as_ref()
+            .filter(|client| client.has_host)
+            .map(|_| self.loaded.clone())
+            .into_iter()
+            .collect();
         let registry = Registry::at(
             directory.path().join("packages"),
             directory.path().join("allowed.json"),
             || {},
         )
         .with_stores(stores.clone())
-        .with_built_in(vec![self.loaded.clone()]);
+        .with_built_in(providers);
         registry.load_built_in().await;
         registry.lists_projects(&[ProjectCtx {
             id: spec.project.as_str().into(),

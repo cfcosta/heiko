@@ -1,7 +1,11 @@
 //! `heiko-plugin new` (ADR 0053): a package that loads and passes its own
 //! tests from the start, a person's or one of heiko's own.
 
-use std::path::{Path, PathBuf};
+use std::{
+    fs,
+    io::ErrorKind,
+    path::{Path, PathBuf},
+};
 
 use crate::built_in::LIST;
 
@@ -32,10 +36,6 @@ pub fn check_name(name: &str, built_in: bool) -> Result<(), String> {
 /// Writes the package `name` into `dir`: `dir/name`, which must not be
 /// there. It blocks.
 pub fn write(dir: &Path, name: &str) -> Result<PathBuf, String> {
-    let folder = dir.join(name);
-    if folder.exists() {
-        return Err(format!("{} is there already", folder.display()));
-    }
     let tool = format!("{}_greet", name.replace('-', "_"));
     let files = [
         ("heiko.toml", manifest(name)),
@@ -43,14 +43,37 @@ pub fn write(dir: &Path, name: &str) -> Result<PathBuf, String> {
         ("tests/plugin.luau", tests(&tool)),
         ("README.md", readme(name)),
     ];
-    for (path, text) in files {
+    write_files(dir, name, &files)
+}
+
+/// Creates a fresh package folder and writes all its template files.
+pub fn write_files(
+    dir: &Path,
+    name: &str,
+    files: &[(&str, String)],
+) -> Result<PathBuf, String> {
+    check_name(name, false)?;
+    let folder = dir.join(name);
+    fs::create_dir_all(dir)
+        .map_err(|error| format!("{}: {error}", dir.display()))?;
+    fs::create_dir(&folder).map_err(|error| match error.kind() {
+        ErrorKind::AlreadyExists => {
+            format!("{} is there already", folder.display())
+        }
+        _ => format!("{}: {error}", folder.display()),
+    })?;
+    let result = files.iter().try_for_each(|(path, text)| {
         let at = folder.join(path);
         if let Some(parent) = at.parent() {
-            std::fs::create_dir_all(parent)
+            fs::create_dir_all(parent)
                 .map_err(|error| format!("{}: {error}", parent.display()))?;
         }
-        std::fs::write(&at, text)
-            .map_err(|error| format!("{}: {error}", at.display()))?;
+        fs::write(&at, text)
+            .map_err(|error| format!("{}: {error}", at.display()))
+    });
+    if let Err(error) = result {
+        let _ = fs::remove_dir_all(&folder);
+        return Err(error);
     }
     Ok(folder)
 }

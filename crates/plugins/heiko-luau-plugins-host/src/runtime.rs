@@ -1085,6 +1085,30 @@ impl std::fmt::Debug for Loaded {
     }
 }
 
+/// Builds the layout test subject from the bundled SDK without evaluating
+/// a provider entry.
+pub(crate) async fn layout_test_subject(
+    files: Files,
+) -> Result<Loaded, String> {
+    let mut subject = files.clone();
+    subject.client = None;
+    subject.libs.clear();
+    subject.source = "return {}".to_owned();
+    let std = std_parts_async().await?;
+    let modules = Arc::new(subject.build_modules(&std)?);
+    Ok(Loaded {
+        digest: files.digest(),
+        declaration: Declaration {
+            name: files.manifest.name.clone(),
+            description: files.manifest.description.clone(),
+            ..Declaration::default()
+        },
+        files,
+        services: BTreeMap::new(),
+        modules,
+    })
+}
+
 /// Reads what `files` declare, in a fresh VM, and checks it: the
 /// plugin's name is its folder's, its tools have names a model can call.
 pub async fn load(folder: &str, files: Files) -> Result<Loaded, String> {

@@ -43,6 +43,8 @@ use heiko_luau_plugins_host::{
 use serde_json::json;
 use tokio_util::sync::CancellationToken;
 
+mod ui_starter;
+
 const USAGE: &str = "\
 usage: heiko-plugin <command> [<folder>...] [options]
 
@@ -69,6 +71,7 @@ options:
   --jobs <n>          test: run n tests at once, else one a core
   --in <dir>          new: the folder to write it in, else the one it is run in
   --built-in          new: one of heiko's own, in the checkout's plugins/
+  --ui                new: a client layout with offline fixtures
   --out <path>        types: write declarations to a file or package SDKs to a folder
 
 With no folder: every plugin package (and, for test, every Luau test suite)
@@ -83,6 +86,7 @@ struct Asked {
     bless: bool,
     watch: bool,
     built_in: bool,
+    ui: bool,
     within: Option<PathBuf>,
     out: Option<PathBuf>,
     filter: Option<String>,
@@ -116,6 +120,7 @@ fn parse(args: &[String]) -> Result<Cli, String> {
         bless: false,
         watch: false,
         built_in: false,
+        ui: false,
         within: None,
         out: None,
         filter: None,
@@ -135,6 +140,7 @@ fn parse(args: &[String]) -> Result<Cli, String> {
             "--bless" => asked.bless = true,
             "--watch" => asked.watch = true,
             "--built-in" => asked.built_in = true,
+            "--ui" => asked.ui = true,
             "--allow-no-tests" => asked.allow_no_tests = true,
             "--in" => {
                 asked.within = Some(PathBuf::from(
@@ -196,6 +202,11 @@ fn parse(args: &[String]) -> Result<Cli, String> {
     }
     if asked.bless && asked.filter.is_some() {
         return Err("--bless cannot be used with --filter".to_owned());
+    }
+    if asked.ui && (asked.command != "new" || asked.built_in) {
+        return Err(
+            "--ui is only available for new without --built-in".to_owned()
+        );
     }
     Ok(Cli::Run(Box::new(asked)))
 }
@@ -263,10 +274,24 @@ fn main() -> ExitCode {
             _ => return asked_wrongly("install takes the package's folder"),
         },
         "new" => match new(&asked, &here) {
-            Ok(folder) => match packages::chosen(&[folder], &here) {
-                Ok(made) => runtime.block_on(test(&asked, made)),
-                Err(error) => fail(&error),
-            },
+            Ok(folder) => runtime.block_on(async {
+                let chosen =
+                    || packages::chosen(std::slice::from_ref(&folder), &here);
+                if asked.ui {
+                    match chosen() {
+                        Ok(made) => {
+                            if !check(&asked, made).await {
+                                return false;
+                            }
+                        }
+                        Err(error) => return fail(&error),
+                    }
+                }
+                match chosen() {
+                    Ok(made) => test(&asked, made).await,
+                    Err(error) => fail(&error),
+                }
+            }),
             Err(Wrong::Asked(error)) => return asked_wrongly(&error),
             Err(Wrong::Failed(error)) => fail(&error),
         },
@@ -381,7 +406,12 @@ fn new(asked: &Asked, here: &std::path::Path) -> Result<PathBuf, Wrong> {
     } else {
         asked.within.clone().unwrap_or_else(|| here.to_owned())
     };
-    let folder = scaffold::write(&dir, &name).map_err(Wrong::Failed)?;
+    let folder = if asked.ui {
+        ui_starter::write(&dir, &name)
+    } else {
+        scaffold::write(&dir, &name)
+    }
+    .map_err(Wrong::Failed)?;
     if asked.built_in {
         scaffold::list(&dir, &name).map_err(Wrong::Failed)?;
     }
@@ -574,6 +604,10 @@ async fn test(asked: &Asked, packages: Vec<Package>) -> bool {
             let options = options.clone();
             async move {
                 let name = files.manifest.name.clone();
+                let layout_only = files
+                    .client
+                    .as_ref()
+                    .is_some_and(|client| !client.has_host);
                 let progress =
                     tree.map(|tree| tree.begin(&name)).unwrap_or_default();
                 let outcome = packages::test_with(
@@ -588,7 +622,7 @@ async fn test(asked: &Asked, packages: Vec<Package>) -> bool {
                 if let Some(tree) = tree {
                     tree.end(&name, outcome.as_deref().map_err(String::as_str));
                 }
-                (name, outcome)
+                (name, outcome, layout_only)
             }
         },
     ))
@@ -596,19 +630,21 @@ async fn test(asked: &Asked, packages: Vec<Package>) -> bool {
     let mut took = Vec::new();
     let mut total_tests = 0usize;
     let mut had_load_error = false;
-    for (name, outcome) in outcomes {
+    for (name, outcome, layout_only) in outcomes {
         match outcome {
             Ok(results) => {
                 total_tests += results.len();
                 all &= results.iter().all(|test| test.passed);
-                took.extend(results.iter().filter_map(|test| {
-                    Some((
-                        heiko_luau_plugins_host::pool::key(
-                            &name, &test.file, &test.name,
-                        ),
-                        test.millis?,
-                    ))
-                }));
+                if !layout_only {
+                    took.extend(results.iter().filter_map(|test| {
+                        Some((
+                            heiko_luau_plugins_host::pool::key(
+                                &name, &test.file, &test.name,
+                            ),
+                            test.millis?,
+                        ))
+                    }));
+                }
                 found.push(json!({ "name": name, "tests": results }));
             }
             Err(error) => {
@@ -689,6 +725,9 @@ mod timings {
     /// Keeps `took` over what was kept. A cache: when it cannot be
     /// written, the next run orders its tests by what they ask for.
     pub async fn keep_async(took: Vec<(String, u64)>) {
+        if took.is_empty() {
+            return;
+        }
         let Some(path) = path() else {
             return;
         };
