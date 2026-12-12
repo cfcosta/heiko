@@ -50,6 +50,7 @@ gix = { workspace = true, features = ["sha1"] }
 tokio = { workspace = true, features = ["rt-multi-thread"] }
 tokio-util.workspace = true
 toml.workspace = true
+uuid.workspace = true
 tree-sitter.workspace = true
 tree-sitter-luau.workspace = true
 # `t.loop` (ADR 0053): a real run, on a scripted model and a store in

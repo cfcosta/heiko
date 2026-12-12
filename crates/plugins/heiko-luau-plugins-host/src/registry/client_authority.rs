@@ -101,7 +101,7 @@ impl Registry {
         })
     }
 
-    fn with_authorized<R>(
+    pub(super) fn with_authorized<R>(
         &self,
         caller: &Caller,
         call: &Call,
@@ -193,6 +193,10 @@ impl Registry {
 }
 
 impl Executor {
+    pub(super) fn digest(&self) -> &str {
+        &self.digest
+    }
+
     /// Starts the operation only after checking current authorization, using
     /// the originally pinned provider and loaded version.
     pub fn start<R>(
@@ -229,14 +233,20 @@ pub(super) mod tests {
 return { tasks = {
     version = 1, scope = "project", row = { done = "boolean" },
     queries = {list = {returns = "rows", limit = 50}},
-    commands = {finish = {target = "row", returns = "row"}},
+    commands = {
+        finish = {target = "row", returns = "row", offline = "queue"},
+        reopen = {target = "row", returns = "row", offline = "queue"},
+    },
 } }
 "#;
         const HOST: &str = r#"
 local h = require("heiko")
 return h.plugin({uses = {store=true}, services = {tasks = {
     records = {prefix = "task/"}, queries = {list = h.records.list},
-    commands = {finish = function(task) return {done=true} end},
+    commands = {
+        finish = function(task) return {done=true} end,
+        reopen = function(task) return {done=false} end,
+    },
 }}})
 "#;
         let manifest = format!(
@@ -263,6 +273,13 @@ return h.plugin({uses = {store=true}, services = {tasks = {
     }
 
     pub(in crate::registry) fn pin(loaded: &Loaded, write: bool) -> PublicPin {
+        pin_with(loaded, if write { &["finish"] } else { &[] })
+    }
+
+    pub(in crate::registry) fn pin_with(
+        loaded: &Loaded,
+        commands: &[&str],
+    ) -> PublicPin {
         let provider = PublishedService {
             provider: PackageId::new(loaded.declaration.name.clone()),
             name: "checklist.tasks".to_owned(),
@@ -272,11 +289,10 @@ return h.plugin({uses = {store=true}, services = {tasks = {
             service: provider.name.clone(),
             version: provider.schema.version,
             queries: BTreeSet::from(["list".to_owned()]),
-            commands: if write {
-                BTreeSet::from(["finish".to_owned()])
-            } else {
-                BTreeSet::new()
-            },
+            commands: commands
+                .iter()
+                .map(|method| (*method).to_owned())
+                .collect(),
             optional: false,
         };
         let result = resolve(
@@ -294,7 +310,7 @@ return h.plugin({uses = {store=true}, services = {tasks = {
         pin.public.clone()
     }
 
-    fn policy() -> Policy {
+    pub(in crate::registry) fn policy() -> Policy {
         let operations = [
             ("owner", "work", Operation::Query("list".to_owned())),
             ("owner", "work", Operation::Command("finish".to_owned())),

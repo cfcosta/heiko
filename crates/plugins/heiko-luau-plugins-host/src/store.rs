@@ -86,15 +86,14 @@ impl Fuse {
     }
 
     fn take(&self) -> Result<(), String> {
-        let left = self.left.load(Ordering::SeqCst);
-        if left < 0 {
-            return Ok(());
-        }
-        if left == 0 {
-            return Err("the store cannot write: heiko closed".into());
-        }
-        self.left.fetch_sub(1, Ordering::SeqCst);
-        Ok(())
+        self.left
+            .try_update(Ordering::SeqCst, Ordering::SeqCst, |left| match left {
+                0 => None,
+                1.. => Some(left - 1),
+                _ => Some(left),
+            })
+            .map(|_| ())
+            .map_err(|_| "the store cannot write: heiko closed".into())
     }
 
     /// Whether it blew.
@@ -518,19 +517,7 @@ impl Session {
 
     /// Like [`Self::put`], enforcing [`MAX_KEY_BYTES`] and [`MAX_VALUE_BYTES`].
     pub fn try_put(&mut self, key: &str, value: Value) -> Result<(), String> {
-        if key.len() > MAX_KEY_BYTES {
-            return Err(format!(
-                "store key is {} bytes; at most {MAX_KEY_BYTES} bytes",
-                key.len()
-            ));
-        }
-        let encoded = value.to_string();
-        if encoded.len() > MAX_VALUE_BYTES {
-            return Err(format!(
-                "store value is {} bytes; at most {MAX_VALUE_BYTES} bytes",
-                encoded.len()
-            ));
-        }
+        validate_put(key, &value)?;
         self.written.insert(key.to_owned(), Some(value));
         Ok(())
     }
@@ -848,47 +835,7 @@ impl Session {
         let mut tx = self.kv.pool.begin().await.map_err(fail)?;
         for (key, value) in &self.written {
             self.kv.fuse.take()?;
-            match value {
-                Some(value) => {
-                    sqlx::query(
-                        "INSERT INTO kv (key, value) VALUES (?, ?) \
-                         ON CONFLICT (key) DO UPDATE SET value = excluded.value",
-                    )
-                    .bind(key)
-                    .bind(value.to_string())
-                    .execute(&mut *tx)
-                    .await
-                    .map_err(fail)?;
-                    sqlx::query("DELETE FROM kv_fts WHERE key = ?")
-                        .bind(key)
-                        .execute(&mut *tx)
-                        .await
-                        .map_err(fail)?;
-                    let body = searchable_text(value);
-                    if !body.is_empty() {
-                        sqlx::query(
-                            "INSERT INTO kv_fts (key, body) VALUES (?, ?)",
-                        )
-                        .bind(key)
-                        .bind(body)
-                        .execute(&mut *tx)
-                        .await
-                        .map_err(fail)?;
-                    }
-                }
-                None => {
-                    sqlx::query("DELETE FROM kv WHERE key = ?")
-                        .bind(key)
-                        .execute(&mut *tx)
-                        .await
-                        .map_err(fail)?;
-                    sqlx::query("DELETE FROM kv_fts WHERE key = ?")
-                        .bind(key)
-                        .execute(&mut *tx)
-                        .await
-                        .map_err(fail)?;
-                }
-            }
+            write(&mut tx, key, value.as_ref()).await?;
         }
         self.kv.fuse.take()?;
         tx.commit().await.map_err(fail)?;
@@ -905,6 +852,71 @@ impl Session {
     }
 }
 
+fn validate_put(key: &str, value: &Value) -> Result<(), String> {
+    if key.len() > MAX_KEY_BYTES {
+        return Err(format!(
+            "store key is {} bytes; at most {MAX_KEY_BYTES} bytes",
+            key.len()
+        ));
+    }
+    let encoded = value.to_string();
+    if encoded.len() > MAX_VALUE_BYTES {
+        return Err(format!(
+            "store value is {} bytes; at most {MAX_VALUE_BYTES} bytes",
+            encoded.len()
+        ));
+    }
+    Ok(())
+}
+
+async fn write(
+    tx: &mut sqlx::SqliteConnection,
+    key: &str,
+    value: Option<&Value>,
+) -> Result<(), String> {
+    let fail = |error: sqlx::Error| error.to_string();
+    match value {
+        Some(value) => {
+            sqlx::query(
+                "INSERT INTO kv (key, value) VALUES (?, ?) \
+                 ON CONFLICT (key) DO UPDATE SET value = excluded.value",
+            )
+            .bind(key)
+            .bind(value.to_string())
+            .execute(&mut *tx)
+            .await
+            .map_err(fail)?;
+            sqlx::query("DELETE FROM kv_fts WHERE key = ?")
+                .bind(key)
+                .execute(&mut *tx)
+                .await
+                .map_err(fail)?;
+            let body = searchable_text(value);
+            if !body.is_empty() {
+                sqlx::query("INSERT INTO kv_fts (key, body) VALUES (?, ?)")
+                    .bind(key)
+                    .bind(body)
+                    .execute(&mut *tx)
+                    .await
+                    .map_err(fail)?;
+            }
+        }
+        None => {
+            sqlx::query("DELETE FROM kv WHERE key = ?")
+                .bind(key)
+                .execute(&mut *tx)
+                .await
+                .map_err(fail)?;
+            sqlx::query("DELETE FROM kv_fts WHERE key = ?")
+                .bind(key)
+                .execute(&mut *tx)
+                .await
+                .map_err(fail)?;
+        }
+    }
+    Ok(())
+}
+
 /// The name of a plugin's store of the whole app, not of a project:
 /// what its `app`, its jobs and its page of the app keep (ADR 0050, gap
 /// H). No project's id starts with a dot.
@@ -918,6 +930,7 @@ type StoreCell = Arc<tokio::sync::OnceCell<Arc<Kv>>>;
 pub struct Stores {
     dir: Option<PathBuf>,
     open: RwLock<HashMap<(String, String), StoreCell>>,
+    client_operations: tokio::sync::OnceCell<Arc<Kv>>,
     /// By plugin, the projects its folder held when first looked at:
     /// what it gets since is opened here, so a job that asks each second
     /// reads the folder once.
@@ -958,6 +971,23 @@ impl Stores {
     pub fn with_fuse(mut self, fuse: Arc<Fuse>) -> Self {
         self.fuse = Some(fuse);
         self
+    }
+
+    pub(crate) async fn client_operations(&self) -> Result<Arc<Kv>, String> {
+        self.client_operations
+            .get_or_try_init(|| async {
+                let fuse = self.fuse.clone().unwrap_or_else(Fuse::never);
+                let kv = match &self.dir {
+                    Some(dir) => {
+                        Kv::open(&dir.join(".client-operations.db"), fuse)
+                            .await?
+                    }
+                    None => Kv::memory(fuse).await?,
+                };
+                Ok(Arc::new(kv))
+            })
+            .await
+            .cloned()
     }
 
     /// `plugin`'s store in the project with the id `project`: its own

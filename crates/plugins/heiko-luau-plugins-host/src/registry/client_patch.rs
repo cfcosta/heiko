@@ -5,18 +5,17 @@ use heiko_ui_client_luau::{Cancellation, Failure, record_patch::Patch};
 use serde_json::Value;
 
 use super::client_records::{record, valid_record_id};
-use crate::{
-    client_services::RegisteredService,
-    runtime::Loaded,
-    store::Session,
-};
+use crate::{client_services::RegisteredService, runtime::Loaded};
 
 #[derive(Debug)]
 pub(super) enum Error {
     Missing,
-    Conflict { actual: Revision },
+    Conflict {
+        actual: Revision,
+    },
     Invalid(String),
     Evaluation(Failure),
+    #[cfg(test)]
     Storage(String),
 }
 
@@ -27,9 +26,9 @@ impl std::fmt::Display for Error {
             Self::Conflict { actual } => {
                 write!(f, "record has revision {}", actual.as_str())
             }
-            Self::Invalid(message) | Self::Storage(message) => {
-                f.write_str(message)
-            }
+            #[cfg(test)]
+            Self::Storage(message) => f.write_str(message),
+            Self::Invalid(message) => f.write_str(message),
             Self::Evaluation(error) => error.fmt(f),
         }
     }
@@ -43,15 +42,11 @@ pub(super) struct Command<'a> {
     pub target: &'a RecordRef,
 }
 
-#[allow(
-    dead_code,
-    reason = "staging is called by the operation transaction once installed"
-)]
-pub(super) async fn stage(
-    session: &mut Session,
+pub(super) fn apply(
     request: Command<'_>,
+    current: Option<Value>,
     fresh: impl FnOnce() -> Revision,
-) -> Result<Record, Error> {
+) -> Result<(Record, Value), Error> {
     let target = request.target;
     if !valid_record_id(&target.id)
         || target.revision.as_str().is_empty()
@@ -67,11 +62,7 @@ pub(super) async fn stage(
     }
     let prefix = &request.service.prefix;
     let key = format!("{prefix}{}", target.id.as_str());
-    let current = session
-        .get(&key)
-        .await
-        .map_err(Error::Storage)?
-        .ok_or(Error::Missing)?;
+    let current = current.ok_or(Error::Missing)?;
     let mut raw = record(prefix, &key, current)
         .map_err(|e| Error::Invalid(format!("{e:?}")))?;
     if raw.revision != target.revision {
@@ -124,13 +115,9 @@ pub(super) async fn stage(
     }
     raw.revision = revision.clone();
     updated.reference.revision = revision;
-    session
-        .try_put(
-            &key,
-            serde_json::to_value(raw).expect("record data is serializable"),
-        )
-        .map_err(Error::Storage)?;
-    Ok(updated)
+    let stored =
+        serde_json::to_value(raw).expect("record data is serializable");
+    Ok((updated, stored))
 }
 
 #[cfg(test)]
@@ -143,8 +130,21 @@ mod tests {
     use super::*;
     use crate::{
         registry::client_authority::tests::registry,
-        store::{Fuse, Kv},
+        store::{Fuse, Kv, Session},
     };
+
+    async fn stage(
+        session: &mut Session,
+        request: Command<'_>,
+        fresh: impl FnOnce() -> Revision,
+    ) -> Result<Record, Error> {
+        let key =
+            format!("{}{}", request.service.prefix, request.target.id.as_str());
+        let current = session.get(&key).await.map_err(Error::Storage)?;
+        let (record, value) = apply(request, current, fresh)?;
+        session.try_put(&key, value).map_err(Error::Storage)?;
+        Ok(record)
+    }
 
     async fn store() -> Arc<Kv> {
         let kv = Arc::new(Kv::memory(Fuse::never()).await.unwrap());

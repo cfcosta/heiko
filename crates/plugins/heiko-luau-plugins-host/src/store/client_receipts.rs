@@ -1,15 +1,17 @@
 //! Protected command receipts in the same database as plugin records.
 
-use heiko_ui_client::operation::{Frozen, OperationId, Outcome};
+use heiko_ui_client::operation::{Frozen, OperationId, Outcome, Resource};
+use serde_json::Value;
 use sqlx::{Row, SqliteConnection, sqlite::SqliteRow};
 
-use super::Kv;
+use super::{Kv, decode, validate_put, write};
 use crate::registry::client_authority::Caller;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Receipt {
     pub operation: Frozen,
     pub outcome: Outcome,
+    pub(crate) provider_digest: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -45,17 +47,32 @@ impl From<sqlx::Error> for Error {
 }
 
 pub(super) async fn create(pool: &sqlx::SqlitePool) -> Result<(), String> {
+    let mut tx = pool
+        .begin_with("BEGIN IMMEDIATE")
+        .await
+        .map_err(|error| error.to_string())?;
     sqlx::query(
         "CREATE TABLE IF NOT EXISTS client_receipts (\
           host TEXT NOT NULL, principal TEXT NOT NULL, package TEXT NOT NULL, \
           operation TEXT NOT NULL, digest BLOB NOT NULL CHECK (length(digest) = 32), \
-          payload BLOB NOT NULL, outcome TEXT NOT NULL, \
+          payload BLOB NOT NULL, outcome TEXT NOT NULL, provider_digest TEXT, \
           PRIMARY KEY(host, principal, package, operation)) WITHOUT ROWID",
     )
-    .execute(pool)
+    .execute(&mut *tx)
     .await
     .map_err(|error| error.to_string())?;
-    Ok(())
+    let has_digest: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM pragma_table_info('client_receipts') WHERE name = 'provider_digest')",
+    ).fetch_one(&mut *tx).await.map_err(|error| error.to_string())?;
+    if !has_digest {
+        sqlx::query(
+            "ALTER TABLE client_receipts ADD COLUMN provider_digest TEXT",
+        )
+        .execute(&mut *tx)
+        .await
+        .map_err(|error| error.to_string())?;
+    }
+    tx.commit().await.map_err(|error| error.to_string())
 }
 
 impl Kv {
@@ -66,6 +83,17 @@ impl Kv {
         origin: &Caller,
         operation: &Frozen,
         admission: Admission,
+    ) -> Result<Receipt, Error> {
+        self.reserve_pinned_operation(origin, operation, admission, None)
+            .await
+    }
+
+    pub(crate) async fn reserve_pinned_operation(
+        &self,
+        origin: &Caller,
+        operation: &Frozen,
+        admission: Admission,
+        provider_digest: Option<String>,
     ) -> Result<Receipt, Error> {
         check_origin(origin)?;
         let _turn = self.turn.lock().await;
@@ -78,29 +106,77 @@ impl Kv {
             tx.commit().await?;
             return Ok(existing);
         }
-        let outcome = Outcome::from(admission);
-        let encoded =
-            serde_json::to_string(&outcome).expect("outcome is serializable");
+        let receipt = Receipt {
+            operation: operation.clone(),
+            outcome: admission.into(),
+            provider_digest,
+        };
         self.fuse.take().map_err(Error::Storage)?;
-        sqlx::query(
-            "INSERT INTO client_receipts (host, principal, package, operation, digest, payload, outcome) \
-             VALUES (?, ?, ?, ?, ?, ?, ?)",
-        )
-        .bind(&origin.host)
-        .bind(&origin.principal)
-        .bind(origin.package.as_str())
-        .bind(id.to_string())
-        .bind(operation.hash().as_slice())
-        .bind(operation.bytes())
-        .bind(encoded)
-        .execute(&mut *tx)
-        .await?;
+        insert(&mut tx, origin, &receipt).await?;
         self.fuse.take().map_err(Error::Storage)?;
         tx.commit().await?;
-        Ok(Receipt {
-            operation: operation.clone(),
-            outcome,
-        })
+        Ok(receipt)
+    }
+
+    /// Atomically stores one terminal result and its optional domain mutation.
+    /// `index` was read from the authenticated host's operation index.
+    pub(crate) async fn complete_client_operation(
+        &self,
+        origin: &Caller,
+        index: &Receipt,
+        execute: impl AsyncFnOnce(&mut ReadRecord<'_>) -> Result<Completion, Error>,
+    ) -> Result<Outcome, Error> {
+        check_origin(origin)?;
+        let turn = self.turn.lock().await;
+        let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
+        if let Some(existing) =
+            find(&mut tx, origin, index.operation.request().id).await?
+        {
+            if existing.operation.hash() != index.operation.hash() {
+                return Err(Error::ChangedPayload);
+            }
+            tx.commit().await?;
+            return Ok(existing.outcome);
+        }
+        let (outcome, changed) = match execute(&mut ReadRecord(&mut tx)).await?
+        {
+            Completion::Applied { resource, key, row } => {
+                if validate_put(&key, &row).is_ok() {
+                    self.fuse.take().map_err(Error::Storage)?;
+                    write(&mut tx, &key, Some(&row))
+                        .await
+                        .map_err(Error::Storage)?;
+                    (Outcome::Applied { resource }, true)
+                } else {
+                    (Outcome::Invalid, false)
+                }
+            }
+            Completion::Refused(
+                outcome @ (Outcome::Invalid
+                | Outcome::Denied
+                | Outcome::Conflict { .. }
+                | Outcome::Unsupported
+                | Outcome::NeedsReview),
+            ) => (outcome, false),
+            Completion::Refused(_) => {
+                return Err(Error::Storage(
+                    "expected a terminal refusal".to_owned(),
+                ));
+            }
+        };
+        let result = Receipt {
+            outcome: outcome.clone(),
+            ..index.clone()
+        };
+        self.fuse.take().map_err(Error::Storage)?;
+        insert(&mut tx, origin, &result).await?;
+        self.fuse.take().map_err(Error::Storage)?;
+        tx.commit().await?;
+        drop(turn);
+        if changed && let Some(notify) = &self.changed {
+            notify();
+        }
+        Ok(outcome)
     }
 
     /// Native storage primitive. Callers still check current project access.
@@ -113,6 +189,56 @@ impl Kv {
         let mut conn = self.pool.acquire().await?;
         find(&mut conn, origin, id).await
     }
+}
+
+pub(crate) struct ReadRecord<'a>(&'a mut SqliteConnection);
+
+impl ReadRecord<'_> {
+    pub(crate) async fn get(
+        &mut self,
+        key: &str,
+    ) -> Result<Option<Value>, Error> {
+        let row: Option<String> =
+            sqlx::query_scalar("SELECT value FROM kv WHERE key = ?")
+                .bind(key)
+                .fetch_optional(&mut *self.0)
+                .await?;
+        row.map(|row| decode(&row).map_err(Error::Storage))
+            .transpose()
+    }
+}
+
+pub(crate) enum Completion {
+    Applied {
+        resource: Resource,
+        key: String,
+        row: Value,
+    },
+    Refused(Outcome),
+}
+
+async fn insert(
+    conn: &mut SqliteConnection,
+    origin: &Caller,
+    receipt: &Receipt,
+) -> Result<(), Error> {
+    let outcome = serde_json::to_string(&receipt.outcome)
+        .expect("outcome is serializable");
+    sqlx::query(
+        "INSERT INTO client_receipts (host, principal, package, operation, digest, payload, outcome, provider_digest) \
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+    )
+    .bind(&origin.host)
+    .bind(&origin.principal)
+    .bind(origin.package.as_str())
+    .bind(receipt.operation.request().id.to_string())
+    .bind(receipt.operation.hash().as_slice())
+    .bind(receipt.operation.bytes())
+    .bind(outcome)
+    .bind(&receipt.provider_digest)
+    .execute(conn)
+    .await?;
+    Ok(())
 }
 
 fn check_origin(origin: &Caller) -> Result<(), Error> {
@@ -134,7 +260,7 @@ async fn find(
     id: OperationId,
 ) -> Result<Option<Receipt>, Error> {
     sqlx::query(
-        "SELECT digest, payload, outcome FROM client_receipts \
+        "SELECT digest, payload, outcome, provider_digest FROM client_receipts \
          WHERE host = ? AND principal = ? AND package = ? AND operation = ?",
     )
     .bind(&origin.host)
@@ -151,6 +277,7 @@ fn read(row: SqliteRow, id: OperationId) -> Result<Receipt, Error> {
     let digest: Vec<u8> = row.try_get(0)?;
     let payload: Vec<u8> = row.try_get(1)?;
     let outcome: String = row.try_get(2)?;
+    let provider_digest = row.try_get(3)?;
     let operation = Frozen::decode(&payload).map_err(|error| {
         Error::Storage(format!("stored client request: {error}"))
     })?;
@@ -165,7 +292,11 @@ fn read(row: SqliteRow, id: OperationId) -> Result<Receipt, Error> {
     let outcome = heiko_ui_client::decode_json(&outcome).map_err(|error| {
         Error::Storage(format!("stored client outcome: {error}"))
     })?;
-    Ok(Receipt { operation, outcome })
+    Ok(Receipt {
+        operation,
+        outcome,
+        provider_digest,
+    })
 }
 
 #[cfg(test)]
