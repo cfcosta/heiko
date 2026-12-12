@@ -8,6 +8,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
+pub use heiko_luau_plugins_host::client_fixture::PIN_FILE;
 use heiko_luau_plugins_host::{
     client_contract::{self, Span},
     client_import_graph::{self, ImportSite},
@@ -24,8 +25,6 @@ use heiko_ui_client::{
 use serde::Serialize;
 
 use crate::client_types::{self, Modules};
-
-pub const PIN_FILE: &str = "heiko.client.lock.json";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]

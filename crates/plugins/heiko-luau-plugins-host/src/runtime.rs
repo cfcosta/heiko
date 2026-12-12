@@ -23,6 +23,7 @@ use heiko_decide::Decider;
 use heiko_luau::{Host, Options, Request, Source, ToolEntry};
 pub use heiko_luau::{ToolCall, ToolReply};
 use heiko_luau_plugins::{
+    HEIKO_CLIENT_TEST_MODULE,
     HEIKO_TEST_HEGEL_MODULE,
     HEIKO_TEST_MODULE,
     TestKind,
@@ -482,6 +483,12 @@ impl Files {
             json!({}),
             BTreeMap::new(),
         )?;
+        let client_test = Definition::new(
+            "heiko_client_test".into(),
+            HEIKO_CLIENT_TEST_MODULE.into(),
+            json!({}),
+            BTreeMap::new(),
+        )?;
         let harness = Definition::new(
             "heiko_test".into(),
             HEIKO_TEST_MODULE.into(),
@@ -489,11 +496,16 @@ impl Files {
             BTreeMap::from([
                 ("heiko".to_owned(), heiko.version().to_owned()),
                 (
+                    "heiko_client_test".to_owned(),
+                    client_test.version().to_owned(),
+                ),
+                (
                     "heiko_test_hegel".to_owned(),
                     harness_hegel.version().to_owned(),
                 ),
             ]),
         )?;
+        modules.insert("heiko_client_test".into(), client_test);
         modules.insert("heiko_test_hegel".into(), harness_hegel);
         modules.insert("heiko_test".into(), harness);
         modules.insert("heiko".into(), heiko);
@@ -1614,6 +1626,14 @@ pub trait ScreenSession: Send {
 pub trait ScreenRunner: Send + Sync {
     /// Starts a fresh headless Rune session for one `t.screen` test.
     fn start(&self) -> Result<Box<dyn ScreenSession>, String>;
+
+    /// Gives an opted-in package an isolated client fixture runner.
+    fn for_client(
+        &self,
+        _package: Arc<crate::client_fixture::Package>,
+    ) -> Option<Arc<dyn ScreenRunner>> {
+        None
+    }
 }
 
 /// Options controlling which tests run and how Hegel properties are configured

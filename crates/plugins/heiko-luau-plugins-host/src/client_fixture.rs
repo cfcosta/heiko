@@ -1,0 +1,404 @@
+//! Disposable project records for client screen tests.
+
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    path::Path,
+    sync::Arc,
+};
+
+use heiko_ui_client::{
+    PackageId,
+    RecordId,
+    Revision,
+    read::{Page, QueryKey, RawPage, RawRecord, ReadState, Record},
+    resolve::{PublicPin, PublishedService, Resolution, Resolutions, resolve},
+};
+use heiko_ui_client_luau::{Program, list_page::ListPage};
+use heiko_ui_plugin::ProjectCtx;
+use serde::Deserialize;
+use serde_json::Value;
+
+use crate::{
+    client_import_graph,
+    client_pins::{Pin, SchemaPins},
+    registry::{
+        Registry,
+        client_authority::{Call, Caller, Grant, Operation, Policy},
+    },
+    runtime::Loaded,
+    store::{Kv, Stores},
+};
+
+pub const PIN_FILE: &str = "heiko.client.lock.json";
+
+pub struct Package {
+    loaded: Loaded,
+    program: Program,
+    module: String,
+    pins: BTreeMap<String, PublicPin>,
+}
+
+impl Package {
+    pub fn read(loaded: &Loaded, folder: &Path) -> Result<Self, String> {
+        let files = &loaded.files;
+        let client = files
+            .manifest
+            .client
+            .as_ref()
+            .ok_or("no client declaration")?;
+        let entry = module_name(&client.entry)?;
+        let package = PackageId::new(files.manifest.name.clone());
+        let lock = folder.join(PIN_FILE);
+        let pins = if lock.try_exists().map_err(|error| error.to_string())? {
+            SchemaPins::load(&lock, &client.imports)?
+                .imports()
+                .iter()
+                .filter_map(|(alias, pin)| match pin {
+                    Pin::Available(pin) => {
+                        Some((alias.clone(), pin.as_ref().clone()))
+                    }
+                    Pin::OptionalUnavailable(_) => None,
+                })
+                .collect()
+        } else {
+            let exports = loaded
+                .services
+                .iter()
+                .map(|(name, service)| PublishedService {
+                    provider: package.clone(),
+                    name: format!("{}.{name}", package.as_str()),
+                    schema: service.schema.clone(),
+                })
+                .collect::<Vec<_>>();
+            let resolutions = resolve(&package, &exports, &[], &BTreeMap::new(), client.imports.clone(), &Resolutions::new())
+                .map_err(|error| format!("{}: {:?} fixture import. Pin external service schemas in {PIN_FILE}", error.alias, error.failure))?;
+            resolutions
+                .into_iter()
+                .filter_map(|(alias, pin)| match pin {
+                    Resolution::Available(pin) => {
+                        Some((alias, pin.public.clone()))
+                    }
+                    Resolution::OptionalUnavailable(_) => None,
+                })
+                .collect()
+        };
+        let sources = client_import_graph::resolve(files)?.client.sources;
+        let mut modules = BTreeMap::new();
+        for (path, bytes) in files.to_paths() {
+            if sources.contains(&path) {
+                modules.insert(
+                    module_name(&path)?,
+                    String::from_utf8(bytes)
+                        .map_err(|error| error.to_string())?,
+                );
+            }
+        }
+        Ok(Self {
+            loaded: loaded.clone(),
+            program: Program::v1(package, modules),
+            module: entry,
+            pins,
+        })
+    }
+
+    pub fn source(&self) -> Result<ListPage, String> {
+        ListPage::load_public(
+            self.program.clone(),
+            self.module.clone(),
+            self.pins.clone(),
+        )
+        .map_err(|error| error.to_string())
+    }
+
+    pub fn origin(&self) -> Caller {
+        Caller {
+            host: "test-host".to_owned(),
+            principal: "test-author".to_owned(),
+            package: self.program.package.clone(),
+        }
+    }
+
+    /// Validates the entire fixture before constructing an isolated store.
+    pub async fn seed(&self, spec: Spec) -> Result<Fixture, String> {
+        if spec.project.is_empty()
+            || spec.project.len() > 128
+            || spec.project.chars().any(char::is_control)
+        {
+            return Err("fixture.project: expected a project ID".to_owned());
+        }
+        for alias in spec.records.keys().chain(spec.reads.keys()) {
+            if !self.pins.contains_key(alias) {
+                return Err(format!(
+                    "fixture.services.{alias}: undeclared or unavailable service"
+                ));
+            }
+        }
+        for (alias, records) in &spec.records {
+            let pin = &self.pins[alias];
+            let mut ids = BTreeSet::new();
+            for (index, record) in records.iter().enumerate() {
+                let at = format!("fixture.records.{alias}[{}]", index + 1);
+                if !crate::registry::client_records::valid_record_id(&record.id)
+                    || !ids.insert(record.id.clone())
+                {
+                    return Err(format!(
+                        "{at}.id: invalid or duplicate record ID"
+                    ));
+                }
+                Record::validate(record.clone(), &pin.row, &at)
+                    .map_err(|error| format!("{error:?}"))?;
+            }
+        }
+        let directory =
+            tempfile::tempdir().map_err(|error| error.to_string())?;
+        let stores = Arc::new(Stores::at(directory.path().join("stores")));
+        let registry = Registry::at(
+            directory.path().join("packages"),
+            directory.path().join("allowed.json"),
+            || {},
+        )
+        .with_stores(stores.clone())
+        .with_built_in(vec![self.loaded.clone()]);
+        registry.load_built_in().await;
+        registry.lists_projects(&[ProjectCtx {
+            id: spec.project.as_str().into(),
+            name: spec.project.clone(),
+            repos: Vec::new(),
+        }]);
+        let caller = self.origin();
+        registry.set_client_service_policy(Policy {
+            host: caller.host.clone(),
+            projects: [(
+                caller.principal.clone(),
+                [spec.project.clone()].into(),
+            )]
+            .into(),
+            approved_clients: [(
+                caller.principal.clone(),
+                caller.package.clone(),
+            )]
+            .into(),
+            selected_providers: self
+                .pins
+                .values()
+                .map(|pin| (pin.name.clone(), pin.provider.clone()))
+                .collect(),
+            grants: self
+                .pins
+                .values()
+                .flat_map(|pin| {
+                    pin.queries
+                        .keys()
+                        .cloned()
+                        .map(Operation::Query)
+                        .chain(
+                            pin.commands
+                                .keys()
+                                .cloned()
+                                .map(Operation::Command),
+                        )
+                        .map(|operation| Grant {
+                            principal: caller.principal.clone(),
+                            caller: caller.package.clone(),
+                            project: spec.project.clone(),
+                            provider: pin.provider.clone(),
+                            service: pin.name.clone(),
+                            operation,
+                        })
+                        .collect::<Vec<_>>()
+                })
+                .collect(),
+        });
+        let mut scopes = BTreeMap::new();
+        for (alias, pin) in &self.pins {
+            let native = pin.provider == caller.package;
+            let prefix = if native {
+                let name = pin
+                    .name
+                    .split_once('.')
+                    .ok_or("invalid provider service")?
+                    .1;
+                self.loaded
+                    .services
+                    .get(name)
+                    .ok_or("provider did not register the fixture service")?
+                    .prefix
+                    .clone()
+            } else {
+                format!("fixture/{alias}/")
+            };
+            let store = stores.of(pin.provider.as_str(), &spec.project).await?;
+            if let Some(records) = spec.records.get(alias) {
+                let mut session = store.session().await;
+                for record in records {
+                    session.try_put(
+                        &format!("{prefix}{}", record.id.as_str()),
+                        serde_json::to_value(record).expect("fixture record"),
+                    )?;
+                }
+                session.commit().await?;
+            }
+            scopes.insert(
+                alias.clone(),
+                Service {
+                    pin: pin.clone(),
+                    store,
+                    prefix,
+                    native,
+                    read: spec.reads.get(alias).copied().unwrap_or_default(),
+                },
+            );
+        }
+        Ok(Fixture {
+            _directory: directory,
+            registry,
+            caller,
+            project: spec.project,
+            scopes,
+        })
+    }
+}
+
+fn module_name(path: &str) -> Result<String, String> {
+    Ok(path
+        .strip_prefix("src/")
+        .and_then(|path| path.strip_suffix(".luau"))
+        .ok_or_else(|| format!("{path}: invalid client module"))?
+        .to_owned())
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Spec {
+    pub project: String,
+    #[serde(default)]
+    pub records: BTreeMap<String, Vec<RawRecord>>,
+    #[serde(default)]
+    pub reads: BTreeMap<String, Scripted>,
+}
+
+#[derive(Debug, Clone, Copy, Default, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Scripted {
+    #[default]
+    Ready,
+    Loading,
+    Stale,
+    Unavailable,
+    Denied,
+    Error,
+}
+
+pub struct Fixture {
+    _directory: tempfile::TempDir,
+    registry: Registry,
+    caller: Caller,
+    project: String,
+    scopes: BTreeMap<String, Service>,
+}
+
+struct Service {
+    pin: PublicPin,
+    store: Arc<Kv>,
+    prefix: String,
+    native: bool,
+    read: Scripted,
+}
+
+impl Fixture {
+    pub fn project(&self) -> &str {
+        &self.project
+    }
+
+    pub async fn record(
+        &self,
+        alias: &str,
+        id: &RecordId,
+    ) -> Result<Option<Value>, String> {
+        if !crate::registry::client_records::valid_record_id(id) {
+            return Err("fixture record: invalid ID".to_owned());
+        }
+        let service = self
+            .scopes
+            .get(alias)
+            .ok_or_else(|| format!("fixture.services.{alias}: unavailable"))?;
+        service
+            .store
+            .session()
+            .await
+            .get(&format!("{}{}", service.prefix, id.as_str()))
+            .await
+    }
+
+    pub async fn read(&self, key: &QueryKey) -> Result<ReadState, String> {
+        let service = self
+            .scopes
+            .values()
+            .find(|service| {
+                let pin = &service.pin;
+                pin.provider == key.scope.provider
+                    && pin.name == key.scope.service
+                    && pin.version == key.scope.version
+                    && pin.queries.contains_key(&key.scope.query)
+            })
+            .ok_or("fixture read does not match a service")?;
+        if key.scope.project != self.project
+            || key.scope.host != self.caller.host
+            || key.scope.principal != self.caller.principal
+        {
+            return Err("fixture read does not belong to this scope".to_owned());
+        }
+        let page = match service.read {
+            Scripted::Loading => return Ok(ReadState::Loading),
+            Scripted::Unavailable => return Ok(ReadState::Unavailable),
+            Scripted::Denied => return Ok(ReadState::Denied),
+            Scripted::Error => {
+                return Ok(ReadState::Error(
+                    heiko_ui_client::read::Failure::ReadFailed(
+                        "Scripted read failed".to_owned(),
+                    ),
+                ));
+            }
+            _ if service.native => self
+                .registry
+                .query_client_records(
+                    self.caller.clone(),
+                    Call {
+                        project: self.project.clone(),
+                        pin: service.pin.clone(),
+                        operation: Operation::Query(key.scope.query.clone()),
+                        arguments: serde_json::json!({}),
+                    },
+                )
+                .await
+                .map_err(|error| format!("{error:?}"))?,
+            _ => {
+                let mut rows = Vec::new();
+                for (_, raw) in
+                    service.store.session().await.list(&service.prefix).await?
+                {
+                    rows.push(
+                        serde_json::from_value(raw)
+                            .map_err(|error| error.to_string())?,
+                    );
+                }
+                Page::validate(
+                    key.clone(),
+                    RawPage {
+                        snapshot: Revision::new("fixture-snapshot"),
+                        rows,
+                        next: None,
+                    },
+                    &service.pin.queries[&key.scope.query],
+                    &service.pin.row,
+                )
+                .map_err(|error| format!("{error:?}"))?
+            }
+        };
+        Ok(if matches!(service.read, Scripted::Stale) {
+            ReadState::Stale(page)
+        } else {
+            ReadState::Ready(page)
+        })
+    }
+}

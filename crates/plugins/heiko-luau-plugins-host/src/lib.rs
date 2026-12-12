@@ -16,6 +16,7 @@ pub mod built_in;
 pub mod chats;
 pub mod client_bundle;
 pub mod client_contract;
+pub mod client_fixture;
 pub mod client_import_graph;
 pub mod client_pins;
 pub mod client_services;

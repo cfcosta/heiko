@@ -988,3 +988,163 @@ fn client_check_diagnostics_checks_schema_graph_and_analyzer_before_startup() {
         "client_strict_mode"
     );
 }
+
+const CLIENT_FIXTURE_TESTS: &str = r#"
+local t = require("heiko").test
+local tasks = t.service("tasks")
+local function expect_error(run, field)
+    local ok, message = pcall(run)
+    assert(not ok, "bad fixture was accepted")
+    assert(string.find(tostring(message), field, 1, true) ~= nil, tostring(message))
+end
+
+t.screen("mounted checklist", function(app)
+    app:phone()
+    local invoice = {id = "9007199254740993", revision = "r7", title = "Invoice", done = false}
+    local page = t.mount(app, {project = "garden", records = {[tasks] = {invoice}}})
+    app:assert_text("Finish Invoice")
+    t.equal(page:record(tasks, "9007199254740993"), invoice)
+    app:desktop()
+    app:assert_text("Finish Invoice")
+    t.equal(page:record(tasks, "9007199254740993"), invoice)
+    app:assert_layout_clean()
+end)
+
+t.screen("isolated fixture guards", function(app)
+    local invoice = {id = "9007199254740993", revision = "r7", title = "Invoice", done = false}
+    local bad = table.clone(invoice)
+    bad.done = "no"
+    expect_error(function()
+        t.mount(app, {project = "garden", records = {[tasks] = {bad}}})
+    end, "fixture.records.tasks[1].done")
+    expect_error(function()
+        t.mount(app, {project = "garden", records = {[tasks] = {invoice, invoice}}})
+    end, "fixture.records.tasks[2].id")
+    expect_error(function()
+        local unknown = t.service("undeclared")
+        t.mount(app, {project = "garden", records = {[unknown] = {invoice}}})
+    end, "fixture.services.undeclared")
+    expect_error(function()
+        t.mount(app, {project = "garden", records = {[{}] = {invoice}}})
+    end, "test.service reference")
+    local page = t.mount(app, {project = "garden"})
+    app:assert_text("No records")
+    t.equal(page:record(tasks, invoice.id), json.null)
+    t.mount(app, {project = "garden", reads = {[tasks] = "denied"}})
+    app:assert_text("Access to records was denied")
+    expect_error(function() page:record(tasks, invoice.id) end, "mount expired")
+end)
+"#;
+
+fn checklist_source() -> std::path::PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../heiko-demo/tests/fixtures/client-checklist")
+}
+
+fn checklist_tests(package: &Path) {
+    fs::create_dir_all(package.join("tests")).unwrap();
+    fs::write(package.join("tests/checklist.luau"), CLIENT_FIXTURE_TESTS)
+        .unwrap();
+}
+
+fn checklist_pin(provider: &Path, consumer: &Path) {
+    use std::collections::BTreeMap;
+
+    use heiko_luau_plugins_host::{
+        client_fixture::PIN_FILE,
+        client_pins::SchemaPins,
+        packages,
+    };
+    use heiko_ui_client::{
+        PackageId,
+        resolve::{PublishedService, Resolutions, resolve},
+    };
+
+    let schema = packages::read(provider)
+        .unwrap()
+        .public_contract()
+        .unwrap()
+        .unwrap()
+        .schema;
+    let inventory = [PublishedService {
+        provider: PackageId::new("garden-records"),
+        name: "garden-records.tasks".to_owned(),
+        schema: schema.0["tasks"].clone(),
+    }];
+    let layout = packages::read(consumer).unwrap();
+    let manifest = layout.manifest.client.unwrap();
+    let pins = resolve(
+        &PackageId::new(layout.manifest.name),
+        &[],
+        &inventory,
+        &BTreeMap::new(),
+        manifest.imports.clone(),
+        &Resolutions::new(),
+    )
+    .unwrap();
+    SchemaPins::from_resolutions(&pins)
+        .save(&consumer.join(PIN_FILE), &manifest.imports)
+        .unwrap();
+}
+
+#[test]
+fn client_fixture_mount_uses_real_provider_and_validates_isolated_cases() {
+    let dir = tempfile::tempdir().unwrap();
+    let package = dir.path().join("provider");
+    copy(&checklist_source().join("provider"), &package);
+    checklist_tests(&package);
+    let path = package.to_str().unwrap();
+    for prefix in ["test-record/", "another-private-prefix/"] {
+        let original = fs::read_to_string(
+            checklist_source().join("provider/src/plugin.luau"),
+        )
+        .unwrap();
+        fs::write(
+            package.join("src/plugin.luau"),
+            original.replace("test-record/", prefix),
+        )
+        .unwrap();
+        let chosen = heiko_plugin(
+            &[
+                "test",
+                path,
+                "--filter",
+                "mounted checklist",
+                "--jobs",
+                "2",
+                "--verbose",
+            ],
+            &source(),
+        );
+        assert!(chosen.status.success(), "{}", text(&chosen));
+        assert!(text(&chosen).contains("mounted checklist"));
+        assert!(!text(&chosen).contains("isolated fixture guards"));
+    }
+    let all =
+        heiko_plugin(&["test", path, "--jobs", "2", "--verbose"], &source());
+    assert!(all.status.success(), "{}", text(&all));
+    assert!(text(&all).contains("mounted checklist"));
+    assert!(text(&all).contains("isolated fixture guards"));
+}
+
+#[test]
+fn client_fixture_mount_loads_a_pinned_layout_without_its_provider() {
+    let dir = tempfile::tempdir().unwrap();
+    let package = dir.path().join("layout");
+    copy(&checklist_source().join("layout"), &package);
+    checklist_pin(&checklist_source().join("provider"), &package);
+    checklist_tests(&package);
+    let result = heiko_plugin(
+        &[
+            "test",
+            package.to_str().unwrap(),
+            "--jobs",
+            "2",
+            "--verbose",
+        ],
+        &source(),
+    );
+    assert!(result.status.success(), "{}", text(&result));
+    assert!(text(&result).contains("mounted checklist"));
+    assert!(text(&result).contains("isolated fixture guards"));
+}

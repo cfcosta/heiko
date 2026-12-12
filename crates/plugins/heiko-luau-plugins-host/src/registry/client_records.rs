@@ -124,7 +124,7 @@ async fn list(
     .map_err(Error::Result)
 }
 
-pub(super) fn valid_record_id(id: &RecordId) -> bool {
+pub(crate) fn valid_record_id(id: &RecordId) -> bool {
     let id = id.as_str();
     !id.trim().is_empty()
         && !matches!(id, "." | "..")

@@ -75,6 +75,10 @@ pub const STD_PARTS: [&str; 10] = [
 /// `heiko`, which every hook loads.
 pub const HEIKO_TEST_MODULE: &str = include_str!("heiko_test.luau");
 
+/// Isolated UI fixtures used by the screen test harness.
+pub const HEIKO_CLIENT_TEST_MODULE: &str =
+    include_str!("heiko_client_test.luau");
+
 /// Property-testing, state-machine, and concurrent hook helpers required by
 /// `heiko_test` (`heiko_test_hegel`).
 pub const HEIKO_TEST_HEGEL_MODULE: &str = include_str!("heiko_test_hegel.luau");

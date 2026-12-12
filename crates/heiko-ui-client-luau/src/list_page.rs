@@ -125,6 +125,15 @@ impl ListPage {
                 Resolution::OptionalUnavailable(_) => None,
             })
             .collect::<Pins>();
+        Self::load_public(program, module, pins)
+    }
+
+    /// Uses pins already verified by a bundle or an offline authoring tool.
+    pub fn load_public(
+        program: Program,
+        module: String,
+        pins: BTreeMap<String, PublicPin>,
+    ) -> Result<Self, Failure> {
         let mut vm = ClientVm::new(program.clone())?;
         let (page, query) = vm.evaluate(
             &format!("src/{module}.luau"),

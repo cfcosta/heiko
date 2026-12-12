@@ -128,35 +128,50 @@ struct ChannelSession {
 
 impl ScreenRunner for DemoScreenRunner {
     fn start(&self) -> Result<Box<dyn ScreenSession>, String> {
-        let (tx, rx) = mpsc::channel::<Request>();
-        let (ready_tx, ready_rx) = mpsc::channel::<Result<(), String>>();
-        std::thread::Builder::new()
-            .name("heiko-rune-screen-test".into())
-            .spawn(move || {
-                ensure_plugins_installed();
-                let session = RuneSession::new();
-                match session {
-                    Ok(mut session) => {
-                        let _ = ready_tx.send(Ok(()));
-                        while let Ok(req) = rx.recv() {
-                            let res = session.handle(req.args);
-                            let _ = req.reply.send(res);
-                        }
-                    }
-                    Err(err) => {
-                        let _ = ready_tx.send(Err(err));
-                    }
-                }
-            })
-            .map_err(|e| {
-                format!("cannot spawn Rune screen test thread: {e}")
-            })?;
-        ready_rx.recv().map_err(|_| {
-            "Rune screen test thread exited before ready".to_owned()
-        })??;
-        Ok(Box::new(ChannelSession { tx }))
+        start_worker(|| {
+            ensure_plugins_installed();
+            let mut session = RuneSession::new()?;
+            Ok(move |args| session.handle(args))
+        })
+    }
+
+    fn for_client(
+        &self,
+        package: Arc<heiko_luau_plugins_host::client_fixture::Package>,
+    ) -> Option<Arc<dyn ScreenRunner>> {
+        Some(Arc::new(client_fixture::ClientScreen { package }))
     }
 }
+
+fn start_worker<S: FnMut(Value) -> Result<Value, String> + 'static>(
+    create: impl FnOnce() -> Result<S, String> + Send + 'static,
+) -> Result<Box<dyn ScreenSession>, String> {
+    let (tx, rx) = mpsc::channel::<Request>();
+    let (ready_tx, ready_rx) = mpsc::channel::<Result<(), String>>();
+    std::thread::Builder::new()
+        .name("heiko-rune-screen-test".into())
+        .spawn(move || match create() {
+            Ok(mut session) => {
+                let _ = ready_tx.send(Ok(()));
+                while let Ok(req) = rx.recv() {
+                    let res = session(req.args);
+                    let _ = req.reply.send(res);
+                }
+            }
+            Err(err) => {
+                let _ = ready_tx.send(Err(err));
+            }
+        })
+        .map_err(|error| {
+            format!("cannot spawn Rune screen test thread: {error}")
+        })?;
+    ready_rx.recv().map_err(|_| {
+        "Rune screen test thread exited before ready".to_owned()
+    })??;
+    Ok(Box::new(ChannelSession { tx }))
+}
+
+mod client_fixture;
 
 impl ScreenSession for ChannelSession {
     fn call(&mut self, args: Value) -> Result<Value, String> {

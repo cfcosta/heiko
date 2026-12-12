@@ -1851,6 +1851,9 @@ function heiko._screens()
 	return out
 end
 
+local app_calls = setmetatable({}, { __mode = "k" })
+require("heiko_client_test")(test, app_calls)
+
 local function make_app()
 	local function call(op, args)
 		local req = { op = op }
@@ -1863,6 +1866,7 @@ local function make_app()
 	end
 
 	local app = {}
+	app_calls[app] = call
 
 	function app.screens()
 		return call("screens")

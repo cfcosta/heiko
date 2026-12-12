@@ -308,10 +308,34 @@ pub async fn test_with(
     options: &crate::runtime::TestOptions,
 ) -> Result<Vec<TestResult>, String> {
     let name = files.manifest.name.clone();
-    let loaded = load(&name, files)
-        .await
-        .map_err(|error| format!("{name} does not load: {error}"))?;
-    let tested = loaded.tested_with(cancel, progress, options).await;
+    let loaded = if options.screen_runner.is_some()
+        && files.client.as_ref().is_some_and(|client| !client.has_host)
+    {
+        // Give the test VM a harmless subject. The layout and its helpers
+        // are still loaded only in the isolated client presentation VM.
+        let mut subject = files.clone();
+        subject.client.as_mut().expect("layout package").has_host = true;
+        subject.source = "return require('heiko').plugin({})".to_owned();
+        load(&name, subject).await.map(|mut loaded| {
+            loaded.digest = files.digest();
+            loaded.files = files;
+            loaded
+        })
+    } else {
+        load(&name, files).await
+    }
+    .map_err(|error| format!("{name} does not load: {error}"))?;
+    let mut screen_options = options.clone();
+    if let Some(runner) = &options.screen_runner
+        && loaded.files.client.is_some()
+        && !loaded.files.tests.is_empty()
+    {
+        let package = crate::client_fixture::Package::read(&loaded, folder)?;
+        if let Some(client) = runner.for_client(std::sync::Arc::new(package)) {
+            screen_options.screen_runner = Some(client);
+        }
+    }
+    let tested = loaded.tested_with(cancel, progress, &screen_options).await;
     let mut results = tested.results;
     let mut made: Vec<(String, Value)> = tested
         .fixtures
