@@ -1879,3 +1879,173 @@ end)
         text(&invalid)
     );
 }
+
+#[test]
+fn client_export_editor_uses_the_same_local_pin_and_definition_with_or_without_a_lock()
+ {
+    use std::collections::BTreeMap;
+
+    use heiko_luau_plugins_host::{client_pins::SchemaPins, packages};
+    use heiko_ui_client::{
+        PackageId,
+        imports::ServiceImport,
+        resolve::{PublishedService, resolve},
+    };
+    use serde_json::Value;
+
+    let root = tempfile::tempdir().unwrap();
+    let source_package = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../heiko-demo/tests/fixtures/client-checklist/provider");
+    let implicit = root.path().join("implicit/garden-records");
+    let explicit = root.path().join("explicit/garden-records");
+    let pinned = root.path().join("pinned/garden-records");
+    for package in [&implicit, &explicit, &pinned] {
+        copy(&source_package, package);
+    }
+    let original =
+        fs::read_to_string(source_package.join("heiko.toml")).unwrap();
+    let without_import =
+        original.split("[client.imports.tasks]").next().unwrap();
+    fs::write(implicit.join("heiko.toml"), without_import).unwrap();
+    let external = r#"
+[client.imports.external]
+service = "outside.tasks"
+version = 1
+queries = ["list"]
+"#;
+    fs::write(
+        pinned.join("heiko.toml"),
+        format!("{without_import}{external}"),
+    )
+    .unwrap();
+
+    let provider = PackageId::new("garden-records");
+    let outside = PackageId::new("outside");
+    let files = packages::read(&pinned).unwrap();
+    let local_schema =
+        files.public_contract().unwrap().unwrap().schema.0["tasks"].clone();
+    let external_inventory = PublishedService {
+        provider: outside.clone(),
+        name: "outside.tasks".into(),
+        schema: local_schema.clone(),
+    };
+    let locked = |imports: &BTreeMap<String, ServiceImport>,
+                  extras: Vec<PublishedService>| {
+        let resolved = resolve(
+            &provider,
+            &[],
+            &extras,
+            &BTreeMap::new(),
+            imports.clone(),
+            &BTreeMap::new(),
+        )
+        .unwrap();
+        SchemaPins::from_resolutions(&resolved)
+    };
+    let lock = pinned.join(heiko_plugin::client_editor::PIN_FILE);
+    let manifest = files.manifest.client.unwrap().imports;
+    locked(&manifest, vec![external_inventory.clone()])
+        .save(&lock, &manifest)
+        .unwrap();
+
+    let run = |verb: &str, package: &Path| {
+        let path = package.to_str().unwrap();
+        let args = if verb == "check" {
+            vec![verb, "--json", path]
+        } else {
+            vec![verb, path]
+        };
+        heiko_plugin(&args, &source())
+    };
+    let mut generated = Vec::new();
+    let mut definition = None;
+    for package in [&implicit, &explicit, &pinned] {
+        for verb in ["types", "check"] {
+            let output = run(verb, package);
+            assert!(output.status.success(), "{}", text(&output));
+        }
+        let module =
+            fs::read_to_string(package.join(".heiko/heiko-client.luau"))
+                .unwrap();
+        assert!(module.contains("read tasks:"));
+        assert!(module.contains("read finish:"));
+        assert!(!module.contains("read store:"));
+        if *package == pinned {
+            assert!(module.contains("read external:"));
+        }
+        let map: Value = serde_json::from_slice(
+            &fs::read(package.join(".heiko/resolution.json")).unwrap(),
+        )
+        .unwrap();
+        let actual = &map["definitions"]["services.tasks.commands.finish"];
+        assert_eq!(actual["file"], "src/contract.luau");
+        if let Some(other) = &definition {
+            assert_eq!(other, actual);
+        } else {
+            definition = Some(actual.clone());
+        }
+        generated.push(module);
+    }
+    assert_eq!(generated[0], generated[1]);
+
+    let client_path = implicit.join("src/client.luau");
+    let client = fs::read_to_string(&client_path).unwrap();
+    let typo = client.replace("tasks.finish", "tasks.finsh");
+    assert_ne!(typo, client);
+    fs::write(client_path, typo).unwrap();
+    let failed = run("check", &implicit);
+    assert!(!failed.status.success());
+    let diagnostics: Value = serde_json::from_slice(&failed.stdout).unwrap();
+    let failure = &diagnostics[0]["diagnostics"][0];
+    assert_eq!(failure["span"]["file"], "src/client.luau");
+    assert_eq!(failure["suggestion"], "Use tasks.finish");
+    assert_eq!(failure["related"], definition.unwrap());
+
+    fs::write(
+        explicit.join("heiko.toml"),
+        original.replace("commands = [\"finish\"]", "commands = []"),
+    )
+    .unwrap();
+    let narrowed = run("check", &explicit);
+    assert!(!narrowed.status.success());
+    let diagnostics: Value = serde_json::from_slice(&narrowed.stdout).unwrap();
+    assert_eq!(
+        diagnostics[0]["diagnostics"][0]["span"]["file"],
+        "src/client.luau"
+    );
+
+    fs::write(pinned.join("heiko.toml"), format!("{original}{external}"))
+        .unwrap();
+    let requests = packages::read(&pinned)
+        .unwrap()
+        .manifest
+        .client
+        .unwrap()
+        .imports;
+    fs::remove_file(&lock).unwrap();
+    locked(
+        &requests,
+        vec![
+            external_inventory,
+            PublishedService {
+                provider: outside,
+                name: "garden-records.tasks".into(),
+                schema: local_schema,
+            },
+        ],
+    )
+    .save(&lock, &requests)
+    .unwrap();
+    let mismatched = run("check", &pinned);
+    assert!(!mismatched.status.success(), "{}", text(&mismatched));
+    let diagnostics: Value =
+        serde_json::from_slice(&mismatched.stdout).unwrap();
+    assert_eq!(
+        diagnostics[0]["diagnostics"][0]["code"],
+        "client_import_pin"
+    );
+    assert_eq!(
+        diagnostics[0]["diagnostics"][0]["span"]["file"],
+        "heiko.toml"
+    );
+}

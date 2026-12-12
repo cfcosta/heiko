@@ -144,13 +144,18 @@ impl Project {
         let parsed = files.public_contract().map_err(Error::Contract)?;
         let empty = ServiceContract(BTreeMap::new());
         let contract = parsed.as_ref().map_or(&empty, |parsed| &parsed.schema);
-        let manifest = files.manifest.client.as_ref().ok_or_else(|| {
-            Error::Package(format!(
+        if files.manifest.client.is_none() {
+            return Err(Error::Package(format!(
                 "{} has no client SDK declaration",
                 files.manifest.name
-            ))
-        })?;
-        let modules = modules(&root, files, contract)?;
+            )));
+        }
+        let pins =
+            ClientPackage::declared_pins(files, &root).map_err(Error::Pins)?;
+        let modules = client_types::emit_public(
+            contract,
+            pins.iter().map(|(alias, pin)| (alias.as_str(), pin)),
+        );
         let graph = client_import_graph::resolve(files).map_err(|message| {
             Error::Imports {
                 file: None,
@@ -245,18 +250,32 @@ impl Project {
                     .map(|(name, span)| (name, Definition::from(span))),
             );
             let local = definitions.clone();
-            for (alias, request) in &manifest.imports {
-                let Some((provider, service)) = request.service.split_once('.')
-                else {
+            for (alias, pin) in &pins {
+                let Some((provider, service)) = pin.name.split_once('.') else {
                     continue;
                 };
-                if provider != files.manifest.name {
+                if provider != files.manifest.name
+                    || pin.provider.as_str() != provider
+                {
                     continue;
                 }
+                let prefix = format!("{service}.");
                 for (name, location) in &local {
-                    if let Some(field) =
-                        name.strip_prefix(&format!("{service}."))
-                    {
+                    let Some(field) = name.strip_prefix(&prefix) else {
+                        continue;
+                    };
+                    let Some((group, member)) = field.split_once('.') else {
+                        continue;
+                    };
+                    let member =
+                        member.split('.').next().expect("first path segment");
+                    let available = match group {
+                        "row" => pin.row.contains_key(member),
+                        "queries" => pin.queries.contains_key(member),
+                        "commands" => pin.commands.contains_key(member),
+                        _ => false,
+                    };
+                    if available {
                         definitions.insert(
                             format!("services.{alias}.{field}"),
                             location.clone(),
@@ -402,19 +421,6 @@ impl Project {
         }
         Ok(())
     }
-}
-
-fn modules(
-    root: &Path,
-    files: &Files,
-    contract: &ServiceContract,
-) -> Result<Modules, Error> {
-    let pins =
-        ClientPackage::declared_pins(files, root).map_err(Error::Pins)?;
-    Ok(client_types::emit_public(
-        contract,
-        pins.iter().map(|(alias, pin)| (alias.as_str(), pin)),
-    ))
 }
 
 fn source<'a>(files: &'a Files, path: &str) -> Option<&'a str> {
