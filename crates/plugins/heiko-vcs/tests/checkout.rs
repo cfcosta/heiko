@@ -557,13 +557,107 @@ fn a_checkout_cut_off_as_it_was_made_is_made_again() {
     let checkout =
         CheckoutRepo::import(source, &root, Identity::default()).unwrap();
     cut_off(checkout.main_dir());
+    let notes = "unsaved notes";
+    std::fs::write(checkout.main_dir().join("notes"), notes).unwrap();
     drop(checkout);
     assert!(!CheckoutRepo::exists(&root));
+    // Only open_or_import can recover. Import itself still requires
+    // an empty destination.
+    assert!(matches!(
+        CheckoutRepo::import(source, &root, Identity::default()),
+        Err(heiko_vcs::VcsError::InTheWay(_))
+    ));
+    // Fail after building the replacement but before publishing it.
+    let lfs = tempfile::tempdir().unwrap();
+    git(lfs.path(), &["init", "--quiet"]);
+    std::fs::write(lfs.path().join(".gitattributes"), "*.bin filter=lfs\n")
+        .unwrap();
+    git(lfs.path(), &["add", ".gitattributes"]);
+    git(lfs.path(), &["commit", "--quiet", "-m", "add lfs"]);
+    assert!(matches!(
+        CheckoutRepo::open_or_import(
+            lfs.path().to_str().unwrap(),
+            &root,
+            Identity::default()
+        ),
+        Err(heiko_vcs::VcsError::Lfs { .. })
+    ));
+    assert_eq!(std::fs::read_dir(home.path()).unwrap().count(), 1);
+    assert_eq!(
+        std::fs::read_to_string(root.join("main/notes")).unwrap(),
+        notes
+    );
     let checkout =
         CheckoutRepo::open_or_import(source, &root, Identity::default())
             .unwrap();
     assert_eq!(checkout.trunk().unwrap(), head);
     assert!(CheckoutRepo::exists(&root));
+    let saved = std::fs::read_dir(home.path())
+        .unwrap()
+        .map(Result::unwrap)
+        .find(|entry| {
+            entry
+                .file_name()
+                .to_string_lossy()
+                .starts_with(".p.heiko-interrupted-")
+        })
+        .expect("the original tree is kept beside the new checkout");
+    assert_eq!(
+        std::fs::read_to_string(saved.path().join("main/notes")).unwrap(),
+        notes
+    );
+    assert!(!checkout.main_dir().join("notes").exists());
+    assert_eq!(
+        CheckoutRepo::open_or_import(source, &root, Identity::default())
+            .unwrap()
+            .trunk()
+            .unwrap(),
+        head
+    );
+}
+
+#[test]
+fn an_interrupted_main_never_displaces_a_runs_directory() {
+    let src = tempfile::tempdir().unwrap();
+    source(src.path());
+    let home = tempfile::tempdir().unwrap();
+    let root = home.path().join("p");
+    let source = src.path().to_str().unwrap();
+    let checkout =
+        CheckoutRepo::import(source, &root, Identity::default()).unwrap();
+    cut_off(checkout.main_dir());
+    drop(checkout);
+    std::fs::create_dir(root.join("runs")).unwrap();
+    let notes = root.join("runs/notes");
+    std::fs::write(&notes, "mine").unwrap();
+    assert!(matches!(
+        CheckoutRepo::open_or_import(source, &root, Identity::default()),
+        Err(heiko_vcs::VcsError::InTheWay(_))
+    ));
+    assert_eq!(std::fs::read_to_string(notes).unwrap(), "mine");
+    assert!(root.join("main/.jj/heiko-making").exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn a_link_to_an_interrupted_checkout_cannot_authorize_recovery() {
+    let src = tempfile::tempdir().unwrap();
+    source(src.path());
+    let home = tempfile::tempdir().unwrap();
+    let root = home.path().join("p");
+    let source = src.path().to_str().unwrap();
+    let checkout =
+        CheckoutRepo::import(source, &root, Identity::default()).unwrap();
+    cut_off(checkout.main_dir());
+    drop(checkout);
+    let link = home.path().join("other");
+    std::os::unix::fs::symlink(&root, &link).unwrap();
+    assert!(matches!(
+        CheckoutRepo::open_or_import(source, &link, Identity::default()),
+        Err(heiko_vcs::VcsError::InTheWay(_))
+    ));
+    assert!(link.is_symlink());
+    assert!(root.join("main/.jj/heiko-making").exists());
 }
 
 /// A run's workspace that a crash cut off as it was made is made again

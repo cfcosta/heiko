@@ -388,7 +388,9 @@ impl CheckoutRepo {
     }
 
     /// Opens the checkout at `root`, or makes it there from the local
-    /// repository at `source` when there is none.
+    /// repository at `source` when there is none. An interrupted import
+    /// from before sibling staging is kept beside its replacement in
+    /// `.<name>.heiko-interrupted-<uuid>`.
     pub fn open_or_import(
         source: &str,
         root: impl Into<PathBuf>,
@@ -398,7 +400,7 @@ impl CheckoutRepo {
         if Self::exists(&root) {
             return Self::open(root, identity);
         }
-        Self::import(source, root, identity)
+        Self::import_local(source, root, identity, true)
     }
 
     /// Opens the checkout at `root`, or makes an empty one there, with
@@ -649,6 +651,15 @@ impl CheckoutRepo {
         root: impl Into<PathBuf>,
         identity: Identity,
     ) -> Result<Self, VcsError> {
+        Self::import_local(source, root.into(), identity, false)
+    }
+
+    fn import_local(
+        source: &str,
+        root: PathBuf,
+        identity: Identity,
+        retry: bool,
+    ) -> Result<Self, VcsError> {
         let source = Path::new(source);
         let from = crate::git_store::source_git_dir(source)
             .ok_or_else(|| VcsError::NotGitRepo(source.to_owned()))?;
@@ -660,7 +671,7 @@ impl CheckoutRepo {
         let hash_kind = source_repo.object_hash();
         let origin =
             std::fs::canonicalize(source).unwrap_or_else(|_| source.to_owned());
-        Self::make_with(root.into(), identity, hash_kind, |git_dir| {
+        Self::make_with(root, identity, hash_kind, retry, |git_dir| {
             crate::git_store::copy_git_store(&from, git_dir).map_err(
                 |error| VcsError::CopyGitStore {
                     path: source.to_owned(),
@@ -692,7 +703,7 @@ impl CheckoutRepo {
             .and_then(|git_dir| gix::open(&git_dir).ok())
             .map(|repo| repo.object_hash())
             .unwrap_or(gix::hash::Kind::Sha1);
-        Self::make_with(root, identity, hash_kind, |git_dir| {
+        Self::make_with(root, identity, hash_kind, false, |git_dir| {
             let repo = crate::clone::open(git_dir).map_err(|source| {
                 CloneError::Open {
                     path: git_dir.to_owned(),
@@ -721,17 +732,32 @@ impl CheckoutRepo {
         })
     }
 
-    /// Makes a checkout at `root`, which must be absent or an empty directory:
+    /// Makes a checkout at `root`, which must be absent or empty unless
+    /// retrying an interrupted import via [`Self::open_or_import`]. It
     /// builds inside a unique sibling staging directory, validates tree
     /// compatibility (no submodules or Git LFS), deletes only staging on
-    /// failure, and publishes atomically via `std::fs::rename`.
+    /// failure, and publishes atomically by rename or exchange.
     fn make_with(
         root: PathBuf,
         identity: Identity,
         hash_kind: gix::hash::Kind,
+        retry: bool,
         fill: impl FnOnce(&Path) -> Result<String, VcsError>,
     ) -> Result<Self, VcsError> {
-        if root.exists() {
+        // Before imports used sibling staging, a crash could leave an
+        // unfinished checkout in place. Serialize retries on that tree
+        // and check the mark again under the lock. Never discard it.
+        let interrupted = if retry && interrupted_import(&root)? {
+            let lock = std::fs::File::open(&root)?;
+            lock.lock()?;
+            if !interrupted_import(&root)? {
+                return Err(VcsError::InTheWay(root));
+            }
+            Some(lock)
+        } else {
+            None
+        };
+        if interrupted.is_none() && root.exists() {
             let occupied = !root.is_dir()
                 || std::fs::read_dir(&root)
                     .map_or(true, |mut entries| entries.next().is_some());
@@ -743,8 +769,13 @@ impl CheckoutRepo {
             .file_name()
             .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_else(|| "checkout".to_owned());
+        let kind = if interrupted.is_some() {
+            "interrupted"
+        } else {
+            "staging"
+        };
         let staging_name =
-            format!(".{name}.heiko-staging-{}", uuid::Uuid::now_v7());
+            format!(".{name}.heiko-{kind}-{}", uuid::Uuid::now_v7());
         let staging = match root.parent() {
             Some(parent) if !parent.as_os_str().is_empty() => {
                 std::fs::create_dir_all(parent).map_err(|source| {
@@ -814,13 +845,26 @@ impl CheckoutRepo {
             )?;
             staged.check_compat(&repo)?;
             begun.finish(&repo, ws_name).map_err(VcsError::MakeRepo)?;
-            made(&main)
+            made(&main)?;
+            if interrupted.is_some() && !interrupted_import(&root)? {
+                return Err(VcsError::InTheWay(root.clone()));
+            }
+            Ok(())
         })();
         if let Err(error) = made {
             let _ = std::fs::remove_dir_all(&staging);
             return Err(error);
         }
-        if let Err(source) = std::fs::rename(&staging, &root) {
+        let publish = if interrupted.is_some() {
+            use rustix::fs::{CWD, RenameFlags, renameat_with};
+            // Keep the original beside the replacement, including any
+            // untracked files. A failed swap leaves it at the original path.
+            renameat_with(CWD, &staging, CWD, &root, RenameFlags::EXCHANGE)
+                .map_err(std::io::Error::from)
+        } else {
+            std::fs::rename(&staging, &root)
+        };
+        if let Err(source) = publish {
             let _ = std::fs::remove_dir_all(&staging);
             if matches!(
                 source.kind(),
@@ -2416,6 +2460,30 @@ fn range(
             })
         })
         .collect()
+}
+
+/// Recognize only a real, marked main workspace with no sibling files
+/// or runs. A marker reached through a symlink cannot authorize recovery.
+fn interrupted_import(root: &Path) -> Result<bool, VcsError> {
+    let main = Layout::of_clone(root, MAIN_WORKSPACE).main_dir;
+    let jj = main.join(".jj");
+    if !crate::workspace_init::unfinished(&main)
+        || root.is_symlink()
+        || main.is_symlink()
+        || jj.is_symlink()
+        || !main.join(".git").is_dir()
+        || main.join(".git").is_symlink()
+        || jj.join(crate::workspace_init::MAKING).is_symlink()
+        || jj.join("working_copy").try_exists()?
+    {
+        return Ok(false);
+    }
+    for entry in std::fs::read_dir(root)? {
+        if entry?.path() != main {
+            return Ok(false);
+        }
+    }
+    Ok(true)
 }
 
 /// Marks the workspace at `root` whole ([`crate::workspace_init::made`]).

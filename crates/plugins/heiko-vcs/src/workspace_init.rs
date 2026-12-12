@@ -224,7 +224,7 @@ impl Begun {
 /// In a `.jj` heiko is making, from the moment it appears: its maker
 /// takes it away last, once the workspace is whole ([`made`]). A `.jj`
 /// that has it is one a crash cut off ([`unfinished`]).
-const MAKING: &str = "heiko-making";
+pub(crate) const MAKING: &str = "heiko-making";
 
 /// Where a `.jj` is made before it appears whole, and where one goes
 /// before it is deleted, beside it.
