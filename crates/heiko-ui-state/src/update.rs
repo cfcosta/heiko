@@ -298,6 +298,13 @@ pub enum HostUpdate {
     },
     /// Authoritative snapshot of a project's always-on workspace (ADR 0078).
     ProjectWorkspace(Box<crate::project_workspace::ProjectWorkspaceSnapshot>),
+    /// A request to route changes in this project was rejected.
+    ProjectWorkspaceRejected {
+        project: heiko_ui_plugin::ProjectId,
+        operation: crate::project_workspace::WorkspaceOperation,
+        request: String,
+        error: String,
+    },
     /// On-demand unified diff for one file in a project's combined workspace
     /// diff against `main` (ADR 0078 §6).
     ProjectWorkspaceFileDiff {
@@ -366,6 +373,9 @@ impl HostUpdate {
             Self::MerklePut { .. } => "merkle put",
             Self::RootHeartbeat { .. } => "root heartbeat",
             Self::ProjectWorkspace(..) => "project workspace",
+            Self::ProjectWorkspaceRejected { .. } => {
+                "project workspace rejected"
+            }
             Self::ProjectWorkspaceFileDiff { .. } => {
                 "project workspace file diff"
             }

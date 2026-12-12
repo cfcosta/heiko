@@ -870,6 +870,7 @@ fn layer2_mid_turn_queued_route_drains_on_run_end_and_handles_collision_and_canc
         project: h.project.clone(),
         target_run: target.clone(),
         title: "feat: drive-by fix".into(),
+        request: None,
     });
     h.wait_until(|h| h.snapshot().queued_route.is_some());
     let queued = h.snapshot().queued_route.as_ref().unwrap();
@@ -918,6 +919,7 @@ fn layer2_mid_turn_queued_route_drains_on_run_end_and_handles_collision_and_canc
         project: h.project.clone(),
         target_run: target.clone(),
         title: "fix: conflicting shared edit".into(),
+        request: None,
     });
     h.wait_until(|h| h.snapshot().queued_route.is_some());
 
@@ -971,6 +973,7 @@ fn layer2_mid_turn_queued_route_drains_on_run_end_and_handles_collision_and_canc
         project: h.project.clone(),
         target_run: target.clone(),
         title: "feat: keep me".into(),
+        request: None,
     });
     h.wait_until(|h| h.snapshot().queued_route.is_some());
 
@@ -989,6 +992,7 @@ fn layer2_mid_turn_queued_route_drains_on_run_end_and_handles_collision_and_canc
         project: h.project.clone(),
         target_run: target.clone(),
         title: "feat: keep me across close".into(),
+        request: None,
     });
     h.wait_until(|h| h.snapshot().queued_route.is_some());
 
@@ -1211,6 +1215,7 @@ fn golden_2_drive_by_move_to_zero_commit_and_n_commit_runs_plus_multi_repo_atomi
         project: h.project.clone(),
         target_run: run_zero.clone(),
         title: "feat: bootstrap zero-commit run".into(),
+        request: None,
     });
     h.settle();
 
@@ -1267,6 +1272,7 @@ fn golden_2_drive_by_move_to_zero_commit_and_n_commit_runs_plus_multi_repo_atomi
         project: h.project.clone(),
         target_run: run_n.clone(),
         title: "feat: cross-repo polish".into(),
+        request: None,
     });
     h.settle();
     assert!(h.snapshot().dirty_files.is_empty());
@@ -1295,6 +1301,7 @@ fn golden_2_drive_by_move_to_zero_commit_and_n_commit_runs_plus_multi_repo_atomi
         project: h.project.clone(),
         target_run: run_n.clone(),
         title: "fix: should refuse atomically".into(),
+        request: None,
     });
     h.settle();
 
@@ -1780,6 +1787,7 @@ fn queued_move_applies_only_pinned_patch_and_keeps_later_edits_in_workspace() {
         project: h.project.clone(),
         target_run: target.clone(),
         title: "feat: move pinned a v1".into(),
+        request: None,
     });
     h.wait_until(|h| h.snapshot().queued_route.is_some());
 
@@ -1851,6 +1859,7 @@ fn omitted_large_files_surface_clear_notice_on_oversized_only_and_mixed_move() {
         project: h.project.clone(),
         target_run: run_a.clone(),
         title: "chore: move huge".into(),
+        request: None,
     });
     h.settle();
     let snap = h.snapshot();
@@ -1870,6 +1879,7 @@ fn omitted_large_files_surface_clear_notice_on_oversized_only_and_mixed_move() {
         project: h.project.clone(),
         target_run: run_a,
         title: "chore: mixed move".into(),
+        request: None,
     });
     h.settle();
     let snap2 = h.snapshot();

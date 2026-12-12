@@ -184,6 +184,29 @@ fn launch_failed(
     }
 }
 
+fn workspace_rejected(
+    project: heiko_ui_plugin::ProjectId,
+    operation: heiko_ui_state::project_workspace::WorkspaceOperation,
+    request: Option<String>,
+    title: &'static str,
+) -> impl FnOnce(String, &OutTx) + Send + 'static {
+    move |error, out| {
+        if let Some(request) = request {
+            send_update(
+                out,
+                HostUpdate::ProjectWorkspaceRejected {
+                    project,
+                    operation,
+                    request,
+                    error,
+                },
+            );
+        } else {
+            send_alert(out, title, error);
+        }
+    }
+}
+
 fn alert_handler(
     title: impl Into<String>,
 ) -> impl FnOnce(String, &OutTx) + Send + 'static {
@@ -2086,9 +2109,16 @@ fn handle_workspace_event(
             project,
             target_run,
             title,
+            request,
         } => {
             let (project, target_run, title) =
                 (project.clone(), target_run.clone(), title.clone());
+            let failed = workspace_rejected(
+                project.clone(),
+                heiko_ui_state::project_workspace::WorkspaceOperation::Move,
+                request.clone(),
+                "Could not move changes to the run",
+            );
             spawn_host_job(
                 handler,
                 out,
@@ -2102,7 +2132,7 @@ fn handle_workspace_event(
                     .map(drop)
                 },
                 |(), _| {},
-                alert_handler("Could not move changes to the run"),
+                failed,
             );
         }
         WorkspaceEvent::CancelQueuedWorkspaceRoute { project } => {
@@ -2126,6 +2156,12 @@ fn handle_workspace_event(
             let request = request.clone();
             let (project, title, model) =
                 (project.clone(), title.clone(), model.clone());
+            let failed = workspace_rejected(
+                project.clone(),
+                heiko_ui_state::project_workspace::WorkspaceOperation::Extract,
+                request.clone(),
+                "Could not start a new run from Workspace",
+            );
             spawn_host_job(
                 handler,
                 out,
@@ -2141,7 +2177,7 @@ fn handle_workspace_event(
                         send_update(out, HostUpdate::Run(Box::new(view)));
                     }
                 },
-                alert_handler("Could not start a new run from Workspace"),
+                failed,
             );
         }
         WorkspaceEvent::ForkRunFromWorkspaceDependency {
@@ -2953,6 +2989,67 @@ mod tests {
         let before = jobs();
         handle_workspace_event(&host, event, &out, None);
         assert_eq!(jobs(), before, "a rejected request is already answered");
+        assert!(rx.try_recv().is_err());
+    }
+
+    #[test]
+    fn project_workspace_rejections_are_scoped_and_mirrored() {
+        use heiko_ui_state::project_workspace::WorkspaceOperation;
+
+        let (_dir, host) = test_host();
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        let out = OutTx {
+            tx,
+            host: Arc::downgrade(&host),
+        };
+        let project = heiko_ui_plugin::ProjectId("missing-project".into());
+        for (operation, event, expected_request) in [
+            (
+                WorkspaceOperation::Move,
+                WorkspaceEvent::MoveWorkspaceToRun {
+                    project: project.clone(),
+                    target_run: RunId("missing".into()),
+                    title: "Move edits".into(),
+                    request: Some("move-request".into()),
+                },
+                "move-request",
+            ),
+            (
+                WorkspaceOperation::Extract,
+                WorkspaceEvent::StartRunFromWorkspace {
+                    project: project.clone(),
+                    title: "Extract edits".into(),
+                    model: ModelChoice::default(),
+                    request: Some("extract-request".into()),
+                },
+                "extract-request",
+            ),
+        ] {
+            handle_workspace_event(&host, event, &out, None);
+            let received = host.runtime.block_on(async {
+                tokio::time::timeout(
+                    std::time::Duration::from_secs(5),
+                    rx.recv(),
+                )
+                .await
+                .expect("workspace rejection")
+            });
+            let expected = HostUpdate::ProjectWorkspaceRejected {
+                project: project.clone(),
+                operation,
+                request: expected_request.into(),
+                error: "This project has no repositories".into(),
+            };
+            let Some((HostOut::Update(update), _)) = received else {
+                panic!("missing host update");
+            };
+            assert_eq!(update, expected);
+            let wire = crate::mirror::to_phones(&update).expect("phone feed");
+            assert_eq!(
+                heiko_crdt::canonical::decode::<HostUpdate>(&wire).unwrap(),
+                expected
+            );
+        }
         assert!(rx.try_recv().is_err());
     }
 

@@ -47,14 +47,20 @@ end
 
 local function move(m)
 	click(m.app, "ws-btn-move-to-run")
-	t.equal(m.app:take_events(), { { MoveWorkspaceToRun = {
-		project = project, title = title, target_run = m.target,
-	} } })
-	m.pending = true
+	local events = m.app:take_events()
+	t.equal(#events, 1)
+	local event = events[1].MoveWorkspaceToRun
+	t.equal(event.project, project)
+	t.equal(event.title, title)
+	t.equal(event.target_run, m.target)
+	t.equal(type(event.request), "string")
+	m.pending = event.request
 end
 
 local function reject(m)
-	m.app:host_update({ Alert = { title = "Could not move changes to the run", message = "offline" } })
+	m.app:host_update({ ProjectWorkspaceRejected = {
+		project = project, operation = "move", request = m.pending, error = "offline",
+	} })
 	m.app:assert_text("offline")
 	m.pending = false
 end

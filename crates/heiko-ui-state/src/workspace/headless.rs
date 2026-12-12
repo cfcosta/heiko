@@ -1306,16 +1306,26 @@ impl HeadlessWorkspace {
             HostUpdate::LaunchFailed { request, error } => {
                 self.launches.failed(request, error.clone());
             }
-            HostUpdate::Alert { title, message } => {
-                if title == "Could not move changes to the run" {
-                    for view_state in self.project_workspace_views.values_mut()
-                    {
-                        view_state.on_move_failed(message.clone());
-                    }
-                } else if title == "Could not start a new run from Workspace" {
-                    for view_state in self.project_workspace_views.values_mut()
-                    {
-                        view_state.on_extract_failed(message.clone());
+            HostUpdate::ProjectWorkspaceRejected {
+                project,
+                operation,
+                request,
+                error,
+            } => {
+                if let Some(view) =
+                    self.project_workspace_views.get_mut(project)
+                {
+                    use crate::project_workspace::WorkspaceOperation;
+                    match operation {
+                        WorkspaceOperation::Move => {
+                            view.on_move_failed(Some(request), error.clone());
+                        }
+                        WorkspaceOperation::Extract => {
+                            view.on_extract_failed(
+                                Some(request),
+                                error.clone(),
+                            );
+                        }
                     }
                 }
             }
@@ -2035,11 +2045,29 @@ impl HeadlessWorkspace {
         project: ProjectId,
         intent: ProjectWorkspaceIntent,
     ) -> Vec<WorkspaceEvent> {
+        let intent = match intent {
+            ProjectWorkspaceIntent::ClickStartNewRun {
+                model,
+                request: None,
+            } => ProjectWorkspaceIntent::ClickStartNewRun {
+                model,
+                request: Some(uuid::Uuid::new_v4().to_string()),
+            },
+            intent => intent,
+        };
         let snapshot = self.synced.project_workspaces.get(&project);
-        self.project_workspace_views
-            .entry(project)
-            .or_default()
-            .reduce(snapshot, intent)
+        let view = self.project_workspace_views.entry(project).or_default();
+        let mut events = view.reduce(snapshot, intent);
+        for event in &mut events {
+            if let WorkspaceEvent::MoveWorkspaceToRun { request, .. } = event
+                && let Some(pending) = view.pending_move.as_mut()
+            {
+                let id = uuid::Uuid::new_v4().to_string();
+                pending.request = Some(id.clone());
+                *request = Some(id);
+            }
+        }
+        events
     }
 
     // Onboarding.

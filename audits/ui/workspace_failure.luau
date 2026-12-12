@@ -1,7 +1,7 @@
 local t = require("heiko").test
 local cases = {
-	{ "ws-btn-move-to-run", "MoveWorkspaceToRun", "Could not move changes to the run" },
-	{ "ws-btn-start-new-run", "StartRunFromWorkspace", "Could not start a new run from Workspace" },
+	{ "ws-btn-move-to-run", "MoveWorkspaceToRun", "move" },
+	{ "ws-btn-start-new-run", "StartRunFromWorkspace", "extract" },
 }
 
 local function switch(app, project)
@@ -11,7 +11,7 @@ local function switch(app, project)
 end
 
 for _, case in ipairs(cases) do
-	local button, event, title = case[1], case[2], case[3]
+	local button, event, operation = case[1], case[2], case[3]
 	t.screen("#153 one rejection cannot release both projects for " .. event, function(app)
 		app:desktop()
 		app:open("workspace-dirty")
@@ -23,9 +23,12 @@ for _, case in ipairs(cases) do
 			t.equal(#events, 1)
 			t.equal(events[1][event].project, project)
 			t.equal(pcall(function() app:assert_hittable(button) end), false)
+			local sent = events[1][event]
+			t.equal(type(sent.request), "string")
+			return sent
 		end
 
-		send("heiko-agent")
+		local first = send("heiko-agent")
 		switch(app, "docbert")
 		app:host_update({ ProjectWorkspace = {
 			project = "docbert", revision = 50, repo_names = { "docbert" },
@@ -34,17 +37,45 @@ for _, case in ipairs(cases) do
 				excluded = false, conflicted = false } },
 		} })
 		if event == "MoveWorkspaceToRun" then app:click("ws-pick-target-docbert-main") end
-		send("docbert")
-		app:host_update({ Alert = { title = title, message = "one failure" } })
-
-		local released = {}
-		for _, project in ipairs({ "docbert", "heiko-agent" }) do
-			if project == "heiko-agent" then switch(app, project) end
-			if pcall(function() app:assert_hittable(button) end) then
-				app:assert_text("one failure")
-				table.insert(released, project)
-			end
+		local peer = send("docbert")
+		local function reject(project, request)
+			app:host_update({ ProjectWorkspaceRejected = {
+				project = project, operation = operation, request = request, error = "one failure",
+			} })
 		end
-		t.equal(#released <= 1, true, "released " .. table.concat(released, ", "))
+		local function still_pending()
+			t.equal(pcall(function() app:assert_hittable(button) end), false)
+			app:take_events()
+			pcall(function() app:click(button) end)
+			t.equal(#app:take_events(), 0)
+		end
+
+		app:phone()
+		reject("heiko-agent", first.request)
+		still_pending()
+		app:desktop()
+		switch(app, "heiko-agent")
+		app:assert_text("one failure")
+
+		local retry = send("heiko-agent")
+		t.equal(retry.request == first.request, false)
+		t.equal(retry.title, first.title)
+		t.equal(retry.target_run, first.target_run)
+		reject("heiko-agent", first.request)
+		still_pending()
+		reject("heiko-agent", retry.request)
+		app:assert_hittable(button)
+
+		switch(app, "docbert")
+		still_pending()
+		if operation == "extract" then
+			app:seed_run({ id = "docbert-extracted", title = "B extracted", request = peer.request, project = "docbert" })
+			-- Switching away revokes auto-open, while keeping the matching receipt.
+			app:assert_route("Workspace")
+			app:assert_text("B extracted")
+		else
+			reject("docbert", peer.request)
+			app:assert_hittable(button)
+		end
 	end)
 end

@@ -349,6 +349,8 @@ pub enum WorkspaceEvent {
         project: heiko_ui_plugin::ProjectId,
         target_run: RunId,
         title: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        request: Option<String>,
     },
     /// Cancel a queued `Move to run` patch before the target run's turn ends
     /// (ADR 0078 §4.2).

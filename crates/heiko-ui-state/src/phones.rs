@@ -548,6 +548,7 @@ mod tests {
                     project: "heiko".into(),
                     target_run: run(),
                     title: "fix: bug".into(),
+                    request: None,
                 },
                 true,
             ),

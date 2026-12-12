@@ -245,6 +245,7 @@ pub fn persists_replica(update: &HostUpdate) -> bool {
         | HostUpdate::Setup(_)
         | HostUpdate::MerkleReply { .. }
         | HostUpdate::RootHeartbeat { .. }
+        | HostUpdate::ProjectWorkspaceRejected { .. }
         | HostUpdate::ProjectWorkspaceFileDiff { .. } => false,
     }
 }

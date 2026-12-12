@@ -252,9 +252,19 @@ pub struct CachedCombinedDiffOutcome {
     pub outcome: CombinedDiffOutcome,
 }
 
+/// Which Workspace operation a host rejection answers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WorkspaceOperation {
+    Move,
+    Extract,
+}
+
 /// In-flight `Move to run` submission awaiting host acknowledgment.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PendingWorkspaceMove {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub request: Option<String>,
     pub target_run: RunId,
     pub title: String,
     pub submitted_revision: u64,
@@ -1070,7 +1080,15 @@ impl ProjectWorkspaceViewState {
 
     /// Records a host failure for an in-flight `Move to run` request, clearing
     /// the pending guard while preserving local edits and the typed summary.
-    pub fn on_move_failed(&mut self, message: String) {
+    pub fn on_move_failed(&mut self, request: Option<&str>, message: String) {
+        if !self
+            .pending_move
+            .as_ref()
+            .is_some_and(|pending| pending.request.as_deref() == request)
+        {
+            return;
+        }
+
         if let Some(pending) = self.pending_move.take() {
             self.move_feedback = Some(WorkspaceMoveFeedback::Failed {
                 target_run: pending.target_run,
@@ -1115,7 +1133,19 @@ impl ProjectWorkspaceViewState {
 
     /// Records a host failure for an in-flight `Create run from changes`
     /// request, preserving local edits and the typed summary.
-    pub fn on_extract_failed(&mut self, message: String) {
+    pub fn on_extract_failed(
+        &mut self,
+        request: Option<&str>,
+        message: String,
+    ) {
+        if !self
+            .pending_extract
+            .as_ref()
+            .is_some_and(|pending| pending.request.as_deref() == request)
+        {
+            return;
+        }
+
         if self.pending_extract.take().is_some() {
             self.extract_outcome =
                 Some(WorkspaceExtractOutcome::Failed { message });
@@ -1329,6 +1359,7 @@ impl ProjectWorkspaceViewState {
                     self.confirming_discard = None;
                     self.local_notice = None;
                     self.pending_move = Some(PendingWorkspaceMove {
+                        request: None,
                         target_run: target_run.clone(),
                         title: title.clone(),
                         submitted_revision: snap.revision,
@@ -1340,6 +1371,7 @@ impl ProjectWorkspaceViewState {
                         project: snap.project.clone(),
                         target_run,
                         title,
+                        request: None,
                     });
                 }
             }
@@ -1420,6 +1452,7 @@ impl ProjectWorkspaceViewState {
                     self.confirming_discard = None;
                     self.local_notice = None;
                     self.pending_move = Some(PendingWorkspaceMove {
+                        request: None,
                         target_run: target_run.clone(),
                         title: title.clone(),
                         submitted_revision: snap.revision,
@@ -1431,6 +1464,7 @@ impl ProjectWorkspaceViewState {
                         project: snap.project.clone(),
                         target_run,
                         title,
+                        request: None,
                     });
                 }
             }
@@ -2243,6 +2277,7 @@ mod tests {
                 project: ProjectId("proj-alpha".into()),
                 target_run: run_id("run-a"),
                 title: "fix(api): guardnewline".into(),
+                request: None,
             }]
         );
     }
@@ -3471,13 +3506,13 @@ mod tests {
         fn deliver_host_move_or_extract_failure(&mut self, tc: TestCase) {
             let now = self.tick();
             let update = if tc.draw(gs::booleans()) {
-                self.view.on_move_failed("move rejected".into());
+                self.view.on_move_failed(None, "move rejected".into());
                 HostUpdate::Alert {
                     title: "Could not move changes to the run".into(),
                     message: "move rejected".into(),
                 }
             } else {
-                self.view.on_extract_failed("extract rejected".into());
+                self.view.on_extract_failed(None, "extract rejected".into());
                 HostUpdate::Alert {
                     title: "Could not start a new run from Workspace".into(),
                     message: "extract rejected".into(),
@@ -4109,7 +4144,7 @@ mod tests {
         );
 
         // Host failure clears pending guard, shows Failed, and preserves summary.
-        view.on_move_failed("target busy".into());
+        view.on_move_failed(None, "target busy".into());
         let vm_failed = view.view_model(Some(&dirty));
         assert!(vm_failed.can_move_to_run);
         assert_eq!(vm_failed.commit_title, "Keep my summary");

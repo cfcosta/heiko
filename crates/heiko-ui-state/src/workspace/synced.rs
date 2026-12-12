@@ -915,7 +915,8 @@ impl Replica<'_> {
             HostUpdate::ProjectWorkspace(snapshot) => {
                 self.set_project_workspace((**snapshot).clone());
             }
-            HostUpdate::ProjectWorkspaceFileDiff { .. }
+            HostUpdate::ProjectWorkspaceRejected { .. }
+            | HostUpdate::ProjectWorkspaceFileDiff { .. }
             | HostUpdate::Alert { .. }
             | HostUpdate::ShipFailed { .. }
             | HostUpdate::LaunchFailed { .. }
