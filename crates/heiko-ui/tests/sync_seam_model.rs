@@ -407,6 +407,7 @@ impl SyncSeamHarness {
         let replica = self.phone_machine.outbox().replica();
         let hello = Hello::Pair {
             version: VERSION,
+            capabilities: Default::default(),
             replica,
             secret: secret.as_str().to_owned(),
             name: "Pixel".into(),
@@ -1010,6 +1011,7 @@ impl SyncSeamHarness {
         let conn = self.alloc_conn();
         let hello = Hello::Resume {
             version: VERSION,
+            capabilities: Default::default(),
             replica,
             token: credentials.token,
             last: last_seq,
@@ -1529,6 +1531,7 @@ fn devices_save_failure_on_hello_rolls_back_and_keeps_secret_usable() {
         ConnId::new(1),
         Hello::Pair {
             version: VERSION,
+            capabilities: Default::default(),
             replica,
             secret: secret.as_str().to_owned(),
             name: "Pixel".into(),
@@ -1554,6 +1557,7 @@ fn devices_save_failure_on_hello_rolls_back_and_keeps_secret_usable() {
         ConnId::new(2),
         Hello::Pair {
             version: VERSION,
+            capabilities: Default::default(),
             replica,
             secret: secret.as_str().to_owned(),
             name: "Pixel".into(),
