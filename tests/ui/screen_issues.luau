@@ -244,3 +244,36 @@ t.screen("issue detail renders polished card layout and accurate breadcrumb acro
 	app:assert_visible("issue-description-card")
 	app:assert_layout_clean()
 end)
+
+for _, mode in ipairs({ "desktop", "phone" }) do
+	t.screen(mode .. " issue detail returns to the originating list", function(app)
+		app[mode](app)
+		app:open("issues-board")
+		local board = app:route()
+		app:click("issues-view-list")
+		local list = app:route()
+		for _ = 1, 2 do
+			app:click("issue-is-14cd")
+			app:click("issue-back-btn")
+			app:assert_route(list)
+			app:assert_hittable("issue-is-14cd")
+		end
+		app:phone()
+		app:click("btn-back")
+		app:assert_route(board)
+	end)
+
+	t.screen(mode .. " direct issue link returns to board without reopening detail", function(app)
+		app[mode](app)
+		app:open("inbox")
+		local origin = app:route()
+		app:click("btn-search")
+		app:type("is-14cd")
+		app:key("enter")
+		app:click("issue-back-btn")
+		app:assert_route("Issues { view: Board, column: None, filters: {} }")
+		app:phone()
+		app:click("btn-back")
+		app:assert_route(origin)
+	end)
+end

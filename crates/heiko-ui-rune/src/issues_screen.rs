@@ -621,11 +621,8 @@ pub(crate) fn issue_screen(
                 .focusable(true)
                 .on_press(|state: &mut RuneShellState| {
                     if state.workspace_backed {
-                        state.navigate_workspace(Route::Issues {
-                            view: IssuesView::Board,
-                            column: None,
-                            filters: Default::default(),
-                        });
+                        state
+                            .update_workspace(|ws| ((), ws.return_to_issues()));
                     } else {
                         state.apply(ShellAction::Navigate(ShellRoute::Issues));
                     }

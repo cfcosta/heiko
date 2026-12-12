@@ -588,6 +588,7 @@ pub struct HeadlessWorkspace {
     hlc: HlcClock,
     route: Route,
     back_stack: Vec<Route>,
+    issue_list_project: Option<ProjectId>,
     /// What onboarding knows: the forge's repositories and the clones.
     pub setup: Setup,
     /// Whether the host heard that first-run setup ended
@@ -664,6 +665,7 @@ impl HeadlessWorkspace {
             hlc: HlcClock::new(replica),
             route: Route::inbox(),
             back_stack: Vec::new(),
+            issue_list_project: None,
             setup: Setup::default(),
             setup_finished: false,
             setup_goal: None,
@@ -1594,6 +1596,16 @@ impl HeadlessWorkspace {
         if route == self.route {
             return Vec::new();
         }
+        if matches!(route, Route::Issue { .. })
+            && !matches!(self.route, Route::Issue { .. })
+        {
+            self.issue_list_project =
+                if matches!(self.route, Route::Issues { .. }) {
+                    self.active_project_id()
+                } else {
+                    None
+                };
+        }
         let previous = std::mem::replace(&mut self.route, route);
         self.back_stack.push(previous);
         if self.back_stack.len() > BACK_STACK_DEPTH {
@@ -1605,6 +1617,28 @@ impl HeadlessWorkspace {
     /// Returns to the previous screen, or to the inbox.
     pub fn go_back(&mut self) -> Vec<WorkspaceEvent> {
         self.route = self.back_stack.pop().unwrap_or_else(Route::inbox);
+        self.entered()
+    }
+
+    /// Returns from issue detail to the originating Board or List. A direct
+    /// link uses the default Board and replaces the detail in history.
+    pub fn return_to_issues(&mut self) -> Vec<WorkspaceEvent> {
+        let origin = self.issue_list_project.take().filter(|project| {
+            self.active_project_id().as_ref() == Some(project)
+        });
+        while matches!(self.back_stack.last(), Some(Route::Issue { .. })) {
+            self.back_stack.pop();
+        }
+        if origin.is_some()
+            && matches!(self.back_stack.last(), Some(Route::Issues { .. }))
+        {
+            return self.go_back();
+        }
+        self.route = Route::Issues {
+            view: crate::route::IssuesView::Board,
+            column: None,
+            filters: Default::default(),
+        };
         self.entered()
     }
 
