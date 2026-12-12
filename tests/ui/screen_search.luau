@@ -111,3 +111,29 @@ t.screen("search palette includes plugin SEARCH entries and navigates cleanly", 
 	app:key("Escape")
 	app:assert_layout_clean()
 end)
+
+t.screen_property("editing search resets the active result and scroll position", function(draw, app)
+	local g = t.gen
+	app[draw(g.sampled_from({ "desktop", "phone" }))](app)
+	app:open("inbox")
+	app:click("btn-search")
+	for _ = 1, draw(g.integers({ min = 15, max = 25 })) do
+		app:key("down")
+	end
+
+	app:type("a")
+	app:assert_hittable("search-route-models")
+	app:type("zz")
+	app:assert_visible("search-empty")
+	local origin = app:route()
+	app:key("enter")
+	app:assert_route(origin)
+	for _ = 1, 3 do app:key("backspace") end
+	app:assert_hittable("search-route-inbox")
+
+	local query = draw(g.sampled_from({ "a", "history" }))
+	app:type(query)
+	app:assert_hittable(query == "a" and "search-route-models" or "search-route-history")
+	app:key("enter")
+	app:assert_route(query == "a" and "Models" or "History")
+end, { cases = 12 })

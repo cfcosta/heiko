@@ -1938,8 +1938,9 @@ fn search_palette_overlay(
             &mut state.search_input
         }))
         // A new query starts over at its first result.
-        .on_input_change(|state: &mut RuneShellState, _tx| {
+        .on_input_change(|state: &mut RuneShellState, tx| {
             state.search_cursor.reset();
+            tx.scroll_to_instant("search-results", 0.0, 0.0);
         });
     if !targets.is_empty() {
         let targets = targets.clone();
