@@ -787,6 +787,8 @@ pub struct RuneShellState {
     /// Images attached to the active composer draft (via clipboard paste).
     pub composer_images: Vec<ComposerImage>,
     pub search_input: TextEdit,
+    /// The search palette's active result (issue #107).
+    pub search_cursor: crate::machines::SearchCursor,
     pub commands: Vec<ShellCommand>,
     pub events: Vec<ShellEvent>,
 }
@@ -857,6 +859,7 @@ impl RuneShellState {
             composer: TextEdit::default(),
             composer_images: Vec::new(),
             search_input: TextEdit::default(),
+            search_cursor: crate::machines::SearchCursor::default(),
             commands: Vec::new(),
             events: Vec::new(),
         }
@@ -1980,6 +1983,7 @@ impl RuneShellState {
                         });
                     }
                     self.search_input.clear();
+                    self.search_cursor.reset();
                     self.events.push(ShellEvent::SearchChanged { open: true });
                 }
             }

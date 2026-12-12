@@ -1686,36 +1686,15 @@ fn search_palette_overlay(
     let dialog_max_h = (height - size::DIALOG_TOP - sp(8.0)).max(200.0);
     let results_max_h = (dialog_max_h - 84.0).max(120.0);
 
-    let mut result_rows: Vec<El> = Vec::new();
-    let mut first_target: Option<SearchTarget> = None;
-
+    // Each result, in order: key, icon, label, meta and where it goes.
+    let mut found: Vec<(String, Option<El>, String, String, SearchTarget)> =
+        Vec::new();
     let mut push_result = |key: String,
                            leading: Option<El>,
                            label: String,
                            meta: &str,
                            target: SearchTarget| {
-        let is_first = first_target.is_none();
-        if is_first {
-            first_target = Some(target.clone());
-        }
-        let active = is_first && !query.is_empty();
-        result_rows.push(
-            pieces::menu_row(
-                leading,
-                &label,
-                Some(pieces::row_meta(meta, t)),
-                active,
-                t,
-            )
-            .key(key)
-            .role("button")
-            .label(label)
-            .focusable(true)
-            .motion(tok::motion::SNAPPY)
-            .on_press(move |state: &mut RuneShellState| {
-                target.clone().activate(state);
-            }),
-        );
+        found.push((key, leading, label, meta.to_owned(), target));
     };
 
     // 1. Core screens (with desktop Phones routed to the `heiko-phones` plugin).
@@ -1897,6 +1876,38 @@ fn search_palette_overlay(
         }
     }
 
+    // The active result (issue #107): highlighted, selected for
+    // assistive technology, and the search field's active descendant.
+    let active = s.search_cursor.active(found.len());
+    let keys: Vec<String> = found.iter().map(|f| f.0.clone()).collect();
+    let targets: Vec<SearchTarget> =
+        found.iter().map(|f| f.4.clone()).collect();
+    let active_key = active.map(|i| keys[i].clone()).unwrap_or_default();
+    let mut result_rows: Vec<El> = Vec::new();
+    for (index, (key, leading, label, meta, target)) in
+        found.into_iter().enumerate()
+    {
+        let is_active = active == Some(index);
+        result_rows.push(
+            pieces::menu_row(
+                leading,
+                &label,
+                Some(pieces::row_meta(meta, t)),
+                is_active,
+                t,
+            )
+            .key(key)
+            .role("button")
+            .label(label)
+            .focusable(true)
+            .focus_selected(is_active)
+            .motion(tok::motion::SNAPPY)
+            .on_press(move |state: &mut RuneShellState| {
+                target.clone().activate(state);
+            }),
+        );
+    }
+
     if result_rows.is_empty() {
         result_rows.push(
             el().key("search-empty")
@@ -1913,7 +1924,6 @@ fn search_palette_overlay(
 
     let results = col().w_full().min_w(0.0).gap(sp(0.5)).children(result_rows);
 
-    let submit_target = first_target.clone();
     let mut input = text_input(&s.search_input, text_style(Type::BODY))
         .key("search-input")
         .label("Search")
@@ -1923,14 +1933,36 @@ fn search_palette_overlay(
         .min_w(0.0)
         .color(t.text)
         .placeholder("Jump to a screen, run, or issue", t.dim)
+        .active_descendant(active_key)
         .on_edit(edit_access(|state: &mut RuneShellState| {
             &mut state.search_input
-        }));
-    if let Some(target) = submit_target {
+        }))
+        // A new query starts over at its first result.
+        .on_input_change(|state: &mut RuneShellState, _tx| {
+            state.search_cursor.reset();
+        });
+    if !targets.is_empty() {
+        let targets = targets.clone();
         input = input.on_submit(move |state: &mut RuneShellState, _tx| {
-            target.clone().activate(state);
+            // Enter opens the active result, exactly (issue #107).
+            if let Some(index) = state.search_cursor.active(targets.len()) {
+                targets[index].clone().activate(state);
+            }
         });
     }
+    // Up and Down move the active result while the field keeps focus.
+    let arrows =
+        move |state: &mut RuneShellState, ev: &KeyEvent, tx: &mut Tx| {
+            let by = match ev.key {
+                Key::Up => -1,
+                Key::Down => 1,
+                _ => return false,
+            };
+            if let Some(index) = state.search_cursor.step(keys.len(), by) {
+                tx.scroll_into_view_in("search-results", keys[index].clone());
+            }
+            true
+        };
 
     let modal = col()
         .key("search-palette-dialog")
@@ -1939,6 +1971,7 @@ fn search_palette_overlay(
         .modal(true, |state: &mut RuneShellState| {
             state.apply(ShellAction::CloseSearch);
         })
+        .on_key_preview(arrows)
         .w(modal_w)
         .max_h(dialog_max_h)
         .padding(sp(3.5))

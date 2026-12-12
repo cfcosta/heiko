@@ -230,6 +230,34 @@ impl SyncedEdit {
     }
 }
 
+/// The search palette's active result (issue #107): Up and Down move
+/// it, Enter opens it. Editing the query or closing the palette starts
+/// it over at the first result.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct SearchCursor {
+    index: usize,
+}
+
+impl SearchCursor {
+    /// The active result among `len` shown: `None` when there are none.
+    pub fn active(self, len: usize) -> Option<usize> {
+        len.checked_sub(1).map(|last| self.index.min(last))
+    }
+
+    /// Moves the active result `by` places among `len` shown, stopping
+    /// at either end: the new one, if any.
+    pub fn step(&mut self, len: usize, by: isize) -> Option<usize> {
+        let from = self.active(len)?;
+        self.index = from.saturating_add_signed(by).min(len - 1);
+        Some(self.index)
+    }
+
+    /// Back to the first result: the query changed or the palette closed.
+    pub fn reset(&mut self) {
+        self.index = 0;
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use hegel::{TestCase, generators as gs};
@@ -480,5 +508,81 @@ mod tests {
         hegel::stateful::machine(UiMachinesModel::new())
             .steps(40)
             .run(tc);
+    }
+
+    #[test]
+    fn down_then_up_moves_the_active_result_and_stops_at_the_ends() {
+        let mut cursor = SearchCursor::default();
+        assert_eq!(cursor.active(0), None, "no results, no active");
+        assert_eq!(cursor.step(0, 1), None);
+        assert_eq!(cursor.active(3), Some(0));
+        assert_eq!(cursor.step(3, 1), Some(1), "issue #107");
+        assert_eq!(cursor.active(3), Some(1));
+        assert_eq!(cursor.step(3, 5), Some(2), "stops at the last");
+        assert_eq!(cursor.step(3, -9), Some(0), "stops at the first");
+        cursor.step(3, 2);
+        assert_eq!(cursor.active(2), Some(1), "fewer results clamp");
+        cursor.reset();
+        assert_eq!(cursor.active(2), Some(0), "a new query restarts");
+    }
+
+    /// Results come and go as the query is typed; the arrows move.
+    struct CursorModel {
+        cursor: SearchCursor,
+        len: usize,
+        expected: usize,
+    }
+
+    #[hegel::state_machine]
+    impl CursorModel {
+        #[rule]
+        fn type_query(&mut self, tc: TestCase) {
+            self.len =
+                tc.draw(gs::integers::<usize>().min_value(0).max_value(5));
+            self.cursor.reset();
+            self.expected = 0;
+        }
+
+        #[rule]
+        fn results_change(&mut self, tc: TestCase) {
+            // A run finishing can change the list without typing.
+            self.len =
+                tc.draw(gs::integers::<usize>().min_value(0).max_value(5));
+        }
+
+        #[rule]
+        fn arrow(&mut self, tc: TestCase) {
+            let by = if tc.draw(gs::booleans()) { 1 } else { -1 };
+            let moved = self.cursor.step(self.len, by);
+            let Some(last) = self.len.checked_sub(1) else {
+                assert_eq!(moved, None);
+                return;
+            };
+            let from = self.expected.min(last);
+            self.expected = from.saturating_add_signed(by).min(last);
+            assert_eq!(moved, Some(self.expected));
+        }
+
+        #[invariant]
+        fn active_is_a_shown_result(&self, _tc: TestCase) {
+            let active = self.cursor.active(self.len);
+            match self.len.checked_sub(1) {
+                None => assert_eq!(active, None),
+                Some(last) => {
+                    assert_eq!(active, Some(self.expected.min(last)));
+                }
+            }
+        }
+    }
+
+    #[hegel::test(test_cases = 100)]
+    fn the_active_result_is_always_one_shown(tc: TestCase) {
+        hegel::stateful::machine(CursorModel {
+            cursor: SearchCursor::default(),
+            len: 3,
+            expected: 0,
+        })
+        .steps(40)
+        .run(tc);
     }
 }

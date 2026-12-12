@@ -13,7 +13,7 @@ use heiko_ui_state::{
     workspace::{WorkspaceEvent, headless::HeadlessWorkspace},
 };
 
-fn catalog() -> Catalog {
+pub(crate) fn catalog() -> Catalog {
     Catalog {
         repos: ["heiko", "docbert"]
             .iter()
