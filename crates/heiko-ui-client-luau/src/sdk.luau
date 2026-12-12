@@ -27,5 +27,11 @@ function heiko.ui.status_line(text, detail)
 	return { text = text, detail = detail }
 end
 
+heiko.ui.replace = table.freeze({
+	composer = function(spec)
+		return { point = "composer", id = spec.id, render = spec.render }
+	end,
+})
+
 table.freeze(heiko.ui)
 return table.freeze(heiko)

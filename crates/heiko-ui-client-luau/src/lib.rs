@@ -21,6 +21,7 @@ use mlua::{
 
 mod budget;
 pub mod component;
+pub mod composer;
 pub mod status;
 pub use budget::{Cancellation, Clock, Failure, FailureKind, Limits, Phase};
 
