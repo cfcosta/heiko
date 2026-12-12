@@ -255,6 +255,7 @@ impl Package {
             caller,
             project: spec.project,
             scopes,
+            reverse: spec.reverse,
         })
     }
 }
@@ -275,6 +276,8 @@ pub struct Spec {
     pub records: BTreeMap<String, Vec<RawRecord>>,
     #[serde(default)]
     pub reads: BTreeMap<String, Scripted>,
+    #[serde(default)]
+    pub reverse: bool,
 }
 
 #[derive(Debug, Clone, Copy, Default, Deserialize)]
@@ -295,6 +298,7 @@ pub struct Fixture {
     caller: Caller,
     project: String,
     scopes: BTreeMap<String, Service>,
+    reverse: bool,
 }
 
 struct Service {
@@ -308,6 +312,24 @@ struct Service {
 impl Fixture {
     pub fn project(&self) -> &str {
         &self.project
+    }
+
+    pub fn command(
+        &self,
+        alias: &str,
+        command: &str,
+    ) -> Result<&PublicPin, String> {
+        let pin = &self
+            .scopes
+            .get(alias)
+            .ok_or_else(|| format!("fixture.services.{alias}: unavailable"))?
+            .pin;
+        if !pin.commands.contains_key(command) {
+            return Err(format!(
+                "fixture.services.{alias}: operation is not imported"
+            ));
+        }
+        Ok(pin)
     }
 
     pub async fn record(
@@ -394,6 +416,40 @@ impl Fixture {
                 )
                 .map_err(|error| format!("{error:?}"))?
             }
+        };
+        let page = if self.reverse {
+            Page::validate(
+                key.clone(),
+                RawPage {
+                    snapshot: page.snapshot().clone(),
+                    rows: page
+                        .rows()
+                        .iter()
+                        .rev()
+                        .map(|row| RawRecord {
+                            id: row.reference.id.clone(),
+                            revision: row.reference.revision.clone(),
+                            fields: row
+                                .fields
+                                .iter()
+                                .map(|(field, value)| {
+                                    (
+                                        field.clone(),
+                                        serde_json::to_value(value)
+                                            .expect("typed field"),
+                                    )
+                                })
+                                .collect(),
+                        })
+                        .collect(),
+                    next: None,
+                },
+                &service.pin.queries[&key.scope.query],
+                &service.pin.row,
+            )
+            .map_err(|error| format!("{error:?}"))?
+        } else {
+            page
         };
         Ok(if matches!(service.read, Scripted::Stale) {
             ReadState::Stale(page)

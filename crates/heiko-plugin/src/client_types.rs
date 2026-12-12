@@ -227,10 +227,23 @@ fn test() -> String {
     );
     source.push_str(legacy_aliases());
     source.push_str(r#"
-type FixtureService = { read __heiko_fixture_service: "declared" }
+type FixtureOperation = { read __heiko_fixture_operation: "declared" }
+type FixtureService = { read [string]: FixtureOperation }
+type FixtureRequest = {
+    read id: string,
+    read package: string,
+    read host: string,
+    read provider: string,
+    read service: string,
+    read project: string,
+    read command: string,
+    read record: string,
+    read expected: string,
+}
 type ScriptedRead = "ready" | "loading" | "stale" | "unavailable" | "denied" | "error"
 type FixturePage = {
     read record: (self: FixturePage, service: FixtureService, id: string) -> { [string]: unknown }?,
+    read press: (self: FixturePage, operation: FixtureOperation, id: string, options: { instance: string? }?) -> FixtureRequest,
 }
 type FixtureTest = HeikoTest & {
     read service: (alias: string) -> FixtureService,
@@ -238,6 +251,7 @@ type FixtureTest = HeikoTest & {
         project: string,
         records: { [FixtureService]: { { [string]: unknown } } }?,
         reads: { [FixtureService]: ScriptedRead }?,
+        reverse: boolean?,
     }) -> FixturePage,
 }
 type SDK = { read test: FixtureTest, read ui: HeikoUi }

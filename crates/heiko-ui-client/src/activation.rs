@@ -183,6 +183,10 @@ impl Dispatcher {
         Ok(Accepted { request, effect })
     }
 
+    pub fn is_pending(&self, proposal: &Proposal) -> bool {
+        self.pending.contains_key(&Pending::from(proposal))
+    }
+
     /// A terminal reply frees only the exact request it completes.
     pub fn finish(&mut self, request: RequestId) -> bool {
         let Some(key) = self.by_request.remove(&request) else {

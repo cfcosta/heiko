@@ -1,4 +1,4 @@
-use std::sync::Arc;
+use std::{collections::BTreeMap, sync::Arc};
 
 use heiko_luau_plugins_host::{
     client_fixture::{Fixture, Package, Spec},
@@ -10,12 +10,14 @@ use heiko_ui_client::{
     ContributionId,
     PackageId,
     RecordId,
+    operation::{Frozen, OperationId},
 };
 use heiko_ui_rune::{
     RuneScreenRunner,
     RuneShellState,
+    ShellAction,
     shell::{
-        client_page::Mounted,
+        client_page::{ControlError, Mounted},
         root::{Catalog as Roots, Choice},
     },
 };
@@ -69,6 +71,8 @@ struct View {
     fixture: Fixture,
     runner: RuneScreenRunner,
     instance: u64,
+    mounted: Arc<Mounted>,
+    requests: BTreeMap<OperationId, Frozen>,
 }
 
 impl Session {
@@ -97,7 +101,7 @@ impl Session {
             0,
         );
         state.select_workspace_project(&project.into());
-        state.mount_client_page(mounted)?;
+        state.mount_client_page(mounted.clone())?;
         state.navigate_workspace(Route::Plugin {
             plugin: address.package.as_str().to_owned(),
             page: address.page.as_str().to_owned(),
@@ -129,6 +133,8 @@ impl Session {
             fixture,
             runner,
             instance: next,
+            mounted,
+            requests: BTreeMap::new(),
         });
         self.issued = next;
         Ok(json!({"mount": next}))
@@ -161,6 +167,26 @@ impl Session {
             .as_mut()
             .ok_or("mount a client page with t.mount first")?;
         match operation {
+            "client_press" => view.press(&request),
+            "key" => {
+                match request["keystrokes"].as_str() {
+                    Some("ctrl+k" | "cmd+k") => {
+                        view.runner
+                            .state_mut()
+                            .apply(ShellAction::ToggleSearch);
+                        view.runner.invalidate();
+                        view.runner.settle();
+                    }
+                    Some("escape" | "esc") => {
+                        view.runner.send_key(rune::KeyEvent {
+                            key: rune::Key::Escape,
+                            mods: rune::Mods::default(),
+                        })
+                    }
+                    _ => return Err("unsupported fixture keystroke".to_owned()),
+                }
+                Ok(Value::Null)
+            }
             "client_record" => {
                 if request["mount"].as_u64() != Some(view.instance) {
                     return Err("the client fixture mount expired".to_owned());
@@ -178,9 +204,8 @@ impl Session {
                     .map(|record| record.unwrap_or(Value::Null))
             }
             "assert_text" => {
-                let needle = request["text"]
-                    .as_str()
-                    .ok_or("assert_text needs text")?;
+                let needle =
+                    request["text"].as_str().ok_or("assert_text needs text")?;
                 if view.runner.elements().iter().any(|element| {
                     !element.exiting
                         && element
@@ -207,6 +232,105 @@ impl Session {
                 Err(format!("client fixture does not implement {operation:?}"))
             }
         }
+    }
+}
+
+impl View {
+    fn press(&mut self, request: &Value) -> Result<Value, String> {
+        if request["mount"].as_u64() != Some(self.instance) {
+            return Err("the client fixture mount expired".to_owned());
+        }
+        let service = request["service"]
+            .as_str()
+            .ok_or("press needs a resolved fixture service")?;
+        let method = request["method"]
+            .as_str()
+            .ok_or("press needs a resolved operation")?;
+        let id = RecordId::new(
+            request["record"]
+                .as_str()
+                .ok_or("press needs an exact record ID")?,
+        );
+        let instance = request["instance"].as_str();
+        let pin = self.fixture.command(service, method)?;
+        let control = self
+            .mounted
+            .resolve_control(pin, method, &id, instance)
+            .map_err(|reason| match reason {
+                ControlError::Missing => {
+                    "no live control for this operation and record"
+                }
+                ControlError::Ambiguous => {
+                    "multiple matching controls; pass the stable instance key"
+                }
+                ControlError::Disabled => {
+                    "the operation is disabled while a request is pending"
+                }
+                ControlError::Expired => {
+                    "this control expired before the click"
+                }
+            })?;
+        let element = self
+            .runner
+            .elements()
+            .into_iter()
+            .find(|element| {
+                !element.exiting
+                    && element.key.as_deref() == Some(control.key.as_str())
+            })
+            .ok_or("the control is absent from the presented window")?;
+        let [x, y, width, height] = element.rect;
+        let (x, y) = (x + width / 2.0, y + height / 2.0);
+        let (view_width, view_height) = self.runner.viewport();
+        if !(width > 0.0
+            && height > 0.0
+            && x >= 0.0
+            && y >= 0.0
+            && x < view_width
+            && y < view_height)
+        {
+            return Err("the control is outside the visible fixture".to_owned());
+        }
+        if element.inert
+            || !self.runner.hit_path(x, y).as_ref().is_some_and(|hit| {
+                hit == &element.path
+                    || hit
+                        .strip_prefix(&element.path)
+                        .is_some_and(|tail| tail.starts_with('/'))
+            })
+        {
+            return Err(
+                "another element covers the control at its click point"
+                    .to_owned(),
+            );
+        }
+        self.runner.click_xy(x, y);
+        let submissions = self.runner.state_mut().take_client_submissions();
+        let [submission] = submissions.as_slice() else {
+            return Err("the click did not produce exactly one native command; the control may have expired".to_owned());
+        };
+        let operation = submission.operation.request();
+        if submission.initiator != self.mounted.mount()
+            || &operation.pin != pin
+            || operation.method != method
+            || operation.project != self.fixture.project()
+            || operation.target != control.record
+        {
+            return Err("the click produced a command for a different record or fixture".to_owned());
+        }
+        self.requests
+            .insert(operation.id, submission.operation.clone());
+        Ok(json!({
+            "id": operation.id,
+            "package": submission.origin.package,
+            "host": submission.origin.host,
+            "provider": operation.pin.provider,
+            "service": operation.pin.name,
+            "project": operation.project,
+            "command": operation.method,
+            "record": operation.target.id,
+            "expected": operation.target.revision,
+        }))
     }
 }
 

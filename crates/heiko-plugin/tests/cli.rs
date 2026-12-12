@@ -1148,3 +1148,154 @@ fn client_fixture_mount_loads_a_pinned_layout_without_its_provider() {
     assert!(text(&result).contains("mounted checklist"));
     assert!(text(&result).contains("isolated fixture guards"));
 }
+
+const PRESS_VIEW: &str = r#"
+local h = require("heiko")
+local ui = h.ui
+local tasks = h.services.tasks
+return ui.project_page {
+    id = "tasks", title = "Semantic controls",
+    body = tasks.list():each(function(task)
+        local button = ui.button("Finish", tasks.finish(task))
+        if task.id == "b" then
+            return ui.stack({ui.text("Wrapped"), button})
+        end
+        return button
+    end),
+}
+"#;
+
+const PRESS_SPEC: &str = r#"
+local t = require("heiko").test
+local tasks = t.service("tasks")
+local A = {id = "a", revision = "r4", title = "Same label", done = false}
+local B = {id = "b", revision = "r7", title = "Same label", done = false}
+
+local function fails(run, message)
+    local ok, why = pcall(run)
+    assert(not ok, "an inaccessible control produced a request")
+    assert(string.find(tostring(why), message, 1, true) ~= nil, tostring(why))
+end
+
+local function fixture(app, reverse)
+    return t.mount(app, {project = "garden", records = {[tasks] = {A, B}}, reverse = reverse})
+end
+
+t.screen("semantic press finds the exact row without delivering", function(app)
+    app:phone()
+    for _, reverse in ipairs({true, false}) do
+        local page = fixture(app, reverse)
+        local request = page:press(tasks.finish, "b")
+        assert(#request.id == 36)
+        t.equal(request.provider, "garden-records")
+        t.equal(request.service, "garden-records.tasks")
+        t.equal(request.host, "test-host")
+        t.equal(request.project, "garden")
+        t.equal(request.command, "finish")
+        t.equal(request.record, "b")
+        t.equal(request.expected, "r7")
+        t.equal(page:record(tasks, "a"), A)
+        t.equal(page:record(tasks, "b"), B)
+        fails(function() page:press(tasks.finish, "b") end, "disabled")
+        fails(function() page:press(tasks.finish, "missing") end, "no live control")
+        fails(function() page:press(tasks.finsh, "b") end, "not imported")
+    end
+end)
+
+t.screen("semantic press refuses covered and expired controls", function(app)
+    app:phone()
+    local page = fixture(app, false)
+    app:key("ctrl+k")
+    fails(function() page:press(tasks.finish, "b") end, "covers the control")
+    app:key("escape")
+    t.equal(page:press(tasks.finish, "b").expected, "r7")
+    local second = fixture(app, true)
+    fails(function() page:press(tasks.finish, "a") end, "mount expired")
+    t.equal(second:press(tasks.finish, "a").expected, "r4")
+end)
+"#;
+
+#[test]
+fn client_semantic_press_uses_native_bindings_across_labels_and_layouts() {
+    let dir = tempfile::tempdir().unwrap();
+    let fixture = checklist_source();
+    for name in ["provider", "layout"] {
+        let package = dir.path().join(name);
+        copy(&fixture.join(name), &package);
+        if name == "layout" {
+            checklist_pin(&fixture.join("provider"), &package);
+        }
+        let view = if name == "layout" {
+            PRESS_VIEW
+                .replace("\"Finish\"", "\"Archive\"")
+                .replace("ui.stack", "ui.row")
+        } else {
+            PRESS_VIEW.to_owned()
+        };
+        fs::write(package.join("src/client.luau"), view).unwrap();
+        fs::create_dir_all(package.join("tests")).unwrap();
+        fs::write(package.join("tests/press.luau"), PRESS_SPEC).unwrap();
+        let result = heiko_plugin(
+            &["test", package.to_str().unwrap(), "--verbose"],
+            &source(),
+        );
+        assert!(result.status.success(), "{}", text(&result));
+        assert!(text(&result).contains("semantic press finds the exact row"));
+        assert!(
+            text(&result).contains(
+                "semantic press refuses covered and expired controls"
+            )
+        );
+    }
+}
+
+#[test]
+fn client_semantic_press_rejects_ambiguous_controls_and_retargeted_rows() {
+    let dir = tempfile::tempdir().unwrap();
+    let package = dir.path().join("provider");
+    copy(&checklist_source().join("provider"), &package);
+    let two = PRESS_VIEW.replace(
+        r#"local button = ui.button("Finish", tasks.finish(task))"#,
+        r#"local button = ui.row({
+            ui.button("Finish", tasks.finish(task), "first"),
+            ui.button("Finish", tasks.finish(task), "second"),
+        })"#,
+    );
+    fs::write(package.join("src/client.luau"), &two).unwrap();
+    fs::create_dir_all(package.join("tests")).unwrap();
+    fs::write(package.join("tests/press.luau"), r#"
+local t = require("heiko").test
+local tasks = t.service("tasks")
+t.screen("disambiguate a native control", function(app)
+    local page = t.mount(app, {project = "garden", records = {[tasks] = {
+        {id = "a", revision = "r4", title = "Same", done = false},
+        {id = "b", revision = "r7", title = "Same", done = false},
+    }}})
+    local ok, why = pcall(function() page:press(tasks.finish, "b") end)
+    assert(not ok and string.find(tostring(why), "multiple matching controls", 1, true), tostring(why))
+    t.equal(page:press(tasks.finish, "b", {instance = "second"}).expected, "r7")
+end)
+"#).unwrap();
+    let selected = package.to_str().unwrap();
+    let good = heiko_plugin(&["test", selected, "--verbose"], &source());
+    assert!(good.status.success(), "{}", text(&good));
+
+    let negative = two
+        .replace(
+            "return ui.project_page",
+            "local first = nil\nreturn ui.project_page",
+        )
+        .replace(
+            "local button = ui.row({",
+            "first = first or task\nlocal button = ui.row({",
+        )
+        .replace("tasks.finish(task)", "tasks.finish(first)");
+    fs::write(package.join("src/client.luau"), negative).unwrap();
+    let bad = heiko_plugin(&["test", selected, "--verbose"], &source());
+    assert_eq!(bad.status.code(), Some(1), "{}", text(&bad));
+    assert!(
+        text(&bad).contains("row control uses a different row"),
+        "{}",
+        text(&bad)
+    );
+}

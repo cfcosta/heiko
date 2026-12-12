@@ -9,11 +9,13 @@ use heiko_ui_client::{
     ContributionId,
     PackageId,
     RecordId,
+    RecordRef,
     activation::{Dispatcher, Effect, Event, Proposal, Source, Target},
     binding::{Handle, LocalControl, MountId, Owner, Registry},
     operation::{Frozen, OperationId, SubmittedFields},
     plan::NodeKey,
     read::{QueryKey, ReadState},
+    resolve::PublicPin,
     route::PageAddress,
 };
 use heiko_ui_client_luau::{
@@ -47,6 +49,19 @@ struct Live {
     frame: Option<Frame>,
     bindings: Registry<Target>,
     dispatcher: Dispatcher,
+}
+
+pub struct SemanticControl {
+    pub key: String,
+    pub record: RecordRef,
+}
+
+#[derive(Debug)]
+pub enum ControlError {
+    Missing,
+    Ambiguous,
+    Disabled,
+    Expired,
 }
 
 impl Mounted {
@@ -158,6 +173,47 @@ impl Mounted {
             .bindings
             .control_key(self.mount, &local)
             .map(|key| control_id(&key))
+    }
+
+    pub fn resolve_control(
+        &self,
+        pin: &PublicPin,
+        command: &str,
+        record: &RecordId,
+        instance: Option<&str>,
+    ) -> Result<SemanticControl, ControlError> {
+        let live = self.live.lock().expect("mounted project page");
+        let frame = live.frame.as_ref().ok_or(ControlError::Missing)?;
+        let mut matching = frame.targets.iter().filter(|(control, row)| {
+            &row.pin == pin
+                && row.command == command
+                && &row.record.id == record
+                && instance.is_none_or(|key| key == control.key.0)
+        });
+        let (control, row) = matching.next().ok_or(ControlError::Missing)?;
+        if matching.next().is_some() {
+            return Err(ControlError::Ambiguous);
+        }
+        let handle = live
+            .bindings
+            .handle(self.mount, control)
+            .ok_or(ControlError::Expired)?;
+        let Some(Target::Direct(Effect::Service(proposal))) =
+            live.bindings.resolve(&self.owner, handle)
+        else {
+            return Err(ControlError::Expired);
+        };
+        if live.dispatcher.is_pending(proposal) {
+            return Err(ControlError::Disabled);
+        }
+        let identity = live
+            .bindings
+            .control_key(self.mount, control)
+            .ok_or(ControlError::Expired)?;
+        Ok(SemanticControl {
+            key: control_id(&identity),
+            record: row.record.clone(),
+        })
     }
 
     fn draw(self: &Arc<Self>, compact: bool) -> El {
