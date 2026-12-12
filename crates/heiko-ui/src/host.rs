@@ -328,9 +328,8 @@ pub struct Host {
     /// The runs found cut off as this host started.
     interrupted: Vec<String>,
     mirrored: Option<crate::mirror::Mirrored>,
-    /// The launch requests ([`WorkspaceEvent::NewRun::request`]) being
-    /// started or started, so the same launch sent again starts no
-    /// second run (issue #102).
+    /// The New Run and Fork requests the host has seen. A repeated request
+    /// cannot start a second run.
     launch_requests: Mutex<HashSet<String>>,
     /// Serializes local additions through inspection, setup, and catalog save.
     adding_local_repo: tokio::sync::Mutex<()>,

@@ -4673,22 +4673,52 @@ fn fork_turn_checkpoint_property() {
         state.navigate_workspace(Route::Run(run_id.clone()));
         state.take_workspace_events();
 
-        // Targeted turn fork carries exact turn.
         state.apply(ShellAction::ForkActiveRunAt(turn));
         let targeted = state.take_workspace_events();
-        assert!(targeted.iter().any(|ev| matches!(
-            ev,
-            WorkspaceEvent::Fork { run, turn: Some(t), .. }
-                if run == &run_id && *t == turn
-        )));
+        let [
+            WorkspaceEvent::Fork {
+                run,
+                turn: Some(target_turn),
+                request: Some(request),
+                ..
+            },
+        ] = targeted.as_slice()
+        else {
+            panic!("expected one targeted Fork, got {targeted:?}");
+        };
+        assert_eq!(run, &run_id);
+        assert_eq!(*target_turn, turn);
 
-        // Latest-fork shortcut still sends turn: None.
+        // Both entry points share the pending request.
+        state.apply(ShellAction::ForkActiveRun);
+        state.apply(ShellAction::ForkActiveRunAt(turn + 1));
+        assert!(state.take_workspace_events().is_empty());
+
+        let child = AgentRunId("requested-child".into());
+        let mut view = RunView::new(child, "Child", "coder", "gpt-5.4");
+        view.fork_request = Some(request.clone());
+        state.apply_host_update(&HostUpdate::Run(Box::new(view)), 2);
+        state.navigate_workspace(Route::Run(run_id.clone()));
+        state.take_workspace_events();
+
+        // After completion, a deliberate empty fork of the latest turn works.
         state.apply(ShellAction::ForkActiveRun);
         let latest = state.take_workspace_events();
-        assert!(latest.iter().any(|ev| matches!(
-            ev,
-            WorkspaceEvent::Fork { run, turn: None, .. } if run == &run_id
-        )));
+        let [
+            WorkspaceEvent::Fork {
+                run,
+                turn: None,
+                request: Some(latest_request),
+                prompt,
+                ..
+            },
+        ] = latest.as_slice()
+        else {
+            panic!("expected one latest-turn Fork, got {latest:?}");
+        };
+        assert_eq!(run, &run_id);
+        assert_ne!(latest_request, request);
+        assert!(prompt.is_empty());
     });
 }
 

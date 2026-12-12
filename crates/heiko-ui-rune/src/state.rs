@@ -1558,6 +1558,19 @@ impl RuneShellState {
         }
     }
 
+    pub(crate) fn fork_action_status(
+        &self,
+        source: &str,
+    ) -> Option<&'static str> {
+        self.forks.get(source).map(|intent| {
+            if intent.error.is_some() {
+                "Fork failed"
+            } else {
+                "Forking…"
+            }
+        })
+    }
+
     fn fork_active_run(&mut self, turn: Option<u32>) {
         let prompt = self.composer.text.trim().to_owned();
         if self.workspace_backed {

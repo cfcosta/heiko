@@ -373,13 +373,25 @@ fn breadcrumb_bar(s: &RuneShellState, t: &Theme) -> El {
     }
 
     if is_run {
-        actions.push(
-            top_bar_action("btn-fork", "Fork", t.text_soft, t).on_press(
-                |state: &mut RuneShellState| {
-                    state.apply(ShellAction::ForkActiveRun);
-                },
-            ),
-        );
+        let fork_status =
+            s.active_run().and_then(|run| s.fork_action_status(&run.id));
+        let mut fork = top_bar_action(
+            "btn-fork",
+            fork_status.unwrap_or("Fork"),
+            if fork_status.is_some() {
+                t.dim
+            } else {
+                t.text_soft
+            },
+            t,
+        )
+        .disabled(fork_status.is_some());
+        if fork_status.is_none() {
+            fork = fork.on_press(|state: &mut RuneShellState| {
+                state.apply(ShellAction::ForkActiveRun);
+            });
+        }
+        actions.push(fork);
         if s.can_cancel_active_run() {
             let pending = s.is_cancelling_active_run();
             let mut cancel = top_bar_action(

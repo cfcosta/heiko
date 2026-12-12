@@ -2593,7 +2593,11 @@ fn workspace_run_screen(
             }
             Item::TurnEnd { turn } => {
                 let turn_num = *turn;
-                feed_items.push(render_turn_checkpoint(turn_num, t));
+                feed_items.push(render_turn_checkpoint(
+                    turn_num,
+                    s.fork_action_status(run.id.0.as_ref()),
+                    t,
+                ));
             }
             _ => {}
         }
@@ -2756,27 +2760,35 @@ fn workspace_run_screen(
 
 /// A finished turn as one spine row (ADR 0074: every row the same): the
 /// checkpoint it left, and the action that forks the run there.
-fn render_turn_checkpoint(turn: u32, t: &Theme) -> El {
-    let fork = row()
+fn render_turn_checkpoint(
+    turn: u32,
+    fork_status: Option<&str>,
+    t: &Theme,
+) -> El {
+    let available = fork_status.is_none();
+    let mut fork = row()
         .key(format!("fork-turn-{turn}"))
         .role("button")
         .label(format!("Fork from turn {turn}"))
-        .focusable(true)
+        .focusable(available)
+        .disabled(!available)
         .center_y()
         .gap(sp(1.0))
         .px(sp(2.0))
         .py(sp(0.75))
         .radius(radius::CONTROL)
-        .cursor(Cursor::Pointer)
-        .hover_fill(t.card)
-        .on_press(move |state: &mut RuneShellState| {
-            state.apply(ShellAction::ForkActiveRunAt(turn));
-        })
         .child(
-            text("Fork here")
+            text(fork_status.unwrap_or("Fork here"))
                 .font(text_style(Type::CAPTION))
-                .color(t.text_soft),
+                .color(if available { t.text_soft } else { t.dim }),
         );
+    if available {
+        fork = fork.cursor(Cursor::Pointer).hover_fill(t.card).on_press(
+            move |state: &mut RuneShellState| {
+                state.apply(ShellAction::ForkActiveRunAt(turn));
+            },
+        );
+    }
     let says = text(format!("Turn {turn} ended"))
         .font(text_style(Type::CAPTION))
         .color(t.dim)

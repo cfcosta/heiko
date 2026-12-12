@@ -1640,6 +1640,11 @@ fn handle_workspace_event(
             model,
             images,
         } => {
+            if let Some(request) = request
+                && !handler.claim_launch(request)
+            {
+                return;
+            }
             let job_prompt = Prompt::new(prompt).images(images.clone());
             let (run, turn, model) = (run.clone(), *turn, model.clone());
             let failed_request = request.clone();
@@ -2922,19 +2927,19 @@ mod tests {
             host: Arc::downgrade(&host),
         };
         let request = "fork-from-missing-run";
-        handle_workspace_event(
-            &host,
-            WorkspaceEvent::Fork {
-                run: RunId("missing".into()),
-                turn: Some(2),
-                request: Some(request.into()),
-                prompt: "preserve this".into(),
-                model: ModelChoice::default(),
-                images: Vec::new(),
-            },
-            &out,
-            None,
-        );
+        let event = WorkspaceEvent::Fork {
+            run: RunId("missing".into()),
+            turn: Some(2),
+            request: Some(request.into()),
+            prompt: "preserve this".into(),
+            model: ModelChoice::default(),
+            images: Vec::new(),
+        };
+        let jobs = || host.jobs.load(std::sync::atomic::Ordering::SeqCst);
+        let before = jobs();
+        handle_workspace_event(&host, event.clone(), &out, None);
+        handle_workspace_event(&host, event.clone(), &out, None);
+        assert_eq!(jobs(), before + 1, "one host job for the request");
         let received = host.runtime.block_on(async {
             tokio::time::timeout(std::time::Duration::from_secs(5), rx.recv())
                 .await
@@ -2945,6 +2950,9 @@ mod tests {
             Some((HostOut::Update(HostUpdate::LaunchFailed { request: id, error }), _))
                 if id == request && !error.is_empty()
         ));
+        let before = jobs();
+        handle_workspace_event(&host, event, &out, None);
+        assert_eq!(jobs(), before, "a rejected request is already answered");
         assert!(rx.try_recv().is_err());
     }
 

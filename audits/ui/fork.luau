@@ -106,3 +106,69 @@ t.screen("#151 a repeated Fork cannot replace the first request", function(app)
 	answer(app, x)
 	app:assert_route('Run(RunId("newfork"))')
 end)
+
+t.screen_machine("#151 empty and nonempty Fork requests stay single across repeated activation", {
+	init = function(draw, app)
+		app:desktop()
+		app:open("run")
+		local prompt = draw(t.gen.sampled_from({ "", "inspect index" }))
+		if prompt ~= "" then
+			click(app, "composer-input")
+			app:type(prompt)
+		end
+		app:take_events()
+		click(app, "btn-fork")
+		local request
+		for _, event in ipairs(app:take_events()) do
+			if event.Fork then
+				t.equal(request, nil)
+				request = event.Fork
+			end
+		end
+		t.equal(request.prompt, prompt)
+		return { app = app, request = request, phase = "pending" }
+	end,
+	steps = 8,
+	rules = {
+		repeat_click = function(m)
+			t.assume(m.phase == "pending")
+			t.equal(pcall(function() m.app:assert_hittable("btn-fork") end), false)
+			m.app:assert_text("Forking")
+			t.equal(#m.app:take_events(), 0)
+		end,
+		resize = function(m, draw)
+			m.app:resize(draw(t.gen.sampled_from({ 1140, 1440 })), 900)
+		end,
+		peer = function(m)
+			t.assume(m.phase == "pending")
+			m.app:seed_run({
+				id = "peer-fork", title = "peer", forked_from = m.request.run,
+				request = "peer-request", project = "heiko-agent", prompt = m.request.prompt,
+			})
+			m.app:assert_route('Run(RunId("retry-after"))')
+		end,
+		fail = function(m)
+			t.assume(m.phase == "pending")
+			m.app:host_update({ LaunchFailed = { request = m.request.request, error = "offline" } })
+			m.app:assert_text("offline")
+			m.phase = "failed"
+		end,
+		retry = function(m)
+			t.assume(m.phase == "failed")
+			click(m.app, "fork-retry-btn")
+			local events = m.app:take_events()
+			t.equal(#events, 1)
+			local request = events[1].Fork
+			t.equal(request.prompt, m.request.prompt)
+			t.equal(request.request == m.request.request, false)
+			m.request = request
+			m.phase = "pending"
+		end,
+		succeed = function(m)
+			t.assume(m.phase == "pending")
+			answer(m.app, m.request)
+			m.app:assert_route('Run(RunId("newfork"))')
+			m.phase = "done"
+		end,
+	},
+})
