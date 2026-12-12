@@ -436,6 +436,106 @@ t.case("store.transact handles tx.delete before tx.get and errors when attempts 
 	t.equal(string.find(tostring(err), "conflicted after 2 attempts", 1, true) ~= nil, true, tostring(err))
 end)
 
+-- Found by the issues' store model: the person confirmed a move as a
+-- run deleted its issue. The confirm listed the moves, the delete went
+-- in, and the confirm then found no issue for the move it had listed:
+-- it failed with "there is no issue", a store that never was.
+t.case("store.transact runs again, rather than fail, when what it read changed under it", function()
+	local shared = {
+		["issue/is-a"] = { id = "is-a" },
+		["move/is-a"] = { id = "mv-1", issue = "is-a" },
+	}
+	local run = t.run({ store = shared })
+	local attempts = 0
+	local got = run:call(function()
+		return heiko.store.transact(function(tx)
+			attempts += 1
+			local moves = tx.list("move/")
+			if attempts == 1 then
+				-- Another hook deletes the issue, and its move with it.
+				shared["issue/is-a"] = nil
+				shared["move/is-a"] = nil
+			end
+			if #moves == 0 then
+				return "no move"
+			end
+			if tx.get("issue/" .. moves[1].value.issue) == nil then
+				error("there is no issue " .. moves[1].value.issue, 0)
+			end
+			return "confirmed"
+		end)
+	end)
+	t.equal(got, "no move")
+	t.equal(attempts, 2)
+
+	-- An error from reads that still hold is the transaction's own.
+	local ok, err = pcall(function()
+		run:call(function()
+			return heiko.store.transact(function(tx)
+				tx.get("issue/is-a")
+				error("there is no issue is-a", 0)
+			end)
+		end)
+	end)
+	t.equal(ok, false)
+	t.equal(string.find(tostring(err), "there is no issue is-a", 1, true) ~= nil, true, tostring(err))
+end)
+
+-- Another hook keeps `pair/a` and `pair/b` equal, writing both between
+-- any two of a transaction's reads: whatever the transaction gives, a
+-- value, an error or a write, comes from a store where they are equal.
+t.property("store.transact only ever answers from a store that was", function(draw)
+	local shared = { ["pair/a"] = 0, ["pair/b"] = 0 }
+	local run = t.run({ store = shared })
+	local reads = draw(g.lists(g.sampled_from({ "a", "b", "list" }), { min = 2, max = 6 }))
+	local at = draw(g.integers({ min = 1, max = #reads }))
+	local writes = draw(g.booleans())
+	local raises = draw(g.booleans())
+	local attempts = 0
+	local ok, got = pcall(function()
+		return run:call(function()
+			return heiko.store.transact(function(tx)
+				attempts += 1
+				local seen = {}
+				for i, read in ipairs(reads) do
+					if attempts == 1 and i == at then
+						shared["pair/a"] += 1
+						shared["pair/b"] += 1
+					end
+					if read == "list" then
+						for _, entry in ipairs(tx.list("pair/")) do
+							seen[entry.key] = entry.value
+						end
+					else
+						seen["pair/" .. read] = tx.get("pair/" .. read)
+					end
+				end
+				local a, b = seen["pair/a"], seen["pair/b"]
+				if a ~= nil and b ~= nil and a ~= b then
+					error("torn: " .. a .. " and " .. b, 0)
+				end
+				local n = a or b
+				if raises then
+					error("refused at " .. n, 0)
+				end
+				if writes then
+					tx.put("pair/a", n + 10)
+					tx.put("pair/b", n + 10)
+				end
+				return n
+			end)
+		end)
+	end)
+	if raises then
+		t.equal(ok, false)
+		t.equal(tostring(got), "refused at 1")
+	else
+		t.equal(ok, true, tostring(got))
+		t.equal(got, 1)
+	end
+	t.equal(shared["pair/a"], shared["pair/b"])
+end, { cases = 80 })
+
 t.hooks("concurrent store.bump calls are linearizable under interleaving", {
 	run = {
 		decide = {

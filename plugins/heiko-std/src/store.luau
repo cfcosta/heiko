@@ -53,11 +53,22 @@ local function awaited(commands)
 	-- recorded in `expect` (by deep copy, so in-place edits never corrupt
 	-- expectations) and `tx.list(prefix)` merges buffered writes/deletes.
 	-- Concurrent writes retry `fn` cleanly (up to `opts.attempts`, default 8).
+	-- Each read waits for its own answer, so another hook may write between
+	-- two of them: what `fn` gives, an error or a value with nothing to
+	-- write, counts only while every key it read still holds what it read.
+	-- Otherwise `fn` saw a store that never was, and runs again.
 	-- Never run external side effects (`cmd.allow`, `cmd.chats.*`, `cmd.http`,
 	-- etc.) inside `fn`.
 	function store.transact(fn, opts)
 		local attempts = (opts and opts.attempts) or 8
 		local copy = heiko.values.copy
+		-- Whether every key read still holds what it read.
+		local function still(expect)
+			if next(expect) == nil then
+				return true
+			end
+			return store.commit({ expect = expect })
+		end
 		for _ = 1, attempts do
 			local expect, pending, deleted, listed_cache = {}, {}, {}, {}
 			local tx = {}
@@ -133,10 +144,21 @@ local function awaited(commands)
 				tx.put(key, next_val)
 				return next_val
 			end
-			local results = table.pack(fn(tx))
+			local ok, results = pcall(function()
+				return table.pack(fn(tx))
+			end)
+			if not ok then
+				if still(expect) then
+					error(results, 0)
+				end
+				continue
+			end
 			local has_write = next(pending) ~= nil or next(deleted) ~= nil
 			if not has_write then
-				return table.unpack(results, 1, results.n)
+				if still(expect) then
+					return table.unpack(results, 1, results.n)
+				end
+				continue
 			end
 			local del = array({})
 			for key in pairs(deleted) do
