@@ -10,12 +10,12 @@ use heiko_ui_kit_rune::{
 use heiko_ui_state::{
     plugins::registry,
     route::Route,
-    setup::SetupStep,
     workspace::WorkspaceEvent,
 };
 use rune::{Cursor, El, col, row, text};
 
 use crate::{
+    plugins::plugin_setup_meta,
     screens::page_shell,
     state::{PluginEntry, RuneShellState, ShellAction, ShellLayout},
 };
@@ -186,10 +186,8 @@ pub(crate) fn repositories_screen(
         pieces::btn("Add a repository", BtnKind::Secondary, BtnSize::Base, t)
             .key("add-repository")
             .on_press(|state: &mut RuneShellState| {
-                state.update_workspace(|ws| {
-                    let events = ws.start_setup(SetupStep::Repos);
-                    ((), events)
-                });
+                let steps = plugin_setup_meta(state);
+                state.update_workspace(|ws| ((), ws.pick_repos(&steps)));
             });
     rows = rows.child(row().w_full().justify_end().child(add_btn));
 

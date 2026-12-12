@@ -172,9 +172,7 @@ pub fn decode_down(down: Down) -> Result<Vec<HostUpdate>, String> {
             );
             error.to_string()
         })?;
-        if !matches!(update, HostUpdate::Setup(_)) {
-            decoded.push(update);
-        }
+        decoded.push(update);
     }
     Ok(decoded)
 }

@@ -1116,8 +1116,18 @@ fn handle_workspace_event(
                     }
                     other => other.clone(),
                 };
+                let existing_project = match into {
+                    AddTo::Project(project) => Some(project),
+                    _ => None,
+                };
                 for name in &repos {
-                    clone_into_heiko(&host, name, &target, &out);
+                    clone_into_heiko(
+                        &host,
+                        name,
+                        &target,
+                        existing_project.clone(),
+                        &out,
+                    );
                 }
             });
         }

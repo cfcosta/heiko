@@ -131,3 +131,73 @@ for _, mode in ipairs({ "desktop", "phone" }) do
 		t.equal(app:take_events(), { { MoveRepo = { repo = "heiko-agent", project = "homelab" } } })
 	end)
 end
+
+for _, mode in ipairs({ "desktop", "phone" }) do
+	t.screen(mode .. " clone and retry use the selected project ID", function(app)
+		app[mode](app)
+		app:open("repositories")
+		app:seed_catalog({
+			pull_requests = true,
+			projects = { { id = "project-7", name = "Acme team" } },
+		})
+		app:take_events()
+		app:click("add-repository")
+		app:assert_route("Setup(Repos)")
+		t.equal(app:take_events(), { "RefreshRepos" })
+		app:click("setup-cancel")
+		app:assert_route("Repositories")
+		app:click("add-repository")
+		app:host_update({ Setup = { Repos = {
+			{ name = "team/lib", description = "Library", branch = "main", selected = true },
+		} } })
+		app:take_events()
+		app:click("clone")
+		local expected = { { CloneRepos = { repos = { "team/lib" }, into = { Project = "project-7" } } } }
+		t.equal(app:take_events(), expected)
+		app:host_update({ Setup = { CloneForProject = {
+			project = "project-8", clone = { name = "team/lib", state = "Ready" },
+		} } })
+		app:assert_route("Setup(Repos)")
+		app:host_update({ Setup = { CloneForProject = {
+			project = "project-7", clone = { name = "team/lib", state = { Failed = "Offline" } },
+		} } })
+		app:assert_text("Offline")
+		app:click("clone-retry-0")
+		t.equal(app:take_events(), expected)
+		app:host_update({ Repo = {
+			project = { id = "project-7", name = "Acme team", repos = { "repo-123" } },
+			repo = { id = "repo-123", project = "project-7", name = "lib", path = "/mock/lib" },
+		} })
+		app:host_update({ Setup = { CloneForProject = {
+			project = "project-7", clone = { name = "team/lib", state = "Ready", id = "repo-123" },
+		} } })
+		app:assert_route("Repositories")
+		app:assert_hittable("repo-lib")
+	end)
+end
+
+t.screen("canceling the repository picker without a forge session returns to Repositories", function(app)
+	app:desktop()
+	app:open("repositories")
+	app:seed_catalog({ pull_requests = false, projects = { { id = "team" } } })
+	app:click("add-repository")
+	app:assert_route("Setup(Repos)")
+	app:click("setup-cancel")
+	app:assert_route("Repositories")
+end)
+
+t.screen("removed clone destination cannot become a new project", function(app)
+	app:desktop()
+	app:open("repositories")
+	app:seed_catalog({ pull_requests = true, projects = { { id = "project-7" } } })
+	app:click("add-repository")
+	app:host_update({ Setup = { Repos = {
+		{ name = "team/lib", description = "Library", branch = "main", selected = true },
+	} } })
+	app:seed_catalog({ pull_requests = true, projects = { { id = "project-8" } } })
+	app:take_events()
+	app:click("clone")
+	t.equal(#app:take_events(), 0)
+	app:click("setup-cancel")
+	app:assert_route("Repositories")
+end)

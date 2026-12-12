@@ -598,6 +598,8 @@ pub struct HeadlessWorkspace {
     pub setup_goal: Option<SetupGoal>,
     /// The project the repositories being added go into.
     pub adding_to: AddTo,
+    /// Progress of the current add-to-existing-project batch.
+    pub project_add_clones: Vec<RepoClone>,
     pub pairing: Pairing,
     /// Each run's device-local presentation: here, the replies seen.
     run_ui: RunUiTable,
@@ -670,6 +672,7 @@ impl HeadlessWorkspace {
             setup_finished: false,
             setup_goal: None,
             adding_to: AddTo::New(String::new()),
+            project_add_clones: Vec::new(),
             pairing: Pairing::default(),
             run_ui: RunUiTable::default(),
             open_projects: HashSet::new(),
@@ -1184,6 +1187,26 @@ impl HeadlessWorkspace {
             out.close_run.into_iter().collect();
         self.ship.observe(update);
         match update {
+            HostUpdate::Setup(SetupUpdate::CloneForProject {
+                project,
+                clone,
+            }) => {
+                if self.adding_to == AddTo::Project(project.clone())
+                    && let Some(active) = self
+                        .project_add_clones
+                        .iter_mut()
+                        .find(|entry| entry.name == clone.name)
+                {
+                    *active = clone.clone();
+                    if self
+                        .project_add_clones
+                        .iter()
+                        .all(|entry| entry.state == CloneState::Ready)
+                    {
+                        events.extend(self.leave_setup());
+                    }
+                }
+            }
             HostUpdate::Setup(setup) => self.setup.update(setup.clone()),
             HostUpdate::Catalog(_) => {
                 // The query box starts from the store's sample, until
@@ -1726,6 +1749,12 @@ impl HeadlessWorkspace {
         }
         if !matches!(self.route, Route::Setup(_)) {
             self.setup_goal = None;
+            self.project_add_clones.clear();
+        } else if self.route == Route::Setup(SetupStep::Repos)
+            && self.setup_goal == Some(SetupGoal::Repos)
+            && matches!(self.adding_to, AddTo::Project(_))
+        {
+            events.push(self.retry_repos());
         }
         let pairing = matches!(
             self.route,
@@ -2206,6 +2235,12 @@ impl HeadlessWorkspace {
         plugin_steps: &[PluginSetupStep],
     ) -> Vec<WorkspaceEvent> {
         self.adding_to = into;
+        self.project_add_clones.clear();
+        if matches!(self.adding_to, AddTo::Project(_)) {
+            for repo in &mut self.setup.repos {
+                repo.selected = false;
+            }
+        }
         self.switcher_open = false;
         let first = plugin_steps
             .iter()
@@ -2235,6 +2270,11 @@ impl HeadlessWorkspace {
                 };
                 (!name.is_empty()).then(|| AddTo::New(name.to_owned()))
             }
+            AddTo::Project(id)
+                if !self.synced.catalog.is_listed_project(id) =>
+            {
+                None
+            }
             into => Some(into.clone()),
         }
     }
@@ -2252,14 +2292,23 @@ impl HeadlessWorkspace {
     /// Retries a single repository clone that failed during setup.
     pub fn retry_clone(&mut self, name: &str) -> Option<WorkspaceEvent> {
         let into = self.adding_into()?;
-        self.setup.update(SetupUpdate::Clone(RepoClone {
+        let retrying = RepoClone {
             name: name.to_owned(),
             state: CloneState::Cloning {
                 share: 0.0,
                 detail: "retrying".into(),
             },
             id: None,
-        }));
+        };
+        if matches!(into, AddTo::Project(_)) {
+            let clone = self.project_add_clones.iter_mut().find(|entry| {
+                entry.name == name
+                    && matches!(entry.state, CloneState::Failed(_))
+            })?;
+            *clone = retrying;
+        } else {
+            self.setup.update(SetupUpdate::Clone(retrying));
+        }
         Some(WorkspaceEvent::CloneRepos {
             repos: vec![name.to_owned()],
             into,
@@ -2283,6 +2332,23 @@ impl HeadlessWorkspace {
             .collect();
         if repos.is_empty() && !matches!(into, AddTo::New(_)) {
             return Vec::new();
+        }
+        if matches!(into, AddTo::Project(_)) {
+            if !self.project_add_clones.is_empty() {
+                return Vec::new();
+            }
+            self.project_add_clones = repos
+                .iter()
+                .map(|name| RepoClone {
+                    name: name.clone(),
+                    state: CloneState::Cloning {
+                        share: 0.0,
+                        detail: "starting".into(),
+                    },
+                    id: None,
+                })
+                .collect();
+            return vec![WorkspaceEvent::CloneRepos { repos, into }];
         }
         for name in &repos {
             if !self.setup.clones.iter().any(|clone| &clone.name == name) {

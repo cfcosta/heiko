@@ -934,22 +934,15 @@ impl MirrorReactor {
     }
 }
 
-/// What phones are sent of `update`: all but onboarding, which stays
-/// on the computer, and what plugins only the computer may reach keep
-/// (`HostUpdate::for_phones`).
+/// What phones are sent of `update`, after removing computer-only
+/// data (`HostUpdate::for_phones`).
 pub fn to_phones(update: &HostUpdate) -> Option<Vec<u8>> {
-    if matches!(update, HostUpdate::Setup(_)) {
-        return None;
-    }
     to_phones_owned(update.clone())
 }
 
 /// Owned counterpart to [`to_phones`], avoiding an extra clone when the caller
 /// already holds an owned [`HostUpdate`] (such as `snapshot`).
 pub fn to_phones_owned(update: HostUpdate) -> Option<Vec<u8>> {
-    if matches!(update, HostUpdate::Setup(_)) {
-        return None;
-    }
     canonical::encode_wire(&update.for_phones()?)
         .inspect_err(|error| {
             eprintln!("heiko-ui: cannot send an update: {error}")
@@ -964,6 +957,11 @@ pub fn transient(update: &HostUpdate) -> bool {
     matches!(
         update,
         HostUpdate::Picture { .. }
+            | HostUpdate::Setup(
+                crate::setup::SetupUpdate::ReposLoading
+                    | crate::setup::SetupUpdate::Repos(_)
+                    | crate::setup::SetupUpdate::ReposFailed(_)
+            )
             | HostUpdate::PluginReply { .. }
             | HostUpdate::PluginFetched { .. }
             | HostUpdate::Views { .. }
@@ -1012,6 +1010,62 @@ mod tests {
     use heiko_crdt::dot::{Dot, DotContext, ReplicaId};
 
     use super::*;
+
+    #[test]
+    fn paired_phone_receives_repo_choices_and_targeted_clone_progress() {
+        use heiko_remote::wire::Down;
+        use heiko_ui_state::remote::machine::decode_down;
+
+        use crate::setup::{CloneState, RepoChoice, RepoClone, SetupUpdate};
+
+        let choice = RepoChoice {
+            name: "example/lib".into(),
+            description: "Library".into(),
+            branch: "main".into(),
+            selected: false,
+            pushed_at: String::new(),
+            remote: Some("https://forge.example/example/lib".into()),
+        };
+        let list = HostUpdate::Setup(SetupUpdate::Repos(vec![choice.clone()]));
+        assert!(transient(&list));
+        let delivered = decode_down(Down::Transient {
+            body: canonical::bytes::ByteBuf(to_phones(&list).unwrap()),
+        })
+        .unwrap();
+        let [HostUpdate::Setup(SetupUpdate::Repos(repos))] =
+            delivered.as_slice()
+        else {
+            panic!("expected forge repository choices: {delivered:?}")
+        };
+        assert_eq!(
+            repos,
+            &[RepoChoice {
+                remote: None,
+                ..choice
+            }]
+        );
+
+        let clone = RepoClone {
+            name: "example/lib".into(),
+            state: CloneState::Ready,
+            id: None,
+        };
+        assert!(
+            to_phones(&HostUpdate::Setup(SetupUpdate::Clone(clone.clone())))
+                .is_none()
+        );
+        let scoped = HostUpdate::Setup(SetupUpdate::CloneForProject {
+            project: "project-7".into(),
+            clone,
+        });
+        assert!(!transient(&scoped));
+        let delivered = decode_down(Down::Message {
+            seq: 1,
+            body: canonical::bytes::ByteBuf(to_phones(&scoped).unwrap()),
+        })
+        .unwrap();
+        assert_eq!(delivered, vec![scoped]);
+    }
 
     /// Regression for #65: `MirrorReactor::heartbeat_feeds` must advertise
     /// each paired device's actual executed-intent frontier without leaking

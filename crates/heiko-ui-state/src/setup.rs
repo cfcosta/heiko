@@ -204,6 +204,11 @@ pub enum SetupUpdate {
     /// Fetching the forge's repositories failed.
     ReposFailed(String),
     Clone(RepoClone),
+    /// A clone requested for a project that already exists.
+    CloneForProject {
+        project: heiko_ui_plugin::ProjectId,
+        clone: RepoClone,
+    },
 }
 
 impl Setup {
@@ -245,6 +250,7 @@ impl Setup {
                     None => self.clones.push(clone),
                 }
             }
+            SetupUpdate::CloneForProject { .. } => {}
         }
     }
 
@@ -352,6 +358,62 @@ mod tests {
             pushed_at: String::new(),
             remote: None,
         }
+    }
+
+    #[test]
+    fn existing_project_picker_preserves_the_destination_through_forge_sign_in()
+    {
+        use crate::{
+            catalog::{Catalog, Project},
+            route::Route,
+            update::HostUpdate,
+            workspace::{
+                AddTo,
+                WorkspaceEvent,
+                headless::{HeadlessWorkspace, PluginSetupStep},
+            },
+        };
+
+        let mut ws = HeadlessWorkspace::new(
+            heiko_crdt::dot::ReplicaId::from_bytes([7; 16]),
+        );
+        ws.apply(
+            &HostUpdate::Catalog(Box::new(Catalog {
+                projects: vec![Project::new("project-7", "Example Team", [])],
+                ..Catalog::default()
+            })),
+            1,
+        );
+        ws.navigate(Route::Repositories);
+        let sign_in = SetupStep::Plugin {
+            plugin: "forge-test",
+            step: "sign-in",
+        };
+        let steps = [PluginSetupStep {
+            step: sign_in,
+            title: "Forge".into(),
+            at: SetupAt::BeforeRepositories,
+            disabled: false,
+        }];
+        assert!(ws.pick_repos(&steps).is_empty());
+        assert_eq!(ws.route(), &Route::Setup(sign_in));
+        ws.leave_setup();
+        assert_eq!(ws.route(), &Route::Repositories);
+
+        ws.pick_repos(&steps);
+        ws.synced.catalog.pull_requests = true;
+        assert_eq!(ws.forge_signed_in(&steps), [WorkspaceEvent::RefreshRepos]);
+        assert_eq!(ws.route(), &Route::Setup(SetupStep::Repos));
+        ws.setup
+            .update(SetupUpdate::Repos(vec![repo("team/lib", "Library")]));
+        ws.toggle_repo("team/lib");
+        assert_eq!(
+            ws.clone_selected(&steps),
+            [WorkspaceEvent::CloneRepos {
+                repos: vec!["team/lib".into()],
+                into: AddTo::Project("project-7".into()),
+            }]
+        );
     }
 
     /// The picker shows the first twenty matches and any picked one past

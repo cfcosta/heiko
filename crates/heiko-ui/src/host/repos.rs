@@ -384,14 +384,25 @@ pub(super) fn clone_into_heiko(
     host: &Arc<Host>,
     name: &str,
     into: &AddTo,
+    existing_project: Option<ProjectId>,
     out: &super::driver::OutTx,
 ) {
-    let report = |state| {
-        SetupUpdate::Clone(RepoClone {
-            name: name.to_owned(),
-            state,
-            id: None,
-        })
+    let report = {
+        let name = name.to_owned();
+        move |state, id| {
+            let clone = RepoClone {
+                name: name.clone(),
+                state,
+                id,
+            };
+            match &existing_project {
+                Some(project) => SetupUpdate::CloneForProject {
+                    project: project.clone(),
+                    clone,
+                },
+                None => SetupUpdate::Clone(clone),
+            }
+        }
     };
     let detail = match host.forge() {
         Some(forge) => format!("fetching from {}", forge.name()),
@@ -399,7 +410,10 @@ pub(super) fn clone_into_heiko(
     };
     super::driver::send_update(
         out,
-        HostUpdate::Setup(report(CloneState::Cloning { share: 0.3, detail })),
+        HostUpdate::Setup(report(
+            CloneState::Cloning { share: 0.3, detail },
+            None,
+        )),
     );
     let job = {
         let (name, into) = (name.to_owned(), into.clone());
@@ -409,7 +423,6 @@ pub(super) fn clone_into_heiko(
             anyhow::Ok((project, repo))
         })
     };
-    let name = name.to_owned();
     let out = out.clone();
     host.runtime.spawn(async move {
         let cloned = match job.await {
@@ -430,7 +443,7 @@ pub(super) fn clone_into_heiko(
             }
             Err(error) => (CloneState::Failed(error), None),
         };
-        let update = SetupUpdate::Clone(RepoClone { name, state, id });
+        let update = report(state, id);
         super::driver::send_update(&out, HostUpdate::Setup(update));
     });
 }
@@ -744,6 +757,12 @@ impl Host {
         let (name, id) = {
             let mut cat = self.catalog_state();
             let list = &mut cat.list;
+            if let AddTo::Project(project) = into {
+                anyhow::ensure!(
+                    list.lists(project),
+                    "The destination project is no longer listed"
+                );
+            }
             let name = list.list(&dir, into);
             if let Some(listed) = list.repo_mut(&name) {
                 listed.forge = Some(full_name.to_owned());
@@ -867,6 +886,12 @@ impl Host {
         full_name: &str,
         into: &AddTo,
     ) -> anyhow::Result<Repo> {
+        if let AddTo::Project(project) = into {
+            anyhow::ensure!(
+                self.catalog_state().list.lists(project),
+                "The destination project is no longer listed"
+            );
+        }
         let forge = self.forge().ok_or_else(no_forge)?;
         let remote = forge.remote(full_name).await?;
         let (owner, name) = full_name

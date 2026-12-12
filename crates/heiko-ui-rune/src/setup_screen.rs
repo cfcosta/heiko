@@ -20,7 +20,7 @@ use heiko_ui_kit_rune::{
 use heiko_ui_plugin::points::{LinkState, SetupAt, SetupView};
 use heiko_ui_state::{
     plugins::{Origin, registry},
-    setup::{CloneState, ReposState, SetupStep, Stage},
+    setup::{CloneState, RepoClone, ReposState, SetupStep, Stage},
     workspace::{AddTo, headless::FirstRunWait},
 };
 use rune::{
@@ -75,7 +75,7 @@ pub fn render_setup_shell(
         max_col_w.min((s.screen_width() - sp(12.0)).max(240.0))
     };
 
-    let body = match step {
+    let mut body = match step {
         SetupStep::Welcome => welcome(compact, t),
         SetupStep::Repos => repos(s, compact, t),
         SetupStep::Plugin { plugin, step: sub } => plugin_step(
@@ -90,6 +90,26 @@ pub fn render_setup_shell(
         ),
         SetupStep::Ready => ready(s, compact, t),
     };
+
+    if let Some(in_progress) = s.with_workspace(|ws| {
+        ws.setup_goal.map(|_| !ws.project_add_clones.is_empty())
+    }) {
+        let back = pieces::btn(
+            if in_progress { "Back to app" } else { "Cancel" },
+            BtnKind::Ghost,
+            btn_size(compact),
+            t,
+        )
+        .key("setup-cancel")
+        .on_press(|state: &mut RuneShellState| {
+            state.update_workspace(|ws| ((), ws.leave_setup()));
+        });
+        body = col()
+            .w_full()
+            .min_w(0.0)
+            .child(row().w_full().justify_end().child(back))
+            .child(body);
+    }
 
     let bar = if compact {
         phone_bar(step, &stages, titlebar_inset, t)
@@ -677,6 +697,16 @@ fn plugin_step(
 }
 
 fn repos(s: &RuneShellState, compact: bool, t: &Theme) -> El {
+    if let Some(clones) = s.with_workspace(|ws| {
+        (!ws.project_add_clones.is_empty())
+            .then(|| ws.project_add_clones.clone())
+    }) {
+        return col()
+            .w_full()
+            .min_w(0.0)
+            .child(headline("Add repositories", "Clone progress", compact, t))
+            .child(clone_progress(clones, t));
+    }
     let filter = s.setup_repo_filter.text().to_owned();
     let (
         shown,
@@ -704,7 +734,7 @@ fn repos(s: &RuneShellState, compact: bool, t: &Theme) -> El {
                 };
                 (!name.is_empty()).then(|| AddTo::New(name.to_owned()))
             }
-            other => Some(other.clone()),
+            _ => ws.adding_into(),
         };
         (shown, hidden, total, selected, rstate, adding, into)
     });
@@ -948,11 +978,8 @@ fn repos(s: &RuneShellState, compact: bool, t: &Theme) -> El {
     }
     list_col = list_col.child(repo_rows);
 
-    let needs_project_name =
-        matches!(adding_to, AddTo::New(_)) && into.is_none();
     let can_create_empty = matches!(into, Some(AddTo::New(_)));
-    let can_submit =
-        !needs_project_name && (selected_count > 0 || can_create_empty);
+    let can_submit = into.is_some() && (selected_count > 0 || can_create_empty);
     let action_label = match (&adding_to, selected_count) {
         (AddTo::New(_), 0) => "Create project".to_owned(),
         (AddTo::Project(_), 0) => "Add repositories".to_owned(),
@@ -1009,7 +1036,17 @@ fn repos(s: &RuneShellState, compact: bool, t: &Theme) -> El {
             t,
         ))
         .child(list_col)
-        .child(action_row(compact, vec![clone_btn, skip_btn]).mt(sp(5.0)))
+        .child(
+            action_row(
+                compact,
+                if matches!(adding_to, AddTo::Project(_)) {
+                    vec![clone_btn]
+                } else {
+                    vec![clone_btn, skip_btn]
+                },
+            )
+            .mt(sp(5.0)),
+        )
 }
 
 /// Starts the first run in the project being set up (issue #109): at
@@ -1039,6 +1076,93 @@ fn first_run_waiting(s: &RuneShellState) -> Option<String> {
     })
 }
 
+fn clone_progress(clones: Vec<RepoClone>, t: &Theme) -> El {
+    let mut clone_group = group("Cloning", None, t).mt(sp(8.0));
+    for (n, clone) in clones.into_iter().enumerate() {
+        let failed = matches!(clone.state, CloneState::Failed(_));
+        let (st, line, lit) = match &clone.state {
+            CloneState::Cloning { share, detail } => {
+                let clamped = share.clamp(0.0, 1.0);
+                let bars = (clamped * CLONE_BARS as f32).round() as usize;
+                let text_line = if detail.is_empty() {
+                    format!("{:.0}%", clamped * 100.0)
+                } else {
+                    detail.clone()
+                };
+                (
+                    State::Working,
+                    text_line,
+                    if clamped > 0.0 { bars.max(1) } else { 0 },
+                )
+            }
+            CloneState::Ready => (State::Met, String::new(), CLONE_BARS),
+            CloneState::Failed(err) => {
+                (State::Failing, err.clone(), CLONE_BARS)
+            }
+        };
+        let color = pieces::status_color(st, t);
+        let retry_name = clone.name.clone();
+        let mut top_line = row()
+            .w_full()
+            .min_w(0.0)
+            .center_y()
+            .gap(sp(2.0))
+            .child(pieces::status_icon(st, t))
+            .child(
+                text(&clone.name)
+                    .font(text_style_weighted(Type::BODY, Weight::SEMIBOLD))
+                    .color(t.text)
+                    .truncate()
+                    .grow(1.0)
+                    .min_w(0.0),
+            )
+            .child(
+                text(&line)
+                    .font(text_style(Type::NUM))
+                    .color(if failed { t.red } else { t.dim })
+                    .max_w(170.0)
+                    .wrap(),
+            );
+        if failed {
+            top_line = top_line.child(
+                pieces::btn(
+                    "Retry clone",
+                    BtnKind::Secondary,
+                    BtnSize::Small,
+                    t,
+                )
+                .key(format!("clone-retry-{n}"))
+                .on_press(move |state: &mut RuneShellState| {
+                    state.update_workspace(|ws| {
+                        let ev = ws.retry_clone(&retry_name);
+                        ((), ev.into_iter().collect())
+                    });
+                }),
+            );
+        }
+        let bar_cells: Vec<El> = (0..CLONE_BARS)
+            .map(|i| {
+                el().grow(1.0).h(6.0).radius(radius::TAG).fill(if i < lit {
+                    color
+                } else {
+                    t.border
+                })
+            })
+            .collect();
+        clone_group = clone_group.child(
+            col()
+                .w_full()
+                .min_w(0.0)
+                .gap(sp(2.0))
+                .py(sp(3.0))
+                .border_sides([0.0, 0.0, size::LINE, 0.0], t.border)
+                .child(top_line)
+                .child(row().w_full().min_w(0.0).gap(2.0).children(bar_cells)),
+        );
+    }
+    clone_group
+}
+
 fn ready(s: &RuneShellState, compact: bool, t: &Theme) -> El {
     let (clones, model_name) = s.with_workspace(|ws| {
         let clones = ws.setup.clones.clone();
@@ -1060,93 +1184,7 @@ fn ready(s: &RuneShellState, compact: bool, t: &Theme) -> El {
     ));
 
     if !clones.is_empty() {
-        let mut clone_group = group("Cloning", None, t).mt(sp(8.0));
-        for (n, clone) in clones.into_iter().enumerate() {
-            let failed = matches!(clone.state, CloneState::Failed(_));
-            let (st, line, lit) = match &clone.state {
-                CloneState::Cloning { share, detail } => {
-                    let clamped = share.clamp(0.0, 1.0);
-                    let bars = (clamped * CLONE_BARS as f32).round() as usize;
-                    let text_line = if detail.is_empty() {
-                        format!("{:.0}%", clamped * 100.0)
-                    } else {
-                        detail.clone()
-                    };
-                    (
-                        State::Working,
-                        text_line,
-                        if clamped > 0.0 { bars.max(1) } else { 0 },
-                    )
-                }
-                CloneState::Ready => (State::Met, String::new(), CLONE_BARS),
-                CloneState::Failed(err) => {
-                    (State::Failing, err.clone(), CLONE_BARS)
-                }
-            };
-            let color = pieces::status_color(st, t);
-            let retry_name = clone.name.clone();
-            let mut top_line = row()
-                .w_full()
-                .min_w(0.0)
-                .center_y()
-                .gap(sp(2.0))
-                .child(pieces::status_icon(st, t))
-                .child(
-                    text(&clone.name)
-                        .font(text_style_weighted(Type::BODY, Weight::SEMIBOLD))
-                        .color(t.text)
-                        .truncate()
-                        .grow(1.0)
-                        .min_w(0.0),
-                )
-                .child(
-                    text(&line)
-                        .font(text_style(Type::NUM))
-                        .color(if failed { t.red } else { t.dim })
-                        .shrink_by(0.0),
-                );
-            if failed {
-                top_line = top_line.child(
-                    pieces::btn(
-                        "Retry clone",
-                        BtnKind::Secondary,
-                        BtnSize::Small,
-                        t,
-                    )
-                    .key(format!("clone-retry-{n}"))
-                    .on_press(
-                        move |state: &mut RuneShellState| {
-                            state.update_workspace(|ws| {
-                                let ev = ws.retry_clone(&retry_name);
-                                ((), ev.into_iter().collect())
-                            });
-                        },
-                    ),
-                );
-            }
-            let bar_cells: Vec<El> = (0..CLONE_BARS)
-                .map(|i| {
-                    el().grow(1.0).h(6.0).radius(radius::TAG).fill(if i < lit {
-                        color
-                    } else {
-                        t.border
-                    })
-                })
-                .collect();
-            clone_group = clone_group.child(
-                col()
-                    .w_full()
-                    .min_w(0.0)
-                    .gap(sp(2.0))
-                    .py(sp(3.0))
-                    .border_sides([0.0, 0.0, size::LINE, 0.0], t.border)
-                    .child(top_line)
-                    .child(
-                        row().w_full().min_w(0.0).gap(2.0).children(bar_cells),
-                    ),
-            );
-        }
-        out = out.child(clone_group);
+        out = out.child(clone_progress(clones, t));
     }
 
     let first_input =

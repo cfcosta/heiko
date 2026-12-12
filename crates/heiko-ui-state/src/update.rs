@@ -246,7 +246,7 @@ pub enum HostUpdate {
         /// Boxed: it is one of the largest updates.
         repo: Box<Repo>,
     },
-    /// Onboarding moved on. Only the machine being set up shows it.
+    /// Onboarding or the in-app repository picker moved on.
     Setup(SetupUpdate),
     /// A fork's branch was kept, and its siblings dropped.
     BranchKept(RunId),
@@ -395,6 +395,12 @@ impl HostUpdate {
     pub fn for_phones(mut self) -> Option<Self> {
         let kept = |plugin: &str| !computer_only(plugin);
         match &mut self {
+            Self::Setup(SetupUpdate::Clone(_)) => return None,
+            Self::Setup(SetupUpdate::Repos(repos)) => {
+                for repo in repos {
+                    repo.remote = None;
+                }
+            }
             Self::Catalog(catalog) => catalog.strip_for_phones(),
             Self::Snapshot(synced) => synced.strip_for_phones(),
             Self::History(runs) => {
