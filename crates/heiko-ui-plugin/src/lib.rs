@@ -44,6 +44,7 @@ pub mod manifest;
 pub mod model;
 pub mod model_cache;
 pub mod notify;
+pub mod point_inventory;
 pub mod points;
 pub mod pr_draft;
 #[cfg(test)]

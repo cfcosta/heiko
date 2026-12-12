@@ -124,6 +124,30 @@ fn legacy_point_reach_matches_the_live_luau_provider_set() {
     }
 }
 
+#[test]
+fn client_point_inventory_accounts_for_live_providers_and_empty_points() {
+    use heiko_ui_plugin::point_inventory;
+
+    let registry = heiko_plugins::plugins();
+    let unpopulated = point_inventory::unpopulated().collect::<BTreeSet<_>>();
+    for name in points::ALL {
+        let providers = registry
+            .plugins_for_point(name)
+            .map(|(_, plugin)| plugin.name())
+            .collect::<BTreeSet<_>>();
+        assert_eq!(
+            point_inventory::has_luau_adapter(name),
+            Some(providers.contains("heiko-luau-plugins")),
+            "{name}: Luau compatibility registration changed"
+        );
+        assert_eq!(
+            providers.is_empty(),
+            unpopulated.contains(name),
+            "{name}: built-in provider set {providers:?}"
+        );
+    }
+}
+
 /// The host's services and every one a plugin provides or is given.
 #[test]
 fn every_service_is_given_to_luau_or_left_out() {

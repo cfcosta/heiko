@@ -48,6 +48,8 @@ mod luau_root;
 pub mod navigation;
 pub mod packaged_root;
 mod phone_client;
+#[cfg(test)]
+mod point_inventory_tests;
 pub mod root;
 mod shortcuts;
 
