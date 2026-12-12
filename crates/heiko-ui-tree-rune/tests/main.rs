@@ -1,5 +1,7 @@
 //! Integration and property tests for `heiko-ui-tree-rune`.
 
+mod shared_rune_tokens;
+
 use std::{collections::BTreeMap, rc::Rc};
 
 use hegel::{Generator as _, TestCase, generators as gs};

@@ -2,18 +2,9 @@
 
 use heiko_ui_data::{
     assets::Icon,
-    theme::{
-        Color as DataColor,
-        Face,
-        IconSize,
-        Palette,
-        REM,
-        ToolKind,
-        Type,
-        Weight,
-        sp_rems,
-    },
+    theme::{Face, IconSize, Palette, ToolKind, Type, Weight},
 };
+pub use heiko_ui_kit_rune::theme::{color as to_rune_color, sp};
 use heiko_ui_plugin::tree::{State, StepState, Tone};
 use rune::{
     Color,
@@ -23,23 +14,6 @@ use rune::{
     text,
     tok::{Family, TextStyle},
 };
-
-/// Spacing step in logical points (at the boards' 16 px rem).
-#[inline]
-pub fn sp(steps: f32) -> f32 {
-    sp_rems(steps) * REM
-}
-
-/// Converts a `heiko_ui_data::theme::Color` (`0xRRGGBBAA` in sRGB) to Rune's linear sRGB [`Color`].
-#[inline]
-pub fn to_rune_color(c: DataColor) -> Color {
-    Color {
-        r: srgb_decode(f32::from(c.red()) / 255.0),
-        g: srgb_decode(f32::from(c.green()) / 255.0),
-        b: srgb_decode(f32::from(c.blue()) / 255.0),
-        a: f32::from(c.alpha()) / 255.0,
-    }
-}
 
 /// Converts a `heiko_terminal::Rgb` to Rune's linear sRGB [`Color`].
 #[inline]
@@ -52,7 +26,7 @@ pub fn rgb_to_rune_color(rgb: heiko_terminal::Rgb) -> Color {
     }
 }
 
-/// Converts a `heiko_ui_data::theme::Type` into a Rune [`TextStyle`].
+/// Converts a type token using Rune's default OpenType features for monospace.
 #[inline]
 pub fn to_text_style(ty: Type) -> TextStyle {
     let weight = ty.weight.unwrap_or(Weight::NORMAL).0;
