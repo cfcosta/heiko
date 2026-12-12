@@ -5,6 +5,7 @@ use std::collections::BTreeMap;
 use heiko_ui_client::{
     RecordId,
     Revision,
+    contract::QueryResult,
     read::{Failure, Page, QueryKey, QueryScope, RawPage, RawRecord},
 };
 use sha2::{Digest, Sha256};
@@ -48,6 +49,11 @@ impl Registry {
                 let Operation::Query(query) = &authorized.call.operation else {
                     return Err(Error::InvalidArguments);
                 };
+                if authorized.service.schema.queries[query].returns
+                    != QueryResult::Rows
+                {
+                    return Err(Error::InvalidArguments);
+                }
                 if !authorized
                     .call
                     .arguments

@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use heiko_ui_client::contract::{Service, ServiceContract};
+use heiko_ui_client::contract::{QueryResult, Service, ServiceContract};
 use serde::Deserialize;
 
 pub(crate) const DESCRIBE: &str = include_str!("client_services.luau");
@@ -48,19 +48,35 @@ impl Description {
                 .ok_or_else(|| format!("{root}.records.prefix: expected a nonempty store key prefix ending in /"))?;
             compare(&format!("{root}.queries"), &schema.queries, &observed.queries)?;
             compare(&format!("{root}.commands"), &schema.commands, &observed.commands)?;
-            for (path, handlers, expected, spelling) in [
-                ("queries", &observed.queries, "records_list", "heiko.records.list"),
-                ("commands", &observed.commands, "function", "a row patch function"),
-            ] {
-                for (handler, kind) in handlers {
-                    if kind != expected {
-                        return Err(format!("{root}.{path}.{handler}: expected {spelling}, got {kind}"));
-                    }
-                }
+            for (handler, kind) in &observed.queries {
+                let (expected, spelling) = match schema.queries[handler].returns {
+                    QueryResult::Rows => ("records_list", "heiko.records.list"),
+                    QueryResult::Graph(_) => ("function", "a graph projection function"),
+                };
+                require_handler(&root, "queries", handler, kind, expected, spelling)?;
+            }
+            for (handler, kind) in &observed.commands {
+                require_handler(&root, "commands", handler, kind, "function", "a row patch function")?;
             }
             Ok((name.clone(), RegisteredService { schema: schema.clone(), prefix: prefix.to_owned() }))
         }).collect()
     }
+}
+
+fn require_handler(
+    root: &str,
+    path: &str,
+    handler: &str,
+    kind: &str,
+    expected: &str,
+    spelling: &str,
+) -> Result<(), String> {
+    if kind != expected {
+        return Err(format!(
+            "{root}.{path}.{handler}: expected {spelling}, got {kind}"
+        ));
+    }
+    Ok(())
 }
 
 fn compare<A, B>(

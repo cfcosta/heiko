@@ -231,9 +231,7 @@ function graph.progress(issues, epic)
 	return done, #children
 end
 
--- The selected epic's picker, progress and graph. Both pages and
--- bounded project snapshots can supply the same issue map.
-function graph.presentation(all, params)
+local function selected_epic(all, wanted)
 	local epics = {}
 	for id, issue in pairs(all) do
 		if issue.type == "epic" then
@@ -242,11 +240,21 @@ function graph.presentation(all, params)
 	end
 	table.sort(epics)
 	if #epics == 0 then
-		return { epics = epics, nodes = {}, edges = {}, done = 0, total = 0 }
+		return epics, nil
 	end
-	local epic = params.epic or epics[1]
+	local epic = wanted or epics[1]
 	if not all[epic] or all[epic].type ~= "epic" then
 		epic = epics[1]
+	end
+	return epics, epic
+end
+
+-- The selected epic's picker, progress and graph. Both pages and
+-- bounded project snapshots can supply the same issue map.
+function graph.presentation(all, params)
+	local epics, epic = selected_epic(all, params.epic)
+	if not epic then
+		return { epics = epics, nodes = {}, edges = {}, done = 0, total = 0 }
 	end
 	local members = graph.children(all, epic)
 	local member = {}
@@ -330,6 +338,55 @@ function graph.presentation(all, params)
 		nodes = nodes,
 		edges = edges,
 	}
+end
+
+-- The selected epic and the records needed to interpret its stored links.
+-- The host supplies only the fields declared in the public graph schema.
+function graph.project(records, params)
+	local all = {}
+	for id, record in pairs(records) do
+		all[id] = { type = record.fields.type, links = record.links }
+	end
+	local picker, epic = selected_epic(all, params.epic)
+	if #picker > params.limit then
+		return { status = "incomplete", reason = "bounds" }
+	end
+	local selected = {}
+	if epic then
+		local queued = { [epic] = true }
+		local queue = { epic }
+		local function add(id)
+			if not queued[id] then
+				queued[id] = true
+				table.insert(queue, id)
+			end
+		end
+		for _, child in ipairs(graph.children(all, epic)) do
+			add(child)
+		end
+		local at = 1
+		while queue[at] do
+			if #queue > params.limit then
+				return { status = "incomplete", reason = "bounds" }
+			end
+			local id = queue[at]
+			local record = records[id]
+			if not record then
+				return { status = "incomplete", reason = "link_closure" }
+			end
+			if #record.links > params.link_limit then
+				return { status = "incomplete", reason = "bounds" }
+			end
+			for _, link in ipairs(record.links) do
+				if link.kind == "blocks" or link.kind == "parent" then
+					add(link.id)
+				end
+			end
+			selected[id] = record
+			at += 1
+		end
+	end
+	return { status = "complete", epic = epic, picker = array(picker), records = selected }
 end
 
 -- Whether `id` may go to Done: an epic once its children all have.

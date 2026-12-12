@@ -198,8 +198,21 @@ impl Reader<'_> {
             .insert(path.to_owned(), Span::of(self.file, node));
         match node.kind() {
             "table_constructor" => {
+                let fields = children(node);
+                if fields.first().is_some_and(|field| field.child_by_field_name("name").is_none()) {
+                    let mut items = Vec::with_capacity(fields.len());
+                    for (index, field) in fields.into_iter().enumerate() {
+                        if field.child_by_field_name("name").is_some() {
+                            return Err(self.error(field, "contract lists cannot mix named and positional fields"));
+                        }
+                        let item = field.child_by_field_name("value")
+                            .ok_or_else(|| self.error(field, "contract list item has no value"))?;
+                        items.push(self.literal(item, &format!("{path}[{index}]"), depth + 1)?);
+                    }
+                    return Ok(Value::Array(items));
+                }
                 let mut table = Map::new();
-                for field in children(node) {
+                for field in fields {
                     let Some(name) = field.child_by_field_name("name").filter(|name| name.kind() == "identifier" && field.child(0) == Some(*name)) else {
                         return Err(self.error(field, "contract fields must have literal names"));
                     };
@@ -314,6 +327,11 @@ mod tests {
         for (source, why) in [
             ("return { tasks = {}, tasks = {} }", "duplicate field"),
             ("return { [name()] = {} }", "literal names"),
+            ("return { tasks = { 'a', b = 'b' } }", "cannot mix"),
+            (
+                "return { tasks = { error('side-effect marker') } }",
+                "literal tables",
+            ),
             ("return { tasks = function() end }", "literal tables"),
             (
                 "return { tasks = error('side-effect marker') }",

@@ -2484,8 +2484,19 @@ pub async fn evaluate(
     limit: Duration,
     cancel: CancellationToken,
 ) -> Result<Value, String> {
+    evaluate_with_inputs(name, modules, script, Vec::new(), limit, cancel).await
+}
+
+pub(crate) async fn evaluate_with_inputs(
+    name: &str,
+    modules: Arc<Modules>,
+    script: String,
+    inputs: Vec<(String, Value)>,
+    limit: Duration,
+    cancel: CancellationToken,
+) -> Result<Value, String> {
     let (value, error) =
-        run(name, modules, None, script, Vec::new(), limit, cancel).await;
+        run(name, modules, None, script, inputs, limit, cancel).await;
     match error {
         Some(failed) => Err(failed.why),
         None => Ok(value),

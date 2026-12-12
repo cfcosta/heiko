@@ -1040,6 +1040,12 @@ end
 
 return heiko.plugin({
 	uses = { store = true, chats = true },
+	services = {
+		issues = {
+			records = { prefix = "issue/" },
+			queries = { graph = graph.project },
+		},
+	},
 	tools = tools,
 	actions = actions,
 	pages = { board = views.board_page },
