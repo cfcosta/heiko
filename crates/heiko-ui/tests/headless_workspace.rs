@@ -670,7 +670,10 @@ impl NavigationModel {
     #[invariant(always_run)]
     fn navigation_and_seen_invariants_hold(&self, _tc: TestCase) {
         assert_eq!(self.ws.route(), &self.route);
-        assert_eq!(self.ws.back_stack(), self.back_stack.as_slice());
+        assert_eq!(
+            self.ws.back_stack().cloned().collect::<Vec<_>>(),
+            self.back_stack
+        );
         assert!(self.ws.back_stack().len() <= BACK_STACK_DEPTH);
         assert_eq!(self.ws.can_go_back(), !self.back_stack.is_empty());
 
@@ -716,7 +719,7 @@ fn back_stack_caps_at_64_ignores_duplicates_and_falls_back_to_inbox() {
     assert_eq!(ws.back_stack().len(), BACK_STACK_DEPTH);
     assert_eq!(ws.route(), &Route::issue("iss-69"));
     // Oldest retained entry is iss-5 (inbox and iss-0..=iss-4 were evicted).
-    assert_eq!(ws.back_stack().first(), Some(&Route::issue("iss-5")));
+    assert_eq!(ws.back_stack().next(), Some(&Route::issue("iss-5")));
 
     for i in (5..69).rev() {
         ws.go_back();
@@ -872,13 +875,16 @@ impl OnboardingModel {
             gs::integers::<usize>().max_value(self.plugin_steps.len() - 1),
         );
         let target = self.plugin_steps[idx].clone();
-        let stack_before = self.ws.back_stack().to_vec();
+        let stack_before = self.ws.back_stack().cloned().collect::<Vec<_>>();
         let route_before = self.ws.route().clone();
         let events = self.ws.select_setup_step(target.step, &self.plugin_steps);
         self.record_events(&events);
         // Switching tabs never pushes onto the back stack, and disabled steps
         // are never entered.
-        assert_eq!(self.ws.back_stack(), stack_before.as_slice());
+        assert_eq!(
+            self.ws.back_stack().cloned().collect::<Vec<_>>(),
+            stack_before
+        );
         if target.disabled {
             assert_eq!(self.ws.route(), &route_before);
         }

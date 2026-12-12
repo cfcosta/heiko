@@ -542,7 +542,7 @@ pub(crate) fn project_workspace_into_shell(
 
     shell.route = project_route(workspace.route());
     let mut back_stack: Vec<ShellRoute> =
-        workspace.back_stack().iter().map(project_route).collect();
+        workspace.back_stack().map(project_route).collect();
     if back_stack.len() > MAX_BACK_STACK {
         let excess = back_stack.len() - MAX_BACK_STACK;
         back_stack.drain(0..excess);

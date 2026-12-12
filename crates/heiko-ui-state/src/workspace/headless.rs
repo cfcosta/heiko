@@ -575,6 +575,12 @@ pub struct MerkleReplyApplied {
     pub mutated: bool,
 }
 
+struct NavigationEntry {
+    route: Route,
+    /// Issues routes are scoped to the project selected when they were shown.
+    issues_project: Option<ProjectId>,
+}
+
 /// The workspace's state without a toolkit (see the module's docs).
 pub struct HeadlessWorkspace {
     /// What every interface of one heiko shows alike.
@@ -587,8 +593,7 @@ pub struct HeadlessWorkspace {
     /// This device's hybrid logical clock, for its Class A edits.
     hlc: HlcClock,
     route: Route,
-    back_stack: Vec<Route>,
-    issue_list_project: Option<ProjectId>,
+    back_stack: Vec<NavigationEntry>,
     /// What onboarding knows: the forge's repositories and the clones.
     pub setup: Setup,
     /// Whether the host heard that first-run setup ended
@@ -667,7 +672,6 @@ impl HeadlessWorkspace {
             hlc: HlcClock::new(replica),
             route: Route::inbox(),
             back_stack: Vec::new(),
-            issue_list_project: None,
             setup: Setup::default(),
             setup_finished: false,
             setup_goal: None,
@@ -756,8 +760,8 @@ impl HeadlessWorkspace {
     }
 
     /// The screens [`Self::go_back`] returns through, the latest last.
-    pub fn back_stack(&self) -> &[Route] {
-        &self.back_stack
+    pub fn back_stack(&self) -> impl ExactSizeIterator<Item = &Route> {
+        self.back_stack.iter().map(|entry| &entry.route)
     }
 
     pub fn can_go_back(&self) -> bool {
@@ -1661,49 +1665,57 @@ impl HeadlessWorkspace {
         if route == self.route {
             return Vec::new();
         }
-        if matches!(route, Route::Issue { .. })
-            && !matches!(self.route, Route::Issue { .. })
-        {
-            self.issue_list_project =
-                if matches!(self.route, Route::Issues { .. }) {
-                    self.active_project_id()
-                } else {
-                    None
-                };
-        }
+        let issues_project = if matches!(self.route, Route::Issues { .. }) {
+            self.active_project_id()
+        } else {
+            None
+        };
         let previous = std::mem::replace(&mut self.route, route);
-        self.back_stack.push(previous);
+        self.back_stack.push(NavigationEntry {
+            route: previous,
+            issues_project,
+        });
         if self.back_stack.len() > BACK_STACK_DEPTH {
             self.back_stack.remove(0);
         }
         self.entered()
     }
 
+    fn pop_route(&mut self) -> Route {
+        self.back_stack
+            .pop()
+            .map_or_else(Route::inbox, |entry| entry.route)
+    }
+
     /// Returns to the previous screen, or to the inbox.
     pub fn go_back(&mut self) -> Vec<WorkspaceEvent> {
-        self.route = self.back_stack.pop().unwrap_or_else(Route::inbox);
+        self.route = self.pop_route();
         self.entered()
     }
 
     /// Returns from issue detail to the originating Board or List. A direct
     /// link uses the default Board and replaces the detail in history.
     pub fn return_to_issues(&mut self) -> Vec<WorkspaceEvent> {
-        let origin = self.issue_list_project.take().filter(|project| {
-            self.active_project_id().as_ref() == Some(project)
-        });
-        while matches!(self.back_stack.last(), Some(Route::Issue { .. })) {
+        while self
+            .back_stack
+            .last()
+            .is_some_and(|entry| matches!(entry.route, Route::Issue { .. }))
+        {
             self.back_stack.pop();
         }
-        if origin.is_some()
-            && matches!(self.back_stack.last(), Some(Route::Issues { .. }))
-        {
-            return self.go_back();
-        }
-        self.route = Route::Issues {
-            view: crate::route::IssuesView::Board,
-            column: None,
-            filters: Default::default(),
-        };
+        let project = self.active_project_id();
+        let origin = self
+            .back_stack
+            .pop_if(|entry| matches!(entry.route, Route::Issues { .. }))
+            .filter(|entry| entry.issues_project == project);
+        self.route = origin.map_or_else(
+            || Route::Issues {
+                view: crate::route::IssuesView::Board,
+                column: None,
+                filters: Default::default(),
+            },
+            |entry| entry.route,
+        );
         self.entered()
     }
 
@@ -2185,9 +2197,9 @@ impl HeadlessWorkspace {
 
     /// Goes back to the screen an onboarding step was opened from.
     pub fn leave_setup(&mut self) -> Vec<WorkspaceEvent> {
-        let mut route = self.back_stack.pop().unwrap_or_else(Route::inbox);
+        let mut route = self.pop_route();
         while let Route::Setup(_) = route {
-            route = self.back_stack.pop().unwrap_or_else(Route::inbox);
+            route = self.pop_route();
         }
         self.route = route;
         self.entered()

@@ -305,3 +305,27 @@ for _, mode in ipairs({ "desktop", "phone" }) do
 		t.equal(app:take_events(), events)
 	end)
 end
+
+t.screen("a later direct link does not overwrite an earlier issue's list origin", function(app)
+	app:phone()
+	app:open("issues-board")
+	app:click("issues-view-list")
+	local list = app:route()
+	app:click("issue-is-14cd")
+
+	app:click("btn-search")
+	app:type("history")
+	app:key("enter")
+	app:assert_route("History")
+	app:click("btn-search")
+	app:type("is-3f2a")
+	app:key("enter")
+	app:assert_route('Issue { issue: "is-3f2a" }')
+
+	app:click("btn-back")
+	app:assert_route("History")
+	app:click("btn-back")
+	app:assert_route('Issue { issue: "is-14cd" }')
+	app:click("issue-back-btn")
+	app:assert_route(list)
+end)
